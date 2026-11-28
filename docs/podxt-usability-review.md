@@ -187,3 +187,75 @@ The actual sidebar transcript requests addressed data, confirms readback
 and waits for checked close before publishing. The tests model the
 completion race and the checked fallback offline. The rig timing and
 reliable global 17/28 replies still require physical evidence.
+
+
+### macOS interrupt completion prototype
+
+The [USB transport prototype](../crates/line6-devices/src/transport/usb/interrupt.rs)
+is compiled in the device tests. Its scripted backend receives the existing
+PODxt interface-0 endpoint and packet size. One ticket at a time owns the
+interrupt read. A scheduler deadline leaves that ticket and the MIDI
+assembler in place. Only a matching terminal completion retires the ticket.
+Successful short or empty packets use the actual count. Where a timeout or
+cancellation has a trustworthy count, the counted prefix is delivered before
+a gap. Cancellation, detachment, invalid counts, stale callbacks and backend
+failures end coverage. Once coverage is lost, a late callback can retire an
+outstanding read, but it cannot repair freshness. The tests use the existing
+PODxt status normalization and MIDI assembler to reconstruct a split save,
+and model discarding incomplete framing at a gap.
+
+The shortest native path is a private async adapter inside
+`transport/usb`, using the exact-generation `open_ready_attachment` link
+and its existing rig borrow. It can use `DeviceHandle::as_raw`,
+`DeviceHandle::context` and the vendored `rusb::ffi` bindings. Allocate one
+interrupt transfer and a stable buffer and callback record, then submit with
+a zero **transfer** timeout. Drive the existing libusb context with bounded
+**event** waits. Unrelated events can return early, so wait until this
+transfer publishes a completion or the scheduler's deadline is reached.
+Callback state must be synchronized because another event handler on the
+global context can dispatch it. Copy the status and signed `actual_length`
+from the terminal callback into the record and check the count against the
+buffer before use. The synchronous C API can return the count but cannot
+leave the same transfer in flight when a scheduler wait expires.
+[*Rust handle*](../third_party/usb/rusb-0.9.4/src/device_handle.rs),
+[*libusb bindings*](../third_party/usb/libusb1-sys-0.7.0/src/lib.rs),
+[*event and transfer handling*](../third_party/usb/libusb1-sys-0.7.0/libusb/libusb/io.c)
+
+Darwin interrupt submission uses `ReadPipeAsync`. Cancellation uses
+`AbortPipe` for the whole endpoint, so use one outstanding receive on that
+pipe. A queued cancel or a `NOT_FOUND` result leaves the transfer owned
+until its terminal callback has been accounted for. Darwin credits lengths
+for IOKit success, underrun and transaction timeout. A libusb timeout flag
+can replace the success status after bytes were credited. A zero
+`actual_length` on an aborted or timed-out status is insufficient evidence
+of continuity. Detach, stall, overflow and other errors make the buffer
+unsuitable for ordered ingress in this adapter.
+[*Darwin backend*](../third_party/usb/libusb1-sys-0.7.0/libusb/libusb/os/darwin_usb.c)
+
+Stop submissions before requesting cancel. Drive completion while retaining
+the transfer, callback record, claimed link and rig lock. Observe the
+terminal result and wait for callback access to end before freeing the
+transfer and invoking the existing checked `finish`. An event-pump error,
+cancellation error, or drain deadline without a terminal callback provides
+no evidence that the native resources can be released. The prototype
+rejects checked release in that state. Native ownership on abandonment
+still needs implementation and verification. The Linux fixture verifies
+that the existing rig lock stays held through terminal drain and checked
+release. Once the link is released, subsequent observation starts a new
+epoch.
+[*Checked release*](../crates/line6-devices/src/transport/usb.rs),
+[*Rig lock*](../crates/line6-devices/src/device_lock.rs)
+
+Run the scripted completion cases offline:
+
+```sh
+cargo test --offline --all-features --manifest-path crates/line6-devices/Cargo.toml \
+  transport::usb::interrupt::tests
+```
+
+The prototype uses synthetic completions and does not call libusb. This
+checkpoint verifies the Rust state machine on Linux and traces the pinned
+Darwin source. Building the USB-enabled Apple silicon target requires an
+Apple SDK. Native callback lifetime, timing, checked release and physical
+save continuity remain unverified. The product continues to use its
+existing Follow, read and recall routes with native cache admission closed.
