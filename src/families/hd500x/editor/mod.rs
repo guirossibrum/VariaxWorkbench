@@ -2,7 +2,15 @@ use super::*;
 use variax_workbench::pod_preset::{HdEditFile, HdEditorLibrary};
 #[cfg(test)]
 use variax_workbench::session_log;
-use variax_workbench::session_log::{Control, Disposition, Endpoint, Operation, UiAction};
+use variax_workbench::session_log::{
+    Control, Disposition, Endpoint, Hd500xChoices, Hd500xDefaultGroup, Hd500xEdit, Hd500xField,
+    Hd500xFileCommand, Hd500xFilePhase, Hd500xIntent, Hd500xParameter, Hd500xSurface, Hd500xValue,
+    Operation, UiAction, WidgetInput,
+};
+use variax_workbench::ui::interaction::{self, ValueOutput};
+
+mod logging;
+use logging::*;
 
 #[cfg(test)]
 mod tests;
@@ -203,7 +211,7 @@ pub(super) struct HdEditor {
     hd_library: HdEditorLibrary,
     hd_selected: Option<usize>,
     hd_effect_slot: usize,
-    effect_slot_drag: Option<Operation>,
+    hd_slider_drag: Option<(egui::Id, Operation)>,
     #[cfg(test)]
     session_log: Option<session_log::SessionLog>,
     hd_default_target: pod_preset::HdDistortionDefault,
@@ -240,7 +248,7 @@ impl HdEditor {
             hd_library: Session::initial_rig().new_hd_editor_library(),
             hd_selected: None,
             hd_effect_slot: 0,
-            effect_slot_drag: None,
+            hd_slider_drag: None,
             #[cfg(test)]
             session_log: None,
             hd_default_target: pod_preset::HdDistortionDefault::JetFuzz,
@@ -277,8 +285,8 @@ impl HdEditor {
     }
 
     pub(super) fn show_hd_panel(&mut self, services: &mut EditorServices<'_>, ui: &mut egui::Ui) {
-        if self.hd_button(ui, "load-hd-file", "Open HD Edit file…") {
-            self.load_hd_editor_file(services);
+        if let Some(input) = self.hd_button(ui, "load-hd-file", "Open HD Edit file…") {
+            self.open_hd_file(services, input);
         }
         let selected_enable = self.hd_selected.and_then(|index| {
             let slot = pod_preset::HdFxSlot::new(self.hd_effect_slot).ok()?;
@@ -293,19 +301,22 @@ impl HdEditor {
             } else {
                 ("enable-hd-effect", "Enable effect offline")
             };
-            if self.hd_button(ui, button_id, label) {
-                let operation = self.log_operation();
-                let action = UiAction::Switch {
-                    old: enabled,
-                    new: !enabled,
-                };
-                operation.ui(Control::HdEffectEnabled, action, Disposition::Accepted);
+            if let Some(input) = self.hd_button(ui, button_id, label) {
                 let result = Session::extension(ProductProfile::PodHd500x).and_then(|session| {
                     session.set_hd_effect_enabled(&mut self.hd_library, index, slot, !enabled)
                 });
-                operation.ui(
-                    Control::HdEffectEnabled,
-                    action,
+                let operation = self.log_operation();
+                record_hd(
+                    &operation,
+                    input,
+                    hd_edit(
+                        Hd500xEdit::Apply,
+                        Hd500xField::EffectEnabled {
+                            slot: slot.index() as u8,
+                        },
+                        Some(Hd500xValue::Toggle(enabled)),
+                        Some(Hd500xValue::Toggle(!enabled)),
+                    ),
                     if result.is_ok() {
                         Disposition::Applied
                     } else {
@@ -334,17 +345,25 @@ impl HdEditor {
                 pending.slot.index()
             ));
             ui.horizontal(|ui| {
-                if self.hd_button(ui, "apply-hd-type9-choice", "Apply offline choice") {
-                    self.apply_hd_type9_choice(
-                        pending.file_index,
-                        pending.slot,
-                        pending.model_id,
-                        pending.choice,
+                if let Some(input) =
+                    self.hd_button(ui, "apply-hd-type9-choice", "Apply offline choice")
+                {
+                    self.resolve_hd_choice(
+                        input,
+                        PendingChoice::Type9(pending),
+                        ChoiceDecision::Apply,
+                        Hd500xSurface::Editor,
                     );
                 }
-                if self.hd_button(ui, "discard-hd-type9-choice", "Discard staged choice") {
-                    self.hd_type9_pending = None;
-                    self.hd_message = "Discarded the staged HD type-9 choice.".into();
+                if let Some(input) =
+                    self.hd_button(ui, "discard-hd-type9-choice", "Discard staged choice")
+                {
+                    self.resolve_hd_choice(
+                        input,
+                        PendingChoice::Type9(pending),
+                        ChoiceDecision::Discard,
+                        Hd500xSurface::Editor,
+                    );
                 }
             });
         }
@@ -358,17 +377,25 @@ impl HdEditor {
                 pending.slot.index()
             ));
             ui.horizontal(|ui| {
-                if self.hd_button(ui, "apply-hd-type8-choice", "Apply offline choice") {
-                    self.apply_hd_type8_choice(
-                        pending.file_index,
-                        pending.slot,
-                        pending.model_id,
-                        pending.choice,
+                if let Some(input) =
+                    self.hd_button(ui, "apply-hd-type8-choice", "Apply offline choice")
+                {
+                    self.resolve_hd_choice(
+                        input,
+                        PendingChoice::Type8(pending),
+                        ChoiceDecision::Apply,
+                        Hd500xSurface::Editor,
                     );
                 }
-                if self.hd_button(ui, "discard-hd-type8-choice", "Discard staged choice") {
-                    self.hd_type8_pending = None;
-                    self.hd_message = "Discarded the staged HD type-8 choice.".into();
+                if let Some(input) =
+                    self.hd_button(ui, "discard-hd-type8-choice", "Discard staged choice")
+                {
+                    self.resolve_hd_choice(
+                        input,
+                        PendingChoice::Type8(pending),
+                        ChoiceDecision::Discard,
+                        Hd500xSurface::Editor,
+                    );
                 }
             });
         }
@@ -382,26 +409,34 @@ impl HdEditor {
                 pending.slot.index()
             ));
             ui.horizontal(|ui| {
-                if self.hd_button(ui, "apply-hd-type10-choice", "Apply offline choice") {
-                    self.apply_hd_type10_choice(
-                        pending.file_index,
-                        pending.slot,
-                        pending.model_id,
-                        pending.choice,
+                if let Some(input) =
+                    self.hd_button(ui, "apply-hd-type10-choice", "Apply offline choice")
+                {
+                    self.resolve_hd_choice(
+                        input,
+                        PendingChoice::Type10(pending),
+                        ChoiceDecision::Apply,
+                        Hd500xSurface::Editor,
                     );
                 }
-                if self.hd_button(ui, "discard-hd-type10-choice", "Discard staged choice") {
-                    self.hd_type10_pending = None;
-                    self.hd_message = "Discarded the staged HD type-10 choice.".into();
+                if let Some(input) =
+                    self.hd_button(ui, "discard-hd-type10-choice", "Discard staged choice")
+                {
+                    self.resolve_hd_choice(
+                        input,
+                        PendingChoice::Type10(pending),
+                        ChoiceDecision::Discard,
+                        Hd500xSurface::Editor,
+                    );
                 }
             });
         }
-        if self
+        if let Some(index) = self
             .hd_selected
-            .is_some_and(|index| self.hd_library.file(index).is_some())
-            && self.hd_button(ui, "save-hd-copy", "Save HD file copy…")
+            .filter(|&index| self.hd_library.file(index).is_some())
+            && let Some(input) = self.hd_button(ui, "save-hd-copy", "Save HD file copy…")
         {
-            self.write_hd_copy(services, self.hd_selected.expect("selected HD file"));
+            self.save_hd_file(services, Some(index), Hd500xFileCommand::SaveCopy, input);
         }
 
         ui.separator();
@@ -415,13 +450,6 @@ impl HdEditor {
         }
         #[cfg(not(test))]
         let _ = scroll;
-    }
-
-    pub(super) fn save_next_dirty_hd(&mut self, services: &mut EditorServices<'_>) -> bool {
-        if let Some(index) = self.hd_library.first_dirty() {
-            return self.write_hd_copy(services, index);
-        }
-        false
     }
 
     pub(super) fn discard_next_dirty_hd(&mut self) -> bool {
@@ -472,9 +500,9 @@ impl HdEditor {
         ctx: &egui::Context,
     ) {
         if let Some(staged) = self.hd_type8_pending {
-            let mut apply = false;
-            let mut discard = false;
-            let mut cancel = false;
+            let mut apply = None;
+            let mut discard = None;
+            let mut cancel = None;
             egui::Window::new("Staged HD type-8 choice")
                 .collapsible(false)
                 .resizable(false)
@@ -491,38 +519,30 @@ impl HdEditor {
                         let response = ui.button("Apply staged choice");
                         #[cfg(test)]
                         services.prompt_buttons.insert("apply-type8", response.rect);
-                        apply = response.clicked();
+                        apply = interaction::button_input(&response);
                         let response = ui.button("Keep editing");
                         #[cfg(test)]
                         services.prompt_buttons.insert("cancel", response.rect);
-                        cancel = response.clicked();
+                        cancel = interaction::button_input(&response);
                         let response = ui.button("Discard staged choice");
                         #[cfg(test)]
                         services.prompt_buttons.insert("discard", response.rect);
-                        discard = response.clicked();
+                        discard = interaction::button_input(&response);
                     });
                 });
-            if cancel {
-                services.close = CloseResult::Cancelled;
-            } else if apply {
-                self.apply_hd_type8_choice(
-                    staged.file_index,
-                    staged.slot,
-                    staged.model_id,
-                    staged.choice,
-                );
-                services.finish_close_if(!self.needs_close());
-            } else if discard {
-                self.hd_type8_pending = None;
-                self.hd_message = "Discarded the staged HD type-8 choice.".into();
-                services.finish_close_if(!self.needs_close());
-            }
+            self.resolve_hd_close_choice(
+                services,
+                PendingChoice::Type8(staged),
+                cancel,
+                apply,
+                discard,
+            );
             return;
         }
         if let Some(staged) = self.hd_type9_pending {
-            let mut apply = false;
-            let mut discard = false;
-            let mut cancel = false;
+            let mut apply = None;
+            let mut discard = None;
+            let mut cancel = None;
             egui::Window::new("Staged HD type-9 choice")
                 .collapsible(false)
                 .resizable(false)
@@ -539,38 +559,30 @@ impl HdEditor {
                         let response = ui.button("Apply staged choice");
                         #[cfg(test)]
                         services.prompt_buttons.insert("apply-type9", response.rect);
-                        apply = response.clicked();
+                        apply = interaction::button_input(&response);
                         let response = ui.button("Keep editing");
                         #[cfg(test)]
                         services.prompt_buttons.insert("cancel", response.rect);
-                        cancel = response.clicked();
+                        cancel = interaction::button_input(&response);
                         let response = ui.button("Discard staged choice");
                         #[cfg(test)]
                         services.prompt_buttons.insert("discard", response.rect);
-                        discard = response.clicked();
+                        discard = interaction::button_input(&response);
                     });
                 });
-            if cancel {
-                services.close = CloseResult::Cancelled;
-            } else if apply {
-                self.apply_hd_type9_choice(
-                    staged.file_index,
-                    staged.slot,
-                    staged.model_id,
-                    staged.choice,
-                );
-                services.finish_close_if(!self.needs_close());
-            } else if discard {
-                self.hd_type9_pending = None;
-                self.hd_message = "Discarded the staged HD type-9 choice.".into();
-                services.finish_close_if(!self.needs_close());
-            }
+            self.resolve_hd_close_choice(
+                services,
+                PendingChoice::Type9(staged),
+                cancel,
+                apply,
+                discard,
+            );
             return;
         }
         if let Some(staged) = self.hd_type10_pending {
-            let mut apply = false;
-            let mut discard = false;
-            let mut cancel = false;
+            let mut apply = None;
+            let mut discard = None;
+            let mut cancel = None;
             egui::Window::new("Staged HD type-10 choice")
                 .collapsible(false)
                 .resizable(false)
@@ -587,38 +599,30 @@ impl HdEditor {
                         let r = ui.button("Apply staged choice");
                         #[cfg(test)]
                         services.prompt_buttons.insert("apply-type10", r.rect);
-                        apply = r.clicked();
+                        apply = interaction::button_input(&r);
                         let r = ui.button("Keep editing");
                         #[cfg(test)]
                         services.prompt_buttons.insert("cancel", r.rect);
-                        cancel = r.clicked();
+                        cancel = interaction::button_input(&r);
                         let r = ui.button("Discard staged choice");
                         #[cfg(test)]
                         services.prompt_buttons.insert("discard", r.rect);
-                        discard = r.clicked();
+                        discard = interaction::button_input(&r);
                     });
                 });
-            if cancel {
-                services.close = CloseResult::Cancelled;
-            } else if apply {
-                self.apply_hd_type10_choice(
-                    staged.file_index,
-                    staged.slot,
-                    staged.model_id,
-                    staged.choice,
-                );
-                services.finish_close_if(!self.needs_close());
-            } else if discard {
-                self.hd_type10_pending = None;
-                self.hd_message = "Discarded the staged HD type-10 choice.".into();
-                services.finish_close_if(!self.needs_close());
-            }
+            self.resolve_hd_close_choice(
+                services,
+                PendingChoice::Type10(staged),
+                cancel,
+                apply,
+                discard,
+            );
             return;
         }
         if let Some(staged) = self.hd_type11_pending.values().next().copied() {
-            let mut apply = false;
-            let mut discard = false;
-            let mut cancel = false;
+            let mut apply = None;
+            let mut discard = None;
+            let mut cancel = None;
             egui::Window::new("Staged HD type-11 choice")
                 .collapsible(false)
                 .resizable(false)
@@ -636,35 +640,30 @@ impl HdEditor {
                         let r = ui.button("Apply staged choice");
                         #[cfg(test)]
                         services.prompt_buttons.insert("apply-type11", r.rect);
-                        apply = r.clicked();
+                        apply = interaction::button_input(&r);
                         let r = ui.button("Keep editing");
                         #[cfg(test)]
                         services.prompt_buttons.insert("cancel", r.rect);
-                        cancel = r.clicked();
+                        cancel = interaction::button_input(&r);
                         let r = ui.button("Discard staged choice");
                         #[cfg(test)]
                         services.prompt_buttons.insert("discard", r.rect);
-                        discard = r.clicked();
+                        discard = interaction::button_input(&r);
                     });
                 });
-            if cancel {
-                services.close = CloseResult::Cancelled;
-            } else if apply {
-                self.apply_hd_type11_choice(staged);
-                services.finish_close_if(!self.needs_close());
-            } else if discard {
-                self.hd_type11_pending
-                    .remove(&(staged.file_index, staged.slot, staged.control));
-                self.hd_message =
-                    format!("Discarded the staged {} choice.", staged.control.label());
-                services.finish_close_if(!self.needs_close());
-            }
+            self.resolve_hd_close_choice(
+                services,
+                PendingChoice::Type11(staged),
+                cancel,
+                apply,
+                discard,
+            );
             return;
         }
         if let Some(staged) = self.hd_type12_pending.values().next().copied() {
-            let mut apply = false;
-            let mut discard = false;
-            let mut cancel = false;
+            let mut apply = None;
+            let mut discard = None;
+            let mut cancel = None;
             egui::Window::new("Staged HD type-12 choice")
                 .collapsible(false)
                 .resizable(false)
@@ -681,34 +680,30 @@ impl HdEditor {
                         let r = ui.button("Apply staged choice");
                         #[cfg(test)]
                         services.prompt_buttons.insert("apply-type12", r.rect);
-                        apply = r.clicked();
+                        apply = interaction::button_input(&r);
                         let r = ui.button("Keep editing");
                         #[cfg(test)]
                         services.prompt_buttons.insert("cancel", r.rect);
-                        cancel = r.clicked();
+                        cancel = interaction::button_input(&r);
                         let r = ui.button("Discard staged choice");
                         #[cfg(test)]
                         services.prompt_buttons.insert("discard", r.rect);
-                        discard = r.clicked();
+                        discard = interaction::button_input(&r);
                     });
                 });
-            let key = (staged.file_index, staged.slot, staged.control);
-            if cancel {
-                services.close = CloseResult::Cancelled;
-            } else if apply {
-                self.apply_hd_type12_choice(staged);
-                services.finish_close_if(!self.needs_close());
-            } else if discard {
-                self.hd_type12_pending.remove(&key);
-                self.hd_message = "Discarded the staged HD type-12 choice.".into();
-                services.finish_close_if(!self.needs_close());
-            }
+            self.resolve_hd_close_choice(
+                services,
+                PendingChoice::Type12(staged),
+                cancel,
+                apply,
+                discard,
+            );
             return;
         }
         if let Some(staged) = self.hd_type13_pending.values().next().copied() {
-            let mut apply = false;
-            let mut discard = false;
-            let mut cancel = false;
+            let mut apply = None;
+            let mut discard = None;
+            let mut cancel = None;
             egui::Window::new("Staged HD type-0x0D choice")
                 .collapsible(false)
                 .resizable(false)
@@ -719,32 +714,28 @@ impl HdEditor {
                     ui.horizontal(|ui| {
                         let r = ui.button("Apply staged choice");
                         #[cfg(test)] services.prompt_buttons.insert("apply-type13", r.rect);
-                        apply = r.clicked();
+                        apply = interaction::button_input(&r);
                         let r = ui.button("Keep editing");
                         #[cfg(test)] services.prompt_buttons.insert("cancel", r.rect);
-                        cancel = r.clicked();
+                        cancel = interaction::button_input(&r);
                         let r = ui.button("Discard staged choice");
                         #[cfg(test)] services.prompt_buttons.insert("discard", r.rect);
-                        discard = r.clicked();
+                        discard = interaction::button_input(&r);
                     });
                 });
-            let key = (staged.file_index, staged.slot, staged.control);
-            if cancel {
-                services.close = CloseResult::Cancelled;
-            } else if apply {
-                self.apply_hd_type13_choice(staged);
-                services.finish_close_if(!self.needs_close());
-            } else if discard {
-                self.hd_type13_pending.remove(&key);
-                self.hd_message = "Discarded the staged type-0x0D choice.".into();
-                services.finish_close_if(!self.needs_close());
-            }
+            self.resolve_hd_close_choice(
+                services,
+                PendingChoice::Type13(staged),
+                cancel,
+                apply,
+                discard,
+            );
             return;
         }
         if let Some(staged) = self.hd_type19_pending.values().next().copied() {
-            let mut apply = false;
-            let mut discard = false;
-            let mut cancel = false;
+            let mut apply = None;
+            let mut discard = None;
+            let mut cancel = None;
             egui::Window::new("Staged HD type-0x13 choice")
                 .collapsible(false)
                 .resizable(false)
@@ -755,26 +746,22 @@ impl HdEditor {
                     ui.horizontal(|ui| {
                         let r = ui.button("Apply staged choice");
                         #[cfg(test)] services.prompt_buttons.insert("apply-type19", r.rect);
-                        apply = r.clicked();
+                        apply = interaction::button_input(&r);
                         let r = ui.button("Keep editing");
                         #[cfg(test)] services.prompt_buttons.insert("cancel", r.rect);
-                        cancel = r.clicked();
+                        cancel = interaction::button_input(&r);
                         let r = ui.button("Discard staged choice");
                         #[cfg(test)] services.prompt_buttons.insert("discard", r.rect);
-                        discard = r.clicked();
+                        discard = interaction::button_input(&r);
                     });
                 });
-            let key = (staged.file_index, staged.slot, staged.control);
-            if cancel {
-                services.close = CloseResult::Cancelled;
-            } else if apply {
-                self.apply_hd_type19_choice(staged);
-                services.finish_close_if(!self.needs_close());
-            } else if discard {
-                self.hd_type19_pending.remove(&key);
-                self.hd_message = "Discarded the staged type-0x13 choice.".into();
-                services.finish_close_if(!self.needs_close());
-            }
+            self.resolve_hd_close_choice(
+                services,
+                PendingChoice::Type19(staged),
+                cancel,
+                apply,
+                discard,
+            );
             return;
         }
         let Some(index) = self.hd_library.first_dirty() else {
@@ -787,9 +774,9 @@ impl HdEditor {
             .map(HdEditFile::kind)
             .unwrap_or("HD editor file");
         let remaining = self.hd_library.dirty_count();
-        let mut discard = false;
-        let mut save_continue = false;
-        let mut cancel = false;
+        let mut discard = None;
+        let mut save_continue = None;
+        let mut cancel = None;
         egui::Window::new("Unsaved HD Edit file")
             .collapsible(false)
             .resizable(false)
@@ -803,35 +790,83 @@ impl HdEditor {
                     let response = ui.button("Save copy and continue…");
                     #[cfg(test)]
                     services.prompt_buttons.insert("save", response.rect);
-                    save_continue = response.clicked();
+                    save_continue = interaction::button_input(&response);
                     let response = ui.button("Keep editing");
                     #[cfg(test)]
                     services.prompt_buttons.insert("cancel", response.rect);
-                    cancel = response.clicked();
+                    cancel = interaction::button_input(&response);
                     let response = ui.button("Discard this edit");
                     #[cfg(test)]
                     services.prompt_buttons.insert("discard", response.rect);
-                    discard = response.clicked();
+                    discard = interaction::button_input(&response);
                 });
             });
-        if cancel {
+        if let Some(input) = cancel {
+            self.record_hd(input, Hd500xIntent::KeepEditing, Disposition::Cancelled);
             services.close = CloseResult::Cancelled;
-        } else if save_continue {
-            if self.save_next_dirty_hd(services) {
+        } else if let Some(input) = save_continue {
+            if self.save_hd_file(
+                services,
+                Some(index),
+                Hd500xFileCommand::SaveAndClose,
+                input,
+            ) {
                 services.finish_close_if(!self.needs_close());
             }
-        } else if discard && self.discard_next_dirty_hd() {
+        } else if let Some(input) = discard {
+            let discarded = self.discard_next_dirty_hd();
+            self.record_hd(
+                input,
+                Hd500xIntent::DiscardUnsaved,
+                if discarded {
+                    Disposition::Applied
+                } else {
+                    Disposition::Failed
+                },
+            );
+            if discarded {
+                services.finish_close_if(!self.needs_close());
+            }
+        }
+    }
+
+    fn resolve_hd_close_choice(
+        &mut self,
+        services: &mut EditorServices<'_>,
+        pending: PendingChoice,
+        cancel: Option<WidgetInput>,
+        apply: Option<WidgetInput>,
+        discard: Option<WidgetInput>,
+    ) {
+        if let Some(input) = cancel {
+            self.resolve_hd_choice(
+                input,
+                pending,
+                ChoiceDecision::KeepEditing,
+                Hd500xSurface::CloseDialog,
+            );
+            services.close = CloseResult::Cancelled;
+        } else if let Some((input, decision)) = apply
+            .map(|input| (input, ChoiceDecision::Apply))
+            .or_else(|| discard.map(|input| (input, ChoiceDecision::Discard)))
+        {
+            self.resolve_hd_choice(input, pending, decision, Hd500xSurface::CloseDialog);
             services.finish_close_if(!self.needs_close());
         }
     }
 
-    fn hd_button(&mut self, ui: &mut egui::Ui, id: &'static str, label: &str) -> bool {
+    fn hd_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        id: &'static str,
+        label: &str,
+    ) -> Option<WidgetInput> {
         let response = ui.button(label);
         #[cfg(test)]
         self.hd_buttons.insert(id, response.rect);
         #[cfg(not(test))]
         let _ = id;
-        response.clicked()
+        interaction::button_input(&response)
     }
     fn hd_editor_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("POD HD Edit files · offline");
@@ -848,203 +883,210 @@ impl HdEditor {
             pod_preset::HdType1Control::OctaveFuzz(pod_preset::OctaveFuzzControl::Drive).model_id(),
         );
         if selected_octave_fuzz {
-            let _reverb_defaults = egui::CollapsingHeader::new(
-                "Additional source-derived reverb defaults",
-            )
-            .id_salt("hd-octave-fuzz-reverb-defaults")
-            .default_open(true)
-            .show(ui, |ui| {
-                egui::ComboBox::from_id_salt("hd-octave-fuzz-reverb-default-target")
-                    .selected_text(self.hd_reverb_default_target.label())
-                    .show_ui(ui, |ui| {
-                        for target in pod_preset::HdReverbDefault::ALL {
-                            ui.selectable_value(
-                                &mut self.hd_reverb_default_target,
-                                target,
+            let reverb_defaults =
+                egui::CollapsingHeader::new("Additional source-derived reverb defaults")
+                    .id_salt("hd-octave-fuzz-reverb-defaults")
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        let field = Hd500xField::DefaultModel {
+                            group: Hd500xDefaultGroup::Reverb,
+                            slot: self.hd_effect_slot as u8,
+                        };
+                        let menu =
+                            egui::ComboBox::from_id_salt("hd-octave-fuzz-reverb-default-target")
+                                .selected_text(self.hd_reverb_default_target.label())
+                                .show_ui(ui, |ui| {
+                                    for target in pod_preset::HdReverbDefault::ALL {
+                                        let option = hd_option(
+                                            ui,
+                                            &mut self.hd_reverb_default_target,
+                                            target,
+                                            target.label(),
+                                        );
+                                        self.record_hd_option(
+                                            &option,
+                                            Hd500xEdit::Select,
+                                            field,
+                                            |value| Some(Hd500xValue::Model(value.model_id())),
+                                        );
+                                    }
+                                });
+                        self.record_hd_menu(&menu.response, field, menu.inner.is_some());
+                        if let Some(input) = self.hd_button(
+                            ui,
+                            "replace-octave-fuzz-admitted-reverb-default",
+                            "Apply selected reverb defaults",
+                        ) {
+                            let target = self.hd_reverb_default_target;
+                            self.replace_hd_model(
+                                input,
+                                Hd500xDefaultGroup::Reverb,
+                                target.model_id(),
                                 target.label(),
+                                |library, index, slot| {
+                                    Session::initial_rig()
+                                        .replace_hd_octave_fuzz_with_admitted_reverb_defaults(
+                                            library, index, slot, target,
+                                        )
+                                },
                             );
                         }
                     });
-                if self.hd_button(
-                    ui,
-                    "replace-octave-fuzz-admitted-reverb-default",
-                    "Apply selected reverb defaults",
-                ) {
-                    let index = self.hd_selected.expect("selected HD file");
-                    match pod_preset::HdFxSlot::new(self.hd_effect_slot) {
-                        Ok(slot) => match Session::initial_rig()
-                            .replace_hd_octave_fuzz_with_admitted_reverb_defaults(
-                                &mut self.hd_library,
-                                index,
-                                slot,
-                                self.hd_reverb_default_target,
-                            )
-                        {
-                            Ok(()) => {
-                                self.hd_message = format!(
-                                    "Replaced this offline effect with {} defaults. Nothing was sent; save a new copy to keep the change.",
-                                    self.hd_reverb_default_target.label()
-                                );
-                            }
-                            Err(error) => self.hd_message = hd_rejection_text(&error),
-                        },
-                        Err(error) => self.hd_message = error.detail(),
-                    }
-                }
-            });
+            // The body remains visible during the collapse animation. The header
+            // response supplies the activation, while its state is the destination.
+            let state = egui::collapsing_header::CollapsingState::load(
+                ui.ctx(),
+                reverb_defaults.header_response.id,
+            );
+            if let Some(state) = state {
+                self.record_hd_menu(
+                    &reverb_defaults.header_response,
+                    Hd500xField::ReverbDefaultsPanel,
+                    state.is_open(),
+                );
+            }
             ui.label("Reset five values to Vintage Pre defaults.");
-            if self.hd_button(
+            if let Some(input) = self.hd_button(
                 ui,
                 "replace-octave-fuzz-vintage-pre",
                 "Replace Octave Fuzz with Vintage Pre defaults",
             ) {
-                let index = self.hd_selected.expect("selected HD file");
-                match pod_preset::HdFxSlot::new(self.hd_effect_slot) {
-                    Ok(slot) => match Session::initial_rig()
-                        .replace_hd_octave_fuzz_with_vintage_pre_defaults(
-                            &mut self.hd_library,
-                            index,
-                            slot,
-                        ) {
-                        Ok(()) => {
-                            self.hd_message = "Replaced this offline effect with Vintage Pre defaults. Nothing was sent; save a new copy to keep the change.".into();
-                        }
-                        Err(error) => self.hd_message = hd_rejection_text(&error),
+                self.replace_hd_model(
+                    input,
+                    Hd500xDefaultGroup::Fixed,
+                    pod_preset::HD_VINTAGE_PRE_MODEL_ID,
+                    "Vintage Pre",
+                    |library, index, slot| {
+                        Session::initial_rig()
+                            .replace_hd_octave_fuzz_with_vintage_pre_defaults(library, index, slot)
                     },
-                    Err(error) => self.hd_message = error.detail(),
-                }
+                );
             }
             ui.label("Reset five values to Screamer defaults.");
-            if self.hd_button(
+            if let Some(input) = self.hd_button(
                 ui,
                 "replace-octave-fuzz-screamer",
                 "Replace Octave Fuzz with Screamer defaults",
             ) {
-                let index = self.hd_selected.expect("selected HD file");
-                match pod_preset::HdFxSlot::new(self.hd_effect_slot) {
-                    Ok(slot) => match Session::initial_rig()
-                        .replace_hd_octave_fuzz_with_screamer_defaults(
-                            &mut self.hd_library,
-                            index,
-                            slot,
-                        ) {
-                        Ok(()) => {
-                            self.hd_message = "Replaced this offline effect with Screamer defaults. Nothing was sent; save a new copy to keep the change.".into();
-                        }
-                        Err(error) => self.hd_message = hd_rejection_text(&error),
+                self.replace_hd_model(
+                    input,
+                    Hd500xDefaultGroup::Fixed,
+                    pod_preset::HdType1Control::Screamer(pod_preset::ScreamerControl::Drive)
+                        .model_id(),
+                    "Screamer",
+                    |library, index, slot| {
+                        Session::initial_rig()
+                            .replace_hd_octave_fuzz_with_screamer_defaults(library, index, slot)
                     },
-                    Err(error) => self.hd_message = error.detail(),
-                }
+                );
             }
             ui.label("Reset five values to Sub Octave Fuzz defaults.");
-            if self.hd_button(
+            if let Some(input) = self.hd_button(
                 ui,
                 "replace-octave-fuzz-sub-octave-fuzz",
                 "Replace Octave Fuzz with Sub Octave Fuzz defaults",
             ) {
-                let index = self.hd_selected.expect("selected HD file");
-                match pod_preset::HdFxSlot::new(self.hd_effect_slot) {
-                    Ok(slot) => match Session::initial_rig()
-                        .replace_hd_octave_fuzz_with_sub_octave_fuzz_defaults(
-                            &mut self.hd_library,
-                            index,
-                            slot,
-                        ) {
-                        Ok(()) => {
-                            self.hd_message = "Replaced this offline effect with Sub Octave Fuzz defaults. Nothing was sent; save a new copy to keep the change.".into();
-                        }
-                        Err(error) => self.hd_message = hd_rejection_text(&error),
+                self.replace_hd_model(
+                    input,
+                    Hd500xDefaultGroup::Fixed,
+                    pod_preset::HD_SUB_OCTAVE_FUZZ_MODEL_ID,
+                    "Sub Octave Fuzz",
+                    |library, index, slot| {
+                        Session::initial_rig().replace_hd_octave_fuzz_with_sub_octave_fuzz_defaults(
+                            library, index, slot,
+                        )
                     },
-                    Err(error) => self.hd_message = error.detail(),
-                }
+                );
             }
             ui.label("Replace with Noise Gate defaults.");
-            if self.hd_button(ui, "replace-octave-fuzz-noise-gate", "Noise Gate defaults") {
-                let index = self.hd_selected.expect("selected HD file");
-                match pod_preset::HdFxSlot::new(self.hd_effect_slot) {
-                    Ok(slot) => match Session::initial_rig()
-                        .replace_hd_octave_fuzz_with_noise_gate_defaults(
-                            &mut self.hd_library,
-                            index,
-                            slot,
-                        ) {
-                        Ok(()) => {
-                            self.hd_message = "Replaced this offline effect with Noise Gate defaults. Nothing was sent; save a new copy to keep the change.".into();
-                        }
-                        Err(error) => self.hd_message = hd_rejection_text(&error),
+            if let Some(input) =
+                self.hd_button(ui, "replace-octave-fuzz-noise-gate", "Noise Gate defaults")
+            {
+                self.replace_hd_model(
+                    input,
+                    Hd500xDefaultGroup::Fixed,
+                    pod_preset::HD_NOISE_GATE_MODEL_ID,
+                    "Noise Gate",
+                    |library, index, slot| {
+                        Session::initial_rig()
+                            .replace_hd_octave_fuzz_with_noise_gate_defaults(library, index, slot)
                     },
-                    Err(error) => self.hd_message = error.detail(),
-                }
+                );
             }
             ui.label("Additional source-derived distortion/fuzz defaults");
-            egui::ComboBox::from_id_salt("hd-octave-fuzz-default-target")
+            let field = Hd500xField::DefaultModel {
+                group: Hd500xDefaultGroup::Distortion,
+                slot: self.hd_effect_slot as u8,
+            };
+            let menu = egui::ComboBox::from_id_salt("hd-octave-fuzz-default-target")
                 .selected_text(self.hd_default_target.label())
                 .show_ui(ui, |ui| {
                     for target in pod_preset::HdDistortionDefault::ALL {
-                        ui.selectable_value(&mut self.hd_default_target, target, target.label());
+                        let option =
+                            hd_option(ui, &mut self.hd_default_target, target, target.label());
+                        self.record_hd_option(&option, Hd500xEdit::Select, field, |value| {
+                            Some(Hd500xValue::Model(value.model_id()))
+                        });
                     }
                 });
-            if self.hd_button(
+            self.record_hd_menu(&menu.response, field, menu.inner.is_some());
+            if let Some(input) = self.hd_button(
                 ui,
                 "replace-octave-fuzz-admitted-default",
                 "Apply selected source defaults",
             ) {
-                let index = self.hd_selected.expect("selected HD file");
-                match pod_preset::HdFxSlot::new(self.hd_effect_slot) {
-                    Ok(slot) => match Session::initial_rig()
-                        .replace_hd_octave_fuzz_with_admitted_defaults(
-                            &mut self.hd_library,
-                            index,
-                            slot,
-                            self.hd_default_target,
-                        ) {
-                        Ok(()) => {
-                            self.hd_message = format!(
-                                "Replaced this offline effect with {} defaults. Nothing was sent; save a new copy to keep the change.",
-                                self.hd_default_target.label()
-                            );
-                        }
-                        Err(error) => self.hd_message = hd_rejection_text(&error),
+                let target = self.hd_default_target;
+                self.replace_hd_model(
+                    input,
+                    Hd500xDefaultGroup::Distortion,
+                    target.model_id(),
+                    target.label(),
+                    |library, index, slot| {
+                        Session::initial_rig().replace_hd_octave_fuzz_with_admitted_defaults(
+                            library, index, slot, target,
+                        )
                     },
-                    Err(error) => self.hd_message = error.detail(),
-                }
+                );
             }
             ui.label("Additional source-derived dynamics / FX defaults");
-            egui::ComboBox::from_id_salt("hd-octave-fuzz-dynamics-default-target")
+            let field = Hd500xField::DefaultModel {
+                group: Hd500xDefaultGroup::Dynamics,
+                slot: self.hd_effect_slot as u8,
+            };
+            let menu = egui::ComboBox::from_id_salt("hd-octave-fuzz-dynamics-default-target")
                 .selected_text(self.hd_dynamics_default_target.label())
                 .show_ui(ui, |ui| {
                     for target in pod_preset::HdDynamicsDefault::ALL {
-                        ui.selectable_value(
+                        let option = hd_option(
+                            ui,
                             &mut self.hd_dynamics_default_target,
                             target,
                             target.label(),
                         );
+                        self.record_hd_option(&option, Hd500xEdit::Select, field, |value| {
+                            Some(Hd500xValue::Model(value.model_id()))
+                        });
                     }
                 });
-            if self.hd_button(
+            self.record_hd_menu(&menu.response, field, menu.inner.is_some());
+            if let Some(input) = self.hd_button(
                 ui,
                 "replace-octave-fuzz-admitted-dynamics-default",
                 "Apply selected dynamics / FX defaults",
             ) {
-                let index = self.hd_selected.expect("selected HD file");
-                match pod_preset::HdFxSlot::new(self.hd_effect_slot) {
-                    Ok(slot) => match Session::initial_rig()
-                        .replace_hd_octave_fuzz_with_admitted_dynamics_defaults(
-                            &mut self.hd_library,
-                            index,
-                            slot,
-                            self.hd_dynamics_default_target,
-                        ) {
-                        Ok(()) => {
-                            self.hd_message = format!(
-                                "Replaced this offline effect with {} defaults. Nothing was sent; save a new copy to keep the change.",
-                                self.hd_dynamics_default_target.label()
-                            );
-                        }
-                        Err(error) => self.hd_message = hd_rejection_text(&error),
+                let target = self.hd_dynamics_default_target;
+                self.replace_hd_model(
+                    input,
+                    Hd500xDefaultGroup::Dynamics,
+                    target.model_id(),
+                    target.label(),
+                    |library, index, slot| {
+                        Session::initial_rig()
+                            .replace_hd_octave_fuzz_with_admitted_dynamics_defaults(
+                                library, index, slot, target,
+                            )
                     },
-                    Err(error) => self.hd_message = error.detail(),
-                }
+                );
             }
             ui.separator();
         }
@@ -1068,11 +1110,39 @@ impl HdEditor {
             })
             .collect();
         for (index, label) in rows {
-            if ui
-                .selectable_label(self.hd_selected == Some(index), label)
-                .clicked()
-            {
+            let row = ui.selectable_label(self.hd_selected == Some(index), label);
+            #[cfg(test)]
+            if index == 0 {
+                self.hd_buttons.insert("hd-library-first", row.rect);
+            }
+            if let Some(input) = interaction::button_input(&row) {
+                let old = self.hd_selected.and_then(hd_library_index);
+                let new = hd_library_index(index);
+                // Reselecting resets the FX slot, control selectors and draft values.
+                let controls = |editor: &Self| {
+                    (
+                        editor.hd_effect_slot,
+                        editor.hd_control,
+                        editor.hd_mapped_control,
+                        editor.hd_control_percent,
+                        editor.hd_numeric_control,
+                        editor.hd_numeric_value,
+                    )
+                };
+                let previous_controls = controls(self);
+                let had_staged_choice = self.has_staged_choice();
                 self.select_hd_file(index);
+                let unchanged =
+                    old == new && !had_staged_choice && previous_controls == controls(self);
+                self.record_hd(
+                    input,
+                    hd_edit(Hd500xEdit::Select, Hd500xField::LibraryEntry, old, new),
+                    if unchanged {
+                        Disposition::NoOp
+                    } else {
+                        Disposition::Applied
+                    },
+                );
             }
         }
 
@@ -1087,32 +1157,17 @@ impl HdEditor {
         match &file {
             HdEditFile::H5ep(preset) => {
                 ui.label("Single preset. Source header and unmapped body bytes are preserved.");
-                let old_slot = self.hd_effect_slot;
                 let slider =
-                    ui.add(egui::Slider::new(&mut self.hd_effect_slot, 0..=7).text("Effect slot"));
+                    interaction::configured_slider(ui, &mut self.hd_effect_slot, 0..=7, |slider| {
+                        slider.text("Effect slot")
+                    });
                 #[cfg(test)]
-                self.hd_buttons.insert("hd-effect-slot", slider.rect);
-                if slider.drag_stopped() || !slider.dragged() {
-                    self.effect_slot_drag = None;
-                }
-                if slider.changed() && self.hd_effect_slot != old_slot {
-                    let operation = self
-                        .effect_slot_drag
-                        .clone()
-                        .unwrap_or_else(|| self.log_operation());
-                    operation.ui(
-                        Control::HdEffectSlot,
-                        UiAction::Dial {
-                            old: old_slot as i32,
-                            new: self.hd_effect_slot as i32,
-                        },
-                        Disposition::Applied,
-                    );
-                    if slider.dragged() {
-                        self.effect_slot_drag = Some(operation);
-                    }
-                }
-                if slider.changed() {
+                self.hd_buttons
+                    .insert("hd-effect-slot", slider.response.rect);
+                self.record_hd_slider(&slider, Hd500xField::EffectSlot, |value| {
+                    Hd500xValue::Index(value as u32)
+                });
+                if slider.response.changed() {
                     if self.hd_type9_pending.take().is_some() {
                         self.hd_message =
                             "Cleared the staged type-9 choice after changing FX slot.".into();
@@ -1273,6 +1328,13 @@ impl HdEditor {
                 if pod_preset::hd_type8_choice_key(model_id).is_some() {
                     let slot = pod_preset::HdFxSlot::new(self.hd_effect_slot)
                         .expect("the visible FX slot slider is bounded to 0..=7");
+                    let field = Hd500xField::Choice {
+                        slot: slot.index() as u8,
+                        model: model_id,
+                        key: pod_preset::hd_type8_choice_key(model_id)
+                            .expect("admitted choice model"),
+                        choices: Hd500xChoices::Type8,
+                    };
                     let value = preset.hd_type8_choice_value(slot);
                     let staged = self.hd_type8_pending.filter(|pending| {
                         pending.file_index == index
@@ -1301,7 +1363,7 @@ impl HdEditor {
                         |pending| format!("{} · staged", pending.choice.label()),
                     );
                     ui.label("Recovered type-8 two-choice control");
-                    let _response = egui::ComboBox::from_id_salt((
+                    let menu = egui::ComboBox::from_id_salt((
                         "hd-type8-choice",
                         index,
                         self.hd_effect_slot,
@@ -1316,11 +1378,8 @@ impl HdEditor {
                             ),
                             |ui| {
                                 for choice in pod_preset::HdType8Choice::ALL {
-                                    let response = ui.selectable_value(
-                                        &mut selected,
-                                        Some(choice),
-                                        choice.label(),
-                                    );
+                                    let option =
+                                        hd_option(ui, &mut selected, Some(choice), choice.label());
                                     #[cfg(test)]
                                     self.hd_buttons.insert(
                                         match choice {
@@ -1331,18 +1390,27 @@ impl HdEditor {
                                                 "hd-type8-choice-option-1"
                                             }
                                         },
-                                        response.rect,
+                                        option.response.rect,
                                     );
-                                    if response.changed() {
+                                    self.record_hd_option(
+                                        &option,
+                                        Hd500xEdit::Stage,
+                                        field,
+                                        |value| {
+                                            value.map(|choice| Hd500xValue::Choice(choice.index()))
+                                        },
+                                    );
+                                    if option.response.changed() {
                                         self.stage_hd_type8_choice(index, slot, model_id, choice);
                                     }
                                 }
                             },
                         );
                     });
+                    self.record_hd_menu(&menu.response, field, menu.inner.is_some());
                     #[cfg(test)]
                     self.hd_buttons
-                        .insert("hd-type8-choice-combo", _response.response.rect);
+                        .insert("hd-type8-choice-combo", menu.response.rect);
                     ui.label("Choice labels are neutral. Imported unknown values are preserved until you choose an explicit value.");
                     if matches!(value, pod_preset::HdType8ChoiceValue::NonFinite(_)) {
                         ui.label("A non-finite imported value cannot be replaced by this editor operation.");
@@ -1351,6 +1419,13 @@ impl HdEditor {
                 if pod_preset::hd_type9_choice_key(model_id).is_some() {
                     let slot = pod_preset::HdFxSlot::new(self.hd_effect_slot)
                         .expect("the visible FX slot slider is bounded to 0..=7");
+                    let field = Hd500xField::Choice {
+                        slot: slot.index() as u8,
+                        model: model_id,
+                        key: pod_preset::hd_type9_choice_key(model_id)
+                            .expect("admitted choice model"),
+                        choices: Hd500xChoices::Type9,
+                    };
                     let value = preset.hd_type9_choice_value(slot);
                     let staged = self.hd_type9_pending.filter(|pending| {
                         pending.file_index == index
@@ -1380,7 +1455,7 @@ impl HdEditor {
                         |pending| format!("{} · staged", pending.choice.label()),
                     );
                     ui.label("Recovered type-9 choice");
-                    let _response = egui::ComboBox::from_id_salt((
+                    let menu = egui::ComboBox::from_id_salt((
                         "hd-type9-choice",
                         index,
                         self.hd_effect_slot,
@@ -1395,11 +1470,8 @@ impl HdEditor {
                             ),
                             |ui| {
                                 for choice in pod_preset::HdType9Choice::ALL {
-                                    let response = ui.selectable_value(
-                                        &mut selected,
-                                        Some(choice),
-                                        choice.label(),
-                                    );
+                                    let option =
+                                        hd_option(ui, &mut selected, Some(choice), choice.label());
                                     #[cfg(test)]
                                     self.hd_buttons.insert(
                                         match choice {
@@ -1413,18 +1485,27 @@ impl HdEditor {
                                                 "hd-type9-choice-option-2"
                                             }
                                         },
-                                        response.rect,
+                                        option.response.rect,
                                     );
-                                    if response.changed() {
+                                    self.record_hd_option(
+                                        &option,
+                                        Hd500xEdit::Stage,
+                                        field,
+                                        |value| {
+                                            value.map(|choice| Hd500xValue::Choice(choice.index()))
+                                        },
+                                    );
+                                    if option.response.changed() {
                                         self.stage_hd_type9_choice(index, slot, model_id, choice);
                                     }
                                 }
                             },
                         );
                     });
+                    self.record_hd_menu(&menu.response, field, menu.inner.is_some());
                     #[cfg(test)]
                     self.hd_buttons
-                        .insert("hd-type9-choice-combo", _response.response.rect);
+                        .insert("hd-type9-choice-combo", menu.response.rect);
                     ui.label("Choice labels are neutral. Imported unknown values are preserved until you choose an explicit value.");
                     if matches!(value, pod_preset::HdType9ChoiceValue::NonFinite(_)) {
                         ui.label("A non-finite imported value cannot be replaced by this editor operation.");
@@ -1432,6 +1513,13 @@ impl HdEditor {
                 }
                 if pod_preset::hd_type10_choice_key(model_id).is_some() {
                     let slot = pod_preset::HdFxSlot::new(self.hd_effect_slot).unwrap();
+                    let field = Hd500xField::Choice {
+                        slot: slot.index() as u8,
+                        model: model_id,
+                        key: pod_preset::hd_type10_choice_key(model_id)
+                            .expect("admitted choice model"),
+                        choices: Hd500xChoices::Type10,
+                    };
                     let value = preset.hd_type10_choice_value(slot);
                     let staged = self.hd_type10_pending.filter(|p| {
                         p.file_index == index && p.slot == slot && p.model_id == model_id
@@ -1457,7 +1545,7 @@ impl HdEditor {
                         |p| format!("{} · staged", p.choice.label()),
                     );
                     ui.label("Recovered type-10 choice");
-                    let _response = egui::ComboBox::from_id_salt((
+                    let menu = egui::ComboBox::from_id_salt((
                         "hd-type10-choice",
                         index,
                         self.hd_effect_slot,
@@ -1472,11 +1560,8 @@ impl HdEditor {
                             ),
                             |ui| {
                                 for choice in pod_preset::HdType10Choice::ALL {
-                                    let r = ui.selectable_value(
-                                        &mut selected,
-                                        Some(choice),
-                                        choice.label(),
-                                    );
+                                    let option =
+                                        hd_option(ui, &mut selected, Some(choice), choice.label());
                                     #[cfg(test)]
                                     self.hd_buttons.insert(
                                         if choice.index() == 0 {
@@ -1484,18 +1569,27 @@ impl HdEditor {
                                         } else {
                                             "hd-type10-choice-option-1"
                                         },
-                                        r.rect,
+                                        option.response.rect,
                                     );
-                                    if r.changed() {
+                                    self.record_hd_option(
+                                        &option,
+                                        Hd500xEdit::Stage,
+                                        field,
+                                        |value| {
+                                            value.map(|choice| Hd500xValue::Choice(choice.index()))
+                                        },
+                                    );
+                                    if option.response.changed() {
                                         self.stage_hd_type10_choice(index, slot, model_id, choice);
                                     }
                                 }
                             },
                         );
                     });
+                    self.record_hd_menu(&menu.response, field, menu.inner.is_some());
                     #[cfg(test)]
                     self.hd_buttons
-                        .insert("hd-type10-choice-combo", _response.response.rect);
+                        .insert("hd-type10-choice-combo", menu.response.rect);
                     ui.label("Choice labels are neutral; the selected value is preserved as an opaque float word.");
                     if matches!(value, pod_preset::HdType10ChoiceValue::NonFinite(_)) {
                         ui.label("A non-finite imported value cannot be replaced by this editor operation.");
@@ -1505,6 +1599,12 @@ impl HdEditor {
                     let control = *control;
                     let slot = pod_preset::HdFxSlot::new(self.hd_effect_slot)
                         .expect("the visible FX slot slider is bounded to 0..=7");
+                    let field = Hd500xField::Choice {
+                        slot: slot.index() as u8,
+                        model: model_id,
+                        key: control.key(),
+                        choices: Hd500xChoices::Type11,
+                    };
                     let value = preset.hd_type11_choice_value(slot, control);
                     let pending_key = (index, slot, control);
                     let staged = self.hd_type11_pending.get(&pending_key).copied();
@@ -1530,7 +1630,7 @@ impl HdEditor {
                         |pending| format!("{} · staged", pending.choice.label()),
                     );
                     ui.label(format!("Recovered type-11 menu · {}", control.label()));
-                    let _combo = egui::ComboBox::from_id_salt((
+                    let menu = egui::ComboBox::from_id_salt((
                         "hd-type11-choice",
                         index,
                         self.hd_effect_slot,
@@ -1546,17 +1646,22 @@ impl HdEditor {
                             ),
                             |ui| {
                                 for choice in pod_preset::HdType11Choice::ALL {
-                                    let response = ui.selectable_value(
-                                        &mut selected,
-                                        Some(choice),
-                                        choice.label(),
-                                    );
+                                    let option =
+                                        hd_option(ui, &mut selected, Some(choice), choice.label());
                                     #[cfg(test)]
                                     self.hd_buttons.insert(
                                         hd_type11_option_button(control, choice),
-                                        response.rect,
+                                        option.response.rect,
                                     );
-                                    if response.changed() {
+                                    self.record_hd_option(
+                                        &option,
+                                        Hd500xEdit::Stage,
+                                        field,
+                                        |value| {
+                                            value.map(|choice| Hd500xValue::Choice(choice.index()))
+                                        },
+                                    );
+                                    if option.response.changed() {
                                         self.stage_hd_type11_choice(
                                             index, slot, model_id, control, choice,
                                         );
@@ -1565,9 +1670,10 @@ impl HdEditor {
                             },
                         );
                     });
+                    self.record_hd_menu(&menu.response, field, menu.inner.is_some());
                     #[cfg(test)]
                     self.hd_buttons
-                        .insert(hd_type11_combo_button(control), _combo.response.rect);
+                        .insert(hd_type11_combo_button(control), menu.response.rect);
                     ui.label(
                         "Choice labels are neutral. Each admitted key is staged independently.",
                     );
@@ -1576,21 +1682,29 @@ impl HdEditor {
                     }
                     if let Some(pending) = staged {
                         ui.horizontal(|ui| {
-                            if self.hd_button(
+                            if let Some(input) = self.hd_button(
                                 ui,
                                 hd_type11_apply_button(control),
                                 "Apply offline choice",
                             ) {
-                                self.apply_hd_type11_choice(pending);
+                                self.resolve_hd_choice(
+                                    input,
+                                    PendingChoice::Type11(pending),
+                                    ChoiceDecision::Apply,
+                                    Hd500xSurface::Editor,
+                                );
                             }
-                            if self.hd_button(
+                            if let Some(input) = self.hd_button(
                                 ui,
                                 hd_type11_discard_button(control),
                                 "Discard staged choice",
                             ) {
-                                self.hd_type11_pending.remove(&pending_key);
-                                self.hd_message =
-                                    format!("Discarded the staged {} choice.", control.label());
+                                self.resolve_hd_choice(
+                                    input,
+                                    PendingChoice::Type11(pending),
+                                    ChoiceDecision::Discard,
+                                    Hd500xSurface::Editor,
+                                );
                             }
                         });
                     }
@@ -1598,6 +1712,12 @@ impl HdEditor {
                 for control in pod_preset::HdType12Control::for_model(model_id) {
                     let slot =
                         pod_preset::HdFxSlot::new(self.hd_effect_slot).expect("bounded FX slot");
+                    let field = Hd500xField::Choice {
+                        slot: slot.index() as u8,
+                        model: model_id,
+                        key: control.key(),
+                        choices: Hd500xChoices::Type12,
+                    };
                     let value = preset.hd_type12_choice_value(slot, *control);
                     let pending_key = (index, slot, *control);
                     let staged = self.hd_type12_pending.get(&pending_key).copied();
@@ -1623,7 +1743,7 @@ impl HdEditor {
                         |pending| format!("{} · staged", pending.choice.label()),
                     );
                     ui.label("Recovered type-12 menu · neutral Choice0/Choice1");
-                    let _combo = egui::ComboBox::from_id_salt((
+                    let menu = egui::ComboBox::from_id_salt((
                         "hd-type12-choice",
                         index,
                         self.hd_effect_slot,
@@ -1639,15 +1759,22 @@ impl HdEditor {
                             ),
                             |ui| {
                                 for choice in pod_preset::HdType12Choice::ALL {
-                                    let r = ui.selectable_value(
-                                        &mut selected,
-                                        Some(choice),
-                                        choice.label(),
-                                    );
+                                    let option =
+                                        hd_option(ui, &mut selected, Some(choice), choice.label());
                                     #[cfg(test)]
-                                    self.hd_buttons
-                                        .insert(hd_type12_option_button(choice), r.rect);
-                                    if r.changed() {
+                                    self.hd_buttons.insert(
+                                        hd_type12_option_button(choice),
+                                        option.response.rect,
+                                    );
+                                    self.record_hd_option(
+                                        &option,
+                                        Hd500xEdit::Stage,
+                                        field,
+                                        |value| {
+                                            value.map(|choice| Hd500xValue::Choice(choice.index()))
+                                        },
+                                    );
+                                    if option.response.changed() {
                                         self.stage_hd_type12_choice(
                                             index, slot, model_id, *control, choice,
                                         );
@@ -1656,25 +1783,36 @@ impl HdEditor {
                             },
                         );
                     });
+                    self.record_hd_menu(&menu.response, field, menu.inner.is_some());
                     #[cfg(test)]
                     self.hd_buttons
-                        .insert(hd_type12_combo_button(), _combo.response.rect);
+                        .insert(hd_type12_combo_button(), menu.response.rect);
                     if matches!(value, pod_preset::HdType12ChoiceValue::NonFinite(_)) {
                         ui.label("A non-finite imported value cannot be replaced by this editor operation.");
                     }
                     if let Some(pending) = staged {
                         ui.horizontal(|ui| {
-                            if self.hd_button(ui, hd_type12_apply_button(), "Apply offline choice")
+                            if let Some(input) =
+                                self.hd_button(ui, hd_type12_apply_button(), "Apply offline choice")
                             {
-                                self.apply_hd_type12_choice(pending);
+                                self.resolve_hd_choice(
+                                    input,
+                                    PendingChoice::Type12(pending),
+                                    ChoiceDecision::Apply,
+                                    Hd500xSurface::Editor,
+                                );
                             }
-                            if self.hd_button(
+                            if let Some(input) = self.hd_button(
                                 ui,
                                 hd_type12_discard_button(),
                                 "Discard staged choice",
                             ) {
-                                self.hd_type12_pending.remove(&pending_key);
-                                self.hd_message = "Discarded the staged type-12 choice.".into();
+                                self.resolve_hd_choice(
+                                    input,
+                                    PendingChoice::Type12(pending),
+                                    ChoiceDecision::Discard,
+                                    Hd500xSurface::Editor,
+                                );
                             }
                         });
                     }
@@ -1682,6 +1820,12 @@ impl HdEditor {
                 for control in pod_preset::HdType13Control::for_model(model_id) {
                     let slot =
                         pod_preset::HdFxSlot::new(self.hd_effect_slot).expect("bounded FX slot");
+                    let field = Hd500xField::Choice {
+                        slot: slot.index() as u8,
+                        model: model_id,
+                        key: control.key(),
+                        choices: Hd500xChoices::Type13,
+                    };
                     let value = preset.hd_type13_choice_value(slot, *control);
                     let pending_key = (index, slot, *control);
                     let staged = self.hd_type13_pending.get(&pending_key).copied();
@@ -1707,7 +1851,7 @@ impl HdEditor {
                         |pending| format!("{} · staged", pending.choice.label()),
                     );
                     ui.label("Static-derived type-0x0D menu · neutral Choice 0–3");
-                    let _combo = egui::ComboBox::from_id_salt((
+                    let menu = egui::ComboBox::from_id_salt((
                         "hd-type13-choice",
                         index,
                         self.hd_effect_slot,
@@ -1723,15 +1867,22 @@ impl HdEditor {
                             ),
                             |ui| {
                                 for choice in pod_preset::HdType13Choice::ALL {
-                                    let response = ui.selectable_value(
-                                        &mut selected,
-                                        Some(choice),
-                                        choice.label(),
-                                    );
+                                    let option =
+                                        hd_option(ui, &mut selected, Some(choice), choice.label());
                                     #[cfg(test)]
-                                    self.hd_buttons
-                                        .insert(hd_type13_option_button(choice), response.rect);
-                                    if response.changed() {
+                                    self.hd_buttons.insert(
+                                        hd_type13_option_button(choice),
+                                        option.response.rect,
+                                    );
+                                    self.record_hd_option(
+                                        &option,
+                                        Hd500xEdit::Stage,
+                                        field,
+                                        |value| {
+                                            value.map(|choice| Hd500xValue::Choice(choice.index()))
+                                        },
+                                    );
+                                    if option.response.changed() {
                                         self.stage_hd_type13_choice(
                                             index, slot, model_id, *control, choice,
                                         );
@@ -1740,26 +1891,37 @@ impl HdEditor {
                             },
                         );
                     });
+                    self.record_hd_menu(&menu.response, field, menu.inner.is_some());
                     #[cfg(test)]
                     self.hd_buttons
-                        .insert("hd-type13-choice-combo", _combo.response.rect);
+                        .insert("hd-type13-choice-combo", menu.response.rect);
                     ui.label("Values are the static-derived binary32 words; names, units, and physical mapping remain unknown.");
                     if matches!(value, pod_preset::HdType13ChoiceValue::NonFinite(_)) {
                         ui.label("A non-finite imported value cannot be replaced by this editor operation.");
                     }
                     if let Some(pending) = staged {
                         ui.horizontal(|ui| {
-                            if self.hd_button(ui, hd_type13_apply_button(), "Apply offline choice")
+                            if let Some(input) =
+                                self.hd_button(ui, hd_type13_apply_button(), "Apply offline choice")
                             {
-                                self.apply_hd_type13_choice(pending);
+                                self.resolve_hd_choice(
+                                    input,
+                                    PendingChoice::Type13(pending),
+                                    ChoiceDecision::Apply,
+                                    Hd500xSurface::Editor,
+                                );
                             }
-                            if self.hd_button(
+                            if let Some(input) = self.hd_button(
                                 ui,
                                 hd_type13_discard_button(),
                                 "Discard staged choice",
                             ) {
-                                self.hd_type13_pending.remove(&pending_key);
-                                self.hd_message = "Discarded the staged type-0x0D choice.".into();
+                                self.resolve_hd_choice(
+                                    input,
+                                    PendingChoice::Type13(pending),
+                                    ChoiceDecision::Discard,
+                                    Hd500xSurface::Editor,
+                                );
                             }
                         });
                     }
@@ -1767,6 +1929,12 @@ impl HdEditor {
                 for control in pod_preset::HdType19Control::for_model(model_id) {
                     let slot =
                         pod_preset::HdFxSlot::new(self.hd_effect_slot).expect("bounded FX slot");
+                    let field = Hd500xField::Choice {
+                        slot: slot.index() as u8,
+                        model: model_id,
+                        key: control.key(),
+                        choices: Hd500xChoices::Type19,
+                    };
                     let value = preset.hd_type19_choice_value(slot, *control);
                     let pending_key = (index, slot, *control);
                     let staged = self.hd_type19_pending.get(&pending_key).copied();
@@ -1792,7 +1960,7 @@ impl HdEditor {
                         |pending| format!("{} · staged", pending.choice.label()),
                     );
                     ui.label("Static-derived type-0x13 menu · neutral Choice 0–7");
-                    let _combo = egui::ComboBox::from_id_salt((
+                    let menu = egui::ComboBox::from_id_salt((
                         "hd-type19-choice",
                         index,
                         self.hd_effect_slot,
@@ -1809,15 +1977,22 @@ impl HdEditor {
                             ),
                             |ui| {
                                 for choice in pod_preset::HdType19Choice::ALL {
-                                    let response = ui.selectable_value(
-                                        &mut selected,
-                                        Some(choice),
-                                        choice.label(),
-                                    );
+                                    let option =
+                                        hd_option(ui, &mut selected, Some(choice), choice.label());
                                     #[cfg(test)]
-                                    self.hd_buttons
-                                        .insert(hd_type19_option_button(choice), response.rect);
-                                    if response.changed() {
+                                    self.hd_buttons.insert(
+                                        hd_type19_option_button(choice),
+                                        option.response.rect,
+                                    );
+                                    self.record_hd_option(
+                                        &option,
+                                        Hd500xEdit::Stage,
+                                        field,
+                                        |value| {
+                                            value.map(|choice| Hd500xValue::Choice(choice.index()))
+                                        },
+                                    );
+                                    if option.response.changed() {
                                         self.stage_hd_type19_choice(
                                             index, slot, model_id, *control, choice,
                                         );
@@ -1826,26 +2001,37 @@ impl HdEditor {
                             },
                         );
                     });
+                    self.record_hd_menu(&menu.response, field, menu.inner.is_some());
                     #[cfg(test)]
                     self.hd_buttons
-                        .insert("hd-type19-choice-combo", _combo.response.rect);
+                        .insert("hd-type19-choice-combo", menu.response.rect);
                     ui.label("Eight static-derived binary32 candidates; labels, units, and physical mapping remain unknown.");
                     if matches!(value, pod_preset::HdType19ChoiceValue::NonFinite(_)) {
                         ui.label("A non-finite imported value cannot be replaced by this editor operation.");
                     }
                     if let Some(pending) = staged {
                         ui.horizontal(|ui| {
-                            if self.hd_button(ui, hd_type19_apply_button(), "Apply offline choice")
+                            if let Some(input) =
+                                self.hd_button(ui, hd_type19_apply_button(), "Apply offline choice")
                             {
-                                self.apply_hd_type19_choice(pending);
+                                self.resolve_hd_choice(
+                                    input,
+                                    PendingChoice::Type19(pending),
+                                    ChoiceDecision::Apply,
+                                    Hd500xSurface::Editor,
+                                );
                             }
-                            if self.hd_button(
+                            if let Some(input) = self.hd_button(
                                 ui,
                                 hd_type19_discard_button(),
                                 "Discard staged choice",
                             ) {
-                                self.hd_type19_pending.remove(&pending_key);
-                                self.hd_message = "Discarded the staged type-0x13 choice.".into();
+                                self.resolve_hd_choice(
+                                    input,
+                                    PendingChoice::Type19(pending),
+                                    ChoiceDecision::Discard,
+                                    Hd500xSurface::Editor,
+                                );
                             }
                         });
                     }
@@ -1857,7 +2043,10 @@ impl HdEditor {
                             .is_some()
                 });
                 if has_mapped_type1 {
-                    egui::ComboBox::from_label("Recovered effect control")
+                    let field = Hd500xField::MappedSelector {
+                        slot: self.hd_effect_slot as u8,
+                    };
+                    let menu = egui::ComboBox::from_label("Recovered effect control")
                         .selected_text(format!(
                             "{} {}",
                             self.hd_mapped_control.model_label(),
@@ -1875,14 +2064,24 @@ impl HdEditor {
                                 {
                                     continue;
                                 }
-                                if ui
-                                    .selectable_value(
-                                        &mut self.hd_mapped_control,
-                                        control,
-                                        format!("{} {}", control.model_label(), control.label()),
-                                    )
-                                    .changed()
-                                {
+                                let option = hd_option(
+                                    ui,
+                                    &mut self.hd_mapped_control,
+                                    control,
+                                    format!("{} {}", control.model_label(), control.label()),
+                                );
+                                self.record_hd_option(
+                                    &option,
+                                    Hd500xEdit::Select,
+                                    field,
+                                    |value| {
+                                        Some(Hd500xValue::Index(u32::from(hd_catalog_index(
+                                            &pod_preset::HD_TYPE1_MAPPED_CONTROLS,
+                                            value,
+                                        ))))
+                                    },
+                                );
+                                if option.response.changed() {
                                     self.hd_control_percent = preset
                                         .hd_type1_mapped_control_percent(
                                             self.hd_effect_slot,
@@ -1892,19 +2091,54 @@ impl HdEditor {
                                 }
                             }
                         });
-                    ui.add(
-                        egui::Slider::new(&mut self.hd_control_percent, 0..=100).text(format!(
-                            "{} {}",
-                            self.hd_mapped_control.model_label(),
-                            self.hd_mapped_control.label()
+                    self.record_hd_menu(&menu.response, field, menu.inner.is_some());
+                    let parameter = Hd500xField::Parameter {
+                        slot: self.hd_effect_slot as u8,
+                        parameter: Hd500xParameter::Mapped(hd_catalog_index(
+                            &pod_preset::HD_TYPE1_MAPPED_CONTROLS,
+                            self.hd_mapped_control,
                         )),
+                    };
+                    let slider = interaction::configured_slider(
+                        ui,
+                        &mut self.hd_control_percent,
+                        0..=100,
+                        |slider| {
+                            slider.text(format!(
+                                "{} {}",
+                                self.hd_mapped_control.model_label(),
+                                self.hd_mapped_control.label()
+                            ))
+                        },
                     );
-                    if self.hd_button(ui, "apply-hd-mapped-type1-control", "Apply offline control")
+                    #[cfg(test)]
+                    self.hd_buttons
+                        .insert("hd-mapped-value", slider.response.rect);
+                    self.record_hd_slider(&slider, parameter, Hd500xValue::Percent);
+                    if let Some(input) =
+                        self.hd_button(ui, "apply-hd-mapped-type1-control", "Apply offline control")
                     {
-                        self.apply_hd_mapped_control(index);
+                        let old = preset
+                            .hd_type1_mapped_control_percent(
+                                self.hd_effect_slot,
+                                self.hd_mapped_control,
+                            )
+                            .map(Hd500xValue::Percent);
+                        let new = Some(Hd500xValue::Percent(self.hd_control_percent));
+                        let applied = self.apply_hd_mapped_control(index);
+                        self.record_hd_mutation(
+                            input,
+                            hd_edit(Hd500xEdit::Apply, parameter, old, new),
+                            index,
+                            &file,
+                            applied,
+                        );
                     }
                 } else {
-                    egui::ComboBox::from_label("Recovered control")
+                    let field = Hd500xField::Type1Selector {
+                        slot: self.hd_effect_slot as u8,
+                    };
+                    let menu = egui::ComboBox::from_label("Recovered control")
                         .selected_text(format!(
                             "{} {}",
                             self.hd_control.model_label(),
@@ -1919,33 +2153,73 @@ impl HdEditor {
                                 {
                                     continue;
                                 }
-                                if ui
-                                    .selectable_value(
-                                        &mut self.hd_control,
-                                        control,
-                                        format!("{} {}", control.model_label(), control.label()),
-                                    )
-                                    .changed()
-                                {
+                                let option = hd_option(
+                                    ui,
+                                    &mut self.hd_control,
+                                    control,
+                                    format!("{} {}", control.model_label(), control.label()),
+                                );
+                                self.record_hd_option(
+                                    &option,
+                                    Hd500xEdit::Select,
+                                    field,
+                                    |value| {
+                                        Some(Hd500xValue::Index(u32::from(hd_catalog_index(
+                                            &pod_preset::HdType1Control::ALL,
+                                            value,
+                                        ))))
+                                    },
+                                );
+                                if option.response.changed() {
                                     self.hd_control_percent = preset
                                         .hd_type1_control_percent(self.hd_effect_slot, control)
                                         .unwrap_or(0);
                                 }
                             }
                         });
+                    self.record_hd_menu(&menu.response, field, menu.inner.is_some());
                     if preset
                         .hd_type1_control_percent(self.hd_effect_slot, self.hd_control)
                         .is_some()
                     {
-                        ui.add(
-                            egui::Slider::new(&mut self.hd_control_percent, 0..=100).text(format!(
-                                "{} {}",
-                                self.hd_control.model_label(),
-                                self.hd_control.label()
-                            )),
+                        let parameter = Hd500xField::Parameter {
+                            slot: self.hd_effect_slot as u8,
+                            parameter: Hd500xParameter::Type1(hd_catalog_index(
+                                &pod_preset::HdType1Control::ALL,
+                                self.hd_control,
+                            ) as u8),
+                        };
+                        let slider = interaction::configured_slider(
+                            ui,
+                            &mut self.hd_control_percent,
+                            0..=100,
+                            |slider| {
+                                slider.text(format!(
+                                    "{} {}",
+                                    self.hd_control.model_label(),
+                                    self.hd_control.label()
+                                ))
+                            },
                         );
-                        if self.hd_button(ui, "apply-hd-drive", "Apply offline control") {
-                            self.apply_hd_control(index);
+                        #[cfg(test)]
+                        self.hd_buttons
+                            .insert("hd-percent-value", slider.response.rect);
+                        self.record_hd_slider(&slider, parameter, Hd500xValue::Percent);
+                        if let Some(input) =
+                            self.hd_button(ui, "apply-hd-drive", "Apply offline control")
+                        {
+                            let old = preset
+                                .hd_type1_control_percent(self.hd_effect_slot, self.hd_control)
+                                .map(Hd500xValue::Percent);
+                            let new = Some(Hd500xValue::Percent(self.hd_control_percent));
+                            let applied = self.apply_hd_control(index);
+                            self.record_hd_mutation(
+                                input,
+                                hd_edit(Hd500xEdit::Apply, parameter, old, new),
+                                index,
+                                &file,
+                                applied,
+                            );
                         }
                     } else {
                         ui.label(
@@ -1962,7 +2236,10 @@ impl HdEditor {
                             .hd_numeric_control_value(self.hd_effect_slot, *control)
                             .is_some()
                 }) {
-                    egui::ComboBox::from_label("Recovered numeric control")
+                    let field = Hd500xField::NumericSelector {
+                        slot: self.hd_effect_slot as u8,
+                    };
+                    let menu = egui::ComboBox::from_label("Recovered numeric control")
                         .selected_text(format!(
                             "{} {}",
                             self.hd_numeric_control.model_label(),
@@ -1980,76 +2257,175 @@ impl HdEditor {
                                 {
                                     continue;
                                 }
-                                if ui
-                                    .selectable_value(
-                                        &mut self.hd_numeric_control,
-                                        control,
-                                        format!("{} {}", control.model_label(), control.label()),
-                                    )
-                                    .changed()
-                                {
+                                let option = hd_option(
+                                    ui,
+                                    &mut self.hd_numeric_control,
+                                    control,
+                                    format!("{} {}", control.model_label(), control.label()),
+                                );
+                                self.record_hd_option(
+                                    &option,
+                                    Hd500xEdit::Select,
+                                    field,
+                                    |value| {
+                                        Some(Hd500xValue::Index(u32::from(hd_catalog_index(
+                                            &pod_preset::HD_NUMERIC_CONTROLS,
+                                            value,
+                                        ))))
+                                    },
+                                );
+                                if option.response.changed() {
                                     self.hd_numeric_value = preset
                                         .hd_numeric_control_value(self.hd_effect_slot, control)
                                         .unwrap_or(control.min());
                                 }
                             }
                         });
+                    self.record_hd_menu(&menu.response, field, menu.inner.is_some());
                     ui.label("Editor integer control values; source labels and bounds do not declare physical units.");
-                    ui.add(
-                        egui::Slider::new(
-                            &mut self.hd_numeric_value,
-                            self.hd_numeric_control.min()..=self.hd_numeric_control.max(),
-                        )
-                        .text(format!(
-                            "{} {}",
-                            self.hd_numeric_control.model_label(),
-                            self.hd_numeric_control.label()
-                        )),
+                    let parameter = Hd500xField::Parameter {
+                        slot: self.hd_effect_slot as u8,
+                        parameter: Hd500xParameter::Numeric(hd_catalog_index(
+                            &pod_preset::HD_NUMERIC_CONTROLS,
+                            self.hd_numeric_control,
+                        ) as u8),
+                    };
+                    let slider = interaction::configured_slider(
+                        ui,
+                        &mut self.hd_numeric_value,
+                        self.hd_numeric_control.min()..=self.hd_numeric_control.max(),
+                        |slider| {
+                            slider.text(format!(
+                                "{} {}",
+                                self.hd_numeric_control.model_label(),
+                                self.hd_numeric_control.label()
+                            ))
+                        },
                     );
-                    if self.hd_button(
+                    #[cfg(test)]
+                    self.hd_buttons
+                        .insert("hd-numeric-value", slider.response.rect);
+                    self.record_hd_slider(&slider, parameter, Hd500xValue::Integer);
+                    if let Some(input) = self.hd_button(
                         ui,
                         "apply-hd-numeric-control",
                         "Apply offline numeric control",
                     ) {
-                        self.apply_hd_numeric_control(index);
+                        let old = preset
+                            .hd_numeric_control_value(self.hd_effect_slot, self.hd_numeric_control)
+                            .map(Hd500xValue::Integer);
+                        let new = Some(Hd500xValue::Integer(self.hd_numeric_value));
+                        let applied = self.apply_hd_numeric_control(index);
+                        self.record_hd_mutation(
+                            input,
+                            hd_edit(Hd500xEdit::Apply, parameter, old, new),
+                            index,
+                            &file,
+                            applied,
+                        );
                     }
                 }
             }
             HdEditFile::H5es(setlist) => {
                 ui.label(format!("One setlist with {0} fixed preset entries. Extracted children become separate library items; the parent remains unchanged.", pod_preset::H5ES_PRESET_COUNT));
-                ui.add(egui::Slider::new(&mut self.hd_preset_index, 0..=63).text("Preset index"));
-                if self.hd_button(ui, "extract-hd-child", "Open child as separate preset") {
-                    match Session::initial_rig().extract_hd_editor_preset(
-                        &mut self.hd_library,
-                        index,
-                        0,
-                        self.hd_preset_index,
-                    ) {
-                        Ok(child) => self.select_hd_file(child.index),
-                        Err(error) => self.hd_message = hd_rejection_text(&error),
-                    }
+                let preset_slider = interaction::configured_slider(
+                    ui,
+                    &mut self.hd_preset_index,
+                    0..=63,
+                    |slider| slider.text("Preset index"),
+                );
+                self.record_hd_slider(&preset_slider, Hd500xField::PresetIndex, |value| {
+                    Hd500xValue::Index(value as u32)
+                });
+                if let Some(input) =
+                    self.hd_button(ui, "extract-hd-child", "Open child as separate preset")
+                {
+                    self.extract_hd_child(index, 0, input);
                 }
                 let _ = setlist;
             }
             HdEditFile::H5eb(bundle) => {
                 ui.label(format!("Bundle with {0} fixed setlists × {1} preset entries. Extracted children become separate library items; the parent remains unchanged.", pod_preset::H5EB_SETLIST_COUNT, pod_preset::H5ES_PRESET_COUNT));
-                ui.add(egui::Slider::new(&mut self.hd_setlist_index, 0..=7).text("Setlist index"));
-                ui.add(egui::Slider::new(&mut self.hd_preset_index, 0..=63).text("Preset index"));
-                if self.hd_button(ui, "extract-hd-child", "Open child as separate preset") {
-                    match Session::initial_rig().extract_hd_editor_preset(
-                        &mut self.hd_library,
-                        index,
-                        self.hd_setlist_index,
-                        self.hd_preset_index,
-                    ) {
-                        Ok(child) => self.select_hd_file(child.index),
-                        Err(error) => self.hd_message = hd_rejection_text(&error),
-                    }
+                let setlist_slider = interaction::configured_slider(
+                    ui,
+                    &mut self.hd_setlist_index,
+                    0..=7,
+                    |slider| slider.text("Setlist index"),
+                );
+                self.record_hd_slider(&setlist_slider, Hd500xField::SetlistIndex, |value| {
+                    Hd500xValue::Index(value as u32)
+                });
+                let preset_slider = interaction::configured_slider(
+                    ui,
+                    &mut self.hd_preset_index,
+                    0..=63,
+                    |slider| slider.text("Preset index"),
+                );
+                self.record_hd_slider(&preset_slider, Hd500xField::PresetIndex, |value| {
+                    Hd500xValue::Index(value as u32)
+                });
+                if let Some(input) =
+                    self.hd_button(ui, "extract-hd-child", "Open child as separate preset")
+                {
+                    self.extract_hd_child(index, self.hd_setlist_index, input);
                 }
                 let _ = bundle;
             }
         }
         ui.label(&self.hd_message);
+    }
+
+    fn replace_hd_model(
+        &mut self,
+        input: WidgetInput,
+        group: Hd500xDefaultGroup,
+        target: u32,
+        label: &str,
+        apply: impl FnOnce(&mut HdEditorLibrary, usize, pod_preset::HdFxSlot) -> Result<(), Rejection>,
+    ) {
+        let index = self.hd_selected.expect("selected HD file");
+        let disposition = match pod_preset::HdFxSlot::new(self.hd_effect_slot) {
+            Ok(slot) => match apply(&mut self.hd_library, index, slot) {
+                Ok(()) => {
+                    self.hd_message = format!(
+                        "Replaced this offline effect with {label} defaults. Nothing was sent; save a new copy to keep the change."
+                    );
+                    Disposition::Applied
+                }
+                Err(error) => {
+                    self.hd_message = hd_rejection_text(&error);
+                    Disposition::Failed
+                }
+            },
+            Err(error) => {
+                self.hd_message = error.detail();
+                Disposition::Blocked
+            }
+        };
+        self.record_hd_model_replacement(input, group, target, disposition);
+    }
+
+    fn extract_hd_child(&mut self, index: usize, setlist: usize, input: WidgetInput) {
+        let intent = Hd500xIntent::ExtractPreset {
+            setlist: setlist as u8,
+            preset: self.hd_preset_index as u8,
+        };
+        let disposition = match Session::initial_rig().extract_hd_editor_preset(
+            &mut self.hd_library,
+            index,
+            setlist,
+            self.hd_preset_index,
+        ) {
+            Ok(child) => {
+                self.select_hd_file(child.index);
+                Disposition::Applied
+            }
+            Err(error) => {
+                self.hd_message = hd_rejection_text(&error);
+                Disposition::Failed
+            }
+        };
+        self.record_hd(input, intent, disposition);
     }
 
     fn select_hd_file(&mut self, index: usize) {
@@ -2076,6 +2452,7 @@ impl HdEditor {
                 "Cleared a staged type-10 choice after changing HD file selection.".into();
         }
         self.hd_selected = Some(index);
+        self.hd_slider_drag = None;
         self.hd_effect_slot = 0;
         self.hd_control = self
             .hd_library
@@ -2154,7 +2531,7 @@ impl HdEditor {
             .unwrap_or(self.hd_numeric_control.min());
     }
 
-    fn apply_hd_control(&mut self, index: usize) {
+    fn apply_hd_control(&mut self, index: usize) -> bool {
         let result = Session::initial_rig().set_hd_type1_control_percent(
             &mut self.hd_library,
             index,
@@ -2162,6 +2539,7 @@ impl HdEditor {
             self.hd_control,
             self.hd_control_percent,
         );
+        let applied = result.is_ok();
         match result {
             Ok(()) => {
                 self.hd_message =
@@ -2169,9 +2547,10 @@ impl HdEditor {
             }
             Err(error) => self.hd_message = hd_rejection_text(&error),
         }
+        applied
     }
 
-    fn apply_hd_mapped_control(&mut self, index: usize) {
+    fn apply_hd_mapped_control(&mut self, index: usize) -> bool {
         let result = Session::initial_rig().set_hd_type1_mapped_control_percent(
             &mut self.hd_library,
             index,
@@ -2179,6 +2558,7 @@ impl HdEditor {
             self.hd_mapped_control,
             self.hd_control_percent,
         );
+        let applied = result.is_ok();
         match result {
             Ok(()) => {
                 self.hd_message =
@@ -2186,9 +2566,10 @@ impl HdEditor {
             }
             Err(error) => self.hd_message = hd_rejection_text(&error),
         }
+        applied
     }
 
-    fn apply_hd_numeric_control(&mut self, index: usize) {
+    fn apply_hd_numeric_control(&mut self, index: usize) -> bool {
         let result = Session::initial_rig().set_hd_numeric_control_value(
             &mut self.hd_library,
             index,
@@ -2196,6 +2577,7 @@ impl HdEditor {
             self.hd_numeric_control,
             self.hd_numeric_value,
         );
+        let applied = result.is_ok();
         match result {
             Ok(()) => {
                 self.hd_message =
@@ -2203,6 +2585,7 @@ impl HdEditor {
             }
             Err(error) => self.hd_message = hd_rejection_text(&error),
         }
+        applied
     }
 
     fn apply_hd_type9_choice(
@@ -2211,7 +2594,7 @@ impl HdEditor {
         slot: pod_preset::HdFxSlot,
         model_id: u32,
         choice: pod_preset::HdType9Choice,
-    ) {
+    ) -> Disposition {
         let current_model_id = self
             .hd_library
             .file(file_index)
@@ -2228,7 +2611,7 @@ impl HdEditor {
             }
             self.hd_message =
                 "Cleared a staged type-9 choice after its model context changed.".into();
-            return;
+            return Disposition::Blocked;
         }
         let result = Session::extension(ProductProfile::PodHd500x).and_then(|session| {
             session.set_hd_type9_choice(&mut self.hd_library, file_index, slot, choice)
@@ -2243,8 +2626,12 @@ impl HdEditor {
                     self.hd_type9_pending = None;
                 }
                 self.hd_message = "Applied the type-9 choice to this offline H5EP entry. Nothing was sent; save a new copy to keep the change.".into();
+                Disposition::Applied
             }
-            Err(error) => self.hd_message = hd_rejection_text(&error),
+            Err(error) => {
+                self.hd_message = hd_rejection_text(&error);
+                Disposition::Failed
+            }
         }
     }
 
@@ -2254,7 +2641,7 @@ impl HdEditor {
         slot: pod_preset::HdFxSlot,
         model_id: u32,
         choice: pod_preset::HdType8Choice,
-    ) {
+    ) -> Disposition {
         let current_model_id = self
             .hd_library
             .file(file_index)
@@ -2272,7 +2659,7 @@ impl HdEditor {
             }
             self.hd_message =
                 "Cleared a staged type-8 choice after its model context changed.".into();
-            return;
+            return Disposition::Blocked;
         }
         let result = Session::extension(ProductProfile::PodHd500x).and_then(|session| {
             session.set_hd_type8_choice(&mut self.hd_library, file_index, slot, choice)
@@ -2288,8 +2675,12 @@ impl HdEditor {
                     self.hd_type8_pending = None;
                 }
                 self.hd_message = "Applied the type-8 two-choice value to this offline H5EP entry. Nothing was sent; save a new copy to keep the change.".into();
+                Disposition::Applied
             }
-            Err(error) => self.hd_message = hd_rejection_text(&error),
+            Err(error) => {
+                self.hd_message = hd_rejection_text(&error);
+                Disposition::Failed
+            }
         }
     }
 
@@ -2299,7 +2690,7 @@ impl HdEditor {
         slot: pod_preset::HdFxSlot,
         model_id: u32,
         choice: pod_preset::HdType10Choice,
-    ) {
+    ) -> Disposition {
         let current = self.hd_library.file(file_index).and_then(|f| match f {
             HdEditFile::H5ep(p) => p.effect_model_id(slot.index()),
             _ => None,
@@ -2313,7 +2704,7 @@ impl HdEditor {
             }
             self.hd_message =
                 "Cleared a staged type-10 choice after its model context changed.".into();
-            return;
+            return Disposition::Blocked;
         }
         let result = Session::extension(ProductProfile::PodHd500x)
             .and_then(|s| s.set_hd_type10_choice(&mut self.hd_library, file_index, slot, choice));
@@ -2328,12 +2719,16 @@ impl HdEditor {
                     self.hd_type10_pending = None;
                 }
                 self.hd_message = "Applied the type-10 choice to this offline H5EP entry. Nothing was sent; save a new copy to keep the change.".into();
+                Disposition::Applied
             }
-            Err(error) => self.hd_message = hd_rejection_text(&error),
+            Err(error) => {
+                self.hd_message = hd_rejection_text(&error);
+                Disposition::Failed
+            }
         }
     }
 
-    fn apply_hd_type11_choice(&mut self, pending: PendingHdType11Choice) {
+    fn apply_hd_type11_choice(&mut self, pending: PendingHdType11Choice) -> Disposition {
         let key = (pending.file_index, pending.slot, pending.control);
         let current_model = self
             .hd_library
@@ -2352,7 +2747,7 @@ impl HdEditor {
                 "Cleared the staged {} choice after its model context changed.",
                 pending.control.label()
             );
-            return;
+            return Disposition::Blocked;
         }
         let result = Session::extension(ProductProfile::PodHd500x).and_then(|session| {
             session.set_hd_type11_choice(
@@ -2372,12 +2767,16 @@ impl HdEditor {
                     "Applied the {} menu value to this offline H5EP entry. Nothing was sent; save a new copy to keep the change.",
                     pending.control.label()
                 );
+                Disposition::Applied
             }
-            Err(error) => self.hd_message = hd_rejection_text(&error),
+            Err(error) => {
+                self.hd_message = hd_rejection_text(&error);
+                Disposition::Failed
+            }
         }
     }
 
-    fn apply_hd_type12_choice(&mut self, pending: PendingHdType12Choice) {
+    fn apply_hd_type12_choice(&mut self, pending: PendingHdType12Choice) -> Disposition {
         let key = (pending.file_index, pending.slot, pending.control);
         let current_model = self
             .hd_library
@@ -2391,7 +2790,7 @@ impl HdEditor {
             self.hd_type12_pending.remove(&key);
             self.hd_message =
                 "Cleared the staged type-12 choice after its model context changed.".into();
-            return;
+            return Disposition::Blocked;
         }
         let result = Session::extension(ProductProfile::PodHd500x).and_then(|session| {
             session.set_hd_type12_choice(
@@ -2408,12 +2807,16 @@ impl HdEditor {
                     self.hd_type12_pending.remove(&key);
                 }
                 self.hd_message = "Applied the type-12 menu value to this offline H5EP entry. Nothing was sent; save a new copy to keep the change.".into();
+                Disposition::Applied
             }
-            Err(error) => self.hd_message = hd_rejection_text(&error),
+            Err(error) => {
+                self.hd_message = hd_rejection_text(&error);
+                Disposition::Failed
+            }
         }
     }
 
-    fn apply_hd_type13_choice(&mut self, pending: PendingHdType13Choice) {
+    fn apply_hd_type13_choice(&mut self, pending: PendingHdType13Choice) -> Disposition {
         let key = (pending.file_index, pending.slot, pending.control);
         let current_model = self
             .hd_library
@@ -2427,7 +2830,7 @@ impl HdEditor {
             self.hd_type13_pending.remove(&key);
             self.hd_message =
                 "Cleared the staged type-0x0D choice after its model context changed.".into();
-            return;
+            return Disposition::Blocked;
         }
         let result = Session::extension(ProductProfile::PodHd500x).and_then(|session| {
             session.set_hd_type13_choice(
@@ -2444,8 +2847,12 @@ impl HdEditor {
                     self.hd_type13_pending.remove(&key);
                 }
                 self.hd_message = "Applied the static-derived type-0x0D choice to this offline H5EP entry. Nothing was sent; save a new copy to keep the change.".into();
+                Disposition::Applied
             }
-            Err(error) => self.hd_message = hd_rejection_text(&error),
+            Err(error) => {
+                self.hd_message = hd_rejection_text(&error);
+                Disposition::Failed
+            }
         }
     }
 
@@ -2472,7 +2879,7 @@ impl HdEditor {
         );
     }
 
-    fn apply_hd_type19_choice(&mut self, pending: PendingHdType19Choice) {
+    fn apply_hd_type19_choice(&mut self, pending: PendingHdType19Choice) -> Disposition {
         let key = (pending.file_index, pending.slot, pending.control);
         let current_model = self
             .hd_library
@@ -2486,7 +2893,7 @@ impl HdEditor {
             self.hd_type19_pending.remove(&key);
             self.hd_message =
                 "Cleared the staged type-0x13 choice after its model context changed.".into();
-            return;
+            return Disposition::Blocked;
         }
         let result = Session::extension(ProductProfile::PodHd500x).and_then(|session| {
             session.set_hd_type19_choice(
@@ -2503,8 +2910,12 @@ impl HdEditor {
                     self.hd_type19_pending.remove(&key);
                 }
                 self.hd_message = "Applied the static-derived type-0x13 choice to this offline H5EP entry. Nothing was sent; save a new copy to keep the change.".into();
+                Disposition::Applied
             }
-            Err(error) => self.hd_message = hd_rejection_text(&error),
+            Err(error) => {
+                self.hd_message = hd_rejection_text(&error);
+                Disposition::Failed
+            }
         }
     }
 
@@ -2624,18 +3035,39 @@ impl HdEditor {
         });
     }
 
+    #[cfg(test)]
     pub(super) fn load_hd_editor_file(&mut self, services: &mut EditorServices<'_>) {
+        self.open_hd_file(services, WidgetInput::Other);
+    }
+
+    fn open_hd_file(&mut self, services: &mut EditorServices<'_>, input: WidgetInput) {
+        let command = Hd500xFileCommand::Open;
         let operation = self.log_operation();
-        operation.ui(Control::HdOpenFile, UiAction::Button, Disposition::Accepted);
+        record_hd_file(
+            &operation,
+            input,
+            command,
+            Hd500xFilePhase::Requested,
+            Disposition::Accepted,
+        );
         let Some(path) = services.dialogs.open_pod_tone() else {
-            operation.ui(
-                Control::HdOpenFile,
-                UiAction::Button,
+            record_hd_file(
+                &operation,
+                input,
+                command,
+                Hd500xFilePhase::Picker,
                 Disposition::Cancelled,
             );
             self.hd_message = "Load cancelled. No file was read.".into();
             return;
         };
+        record_hd_file(
+            &operation,
+            input,
+            command,
+            Hd500xFilePhase::Picker,
+            Disposition::Accepted,
+        );
         let bytes = pod_preset::read_regular_hd_editor_file(pod_preset::path_facts(&path), || {
             pod_preset::open_regular_file(&path)
         });
@@ -2643,9 +3075,11 @@ impl HdEditor {
             self.import_hd_bytes(bytes)
                 .map_err(pod_preset::ToneError::format)
         });
-        operation.ui(
-            Control::HdOpenFile,
-            UiAction::Button,
+        record_hd_file(
+            &operation,
+            input,
+            command,
+            Hd500xFilePhase::Completed,
             if result.is_ok() {
                 Disposition::Applied
             } else {
@@ -2667,25 +3101,53 @@ impl HdEditor {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(super) fn write_hd_copy(
         &mut self,
         services: &mut EditorServices<'_>,
         index: usize,
     ) -> bool {
-        let Some(file) = self.hd_library.file(index) else {
-            self.hd_message = "Select an HD Edit file before saving a copy.".into();
+        self.save_hd_file(
+            services,
+            Some(index),
+            Hd500xFileCommand::SaveCopy,
+            WidgetInput::Other,
+        )
+    }
+
+    fn save_hd_file(
+        &mut self,
+        services: &mut EditorServices<'_>,
+        index: Option<usize>,
+        command: Hd500xFileCommand,
+        input: WidgetInput,
+    ) -> bool {
+        let operation = self.log_operation();
+        let record =
+            |phase, disposition| record_hd_file(&operation, input, command, phase, disposition);
+        let Some((index, file)) =
+            index.and_then(|index| self.hd_library.file(index).map(|file| (index, file)))
+        else {
+            record(Hd500xFilePhase::Requested, Disposition::Blocked);
+            if index.is_some() {
+                self.hd_message = "Select an HD Edit file before saving a copy.".into();
+            }
             return false;
         };
+        record(Hd500xFilePhase::Requested, Disposition::Accepted);
         let suggested = match file {
             HdEditFile::H5es(_) => "hd-edit-setlist.5xs",
             HdEditFile::H5eb(_) => "hd-edit-bundle.5xb",
             _ => "hd-edit-preset.5xe",
         };
         let Some(path) = services.dialogs.save_pod_tone(suggested) else {
+            record(Hd500xFilePhase::Picker, Disposition::Cancelled);
             self.hd_message = "Save cancelled. No file was written.".into();
             return false;
         };
-        match Session::initial_rig().save_hd_editor_copy(&self.hd_library, &path, index) {
+        record(Hd500xFilePhase::Picker, Disposition::Accepted);
+        let saved = match Session::initial_rig().save_hd_editor_copy(&self.hd_library, &path, index)
+        {
             Ok(()) => match self.hd_library.note_saved(index) {
                 Ok(()) => {
                     self.hd_message = format!(
@@ -2703,7 +3165,16 @@ impl HdEditor {
                 self.hd_message = hd_rejection_text(&error);
                 false
             }
-        }
+        };
+        record(
+            Hd500xFilePhase::Completed,
+            if saved {
+                Disposition::Applied
+            } else {
+                Disposition::Failed
+            },
+        );
+        saved
     }
 }
 
@@ -2716,8 +3187,11 @@ fn hd_rejection_text(rejection: &Rejection) -> String {
 
 impl HdEditor {
     fn needs_close(&self) -> bool {
-        self.hd_library.any_dirty()
-            || self.hd_type9_pending.is_some()
+        self.hd_library.any_dirty() || self.has_staged_choice()
+    }
+
+    fn has_staged_choice(&self) -> bool {
+        self.hd_type9_pending.is_some()
             || self.hd_type8_pending.is_some()
             || self.hd_type10_pending.is_some()
             || !self.hd_type11_pending.is_empty()
@@ -2743,9 +3217,14 @@ impl FamilyTab for HdEditor {
         (&self.hd_message, None)
     }
     fn save_copy(&mut self, _ctx: &egui::Context, services: &mut EditorServices<'_>) {
-        if let Some(index) = self.hd_selected {
-            self.write_hd_copy(services, index);
-        }
+        // The shell records the provenance and distinguishes Save from Save As.
+        // Both dispatch the same offline copy operation here.
+        self.save_hd_file(
+            services,
+            self.hd_selected,
+            Hd500xFileCommand::SaveCopy,
+            WidgetInput::Other,
+        );
     }
 }
 

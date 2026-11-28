@@ -7,6 +7,13 @@ fn hd_editor_frame(context: &egui::Context, app: &mut Workbench, events: Vec<egu
     let _ = context.run(
         egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 820.0))),
+            modifiers: events
+                .iter()
+                .find_map(|event| match event {
+                    egui::Event::Key { modifiers, .. } => Some(*modifiers),
+                    _ => None,
+                })
+                .unwrap_or_default(),
             events,
             ..Default::default()
         },
@@ -4968,39 +4975,345 @@ fn session_log_records_actual_hd_button_switch_and_drag_without_repaint_events()
     hd_editor_frame(&context, &mut app, vec![]);
     drop(guard);
 
-    let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
-    let ui: Vec<serde_json::Value> = text
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .filter(|row: &serde_json::Value| row["category"] == "ui")
-        .collect();
-    assert_eq!(ui[0]["control"], "hd_open_file");
+    let (_, ui) = hd_log_rows(&log);
+    assert_eq!(ui[0]["action"]["command"], "open");
+    assert_eq!(ui[0]["action"]["phase"], "requested");
+    assert_eq!(ui[0]["action"]["input"], "pointer");
     assert_eq!(ui[0]["operation"], ui[1]["operation"]);
+    assert_eq!(ui[1]["action"]["phase"], "picker");
     assert_eq!(ui[1]["disposition"], "cancelled");
-    assert_eq!(ui[2]["control"], "hd_effect_enabled");
-    assert_eq!(ui[2]["operation"], ui[3]["operation"]);
+    assert_eq!(ui[2]["action"]["field"], "effect_enabled");
     assert_eq!(
-        ui[3]["action"],
-        serde_json::json!({"kind":"switch","old":false,"new":true})
+        ui[2]["action"]["old"],
+        serde_json::json!({"kind":"toggle","value":false})
     );
-    assert_eq!(ui[3]["disposition"], "applied");
-    let dial = &ui[4..];
     assert_eq!(
-        dial.len(),
-        3,
-        "expected one event for each changed frame: {dial:?}"
+        ui[2]["action"]["new"],
+        serde_json::json!({"kind":"toggle","value":true})
     );
-    assert!(
-        dial.iter()
-            .all(|row| row["control"] == "hd_effect_slot"
-                && row["operation"] == dial[0]["operation"])
-    );
+    assert_eq!(ui[2]["disposition"], "applied");
+    let dial = &ui[3..];
+    assert_eq!(dial.len(), 3, "one event per distinct drag value: {dial:?}");
+    assert!(dial.iter().all(|row| {
+        row["action"]["field"] == "effect_slot"
+            && row["action"]["input"] == "pointer"
+            && row["operation"] == dial[0]["operation"]
+    }));
     assert!(
         dial.windows(2)
             .all(|pair| pair[0]["action"]["new"] == pair[1]["action"]["old"])
     );
     assert_eq!(
-        dial.last().unwrap()["action"]["new"],
+        dial.last().unwrap()["action"]["new"]["value"],
         app.hd().hd_effect_slot
     );
+    assert_hd_offline(&mut app);
+}
+
+fn hd_log_rows(log: &session_log::SessionLog) -> (String, Vec<serde_json::Value>) {
+    let raw = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let rows = raw
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|row| row["category"] == "ui")
+        .collect();
+    (raw, rows)
+}
+
+fn assert_hd_offline(app: &mut Workbench) {
+    assert_eq!(app.device_check().backend().calls(), Default::default());
+    assert!(app.variax().read_worker.is_none());
+    assert!(!app.variax().is_reading());
+    assert!(app.detection.is_none());
+}
+
+fn hd_key(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    }
+}
+
+#[test]
+fn hd_file_frames_log_pointer_keyboard_and_picker_outcomes_with_identical_saved_bytes() {
+    fn exercise(level: session_log::Severity) -> (Vec<u8>, String, Vec<serde_json::Value>) {
+        let (context, mut app) = app();
+        context.style_mut(|style| style.animation_time = 0.0);
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("private-source-label.5xe");
+        let invalid = temp.path().join("private-invalid-label.5xe");
+        let collision = temp.path().join("private-existing-label.5xe");
+        let output = temp.path().join("private-result-label.5xe");
+        let mut original = sample_hd_editor_preset();
+        original.extend_from_slice(b"private-preset-trailer");
+        std::fs::write(&source, &original).unwrap();
+        std::fs::write(&invalid, b"private-invalid-content").unwrap();
+        std::fs::write(&collision, b"private-existing-content").unwrap();
+        let (log, guard) = session_log::SessionLog::open(Some(temp.path().join("logs")), level);
+        app.hd_mut().session_log = Some(log.clone());
+        app.session_log_panel.use_log(log.clone());
+        app.dialogs = Box::new(FakeDialogs {
+            pod_open: [Some(invalid), Some(source.clone())].into(),
+            pod_save: [None, Some(collision.clone()), Some(output.clone())].into(),
+            ..Default::default()
+        });
+
+        // Shell shortcut with no selected file is blocked at the editor boundary.
+        app.select_test_editor::<HdEditor>();
+        let command = egui::Modifiers {
+            command: true,
+            ..Default::default()
+        };
+        hd_editor_frame(&context, &mut app, vec![hd_key(egui::Key::S, command)]);
+        click_hd_editor(&context, &mut app, "load-hd-file");
+        click_hd_editor(&context, &mut app, "load-hd-file");
+        assert_eq!(app.hd().hd_library.file(0).unwrap().as_bytes(), original);
+        app.hd_mut().hd_control_percent = 63;
+        click_hd_editor(&context, &mut app, "hd-library-first");
+        assert_eq!(app.hd().hd_control_percent, 50);
+        click_hd_editor(&context, &mut app, "hd-library-first");
+
+        let (slider, apply) = if app.hd().hd_buttons.contains_key("hd-mapped-value") {
+            ("hd-mapped-value", "apply-hd-mapped-type1-control")
+        } else {
+            ("hd-percent-value", "apply-hd-drive")
+        };
+        scroll_hd_editor_control_into_view(&context, &app, slider);
+        hd_editor_frame(&context, &mut app, vec![]);
+        let rect = app.hd().hd_buttons[slider];
+        let pos = Pos2::new(rect.left() + 68.0, rect.center().y);
+        let pointer = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        hd_editor_frame(
+            &context,
+            &mut app,
+            vec![egui::Event::PointerMoved(pos), pointer(true)],
+        );
+        let track = context.dragged_id().expect("active parameter slider drag");
+        hd_editor_frame(&context, &mut app, vec![pointer(false)]);
+        context.memory_mut(|memory| memory.request_focus(track));
+        hd_editor_frame(&context, &mut app, vec![]);
+        let old = app.hd().hd_control_percent;
+        hd_editor_frame(
+            &context,
+            &mut app,
+            vec![hd_key(egui::Key::ArrowRight, egui::Modifiers::NONE)],
+        );
+        assert!(app.hd().hd_control_percent > old);
+        assert_eq!(app.hd().hd_library.file(0).unwrap().as_bytes(), original);
+        click_hd_editor(&context, &mut app, apply);
+        click_hd_editor(&context, &mut app, apply);
+        click_hd_editor(&context, &mut app, "save-hd-copy");
+        click_hd_editor(&context, &mut app, "save-hd-copy");
+        let save_as = egui::Modifiers {
+            shift: true,
+            ..command
+        };
+        hd_editor_frame(&context, &mut app, vec![hd_key(egui::Key::S, save_as)]);
+        for _ in 0..3 {
+            hd_editor_frame(&context, &mut app, vec![]);
+        }
+
+        let written = std::fs::read(&output).unwrap();
+        assert_ne!(written, original);
+        assert_hd_bytes_eq(
+            &written,
+            app.hd().hd_library.file(0).unwrap().as_bytes(),
+            "saved bytes",
+        );
+        assert_eq!(std::fs::read(&source).unwrap(), original);
+        assert_eq!(
+            std::fs::read(&collision).unwrap(),
+            b"private-existing-content"
+        );
+        assert_hd_offline(&mut app);
+        drop(guard);
+        let (raw, rows) = hd_log_rows(&log);
+        (written, raw, rows)
+    }
+
+    let (traced, raw, rows) = exercise(session_log::Severity::Trace);
+    let (public, _, public_ui) = exercise(session_log::Severity::Warn);
+    assert_hd_bytes_eq(&traced, &public, "TRACE and WARN saves");
+    assert!(public_ui.is_empty());
+    assert!(!raw.contains("private-"));
+    assert!(!raw.contains("No such file"));
+    let family: Vec<_> = rows
+        .iter()
+        .filter(|row| row["control"] == "hd500x_editor")
+        .collect();
+    assert!(
+        family
+            .iter()
+            .all(|row| row["severity"] == "TRACE" && row["endpoint"] == "hd500x")
+    );
+    let files: Vec<_> = family
+        .iter()
+        .copied()
+        .filter(|row| row["action"]["id"] == "file")
+        .collect();
+    let expected = [
+        ("save_copy", "requested", "blocked"),
+        ("open", "requested", "accepted"),
+        ("open", "picker", "accepted"),
+        ("open", "completed", "failed"),
+        ("open", "requested", "accepted"),
+        ("open", "picker", "accepted"),
+        ("open", "completed", "applied"),
+        ("save_copy", "requested", "accepted"),
+        ("save_copy", "picker", "cancelled"),
+        ("save_copy", "requested", "accepted"),
+        ("save_copy", "picker", "accepted"),
+        ("save_copy", "completed", "failed"),
+        ("save_copy", "requested", "accepted"),
+        ("save_copy", "picker", "accepted"),
+        ("save_copy", "completed", "applied"),
+    ];
+    assert_eq!(files.len(), expected.len(), "{files:?}");
+    let mut op = None;
+    for (row, (command, phase, disposition)) in files.into_iter().zip(expected) {
+        assert_eq!(row["action"]["command"], command);
+        assert_eq!(row["action"]["phase"], phase);
+        assert_eq!(row["disposition"], disposition);
+        if phase == "requested" {
+            assert_ne!(op, row["operation"].as_u64());
+            op = row["operation"].as_u64();
+        } else {
+            assert_eq!(row["operation"].as_u64(), op);
+        }
+    }
+    assert!(rows.iter().any(|row| row["control"] == "shell_command"
+        && row["action"]["id"] == "save_as"
+        && row["action"]["input"] == "shortcut"));
+    let edits: Vec<_> = family
+        .iter()
+        .filter(|row| row["action"]["id"] == "edit")
+        .collect();
+    assert_eq!(edits.len(), 6, "{edits:?}");
+    assert_eq!(edits[0]["action"]["field"], "library_entry");
+    assert_eq!(edits[0]["disposition"], "applied");
+    assert_eq!(edits[1]["action"]["field"], "library_entry");
+    assert_eq!(edits[1]["disposition"], "no_op");
+    assert_eq!(edits[2]["action"]["input"], "pointer");
+    assert_eq!(edits[3]["action"]["input"], "keyboard");
+    assert_eq!(edits[3]["action"]["edit"], "adjust");
+    assert_eq!(edits[3]["action"]["field"], "parameter");
+    assert_eq!(edits[3]["action"]["old"], edits[2]["action"]["new"]);
+    assert_eq!(edits[4]["action"]["edit"], "apply");
+    assert_eq!(edits[4]["disposition"], "applied");
+    assert_eq!(edits[4]["action"]["old"]["value"], 50);
+    assert_eq!(edits[4]["action"]["new"], edits[3]["action"]["new"]);
+    assert_eq!(edits[5]["disposition"], "no_op");
+}
+
+#[test]
+fn hd_staged_choices_log_close_decisions_and_ignore_disabled_options() {
+    let (context, mut app) = app();
+    context.style_mut(|style| style.animation_time = 0.0);
+    let temp = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        session_log::SessionLog::open(Some(temp.path().into()), session_log::Severity::Trace);
+    app.hd_mut().session_log = Some(log.clone());
+
+    let nonfinite = sample_hd_type8_preset(0, 3, 0x7fc0_beef);
+    app.hd_mut().import_hd_bytes(nonfinite.clone()).unwrap();
+    click_hd_type8_choice(&context, &mut app, 1);
+    assert_eq!(app.hd().hd_library.file(0).unwrap().as_bytes(), nonfinite);
+    assert!(app.hd().hd_type8_pending.is_none());
+
+    let original = sample_hd_type9_preset(0, 3, 0x0000_0000);
+    app.hd_mut().import_hd_bytes(original.clone()).unwrap();
+    click_hd_type9_choice(&context, &mut app, 2);
+    assert!(app.hd().hd_type9_pending.is_some());
+    app.request_close(&context);
+    click_prompt(&context, &mut app, "cancel");
+    assert!(app.hd().hd_type9_pending.is_some());
+    app.request_close(&context);
+    click_prompt(&context, &mut app, "discard");
+    assert!(app.hd().hd_type9_pending.is_none());
+    assert_eq!(app.hd().hd_library.file(1).unwrap().as_bytes(), original);
+    assert_hd_offline(&mut app);
+
+    drop(guard);
+    let (raw, rows) = hd_log_rows(&log);
+    assert!(!raw.contains("7fc0beef"));
+    assert!(!raw.contains("type9-tail"));
+    let actions: Vec<_> = rows
+        .iter()
+        .filter(|row| row["control"] == "hd500x_editor")
+        .collect();
+    assert_eq!(actions.len(), 5, "{actions:?}");
+    assert_eq!(actions[0]["action"]["choices"], "type8");
+    assert_eq!(actions[0]["action"]["edit"], "toggle_menu");
+    let staged = &actions[2];
+    assert_eq!(staged["action"]["edit"], "stage");
+    assert_eq!(staged["action"]["old"]["value"], 0);
+    assert_eq!(staged["action"]["new"]["value"], 2);
+    assert_eq!(staged["disposition"], "accepted");
+    assert_eq!(actions[3]["action"]["surface"], "close_dialog");
+    assert_eq!(actions[3]["action"]["edit"], "keep_editing");
+    assert_eq!(actions[3]["disposition"], "cancelled");
+    assert_eq!(actions[4]["action"]["surface"], "close_dialog");
+    assert_eq!(actions[4]["action"]["edit"], "discard");
+    assert_eq!(actions[4]["disposition"], "applied");
+    assert_eq!(actions[4]["action"]["old"]["value"], 2);
+    assert_eq!(actions[4]["action"]["new"]["value"], 0);
+}
+
+#[test]
+fn hd_bundle_frames_log_extraction_and_keep_the_parent_bytes() {
+    let (context, mut app) = app();
+    let temp = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        session_log::SessionLog::open(Some(temp.path().into()), session_log::Severity::Trace);
+    app.hd_mut().session_log = Some(log.clone());
+
+    let preset = sample_hd_editor_preset();
+    let mut setlist = vec![0; pod_preset::H5ES_HEADER_BYTES];
+    setlist[..4].copy_from_slice(b"H5ES");
+    setlist[4..8].copy_from_slice(&1u32.to_be_bytes());
+    for _ in 0..pod_preset::H5ES_PRESET_COUNT {
+        setlist.extend_from_slice(&preset);
+    }
+    let mut bundle = vec![0; pod_preset::H5EB_HEADER_BYTES];
+    bundle[..4].copy_from_slice(b"H5EB");
+    bundle[4..8].copy_from_slice(&1u32.to_be_bytes());
+    for _ in 0..pod_preset::H5EB_SETLIST_COUNT {
+        bundle.extend_from_slice(&setlist);
+    }
+    app.hd_mut().import_hd_bytes(bundle.clone()).unwrap();
+    app.hd_mut().hd_setlist_index = 2;
+    app.hd_mut().hd_preset_index = 42;
+    click_hd_editor(&context, &mut app, "extract-hd-child");
+    hd_editor_frame(&context, &mut app, vec![]);
+
+    assert_eq!(app.hd().hd_selected, Some(1));
+    assert_hd_bytes_eq(
+        app.hd().hd_library.file(0).unwrap().as_bytes(),
+        &bundle,
+        "bundle parent",
+    );
+    assert_hd_bytes_eq(
+        app.hd().hd_library.file(1).unwrap().as_bytes(),
+        &preset,
+        "child preset",
+    );
+    assert_hd_offline(&mut app);
+    drop(guard);
+    let (_, rows) = hd_log_rows(&log);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(
+        rows[0]["action"],
+        serde_json::json!({
+            "kind": "hd500x_editor", "id": "extract_preset", "input": "pointer", "setlist": 2, "preset": 42
+        })
+    );
+    assert_eq!(rows[0]["disposition"], "applied");
 }

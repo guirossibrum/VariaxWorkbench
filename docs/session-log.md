@@ -27,9 +27,9 @@ Scoped transport observations add the typed route and logical request and reply 
 
 | Area | Recorded now | Coverage pending |
 | --- | --- | --- |
-| Buttons | HD500X Open HD Edit file plus the PODxt, Workbench and Device Check command inventories below | Other family editor controls and Rig Check |
+| Buttons | The HD500X, PODxt, Workbench and Device Check command inventories below | Other family editor controls and Rig Check |
 | Switches | Shared tuning Enable and Lock and pickup enable, HD500X effect enable offline and individually identified PODxt Live, staged and file stage switches | Other switches and toggles in the family editors and tools |
-| Dials and sliders | Shared tuning fields and neck slider, pickup position and angle, tuner display choice, HD500X Effect slot slider and individually identified PODxt Live, staged and file stage dials and choices. Live batches correlate queued values, coalescing, dispatch and checked outcomes | Other editor dials and sliders |
+| Dials and sliders | Shared tuning fields and neck slider, pickup position and angle, tuner display choice, HD500X slot, index and parameter sliders and individually identified PODxt Live, staged and file stage dials and choices. Live batches correlate queued values, coalescing, dispatch and checked outcomes | Other editor dials and sliders |
 | Device | Device Check consent and stage lifecycle. Separately, the Variax portion of step 3 on Linux and macOS logs logical sends, packet polls, identity reply or timeout, orphan-tail outcomes, and separate read and checked interface release outcomes | Correlation through the individual stage's transport, connection/open/verification stages, individual native USB transfers, reply subtypes and final metadata timeout classification, explicit retry reasons, other device operations and release sites, and Rig Check |
 | PODxt edit and recall | Live sidebar recall, consent and cancellation, current-tone toolbar read, Live entry, manual Apply and Undo. Correlation covers requests, outcomes and checked release in the existing editor worker | Native owner verification and transport correlation for draft replay, store, Follow, tuner and library operations |
 
@@ -74,6 +74,35 @@ connection intents and editor-owned tuner Stop/Dismiss keep their command
 records. Connection retries, device stages and checked operation outcomes
 continue to use their own lifecycle records.
 
+### HD500X offline editor action inventory
+
+HD500X actions use TRACE and endpoint `hd500x`, with the `hd500x_editor`
+control and action kind. Input identifies the acting pointer or keyboard
+widget. `other` covers ambiguous focus loss and calls delegated by the shell.
+File records use one operation ID from request through picker response and,
+when a path was selected, the file operation's completion. The shared shell
+records toolbar and shortcut provenance for Open, Save and Save As. Both
+shell save routes ask the HD500X editor to save a new copy.
+
+| Surface | Recorded actions and values |
+| --- | --- |
+| Files and close | Open HD Edit file, Save copy, Save copy and continue closing, Keep editing and Discard unsaved. Picker cancellation, copy collision, read/write failure and success have typed dispositions. A delegated save without a selected file is blocked. |
+| Library | Select a session-local entry by ordinal, change the bundle setlist (0–7) and preset index (0–63), and extract a child as a separate library entry. |
+| Effect and model | Adjust FX slot (0–7), enable or disable its effect, expand or collapse reverb defaults, open target menus, and select and apply the admitted distortion, dynamics, reverb and fixed replacement models. Model IDs come from the admitted catalog. |
+| Parameters | Open and select recovered type-1, mapped type-1 and numeric controls by catalog index. Log staged percentage (0–100) or the integer within that parameter's editor bounds, and record the result of Apply separately. |
+| Staged menus | Open the type-8, 9, 10, 11, 12, 13 and 19 menus and stage an admitted option by ordinal. Record Apply, Discard and Keep editing on the editor or close-dialog surface, with the FX slot and admitted model and key. Unknown imported values use null. |
+
+A repeated selection or successful Apply that leaves the edited file unchanged
+is a no-op. Activations carry one disposition. A slider drag uses one operation
+ID for its distinct value changes. Idle frames, disabled options, unchanged
+slider values, and automatic resets on a context change add no control events.
+The action payloads omit file and preset names, paths, text, and opaque bytes.
+
+Headless Workbench frames check pointer and keyboard input, drag correlation,
+disabled options, close decisions, picker outcomes, and identical saved bytes
+at TRACE and WARN with zero fake device calls. The HD500X editor has no device
+route. Native picker and package acceptance remain part of #320.
+
 ### Workbench shell action inventory
 
 Shell events use TRACE, `category: "ui"`, `control: "shell_command"`, and an action object with `kind: "shell_command"`, a fixed `id` from the table, and `input` of `button`, `shortcut`, `window`, or `dialog`. Button means activation of a rendered control, including keyboard activation through egui. Shortcut means a recognized shell keyboard command. Window identifies a close control or a native close request. Dialog identifies a modal dismissal or a close cancellation returned by the editor. Single-family actions use the typed endpoint where known. General and multi-editor commands use `workbench`.
@@ -89,7 +118,7 @@ Shell events use TRACE, `category: "ui"`, `control: "shell_command"`, and an act
 
 Accepted means the shell routed or admitted the command. Applied means it observed the local change, such as opening a tab or changing progress visibility. Blocked means the shell recognized the action but existing admission rules prevented it. Queued, cancelled and failed capture the observed admission, cancellation or local failure. Shell-owned picker completions reuse the invoking operation ID and input. A selected path for a delegated action counts as accepted at the picker boundary. Editor save and async export results have their own handling. For global file open, the shell records whether it opened a tab or encountered an error. Editor dialogs that open a picker later and underlying family and transport events have their own operation boundaries.
 
-No widget labels, document names, tab or attachment identifiers, paths, free-form errors, input text or key codes are serialized. Passive discovery, automatic entrance to Workbench after startup, automatic dismissal of sync progress, and repainting produce no shell command events. Disabled widgets that suppress activation produce no records. Family modal choices, recording controls and native transport outcomes remain pending.
+No widget labels, document names, tab or attachment identifiers, paths, free-form errors, input text or key codes are serialized. Passive discovery, automatic entrance to Workbench after startup, automatic dismissal of sync progress, and repainting produce no shell command events. Disabled widgets that suppress activation produce no records. Other family modal choices, recording controls and native transport outcomes remain pending.
 
 ### Normal Device Check action inventory
 
