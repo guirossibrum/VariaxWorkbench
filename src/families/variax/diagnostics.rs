@@ -12,6 +12,7 @@ pub enum Command {
     OpenBodyDefinitions,
     OpenFactoryArchive,
     OpenLibraryBackup,
+    ConvertLibraryBackup,
     OpenFile,
     OpenDownloadedLibrary,
     Save,
@@ -36,6 +37,10 @@ pub enum Command {
     WriteToDevice,
     ReadUnmodified,
     OpenNewFileMenu,
+    OpenGuitarMenu,
+    OpenModelMenu,
+    OpenLibraryMenu,
+    OpenSlotMenu,
     RenameBank,
     FactoryReference,
     RefreshRepository,
@@ -44,6 +49,8 @@ pub enum Command {
     PickupPositions,
     StringVolume,
     Sync,
+    LiveEditUpdate,
+    RecallDeviceModel,
     SendEditBuffer,
     GetEditBuffer,
     Download,
@@ -143,6 +150,9 @@ pub enum EditorAction {
         command: Command,
         input: WidgetInput,
     },
+    PickerResult {
+        command: Command,
+    },
     Decision {
         dialog: Dialog,
         decision: Decision,
@@ -237,6 +247,13 @@ pub enum EditorAction {
     TuningShifts {
         old: [i32; 6],
         new: [i32; 6],
+        old_enabled: bool,
+        new_enabled: bool,
+        input: WidgetInput,
+    },
+    ResetDetune {
+        old: [Option<f32>; 6],
+        new: [f32; 6],
         input: WidgetInput,
     },
     StringLevel {

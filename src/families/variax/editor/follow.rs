@@ -158,6 +158,23 @@ impl Worker {
     }
 }
 
+#[derive(Clone, Copy)]
+enum ResumeCause {
+    ForegroundOperation,
+    VerificationLost,
+    ObservedDetach,
+}
+
+impl ResumeCause {
+    fn reason(self) -> Option<ConnectionReason> {
+        match self {
+            Self::ForegroundOperation => None,
+            Self::VerificationLost => Some(ConnectionReason::VerificationLost),
+            Self::ObservedDetach => Some(ConnectionReason::ObservedDetach),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Follow {
     device_key: Option<DeviceKey>,
@@ -168,7 +185,7 @@ pub(super) struct Follow {
     waiting_for_verification: bool,
     intent: Option<Operation>,
     verified_by: Option<Operation>,
-    resuming: bool,
+    resume_cause: Option<ResumeCause>,
     resume: Option<Instant>,
     paused_since: Option<Instant>,
     close_deadline: Option<Instant>,
@@ -261,9 +278,17 @@ impl Follow {
                 ConnectionOutcome::WaitingForVerification,
                 ConnectionReason::VerificationLost,
             );
-            self.resuming = true;
+            self.resume_cause = Some(ResumeCause::VerificationLost);
         }
         if self.device_key != device_key || self.attachment != attachment {
+            if !self.opted_out
+                && self.intent.is_some()
+                && device.is_some_and(|tab| {
+                    tab.connection == crate::editor::tabs::Connection::Disconnected
+                })
+            {
+                self.resume_cause = Some(ResumeCause::ObservedDetach);
+            }
             self.stop();
             if attachment.is_some() {
                 self.verified_by = trace.cloned();
@@ -401,17 +426,24 @@ impl Follow {
             .intent
             .get_or_insert_with(|| verified_by.clone().unwrap_or_else(diagnostics::begin));
         let trace = intent.child(Endpoint::Variax);
-        if std::mem::take(&mut self.resuming) {
-            if let Some(verification) = verified_by {
-                trace.connection_caused_by(
+        if let Some(cause) = self.resume_cause.take() {
+            match (cause.reason(), verified_by) {
+                (Some(reason), Some(verification)) => trace.connection_caused_by(
                     route,
                     ConnectionStage::Follow,
                     ConnectionOutcome::Resumed,
-                    ConnectionReason::VerificationLost,
+                    reason,
                     &verification,
-                );
-            } else {
-                trace.connection(route, ConnectionStage::Follow, ConnectionOutcome::Resumed);
+                ),
+                (Some(reason), None) => trace.connection_reason(
+                    route,
+                    ConnectionStage::Follow,
+                    ConnectionOutcome::Resumed,
+                    reason,
+                ),
+                (None, _) => {
+                    trace.connection(route, ConnectionStage::Follow, ConnectionOutcome::Resumed)
+                }
             }
         }
         trace.connection(route, ConnectionStage::Follow, ConnectionOutcome::Started);
@@ -500,10 +532,12 @@ impl Follow {
                     }
                     std::thread::park_timeout(RIG_RETRY);
                 };
-                if let Ok(mut state) = worker_progress.lock() {
+                let detached = worker_progress.lock().is_ok_and(|mut state| {
                     state.slot_program = None;
-                }
+                    state.snapshot.notice == Some(ConnectionNotice::Disconnected)
+                });
                 let disposition = match &result {
+                    Ok(_) if detached => None,
                     Ok(ListenEnd::IdentityMiss(_)) => None,
                     Ok(ListenEnd::Yielded) => Some(ConnectionOutcome::Yielded),
                     Ok(ListenEnd::Stopped) if worker_stop.load(Ordering::Relaxed) => {
@@ -599,6 +633,7 @@ impl Follow {
                         worker.attachment.key.clone(),
                     ));
                     self.notice = notice;
+                    self.resume_cause = Some(ResumeCause::ObservedDetach);
                     self.stop();
                 }
                 _ if !stopping => {
@@ -645,7 +680,7 @@ impl Follow {
                     let now = Instant::now();
                     self.paused_since.get_or_insert(now);
                     self.resume = Some(now + RESUME_DELAY);
-                    self.resuming = true;
+                    self.resume_cause = Some(ResumeCause::ForegroundOperation);
                     // Retain the display, but do not apply a queued selector
                     // from before the foreground operation to the document.
                     self.consumed_program = self.snapshot.program;
@@ -672,7 +707,7 @@ impl Follow {
                         reason,
                         trace,
                     ));
-                    self.resuming = true;
+                    self.resume_cause = Some(ResumeCause::VerificationLost);
                     // Keep intent. Only a newly checked attachment can restart
                     // the worker after the shell withdraws control proof.
                     self.resume = Some(Instant::now() + RIG_RETRY);
@@ -813,7 +848,7 @@ impl Follow {
                 );
                 self.set_following(following);
                 self.intent = following.then_some(trace);
-                self.resuming = false;
+                self.resume_cause = None;
                 ui.ctx().request_repaint();
             }
 

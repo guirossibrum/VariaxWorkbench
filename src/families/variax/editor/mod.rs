@@ -539,11 +539,19 @@ impl VariaxEditor {
         if self.is_reading() || self.pending.is_some() {
             return;
         }
-        services.request_picker::<Self>(ctx, PickRequest::Artwork, |editor, path, _| {
-            if let Some(path) = path {
+        diagnostics::request_picker(
+            services,
+            ctx,
+            PickRequest::Artwork,
+            Command::OpenArtworkFolder,
+            |editor, path, _| {
+                let Some(path) = path else {
+                    return Disposition::Cancelled;
+                };
                 editor.choose_artwork(path);
-            }
-        });
+                diagnostics::applied_or_failed(editor.error.is_none())
+            },
+        );
     }
 
     pub(in crate::editor) fn open_dialog(
@@ -562,14 +570,18 @@ impl VariaxEditor {
     }
 
     fn choose_open_file(&mut self, ctx: &egui::Context, services: &mut EditorServices<'_>) {
-        if services.request_picker::<Self>(
+        if diagnostics::request_picker(
+            services,
             ctx,
             PickRequest::OpenWorkbenchFile,
+            Command::OpenFile,
             |editor, path, _| {
                 editor.opening_file = false;
-                if let Some(path) = path {
-                    editor.load(&path);
-                }
+                let Some(path) = path else {
+                    return Disposition::Cancelled;
+                };
+                editor.load(&path);
+                diagnostics::applied_or_failed(editor.error.is_none())
             },
         ) {
             self.opening_file = true;
@@ -599,14 +611,22 @@ impl VariaxEditor {
             extension: extension.into(),
         };
         let continuation_ctx = ctx.clone();
-        services.request_picker::<Self>(ctx, request, move |editor, path, services| {
-            if let Some(path) = path
-                && editor.save_copy_to(path)
-                && continue_after_save
-            {
-                editor.continue_pending(&continuation_ctx, services);
-            }
-        });
+        diagnostics::request_picker(
+            services,
+            ctx,
+            request,
+            Command::SaveAs,
+            move |editor, path, services| {
+                let Some(path) = path else {
+                    return Disposition::Cancelled;
+                };
+                let saved = editor.save_copy_to(path);
+                if saved && continue_after_save {
+                    editor.continue_pending(&continuation_ctx, services);
+                }
+                diagnostics::applied_or_failed(saved)
+            },
+        );
     }
 
     fn save_copy_to(&mut self, path: PathBuf) -> bool {
@@ -811,50 +831,86 @@ impl VariaxEditor {
             if slot == PICKUP1 && id == 0x200000 {
                 self.pickup_slider = Some(response.rect);
             }
-            if response.drag_started()
-                && let Some(document) = &mut self.document
-            {
-                document.begin_gesture();
-                self.parameter_gesture = Some((slot, id, stored));
-            }
-            let outcome = if value.to_bits() != stored.to_bits() {
-                self.apply_change(|p| p.set_parameter(slot, id, 1, value.to_bits()))
-            } else {
-                Disposition::NoOp
-            };
-            let initial = self
-                .parameter_gesture
-                .filter(|&(model, parameter, _)| (model, parameter) == (slot, id));
-            let finish = response.drag_stopped() && initial.is_some();
-            if finish {
+            self.apply_numeric_control(
+                &response,
+                diagnostics::NumberEdit {
+                    slot,
+                    parameter: id,
+                    old: stored,
+                    new: value,
+                    gesture: NumericGesture::Slider,
+                },
+                |preset| preset.set_parameter(slot, id, 1, value.to_bits()),
+            );
+        }
+    }
+
+    fn apply_numeric_control(
+        &mut self,
+        response: &egui::Response,
+        edit: diagnostics::NumberEdit,
+        change: impl FnOnce(&mut PresetFile) -> Result<(), String>,
+    ) {
+        let diagnostics::NumberEdit {
+            slot,
+            parameter,
+            old,
+            new,
+            gesture,
+        } = edit;
+        if response.drag_started()
+            && let Some(document) = &mut self.document
+        {
+            document.begin_gesture();
+            self.parameter_gesture = Some((slot, parameter, old));
+        }
+        let changed = new.to_bits() != old.to_bits();
+        let outcome = if changed {
+            self.apply_change(change)
+        } else {
+            Disposition::NoOp
+        };
+        let initial = self
+            .parameter_gesture
+            .filter(|&(model, control, _)| (model, control) == (slot, parameter));
+        if response.drag_stopped() {
+            if let Some((_, _, initial)) = initial {
                 self.parameter_gesture = None;
-            }
-            if initial.is_none() && stored.to_bits() != value.to_bits() || finish {
-                let old = initial.map_or(stored, |(_, _, old)| old);
-                let new = self.float(slot, id).unwrap_or(stored);
+                let value = self.float(slot, parameter).unwrap_or(old);
                 diagnostics::action(
                     EditorAction::ParameterNumber {
                         slot,
-                        parameter: id,
-                        old: Some(old),
-                        new,
-                        gesture: NumericGesture::Slider,
-                        input: diagnostics::input(&response),
+                        parameter,
+                        old: Some(initial),
+                        new: value,
+                        gesture,
+                        input: diagnostics::input(response),
                     },
-                    if finish && new.to_bits() != old.to_bits() {
-                        Disposition::Applied
-                    } else {
+                    if value.to_bits() == initial.to_bits() {
                         outcome
+                    } else {
+                        Disposition::Applied
                     },
                 );
             }
-            if response.drag_stopped()
-                && let Some(document) = &mut self.document
-            {
+            if let Some(document) = &mut self.document {
                 document.end_gesture();
             }
+        } else if changed && initial.is_none() {
+            diagnostics::action(
+                EditorAction::ParameterNumber {
+                    slot,
+                    parameter,
+                    old: Some(old),
+                    new,
+                    gesture,
+                    input: diagnostics::input(response),
+                },
+                outcome,
+            );
         }
     }
+
     fn boolean_control(&mut self, ui: &mut egui::Ui, slot: u32, id: u32, label: &str) {
         if let Some(value) = self.integer(slot, id) {
             let mut checked = value != 0;
@@ -1489,6 +1545,13 @@ impl VariaxEditor {
                     });
                 });
             if cancel {
+                #[cfg(feature = "usb")]
+                if matches!(
+                    self.pending,
+                    Some(GuitarPending::Open(OpenDestination::EditBuffer))
+                ) {
+                    self.cancel_get_edit_buffer();
+                }
                 if matches!(self.pending, Some(GuitarPending::Quit)) {
                     services.close = CloseResult::Cancelled;
                 }
@@ -1747,7 +1810,7 @@ impl FamilyTab for VariaxEditor {
             self.open_download_button(ui);
             let ready = self.download_target_ready();
             if self.connection_status.is_some() {
-                ui.menu_button("Guitar actions", |ui| {
+                let menu = ui.menu_button("Guitar actions", |ui| {
                     if ready && self.document.is_some() && self.download_button(ui).clicked() {
                         ui.close();
                     }
@@ -1755,6 +1818,7 @@ impl FamilyTab for VariaxEditor {
                     #[cfg(any(target_os = "linux", test))]
                     self.string_volume_button(ui);
                 });
+                diagnostics::button(&menu.response, Command::OpenGuitarMenu);
             }
         }
     }

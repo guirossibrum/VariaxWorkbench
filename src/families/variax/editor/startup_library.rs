@@ -1,3 +1,4 @@
+use super::diagnostics::{self, Command, Disposition};
 use super::{
     EditorDefaults, EditorDocument, EditorServices, FileFilter, GuitarPending, OpenDestination,
     Path, PathBuf, PickRequest, VariaxEditor, egui, tabs,
@@ -275,24 +276,35 @@ impl VariaxEditor {
         services: &mut EditorServices<'_>,
     ) {
         if self.preferences_path.is_some()
-            && services.request_picker::<Self>(ctx, PickRequest::Folder, |editor, path, _| {
-                editor.opening_file = false;
-                let Some(path) = path else { return };
-                match LibraryImport::load(&path) {
-                    Ok(import) => {
-                        editor.library_import = Some(import);
-                        if editor.dirty() {
-                            editor.pending = Some(GuitarPending::Open(OpenDestination::Backup));
-                        } else {
-                            editor.adopt_imported_library();
+            && diagnostics::request_picker(
+                services,
+                ctx,
+                PickRequest::Folder,
+                Command::OpenLibraryBackup,
+                |editor, path, _| {
+                    editor.opening_file = false;
+                    let Some(path) = path else {
+                        return Disposition::Cancelled;
+                    };
+                    match LibraryImport::load(&path) {
+                        Ok(import) => {
+                            editor.library_import = Some(import);
+                            if editor.dirty() {
+                                editor.pending = Some(GuitarPending::Open(OpenDestination::Backup));
+                                Disposition::Accepted
+                            } else {
+                                editor.adopt_imported_library();
+                                diagnostics::applied_or_failed(editor.error.is_none())
+                            }
+                        }
+                        Err(error) => {
+                            editor.error =
+                                Some(format!("Could not open the Variax library backup: {error}"));
+                            Disposition::Failed
                         }
                     }
-                    Err(error) => {
-                        editor.error =
-                            Some(format!("Could not open the Variax library backup: {error}"))
-                    }
-                }
-            })
+                },
+            )
         {
             self.opening_file = true;
         }
@@ -336,23 +348,32 @@ impl VariaxEditor {
             name: "Variax firmware archive",
             extensions: &["vxf"],
         }]);
-        services.request_picker::<Self>(ctx, request, move |editor, path, _| {
-            let Some(path) = path else { return };
-            match LibraryPreferences::new(&preferences).remember_factory_archive(&path) {
-                Ok(()) if editor.document.is_none() => {
-                    editor.load_startup_choices(&preferences, factory_bundle);
+        diagnostics::request_picker(
+            services,
+            ctx,
+            request,
+            Command::OpenFactoryArchive,
+            move |editor, path, _| {
+                let Some(path) = path else {
+                    return Disposition::Cancelled;
+                };
+                match LibraryPreferences::new(&preferences).remember_factory_archive(&path) {
+                    Ok(()) if editor.document.is_none() => {
+                        editor.load_startup_choices(&preferences, factory_bundle);
+                    }
+                    Ok(()) => {
+                        editor.error = None;
+                        editor.status = "Remembered the Variax factory archive.".into();
+                    }
+                    Err(error) => {
+                        editor.error = Some(format!(
+                            "Could not use the Variax firmware archive: {error}"
+                        ))
+                    }
                 }
-                Ok(()) => {
-                    editor.error = None;
-                    editor.status = "Remembered the Variax factory archive.".into();
-                }
-                Err(error) => {
-                    editor.error = Some(format!(
-                        "Could not use the Variax firmware archive: {error}"
-                    ))
-                }
-            }
-        });
+                diagnostics::applied_or_failed(editor.error.is_none())
+            },
+        );
     }
 }
 

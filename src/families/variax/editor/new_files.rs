@@ -18,6 +18,14 @@ enum FileKind {
 }
 
 impl FileKind {
+    fn diagnostic_command(self) -> Command {
+        match self {
+            Self::Model => Command::NewModel,
+            Self::Bundle => Command::NewLibrary,
+            Self::Collection => Command::NewCollection,
+        }
+    }
+
     fn commands(self) -> (&'static str, &'static str, &'static str) {
         match self {
             Self::Model => ("New Model…", "Default Patch.vwm", "vwm"),
@@ -81,12 +89,7 @@ impl VariaxEditor {
                 let response = ui.button(label);
                 #[cfg(test)]
                 self.new_file_buttons.insert(label, response.rect);
-                let command = match kind {
-                    FileKind::Model => Command::NewModel,
-                    FileKind::Bundle => Command::NewLibrary,
-                    FileKind::Collection => Command::NewCollection,
-                };
-                if diagnostics::button(&response, command) {
+                if diagnostics::button(&response, kind.diagnostic_command()) {
                     ui.close();
                     Self::choose_new_file(kind, ui.ctx(), services);
                 }
@@ -98,7 +101,7 @@ impl VariaxEditor {
                 let response = ui.button(label);
                 #[cfg(test)]
                 self.new_file_buttons.insert(label, response.rect);
-                if diagnostics::button(&response, Command::OpenLibraryBackup) {
+                if diagnostics::button(&response, Command::ConvertLibraryBackup) {
                     ui.close();
                     self.choose_backup_file(ui.ctx(), services);
                 }
@@ -120,14 +123,21 @@ impl VariaxEditor {
             name: suggested.into(),
             extension: extension.into(),
         };
-        services.request_picker::<Self>(ctx, request, move |editor, path, _| {
-            if let Some(path) = path {
+        diagnostics::request_picker(
+            services,
+            ctx,
+            request,
+            kind.diagnostic_command(),
+            move |editor, path, _| {
+                let Some(path) = path else {
+                    return Disposition::Cancelled;
+                };
                 editor.queue_new_file(NewFile {
                     path: super::slot_files::with_file_extension(path, extension),
                     contents: NewFileContents::Template(kind),
-                });
-            }
-        })
+                })
+            },
+        )
     }
 
     fn report_new_model_collision(&mut self, path: &Path) -> bool {
@@ -188,57 +198,69 @@ impl VariaxEditor {
     #[cfg(feature = "usb")]
     fn choose_backup_file(&mut self, ctx: &egui::Context, services: &mut EditorServices<'_>) {
         let completion_ctx = ctx.clone();
-        services.request_picker::<Self>(
+        diagnostics::request_picker(
+            services,
             ctx,
             PickRequest::Folder,
+            Command::ConvertLibraryBackup,
             move |editor, directory, services| {
                 let Some(directory) = directory else {
-                    return;
+                    return Disposition::Cancelled;
                 };
                 let backup = match BackupBundle::load(&directory) {
                     Ok(backup) => backup,
                     Err(error) => {
                         editor.error = Some(error);
-                        return;
+                        return Disposition::Failed;
                     }
                 };
                 let request = PickRequest::SaveWorkbenchFile {
                     name: "Variax backup.vwb".into(),
                     extension: "vwb".into(),
                 };
-                services.request_picker::<Self>(
+                let started = diagnostics::request_picker(
+                    services,
                     &completion_ctx,
                     request,
+                    Command::ConvertLibraryBackup,
                     move |editor, path, _| {
-                        if let Some(path) = path {
-                            editor.queue_new_file(NewFile {
-                                path: super::slot_files::with_file_extension(path, "vwb"),
-                                contents: NewFileContents::Backup(backup),
-                            });
-                        }
+                        let Some(path) = path else {
+                            return Disposition::Cancelled;
+                        };
+                        editor.queue_new_file(NewFile {
+                            path: super::slot_files::with_file_extension(path, "vwb"),
+                            contents: NewFileContents::Backup(backup),
+                        })
                     },
                 );
+                if started {
+                    Disposition::Accepted
+                } else {
+                    Disposition::Blocked
+                }
             },
         );
     }
 
-    fn queue_new_file(&mut self, pending: NewFile) {
+    fn queue_new_file(&mut self, pending: NewFile) -> Disposition {
         if pending.is_model() && self.report_new_model_collision(&pending.path) {
-            return;
+            return Disposition::Blocked;
         }
         if let Err(error) = pending.destination(&pending.path) {
             self.error = Some(error);
-            return;
+            return Disposition::Failed;
         }
         self.new_file = Some(pending);
-        if !self.dirty() {
-            self.create_pending_file();
+        if self.dirty() {
+            Disposition::Accepted
+        } else {
+            self.create_pending_file()
         }
     }
 
-    pub(super) fn create_pending_file(&mut self) {
+    pub(super) fn create_pending_file(&mut self) -> Disposition {
         let Some(pending) = self.new_file.take() else {
-            return;
+            return Disposition::NoOp;
         };
         let is_model = pending.is_model();
         let requested = pending.path.clone();
@@ -267,9 +289,15 @@ impl VariaxEditor {
             Ok((document, path, status)) => {
                 self.adopt_document(document, Some(&path));
                 self.status = status;
+                Disposition::Applied
             }
-            Err(_) if is_model && self.report_new_model_collision(&requested) => {}
-            Err(error) => self.error = Some(error),
+            Err(_) if is_model && self.report_new_model_collision(&requested) => {
+                Disposition::Blocked
+            }
+            Err(error) => {
+                self.error = Some(error);
+                Disposition::Failed
+            }
         }
     }
 
@@ -346,7 +374,11 @@ impl VariaxEditor {
             .inner
         });
         let (cancel, rename) = modal.inner;
-        if let Some(input) = cancel.or_else(|| modal.should_close().then_some(WidgetInput::Other)) {
+        if let Some(input) = cancel.or_else(|| {
+            modal
+                .should_close()
+                .then(|| diagnostics::dismissal_input(ctx))
+        }) {
             diagnostics::decision_input(Dialog::BankRename, Decision::Cancel, input);
             return;
         }

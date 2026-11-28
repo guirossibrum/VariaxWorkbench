@@ -1,3 +1,6 @@
+use super::diagnostics::{
+    self, Command as UiCommand, Decision, Dialog, Disposition, EditorAction, Operation, WidgetInput,
+};
 use super::{FamilyTab, VariaxEditor, egui, live_attachment::Attachment};
 use line6_devices::family::variax::string_levels::{
     self, APPROVED_STRING_LEVEL_EDIT, APPROVED_STRING_LEVEL_READ, APPROVED_STRING_LEVEL_STORE,
@@ -14,6 +17,7 @@ use std::{
     time::Duration,
 };
 use variax_workbench::hardware_gates::{Gate, is_locked, run_if_unlocked};
+use variax_workbench::ui::interaction::button_input;
 
 const EDIT_GATES: [Gate; 5] = [
     Gate::OsDiscovery,
@@ -296,6 +300,8 @@ impl Drop for Worker {
 pub(super) struct Setup {
     attachment: Option<Attachment>,
     waiting_for_follow: bool,
+    trace: Option<Operation>,
+    slider_gesture: Option<(u8, f32)>,
     worker: Option<Worker>,
 }
 
@@ -306,7 +312,9 @@ impl Setup {
 
     pub(super) fn observe(&mut self, attachment: Option<Attachment>) {
         if self.attachment != attachment {
-            self.waiting_for_follow = false;
+            if std::mem::take(&mut self.waiting_for_follow) {
+                self.complete(Disposition::Cancelled);
+            }
             if let Some(worker) = &mut self.worker {
                 worker.disconnect();
             }
@@ -314,8 +322,23 @@ impl Setup {
         }
     }
 
+    fn complete(&mut self, outcome: Disposition) {
+        self.slider_gesture = None;
+        if let Some(trace) = self.trace.take() {
+            trace.variax_editor(
+                EditorAction::Command {
+                    command: UiCommand::StringVolume,
+                    input: WidgetInput::Other,
+                },
+                outcome,
+            );
+        }
+    }
+
     pub(super) fn cancel(&mut self) {
-        self.waiting_for_follow = false;
+        if std::mem::take(&mut self.waiting_for_follow) {
+            self.complete(Disposition::Cancelled);
+        }
         if let Some(worker) = &mut self.worker {
             worker.cancel();
         }
@@ -336,11 +359,17 @@ impl VariaxEditor {
             && !self.is_reading()
             && !self.live_edit.busy()
             && !self.blocking_prompt();
-        if ui
+        let setup = ui
             .add_enabled(ready, egui::Button::new("String Volume Setup…"))
-            .on_disabled_hover_text("Requires an idle, verified guitar and approval for string-level reads and temporary edits.")
-            .clicked()
-        {
+            .on_disabled_hover_text("Requires an idle, verified guitar and approval for string-level reads and temporary edits.");
+        if let Some(input) = button_input(&setup) {
+            self.string_volume.trace = Some(diagnostics::action(
+                EditorAction::Command {
+                    command: UiCommand::StringVolume,
+                    input,
+                },
+                Disposition::Accepted,
+            ));
             self.error = None;
             self.follow.stop();
             self.string_volume.waiting_for_follow = true;
@@ -360,12 +389,22 @@ impl VariaxEditor {
                     .map(|path| path.join("variax-string-level-backups")),
             ) && !self.follow.disconnected()
             {
+                let trace = self
+                    .string_volume
+                    .trace
+                    .clone()
+                    .unwrap_or_else(diagnostics::begin);
                 match Worker::spawn(store_approved(), move |io| {
-                    edit_attached(&attachment, &root, &io)
+                    trace.observe_device(|| edit_attached(&attachment, &root, &io))
                 }) {
                     Ok(worker) => self.string_volume.worker = Some(worker),
-                    Err(error) => self.error = Some(error),
+                    Err(error) => {
+                        self.string_volume.complete(Disposition::Failed);
+                        self.error = Some(error);
+                    }
                 }
+            } else {
+                self.string_volume.complete(Disposition::Blocked);
             }
         }
         if let Some(worker) = &mut self.string_volume.worker
@@ -396,8 +435,16 @@ impl VariaxEditor {
                 (_, Some(draft)) => format!("String-level RAM backup: {}", draft.backup.display()),
                 _ => "String Volume Setup closed.".into(),
             };
+            let outcome = if result.is_err() {
+                Disposition::Failed
+            } else if worker.stop.load(Ordering::Relaxed) {
+                Disposition::Cancelled
+            } else {
+                Disposition::Applied
+            };
             self.error = result.err();
             self.string_volume.worker = None;
+            self.string_volume.complete(outcome);
         }
         if self.string_volume.active() {
             ctx.request_repaint_after(Duration::from_millis(50));
@@ -408,45 +455,79 @@ impl VariaxEditor {
         if !self.string_volume.active() {
             return;
         }
+        let trace = self
+            .string_volume
+            .trace
+            .clone()
+            .unwrap_or_else(diagnostics::begin);
+        let record = |decision, input, disposition| {
+            trace.variax_editor(
+                EditorAction::Decision {
+                    dialog: Dialog::StringVolume,
+                    decision,
+                    input,
+                },
+                disposition,
+            )
+        };
         let modal = egui::Modal::new(egui::Id::new("variax-string-volume")).show(ctx, |ui| {
             ui.heading("String Volume Setup");
             ui.label("String levels affect every model on this guitar.");
             let Some(worker) = &mut self.string_volume.worker else {
                 ui.label("Waiting for Guitar Follow to release the connection…");
-                return ui.button("Cancel").clicked();
+                return button_input(&ui.button("Cancel"));
             };
             if worker.finishing {
                 ui.spinner();
                 ui.label("Finishing String Volume Setup…");
-                return false;
+                return None;
             }
             let Some(draft) = &mut worker.draft else {
                 ui.spinner();
                 ui.label("Reading the six levels and saving the RAM backup…");
-                return ui.button("Cancel").clicked();
+                return button_input(&ui.button("Cancel"));
             };
             if worker.confirm_store {
                 ui.label("Save the verified RAM evidence and send one request to store these global levels? Flash persistence is checked separately.");
-                if ui.button("Send store request").clicked() {
+                if let Some(input) = button_input(&ui.button("Send store request")) {
+                    record(Decision::Write, input, Disposition::Accepted);
                     worker.store();
                 }
-                return ui.button("Cancel").clicked();
+                return button_input(&ui.button("Cancel"));
             }
             ui.horizontal(|ui| {
-                for (label, value) in ["Low E", "A", "D", "G", "B", "High E"]
+                for (index, (label, value)) in ["Low E", "A", "D", "G", "B", "High E"]
                     .into_iter()
                     .zip(&mut draft.values)
+                    .enumerate()
                 {
                     ui.vertical_centered(|ui| {
                         ui.set_width(52.0);
                         ui.label(label);
-                        ui.add(
+                        let old = *value;
+                        let response = ui.add(
                             egui::Slider::new(value, 0.0..=1.0)
                                 .vertical()
                                 .clamping(egui::SliderClamping::Edits)
                                 .step_by(0.001)
                                 .show_value(false),
                         );
+                        let string = index as u8;
+                        if response.drag_started() {
+                            self.string_volume.slider_gesture = Some((string, old));
+                        }
+                        let initial = self.string_volume.slider_gesture
+                            .filter(|&(changed, _)| changed == string).map(|(_, before)| before);
+                        if response.drag_stopped() {
+                            self.string_volume.slider_gesture = None;
+                        }
+                        if initial.is_none() && old != *value || response.drag_stopped() {
+                            let old = initial.unwrap_or(old);
+                            trace.variax_editor(EditorAction::StringLevel {
+                                string, old: f64::from(old), new: f64::from(*value),
+                                input: diagnostics::input(&response),
+                            }, if old == *value { Disposition::NoOp } else { Disposition::Queued });
+                        }
                         ui.label(format!("{value:.2}"));
                     });
                 }
@@ -461,14 +542,27 @@ impl VariaxEditor {
                 let ok = ui
                     .add_enabled(worker.ready_to_store(), egui::Button::new("OK"))
                     .on_disabled_hover_text("Storage needs separate approval and verified RAM levels.");
-                if ok.clicked() {
+                if let Some(input) = button_input(&ok) {
+                    record(Decision::Confirm, input, Disposition::Accepted);
                     worker.confirm_store = true;
                 }
-                ui.button("Cancel").clicked()
+                button_input(&ui.button("Cancel"))
             })
             .inner
         });
-        if modal.inner || modal.should_close() {
+        if let Some(input) = modal.inner.or_else(|| {
+            modal
+                .should_close()
+                .then(|| diagnostics::dismissal_input(ctx))
+        }) {
+            let cancelling = self
+                .string_volume
+                .worker
+                .as_ref()
+                .is_some_and(|worker| worker.stop.load(Ordering::Relaxed));
+            if !cancelling {
+                record(Decision::Cancel, input, Disposition::Cancelled);
+            }
             self.string_volume.cancel();
         }
     }

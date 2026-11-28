@@ -192,10 +192,7 @@ fn show_source_checkout(ui: &mut egui::Ui) {
         return;
     }
     let status_id = ui.id().with("source-checkout-status");
-    let refresh = diagnostics::button(
-        &ui.button("Refresh repository details"),
-        Command::RefreshRepository,
-    );
+    let refresh = ui.button("Refresh repository details").clicked();
     let status = ui
         .data(|data| data.get_temp::<Option<SourceCheckout>>(status_id))
         .filter(|_| !refresh)
@@ -487,6 +484,17 @@ impl VariaxEditor {
                             if !active {
                                 next = Some((bank_index, index));
                             }
+                        }
+                        if response.secondary_clicked() {
+                            diagnostics::action(
+                                EditorAction::SlotCommand {
+                                    command: Command::OpenSlotMenu,
+                                    position: (bank_index, index).into(),
+                                    previous: previous.map(Position::from),
+                                    input: WidgetInput::Pointer,
+                                },
+                                Disposition::Accepted,
+                            );
                         }
                         response.context_menu(|ui| {
                             use variax_workbench::document::SlotBuffer;
@@ -1159,22 +1167,24 @@ impl VariaxEditor {
                     let old = std::array::from_fn(|idx| {
                         self.integer(TUNING, PITCH + idx as u32).unwrap_or(0)
                     });
-                    self.set_tuning(offsets, true);
-                    let applied = std::array::from_fn(|idx| {
-                        self.integer(TUNING, PITCH + idx as u32).unwrap_or(0)
-                    });
+                    let old_enabled = self
+                        .document
+                        .as_ref()
+                        .and_then(|doc| doc.preset().model(TUNING))
+                        .is_some_and(|model| model.enabled);
+                    let outcome = self.apply_tuning(offsets, true);
                     diagnostics::action(
                         EditorAction::TuningShifts {
                             old,
                             new: offsets,
+                            old_enabled,
+                            new_enabled: true,
                             input,
                         },
-                        if applied != offsets {
-                            Disposition::Failed
-                        } else if old == offsets {
+                        if old == offsets && old_enabled && outcome == Disposition::Applied {
                             Disposition::NoOp
                         } else {
-                            Disposition::Applied
+                            outcome
                         },
                     );
                     ui.close();
@@ -1193,13 +1203,17 @@ impl VariaxEditor {
     }
 
     pub(super) fn set_tuning(&mut self, offsets: [i32; 6], enable: bool) {
-        self.change(|preset| {
+        self.apply_tuning(offsets, enable);
+    }
+
+    pub(super) fn apply_tuning(&mut self, offsets: [i32; 6], enable: bool) -> Disposition {
+        self.apply_change(|preset| {
             set_tuning_values(preset, PITCH, 0, offsets.map(|offset| offset as u32))?;
             if enable {
                 preset.set_enabled(TUNING, true)?;
             }
             Ok(())
-        });
+        })
     }
 
     fn transpose_tuning(&mut self, shift: i32) {

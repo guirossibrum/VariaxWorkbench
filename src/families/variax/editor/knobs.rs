@@ -272,6 +272,42 @@ mod tests {
     }
 
     #[test]
+    fn inspector_ui_logs_a_typed_change_and_same_choice_once_each() {
+        use variax_workbench::session_log::{SessionLog, Severity};
+
+        let (ctx, mut app) = app();
+        let folder = tempfile::tempdir().unwrap();
+        let (log, guard) = SessionLog::open(Some(folder.path().to_owned()), Severity::Trace);
+        diagnostics::with_log(&log, || {
+            frame(&ctx, &mut app, vec![]);
+            click_text(&ctx, &mut app, "Controls");
+            frame(&ctx, &mut app, vec![]);
+            frame(&ctx, &mut app, vec![]);
+            click_text(&ctx, &mut app, "Controls");
+        });
+        drop(guard);
+        let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+        let selections: Vec<_> = text
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|record| {
+                record["control"] == "variax_editor" && record["action"]["id"] == "inspector"
+            })
+            .collect();
+        let [change, again] = selections.as_slice() else {
+            panic!("expected one record per gesture, got {selections:?}");
+        };
+        assert_eq!(change["action"]["old"], "body");
+        assert_eq!(change["action"]["new"], "controls");
+        assert_eq!(change["action"]["input"], "pointer");
+        assert_eq!(change["disposition"], "applied");
+        assert_eq!(again["action"]["old"], "controls");
+        assert_eq!(again["disposition"], "no_op");
+        assert_ne!(change["operation"], again["operation"]);
+        assert!(!text.contains("editor-preset.vwm"));
+    }
+
+    #[test]
     fn knob_help_tracks_the_edited_body_pickup_and_wiring() {
         let (ctx, mut app) = app();
         app.variax_mut().tab = Tab::Controls;

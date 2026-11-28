@@ -1,3 +1,4 @@
+use super::diagnostics::{self, Disposition, EditorAction, NumberEdit, NumericGesture};
 use super::{
     Color32, Rect, TUNING, VariaxEditor, egui,
     guitar::STRINGS,
@@ -115,8 +116,24 @@ impl VariaxEditor {
         }
         #[cfg(test)]
         self.tuning_widgets.insert("Zero detune", reset.rect);
-        if reset.clicked() {
-            self.change(|preset| set_tuning_values(preset, DETUNE, 1, [0; 6]));
+        if let Some(input) = variax_workbench::ui::interaction::button_input(&reset) {
+            let old = std::array::from_fn(|string| {
+                self.float(TUNING, DETUNE + string as u32)
+                    .filter(|value| value.is_finite())
+            });
+            let outcome = self.apply_change(|preset| set_tuning_values(preset, DETUNE, 1, [0; 6]));
+            diagnostics::action(
+                EditorAction::ResetDetune {
+                    old,
+                    new: [0.0; 6],
+                    input,
+                },
+                if old == [Some(0.0); 6] {
+                    Disposition::NoOp
+                } else {
+                    outcome
+                },
+            );
         }
     }
 
@@ -234,26 +251,28 @@ impl VariaxEditor {
                 response.rect,
             );
         }
-        if response.drag_started()
-            && let Some(document) = &mut self.document
-        {
-            document.begin_gesture();
-        }
-        if editable && value != stored {
-            let linked = base == MIX && self.link_tuning_mix;
-            let bits = (value as f32).to_bits();
-            self.change(|preset| {
+        let linked = base == MIX && self.link_tuning_mix;
+        let bits = (value as f32).to_bits();
+        self.apply_numeric_control(
+            &response,
+            NumberEdit {
+                slot: TUNING,
+                parameter: id,
+                old: stored as f32,
+                new: if editable && value != stored {
+                    value as f32
+                } else {
+                    stored as f32
+                },
+                gesture: NumericGesture::Dial,
+            },
+            |preset| {
                 if linked {
                     set_tuning_values(preset, MIX, 1, [bits; 6])
                 } else {
                     preset.set_parameter(TUNING, id, 1, bits)
                 }
-            });
-        }
-        if response.drag_stopped()
-            && let Some(document) = &mut self.document
-        {
-            document.end_gesture();
-        }
+            },
+        );
     }
 }

@@ -6,7 +6,32 @@ pub(super) use variax_workbench::session_log::{
 use super::egui;
 use variax_workbench::ui::interaction::button_input;
 
+#[cfg(test)]
+thread_local! {
+    static TEST_LOG: std::cell::RefCell<Option<variax_workbench::session_log::SessionLog>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(super) fn with_log<T>(
+    log: &variax_workbench::session_log::SessionLog,
+    run: impl FnOnce() -> T,
+) -> T {
+    struct Restore(Option<variax_workbench::session_log::SessionLog>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TEST_LOG.replace(self.0.take());
+        }
+    }
+    let _restore = Restore(TEST_LOG.replace(Some(log.clone())));
+    run()
+}
+
 pub(super) fn begin() -> Operation {
+    #[cfg(test)]
+    if let Some(log) = TEST_LOG.with(|log| log.borrow().clone()) {
+        return Operation::with_log(&log, Endpoint::Variax);
+    }
     Operation::begin(Endpoint::Variax)
 }
 
@@ -84,4 +109,49 @@ pub(super) fn dismissal_input(ctx: &egui::Context) -> WidgetInput {
             WidgetInput::Other
         }
     })
+}
+
+pub(super) struct NumberEdit {
+    pub slot: u32,
+    pub parameter: u32,
+    pub old: f32,
+    pub new: f32,
+    pub gesture: NumericGesture,
+}
+
+pub(super) fn request_picker(
+    services: &mut super::EditorServices<'_>,
+    ctx: &egui::Context,
+    request: super::PickRequest,
+    command: Command,
+    complete: impl FnOnce(
+        &mut super::VariaxEditor,
+        Option<std::path::PathBuf>,
+        &mut super::EditorServices<'_>,
+    ) -> Disposition
+    + 'static,
+) -> bool {
+    let trace = begin();
+    let callback_trace = trace.clone();
+    let event = EditorAction::PickerResult { command };
+    let started = services.request_picker::<super::VariaxEditor>(
+        ctx,
+        request,
+        move |editor, path, services| {
+            let outcome = complete(editor, path, services);
+            callback_trace.variax_editor(event, outcome);
+        },
+    );
+    if !started {
+        trace.variax_editor(event, Disposition::Blocked);
+    }
+    started
+}
+
+pub(super) fn applied_or_failed(result: bool) -> Disposition {
+    if result {
+        Disposition::Applied
+    } else {
+        Disposition::Failed
+    }
 }

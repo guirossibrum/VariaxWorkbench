@@ -1498,6 +1498,82 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn refresh_button_and_checked_publication_share_one_operation() {
+        use variax_workbench::session_log::{SessionLog, Severity};
+
+        let (ctx, mut app) = app();
+        let folder = tempfile::tempdir().unwrap();
+        let (log, guard) = SessionLog::open(Some(folder.path().to_owned()), Severity::Trace);
+        let editor = app.variax_mut();
+        editor.document = None;
+        editor.source_path = None;
+        let mut device = attach_macos(editor, 984);
+        let read = complete_capture;
+        diagnostics::with_log(&log, || {
+            let pos = download_frame(editor, &ctx, read, vec![]).rect.center();
+            download_frame(editor, &ctx, read, vec![egui::Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                download_frame(
+                    editor,
+                    &ctx,
+                    read,
+                    vec![egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    }],
+                );
+            }
+            wait_for_completion(editor, &ctx);
+        });
+        let support = device.device.support.clone();
+        let verification = Operation::with_log(&log, super::super::diagnostics::Endpoint::Variax);
+        device.device.support = crate::editor::detection::DeviceSupport::PresenceUncertain;
+        editor.observe_device_with_operation(Some(&device), &verification);
+        device.device.support = support;
+        editor.observe_device_with_operation(Some(&device), &verification);
+        editor.observe_device_with_operation(Some(&device), &verification);
+        assert!(!editor.refresh.busy());
+        drop(guard);
+
+        let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+        let records: Vec<_> = text
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .collect();
+        let find = |outcome| {
+            records
+                .iter()
+                .find(|record| record["outcome"] == outcome)
+                .unwrap()
+        };
+        let action = records
+            .iter()
+            .find(|record| record["action"]["command"] == "download")
+            .unwrap();
+        let fresh = find("fresh_library");
+        let checked: Vec<_> = records
+            .iter()
+            .filter(|record| record["stage"] == "publication" && record["outcome"] == "verified")
+            .collect();
+        let [published, revalidated] = checked.as_slice() else {
+            panic!("{checked:?}")
+        };
+        assert_eq!(action["operation"], fresh["operation"]);
+        assert_eq!(published["operation"], fresh["operation"]);
+        assert_eq!(fresh["route"], "mac_variax_via_podxt_usb");
+        assert_ne!(revalidated["operation"], fresh["operation"]);
+        assert_eq!(revalidated["reason"], "verification_lost");
+        assert!(
+            !records
+                .iter()
+                .any(|record| record["outcome"] == "session_library_reused")
+        );
+        assert!(!text.contains("8-2.1"));
+    }
+
+    #[test]
     fn download_capability_explains_missing_macos_attachment_and_missing_adapter() {
         let (_, mut app) = app();
         let ctx = egui::Context::default();

@@ -1,4 +1,4 @@
-use super::diagnostics::{self, Command, Decision, Dialog, Disposition, EditorAction, WidgetInput};
+use super::diagnostics::{self, Command, Decision, Dialog, Disposition, EditorAction};
 use super::{BODY, EditorServices, PICKUP2, Path, VariaxEditor, egui, tabs};
 use variax_workbench::{
     body::{BODY_DEFINITION_BYTES, BodyDefinition},
@@ -228,9 +228,11 @@ impl VariaxEditor {
                 input,
                 outcome,
             );
-        } else if let Some(input) =
-            cancel.or_else(|| response.should_close().then_some(WidgetInput::Other))
-        {
+        } else if let Some(input) = cancel.or_else(|| {
+            response
+                .should_close()
+                .then(|| diagnostics::dismissal_input(ctx))
+        }) {
             diagnostics::decision_input(Dialog::PickupPositions, Decision::Cancel, input);
         } else {
             self.pickup_position_dialog = Some(dialog);

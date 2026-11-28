@@ -1,5 +1,5 @@
 use super::diagnostics::{
-    self, Decision, Dialog, Disposition, EditorAction, Transfer, TransferBuffer, WidgetInput,
+    self, Decision, Dialog, Disposition, EditorAction, Transfer, TransferBuffer,
 };
 use super::{EditorServices, VariaxEditor, egui};
 use variax_workbench::document::SlotBuffer;
@@ -182,7 +182,11 @@ impl VariaxEditor {
             return;
         }
         if modal.should_close() {
-            diagnostics::decision_input(Dialog::SlotTransfer, Decision::Cancel, WidgetInput::Other);
+            diagnostics::decision_input(
+                Dialog::SlotTransfer,
+                Decision::Cancel,
+                diagnostics::dismissal_input(ctx),
+            );
             return;
         }
         if !confirm {

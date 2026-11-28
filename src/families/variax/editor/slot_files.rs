@@ -98,6 +98,7 @@ impl VariaxEditor {
                         })
                     })
                     .inner;
+                diagnostics::button(&model.response, Command::OpenModelMenu);
                 let library_menu = ui.menu_button("Library actions", |ui| {
                     if let Some(library) = library {
                         ui.label(library);
@@ -111,6 +112,7 @@ impl VariaxEditor {
                     ui.separator();
                     ui.add_enabled_ui(enabled, |ui| self.bank_transfer_actions(ui));
                 });
+                diagnostics::button(&library_menu.response, Command::OpenLibraryMenu);
                 #[cfg(test)]
                 {
                     self.slot_file_buttons
@@ -261,19 +263,28 @@ impl VariaxEditor {
             extension: "vwm".into(),
         };
         let bytes = model.as_bytes().to_vec();
-        services.request_picker::<Self>(ctx, request, move |editor, path, _| {
-            let Some(path) = path else {
-                return;
-            };
-            let path = with_file_extension(path, "vwm");
-            match save_new(&path, &bytes) {
-                Ok(()) => {
-                    editor.error = None;
-                    editor.status = format!("Saved model: {}", path.display());
+        diagnostics::request_picker(
+            services,
+            ctx,
+            request,
+            Command::SaveSlot,
+            move |editor, path, _| {
+                let Some(path) = path else {
+                    return Disposition::Cancelled;
+                };
+                let path = with_file_extension(path, "vwm");
+                let result = save_new(&path, &bytes);
+                let outcome = diagnostics::applied_or_failed(result.is_ok());
+                match result {
+                    Ok(()) => {
+                        editor.error = None;
+                        editor.status = format!("Saved model: {}", path.display());
+                    }
+                    Err(error) => editor.error = Some(error),
                 }
-                Err(error) => editor.error = Some(error),
-            }
-        });
+                outcome
+            },
+        );
     }
 
     fn choose_slot_replacement(&mut self, ctx: &egui::Context, services: &mut EditorServices<'_>) {
@@ -284,12 +295,20 @@ impl VariaxEditor {
         else {
             return;
         };
-        services.request_picker::<Self>(
+        diagnostics::request_picker(
+            services,
             ctx,
             PickRequest::OpenWorkbenchFile,
+            Command::ReplaceSlot,
             move |editor, path, _| {
-                if let Some(path) = path {
-                    editor.stage_slot_replacement(selection, path);
+                let Some(path) = path else {
+                    return Disposition::Cancelled;
+                };
+                editor.stage_slot_replacement(selection, path);
+                if editor.slot_replacement.is_some() {
+                    Disposition::Accepted
+                } else {
+                    Disposition::Failed
                 }
             },
         );

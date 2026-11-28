@@ -1,4 +1,4 @@
-use super::diagnostics::{self, Command, Decision, Dialog, Disposition, WidgetInput};
+use super::diagnostics::{self, Command, Decision, Dialog, Disposition};
 use super::{EditorDefaults, EditorServices, Path, PathBuf, PickRequest, VariaxEditor, egui};
 use serde::{Deserialize, Serialize};
 use std::{ffi::OsString, fs, io::Write};
@@ -192,11 +192,14 @@ impl VariaxEditor {
                 .button("Body definitions folder…")
                 .on_hover_text("Override the bundled pickup positions with an extracted Workbench 1.75 coefeng/data/bodies folder.");
             if diagnostics::button(&definitions, Command::OpenBodyDefinitions) {
-                services.request_picker::<Self>(ctx, PickRequest::Folder, |editor, path, _| {
-                    if let Some(path) = path
-                        && let Err(error) = editor.remember_body_definitions(&path)
-                    {
-                        editor.error = Some(error);
+                diagnostics::request_picker(services, ctx, PickRequest::Folder, Command::OpenBodyDefinitions, |editor, path, _| {
+                    let Some(path) = path else { return Disposition::Cancelled };
+                    match editor.remember_body_definitions(&path) {
+                        Ok(()) => Disposition::Applied,
+                        Err(error) => {
+                            editor.error = Some(error);
+                            Disposition::Failed
+                        }
                     }
                 });
             }
@@ -236,9 +239,11 @@ impl VariaxEditor {
                 }
                 Err(error) => draft.error = Some(error),
             }
-        } else if let Some(input) =
-            cancel.or_else(|| response.should_close().then_some(WidgetInput::Other))
-        {
+        } else if let Some(input) = cancel.or_else(|| {
+            response
+                .should_close()
+                .then(|| diagnostics::dismissal_input(ctx))
+        }) {
             diagnostics::decision_input(Dialog::Preferences, Decision::Cancel, input);
             return;
         }

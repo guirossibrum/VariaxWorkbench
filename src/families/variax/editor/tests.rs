@@ -168,7 +168,11 @@ fn actual_pickup_slider_drag_is_one_undo_group() {
             },
         );
     }
+    use variax_workbench::session_log::{SessionLog, Severity};
+
     let (context, mut app) = app();
+    let folder = tempfile::tempdir().unwrap();
+    let (log, guard) = SessionLog::open(Some(folder.path().to_owned()), Severity::Trace);
     context.style_mut(|style| style.spacing.slider_width = 200.);
     app.variax_mut().load(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/synthetic-host-preset.vwm"),
@@ -178,32 +182,54 @@ fn actual_pickup_slider_drag_is_one_undo_group() {
     let rect = app.variax().pickup_slider.unwrap();
     let start = Pos2::new(rect.left() + 30., rect.center().y);
     let end = start + Vec2::new(90., 0.);
-    frame(
-        &context,
-        &mut app,
-        vec![
-            egui::Event::PointerMoved(start),
-            egui::Event::PointerButton {
-                pos: start,
+    let old = app.variax().float(PICKUP1, 0x200000).unwrap();
+    diagnostics::with_log(&log, || {
+        frame(
+            &context,
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(start),
+                egui::Event::PointerButton {
+                    pos: start,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+        for pos in [start + Vec2::new(40., 0.), end] {
+            frame(&context, &mut app, vec![egui::Event::PointerMoved(pos)]);
+        }
+        frame(
+            &context,
+            &mut app,
+            vec![egui::Event::PointerButton {
+                pos: end,
                 button: egui::PointerButton::Primary,
-                pressed: true,
+                pressed: false,
                 modifiers: Default::default(),
-            },
-        ],
-    );
-    for pos in [start + Vec2::new(40., 0.), end] {
-        frame(&context, &mut app, vec![egui::Event::PointerMoved(pos)]);
-    }
-    frame(
-        &context,
-        &mut app,
-        vec![egui::Event::PointerButton {
-            pos: end,
-            button: egui::PointerButton::Primary,
-            pressed: false,
-            modifiers: Default::default(),
-        }],
-    );
+            }],
+        );
+        frame(&context, &mut app, vec![]);
+    });
+    let new = app.variax().float(PICKUP1, 0x200000).unwrap();
+    drop(guard);
+    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let records: Vec<_> = text
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|record| record["action"]["id"] == "parameter_number")
+        .collect();
+    let [drag] = records.as_slice() else {
+        panic!("drag records: {records:?}")
+    };
+    assert_eq!(drag["action"]["slot"], PICKUP1);
+    assert_eq!(drag["action"]["parameter"], 0x200000);
+    assert_eq!(drag["action"]["gesture"], "slider");
+    assert_eq!(drag["action"]["input"], "pointer");
+    assert_eq!(drag["action"]["old"].as_f64().unwrap() as f32, old);
+    assert_eq!(drag["action"]["new"].as_f64().unwrap() as f32, new);
+    assert_eq!(drag["disposition"], "applied");
     let changed = app.variax().document.as_ref().unwrap().as_bytes().to_vec();
     assert_ne!(changed, before);
     app.variax_mut().undo();

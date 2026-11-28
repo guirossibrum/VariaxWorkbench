@@ -455,8 +455,7 @@ impl VariaxEditor {
             let outcome = if let Some(tuning) = saved_tuning {
                 self.apply_change(|preset| tuning.apply(preset))
             } else if let Some(shifts) = builtin {
-                self.set_tuning(shifts, true);
-                Disposition::Applied
+                self.apply_tuning(shifts, true)
             } else {
                 Disposition::Blocked
             };

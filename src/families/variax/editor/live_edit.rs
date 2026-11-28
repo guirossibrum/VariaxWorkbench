@@ -1,5 +1,5 @@
 //! Workbench editor-side scheduling. The device adapter is supplied by #245.
-use super::diagnostics::{self, Command, Disposition, EditorAction};
+use super::diagnostics::{self, Command, Disposition, EditorAction, Operation, WidgetInput};
 use super::{
     FamilyTab, PresetFile, TUNING, VariaxEditor, egui, follow::ObservedSlot,
     live_attachment::Attachment,
@@ -104,7 +104,30 @@ enum Action {
     Get,
 }
 
+impl Action {
+    fn command(self) -> Command {
+        match self {
+            Self::Automatic => Command::LiveEditUpdate,
+            Self::Select => Command::LoadSlot,
+            Self::Recall => Command::RecallDeviceModel,
+            Self::Send => Command::SendEditBuffer,
+            Self::Get => Command::GetEditBuffer,
+        }
+    }
+}
+
+fn record(trace: &Operation, action: Action, outcome: Disposition) {
+    trace.variax_editor(
+        EditorAction::Command {
+            command: action.command(),
+            input: WidgetInput::Other,
+        },
+        outcome,
+    );
+}
+
 struct Work {
+    trace: Operation,
     action: Action,
     model: Option<Model>,
     generation: u64,
@@ -123,6 +146,7 @@ pub(super) struct LiveEdit {
     stored: HashMap<u8, (PresetFile, Box<Image>)>,
     queued: Option<(Model, Instant)>,
     worker: Option<Work>,
+    get_trace: Option<Operation>,
     #[cfg(test)]
     fake_unlocked: bool,
 }
@@ -246,6 +270,7 @@ impl LiveEdit {
         action: Action,
         model: Option<Model>,
         recall: Option<Recall>,
+        trace: Operation,
     ) -> Result<(), String> {
         if self.busy() || !self.ready(action) {
             return Err("The Variax edit buffer is unavailable.".into());
@@ -277,9 +302,10 @@ impl LiveEdit {
             Action::Get => Gate::CurrentSettingsRead,
             _ => Gate::EditBufferWrite,
         };
+        let worker_trace = trace.clone();
         let thread = std::thread::Builder::new()
             .name("variax-edit-buffer".into())
-            .spawn(move || {
+            .spawn(move || worker_trace.observe_device(|| {
                 run_if_unlocked(gate, || {
                     if worker_cancel.load(Ordering::Relaxed) {
                         return Err("Edit-buffer operation cancelled.".into());
@@ -302,9 +328,10 @@ impl LiveEdit {
                             .map(|(preset, image)| Reply::Current(preset, Box::new(image))),
                     }
                 })
-            })
+            }))
             .map_err(|error| format!("Could not start the Variax edit-buffer worker: {error}"))?;
         self.worker = Some(Work {
+            trace,
             action,
             model,
             generation: self.generation,
@@ -377,7 +404,7 @@ impl VariaxEditor {
         } else {
             Action::Select
         };
-        self.start_edit_buffer_with(action, Some(model), recall);
+        self.start_edit_buffer_with(action, Some(model), recall, diagnostics::begin());
     }
 
     fn recall_request(&self, bank: usize, slot: usize, model: &PresetFile) -> Option<Recall> {
@@ -460,8 +487,15 @@ impl VariaxEditor {
             idle && self.has_edit_buffer_model() && self.live_edit.ready(Action::Send),
             egui::Button::new("Send Edit Buffer"),
         );
-        if diagnostics::button(&send, Command::SendEditBuffer) {
-            self.start_edit_buffer(Action::Send, self.live_model());
+        if let Some(input) = variax_workbench::ui::interaction::button_input(&send) {
+            let trace = diagnostics::action(
+                EditorAction::Command {
+                    command: Command::SendEditBuffer,
+                    input,
+                },
+                Disposition::Accepted,
+            );
+            self.start_edit_buffer_with(Action::Send, self.live_model(), None, trace);
             ui.close();
         }
         let read = ui
@@ -470,7 +504,14 @@ impl VariaxEditor {
                 egui::Button::new("Read current model from guitar…"),
             )
             .on_hover_text("Read the guitar’s working buffer (Get Edit Buffer in Workbench 1.75). Opens an editable model. Use Save As to write a file.");
-        if diagnostics::button(&read, Command::GetEditBuffer) {
+        if let Some(input) = variax_workbench::ui::interaction::button_input(&read) {
+            self.live_edit.get_trace = Some(diagnostics::action(
+                EditorAction::Command {
+                    command: Command::GetEditBuffer,
+                    input,
+                },
+                Disposition::Accepted,
+            ));
             if self.dirty() {
                 self.pending = Some(super::GuitarPending::Open(
                     super::OpenDestination::EditBuffer,
@@ -483,16 +524,25 @@ impl VariaxEditor {
     }
 
     pub(super) fn get_edit_buffer(&mut self) {
+        let trace = self
+            .live_edit
+            .get_trace
+            .take()
+            .unwrap_or_else(diagnostics::begin);
         if !self.device_sync.stopped_after_store()
             && !self.is_reading()
             && !self.follow.disconnected()
         {
-            self.start_edit_buffer(Action::Get, self.live_model());
+            self.start_edit_buffer_with(Action::Get, self.live_model(), None, trace);
+        } else {
+            record(&trace, Action::Get, Disposition::Blocked);
         }
     }
 
-    fn start_edit_buffer(&mut self, action: Action, model: Option<Model>) {
-        self.start_edit_buffer_with(action, model, None);
+    pub(super) fn cancel_get_edit_buffer(&mut self) {
+        if let Some(trace) = self.live_edit.get_trace.take() {
+            record(&trace, Action::Get, Disposition::Cancelled);
+        }
     }
 
     fn start_edit_buffer_with(
@@ -500,11 +550,13 @@ impl VariaxEditor {
         action: Action,
         model: Option<Model>,
         recall: Option<Recall>,
+        trace: Operation,
     ) {
         if !matches!(action, Action::Get) && self.has_historical_guitar_library() {
+            record(&trace, action, Disposition::Blocked);
             return;
         }
-        match self.live_edit.start(action, model, recall) {
+        match self.live_edit.start(action, model, recall, trace.clone()) {
             Ok(()) => {
                 self.error = None;
                 if !matches!(action, Action::Automatic) {
@@ -517,6 +569,7 @@ impl VariaxEditor {
                 }
             }
             Err(error) => {
+                record(&trace, action, Disposition::Failed);
                 self.live_edit.stop();
                 self.error = Some(error);
             }
@@ -527,6 +580,7 @@ impl VariaxEditor {
     pub(super) fn hold_fake_edit(&mut self) -> std::sync::mpsc::Sender<()> {
         let (finish, wait) = std::sync::mpsc::channel();
         self.live_edit.worker = Some(Work {
+            trace: diagnostics::begin(),
             action: Action::Send,
             model: self.live_model(),
             generation: self.live_edit.generation,
@@ -606,7 +660,12 @@ impl VariaxEditor {
                 .as_ref()
                 .is_some_and(|(verified, _)| verified.same(&model))
             {
-                self.start_edit_buffer(Action::Automatic, Some(model));
+                self.start_edit_buffer_with(
+                    Action::Automatic,
+                    Some(model),
+                    None,
+                    diagnostics::begin(),
+                );
             }
         }
     }
@@ -622,6 +681,15 @@ impl VariaxEditor {
             .join()
             .unwrap_or_else(|_| Err("The Variax edit-buffer worker stopped unexpectedly.".into()));
         if work.cancel.load(Ordering::Relaxed) || work.generation != self.live_edit.generation {
+            record(
+                &work.trace,
+                work.action,
+                if result.is_err() {
+                    Disposition::Failed
+                } else {
+                    Disposition::Cancelled
+                },
+            );
             self.status = match work.action {
                 Action::Get => "Guitar working-buffer read stopped.",
                 _ => "Guitar operation stopped. The active model was not verified.",
@@ -632,6 +700,7 @@ impl VariaxEditor {
         }
         match (work.action, result) {
             (Action::Recall, Ok(Reply::SelectionLocal)) => {
+                record(&work.trace, work.action, Disposition::Blocked);
                 self.status =
                     "Selected locally. The guitar slot could not be verified through the handoff."
                         .into();
@@ -640,6 +709,7 @@ impl VariaxEditor {
                 Action::Automatic | Action::Send | Action::Select | Action::Recall,
                 Ok(Reply::Verified(image)),
             ) => {
+                record(&work.trace, work.action, Disposition::Applied);
                 self.live_edit.verified = work.model.map(|model| (model, image));
                 if !matches!(work.action, Action::Automatic) {
                     self.status = if matches!(work.action, Action::Recall) {
@@ -658,11 +728,13 @@ impl VariaxEditor {
                     _ => false,
                 };
                 if self.live_edit.generation != work.generation || !unchanged {
+                    record(&work.trace, work.action, Disposition::Blocked);
                     self.error =
                         Some("The open model changed during the read. The editor kept it.".into());
                     self.live_edit.stop();
                     return;
                 }
+                record(&work.trace, work.action, Disposition::Applied);
                 self.adopt_opened_document(
                     super::EditorDocument::from_preset(preset, "Guitar working buffer".into()),
                     None,
@@ -673,6 +745,7 @@ impl VariaxEditor {
                 self.status = "Read the guitar working buffer.".into();
             }
             (_, result) => {
+                record(&work.trace, work.action, Disposition::Failed);
                 self.live_edit.stop();
                 self.error = Some(
                     result
@@ -1174,7 +1247,7 @@ mod tests {
             assert!(
                 editor
                     .live_edit
-                    .start(action, editor.live_model(), None)
+                    .start(action, editor.live_model(), None, diagnostics::begin())
                     .is_err()
             );
         }
@@ -1183,7 +1256,12 @@ mod tests {
         editor.live_edit.fake_unlocked = true;
         let before = editor.document.as_ref().unwrap().as_bytes().to_vec();
         let initial = editor.document.as_ref().unwrap().preset().name().to_owned();
-        editor.start_edit_buffer(Action::Send, editor.live_model());
+        editor.start_edit_buffer_with(
+            Action::Send,
+            editor.live_model(),
+            None,
+            diagnostics::begin(),
+        );
         complete(editor, now);
         editor.get_edit_buffer();
         complete(editor, now);
@@ -1220,7 +1298,12 @@ mod tests {
         editor.live_edit.fake_unlocked = true;
         editor.live_edit.enabled = true;
         let now = Instant::now();
-        editor.start_edit_buffer(Action::Send, editor.live_model());
+        editor.start_edit_buffer_with(
+            Action::Send,
+            editor.live_model(),
+            None,
+            diagnostics::begin(),
+        );
         editor.advance_edit_buffer(now);
         editor.advance_edit_buffer(now + DEBOUNCE);
         assert!(!editor.live_edit.busy());
