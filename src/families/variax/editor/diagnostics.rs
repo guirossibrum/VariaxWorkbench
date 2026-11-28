@@ -272,7 +272,8 @@ impl TestCapture {
     pub fn open() -> Self {
         use variax_workbench::session_log::{SessionLog, Severity};
         let folder = tempfile::tempdir().unwrap();
-        let (log, guard) = SessionLog::open(Some(folder.path().to_owned()), Severity::Trace);
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(folder.path().to_owned()), Severity::Trace);
         Self {
             _folder: folder,
             log,

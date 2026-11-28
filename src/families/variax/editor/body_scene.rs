@@ -1,6 +1,7 @@
 use super::diagnostics::{self, EditorAction, NumericGesture, WidgetInput};
 use super::{BODY, PICKUP1, PICKUP2, Tab, VariaxEditor, egui};
 use std::sync::Arc;
+use variax_workbench::session_log::Pickup;
 use variax_workbench::ui::{
     assets::UiImage,
     body_canvas::{
@@ -117,6 +118,16 @@ impl VariaxEditor {
                 image,
             })
             .collect();
+        let slots: Vec<_> = images
+            .iter()
+            .map(|(slot, _)| {
+                if *slot == PICKUP1 {
+                    Pickup::First
+                } else {
+                    Pickup::Second
+                }
+            })
+            .collect();
         let alphas = images
             .iter()
             .map(|(_, (_, rgba))| rgba.as_deref())
@@ -128,6 +139,7 @@ impl VariaxEditor {
             |ui| {
                 BodyCanvas::new(&body, &sprites)
                     .placement(placement)
+                    .pickup_slots(&slots)
                     .alphas(&alphas)
                     .interactive(editable && ui.is_enabled())
                     .show(ui)
@@ -149,7 +161,7 @@ impl VariaxEditor {
         for event in output.events {
             match event {
                 BodyEvent::DragStarted { index, kind } => {
-                    let slot = images[index].0;
+                    let slot = [PICKUP1, PICKUP2][index];
                     let parameter = match kind {
                         DragKind::Move => 0x200000,
                         DragKind::Rotate => 0x200001,
@@ -164,18 +176,23 @@ impl VariaxEditor {
                     }
                 }
                 BodyEvent::Moved { index, inches } => {
-                    self.apply_body_drag(images[index].0, 0x200000, inches)
+                    self.apply_body_drag([PICKUP1, PICKUP2][index], 0x200000, inches)
                 }
                 BodyEvent::Rotated { index, degrees } => {
-                    self.apply_body_drag(images[index].0, 0x200001, degrees)
+                    self.apply_body_drag([PICKUP1, PICKUP2][index], 0x200001, degrees)
                 }
                 BodyEvent::DragFinished { .. } => self.finish_body_drag(),
                 BodyEvent::BodyClicked => self.tab = Tab::Body,
                 BodyEvent::PickupClicked { .. } => self.tab = Tab::Pickups,
                 BodyEvent::PickupToggled { index } => {
-                    let slot = images[index].0;
-                    if self.can_edit(slot, None) {
-                        let old = sprites[index].enabled;
+                    let slot = [PICKUP1, PICKUP2][index];
+                    if self.can_edit(slot, None)
+                        && let Some(old) = self
+                            .document
+                            .as_ref()
+                            .and_then(|document| document.preset().model(slot))
+                            .map(|model| model.enabled)
+                    {
                         let outcome = self.set_pickup_enabled(slot, !old);
                         self.record_edit(
                             EditorAction::ModelEnabled {

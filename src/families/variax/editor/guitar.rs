@@ -1893,6 +1893,7 @@ mod tests {
         frame(&ctx, &mut app, vec![]);
         frame(&ctx, &mut app, vec![]);
         let capture = diagnostics::TestCapture::open();
+        variax_workbench::ui::interaction::use_log(&ctx, capture.log.clone());
         let test_log = capture.activate();
         click(&ctx, &mut app, "Presets");
         click(&ctx, &mut app, "Drop D");
@@ -2007,6 +2008,23 @@ mod tests {
         assert_eq!(terminal["action"]["new"], 6);
         assert_eq!(terminal["action"]["release"], true);
         assert_eq!(terminal["disposition"], "applied");
+        let shared_release: Vec<_> = records
+            .iter()
+            .filter(|row| {
+                row["action"]["id"] == "tuning_shift_lane"
+                    && row["action"]["string"] == "one"
+                    && row["action"]["old"] == 1
+                    && row["action"]["new"] == 6
+            })
+            .collect();
+        assert_eq!(shared_release.len(), 1);
+        assert_eq!(shared_release[0]["action"]["input"], "pointer");
+        assert_eq!(shared_release[0]["disposition"], "accepted");
+        assert!(
+            !records
+                .iter()
+                .any(|row| row["action"]["id"] == "tuning_shift_lane" && row["action"]["new"] == 7)
+        );
         assert_eq!(shifts[shifts.len() - 2]["operation"], terminal["operation"]);
 
         let document = app.variax_mut().document.as_mut().unwrap();

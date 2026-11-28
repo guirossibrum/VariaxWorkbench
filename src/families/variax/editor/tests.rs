@@ -281,6 +281,9 @@ fn dragging_either_pickup_follows_the_pointer_and_undoes_in_one_step() {
         let other = app.variax().float(other_slot, 0x200000).unwrap();
         frame(&context, &mut app, vec![]);
         frame(&context, &mut app, vec![]);
+        let capture = diagnostics::TestCapture::open();
+        variax_workbench::ui::interaction::use_log(&context, capture.log.clone());
+        let test_log = capture.activate();
         let start = app.variax().pickup_centers[&slot];
         let step = Vec2::new(8.0 * direction, 0.0);
         frame(
@@ -317,6 +320,26 @@ fn dragging_either_pickup_follows_the_pointer_and_undoes_in_one_step() {
         assert!(!document.can_undo());
         app.variax_mut().redo();
         assert_eq!(app.variax().document.as_ref().unwrap().as_bytes(), changed);
+        drop(test_log);
+        let (_, records) = capture.finish();
+        let family: Vec<_> = records
+            .iter()
+            .filter(|row| {
+                row["action"]["id"] == "parameter_number" && row["disposition"] == "applied"
+            })
+            .collect();
+        let shared: Vec<_> = records
+            .iter()
+            .filter(|row| row["action"]["id"] == "pickup_position")
+            .collect();
+        assert_eq!(family.len(), 2);
+        assert_eq!(family.len(), shared.len());
+        for (accepted, applied) in shared.into_iter().zip(family) {
+            let expected = if slot == PICKUP1 { "first" } else { "second" };
+            assert_eq!(accepted["action"]["pickup"], expected);
+            assert_eq!(accepted["action"]["new"], applied["action"]["new"]);
+            assert_eq!(applied["action"]["slot"], slot);
+        }
     }
 }
 
