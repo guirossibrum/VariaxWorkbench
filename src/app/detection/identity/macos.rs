@@ -179,7 +179,7 @@ pub(in crate::editor::detection) fn identify_borrowed(
     job: &Job,
     cancelled: &dyn Fn() -> bool,
 ) -> Outcome {
-    use line6_devices::transport::usb::{UsbInterfaceLink, VARIAX_VIA_PODXT_LIVE, macos};
+    use line6_devices::transport::usb::{UsbInterfaceLink, macos};
     use variax_workbench::hardware_gates::{Gate, run_if_unlocked};
 
     let (Some((path, address)), Some(registry_id)) = (
@@ -200,18 +200,12 @@ pub(in crate::editor::detection) fn identify_borrowed(
                     None,
                     cancelled,
                     || {
-                        macos::open_ready_attachment(
-                            rig,
-                            VARIAX_VIA_PODXT_LIVE,
-                            registry_id,
-                            &attachment,
-                            || {
-                                if cancelled() {
-                                    return Err(IDENTITY_CANCELLED.into());
-                                }
-                                Ok(())
-                            },
-                        )
+                        macos::open_ready_variax_before_claim(rig, registry_id, &attachment, || {
+                            if cancelled() {
+                                return Err(IDENTITY_CANCELLED.into());
+                            }
+                            Ok(())
+                        })
                     },
                     UsbInterfaceLink::finish,
                 ))

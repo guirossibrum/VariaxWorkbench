@@ -1,5 +1,7 @@
 //! Bind a verified editor attachment to its native Variax library route.
 
+#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+use super::super::live_attachment::OpenFailure;
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 use super::DownloadRoute;
 use super::{Attachment, RouteCapability};
@@ -46,12 +48,7 @@ fn macos_registry_id(attachment: &Attachment) -> Result<u64, &'static str> {
 pub(super) fn open<'rig>(
     rig: &'rig DeviceLock,
     attachment: &Attachment,
-) -> Result<UsbInterfaceLink<&'rig DeviceLock>, String> {
-    use variax_workbench::usb;
-
-    let coordinates = (attachment.path.as_str(), attachment.address);
-    #[cfg(target_os = "linux")]
-    return usb::open_variax_bridge_borrowed(rig, coordinates);
-    #[cfg(target_os = "macos")]
-    usb::open_macos_variax_bridge_borrowed(rig, macos_registry_id(attachment)?, coordinates)
+    cancelled: &dyn Fn() -> bool,
+) -> Result<UsbInterfaceLink<&'rig DeviceLock>, OpenFailure> {
+    attachment.open_checked(rig, cancelled)
 }

@@ -139,6 +139,25 @@ fn open_ready_with_lease<Rig>(
     })
 }
 
+/// Claim interface 1 of the exact generation after the caller rechecks its
+/// linked-guitar authorization on the open handle boundary.
+#[cfg(target_os = "macos")]
+pub fn open_ready_variax_before_claim<'rig>(
+    rig: &'rig DeviceLock,
+    registry_id: u64,
+    expected: &Attachment,
+    before_claim: impl FnOnce() -> Result<(), String>,
+) -> Result<UsbInterfaceLink<&'rig DeviceLock>, String> {
+    let spec = VARIAX_VIA_PODXT_LIVE;
+    check_open(spec, true)?;
+    with_ready_device(registry_id, expected, |device| {
+        podxt::verify_descriptor(device, spec)?;
+        let link = UsbInterfaceLink::open_handle(spec, device, rig)?;
+        before_claim()?;
+        link.prepare_checked(UsbInterfaceLink::prepare)
+    })
+}
+
 /// Recheck the published interfaces and the native registry generation without a claim.
 #[cfg(target_os = "macos")]
 pub fn verify_ready_generation(registry_id: u64, expected: &Attachment) -> Result<(), String> {

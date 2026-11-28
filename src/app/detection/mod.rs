@@ -1459,7 +1459,11 @@ impl DetectionService {
             .filter(|attachment| attachment.key.registry_id.is_none())
     }
 
-    pub fn linux_paired_relay(&self) -> Option<&AttachmentKey> {
+    pub fn paired_relay(&self) -> Option<&AttachmentKey> {
+        #[cfg(all(feature = "usb", any(test, target_os = "linux", target_os = "macos")))]
+        if let Some(key) = self.mac_paired_relay() {
+            return Some(key);
+        }
         let attachment = self.only_linux_relay()?;
         let bridge = attachment.bridge.as_ref()?;
         (bridge.pod == Some("3.01")).then_some(&attachment.key)
@@ -1476,6 +1480,12 @@ impl DetectionService {
     pub fn mac_paired_relay(&self) -> Option<&AttachmentKey> {
         self.verified_paired_relay()
             .filter(|attachment| attachment.key.registry_id.is_some())
+            .filter(|attachment| {
+                mac_companion_eligible(
+                    attachment,
+                    attachment.bridge.as_ref().expect("verified bridge"),
+                )
+            })
             .map(|attachment| &attachment.key)
     }
 
@@ -1505,6 +1515,7 @@ impl DetectionService {
             kind: JobKind::Listen,
         };
         self.next_mac_identity = Some(now + MAC_DISCOVERY_INTERVAL);
+        self.mac_quit_deadline = None;
         match Worker::start(job, move |job, cancel| {
             macos_ordered::listen(job, cancel, &ingress, &pending, &companion)
         }) {
@@ -1592,6 +1603,7 @@ impl DetectionService {
         };
         #[cfg(not(test))]
         let operation_job = job.clone();
+        let companion = Arc::clone(&bridge.companion);
         let submitted = bridge.companion.submit(
             &key,
             None,
@@ -1614,9 +1626,26 @@ impl DetectionService {
                         simulated
                     }
                 };
+                if matches!(
+                    &outcome,
+                    Outcome::Finished {
+                        guitar: Guitar::Silent
+                            | Guitar::Unverified(_)
+                            | Guitar::Unavailable(_)
+                            | Guitar::CleanupFailed
+                            | Guitar::DriverUnbound(_),
+                        ..
+                    }
+                ) && !cancelled()
+                {
+                    // Stop queued work for an old key before the inventory
+                    // frame publishes the observed loss or change.
+                    companion.retire_guitar_after_identity();
+                }
                 Completed {
                     cleanup_failed: linux_guitar_watch::needs_cleanup(&outcome),
                     result: outcome,
+                    retired_diagnostic: false,
                 }
             },
         );
@@ -1879,7 +1908,7 @@ impl DetectionService {
                         podxt_saves: Arc::clone(&attachment.podxt_saves),
                         #[cfg(all(feature = "usb", any(test, target_os = "linux", target_os = "macos")))]
                         variax_companion: bridge
-                            .filter(|bridge| !mac || attachment.open_candidate && bridge.pod == Some("3.01") && !bridge.suspended)
+                            .filter(|bridge| !mac || mac_companion_eligible(attachment, bridge))
                             .map(|bridge| Arc::clone(&bridge.companion)),
                         #[cfg(feature = "usb")]
                         podxt_program: (info.id == "podxt" && attachment.open_candidate)
@@ -1946,6 +1975,14 @@ impl Drop for DetectionService {
             worker.finish();
         }
     }
+}
+
+#[cfg(all(feature = "usb", any(test, target_os = "linux", target_os = "macos")))]
+fn mac_companion_eligible(attachment: &Attachment, bridge: &Bridge) -> bool {
+    attachment.open_candidate
+        && bridge.pod == Some("3.01")
+        && !bridge.suspended
+        && (!cfg!(test) || bridge.companion.owns(&attachment.key))
 }
 
 #[cfg(all(feature = "usb", target_os = "macos", not(test)))]

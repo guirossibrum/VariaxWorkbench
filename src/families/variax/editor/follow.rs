@@ -501,7 +501,9 @@ impl Follow {
         });
         if let Some((snapshot, notice, state)) = update
             && self.attachment.as_ref() == Some(&worker.attachment)
-            && worker.attachment.current_for_companion()
+            && (worker.attachment.current_for_companion()
+                || worker.attachment.key.attachment.usb_registry_id().is_some()
+                    && notice == Some(ConnectionNotice::Disconnected))
         {
             match notice {
                 Some(ConnectionNotice::Disconnected) => {
@@ -1088,25 +1090,10 @@ fn follow_on_rig(
             if cancelled() {
                 return Ok(ListenEnd::Yielded);
             }
-            cleanup_uncertain.set(true);
-            let coordinates = (attachment.path.as_str(), attachment.address);
-            #[cfg(target_os = "linux")]
-            let link = variax_workbench::usb::open_variax_bridge_borrowed(rig, coordinates);
-            #[cfg(target_os = "macos")]
-            let link = {
-                let registry_id = attachment
-                    .key
-                    .attachment
-                    .usb_registry_id()
-                    .ok_or("The verified Variax USB registry generation is unavailable.")?;
-                variax_workbench::usb::open_macos_variax_bridge_borrowed(
-                    rig,
-                    registry_id,
-                    coordinates,
-                )
-            };
-            let link = link.map_err(|error| format!("USB open (interface 1): {error}"))?;
-            cleanup_uncertain.set(false);
+            let link = attachment.open_checked(rig, cancelled).map_err(|error| {
+                cleanup_uncertain.set(error.cleanup_uncertain);
+                format!("USB open (interface 1): {}", error.message)
+            })?;
             let mut log = ListenerLog {
                 ready,
                 listening: false,
@@ -1160,6 +1147,7 @@ fn follow_on_rig(
     Completed {
         result,
         cleanup_failed: cleanup_uncertain.get(),
+        retired_diagnostic: false,
     }
 }
 

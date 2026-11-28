@@ -99,41 +99,34 @@ impl Workbench {
 
     #[cfg(feature = "usb")]
     pub(super) fn defer_paired_variax_follow(&mut self) {
-        let startup_relay = self
+        let relay = self
             .detection
             .as_ref()
-            .and_then(|service| {
-                let linux = service.linux_paired_relay();
-                #[cfg(any(test, target_os = "linux", target_os = "macos"))]
-                let linux = linux.or_else(|| service.mac_paired_relay());
-                linux
-            })
-            .and_then(|attachment| {
-                let row = self
-                    .connection_inventory
-                    .rows
-                    .get(&(attachment.path.clone(), "podxt"))?;
-                let key = row.current.as_ref()?;
-                (key.attachment == *attachment
-                    && row.startup
-                    && matches!(row.sync, Sync::Pending | Sync::Approved | Sync::Running(_)))
-                .then_some(key)
-            });
+            .and_then(super::super::detection::DetectionService::paired_relay);
+        let waiting = |key: &DeviceKey| {
+            self.connection_inventory
+                .rows
+                .get(&row_key(key))
+                .filter(|row| {
+                    row.current.as_ref() == Some(key)
+                        && matches!(row.sync, Sync::Pending | Sync::Approved | Sync::Running(_))
+                })
+        };
         for entry in &mut self.tabs.entries {
             if let Some(tab) = &mut entry.device {
-                tab.defer_variax_follow = tab
-                    .device
-                    .key
-                    .podxt_upstream()
-                    .as_ref()
-                    .is_some_and(|parent| startup_relay == Some(parent));
+                let key = &tab.device.key;
+                tab.defer_variax_follow = key.podxt_upstream().is_some_and(|parent| {
+                    relay == Some(&parent.attachment)
+                        && (waiting(&parent).is_some_and(|row| row.startup)
+                            || waiting(key).is_some_and(|row| row.auto_variax))
+                });
             }
         }
     }
 
     pub(super) fn poll_connection_sync(&mut self, ctx: &egui::Context) {
         let allow_start = !self.has_prompt() && !self.permit_close;
-        // A paired Linux startup finishes the Variax sweep before the PODxt
+        // A paired startup finishes the Variax sweep before the PODxt
         // bank establishes ordered receive coverage. Late arrivals keep a
         // bank already in progress ahead of their sweep.
         let relays_syncing: BTreeSet<_> = self
@@ -145,12 +138,10 @@ impl Workbench {
             .filter(|key| key.family_id == "podxt" && self.verified_connection_tab(key).is_some())
             .cloned()
             .collect();
-        let paired_relay = self.detection.as_ref().and_then(|service| {
-            let linux = service.linux_paired_relay();
-            #[cfg(all(feature = "usb", any(test, target_os = "linux", target_os = "macos")))]
-            let linux = linux.or_else(|| service.mac_paired_relay());
-            linux
-        });
+        let paired_relay = self
+            .detection
+            .as_ref()
+            .and_then(super::super::detection::DetectionService::paired_relay);
         let sweep_first: BTreeSet<_> = self
             .connection_inventory
             .rows

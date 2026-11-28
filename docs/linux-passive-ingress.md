@@ -6,6 +6,34 @@ At that revision, the app used separate listeners and its ALSA input
 lacked checked ownership and close. The exact read-only ALSA descriptor and
 borrowed Variax USB interface still need joint native acceptance evidence.
 
+## Linux Workbench shared receiver
+
+The verified Linux PODxt listener owns an exact parent attachment and one rig
+lease. Its ALSA input keeps running while a scoped child serves interface 1.
+The child serializes VDI identity, the checked guitar sweep and preset Follow.
+A received VDI transition revokes stale guitar tasks before the detection
+thread consumes the ordered notice. Periodic identity can discover a guitar
+when the Connected notice is absent. Healthy VDI activity leaves the PODxt
+save window in place.
+
+The combined editor fixture starts with only the PODxt, downloads its tone
+bank once and exercises both first-guitar arrival routes. The Variax fake
+drives the checked sweep and verified return, then feeds a selector event
+through the real Follow parser. The selected preset changes with zero
+outgoing bytes on either interface during the selector interval. With Follow
+active, the normal PODxt sidebar performs 2A → 2B → 2A. The wire script
+requires one Program Change and bounded confirmation per switch and permits
+zero tone or bank dumps. A true foreground yield waits for both interfaces.
+The fixture also covers an ALSA overrun followed by checked recall, and
+separate tests cover rejection of stale guitar work and failures in either
+checked finalizer.
+
+The production path is Linux-specific. Native paired operation remains open
+for owner verification, including actual VDI delivery, firmware response
+ordering, checked release and driver return. macOS adapter and owner
+acceptance are tracked separately under #322. The Windows device route is
+tracked under #262.
+
 ## Paired Workbench review at `08441e0f`
 
 The Linux PODxt receiver now uses a descriptor-verified read/write ALSA link.

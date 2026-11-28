@@ -104,5 +104,6 @@ pub(super) fn follow(
             }
         }),
         cleanup_failed: cleanup_failed.get(),
+        retired_diagnostic: false,
     }
 }
