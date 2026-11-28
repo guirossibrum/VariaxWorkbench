@@ -13,7 +13,7 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 - [ ] Validate the [#310 startup splash and reconnect popup](design/home-connection-window.md) on the owner's rig after integration. Cover automatic PODxt and linked Variax downloads, opening a completed device editor while syncing, hide and reopen, cancellation, Home reopen with a complete session library, reconnect with open edits, and explicit library refresh after a hardware save.
 - [ ] [#310 Variax editor download](https://github.com/guirossibrum/VariaxWorkbench/issues/310#issuecomment-7226990555) passed the owner’s explicit Mac download on Build 513. Dirty-file and cancellation cases passed offline and were outside the witnessed run. Windows download depends on a verified native transport and a live-capable package ([#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262)).
 
-- [ ] Review the Rig Check 2.3 lost-reply result. It reports that no 168-byte dump arrived for channel 1A and offers Repeat this step. It also says “Stops the test” and shows no recovery hint, although the second read succeeds in Practice after one dropped reply. [#272](https://github.com/guirossibrum/VariaxWorkbench/issues/272).
+- [ ] Owner Practice review of the Rig Check Step 2.3 result and recovery hint [#272](https://github.com/guirossibrum/VariaxWorkbench/issues/272).
 
 - [ ] Rig Check recovery of an accidental Skip within the same run. The [design, generated mockups, and Practice checklist](rig-check/skip-recovery.md) await owner review before implementation. [#276](https://github.com/guirossibrum/VariaxWorkbench/issues/276#issuecomment-7198373640).
 

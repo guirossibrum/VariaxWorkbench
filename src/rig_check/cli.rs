@@ -674,6 +674,66 @@ mod tests {
         assert!(!text.contains("0x3C") && !text.contains("f0 00 01") && !text.contains("F7"));
         assert_eq!(text.matches("[c] Continue").count(), 3);
     }
+
+    #[test]
+    fn terminal_practice_channel_no_reply_and_repeat_use_the_shared_result_and_report() {
+        use crate::rig_check::{
+            port::PracticePort,
+            practice::{Faults, SimRig},
+            report::{JSON_BEGIN, JSON_END, render_plain},
+            run_on,
+            runner::NoReport,
+            steps::RunData,
+        };
+
+        let channel = StepId(2, 3);
+        let hint = "Choose Repeat this step. A successful read clears this failure. If you continue now, later edits and saves stay blocked.";
+        let reason = "Lost reply: no 168-byte dump for channel 1A.";
+        let rig = SimRig::shared(Faults::default());
+        rig.borrow_mut().drop_next_stored_tone = true;
+
+        let mut input = String::from("accept\n");
+        // Steps 0.1, 0.2, 0.3, 1.1, 2.1, 1.2 and 2.2.
+        input.push_str(&"r\nc\n".repeat(7));
+        // Run 2.3, repeat from the result, run it again, continue, stop at 2.5.
+        input.push_str("r\nr\nr\nc\nq\n");
+        let mut terminal = Terminal::new(input.as_bytes(), Vec::new());
+        let (run, _) = run_on(
+            &mut PracticePort::new(rig),
+            &mut terminal,
+            &mut NoReport,
+            RunData::default(),
+        );
+        let transcript = String::from_utf8(terminal.into_output()).unwrap();
+        let results: Vec<_> = transcript.split("--- 2.3 ").collect();
+        assert_eq!(results.len(), 3, "{transcript}");
+        let failed = results[1];
+        assert!(failed.contains("— FAILED"));
+        assert!(failed.contains("The PODxt Live did not reply when asked to read channel 1A."));
+        assert!(failed.contains(&format!("Hint: {hint}")));
+        assert!(failed.contains("[r] Repeat this step"));
+        assert!(!failed.contains("Stops the test") && !failed.contains(reason));
+        let passed = results[2];
+        assert!(passed.contains("— PASSED") && passed.contains("Channel 1A: Practice 1A"));
+        assert!(!passed.contains("Hint:"));
+
+        assert_eq!(run.stopped_at, Some(StepId(2, 5)));
+        assert_eq!(run.step(channel).attempt, Some(2));
+        assert!(run.step(channel).outcome.passed());
+        assert!(run.step(channel).hints.is_empty());
+        let report = render_plain(&run, "practice");
+        let (_, earlier) = report.split_once("EARLIER ATTEMPTS").unwrap();
+        let (history, json) = earlier.split_once(JSON_BEGIN).unwrap();
+        assert!(history.contains(&format!("Reason: {reason}")));
+        assert!(history.contains(&format!("Hint: {hint}")));
+        let (json, _) = json.split_once(JSON_END).unwrap();
+        let data: serde_json::Value = serde_json::from_str(json.trim()).unwrap();
+        let attempt = &data["prior_attempts"][0];
+        assert_eq!(attempt["id"], "2.3");
+        assert_eq!(attempt["attempt"], 1);
+        assert_eq!(attempt["reason"], reason);
+        assert_eq!(attempt["hints"], serde_json::json!([hint]));
+    }
     #[test]
     fn terminal_back_replays_history_without_sending_messages_and_resumes_the_same_prompt() {
         use crate::rig_check::{
