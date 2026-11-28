@@ -1,3 +1,4 @@
+use crate::session_log::podxt_ui::BankName;
 use line6_devices::family::podxt::{
     BankKind,
     diagnostic::{Observation, Read, RetryReason, Verification},
@@ -53,14 +54,6 @@ enum RetryName {
     OrphanTail,
     Timeout,
     Incomplete,
-}
-
-#[derive(Serialize)]
-#[serde(remote = "BankKind", rename_all = "snake_case")]
-enum BankName {
-    Tones,
-    AmpSetups,
-    FxSetups,
 }
 
 #[derive(Serialize)]
