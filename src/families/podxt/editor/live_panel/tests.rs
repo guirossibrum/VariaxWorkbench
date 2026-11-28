@@ -107,7 +107,7 @@ fn shell_passes_verified_attachment_and_disconnect_cancels_the_worker() {
     assert!(app.podxt().live.visible());
     assert!(app.podxt().live.device.is_none());
     let live = &mut app.podxt_mut().live;
-    live.start(ReadCommand::Current, &ctx);
+    live.start(ReadCommand::Current, &ctx, PodxtCommandInput::Other);
     assert!(!live.busy());
 
     presence.identified.set(true);

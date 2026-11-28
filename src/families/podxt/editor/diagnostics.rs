@@ -1,6 +1,6 @@
 use super::*;
-pub(super) use variax_workbench::session_log::PodxtAction;
 use variax_workbench::session_log::{Disposition, Endpoint, Operation};
+pub(super) use variax_workbench::session_log::{PodxtAction, PodxtCommandInput, PodxtSelection};
 
 pub(super) fn operation(_ctx: &egui::Context) -> Operation {
     #[cfg(test)]
@@ -18,11 +18,17 @@ pub(super) fn record(ctx: &egui::Context, action: PodxtAction, disposition: Disp
 pub(super) struct CommandLog {
     pub(super) operation: Operation,
     pub(super) action: PodxtAction,
+    pub(super) input: Option<PodxtCommandInput>,
 }
 
 impl CommandLog {
     pub(super) fn record(&self, disposition: Disposition) {
-        self.operation.podxt_action(self.action, disposition);
+        if let Some(input) = self.input {
+            self.operation
+                .podxt_command(self.action, input, disposition);
+        } else {
+            self.operation.podxt_action(self.action, disposition);
+        }
     }
 
     pub(super) fn finish(&self, disposition: Disposition) {
@@ -40,6 +46,21 @@ impl CommandLog {
         Self {
             operation: operation(ctx),
             action,
+            input: None,
+        }
+    }
+
+    pub(super) fn with_input(mut self, input: PodxtCommandInput) -> Self {
+        self.input = Some(input);
+        self
+    }
+
+    #[cfg(feature = "usb")]
+    pub(super) fn child(&self, action: PodxtAction) -> Self {
+        Self {
+            operation: self.operation.child(Endpoint::Podxt),
+            action,
+            input: None,
         }
     }
 
@@ -60,28 +81,43 @@ pub(super) trait PodxtClick {
 
 impl PodxtClick for egui::Response {
     fn podxt_command(&self, action: PodxtAction) -> Option<CommandLog> {
-        self.clicked().then(|| {
-            let log = CommandLog::begin(&self.ctx, action);
+        click_input(self).map(|input| {
+            let log = CommandLog::begin(&self.ctx, action).with_input(input.into());
             log.record(Disposition::Accepted);
             log
         })
     }
 
     fn podxt_clicked(&self, action: PodxtAction) -> bool {
-        let clicked = self.clicked();
-        if clicked {
-            record(&self.ctx, action, Disposition::Accepted);
-        }
-        clicked
+        self.podxt_command(action).is_some()
     }
 
     fn podxt_cancelled(&self, action: PodxtAction) -> bool {
-        let clicked = self.clicked();
-        if clicked {
-            record(&self.ctx, action, Disposition::Cancelled);
-        }
-        clicked
+        let Some(input) = click_input(self) else {
+            return false;
+        };
+        CommandLog::begin(&self.ctx, action)
+            .with_input(input.into())
+            .record(Disposition::Cancelled);
+        true
     }
+}
+
+pub(super) fn selection(
+    ctx: &egui::Context,
+    selection: PodxtSelection,
+    input: impl Into<PodxtCommandInput>,
+    changed: bool,
+) {
+    operation(ctx).podxt_selection(
+        selection,
+        input.into(),
+        if changed {
+            Disposition::Applied
+        } else {
+            Disposition::NoOp
+        },
+    );
 }
 
 /// Carry the original operation through picker admission, completion and the
@@ -93,7 +129,22 @@ pub(super) fn pick_logged(
     request: PickRequest,
     complete: impl FnOnce(&mut PodxtEditor, PathBuf, &mut EditorServices<'_>, &CommandLog) + 'static,
 ) {
-    let log = CommandLog::begin(ctx, action);
+    pick_with_log(
+        services,
+        ctx,
+        CommandLog::begin(ctx, action),
+        request,
+        complete,
+    );
+}
+
+pub(super) fn pick_with_log(
+    services: &mut EditorServices<'_>,
+    ctx: &egui::Context,
+    log: CommandLog,
+    request: PickRequest,
+    complete: impl FnOnce(&mut PodxtEditor, PathBuf, &mut EditorServices<'_>, &CommandLog) + 'static,
+) {
     let pending = log.clone();
     let started =
         services.request_picker::<PodxtEditor>(ctx, request, move |editor, path, services| {

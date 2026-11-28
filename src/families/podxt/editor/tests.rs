@@ -4,6 +4,49 @@ use super::super::tests::{
 use super::*;
 use variax_workbench::recording::ClockSelection;
 
+type CloseLog = (
+    tempfile::TempDir,
+    variax_workbench::session_log::SessionLog,
+    variax_workbench::session_log::SessionGuard,
+);
+
+fn capture_close_log(ctx: &egui::Context) -> CloseLog {
+    use variax_workbench::session_log::{SessionLog, Severity};
+    let dir = tempfile::tempdir().unwrap();
+    let (log, guard) = SessionLog::open_lossless_for_test(Some(dir.path().into()), Severity::Trace);
+    diagnostics::use_log(ctx, log.clone());
+    (dir, log, guard)
+}
+
+fn assert_close_log((_dir, log, guard): CloseLog, private: &[&str], expected: &[(&str, &str)]) {
+    drop(guard);
+    let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    for value in private {
+        assert!(!text.contains(value), "private text in PODxt close log");
+    }
+    let rows: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert!(!rows.iter().any(|row| row["category"] == "transport"));
+    for (action, result) in expected {
+        let matching = rows.iter().find(|row| {
+            row["podxt_action"] == *action
+                && row["disposition"] == *result
+                && row["action"]["input"] == "pointer"
+        });
+        let matching = matching.unwrap_or_else(|| panic!("missing {action} {result}"));
+        if *action != "keep_editing_on_close" {
+            assert!(
+                rows.iter()
+                    .any(|row| row["operation"] == matching["operation"]
+                        && row["podxt_action"] == *action
+                        && row["disposition"] == "accepted")
+            );
+        }
+    }
+}
+
 fn click_pod(context: &egui::Context, app: &mut Workbench, id: &'static str) {
     recording_frame(context, app, vec![]);
     let pos = match id {
@@ -2674,6 +2717,7 @@ fn pod_amp_pending_survives_legacy_rejection_and_unrelated_edit() {
 #[test]
 fn pod_amp_stage_only_quit_resolves_failed_apply_and_other_quit_prompts() {
     let (context, mut app) = app();
+    let close_log = capture_close_log(&context);
     context.style_mut(|style| style.animation_time = 0.0);
     app.select_test_editor::<PodxtEditor>();
     let mut original = as_fixed_bank_tone(sample_drive_pod_tone());
@@ -2731,6 +2775,15 @@ fn pod_amp_stage_only_quit_resolves_failed_apply_and_other_quit_prompts() {
     );
     assert!(!app.podxt().pod_library.is_dirty(0));
 
+    assert_close_log(
+        close_log,
+        &["Staged choice"],
+        &[
+            ("apply_pending_amp_on_close", "failed"),
+            ("discard_pending_amp_on_close", "applied"),
+            ("keep_editing_on_close", "cancelled"),
+        ],
+    );
     let (context, mut app) = super::super::tests::app();
     context.style_mut(|style| style.animation_time = 0.0);
     app.select_test_editor::<PodxtEditor>();
@@ -3143,6 +3196,7 @@ fn pod_amp_context_change_clears_stale_stage_and_bundle_rejection_is_atomic() {
 #[test]
 fn offline_pod_bundle_window_navigates_edits_saves_and_guards_quit() {
     let (context, mut app) = app();
+    let close_log = capture_close_log(&context);
     context.style_mut(|style| style.animation_time = 0.0);
     let directory = tempfile::tempdir().unwrap();
     let original_path = directory.path().join("source.vwb");
@@ -3216,6 +3270,28 @@ fn offline_pod_bundle_window_navigates_edits_saves_and_guards_quit() {
     const {
         assert!(!hardware_gates::is_locked(Gate::CurrentSettingsRead));
     }
+    app.permit_close = false;
+    let close_copy = directory.path().join("private-bank-close.vwb");
+    app.dialogs = Box::new(FakeDialogs {
+        pod_save: [Some(close_copy.clone())].into(),
+        ..Default::default()
+    });
+    app.podxt_mut()
+        .edit_pod_tone(0, |tone| {
+            tone.set_amp_control_fraction(pod_preset::AmpControl::Drive, 0.3)
+        })
+        .unwrap();
+    app.request_close(&context);
+    click_prompt(&context, &mut app, "save");
+    assert!(app.permit_close && close_copy.is_file());
+    assert_close_log(
+        close_log,
+        &["saved.vwb", "private-bank-close.vwb"],
+        &[
+            ("discard_bank_on_close", "applied"),
+            ("save_bank_and_close", "applied"),
+        ],
+    );
 }
 
 #[test]
@@ -3544,6 +3620,7 @@ fn podxt_eq_gui_edits_preserve_maximum_frequency_and_gain_on_render() {
 #[test]
 fn podxt_eq_reset_stages_applies_discards_and_resolves_quit_before_dirty_prompt() {
     let (context, mut app) = app();
+    let close_log = capture_close_log(&context);
     context.style_mut(|style| style.animation_time = 0.0);
     let mut original = sample_pod_eq_tone();
     original[8..12].copy_from_slice(b"L6PA");
@@ -3636,6 +3713,21 @@ fn podxt_eq_reset_stages_applies_discards_and_resolves_quit_before_dirty_prompt(
     const {
         assert!(!hardware_gates::is_locked(Gate::CurrentSettingsRead));
     }
+    app.podxt_mut().pod_library.revert_unsaved(index).unwrap();
+    recording_frame(&context, &mut app, vec![]);
+    click_pod_button_tall(&context, &mut app, "pod-eq-reset-stage");
+    app.request_close(&context);
+    click_prompt(&context, &mut app, "eq-reset-quit-discard");
+    assert!(app.permit_close);
+    assert_close_log(
+        close_log,
+        &[],
+        &[
+            ("apply_pending_eq_reset_on_close", "applied"),
+            ("discard_pending_eq_reset_on_close", "applied"),
+            ("keep_editing_on_close", "cancelled"),
+        ],
+    );
 }
 
 #[test]
@@ -3975,6 +4067,7 @@ fn pod_tone_name(app: &Workbench, index: usize) -> String {
 #[test]
 fn applied_pod_rename_blocks_quit_until_each_tone_is_saved_or_discarded() {
     let (context, mut app) = app();
+    let close_log = capture_close_log(&context);
     context.style_mut(|style| style.animation_time = 0.0);
     let guitar = app.variax().document.as_ref().unwrap().as_bytes().to_vec();
     let directory = tempfile::tempdir().unwrap();
@@ -4120,6 +4213,16 @@ fn applied_pod_rename_blocks_quit_until_each_tone_is_saved_or_discarded() {
     const {
         assert!(!hardware_gates::is_locked(Gate::CurrentSettingsRead));
     }
+    assert_close_log(
+        close_log,
+        &["Alpha", "Beta", "blocked.tone"],
+        &[
+            ("save_tone_and_close", "cancelled"),
+            ("save_tone_and_close", "failed"),
+            ("save_tone_and_close", "applied"),
+            ("discard_tone_on_close", "applied"),
+        ],
+    );
 }
 
 #[test]

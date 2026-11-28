@@ -1,10 +1,13 @@
 use super::*;
+use diagnostics::{PodxtCommandInput, PodxtSelection};
 use line6_devices::{
     backup::LoadedPodxt,
     family::podxt::{BankKind, Location},
 };
 use pod_preset::{ContainerKind, PodTone};
 use variax_workbench::session_log::Disposition;
+#[cfg(feature = "usb")]
+use variax_workbench::session_log::PodxtDropDirection;
 use variax_workbench::ui::theme;
 
 const TITLE: &str = "Tone Locker";
@@ -25,6 +28,8 @@ pub(super) struct LockerWindow {
     toolbar_id: Option<egui::Id>,
     pub(super) files: FileBrowser,
     backup_slot: Option<Location>,
+    #[cfg(feature = "usb")]
+    drag: Option<PodxtDropDirection>,
 }
 
 impl LockerWindow {
@@ -57,6 +62,7 @@ impl LockerWindow {
         let enabled = ui.is_enabled() && !document_pending;
         let mut open = true;
         let mut document = None;
+        let mut close_input = PodxtCommandInput::Other;
         ui.ctx().show_viewport_immediate(
             egui::ViewportId(id),
             egui::ViewportBuilder::default()
@@ -66,6 +72,8 @@ impl LockerWindow {
                 .with_resizable(true),
             |ctx, class| {
                 let embedded = class == egui::ViewportClass::Embedded;
+                #[cfg(feature = "usb")]
+                let drag_before = Drag::pending(ctx);
                 let mut close = false;
                 let content = |ui: &mut egui::Ui| {
                     ui.set_style(theme::style());
@@ -88,11 +96,16 @@ impl LockerWindow {
                     } else {
                         ctx.input(|i| i.focused)
                     };
-                    close = close_button.clicked()
-                        || escape_focused
-                            && ctx.input_mut(|i| {
-                                i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
-                            });
+                    if let Some(input) = diagnostics::click_input(&close_button) {
+                        close = true;
+                        close_input = input.into();
+                    } else if escape_focused
+                        && ctx
+                            .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+                    {
+                        close = true;
+                        close_input = PodxtCommandInput::Keyboard;
+                    }
                     if close {
                         return;
                     }
@@ -134,11 +147,21 @@ impl LockerWindow {
                         .min_height(MIN_SIZE[1])
                         .collapsible(false)
                         .show(ctx, content);
+                    if !open
+                        && ctx.input(|i| {
+                            i.pointer.primary_clicked()
+                                && !i.key_pressed(egui::Key::Enter)
+                                && !i.key_pressed(egui::Key::Space)
+                        })
+                    {
+                        close_input = PodxtCommandInput::Pointer;
+                    }
                     if focus && let Some(response) = response {
                         ctx.move_to_top(response.response.layer_id);
                     }
                 } else if ctx.input(|i| i.viewport().close_requested()) {
                     open = false;
+                    close_input = PodxtCommandInput::Native;
                 } else {
                     if focus {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -146,13 +169,15 @@ impl LockerWindow {
                     egui::CentralPanel::default().show(ctx, content);
                 }
                 open &= !close;
+                #[cfg(feature = "usb")]
+                self.finish_drag(ctx, drag_before, open);
             },
         );
         self.open = open;
         if !open {
-            diagnostics::record(
-                ui.ctx(),
+            diagnostics::operation(ui.ctx()).podxt_command(
                 PodxtAction::CloseToneLocker,
+                close_input,
                 Disposition::Accepted,
             );
             if let Some(id) = self.toolbar_id {
@@ -161,6 +186,52 @@ impl LockerWindow {
             ui.ctx().request_repaint();
         }
         document
+    }
+
+    #[cfg(feature = "usb")]
+    fn finish_drag(&mut self, ctx: &egui::Context, before: Option<PodxtDropDirection>, open: bool) {
+        let after = Drag::pending(ctx);
+        let previous = self.drag.take();
+        let released = ctx.input(|input| input.pointer.any_released());
+        if let Some(direction) = after
+            && (released || !open)
+        {
+            egui::DragAndDrop::clear_payload(ctx);
+            diagnostics::operation(ctx).podxt_drop(
+                direction,
+                if released {
+                    PodxtCommandInput::Pointer
+                } else {
+                    PodxtCommandInput::Other
+                },
+                Disposition::Cancelled,
+            );
+        } else if after.is_some() {
+            self.drag = after;
+        } else if let (None, Some(direction)) = (before, previous) {
+            // Egui clears the payload before drawing when Escape cancels it.
+            let escaped = ctx.input(|input| {
+                input.raw.events.iter().any(|event| {
+                    matches!(
+                        event,
+                        egui::Event::Key {
+                            key: egui::Key::Escape,
+                            pressed: true,
+                            ..
+                        }
+                    )
+                })
+            });
+            diagnostics::operation(ctx).podxt_drop(
+                direction,
+                if escaped {
+                    PodxtCommandInput::Keyboard
+                } else {
+                    PodxtCommandInput::Other
+                },
+                Disposition::Cancelled,
+            );
+        }
     }
 
     fn saved_library(
@@ -192,14 +263,21 @@ impl LockerWindow {
                     bank_group(ui, bank, entries.clone().count(), |ui| {
                         for entry in entries {
                             let slot = entry.location;
-                            if ui
-                                .selectable_label(
-                                    self.backup_slot == Some(slot),
-                                    format!("{} · {}", slot.slot_name(), entry.tone.name()),
-                                )
-                                .podxt_clicked(PodxtAction::SelectBackupSlot)
-                            {
-                                self.backup_slot = Some(slot);
+                            let response = ui.selectable_label(
+                                self.backup_slot == Some(slot),
+                                format!("{} · {}", slot.slot_name(), entry.tone.name()),
+                            );
+                            if let Some(input) = diagnostics::click_input(&response) {
+                                let old = self.backup_slot.replace(slot);
+                                diagnostics::selection(
+                                    ui.ctx(),
+                                    PodxtSelection::BackupSlot {
+                                        old,
+                                        new: Some(slot),
+                                    },
+                                    input,
+                                    old != Some(slot),
+                                );
                             }
                         }
                     });
@@ -229,10 +307,9 @@ pub(super) fn list_height(ui: &egui::Ui) -> f32 {
     (ui.ctx().content_rect().height() * 0.4).max(125.0)
 }
 
-pub(super) fn read_library_button(ui: &mut egui::Ui, enabled: bool) -> bool {
+pub(super) fn read_library_button(ui: &mut egui::Ui, enabled: bool) -> egui::Response {
     ui.add_enabled(enabled, egui::Button::new("Read full library"))
         .on_hover_text("Get bundle reads all 299 stored tones and setups from PODxt Live.")
-        .clicked()
 }
 
 pub(super) fn bank_group(
@@ -275,6 +352,16 @@ pub(super) struct FileBrowser {
 pub(super) enum Drag {
     Device(Location),
     File(PathBuf),
+}
+
+#[cfg(feature = "usb")]
+impl Drag {
+    fn pending(ctx: &egui::Context) -> Option<PodxtDropDirection> {
+        egui::DragAndDrop::payload::<Self>(ctx).map(|payload| match payload.as_ref() {
+            Self::Device(_) => PodxtDropDirection::DeviceOutside,
+            Self::File(_) => PodxtDropDirection::FileOutside,
+        })
+    }
 }
 
 #[cfg(feature = "usb")]
@@ -346,11 +433,13 @@ impl FileBrowser {
     ) -> Option<Document> {
         let mut open_document = None;
         ui.strong("Files");
-        if ui.button("Choose folder…").clicked() {
-            diagnostics::pick_logged(
+        if let Some(input) = diagnostics::click_input(&ui.button("Choose folder…")) {
+            let log = diagnostics::CommandLog::begin(ui.ctx(), PodxtAction::ChooseFileFolder)
+                .with_input(input.into());
+            diagnostics::pick_with_log(
                 services,
                 ui.ctx(),
-                PodxtAction::ChooseFileFolder,
+                log,
                 PickRequest::Folder,
                 |editor, path, _, log| {
                     let locker = &mut editor.locker.files;
@@ -371,7 +460,7 @@ impl FileBrowser {
             .id_salt("locker-files")
             .max_height(list_height(ui))
             .show(ui, |ui| {
-                for path in &self.files {
+                for (index, path) in self.files.iter().enumerate() {
                     let response = ui.selectable_label(
                         self.file.as_ref() == Some(path),
                         path.file_name().unwrap_or_default().to_string_lossy(),
@@ -381,8 +470,20 @@ impl FileBrowser {
                     if device_tone.is_some() {
                         response.dnd_set_drag_payload(Drag::File(path.clone()));
                     }
-                    if response.podxt_clicked(PodxtAction::SelectLockerFile) {
+                    if let Some(input) = diagnostics::click_input(&response) {
+                        let old = self.file.as_ref().and_then(|selected| {
+                            self.files.iter().position(|path| path == selected)
+                        });
                         self.file = Some(path.clone());
+                        diagnostics::selection(
+                            ui.ctx(),
+                            PodxtSelection::LockerFile {
+                                old: old.and_then(|index| u32::try_from(index).ok()),
+                                new: u32::try_from(index).ok(),
+                            },
+                            input,
+                            old != Some(index),
+                        );
                     }
                 }
                 #[cfg(feature = "usb")]
@@ -392,40 +493,48 @@ impl FileBrowser {
             });
         #[cfg(feature = "usb")]
         if let Some(device_tone) = device_tone
-            && ui
+            && let Some(drag) = ui
                 .interact(
                     _area.inner_rect,
                     ui.id().with("locker-file-drop"),
                     egui::Sense::hover(),
                 )
                 .dnd_release_payload::<Drag>()
-                .is_some_and(|drag| {
-                    let Drag::Device(slot) = drag.as_ref() else {
-                        return false;
-                    };
-                    let log = diagnostics::CommandLog::begin(
-                        ui.ctx(),
-                        PodxtAction::SaveDroppedDeviceCopy,
-                    );
-                    log.record(Disposition::Accepted);
-                    let result = (|| {
-                        let dir = self.directory.as_ref().ok_or("Choose a folder first.")?;
-                        let destination = dir.join(write_file_name(*slot));
-                        device_tone(*slot)?
-                            .save_copy(&destination)
-                            .map_err(|error| error.detail())?;
-                        self.refresh_files()?;
-                        Ok(format!(
-                            "Saved {} → {}",
-                            slot.slot_name(),
-                            destination.display()
-                        ))
-                    })();
-                    log.result(result.is_ok());
-                    self.status = result.unwrap_or_else(|error| error);
-                    true
-                })
         {
+            let operation = diagnostics::operation(ui.ctx());
+            let input = PodxtCommandInput::Pointer;
+            if let Drag::Device(slot) = drag.as_ref() {
+                let direction = PodxtDropDirection::DeviceToFiles;
+                if !ui.is_enabled() {
+                    operation.podxt_drop(direction, input, Disposition::Blocked);
+                } else if let Some(dir) = &self.directory {
+                    operation.podxt_drop(direction, input, Disposition::Accepted);
+                    let destination = dir.join(write_file_name(*slot));
+                    let result = device_tone(*slot)
+                        .and_then(|tone| {
+                            tone.save_copy(&destination).map_err(|error| error.detail())
+                        })
+                        .and_then(|()| self.refresh_files());
+                    operation.podxt_drop(
+                        direction,
+                        input,
+                        if result.is_ok() {
+                            Disposition::Applied
+                        } else {
+                            Disposition::Failed
+                        },
+                    );
+                    self.status = result.map_or_else(
+                        |error| error,
+                        |()| format!("Saved {} → {}", slot.slot_name(), destination.display()),
+                    );
+                } else {
+                    operation.podxt_drop(direction, input, Disposition::Blocked);
+                    self.status = "Choose a folder first.".into();
+                }
+            } else {
+                operation.podxt_drop(PodxtDropDirection::FileToFiles, input, Disposition::Blocked);
+            }
             ui.ctx().request_repaint();
         }
         ui.horizontal_wrapped(|ui| {

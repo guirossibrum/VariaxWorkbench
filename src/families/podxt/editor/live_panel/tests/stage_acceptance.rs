@@ -385,6 +385,7 @@ fn connected_file_and_device_library_previews_keep_the_playing_snapshot_until_di
 fn retained_draft_status_survives_file_preview_and_warns_before_close() {
     let ctx = egui::Context::default();
     let (mut app, presence) = current_fixture(&ctx);
+    let log = EditorLog::attach(&ctx, &mut app);
     let slot = Location::tone_from_label("1A").unwrap();
     let saved = app.podxt().live.stored_tone(slot).unwrap().clone();
     let before = podxt::EditorBuffer {
@@ -460,6 +461,20 @@ fn retained_draft_status_survives_file_preview_and_warns_before_close() {
     assert!(app.tabs.index(podxt_tab).is_none());
     assert!(app.tabs.index(variax_tab).is_some());
     assert!(!app.permit_close);
+    let rows = log.read(&["Playing Tone", "Saved Channel", "Pending edit"]);
+    for (action, expected, count) in [
+        ("keep_editing_on_close", "cancelled", 2),
+        ("discard_drafts_on_close", "accepted", 2),
+    ] {
+        assert_eq!(
+            rows.iter()
+                .filter(|row| row["podxt_action"] == action
+                    && row["disposition"] == expected
+                    && row["action"]["input"] == "pointer")
+                .count(),
+            count
+        );
+    }
 }
 
 #[test]
@@ -1419,14 +1434,14 @@ fn recall_fixture_with_observer(
     (app, presence, steps, saved_b)
 }
 
-struct EditorLog {
+pub(super) struct EditorLog {
     _folder: tempfile::TempDir,
     guard: SessionGuard,
     sink: SessionLog,
 }
 
 impl EditorLog {
-    fn attach(ctx: &egui::Context, app: &mut Workbench) -> Self {
+    pub(super) fn attach(ctx: &egui::Context, app: &mut Workbench) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let (sink, guard) =
             SessionLog::open_lossless_for_test(Some(folder.path().join("logs")), Severity::Trace);
@@ -1439,7 +1454,7 @@ impl EditorLog {
         }
     }
 
-    fn read(self, private_values: &[&str]) -> Vec<LogRow> {
+    pub(super) fn read(self, private_values: &[&str]) -> Vec<LogRow> {
         drop(self.guard);
         let log = std::fs::read_to_string(self.sink.status().path.unwrap()).unwrap();
         for value in private_values {
@@ -2160,7 +2175,11 @@ fn normal_editor_buttons_log_picker_cancellation_and_one_checked_read() {
         .filter(|row| row["control"] == "podxt_command")
         .map(|row| {
             assert_eq!(row["severity"], "TRACE");
-            assert_eq!(row["action"]["kind"], "button");
+            if row["action"]["kind"] == "podxt_command" {
+                assert_eq!(row["action"]["input"], "pointer");
+            } else {
+                assert_eq!(row["action"]["kind"], "button");
+            }
             (
                 row["podxt_action"].as_str().unwrap(),
                 row["disposition"].as_str().unwrap(),
@@ -2414,6 +2433,7 @@ fn normal_tuner_button_correlates_scripted_queries_off_and_dismissal() {
         row["podxt_action"] == "open_tuner" && row["disposition"] == "accepted"
     });
     let dismissed = position(&rows, |row| row["podxt_action"] == "dismiss_tuner");
+    assert_eq!(rows[dismissed]["action"]["input"], "keyboard");
     let flow = &rows[accepted..=dismissed];
     assert!(
         flow.iter()
@@ -2438,4 +2458,381 @@ fn normal_tuner_button_correlates_scripted_queries_off_and_dismissal() {
         flow.iter()
             .any(|row| row["podxt_action"] == "open_tuner" && row["disposition"] == "cancelled")
     );
+}
+
+#[test]
+fn context_menu_copy_and_save_then_open_keep_the_document_operation() {
+    let ctx = egui::Context::default();
+    let directory = tempfile::tempdir().unwrap();
+    let backup = complete_backup(directory.path(), "Private Playing", "Private Saved");
+    let copy = directory.path().join("private-close-copy.l6t");
+    let mut app = startup_app(&ctx, None);
+    app.new_tab(&super::super::super::FAMILY);
+    app.podxt_mut().table_view_in_test = true;
+    app.dialogs = Box::new(FakeDialogs {
+        folder: [Some(backup)].into(),
+        pod_save: [Some(copy.clone())].into(),
+        ..Default::default()
+    });
+    let log = EditorLog::attach(&ctx, &mut app);
+    click_text(&ctx, &mut app, "File actions");
+    click_text(&ctx, &mut app, "Use library backup…");
+    let editor = app.podxt_mut();
+    editor.pod_name = "Private Edited".into();
+    assert_eq!(editor.apply_pod_name(), Disposition::Applied);
+
+    let frame = render_stage(&ctx, &mut app, vec![]);
+    let pos = visible_text(&frame, "1A  Private Saved").unwrap();
+    for pressed in [true, false] {
+        render_stage(
+            &ctx,
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Secondary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    click_text(&ctx, &mut app, "Open as file copy");
+    assert!(app.podxt().stage_has_pending_document());
+    click_text(&ctx, &mut app, "Save copy and open");
+    assert!(copy.is_file());
+    assert!(!app.podxt().stage_has_pending_document());
+    assert_eq!(app.podxt().pod_name, "Private Saved");
+    assert_eq!(app.podxt().live.device_requests, 0);
+
+    let rows = log.read(&[
+        "Private Playing",
+        "Private Saved",
+        "Private Edited",
+        "private-close-copy",
+    ]);
+    let context = position(&rows, |row| row["podxt_action"] == "open_channel_copy");
+    let operation = &rows[context]["operation"];
+    let document: Vec<_> = rows
+        .iter()
+        .filter(|row| &row["operation"] == operation)
+        .filter_map(|row| Some((row["podxt_action"].as_str()?, row["disposition"].as_str()?)))
+        .collect();
+    assert_eq!(
+        document,
+        [
+            ("open_channel_copy", "accepted"),
+            ("open_channel_copy", "queued"),
+            ("save_copy_and_open", "applied"),
+            ("open_channel_copy", "applied"),
+        ]
+    );
+    let save = position(&rows, |row| {
+        row["podxt_action"] == "save_copy_and_open" && row["disposition"] == "accepted"
+    });
+    assert_ne!(&rows[save]["operation"], operation);
+    assert!(
+        rows.iter()
+            .any(|row| row["operation"] == rows[save]["operation"]
+                && row["podxt_action"] == "save_copy_and_open"
+                && row["disposition"] == "applied")
+    );
+    assert!(!rows.iter().any(|row| row["category"] == "transport"));
+}
+
+#[test]
+fn locker_sync_queue_parents_two_confirmed_store_workers() {
+    use crate::editor::podxt_panel::locker::tests::HeadlessLocker;
+
+    let ctx = egui::Context::default();
+    let folder = tempfile::tempdir().unwrap();
+    let backup = complete_backup(folder.path(), "Private Active", "Saved 5B");
+    let (mut app, _) = connected_fixture(&ctx);
+    let log = EditorLog::attach(&ctx, &mut app);
+    let locker = HeadlessLocker::new(&ctx);
+    locker.set_height(1000.0);
+    let slots = ["5B", "5C"].map(|label| Location::tone_from_label(label).unwrap());
+    let original = valid_dump("Saved 5B");
+    app.podxt_mut()
+        .live
+        .snapshot
+        .library
+        .insert(slots[1].address(), original.clone());
+    app.dialogs = Box::new(FakeDialogs {
+        folder: [Some(backup)].into(),
+        ..Default::default()
+    });
+
+    locker.click(&ctx, &mut app, false, "Tone Locker");
+    locker.click(&ctx, &mut app, true, "Tones · 2/128 loaded");
+    for slot in slots {
+        let prefix = format!("{} · Saved 5B", slot.slot_name());
+        let labels = locker.labels();
+        let row = labels
+            .iter()
+            .find(|label| label.starts_with(&prefix))
+            .unwrap();
+        locker.click(&ctx, &mut app, true, row);
+        locker.click(
+            &ctx,
+            &mut app,
+            true,
+            &format!("Stage file editor tone → {}", slot.slot_name()),
+        );
+        let store = &mut app.podxt_mut().live;
+        let payload = store.locker.staged_payload(slot);
+        let mut frame = original.raw.clone();
+        frame[7..167].copy_from_slice(payload.as_bytes());
+        store.store.scripts.push_back(store::tests::scripted_store(
+            slot,
+            original.clone(),
+            EditBuffer::parse(frame).unwrap(),
+        ));
+    }
+    locker.click(&ctx, &mut app, true, "Sync modified slots");
+    locker.click(&ctx, &mut app, true, "Choose library backup…");
+    locker.click(&ctx, &mut app, true, "Sync slot confirmation");
+    for slot in slots {
+        locker.click(&ctx, &mut app, true, "Prepare next slot");
+        let pos = app.podxt().live.store.typed_rect.unwrap().center();
+        locker.child_input(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(pos), pointer(pos, true)],
+        );
+        locker.child_input(&ctx, &mut app, vec![pointer(pos, false)]);
+        locker.child_input(
+            &ctx,
+            &mut app,
+            vec![egui::Event::Text(format!(
+                "STORE PODXT {}",
+                slot.slot_name()
+            ))],
+        );
+        locker.click(&ctx, &mut app, true, "Store selected slot");
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while app.podxt().live.store.busy() {
+            locker.render(&ctx, &mut app, vec![]);
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert_ne!(app.podxt().live.stored_tone(slot), Some(&original));
+    }
+    assert!(!app.podxt().live.locker_dirty());
+    assert!(!app.podxt().live.locker.syncing());
+
+    let rows = log.read(&[
+        "Private Active",
+        "Saved 5B",
+        "STORE PODXT",
+        folder.path().to_str().unwrap(),
+    ]);
+    let queue = position(&rows, |r| {
+        r["podxt_action"] == "queue_sync" && r["disposition"] == "queued"
+    });
+    let queue_id = &rows[queue]["operation"];
+    let stores: Vec<_> = rows
+        .iter()
+        .filter(|r| r["podxt_action"] == "store_sync_slot" && r["disposition"] == "applied")
+        .collect();
+    assert_eq!(stores.len(), 2);
+    assert_ne!(stores[0]["operation"], stores[1]["operation"]);
+    for store in stores {
+        assert_eq!(&store["parent_operation"], queue_id);
+        let facts: Vec<_> = rows
+            .iter()
+            .filter(|r| r["operation"] == store["operation"])
+            .collect();
+        assert!(facts.iter().all(|r| &r["parent_operation"] == queue_id));
+        assert_eq!(
+            facts
+                .iter()
+                .filter(|r| r["observation"]["outcome"] == "Sent")
+                .count(),
+            5
+        );
+        assert!(facts.iter().any(|r| r["observation"]["stage"] == "Release"
+            && r["observation"]["outcome"] == "Succeeded"));
+    }
+    assert!(rows.iter().any(|r| &r["operation"] == queue_id
+        && r["podxt_action"] == "queue_sync"
+        && r["disposition"] == "applied"));
+}
+
+#[test]
+fn locker_picker_and_drops_report_only_provenance_direction_and_outcome() {
+    use crate::editor::podxt_panel::locker::tests::HeadlessLocker;
+
+    let ctx = egui::Context::default();
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("private-drag.l6t");
+    std::fs::write(
+        &path,
+        pod_preset::PodTone::new_podxt_tone("Private Drop Tone")
+            .unwrap()
+            .as_bytes(),
+    )
+    .unwrap();
+    let (mut app, _) = connected_fixture(&ctx);
+    let log = EditorLog::attach(&ctx, &mut app);
+    let locker = HeadlessLocker::new(&ctx);
+    app.dialogs = Box::new(FakeDialogs {
+        folder: [None, Some(folder.path().to_path_buf())].into(),
+        ..Default::default()
+    });
+    let requests = app.podxt().live.device_requests;
+
+    locker.click(&ctx, &mut app, false, "Tone Locker");
+    locker.click(&ctx, &mut app, true, "Choose folder…");
+    locker.click(&ctx, &mut app, true, "Choose folder…");
+    locker.click(&ctx, &mut app, true, "Tones · 1/128 loaded");
+    locker.click(&ctx, &mut app, true, "private-drag.l6t");
+    let filename = locker.child_position("private-drag.l6t");
+    let device_label = locker
+        .labels()
+        .into_iter()
+        .find(|label| label.starts_with("5B · Saved 5B"))
+        .unwrap();
+    let device = locker.child_position(&device_label);
+    let drop_area = locker.child_position("Drop a PODxt Live entry here to save a new file.");
+    let drag = |app: &mut Workbench, from, to| {
+        locker.child_input(
+            &ctx,
+            app,
+            vec![egui::Event::PointerMoved(from), pointer(from, true)],
+        );
+        locker.child_input(&ctx, app, vec![egui::Event::PointerMoved(to)]);
+    };
+    drag(&mut app, filename, drop_area);
+    locker.child_input(&ctx, &mut app, vec![pointer(drop_area, false)]);
+    drag(&mut app, filename, device);
+    locker.child_input(&ctx, &mut app, vec![key_event(egui::Key::Escape, true)]);
+    locker.child_input(
+        &ctx,
+        &mut app,
+        vec![pointer(device, false), key_event(egui::Key::Escape, false)],
+    );
+    drag(&mut app, device, drop_area);
+    locker.child_input(&ctx, &mut app, vec![pointer(drop_area, false)]);
+    assert!(folder.path().join("5B.l6t").is_file());
+    assert_eq!(app.podxt().live.device_requests, requests);
+
+    let rows = log.read(&[
+        "private-drag",
+        "Private Drop Tone",
+        "Saved 5B",
+        folder.path().to_str().unwrap(),
+    ]);
+    let picker: Vec<_> = rows
+        .iter()
+        .filter(|row| row["podxt_action"] == "choose_file_folder")
+        .collect();
+    assert_eq!(
+        picker
+            .iter()
+            .map(|r| r["disposition"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["queued", "cancelled", "queued", "accepted", "applied"]
+    );
+    assert_eq!(picker[0]["operation"], picker[1]["operation"]);
+    assert_eq!(picker[2]["operation"], picker[4]["operation"]);
+    assert!(picker.iter().all(|row| row["action"]["input"] == "pointer"));
+    let selection = &rows[position(&rows, |row| row["podxt_action"] == "select_locker_file")];
+    assert_eq!(
+        selection["action"],
+        serde_json::json!({"kind":"podxt_selection","input":"pointer","id":"locker_file","old":null,"new":0})
+    );
+    let drops: Vec<_> = rows
+        .iter()
+        .filter(|row| row["action"]["kind"] == "podxt_drop")
+        .collect();
+    let facts: Vec<_> = drops
+        .iter()
+        .map(|r| {
+            (
+                r["action"]["direction"].as_str().unwrap(),
+                r["action"]["input"].as_str().unwrap(),
+                r["disposition"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        facts,
+        [
+            ("file_to_files", "pointer", "blocked"),
+            ("file_outside", "keyboard", "cancelled"),
+            ("device_to_files", "pointer", "accepted"),
+            ("device_to_files", "pointer", "applied"),
+        ]
+    );
+    assert_eq!(drops[2]["operation"], drops[3]["operation"]);
+    assert!(!rows.iter().any(|row| row["category"] == "transport"));
+}
+
+#[test]
+fn close_prompt_logs_locker_and_staged_tone_discard_without_device_io() {
+    use crate::editor::podxt_panel::locker::tests::HeadlessLocker;
+
+    let ctx = egui::Context::default();
+    let (mut app, _) = connected_fixture(&ctx);
+    let log = EditorLog::attach(&ctx, &mut app);
+    let requests = app.podxt().live.device_requests;
+    let locker = HeadlessLocker::new(&ctx);
+    locker.click(&ctx, &mut app, false, "Tone Locker");
+    locker.click(&ctx, &mut app, true, "Tones · 1/128 loaded");
+    let labels = locker.labels();
+    let row = labels
+        .iter()
+        .find(|label| label.starts_with("5B · Saved 5B"))
+        .unwrap();
+    locker.click(&ctx, &mut app, true, row);
+    locker.click(&ctx, &mut app, true, "Stage file editor tone → 5B");
+    locker.click(&ctx, &mut app, true, "Close");
+    assert!(app.podxt().live.locker_dirty());
+
+    let (mut app, _, steps, _) = {
+        let tone = valid_dump("Private Closing");
+        // Reuse the working Locker state in the first app until its prompt is resolved.
+        app.request_close(&ctx);
+        stage_frame(&ctx, &mut app);
+        crate::editor::tests::click_prompt(&ctx, &mut app, "pod-close-discard-locker");
+        assert!(app.permit_close && !app.podxt().live.locker_dirty());
+        assert_eq!(app.podxt().live.device_requests, requests);
+        recall_fixture(&ctx, &tone, &tone)
+    };
+    click_text(&ctx, &mut app, "Edit");
+    let requests = app.podxt().live.device_requests;
+    let drive = app.podxt().pod_buttons["stage-drive"].center();
+    let target = drive - egui::vec2(0.0, 24.0);
+    render_stage(
+        &ctx,
+        &mut app,
+        vec![egui::Event::PointerMoved(drive), pointer(drive, true)],
+    );
+    render_stage(&ctx, &mut app, vec![egui::Event::PointerMoved(target)]);
+    render_stage(&ctx, &mut app, vec![pointer(target, false)]);
+    assert!(app.podxt().live.has_staged_edits());
+    app.request_close(&ctx);
+    stage_frame(&ctx, &mut app);
+    crate::editor::tests::click_prompt(&ctx, &mut app, "pod-close-discard-staged");
+    assert!(app.permit_close && !app.podxt().live.has_staged_edits());
+    assert_eq!(app.podxt().live.device_requests, requests);
+    assert!(steps.lock().unwrap().is_empty());
+
+    let rows = log.read(&["Saved 5B", "Private Closing"]);
+    for action in [
+        "discard_locker_changes_on_close",
+        "discard_staged_edits_on_close",
+    ] {
+        let accepted = position(&rows, |row| {
+            row["podxt_action"] == action && row["disposition"] == "accepted"
+        });
+        let applied = position(&rows, |row| {
+            row["podxt_action"] == action && row["disposition"] == "applied"
+        });
+        assert_eq!(rows[accepted]["operation"], rows[applied]["operation"]);
+        assert_eq!(rows[applied]["action"]["input"], "pointer");
+    }
+    assert!(!rows.iter().any(|row| row["category"] == "transport"));
 }

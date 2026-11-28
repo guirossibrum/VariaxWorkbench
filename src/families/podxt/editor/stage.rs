@@ -1,5 +1,5 @@
 use super::*;
-use diagnostics::{PodxtFileControl, PodxtGesture, PodxtInput};
+use diagnostics::{PodxtCommandInput, PodxtFileControl, PodxtGesture, PodxtInput, PodxtSelection};
 use line6_devices::backup::LoadedPodxt;
 use line6_devices::family::podxt::{BankKind, EditBuffer, Location, TonePayload};
 use pod_preset::{
@@ -24,6 +24,22 @@ enum Block {
 
 impl Block {
     const MOVABLE: [Self; 4] = [Self::Vol, Self::Mod, Self::Delay, Self::Reverb];
+
+    fn diagnostic(self) -> variax_workbench::session_log::PodxtStageBlock {
+        use variax_workbench::session_log::PodxtStageBlock as Value;
+        match self {
+            Self::Gate => Value::Gate,
+            Self::Wah => Value::Wah,
+            Self::Stomp => Value::Stomp,
+            Self::Amp => Value::Amp,
+            Self::Comp => Value::Comp,
+            Self::Eq => Value::Eq,
+            Self::Vol => Value::Vol,
+            Self::Mod => Value::Mod,
+            Self::Delay => Value::Delay,
+            Self::Reverb => Value::Reverb,
+        }
+    }
 
     fn name(self) -> &'static str {
         match self {
@@ -209,6 +225,7 @@ pub(super) struct Stage {
     pub(super) path: Option<PathBuf>,
     pending_document: Option<StageDocument>,
     pending_document_log: Option<diagnostics::CommandLog>,
+    pub(super) text_draft_log: Option<variax_workbench::session_log::Operation>,
     #[cfg(feature = "usb")]
     pub(super) view_current: bool,
     #[cfg(feature = "usb")]
@@ -407,6 +424,13 @@ impl PodxtEditor {
             self.stage.pending_document = Some(document);
             self.stage.pending_document_log = log;
         } else {
+            if let Some(log) = &log {
+                self.record_discarded_text(
+                    &log.operation,
+                    log.input.unwrap_or(PodxtCommandInput::Other),
+                    true,
+                );
+            }
             self.adopt_stage_document(document);
             if let Some(log) = log {
                 log.result(true);
@@ -450,18 +474,26 @@ impl PodxtEditor {
         &self,
         ctx: &egui::Context,
         action: PodxtAction,
+        input: PodxtCommandInput,
         disposition: Disposition,
     ) {
-        if let Some(log) = &self.stage.pending_document_log {
-            log.operation.podxt_action(action, disposition);
-        } else {
-            diagnostics::record(ctx, action, disposition);
-        }
+        let operation = self
+            .stage
+            .pending_document_log
+            .as_ref()
+            .map_or_else(|| diagnostics::operation(ctx), |log| log.operation.clone());
+        operation.podxt_command(action, input, disposition);
     }
 
-    fn finish_document_prompt(&mut self, action: PodxtAction, disposition: Disposition) {
+    fn finish_document_prompt(
+        &mut self,
+        ctx: &egui::Context,
+        action: PodxtAction,
+        input: PodxtCommandInput,
+        disposition: Disposition,
+    ) {
+        self.record_document_choice(ctx, action, input, disposition);
         if let Some(log) = self.stage.pending_document_log.take() {
-            log.operation.podxt_action(action, disposition);
             log.finish(disposition);
         }
     }
@@ -485,49 +517,52 @@ impl PodxtEditor {
             .show(ctx, |ui| {
                 ui.label("The current document has unsaved edits.");
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("Save copy and open").clicked()
-                        && self.logged_pod_copy(
-                            ui.ctx(),
+                    let save = ui.button("Save copy and open");
+                    if let Some(input) = diagnostics::click_input(&save)
+                        && self.write_logged_pod_copy(
                             services,
                             self.pod_selected,
-                            PodxtAction::SaveCopyAndOpen,
+                            diagnostics::CommandLog::begin(ui.ctx(), PodxtAction::SaveCopyAndOpen)
+                                .with_input(input.into()),
                         )
                         && let Some(document) = self.stage.pending_document.take()
                     {
+                        self.log_discarded_text(ctx, input.into(), true);
                         self.adopt_stage_document(document);
                         self.finish_document_prompt(
+                            ctx,
                             PodxtAction::SaveCopyAndOpen,
+                            input.into(),
                             Disposition::Applied,
                         );
                     }
-                    if ui.button("Discard and open").clicked()
+                    let discard = ui.button("Discard and open");
+                    if let Some(input) = diagnostics::click_input(&discard)
                         && let Some(document) = self.stage.pending_document.take()
                     {
                         self.record_document_choice(
                             ctx,
                             PodxtAction::DiscardAndOpen,
+                            input.into(),
                             Disposition::Accepted,
                         );
+                        self.log_discarded_text(ctx, input.into(), true);
                         self.adopt_stage_document(document);
                         self.finish_document_prompt(
+                            ctx,
                             PodxtAction::DiscardAndOpen,
+                            input.into(),
                             Disposition::Applied,
                         );
                     }
-                    if ui.button("Cancel").clicked() {
+                    if let Some(input) = diagnostics::click_input(&ui.button("Cancel")) {
                         self.stage.pending_document = None;
-                        if self.stage.pending_document_log.is_some() {
-                            self.finish_document_prompt(
-                                PodxtAction::CancelOpen,
-                                Disposition::Cancelled,
-                            );
-                        } else {
-                            diagnostics::record(
-                                ctx,
-                                PodxtAction::CancelOpen,
-                                Disposition::Cancelled,
-                            );
-                        }
+                        self.finish_document_prompt(
+                            ctx,
+                            PodxtAction::CancelOpen,
+                            input.into(),
+                            Disposition::Cancelled,
+                        );
                     }
                 });
             });
@@ -611,9 +646,11 @@ impl PodxtEditor {
             if self.pod_revert_confirm {
                 ui.label(self.pod_revert_scope());
                 ui.horizontal(|ui| {
-                    if self.pod_button(ui, "revert-pod-confirm", "Discard edits") {
-                        diagnostics::record(ui.ctx(), PodxtAction::ConfirmFileRevert, Disposition::Accepted);
-                        self.revert_pod_edits();
+                    if let Some(log) = self.pod_button_response(ui, "revert-pod-confirm", "Discard edits", true)
+                        .podxt_command(PodxtAction::ConfirmFileRevert)
+                    {
+                        self.record_discarded_text(&log.operation, log.input.unwrap_or(PodxtCommandInput::Other), true);
+                        log.result(self.revert_pod_edits());
                     }
                     if self.pod_button(ui, "revert-pod-cancel", "Cancel") {
                         diagnostics::record(ui.ctx(), PodxtAction::CancelFileRevert, Disposition::Cancelled);
@@ -636,11 +673,14 @@ impl PodxtEditor {
                     self.show_file_stage();
                     ui.close();
                 }
-                if ui.button("Use library backup…").clicked() {
-                    diagnostics::pick_logged(
+                if let Some(input) = diagnostics::click_input(&ui.button("Use library backup…")) {
+                    let log =
+                        diagnostics::CommandLog::begin(ui.ctx(), PodxtAction::ImportLibraryBackup)
+                            .with_input(input.into());
+                    diagnostics::pick_with_log(
                         services,
                         ui.ctx(),
-                        PodxtAction::ImportLibraryBackup,
+                        log,
                         PickRequest::Folder,
                         |editor, path, _, log| match pod_preset::load_complete_podxt_backup(&path) {
                             Ok(backup) => {
@@ -683,8 +723,13 @@ impl PodxtEditor {
                     );
                 #[cfg(test)]
                 self.pod_buttons.insert("save-pod", save_copy.rect);
-                if save_copy.clicked() {
-                    self.save_copy(ui.ctx(), services);
+                if let Some(input) = diagnostics::click_input(&save_copy) {
+                    self.write_logged_pod_copy(
+                        services,
+                        self.pod_selected,
+                        diagnostics::CommandLog::begin(ui.ctx(), PodxtAction::SaveCopy)
+                            .with_input(input.into()),
+                    );
                     ui.close();
                 }
                 if self.pod_button_enabled(ui, "revert-pod", "Revert edits…", self.pod_can_revert())
@@ -701,24 +746,26 @@ impl PodxtEditor {
             .response
             .podxt_clicked(PodxtAction::FileActions);
             let file_actions = !self.stage_is_current();
-            if self.pod_button_enabled(
-                ui,
-                "pod-undo",
-                "Undo",
-                file_actions && self.parameter_panel.can_history(self.pod_selected, false),
-            ) {
-                let log = diagnostics::CommandLog::begin(ui.ctx(), PodxtAction::UndoFileEdit);
-                log.record(Disposition::Accepted);
+            if let Some(log) = self
+                .pod_button_response(
+                    ui,
+                    "pod-undo",
+                    "Undo",
+                    file_actions && self.parameter_panel.can_history(self.pod_selected, false),
+                )
+                .podxt_command(PodxtAction::UndoFileEdit)
+            {
                 log.finish(self.table_history(false));
             }
-            if self.pod_button_enabled(
-                ui,
-                "pod-redo",
-                "Redo",
-                file_actions && self.parameter_panel.can_history(self.pod_selected, true),
-            ) {
-                let log = diagnostics::CommandLog::begin(ui.ctx(), PodxtAction::RedoFileEdit);
-                log.record(Disposition::Accepted);
+            if let Some(log) = self
+                .pod_button_response(
+                    ui,
+                    "pod-redo",
+                    "Redo",
+                    file_actions && self.parameter_panel.can_history(self.pod_selected, true),
+                )
+                .podxt_command(PodxtAction::RedoFileEdit)
+            {
                 log.finish(self.table_history(true));
             }
             let tone_locker = self.locker.toolbar(ui);
@@ -859,10 +906,25 @@ impl PodxtEditor {
                 ui.strong("Tone");
                 let response =
                     ui.add(egui::TextEdit::singleline(&mut self.pod_name).desired_width(200.0));
-                if (response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)))
-                    || (name_changed && ui.button("Apply name").clicked())
+                #[cfg(test)]
+                self.pod_buttons.insert("stage-name", response.rect);
+                if response.changed() {
+                    self.stage
+                        .text_draft_log
+                        .get_or_insert_with(|| diagnostics::operation(ui.ctx()));
+                }
+                let input = if response.lost_focus()
+                    && ui.input(|input| input.key_pressed(egui::Key::Enter))
                 {
-                    let log = diagnostics::CommandLog::begin(ui.ctx(), PodxtAction::ApplyName);
+                    Some(PodxtCommandInput::Keyboard)
+                } else if name_changed {
+                    diagnostics::click_input(&ui.button("Apply name")).map(Into::into)
+                } else {
+                    None
+                };
+                if let Some(input) = input {
+                    let log = diagnostics::CommandLog::begin(ui.ctx(), PodxtAction::ApplyName)
+                        .with_input(input);
                     log.record(Disposition::Accepted);
                     log.finish(self.apply_pod_name());
                 }
@@ -1047,13 +1109,13 @@ impl PodxtEditor {
                             ui.close();
                         }
                     });
-                    if response.clicked() {
-                        selected = Some((*slot, dump.as_ref(), *draft));
+                    if let Some(input) = diagnostics::click_input(&response) {
+                        selected = Some((*slot, dump.as_ref(), *draft, input));
                     }
                 }
             });
             #[cfg(feature = "usb")]
-            if let Some((slot, _, draft)) = selected
+            if let Some((slot, _, draft, _)) = selected
                 && (on_device || historical_addresses || draft)
                 && self.live.live_editing
             {
@@ -1062,8 +1124,9 @@ impl PodxtEditor {
                 return;
             }
             let copy = file_copy.or_else(|| {
-                let (slot, dump, _) = selected?;
-                let log = diagnostics::CommandLog::begin(ui.ctx(), PodxtAction::ViewChannelCopy);
+                let (slot, dump, _, input) = selected?;
+                let log = diagnostics::CommandLog::begin(ui.ctx(), PodxtAction::ViewChannelCopy)
+                    .with_input(input.into());
                 if let Some(dump) = dump.filter(|_| !current || historical) {
                     log.record(Disposition::Accepted);
                     Some((slot, dump, log))
@@ -1102,21 +1165,25 @@ impl PodxtEditor {
             });
             let mut bank = Some(self.pod_bank.min(names.len().saturating_sub(1)));
             if names.len() > 1 {
-                ui.add(controls::Selector::new(
-                    ui.id().with("banks"),
-                    &mut bank,
-                    &names,
-                    "Bank",
-                ));
-                if let Some(bank) = bank.filter(|&bank| bank != self.pod_bank) {
+                let selection =
+                    controls::Selector::new(ui.id().with("banks"), &mut bank, &names, "Bank")
+                        .show(ui);
+                if let Some(change) = selection.change
+                    && let Some(bank) = bank.filter(|&bank| bank != self.pod_bank)
+                {
                     let slot = self
                         .pod_selected_channel()
                         .unwrap_or(0)
                         .min(self.pod_channel_count(bank).saturating_sub(1));
-                    diagnostics::record(
+                    self.log_discarded_text(ui.ctx(), change.input.into(), true);
+                    diagnostics::selection(
                         ui.ctx(),
-                        PodxtAction::SelectFileBank,
-                        Disposition::Accepted,
+                        PodxtSelection::FileBank {
+                            old: change.old.and_then(|index| u32::try_from(index).ok()),
+                            new: u32::try_from(bank).ok(),
+                        },
+                        change.input,
+                        true,
                     );
                     self.show_pod_channel(bank, slot);
                     self.pod_bank = bank;
@@ -1164,8 +1231,22 @@ impl PodxtEditor {
                         );
                         #[cfg(test)]
                         self.pod_rows.insert(*index, response.rect);
-                        if response.podxt_clicked(PodxtAction::SelectFileTone) {
+                        if let Some(input) = diagnostics::click_input(&response) {
+                            let old = self
+                                .pod_selected_channel()
+                                .and_then(|index| u32::try_from(index).ok());
+                            let changed = self.pod_selected != Some(*index);
+                            self.log_discarded_text(ui.ctx(), input.into(), changed);
                             self.select_pod_index(*index);
+                            let new = self
+                                .pod_selected_channel()
+                                .and_then(|index| u32::try_from(index).ok());
+                            diagnostics::selection(
+                                ui.ctx(),
+                                PodxtSelection::FileTone { old, new },
+                                input,
+                                changed,
+                            );
                         }
                     }
                 });
@@ -1203,11 +1284,11 @@ impl PodxtEditor {
                                 slot + 1 < count,
                             ),
                         ] {
-                            if ui
+                            if let Some(log) = ui
                                 .add_enabled(available, egui::Button::new(name))
-                                .podxt_clicked(command)
+                                .podxt_command(command)
                             {
-                                self.apply_pod_membership_action(action, bank, slot);
+                                log.finish(self.apply_pod_membership_action(action, bank, slot));
                                 ui.close();
                             }
                         }
@@ -1321,11 +1402,18 @@ impl PodxtEditor {
             #[cfg(test)]
             self.pod_buttons
                 .insert(block.test_id(), interaction.select.rect);
-            if interaction
-                .select
-                .podxt_clicked(PodxtAction::SelectStageBlock)
-            {
+            if let Some(input) = diagnostics::click_input(&interaction.select) {
+                let old = self.stage.block;
                 self.stage.block = block;
+                diagnostics::selection(
+                    ui.ctx(),
+                    PodxtSelection::StageBlock {
+                        old: Some(old.diagnostic()),
+                        new: Some(block.diagnostic()),
+                    },
+                    input,
+                    old != block,
+                );
             }
             if let Some(input) = interaction.toggle
                 && let Some(row) = enable

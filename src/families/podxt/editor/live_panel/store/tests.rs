@@ -48,8 +48,10 @@ impl Link for ScriptedLink<'_> {
 
 impl Drop for ScriptedLink<'_> {
     fn drop(&mut self) {
-        assert!(self.held.get(), "rig lock must outlive the store transport");
-        assert!(self.script.is_empty(), "unfulfilled store transcript");
+        if !std::thread::panicking() {
+            assert!(self.held.get(), "rig lock must outlive the store transport");
+            assert!(self.script.is_empty(), "unfulfilled store transcript");
+        }
     }
 }
 
@@ -78,6 +80,72 @@ fn fixture(root: &std::path::Path) -> (ConfirmedStore, Vec<u8>, Location) {
         .confirm("STORE PODXT 17A")
         .unwrap();
     (plan, raw, slot)
+}
+
+pub(in crate::editor::podxt_panel::live_panel) fn scripted_store(
+    slot: Location,
+    original: EditBuffer,
+    candidate: EditBuffer,
+) -> TestStore {
+    Box::new(move |plan, control, pending, operation| {
+        let held = Cell::new(false);
+        let mut frame = vec![
+            0xf0,
+            0,
+            1,
+            0x0c,
+            3,
+            0x71,
+            0x0a,
+            (slot.index() >> 6) as u8,
+            slot.index() as u8,
+        ];
+        frame.extend_from_slice(&candidate.raw[7..]);
+        operation.observe_device(|| {
+            store_transaction(
+                plan,
+                control,
+                pending,
+                || {
+                    assert!(!held.replace(true));
+                    Ok(FakeLock(&held))
+                },
+                |_, run| {
+                    with_owned_linux_link(
+                        ScriptedLink {
+                            held: &held,
+                            control,
+                            reply: None,
+                            clock: Duration::ZERO,
+                            script: VecDeque::from([
+                                (
+                                    PodxtRequest::Identity.bytes(),
+                                    variax_workbench::identity_stage::bridge_reply(),
+                                ),
+                                (PodxtRequest::Stored(slot).bytes(), original.raw),
+                                (frame, vec![]),
+                                (
+                                    vec![0xf0, 0, 1, 0x0c, 3, 0x72, 0xf7],
+                                    vec![0xf0, 0, 1, 0x0c, 3, 0x50, 0xf7],
+                                ),
+                                (PodxtRequest::Stored(slot).bytes(), candidate.raw),
+                            ]),
+                        },
+                        pending,
+                        run,
+                        |link| {
+                            use line6_devices::session::{RouteClass, Stage, observe_boundary};
+                            observe_boundary(RouteClass::LinuxPodxtRawMidi, Stage::Release, || {
+                                drop(link);
+                                Ok::<(), String>(())
+                            })
+                        },
+                    )
+                },
+                Some(operation.clone()),
+            )
+        })
+    })
 }
 
 #[test]

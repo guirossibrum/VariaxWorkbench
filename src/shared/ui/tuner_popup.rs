@@ -126,7 +126,16 @@ impl TunerPopup {
     /// The caller supplies only current-session samples and retains terminal
     /// states until the user dismisses them.
     pub fn show(&mut self, ctx: &egui::Context, state: TunerState<'_>) -> Option<TunerAction> {
-        self.show_at(ctx, state, Instant::now())
+        self.show_with_input(ctx, state).map(|(action, _)| action)
+    }
+
+    /// Render and return the input that selected Stop or Dismiss.
+    pub fn show_with_input(
+        &mut self,
+        ctx: &egui::Context,
+        state: TunerState<'_>,
+    ) -> Option<(TunerAction, WidgetInput)> {
+        self.show_at_with_input(ctx, state, Instant::now())
     }
 
     /// Pass the toolbar response, or a focusable fallback when it is unavailable.
@@ -143,6 +152,16 @@ impl TunerPopup {
         state: TunerState<'_>,
         now: Instant,
     ) -> Option<TunerAction> {
+        self.show_at_with_input(ctx, state, now)
+            .map(|(action, _)| action)
+    }
+
+    pub fn show_at_with_input(
+        &mut self,
+        ctx: &egui::Context,
+        state: TunerState<'_>,
+        now: Instant,
+    ) -> Option<(TunerAction, WidgetInput)> {
         let id = window_id();
         let view_id = id.with("view-preference");
         let mut view = ctx
@@ -303,7 +322,26 @@ impl TunerPopup {
             );
             ctx.request_repaint();
         }
-        if !open || escape { command } else { None }
+        let action = command.filter(|_| !open || escape)?;
+        let input = match (open, escape) {
+            (true, true) => WidgetInput::Keyboard,
+            (false, false)
+                if ctx.input(|i| {
+                    let keyboard = i.key_pressed(Key::Enter) || i.key_pressed(Key::Space);
+                    i.pointer.button_clicked(egui::PointerButton::Primary) && !keyboard
+                }) =>
+            {
+                WidgetInput::Pointer
+            }
+            (false, false)
+                if ctx.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Space))
+                    && !ctx.input(|i| i.pointer.any_click()) =>
+            {
+                WidgetInput::Keyboard
+            }
+            _ => WidgetInput::Other,
+        };
+        Some((action, input))
     }
 
     fn keyboard(&self, ctx: &egui::Context, view: &mut View) -> bool {

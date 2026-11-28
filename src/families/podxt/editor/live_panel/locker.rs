@@ -2,21 +2,25 @@ use super::super::locker::{
     Document, Drag, FileBrowser, bank_group, list_height, read_file, read_library_button,
 };
 use super::*;
+use diagnostics::{PodxtCommandInput, PodxtSelection};
 use podxt::{StoredTone, TonePayload};
 use std::collections::{BTreeMap, VecDeque};
 use variax_workbench::pod_preset::{
     ContainerKind, PODXT_BANKS, PodBundleLibrary, PodTone, pod_bundle_from_tones, pod_variax_link,
     save_podxt_html,
 };
+use variax_workbench::session_log::PodxtDropDirection;
 
 #[derive(Default)]
 pub(super) struct Locker {
     selected: Option<Location>,
     staged: BTreeMap<u16, StagedTone>,
     queue: VecDeque<Location>,
+    sync_log: Option<CommandLog>,
     backup: Option<PathBuf>,
     awaiting: Option<Location>,
     new_name: String,
+    rename_draft: Option<TraceOperation>,
     status: String,
     switch_preview: Option<Location>,
 }
@@ -29,7 +33,7 @@ struct StagedTone {
 
 #[derive(Default)]
 pub(super) struct Actions {
-    pub(super) get: bool,
+    pub(super) get: Option<PodxtCommandInput>,
     pub(super) open: Option<Document>,
 }
 
@@ -170,10 +174,17 @@ impl Locker {
 
     pub(super) fn discard(&mut self, store: &mut store::StorePanel) {
         self.staged.clear();
-        self.end_sync(store);
+        self.end_sync(store, Disposition::Cancelled);
     }
 
-    fn end_sync(&mut self, store: &mut store::StorePanel) {
+    pub(super) fn sync_log(&self) -> Option<&CommandLog> {
+        self.sync_log.as_ref()
+    }
+
+    fn end_sync(&mut self, store: &mut store::StorePanel, disposition: Disposition) {
+        if let Some(log) = self.sync_log.take() {
+            log.finish(disposition);
+        }
         self.queue.clear();
         self.awaiting = None;
         store.clear_preparation();
@@ -192,6 +203,11 @@ impl Locker {
                     self.staged.remove(&slot.address());
                     self.awaiting = None;
                     self.queue.pop_front();
+                    if self.queue.is_empty()
+                        && let Some(log) = self.sync_log.take()
+                    {
+                        log.result(true);
+                    }
                     self.status = format!(
                         "{} verified. {} slots still queued.",
                         slot.slot_name(),
@@ -201,7 +217,7 @@ impl Locker {
                 snapshot.library.insert(slot.address(), stored.tone);
             }
             Err(()) if self.awaiting.is_some() => {
-                self.end_sync(store);
+                self.end_sync(store, Disposition::Failed);
                 self.status = "Sync stopped. Unverified slots are still staged.".into();
             }
             Err(()) => {}
@@ -210,10 +226,16 @@ impl Locker {
 
     pub(super) fn detach(&mut self, store: &mut store::StorePanel) {
         self.selected = None;
+        self.record_rename_discard(PodxtCommandInput::Other);
         self.switch_preview = None;
         if !store.busy() {
-            self.end_sync(store);
+            self.end_sync(store, Disposition::Cancelled);
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn staged_payload(&self, slot: Location) -> &TonePayload {
+        &self.staged[&slot.address()].candidate
     }
 
     fn payload(&self, slot: Location, snapshot: &Snapshot) -> Result<TonePayload, String> {
@@ -311,11 +333,13 @@ impl Locker {
         action: &mut Actions,
     ) {
         ui.horizontal_wrapped(|ui| {
-            action.get = read_library_button(ui, idle);
+            action.get = diagnostics::click_input(&read_library_button(ui, idle)).map(Into::into);
             let complete = snapshot.library.len() == 299;
-            if ui.add_enabled(complete, egui::Button::new("Save PODxt backup to file…")).clicked() {
+            let button = ui.add_enabled(complete, egui::Button::new("Save PODxt backup to file…"));
+            if let Some(input) = diagnostics::click_input(&button) {
+                let log = CommandLog::begin(ui.ctx(), PodxtAction::SaveDeviceBackup).with_input(input.into());
                 let snapshot = snapshot.clone();
-                diagnostics::pick_logged(services, ui.ctx(), PodxtAction::SaveDeviceBackup, PickRequest::SaveTone {
+                diagnostics::pick_with_log(services, ui.ctx(), log, PickRequest::SaveTone {
                     name: "PODxt Live Backup.l6b".into(),
                 }, move |editor, path, _, log| {
                     let result = backup_bundle(&snapshot)
@@ -324,9 +348,11 @@ impl Locker {
                     editor.live.locker.remember(result, "Saved Line 6 Edit backup bundle.");
                 });
             }
-            if ui.add_enabled(complete && !self.dirty() && !self.syncing(), egui::Button::new("Stage bundle to PODxt Live…")).clicked() {
+            let button = ui.add_enabled(complete && !self.dirty() && !self.syncing(), egui::Button::new("Stage bundle to PODxt Live…"));
+            if let Some(input) = diagnostics::click_input(&button) {
+                let log = CommandLog::begin(ui.ctx(), PodxtAction::StageDeviceBundle).with_input(input.into());
                 let original = snapshot.library.clone();
-                diagnostics::pick_logged(services, ui.ctx(), PodxtAction::StageDeviceBundle, PickRequest::OpenTone, move |editor, path, _, log| {
+                diagnostics::pick_with_log(services, ui.ctx(), log, PickRequest::OpenTone, move |editor, path, _, log| {
                     let live = &mut editor.live;
                     if live.locker.dirty() || live.locker.syncing() || live.snapshot.library != original {
                         log.record(Disposition::Blocked);
@@ -346,11 +372,13 @@ impl Locker {
                     }
                 });
             }
-            if ui.add_enabled(!snapshot.library.is_empty(), egui::Button::new("Export device list")).clicked() {
+            let button = ui.add_enabled(!snapshot.library.is_empty(), egui::Button::new("Export device list"));
+            if let Some(input) = diagnostics::click_input(&button) {
+                let log = CommandLog::begin(ui.ctx(), PodxtAction::ExportDeviceList).with_input(input.into());
                 let list: Vec<_> = Location::all(&BankKind::ALL).filter_map(|slot| {
                     snapshot.library.get(&slot.address()).map(|tone| (slot.slot_name(), tone.name()))
                 }).collect();
-                diagnostics::pick_logged(services, ui.ctx(), PodxtAction::ExportDeviceList, PickRequest::SaveTone {
+                diagnostics::pick_with_log(services, ui.ctx(), log, PickRequest::SaveTone {
                     name: "PODxt Live Tones.html".into(),
                 }, move |editor, path, _, log| {
                     let result = save_podxt_html(&path, list.iter().map(|(slot, name)| (slot.as_str(), name.as_str())))
@@ -403,18 +431,32 @@ impl Locker {
                                     slot.slot_name()
                                 ));
                             response.dnd_set_drag_payload(Drag::Device(slot));
-                            if response.podxt_clicked(PodxtAction::SelectDeviceSlot) {
-                                self.selected = Some(slot);
+                            if let Some(input) = diagnostics::click_input(&response) {
+                                let old = self.selected.replace(slot);
+                                self.record_rename_discard(input.into());
                                 self.new_name = name;
-                            }
-                            if !self.syncing()
-                                && let Some(payload) = response.dnd_release_payload::<Drag>()
-                            {
-                                let log = CommandLog::begin(
+                                diagnostics::selection(
                                     ui.ctx(),
-                                    PodxtAction::StageDroppedLockerTone,
+                                    PodxtSelection::DeviceSlot {
+                                        old,
+                                        new: Some(slot),
+                                    },
+                                    input,
+                                    old != Some(slot),
                                 );
-                                log.record(Disposition::Accepted);
+                            }
+                            if let Some(payload) = response.dnd_release_payload::<Drag>() {
+                                let operation = diagnostics::operation(ui.ctx());
+                                let input = PodxtCommandInput::Pointer;
+                                let direction = match payload.as_ref() {
+                                    Drag::Device(_) => PodxtDropDirection::DeviceToDevice,
+                                    Drag::File(_) => PodxtDropDirection::FileToDevice,
+                                };
+                                if self.syncing() || !ui.is_enabled() {
+                                    operation.podxt_drop(direction, input, Disposition::Blocked);
+                                    continue;
+                                }
+                                operation.podxt_drop(direction, input, Disposition::Accepted);
                                 let source = match payload.as_ref() {
                                     Drag::Device(from) => self
                                         .payload(*from, snapshot)
@@ -425,7 +467,15 @@ impl Locker {
                                 };
                                 let result =
                                     source.and_then(|tone| self.revise(slot, &tone, snapshot));
-                                log.result(result.is_ok());
+                                operation.podxt_drop(
+                                    direction,
+                                    input,
+                                    if result.is_ok() {
+                                        Disposition::Applied
+                                    } else {
+                                        Disposition::Failed
+                                    },
+                                );
                                 self.remember(
                                     result,
                                     &format!("Changes staged for {}.", slot.slot_name()),
@@ -435,6 +485,12 @@ impl Locker {
                     });
                 }
             });
+    }
+
+    pub(super) fn record_rename_discard(&mut self, input: PodxtCommandInput) {
+        if let Some(operation) = self.rename_draft.take() {
+            operation.podxt_command(PodxtAction::DiscardTextDraft, input, Disposition::Applied);
+        }
     }
 
     fn selection(
@@ -515,7 +571,10 @@ impl Locker {
         });
         ui.add_enabled_ui(!self.syncing(), |ui| {
             ui.horizontal(|ui| {
-                ui.text_edit_singleline(&mut self.new_name);
+                if ui.text_edit_singleline(&mut self.new_name).changed() {
+                    self.rename_draft =
+                        (self.new_name != payload.name()).then(|| diagnostics::operation(ui.ctx()));
+                }
                 if let Some(log) = ui
                     .button("Stage rename")
                     .podxt_command(PodxtAction::StageSlotRename)
@@ -525,6 +584,9 @@ impl Locker {
                             .map_err(|error| error.detail())?;
                         self.revise(slot, &tone, snapshot)
                     });
+                    if result.is_ok() {
+                        self.rename_draft = None;
+                    }
                     log.result(result.is_ok());
                     self.remember(result, "Rename staged for Sync.");
                 }
@@ -566,67 +628,80 @@ impl Locker {
             self.staged.len()
         ));
         ui.horizontal_wrapped(|ui| {
-            if ui
+            if let Some(log) = ui
                 .add_enabled(
                     idle && !self.syncing(),
                     egui::Button::new("Sync modified slots"),
                 )
-                .podxt_clicked(PodxtAction::QueueSync)
+                .podxt_command(PodxtAction::QueueSync)
             {
                 store.clear_preparation();
                 self.queue = Location::all(&BankKind::ALL)
                     .filter(|slot| self.staged.contains_key(&slot.address()))
                     .collect();
+                log.record(Disposition::Queued);
+                self.sync_log = Some(log);
             }
             if let Some(slot) = self.selected
                 && self.staged.contains_key(&slot.address())
                 && !self.syncing()
             {
-                if ui
+                if let Some(log) = ui
                     .add_enabled(idle, egui::Button::new("Write selected slot"))
-                    .podxt_clicked(PodxtAction::QueueSelectedSlot)
+                    .podxt_command(PodxtAction::QueueSelectedSlot)
                 {
                     store.clear_preparation();
                     self.queue.push_back(slot);
+                    log.record(Disposition::Queued);
+                    self.sync_log = Some(log);
                 }
-                if ui
+                if let Some(log) = ui
                     .add_enabled(idle, egui::Button::new("Revert selected"))
-                    .podxt_clicked(PodxtAction::RevertSelectedSlot)
+                    .podxt_command(PodxtAction::RevertSelectedSlot)
                 {
                     self.staged.remove(&slot.address());
+                    log.result(true);
                 }
             }
-            if ui
+            if let Some(log) = ui
                 .add_enabled(
                     idle && !self.syncing(),
                     egui::Button::new("Revert all staged"),
                 )
-                .podxt_clicked(PodxtAction::RevertStagedSlots)
+                .podxt_command(PodxtAction::RevertStagedSlots)
             {
                 self.discard(store);
+                log.result(true);
             }
         });
-        if let Some(&slot) = self.queue.front() {
+        if let (Some(&slot), Some(queue)) = (self.queue.front(), self.sync_log.clone()) {
             ui.label(format!(
                 "{} queued. Confirm {} separately.",
                 self.queue.len(),
                 slot.slot_name()
             ));
-            if ui
-                .add_enabled(
-                    idle && self.awaiting.is_none(),
-                    egui::Button::new("Choose library backup…"),
-                )
-                .clicked()
-            {
-                diagnostics::pick_logged(
+            let button = ui.add_enabled(
+                idle && self.awaiting.is_none(),
+                egui::Button::new("Choose library backup…"),
+            );
+            if let Some(input) = diagnostics::click_input(&button) {
+                let log = queue
+                    .child(PodxtAction::ChooseSyncBackup)
+                    .with_input(input.into());
+                let batch = queue.operation.id();
+                diagnostics::pick_with_log(
                     services,
                     ui.ctx(),
-                    PodxtAction::ChooseSyncBackup,
+                    log,
                     PickRequest::Folder,
                     move |editor, path, _, log| {
                         let locker = &mut editor.live.locker;
-                        if locker.queue.front() == Some(&slot) && locker.awaiting.is_none() {
+                        if locker
+                            .sync_log()
+                            .is_some_and(|log| log.operation.id() == batch)
+                            && locker.queue.front() == Some(&slot)
+                            && locker.awaiting.is_none()
+                        {
                             locker.backup = Some(path);
                             log.result(true);
                         } else {
@@ -635,14 +710,14 @@ impl Locker {
                     },
                 );
             }
-            if ui
-                .add_enabled(
-                    idle && self.awaiting.is_none() && self.backup.is_some(),
-                    egui::Button::new("Prepare next slot"),
-                )
-                .clicked()
-            {
-                let log = CommandLog::begin(ui.ctx(), PodxtAction::PrepareSyncSlot);
+            let button = ui.add_enabled(
+                idle && self.awaiting.is_none() && self.backup.is_some(),
+                egui::Button::new("Prepare next slot"),
+            );
+            if let Some(input) = diagnostics::click_input(&button) {
+                let log = queue
+                    .child(PodxtAction::PrepareSyncSlot)
+                    .with_input(input.into());
                 log.record(Disposition::Accepted);
                 let folder = self.backup.as_ref().expect("backup selected");
                 let tone = self
@@ -667,11 +742,13 @@ impl Locker {
                     Err(error) => self.status = error,
                 }
             }
-            if ui
-                .add_enabled(idle, egui::Button::new("Cancel Sync"))
-                .podxt_cancelled(PodxtAction::CancelSync)
-            {
-                self.end_sync(store);
+            let cancel = ui.add_enabled(idle, egui::Button::new("Cancel Sync"));
+            if let Some(input) = diagnostics::click_input(&cancel) {
+                queue
+                    .child(PodxtAction::CancelSync)
+                    .with_input(input.into())
+                    .finish(Disposition::Cancelled);
+                self.end_sync(store, Disposition::Cancelled);
             }
         }
     }

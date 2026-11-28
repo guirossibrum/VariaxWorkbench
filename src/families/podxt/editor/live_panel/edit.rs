@@ -695,9 +695,16 @@ fn platform_edit(
                         | Action::Controls
                         | Action::Undo
                 ) {
-                    with_checked_edit_link(device, rig, stop, job.operation(), run)
+                    with_checked_edit_link(
+                        device,
+                        rig,
+                        stop,
+                        &job.reply_pending,
+                        job.operation(),
+                        run,
+                    )
                 } else {
-                    with_platform_link(device, rig, job.operation(), run)
+                    with_platform_link(device, rig, &job.reply_pending, job.operation(), run)
                 }
             },
         )
@@ -714,11 +721,13 @@ fn with_checked_edit_link(
     device: &detection::DeviceKey,
     rig: &line6_devices::device_lock::DeviceLock,
     stop: &AtomicBool,
+    reply_pending: &AtomicBool,
     log: Option<&SessionOperation>,
     run: RunOnLink<'_, EditOutcome>,
 ) -> Result<EditOutcome, String> {
     #[cfg(target_os = "linux")]
     {
+        let _ = reply_pending;
         use line6_devices::transport::rawmidi::{RawMidiAttachment, ScopedRawMidiLink};
 
         let (path, address) = device
@@ -742,7 +751,7 @@ fn with_checked_edit_link(
     #[cfg(target_os = "macos")]
     {
         let _ = stop;
-        with_verified_platform_link(device, rig, log, run)
+        with_verified_platform_link(device, rig, reply_pending, log, run)
     }
 }
 
@@ -1128,6 +1137,7 @@ impl LiveEditor {
         CommandLog {
             operation: self.log_operation(),
             action,
+            input: None,
         }
     }
 
@@ -1137,6 +1147,7 @@ impl LiveEditor {
             |batch| CommandLog {
                 operation: batch.operation.clone(),
                 action,
+                input: None,
             },
         )
     }
@@ -1534,6 +1545,7 @@ impl LiveEditor {
         let log = CommandLog {
             operation: operation.cloned().unwrap_or_else(|| self.log_operation()),
             action: PodxtAction::ReplaySessionDraft,
+            input: None,
         };
         let Some(backup) = self.replay_backups.get(&target.address()) else {
             log.record(Disposition::Blocked);
@@ -1937,11 +1949,12 @@ impl LiveEditor {
         &mut self,
         device: &detection::DeviceKey,
         ctx: &egui::Context,
-        command: Option<PodxtAction>,
+        command: Option<CommandLog>,
     ) {
-        let log = Some(EditLog::Command(
-            self.command_log(command.unwrap_or(PodxtAction::ReadStartupTone)),
-        ));
+        let log =
+            Some(EditLog::Command(command.unwrap_or_else(|| {
+                self.command_log(PodxtAction::ReadStartupTone)
+            })));
         if self.can_get() {
             self.start_job(Action::Get, device, ctx, None, None, log);
         }

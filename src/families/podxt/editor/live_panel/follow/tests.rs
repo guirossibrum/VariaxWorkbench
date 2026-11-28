@@ -318,7 +318,7 @@ fn edit_mode_preserves_staged_values_and_ignores_a_completed_follow() {
     assert_eq!(panel.playing_channel(), Some(initial.channel));
     assert!(panel.has_staged_edits());
     let requests = panel.device_requests;
-    panel.enter_live(&ctx);
+    panel.enter_live(&ctx, None);
     panel.recall(Location::tone_from_label("6B").unwrap(), &ctx);
     assert!(!panel.resume_live);
     assert_eq!(panel.device_requests, requests + 1); // only the explicit recall attempt

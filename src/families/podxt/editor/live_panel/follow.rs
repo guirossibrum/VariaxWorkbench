@@ -337,7 +337,7 @@ fn platform_follow(
             reply_pending,
             reconcile,
             saves,
-            |run| with_platform_link(device, lease.rig(), Some(operation), run),
+            |run| with_platform_link(device, lease.rig(), reply_pending, Some(operation), run),
             || lease.cleanup_failed(),
         )?;
         Ok(if yielded.get() || lease.yield_requested() {

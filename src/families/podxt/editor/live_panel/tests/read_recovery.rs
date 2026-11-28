@@ -691,3 +691,116 @@ fn a_reply_quarantined_while_acquiring_the_rig_lock_prevents_open() {
     );
     assert_eq!(result, Err(PENDING_REPLY.into()));
 }
+
+#[test]
+fn owned_linux_current_read_checks_close_once_and_quarantines_failure() {
+    use line6_devices::session::{RouteClass, Stage, observe_boundary};
+    use variax_workbench::session_log::{Endpoint, Operation, SessionLog, Severity};
+
+    let folder = tempfile::tempdir().unwrap();
+    let (sink, guard) =
+        SessionLog::open_lossless_for_test(Some(folder.path().join("logs")), Severity::Trace);
+    for release_fails in [false, true] {
+        let operation = Operation::with_log(&sink, Endpoint::Podxt);
+        let pending = AtomicBool::new(false);
+        let held = Cell::new(false);
+        let stop = AtomicBool::new(false);
+        let writes = Cell::new(0);
+        let closes = Cell::new(0);
+        let mut captured = None;
+        let wanted = tone(b"Private release tone");
+        let result = operation.observe_device(|| {
+            transaction(
+                ReadCommand::Current,
+                &stop,
+                &pending,
+                || {
+                    assert!(!held.replace(true));
+                    Ok(FakeLock(&held))
+                },
+                |_, run| {
+                    with_owned_linux_link(
+                        TimedLink {
+                            held: &held,
+                            writes: &writes,
+                            script: VecDeque::from([
+                                identity_reply(),
+                                (PodxtRequest::EditBuffer, vec![(10, wanted.raw.clone())]),
+                            ]),
+                            queue: vec![],
+                            now: Duration::ZERO,
+                            stop: &stop,
+                            stop_at: Duration::MAX,
+                        },
+                        &pending,
+                        run,
+                        |link| {
+                            assert!(held.get());
+                            closes.set(closes.get() + 1);
+                            observe_boundary(RouteClass::LinuxPodxtRawMidi, Stage::Release, || {
+                                drop(link);
+                                if release_fails {
+                                    Err("private close detail")
+                                } else {
+                                    Ok(())
+                                }
+                            })
+                        },
+                    )
+                },
+                |update| {
+                    let ReadUpdate::Current(tone) = update else {
+                        panic!("unexpected diagnostic update");
+                    };
+                    assert_eq!(tone, wanted);
+                    captured = Some(tone);
+                },
+                Some(operation.clone()),
+            )
+        });
+        assert_eq!(closes.get(), 1);
+        assert_eq!(writes.get(), 2);
+        assert!(!held.get());
+        assert!(captured.is_some());
+        assert_eq!(pending.load(Ordering::Acquire), release_fails);
+        if release_fails {
+            assert_eq!(
+                result.unwrap_err(),
+                "Device release failed: private close detail"
+            );
+            assert_eq!(
+                check_session_admission(|| false, &pending).unwrap_err(),
+                PENDING_REPLY
+            );
+        } else {
+            result.unwrap();
+        }
+    }
+    drop(guard);
+    let log = std::fs::read_to_string(sink.status().path.unwrap()).unwrap();
+    assert!(!log.contains("Private release tone"));
+    assert!(!log.contains("private close detail"));
+    let rows: Vec<serde_json::Value> = log
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let terminal: Vec<_> = rows
+        .iter()
+        .filter(|row| {
+            row["observation"]["stage"] == "Release" && row["observation"]["outcome"] != "Started"
+        })
+        .collect();
+    assert_eq!(terminal.len(), 2);
+    assert_eq!(terminal[0]["observation"]["outcome"], "Succeeded");
+    assert_eq!(terminal[1]["observation"]["outcome"], "Failed");
+    for row in terminal {
+        assert_eq!(row["observation"]["route"], "linux_podxt_raw_midi");
+        assert_eq!(
+            rows.iter()
+                .filter(|other| other["operation"] == row["operation"]
+                    && other["observation"]["outcome"] == "Sent")
+                .count(),
+            2
+        );
+    }
+}

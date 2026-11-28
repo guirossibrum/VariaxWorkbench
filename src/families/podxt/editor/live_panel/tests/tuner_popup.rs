@@ -8,14 +8,14 @@ struct FakeTuner {
 }
 
 impl FakeTuner {
-    fn start(app: &mut Workbench, now: Instant) -> Self {
+    fn start_logged(app: &mut Workbench, now: Instant, log: Option<CommandLog>) -> Self {
         let live = &mut app.podxt_mut().live;
         assert!(live.worker.is_none());
         let snapshot = Arc::new(Mutex::new(Snapshot::default()));
         let stop = Arc::new(AtomicBool::new(false));
         let (finish, release) = mpsc::channel();
         live.worker = Some(Worker {
-            log: None,
+            log: log.clone(),
             command: ReadCommand::Tuner,
             device: live.device.clone().expect("verified fake attachment"),
             snapshot: Arc::clone(&snapshot),
@@ -27,13 +27,17 @@ impl FakeTuner {
                     .unwrap_or_else(|error| Err(error.to_string()))
             })),
         });
-        live.tuner.started(Ok(()), None);
+        live.tuner.started(Ok(()), log);
         live.tuner.presentation_time = Some(now);
         Self {
             snapshot,
             stop,
             finish,
         }
+    }
+
+    fn start(app: &mut Workbench, now: Instant) -> Self {
+        Self::start_logged(app, now, None)
     }
 
     fn publish(&self, note: Option<u16>, deviation: Option<u16>, received_at: Instant) {
@@ -130,6 +134,23 @@ fn click(ctx: &egui::Context, app: &mut Workbench, pos: Pos2) {
     }
 }
 
+fn assert_tuner_input(rows: Vec<serde_json::Value>, input: &str) {
+    let opened = rows
+        .iter()
+        .find(|row| row["podxt_action"] == "open_tuner")
+        .unwrap();
+    for (action, disposition) in [("stop_tuner", "cancelled"), ("dismiss_tuner", "accepted")] {
+        let matches: Vec<_> = rows
+            .iter()
+            .filter(|row| row["podxt_action"] == action)
+            .collect();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0]["operation"], opened["operation"]);
+        assert_eq!(matches[0]["disposition"], disposition);
+        assert_eq!(matches[0]["action"]["input"], input);
+    }
+}
+
 #[test]
 fn tuner_pairs_use_receipt_time_and_escape_waits_for_worker_release() {
     let ctx = egui::Context::default();
@@ -137,7 +158,10 @@ fn tuner_pairs_use_receipt_time_and_escape_waits_for_worker_release() {
     let requests = app.podxt().live.device_requests;
     let playing = app.podxt().live.snapshot.tone.clone();
     let now = Instant::now();
-    let fake = FakeTuner::start(&mut app, now);
+    let log = super::stage_acceptance::EditorLog::attach(&ctx, &mut app);
+    let command = CommandLog::begin(&ctx, PodxtAction::OpenTuner);
+    command.record(Disposition::Accepted);
+    let fake = FakeTuner::start_logged(&mut app, now, Some(command));
     let visible = stage_frame(&ctx, &mut app);
     assert!(visible.contains("Starting tuner…"), "{visible}");
     assert!(app.podxt().busy());
@@ -189,6 +213,7 @@ fn tuner_pairs_use_receipt_time_and_escape_waits_for_worker_release() {
     assert!(!stage_frame(&ctx, &mut app).contains("Tuner stopped"));
     assert_eq!(app.podxt().live.device_requests, requests);
     assert_eq!(app.podxt().live.snapshot.tone, playing);
+    assert_tuner_input(log.read(&[]), "keyboard");
 }
 
 #[test]
@@ -197,7 +222,10 @@ fn tuner_close_requests_stop_and_cleanup_error_survives_attachment_loss() {
     let (mut app, presence) = connected_fixture(&ctx);
     let requests = app.podxt().live.device_requests;
     let now = Instant::now();
-    let fake = FakeTuner::start(&mut app, now);
+    let log = super::stage_acceptance::EditorLog::attach(&ctx, &mut app);
+    let command = CommandLog::begin(&ctx, PodxtAction::OpenTuner);
+    command.record(Disposition::Accepted);
+    let fake = FakeTuner::start_logged(&mut app, now, Some(command));
     stage_frame(&ctx, &mut app);
     click(&ctx, &mut app, popup_close(&ctx));
     assert!(
@@ -229,6 +257,7 @@ fn tuner_close_requests_stop_and_cleanup_error_survives_attachment_loss() {
     assert_eq!(app.podxt().live.device_requests, requests);
     click(&ctx, &mut app, popup_close(&ctx));
     assert!(!app.podxt().live.tuner.is_open());
+    assert_tuner_input(log.read(&[]), "pointer");
 }
 
 #[test]

@@ -952,7 +952,8 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
         let trace = (announced && registry_id.is_none()).then(|| {
             use variax_workbench::session_log::{SessionLog, Severity};
 
-            let (log, guard) = SessionLog::open(Some(runtime.join("trace")), Severity::Trace);
+            let (log, guard) =
+                SessionLog::open_lossless_for_test(Some(runtime.join("trace")), Severity::Trace);
             app.session_log_panel.use_log(log.clone());
             (log, guard)
         });

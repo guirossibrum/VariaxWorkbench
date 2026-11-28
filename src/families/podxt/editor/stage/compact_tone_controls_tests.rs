@@ -796,3 +796,86 @@ fn mixed_input_widget_provenance_uses_the_acting_widget() {
         ]
     );
 }
+
+#[test]
+fn file_row_selection_discards_private_text_and_preserves_typed_outcomes() {
+    use serde_json::{Value, json};
+    use variax_workbench::session_log::{SessionLog, Severity};
+
+    let mut gui = StageGui::new(
+        VIEWPORTS[0],
+        vec![linked_tone("Private One"), linked_tone("Private Two")],
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let (log, guard) = SessionLog::open_lossless_for_test(Some(dir.path().into()), Severity::Trace);
+    diagnostics::use_log(&gui.ctx, log.clone());
+
+    let name = gui.app.podxt().pod_buttons["stage-name"].center();
+    gui.frame(vec![Event::PointerMoved(name), pointer(name, true)]);
+    gui.frame(vec![pointer(name, false)]);
+    gui.frame(vec![Event::Text("Private draft contents".into())]);
+    assert!(gui.app.podxt().pod_name.contains("Private draft contents"));
+    let row = gui.app.podxt().pod_rows[&1].center();
+    gui.frame(vec![Event::PointerMoved(row), pointer(row, true)]);
+    gui.frame(vec![pointer(row, false)]);
+    assert_eq!(gui.app.podxt().pod_name, "Private Two");
+    assert_eq!(gui.tone(0).name(), "Private One");
+
+    let name = gui.app.podxt().pod_buttons["stage-name"].center();
+    gui.frame(vec![Event::PointerMoved(name), pointer(name, true)]);
+    gui.frame(vec![pointer(name, false)]);
+    gui.frame(vec![Event::Text("Private applied contents".into())]);
+    gui.key(Key::Enter);
+    assert_ne!(gui.tone(1).name(), "Private Two");
+    gui.app.podxt_mut().pod_name = gui.tone(1).name().to_owned();
+    let name = gui.app.podxt().pod_buttons["stage-name"].center();
+    gui.frame(vec![Event::PointerMoved(name), pointer(name, true)]);
+    gui.frame(vec![pointer(name, false)]);
+    gui.key(Key::Enter);
+    drop(guard);
+
+    let output = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    for private in [
+        "Private One",
+        "Private Two",
+        "Private draft contents",
+        "Private applied contents",
+    ] {
+        assert!(!output.contains(private));
+    }
+    let rows: Vec<Value> = output
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let discarded: Vec<_> = rows
+        .iter()
+        .filter(|row| row["podxt_action"] == "discard_text_draft")
+        .collect();
+    assert_eq!(discarded.len(), 1);
+    assert_eq!(
+        discarded[0]["action"],
+        json!({"kind":"podxt_command","input":"pointer"})
+    );
+    assert_eq!(discarded[0]["disposition"], "applied");
+    let selected = rows
+        .iter()
+        .find(|row| row["podxt_action"] == "select_file_tone")
+        .unwrap();
+    assert_eq!(selected["disposition"], "applied");
+    assert_eq!(
+        selected["action"],
+        json!({"kind":"podxt_selection","input":"pointer","id":"file_tone","old":0,"new":1})
+    );
+    let name_edits: Vec<_> = rows
+        .iter()
+        .filter(|row| row["podxt_action"] == "apply_name")
+        .collect();
+    assert_eq!(name_edits.len(), 4);
+    assert_eq!(name_edits[0]["operation"], name_edits[1]["operation"]);
+    assert_eq!(name_edits[2]["operation"], name_edits[3]["operation"]);
+    assert_eq!(name_edits[1]["action"]["input"], "keyboard");
+    assert_eq!(name_edits[1]["disposition"], "applied");
+    assert_eq!(name_edits[3]["action"]["input"], "keyboard");
+    assert_eq!(name_edits[3]["disposition"], "no_op");
+    assert!(!rows.iter().any(|row| row["category"] == "transport"));
+}

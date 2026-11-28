@@ -37,6 +37,12 @@ impl ParameterPanel {
         self.slider = None;
     }
 
+    pub(super) fn take_dirty_metadata(&mut self) -> bool {
+        self.metadata
+            .take()
+            .is_some_and(|draft| draft.original != draft.values)
+    }
+
     pub(super) fn clear_tone_history(&mut self, index: usize) {
         self.histories.remove(&index);
         self.unknown.remove(&index);
@@ -184,6 +190,11 @@ impl PodxtEditor {
                 .as_ref()
                 .is_none_or(|draft| draft.index != index || draft.original != original)
             {
+                if self.parameter_panel.take_dirty_metadata() {
+                    diagnostics::CommandLog::begin(ui.ctx(), PodxtAction::DiscardTextDraft)
+                        .with_input(diagnostics::PodxtCommandInput::Other)
+                        .record(Disposition::Applied);
+                }
                 self.parameter_panel.metadata = Some(MetadataDraft {
                     index,
                     values: original.clone(),
@@ -195,34 +206,47 @@ impl PodxtEditor {
                 ui.horizontal(|ui| {
                     ui.label(key.label());
                     if let Some(value) = draft.values.get_mut(&key) {
-                        if key == PodMetadata::Notes {
-                            ui.text_edit_multiline(value);
+                        let response = if key == PodMetadata::Notes {
+                            ui.text_edit_multiline(value)
                         } else {
-                            ui.text_edit_singleline(value);
+                            ui.text_edit_singleline(value)
+                        };
+                        if response.changed() {
+                            self.stage
+                                .text_draft_log
+                                .get_or_insert_with(|| diagnostics::operation(ui.ctx()));
                         }
                     } else {
                         ui.small("Stored field unavailable");
                     }
                 });
             }
-            if self.pod_button(ui, "apply-metadata", "Apply metadata") {
-                let log = diagnostics::CommandLog::begin(ui.ctx(), PodxtAction::ApplyMetadata);
-                log.record(Disposition::Accepted);
+            if let Some(log) = self
+                .pod_button_response(ui, "apply-metadata", "Apply metadata", true)
+                .podxt_command(PodxtAction::ApplyMetadata)
+            {
                 let draft = self
                     .parameter_panel
                     .metadata
                     .take()
                     .expect("visible metadata draft");
+                let generation = self.pod_document_generation;
                 let outcome = self.table_edit(index, |tone| {
                     for (key, value) in &draft.values {
                         tone.set_metadata(*key, value)?;
                     }
                     Ok(PodModelChange::default())
                 });
-                log.result(outcome.is_ok());
-                if let Err(error) = outcome {
-                    self.parameter_panel.metadata = Some(draft);
-                    self.pod_message = error.detail();
+                match outcome {
+                    Ok(()) if self.pod_document_generation == generation => {
+                        log.finish(Disposition::NoOp);
+                    }
+                    Ok(()) => log.result(true),
+                    Err(error) => {
+                        log.result(false);
+                        self.parameter_panel.metadata = Some(draft);
+                        self.pod_message = error.detail();
+                    }
                 }
             }
         });

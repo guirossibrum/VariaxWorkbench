@@ -129,24 +129,27 @@ impl Tuner {
         };
         #[cfg(test)]
         let action = match self.presentation_time {
-            Some(now) => self.popup.show_at(ctx, state, now),
-            None => self.popup.show(ctx, state),
+            Some(now) => self.popup.show_at_with_input(ctx, state, now),
+            None => self.popup.show_with_input(ctx, state),
         };
         #[cfg(not(test))]
-        let action = self.popup.show(ctx, state);
+        let action = self.popup.show_with_input(ctx, state);
         match action {
-            Some(TunerAction::Stop) => {
+            Some((TunerAction::Stop, input)) => {
                 let worker = worker.expect("tuner stop requires an active worker");
-                worker.cancel_action(PodxtAction::StopTuner);
+                worker.cancel_action(PodxtAction::StopTuner, Some(input.into()));
                 ctx.request_repaint();
             }
-            Some(TunerAction::Dismiss) => {
-                if let Some(log) = self.log.take() {
-                    log.operation
-                        .podxt_action(PodxtAction::DismissTuner, Disposition::Accepted);
-                } else {
-                    diagnostics::record(ctx, PodxtAction::DismissTuner, Disposition::Accepted);
-                }
+            Some((TunerAction::Dismiss, input)) => {
+                let operation = self
+                    .log
+                    .take()
+                    .map_or_else(|| diagnostics::operation(ctx), |log| log.operation);
+                operation.podxt_command(
+                    PodxtAction::DismissTuner,
+                    input.into(),
+                    Disposition::Accepted,
+                );
                 self.state = State::Hidden;
                 self.popup.restore_focus(focus_target);
                 ctx.request_repaint();

@@ -61,6 +61,29 @@ impl HeadlessLocker {
             .collect()
     }
 
+    #[cfg(feature = "usb")]
+    pub(in crate::editor) fn child_input(
+        &self,
+        ctx: &egui::Context,
+        app: &mut Workbench,
+        events: Vec<egui::Event>,
+    ) {
+        self.child.borrow_mut().events = events;
+        self.render(ctx, app, vec![]);
+    }
+
+    #[cfg(feature = "usb")]
+    pub(in crate::editor) fn child_position(&self, label: &str) -> egui::Pos2 {
+        let child = self.child.borrow();
+        let (_, _, output) = child.frame.as_ref().expect("Tone Locker viewport");
+        label_position(output, label)
+    }
+
+    #[cfg(feature = "usb")]
+    pub(in crate::editor) fn set_height(&self, height: f32) {
+        self.child.borrow_mut().size = Some([840.0, height]);
+    }
+
     pub(in crate::editor) fn click(
         &self,
         ctx: &egui::Context,

@@ -1,4 +1,5 @@
 use super::*;
+use diagnostics::{PodxtCommandInput, PodxtSelection};
 use podxt::{ConfirmedStore, PreparedStore, StoreControl, StoreResult, StoreSource};
 
 // #222 implements this path offline. The owner's separate store decision
@@ -15,11 +16,11 @@ enum StoreStage {
     Sync,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum StoreView {
+#[derive(Clone, Copy)]
+pub(super) enum StoreView<'a> {
     Original,
     Current,
-    Sync,
+    Sync(&'a CommandLog),
 }
 
 impl StoreStage {
@@ -46,9 +47,25 @@ pub(super) struct StorePanel {
     bank: usize,
     prepared: Option<(StoreStage, PreparedStore)>,
     typed: String,
+    typed_draft: Option<TraceOperation>,
     worker: Option<StoreWorker>,
     status: Option<String>,
+    #[cfg(test)]
+    pub(super) scripts: std::collections::VecDeque<TestStore>,
+    #[cfg(test)]
+    pub(super) typed_rect: Option<egui::Rect>,
 }
+
+#[cfg(test)]
+pub(super) type TestStore = Box<
+    dyn FnOnce(
+            ConfirmedStore,
+            &StoreControl,
+            &AtomicBool,
+            &TraceOperation,
+        ) -> Result<StoreResult, String>
+        + Send,
+>;
 
 struct StoreWorker {
     log: CommandLog,
@@ -120,7 +137,7 @@ fn platform_store(
             control,
             reply_pending,
             || line6_devices::device_lock::DeviceLock::acquire().map_err(|error| error.to_string()),
-            |rig, run| with_platform_link(device, rig, Some(log), run),
+            |rig, run| with_platform_link(device, rig, reply_pending, Some(log), run),
             Some(log.clone()),
         )
     })
@@ -160,6 +177,19 @@ impl StorePanel {
 
     pub(super) fn clear_preparation(&mut self) {
         self.prepared = None;
+        self.discard_confirmation_text();
+    }
+
+    pub(super) fn discard_confirmation_text(&mut self) {
+        if let Some(log) = self.typed_draft.take()
+            && !self.typed.is_empty()
+        {
+            log.podxt_command(
+                PodxtAction::DiscardTextDraft,
+                PodxtCommandInput::Other,
+                Disposition::Applied,
+            );
+        }
         self.typed.clear();
     }
 
@@ -209,21 +239,28 @@ impl StorePanel {
         self.clear_preparation();
     }
 
+    fn can_dispatch(&self, stage: StoreStage) -> bool {
+        #[cfg(test)]
+        if !self.scripts.is_empty() && matches!(stage, StoreStage::Sync) {
+            return true;
+        }
+        admitted(stage)
+    }
+
     fn start(
         &mut self,
         device: &detection::DeviceKey,
         reply_pending: &Arc<AtomicBool>,
         ctx: &egui::Context,
-        action: PodxtAction,
+        log: CommandLog,
     ) {
-        let log = CommandLog::begin(ctx, action);
         log.record(Disposition::Accepted);
         if self.busy()
             || reply_pending.load(Ordering::Acquire)
             || !self
                 .prepared
                 .as_ref()
-                .is_some_and(|(stage, _)| admitted(*stage))
+                .is_some_and(|(stage, _)| self.can_dispatch(*stage))
         {
             log.record(Disposition::Blocked);
             return;
@@ -233,6 +270,7 @@ impl StorePanel {
         };
         let confirmation = prepared.confirm(&self.typed);
         self.typed.clear();
+        self.typed_draft = None;
         let confirmation = match confirmation {
             Ok(confirmation) => confirmation,
             Err(error) => {
@@ -248,9 +286,17 @@ impl StorePanel {
         let reply_pending = Arc::clone(reply_pending);
         let repaint = ctx.clone();
         let operation = log.operation.clone();
+        #[cfg(test)]
+        let scripted = self.scripts.pop_front();
         let thread = std::thread::Builder::new()
             .name("podxt-store".into())
             .spawn(move || {
+                #[cfg(test)]
+                if let Some(run) = scripted {
+                    let result = run(confirmation, &thread_control, &reply_pending, &operation);
+                    repaint.request_repaint();
+                    return result;
+                }
                 let result = platform_store(
                     &endpoint,
                     stage,
@@ -335,16 +381,16 @@ impl StorePanel {
         device: Option<&detection::DeviceKey>,
         reply_pending: &Arc<AtomicBool>,
         other_idle: bool,
-        view: StoreView,
+        view: StoreView<'_>,
     ) {
         ui.collapsing(
             match view {
                 StoreView::Original => "Store original to slot",
                 StoreView::Current => "Confirm Store to POD",
-                StoreView::Sync => "Sync slot confirmation",
+                StoreView::Sync(_) => "Sync slot confirmation",
             },
             |ui| {
-                let stage = if view != StoreView::Original {
+                let stage = if !matches!(view, StoreView::Original) {
                     StoreStage::Sync
                 } else {
                     StoreStage::original(BankKind::ALL[self.bank])
@@ -355,56 +401,74 @@ impl StorePanel {
                     );
                 }
                 ui.add_enabled_ui(other_idle && !self.busy(), |ui| {
-                    if view == StoreView::Original {
-                        let old_bank = self.bank;
+                    if matches!(view, StoreView::Original) {
+                        let old_bank = BankKind::ALL[self.bank];
+                        let mut bank_input = None;
                         egui::ComboBox::from_label("Destination bank")
-                            .selected_text(BankKind::ALL[self.bank].name())
+                            .selected_text(old_bank.name())
                             .show_ui(ui, |ui| {
                                 for (index, bank) in BankKind::ALL.into_iter().enumerate() {
-                                    ui.selectable_value(&mut self.bank, index, bank.name());
+                                    let choice =
+                                        ui.selectable_value(&mut self.bank, index, bank.name());
+                                    if let Some(input) = diagnostics::click_input(&choice) {
+                                        bank_input = Some(input);
+                                    }
                                 }
                             });
-                        if self.bank != old_bank {
+                        let kind = BankKind::ALL[self.bank];
+                        if let Some(input) = bank_input {
+                            diagnostics::selection(
+                                ui.ctx(),
+                                PodxtSelection::StoreBank {
+                                    old: Some(old_bank),
+                                    new: Some(kind),
+                                },
+                                input,
+                                kind != old_bank,
+                            );
+                        }
+                        if kind != old_bank {
                             self.index = 0;
                         }
-                        let kind = BankKind::ALL[self.bank];
                         let selected = Location::new(kind, self.index).expect("valid selection");
                         egui::ComboBox::from_label("Destination slot")
                             .selected_text(selected.slot_name())
                             .show_ui(ui, |ui| {
                                 for slot in Location::all(&[kind]) {
-                                    ui.selectable_value(
+                                    let choice = ui.selectable_value(
                                         &mut self.index,
                                         slot.index(),
                                         slot.slot_name(),
                                     );
+                                    if let Some(input) = diagnostics::click_input(&choice) {
+                                        diagnostics::selection(
+                                            ui.ctx(),
+                                            PodxtSelection::StoreSlot {
+                                                old: Some(selected),
+                                                new: Some(slot),
+                                            },
+                                            input,
+                                            slot != selected,
+                                        );
+                                    }
                                 }
                             });
-                        if self.bank != old_bank {
-                            diagnostics::record(
-                                ui.ctx(),
-                                PodxtAction::SelectStoreBank,
-                                Disposition::Applied,
-                            );
-                        }
-                        if self.index != selected.index() {
-                            diagnostics::record(
-                                ui.ctx(),
-                                PodxtAction::SelectStoreSlot,
-                                Disposition::Applied,
-                            );
-                        }
-                        if self.index != selected.index() || self.bank != old_bank {
+                        if self.index != selected.index() || kind != old_bank {
                             self.clear_preparation();
                             self.status = None;
                         }
-                        if ui.button("Verify library backup").clicked() {
+                        if let Some(input) =
+                            diagnostics::click_input(&ui.button("Verify library backup"))
+                        {
+                            let log =
+                                CommandLog::begin(ui.ctx(), PodxtAction::VerifyOriginalStoreBackup)
+                                    .with_input(input.into());
                             let destination =
                                 Location::new(kind, self.index).expect("valid selection");
-                            diagnostics::pick_logged(
+                            diagnostics::pick_with_log(
                                 services,
                                 ui.ctx(),
-                                PodxtAction::VerifyOriginalStoreBackup,
+                                log,
                                 PickRequest::Folder,
                                 move |editor, folder, _, log| {
                                     let live = &mut editor.live;
@@ -444,25 +508,42 @@ impl StorePanel {
                         ui.label(format!("Verified backup · {}", prepared.original_name()));
                         ui.label(format!("Candidate · {}", prepared.candidate_name()));
                         ui.label(format!("Type {phrase} to confirm the destination."));
-                        ui.text_edit_singleline(&mut self.typed);
-                        let confirmed = self.typed == phrase && admitted(*stage);
+                        let response = ui.text_edit_singleline(&mut self.typed);
+                        #[cfg(test)]
+                        {
+                            self.typed_rect = Some(response.rect);
+                        }
+                        if response.changed() {
+                            self.typed_draft =
+                                (!self.typed.is_empty()).then(|| diagnostics::operation(ui.ctx()));
+                        }
+                        let confirmed = self.typed == phrase && self.can_dispatch(*stage);
                         let button = ui.add_enabled(
                             confirmed && device.is_some(),
                             egui::Button::new(match view {
                                 StoreView::Original => "Store original to slot",
                                 StoreView::Current => "Store to POD",
-                                StoreView::Sync => "Store selected slot",
+                                StoreView::Sync(_) => "Store selected slot",
                             }),
                         );
-                        if button.clicked()
+                        if let Some(input) = diagnostics::click_input(&button)
                             && let Some(device) = device
                         {
-                            let action = match view {
-                                StoreView::Original => PodxtAction::StoreOriginalSlot,
-                                StoreView::Current => PodxtAction::StoreCurrentTone,
-                                StoreView::Sync => PodxtAction::StoreSyncSlot,
+                            let log = match view {
+                                StoreView::Original => {
+                                    CommandLog::begin(ui.ctx(), PodxtAction::StoreOriginalSlot)
+                                }
+                                StoreView::Current => {
+                                    CommandLog::begin(ui.ctx(), PodxtAction::StoreCurrentTone)
+                                }
+                                StoreView::Sync(queue) => queue.child(PodxtAction::StoreSyncSlot),
                             };
-                            self.start(device, reply_pending, ui.ctx(), action);
+                            self.start(
+                                device,
+                                reply_pending,
+                                ui.ctx(),
+                                log.with_input(input.into()),
+                            );
                         }
                     }
                 });

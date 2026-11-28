@@ -1,5 +1,5 @@
 use super::*;
-use diagnostics::{CommandLog, PodxtGesture};
+use diagnostics::{CommandLog, PodxtCommandInput, PodxtGesture};
 use tabs::{SyncAdmission, SyncUpdate};
 #[cfg(all(not(target_os = "linux"), not(test), feature = "usb"))]
 use variax_workbench::hardware_gates::Gate;
@@ -96,9 +96,14 @@ impl Worker {
             .compare_exchange(false, true, Ordering::Release, Ordering::Relaxed);
     }
 
-    fn cancel_action(&self, action: PodxtAction) {
+    fn cancel_action(&self, action: PodxtAction, input: Option<PodxtCommandInput>) {
         if let Some(log) = &self.log {
-            log.operation.podxt_action(action, Disposition::Cancelled);
+            if let Some(input) = input {
+                log.operation
+                    .podxt_command(action, input, Disposition::Cancelled);
+            } else {
+                log.operation.podxt_action(action, Disposition::Cancelled);
+            }
         }
         self.request_stop();
     }
@@ -362,21 +367,45 @@ fn open_platform(
     )
 }
 
+#[cfg(any(test, target_os = "linux"))]
+fn with_owned_linux_link<L: Link, T, E: std::fmt::Display>(
+    mut link: L,
+    reply_pending: &AtomicBool,
+    run: RunOnLink<'_, T>,
+    finish: impl FnOnce(L) -> Result<(), E>,
+) -> Result<T, String> {
+    let result = run(&mut link);
+    if let Err(release) = finish(link) {
+        reply_pending.store(true, Ordering::Release);
+        return Err(match result {
+            Ok(_) => format!("Device release failed: {release}"),
+            Err(error) => format!("{error} Cleanup also failed: {release}"),
+        });
+    }
+    result
+}
+
 #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
 fn with_platform_link<T>(
     device: &detection::DeviceKey,
     rig: &line6_devices::device_lock::DeviceLock,
+    reply_pending: &AtomicBool,
     release_log: Option<&variax_workbench::session_log::Operation>,
     run: RunOnLink<'_, T>,
 ) -> Result<T, String> {
     #[cfg(target_os = "linux")]
     {
         let _ = (rig, release_log);
-        run(&mut open_platform(device)?)
+        with_owned_linux_link(
+            open_platform(device)?,
+            reply_pending,
+            run,
+            line6_devices::transport::rawmidi::RawMidiLink::finish,
+        )
     }
     #[cfg(target_os = "macos")]
     {
-        with_verified_platform_link(device, rig, release_log, run)
+        with_verified_platform_link(device, rig, reply_pending, release_log, run)
     }
 }
 
@@ -384,6 +413,7 @@ fn with_platform_link<T>(
 fn with_verified_platform_link<T>(
     device: &detection::DeviceKey,
     rig: &line6_devices::device_lock::DeviceLock,
+    reply_pending: &AtomicBool,
     release_log: Option<&variax_workbench::session_log::Operation>,
     run: RunOnLink<'_, T>,
 ) -> Result<T, String> {
@@ -397,10 +427,11 @@ fn with_verified_platform_link<T>(
         if source.usb_device_address(path) != Some(address) {
             return Err("The PODxt Live USB attachment changed.".into());
         }
-        with_platform_link(device, rig, release_log, run)
+        with_platform_link(device, rig, reply_pending, release_log, run)
     }
     #[cfg(target_os = "macos")]
     {
+        let _ = reply_pending;
         let registry_id = device
             .attachment
             .usb_registry_id()
@@ -424,8 +455,16 @@ fn platform_read(
     reply_pending: &AtomicBool,
     acquired: Option<&AtomicBool>,
     operation: &variax_workbench::session_log::Operation,
-    publish: impl FnMut(ReadUpdate),
+    mut publish: impl FnMut(ReadUpdate),
 ) -> Result<(), String> {
+    // Single diagnostic results become visible only once the owned port closes.
+    // Sweeps already commit atomically, while Follow and the tuner stream.
+    let defer = cfg!(target_os = "linux")
+        && matches!(
+            command,
+            ReadCommand::Current | ReadCommand::Packs | ReadCommand::Globals
+        );
+    let mut captured = Vec::new();
     operation.observe_device(|| {
         transaction(
             command,
@@ -442,15 +481,23 @@ fn platform_read(
             },
             |rig, run| {
                 if acquired.is_some() {
-                    with_verified_platform_link(device, rig, Some(operation), run)
+                    with_verified_platform_link(device, rig, reply_pending, Some(operation), run)
                 } else {
-                    with_platform_link(device, rig, Some(operation), run)
+                    with_platform_link(device, rig, reply_pending, Some(operation), run)
                 }
             },
-            publish,
+            |update| {
+                if defer {
+                    captured.push(update);
+                } else {
+                    publish(update);
+                }
+            },
             Some(operation.clone()),
         )
-    })
+    })?;
+    captured.into_iter().for_each(publish);
+    Ok(())
 }
 
 #[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
@@ -630,9 +677,9 @@ impl LivePanel {
         }
     }
 
-    fn start(&mut self, command: ReadCommand, ctx: &egui::Context) {
-        if let Err(error) = self.start_read(command, ctx, false, diagnostics::read_action(command))
-        {
+    fn start(&mut self, command: ReadCommand, ctx: &egui::Context, input: PodxtCommandInput) {
+        let log = CommandLog::begin(ctx, diagnostics::read_action(command)).with_input(input);
+        if let Err(error) = self.queue_read(command, ctx, false, &log) {
             self.message = Some(error);
         }
     }
@@ -645,17 +692,6 @@ impl LivePanel {
         self.recall_observer
             .as_ref()?
             .begin_bank(&self.save_ingress)
-    }
-
-    fn start_read(
-        &mut self,
-        command: ReadCommand,
-        ctx: &egui::Context,
-        managed: bool,
-        action: PodxtAction,
-    ) -> Result<(), String> {
-        let log = CommandLog::begin(ctx, action);
-        self.queue_read(command, ctx, managed, &log)
     }
 
     fn queue_read(
@@ -873,6 +909,7 @@ impl LivePanel {
         let log = CommandLog {
             operation: trace.clone(),
             action: PodxtAction::RefreshToneBank,
+            input: None,
         };
         self.queue_read(ReadCommand::ToneBank, ctx, true, &log)
     }
@@ -896,7 +933,7 @@ impl LivePanel {
         if let Some(worker) = &self.worker
             && worker.acquired.is_some()
         {
-            worker.cancel_action(PodxtAction::CancelLibraryRead);
+            worker.cancel_action(PodxtAction::CancelLibraryRead, None);
         }
     }
 
@@ -1233,14 +1270,15 @@ impl LivePanel {
     }
 
     pub(super) fn refresh_current(&mut self, ctx: &egui::Context) {
-        self.refresh_current_after_program(None, ctx, Some(PodxtAction::ReadStartupTone));
+        let log = self.editor.command_log(PodxtAction::ReadStartupTone);
+        self.refresh_current_after_program(None, ctx, Some(log));
     }
 
     fn refresh_current_after_program(
         &mut self,
         program: Option<(Location, CommandLog)>,
         ctx: &egui::Context,
-        command: Option<PodxtAction>,
+        command: Option<CommandLog>,
     ) {
         #[cfg(test)]
         {
@@ -1257,8 +1295,8 @@ impl LivePanel {
             }
         } else if let Some((_, log)) = program {
             log.record(Disposition::Blocked);
-        } else if let Some(action) = command {
-            diagnostics::record(ctx, action, Disposition::Blocked);
+        } else if let Some(log) = command {
+            log.record(Disposition::Blocked);
         }
     }
 
@@ -1326,6 +1364,11 @@ impl LivePanel {
         self.locker.dirty()
     }
 
+    pub(super) fn discard_private_text(&mut self) {
+        self.locker.record_rename_discard(PodxtCommandInput::Other);
+        self.store.discard_confirmation_text();
+    }
+
     pub(super) fn discard_locker(&mut self) {
         self.locker.discard(&mut self.store);
     }
@@ -1340,13 +1383,15 @@ impl LivePanel {
         self.follow.reset();
     }
 
-    fn enter_live(&mut self, ctx: &egui::Context) {
+    fn enter_live(&mut self, ctx: &egui::Context, input: Option<PodxtCommandInput>) {
         if !self.device_ready() || self.busy() || self.editor.has_pending() {
             return;
         }
         self.resume_live = true;
         self.follow.reset();
-        self.refresh_current_after_program(None, ctx, Some(PodxtAction::EnterLive));
+        let mut log = self.editor.command_log(PodxtAction::EnterLive);
+        log.input = input;
+        self.refresh_current_after_program(None, ctx, Some(log));
     }
 
     pub(super) fn has_staged_edits(&self) -> bool {
@@ -1368,7 +1413,7 @@ impl LivePanel {
                 self.enter_edit();
             }
             let staged = self.has_staged_edits();
-            if ui
+            let live = ui
                 .add_enabled(
                     connected
                         && idle
@@ -1382,18 +1427,15 @@ impl LivePanel {
                     "Send or discard the staged edits before returning to Live."
                 } else {
                     "Wait for the PODxt Live to be ready."
-                })
-                .clicked()
-            {
-                self.enter_live(ui.ctx());
+                });
+            if let Some(input) = diagnostics::click_input(&live) {
+                self.enter_live(ui.ctx(), Some(input.into()));
                 *current = true;
             }
         }
         let needs_refresh = self.editor.needs_refresh();
-        if self.visible()
-            && (!self.live_editing || needs_refresh)
-            && ui
-                .add_enabled(
+        if self.visible() && (!self.live_editing || needs_refresh) {
+            let read = ui.add_enabled(
                     self.can_refresh_current(),
                     egui::Button::new("Read playing tone"),
                 )
@@ -1406,12 +1448,16 @@ impl LivePanel {
                     "Apply or discard staged edits before reading the playing tone."
                 } else {
                     "A verified, idle PODxt Live read connection is required."
-                })
-                .clicked()
-        {
-            self.message = None;
-            self.refresh_current_after_program(None, ui.ctx(), Some(PodxtAction::ReadPlayingTone));
-            *current = true;
+                });
+            if let Some(input) = diagnostics::click_input(&read) {
+                self.message = None;
+                let log = self
+                    .editor
+                    .command_log(PodxtAction::ReadPlayingTone)
+                    .with_input(input.into());
+                self.refresh_current_after_program(None, ui.ctx(), Some(log));
+                *current = true;
+            }
         }
         if !*current
             && self.has_staged_edits()
@@ -1466,11 +1512,11 @@ impl LivePanel {
         }
         let available = self.device_ready() && !self.busy() && self.admitted(ReadCommand::Tuner);
         let response = ui.add_enabled(available, egui::Button::new("Tuner"));
-        if response.clicked() {
+        if let Some(input) = diagnostics::click_input(&response) {
+            let log = CommandLog::begin(ui.ctx(), PodxtAction::OpenTuner).with_input(input.into());
             if self.tuner.is_open() {
-                diagnostics::record(ui.ctx(), PodxtAction::OpenTuner, Disposition::Blocked);
+                log.record(Disposition::Blocked);
             } else {
-                let log = CommandLog::begin(ui.ctx(), PodxtAction::OpenTuner);
                 let result = self.queue_read(ReadCommand::Tuner, ui.ctx(), false, &log);
                 if result.is_ok() {
                     self.snapshot.tuner_mode = false;
@@ -1513,7 +1559,7 @@ impl LivePanel {
             let total = library_total(worker.command);
             ui.weak(format!("Reading library · {count}/{total}"));
             if ui.button("Cancel library read").clicked() {
-                worker.cancel_action(PodxtAction::CancelLibraryRead);
+                worker.cancel_action(PodxtAction::CancelLibraryRead, None);
             }
         }
         self.editor.status(ui);
@@ -1559,17 +1605,17 @@ impl LivePanel {
             &mut self.store,
             files,
         );
-        if actions.get {
-            self.start(ReadCommand::Library, ui.ctx());
+        if let Some(input) = actions.get {
+            self.start(ReadCommand::Library, ui.ctx(), input);
         }
-        if self.locker.syncing() {
+        if let Some(queue) = self.locker.sync_log() {
             self.store.show(
                 ui,
                 services,
                 self.device.as_ref().filter(|_| ready),
                 &self.editor.reply_pending,
                 idle,
-                store::StoreView::Sync,
+                store::StoreView::Sync(queue),
             );
         }
         if let Some(worker) = &self.worker
@@ -1684,8 +1730,8 @@ impl LivePanel {
                 } else {
                     response
                 };
-                if response.clicked() {
-                    self.start(command, ui.ctx());
+                if let Some(input) = diagnostics::click_input(&response) {
+                    self.start(command, ui.ctx(), input.into());
                 }
             }
             if let Some(worker) = &self.worker {
@@ -1693,20 +1739,19 @@ impl LivePanel {
                     ReadCommand::Tuner => "Stop tuner",
                     _ => "Cancel read",
                 };
-                if ui
-                    .add_enabled(
-                        !worker.stop.load(Ordering::Acquire),
-                        egui::Button::new(label),
-                    )
-                    .clicked()
-                {
-                    worker.cancel_action(match worker.command {
+                let button = ui.add_enabled(
+                    !worker.stop.load(Ordering::Acquire),
+                    egui::Button::new(label),
+                );
+                if let Some(input) = diagnostics::click_input(&button) {
+                    let action = match worker.command {
                         ReadCommand::Tuner => PodxtAction::StopTuner,
                         ReadCommand::Library | ReadCommand::ToneBank => {
                             PodxtAction::CancelLibraryRead
                         }
                         _ => PodxtAction::CancelDiagnosticRead,
-                    });
+                    };
+                    worker.cancel_action(action, Some(input.into()));
                     self.cancel();
                 }
             }
