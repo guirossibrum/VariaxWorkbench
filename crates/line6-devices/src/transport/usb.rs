@@ -14,8 +14,6 @@ use std::time::{Duration, Instant};
 pub use super::InterfaceSpec;
 pub use crate::family::variax::transport::VARIAX_VIA_PODXT_LIVE;
 
-#[cfg(test)]
-mod interrupt;
 #[cfg(any(target_os = "macos", test))]
 pub mod macos;
 #[cfg(any(target_os = "macos", test))]

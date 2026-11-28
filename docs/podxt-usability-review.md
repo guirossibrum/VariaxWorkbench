@@ -209,8 +209,7 @@ reliable global 17/28 replies still require physical evidence.
 
 ### macOS interrupt completion prototype
 
-The [USB transport prototype](../crates/line6-devices/src/transport/usb/interrupt.rs)
-is compiled in the device tests. Its scripted backend receives the existing
+The prototype's scripted tests now exercise the [production receive core](../crates/line6-devices/src/transport/usb/macos/interrupt.rs). Its scripted backend receives the existing
 PODxt interface-0 endpoint and packet size. One ticket at a time owns the
 interrupt read. A scheduler deadline leaves that ticket and the MIDI
 assembler in place. Only a matching terminal completion retires the ticket.
@@ -268,7 +267,7 @@ Run the scripted completion cases offline:
 
 ```sh
 cargo test --offline --all-features --manifest-path crates/line6-devices/Cargo.toml \
-  transport::usb::interrupt::tests
+  transport::usb::macos::interrupt::tests
 ```
 
 The prototype uses synthetic completions and does not call libusb. This
