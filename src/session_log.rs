@@ -46,6 +46,7 @@ pub enum Control {
     HdEffectSlot,
     PodxtChannel,
     PodxtControl,
+    PodxtFileControl,
     PodxtCommand,
 }
 
@@ -53,9 +54,88 @@ pub enum Control {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum UiAction {
     Button,
-    Switch { old: bool, new: bool },
-    Dial { old: i32, new: i32 },
-    Choice { old: u16, new: u16 },
+    Switch {
+        old: bool,
+        new: bool,
+    },
+    Dial {
+        old: i32,
+        new: i32,
+    },
+    Choice {
+        old: u16,
+        new: u16,
+    },
+    PodxtEdit {
+        scope: PodxtEditScope,
+        gesture: PodxtGesture,
+        old: Option<PodxtEditValue>,
+        new: PodxtEditValue,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PodxtEditScope {
+    File,
+    Staged,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PodxtInput {
+    Pointer,
+    Keyboard,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(tag = "widget", content = "input", rename_all = "snake_case")]
+pub enum PodxtGesture {
+    Switch(PodxtInput),
+    Dial(PodxtInput),
+    Choice(PodxtInput),
+    Tap(PodxtInput),
+}
+
+/// Canonical values of known controls. File values use the host domain and
+/// staged values use the controller domain.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(tag = "encoding", content = "value", rename_all = "snake_case")]
+pub enum PodxtEditValue {
+    Switch(bool),
+    Integer(u32),
+    Float32(f32),
+    ModelId(u32),
+    Controller(u16),
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PodxtFileControl {
+    VolumePedalLevel,
+    DelayCrossover,
+    DiToModel,
+    DiDelay,
+    VariaxFamily,
+    VariaxFamily0Model,
+    VariaxFamily0Param1,
+    VariaxFamily1Model,
+    VariaxFamily1Param1,
+    VariaxFamily1Param2,
+    VariaxFamily2Model,
+    VariaxFamily2Param1,
+    VariaxFamily2Param2,
+    VariaxFamily2Param3,
+    VariaxFamily3Model,
+    VariaxFamily3Param1,
+    VariaxFamily4Model,
+    VariaxFamily4Param1,
+    LoadAmpDefaults,
+    MetalShop,
+    CollectorClassics,
+    FxJunkie,
+    BassExpansion,
 }
 
 /// Logical commands from the normal PODxt editor. Values are independent of
@@ -291,6 +371,8 @@ enum Event {
         #[serde(skip_serializing_if = "Option::is_none")]
         podxt_control: Option<PodxtControl>,
         #[serde(skip_serializing_if = "Option::is_none")]
+        podxt_file_control: Option<PodxtFileControl>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         podxt_action: Option<PodxtAction>,
         disposition: Disposition,
     },
@@ -398,6 +480,7 @@ impl Operation {
                 control,
                 action,
                 podxt_control: None,
+                podxt_file_control: None,
                 podxt_action: None,
                 disposition,
             },
@@ -411,6 +494,7 @@ impl Operation {
                 control: Control::PodxtCommand,
                 action: UiAction::Button,
                 podxt_control: None,
+                podxt_file_control: None,
                 podxt_action: Some(action),
                 disposition,
             },
@@ -428,6 +512,33 @@ impl Operation {
                     cc: control.cc(),
                     low_cc: control.low_cc(),
                 }),
+                podxt_file_control: None,
+                podxt_action: None,
+                disposition,
+            },
+        );
+    }
+
+    pub fn podxt_file_control(
+        &self,
+        id: PodxtFileControl,
+        gesture: PodxtGesture,
+        old: Option<PodxtEditValue>,
+        new: PodxtEditValue,
+        disposition: Disposition,
+    ) {
+        self.record(
+            Severity::Trace,
+            Event::Ui {
+                control: Control::PodxtFileControl,
+                action: UiAction::PodxtEdit {
+                    scope: PodxtEditScope::File,
+                    gesture,
+                    old,
+                    new,
+                },
+                podxt_control: None,
+                podxt_file_control: Some(id),
                 podxt_action: None,
                 disposition,
             },

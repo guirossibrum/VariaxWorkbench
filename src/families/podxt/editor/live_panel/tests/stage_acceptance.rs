@@ -2013,3 +2013,138 @@ fn normal_editor_save_copy_logs_the_outcome_without_file_or_tone_names() {
     assert_eq!(rows[2]["disposition"], "applied");
     assert_eq!(rows[1]["operation"], rows[2]["operation"]);
 }
+
+#[test]
+fn staged_widgets_log_each_queued_value_without_device_io() {
+    use serde_json::json;
+
+    let ctx = egui::Context::default();
+    let mut before = valid_dump("Private staged");
+    before.raw[39 + usize::from(Control::Drive.cc())] = 20;
+    before.raw[39 + usize::from(Control::AmpEnable.cc())] = Control::AmpEnable.switch_value(true);
+    let (mut app, _, steps, _) = recall_fixture(&ctx, &before, &before);
+    let requests = app.podxt().live.device_requests;
+    let log = EditorLog::attach(&ctx, &mut app);
+    click_text(&ctx, &mut app, "Edit");
+    assert!(!app.podxt().live.live_editing);
+    let start = app.podxt().pod_buttons["stage-drive"].center();
+
+    click_position(&ctx, &mut app, start);
+    render_stage(
+        &ctx,
+        &mut app,
+        vec![
+            key_event(egui::Key::Enter, true),
+            key_event(egui::Key::Enter, false),
+        ],
+    );
+    render_stage(&ctx, &mut app, vec![egui::Event::Text("70".into())]);
+    render_stage(
+        &ctx,
+        &mut app,
+        vec![
+            key_event(egui::Key::Escape, true),
+            key_event(egui::Key::Escape, false),
+        ],
+    );
+    assert!(!app.podxt().live.editor.has_pending());
+
+    let finish = start - egui::vec2(0.0, 36.0);
+    render_stage(
+        &ctx,
+        &mut app,
+        vec![egui::Event::PointerMoved(start), pointer(start, true)],
+    );
+    render_stage(&ctx, &mut app, vec![egui::Event::PointerMoved(finish)]);
+    assert!(!app.podxt().live.editor.has_pending());
+    render_stage(&ctx, &mut app, vec![pointer(finish, false)]);
+    assert!(app.podxt().live.editor.has_pending());
+
+    click_position(&ctx, &mut app, start);
+    let enter = || {
+        vec![
+            key_event(egui::Key::Enter, true),
+            key_event(egui::Key::Enter, false),
+        ]
+    };
+    render_stage(&ctx, &mut app, enter());
+    render_stage(&ctx, &mut app, vec![egui::Event::Text("70".into())]);
+    render_stage(&ctx, &mut app, enter());
+
+    let amp = app.podxt().pod_buttons["pod-block-amp"].left_top() + egui::vec2(11.0, 15.0);
+    click_position(&ctx, &mut app, amp);
+    render_stage(
+        &ctx,
+        &mut app,
+        vec![
+            egui::Event::PointerMoved(egui::pos2(1220.0, 380.0)),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, 1000.0),
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    for _ in 0..14 {
+        render_stage(&ctx, &mut app, vec![]);
+    }
+    rendered(&ctx, &mut app, &["Discard staged edits"]);
+    click_text(&ctx, &mut app, "Discard staged edits");
+    assert!(!app.podxt().live.editor.has_pending());
+    assert!(!app.podxt().live.editor.busy());
+    assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&before));
+    assert_eq!(app.podxt().live.device_requests, requests);
+    assert!(steps.lock().unwrap().is_empty());
+
+    let rows = log.read(&["Private staged"]);
+    let edits: Vec<_> = rows
+        .iter()
+        .filter(|row| row["action"]["kind"] == "podxt_edit")
+        .collect();
+    assert_eq!(edits.len(), 3, "{edits:#?}");
+    assert!(
+        rows.iter()
+            .any(|row| row["podxt_action"] == "discard_staged_edits")
+    );
+    for edit in &edits {
+        assert_eq!(edit["action"]["scope"], "staged");
+        assert_eq!(edit["disposition"], "queued");
+    }
+    assert_eq!(edits[0]["podxt_control"]["id"], "drive");
+    assert_eq!(
+        edits[0]["action"]["gesture"],
+        json!({"widget": "dial", "input": "pointer"})
+    );
+    assert_eq!(
+        edits[0]["action"]["old"],
+        json!({"encoding": "controller", "value": 20})
+    );
+    assert_eq!(
+        edits[0]["action"]["new"],
+        json!({"encoding": "controller", "value": 58})
+    );
+    assert_eq!(edits[1]["podxt_control"]["id"], "drive");
+    assert_eq!(
+        edits[1]["action"]["gesture"],
+        json!({"widget": "dial", "input": "keyboard"})
+    );
+    assert_eq!(edits[1]["action"]["old"]["value"], 58);
+    assert_eq!(edits[1]["action"]["new"]["value"], 89);
+    assert_eq!(edits[2]["podxt_control"]["cc"], 111);
+    assert_eq!(
+        edits[2]["action"]["gesture"],
+        json!({"widget": "switch", "input": "pointer"})
+    );
+    assert_eq!(
+        edits[2]["action"]["old"]["value"],
+        Control::AmpEnable.switch_value(true)
+    );
+    assert_eq!(
+        edits[2]["action"]["new"]["value"],
+        Control::AmpEnable.switch_value(false)
+    );
+    assert!(!rows.iter().any(|row| matches!(
+        row["category"].as_str(),
+        Some("transport" | "checked_release")
+    )));
+}

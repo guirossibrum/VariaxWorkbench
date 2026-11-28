@@ -38,7 +38,6 @@ pub struct PodParameter {
     applicable_amp_ids: Vec<u32>,
     pub variax_family: Option<u32>,
     tone_encoding: Option<String>,
-    #[cfg(feature = "usb")]
     #[serde(default)]
     live_cc: Vec<u8>,
     #[serde(default)]
@@ -244,7 +243,6 @@ impl PodControl<'_> {
         }
     }
 
-    #[cfg(feature = "usb")]
     pub fn live_control(&self) -> Option<line6_devices::family::podxt::LiveControl> {
         use line6_devices::family::podxt::{Control, LiveControl, Setting};
         let cc = *self.parameter.live_cc.first()?;
@@ -284,6 +282,33 @@ impl PodControl<'_> {
                 };
                 Some(LiveTarget::Additional(setting, value))
             }
+        }
+    }
+
+    /// Return the value of a recognized editor field, suppressing opaque or
+    /// invalid words in imported tones. A model may be known while its pack
+    /// is hidden in the current preview.
+    pub fn diagnostic_value(&self, bits: u32) -> Option<crate::session_log::PodxtEditValue> {
+        use crate::session_log::PodxtEditValue;
+        if let Some(block) = &self.parameter.catalog {
+            return pod_parameter_table()
+                .catalog
+                .iter()
+                .any(|model| model.block == *block && model.id == bits)
+                .then_some(PodxtEditValue::ModelId(bits));
+        }
+        let definition = self.definition?;
+        if !definition.accepts(bits, &self.choices) {
+            return None;
+        }
+        match self.parameter.tone_encoding.as_deref() {
+            Some("switch" | "inverted-switch") if bits <= 1 => {
+                Some(PodxtEditValue::Switch(bits != 0))
+            }
+            _ if definition.host_type == HostType::Float32 => {
+                Some(PodxtEditValue::Float32(f32::from_bits(bits)))
+            }
+            _ => Some(PodxtEditValue::Integer(bits)),
         }
     }
 
