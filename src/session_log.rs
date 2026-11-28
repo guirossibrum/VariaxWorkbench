@@ -18,9 +18,7 @@ use serde::Serialize;
 use crate::device_probe::{Consent, Stage, StageStatus};
 use transport::serialize_observation;
 
-pub use crate::families::variax::diagnostics::{
-    Command, Decision, Dialog, EditorAction, Inspector, NumericGesture, Position, TextField,
-};
+pub use crate::families::variax::diagnostics::*;
 pub use connection::{
     CompletedVariaxFetch, ConnectionOutcome, ConnectionReason, ConnectionRoute, ConnectionStage,
 };
