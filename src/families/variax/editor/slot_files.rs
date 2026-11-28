@@ -778,7 +778,7 @@ fn opening_then_placing_a_file_uses_the_existing_position_and_one_undo_step() {
     let file = folder.path().join("Model from a file.vwm");
     save_new(&file, model.as_bytes()).unwrap();
     app.dialogs = Box::new(crate::editor::FakeDialogs {
-        open: [Some(file.clone())].into(),
+        open: [Some(file.clone()), Some(file.clone())].into(),
         ..Default::default()
     });
 
@@ -822,4 +822,28 @@ fn opening_then_placing_a_file_uses_the_existing_position_and_one_undo_step() {
     assert!(!document.slot_is_unsent(1, 2));
     app.variax_mut().redo();
     assert!(app.variax().document.as_ref().unwrap().slot_is_unsent(1, 2));
+
+    app.variax_mut().undo();
+    app.open_dialog();
+    app.variax_mut()
+        .change(|preset| preset.rename("Discard this"));
+    let capture = diagnostics::TestCapture::open();
+    let test_log = capture.activate();
+    tests::click_slot_action(&ctx, &mut app, "return-library");
+    assert!(app.has_prompt());
+    crate::editor::tests::click_prompt(&ctx, &mut app, "discard");
+    assert_eq!(app.variax().source_path.as_deref(), Some(library.as_path()));
+    drop(test_log);
+    let (_, records) = capture.finish();
+    let result = records
+        .iter()
+        .find(|row| {
+            row["action"]["command"] == "return_to_library"
+                && row["action"]["id"] == "command_result"
+        })
+        .unwrap();
+    assert_eq!(result["disposition"], "applied");
+    assert!(records.iter().any(
+        |row| row["operation"] == result["operation"] && row["action"]["decision"] == "discard"
+    ));
 }

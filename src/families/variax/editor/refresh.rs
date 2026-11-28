@@ -918,6 +918,9 @@ impl VariaxEditor {
                 .as_ref()
                 .is_none_or(|library| !library.document.is_dirty());
         let open = ui.add_enabled(available, egui::Button::new("Open downloaded library…"));
+        #[cfg(test)]
+        self.slot_file_buttons
+            .insert("open-downloaded-library", open.rect);
         if let Some(trace) = diagnostics::command_button(&open, Command::OpenDownloadedLibrary) {
             Self::with_operation(&trace, || {
                 if FamilyTab::dirty(self) {
@@ -2100,7 +2103,56 @@ pub(super) mod tests {
         let mut offline = VariaxEditor::new(&defaults);
         offline.load_initial_library(&defaults);
         assert!(!offline.has_document());
-        editor.open_download();
+        editor.change(|model| model.rename("Discard this draft"));
+        let capture = diagnostics::TestCapture::open();
+        let test_log = capture.activate();
+        let frame = |editor: &mut VariaxEditor, events| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| editor.open_download_button(ui));
+                },
+            );
+        };
+        frame(editor, vec![]);
+        let pos = editor.slot_file_buttons["open-downloaded-library"].center();
+        for pressed in [true, false] {
+            frame(
+                editor,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        pressed,
+                        button: egui::PointerButton::Primary,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        assert!(app.has_prompt());
+        crate::editor::tests::click_prompt(&ctx, &mut app, "discard");
+        let editor = app.variax();
+        drop(test_log);
+        let (text, records) = capture.finish();
+        assert!(!text.contains("Discard this draft"));
+        let result = records
+            .iter()
+            .find(|row| {
+                row["action"]["command"] == "open_downloaded_library"
+                    && row["action"]["id"] == "command_result"
+            })
+            .unwrap();
+        assert_eq!(result["disposition"], "applied");
+        assert!(
+            records
+                .iter()
+                .any(|row| row["operation"] == result["operation"]
+                    && row["action"]["decision"] == "discard")
+        );
         assert_eq!(editor.document.as_ref().unwrap().as_bytes(), bytes);
         assert!(editor.has_current_guitar_library());
     }
