@@ -10,6 +10,8 @@ use super::{UsbInterfaceLink, macos_inventory::inventory, podxt};
 #[cfg(target_os = "macos")]
 use crate::device_lock::DeviceLock;
 
+pub mod interrupt;
+
 type NativeDevice = rusb::Device<rusb::GlobalContext>;
 
 pub const PODXT_MIDI: InterfaceSpec = SPEC;
@@ -118,6 +120,17 @@ pub fn open_ready_attachment<'rig>(
     expected: &Attachment,
     before_open: impl FnOnce() -> Result<(), String>,
 ) -> Result<UsbInterfaceLink<&'rig DeviceLock>, String> {
+    open_ready_with_lease(rig, spec, registry_id, expected, before_open)
+}
+
+#[cfg(target_os = "macos")]
+fn open_ready_with_lease<Rig>(
+    rig: Rig,
+    spec: InterfaceSpec,
+    registry_id: u64,
+    expected: &Attachment,
+    before_open: impl FnOnce() -> Result<(), String>,
+) -> Result<UsbInterfaceLink<Rig>, String> {
     check_open(spec, true)?;
     podxt::check_open(spec, true)?;
     let candidate = ready_attachment_for(registry_id, expected, &inventory()?)?;
