@@ -3174,6 +3174,7 @@ impl HdEditor {
                 Disposition::Failed
             },
         );
+        operation.finished(saved);
         saved
     }
 }

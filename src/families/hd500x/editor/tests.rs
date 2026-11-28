@@ -5140,7 +5140,7 @@ fn hd_file_frames_log_pointer_keyboard_and_picker_outcomes_with_identical_saved_
     }
 
     let (traced, raw, rows) = exercise(session_log::Severity::Trace);
-    let (public, _, public_ui) = exercise(session_log::Severity::Warn);
+    let (public, public_raw, public_ui) = exercise(session_log::Severity::Warn);
     assert_hd_bytes_eq(&traced, &public, "TRACE and WARN saves");
     assert!(public_ui.is_empty());
     assert!(!raw.contains("private-"));
@@ -5177,6 +5177,26 @@ fn hd_file_frames_log_pointer_keyboard_and_picker_outcomes_with_identical_saved_
         ("save_copy", "completed", "applied"),
     ];
     assert_eq!(files.len(), expected.len(), "{files:?}");
+    let finished = |raw: &str| {
+        raw.lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|row| row["endpoint"] == "hd500x" && row["category"] == "operation_finished")
+            .collect::<Vec<_>>()
+    };
+    let terminal = finished(&raw);
+    let completed: Vec<_> = files
+        .iter()
+        .filter(|row| row["action"]["phase"] == "completed")
+        .collect();
+    assert_eq!(terminal.len(), completed.len());
+    for (finish, ui) in terminal.iter().zip(completed) {
+        assert_eq!(finish["operation"], ui["operation"]);
+        assert_eq!(finish["success"], ui["disposition"] == "applied");
+    }
+    let public_failures = finished(&public_raw);
+    assert_eq!(public_failures.len(), 2);
+    assert!(public_failures.iter().all(|row| row["success"] == false));
+    assert!(!public_raw.contains("private-"));
     let mut op = None;
     for (row, (command, phase, disposition)) in files.into_iter().zip(expected) {
         assert_eq!(row["action"]["command"], command);
