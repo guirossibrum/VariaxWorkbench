@@ -1,5 +1,7 @@
 """Offline release-set checks. Packages in these fixtures are synthetic."""
 import json
+import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -26,7 +28,7 @@ class ReleaseManifestTests(unittest.TestCase):
             digest = sha256(worker / filename)
             native = f"SHA-256: {digest}  {filename}" if platform == "windows" else f"Package SHA-256 {digest}"
             lines = (prefix + REVISION, f"Build number {BUILD_NUMBER}", PROFILES[platform],
-                     *TARGET_MARKERS[platform], native, REPORT_PREFIX + "WARN")
+                     *TARGET_MARKERS[platform], native, REPORT_PREFIX + "ERROR")
             (worker / f"{platform}-verification.txt").write_text("\n".join(lines), encoding="utf-8")
             manifest = record(worker, platform, REVISION, BUILD_NUMBER)
             (worker / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
@@ -37,10 +39,10 @@ class ReleaseManifestTests(unittest.TestCase):
         self.assertEqual(result["build_number"], int(BUILD_NUMBER))
         self.assertEqual(set(result["platforms"]), set(NAMES))
         for worker in result["platforms"].values():
-            self.assertEqual(worker["default_log_level"], "WARN")
+            self.assertEqual(worker["default_log_level"], "ERROR")
 
     def test_wrong_or_ambiguous_compiled_level_fails_both_profiles(self):
-        for expected, wrong in (("TRACE", "WARN"), ("WARN", "TRACE")):
+        for expected, wrong in (("TRACE", "ERROR"), ("ERROR", "WARN")):
             marker = f"Variax Workbench log default v1: {expected}\n".encode()
             report = REPORT_PREFIX + expected
             with self.subTest(expected=expected):
@@ -53,12 +55,34 @@ class ReleaseManifestTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "default log level"):
                         verify_report(lines, expected)
 
-    def test_public_report_rejects_trace(self):
-        report = self.directory / "linux" / "linux-verification.txt"
-        report.write_text(report.read_text(encoding="utf-8").replace("level: WARN", "level: TRACE"),
-                          encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "log level of WARN"):
-            verify(self.directory, REVISION, BUILD_NUMBER)
+    def test_public_reports_require_error_on_every_platform(self):
+        for platform in NAMES:
+            report = self.directory / platform / f"{platform}-verification.txt"
+            original = report.read_text(encoding="utf-8")
+            for wrong in ("TRACE", "DEBUG", "INFO", "WARN", "CRITICAL"):
+                with self.subTest(platform=platform, level=wrong):
+                    report.write_text(original.replace("level: ERROR", f"level: {wrong}"),
+                                      encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "log level of ERROR"):
+                        verify(self.directory, REVISION, BUILD_NUMBER)
+            report.write_text(original, encoding="utf-8")
+
+    def test_public_marker_cli_checks_every_thin_executable(self):
+        marker = b"Variax Workbench log default v1: ERROR\n"
+        first = self.directory / "arm64-workbench"
+        second = self.directory / "x86_64-workbench"
+        first.write_bytes(marker)
+        second.write_bytes(marker)
+        verifier = Path(__file__).with_name("log_default.py")
+        command = [sys.executable, "-I", verifier, "ERROR", first, second]
+        good = subprocess.run(command, capture_output=True, text=True, check=True)
+        self.assertEqual(good.stdout, REPORT_PREFIX + "ERROR\n")
+        for wrong in (b"TRACE", b"DEBUG", b"INFO", b"WARN", b"CRITICAL"):
+            with self.subTest(level=wrong):
+                second.write_bytes(marker.replace(b"ERROR", wrong))
+                bad = subprocess.run(command, capture_output=True, text=True)
+                self.assertEqual(bad.returncode, 1)
+                self.assertIn("compiled Workbench log default of ERROR", bad.stderr)
 
     def test_mismatched_revision_is_rejected(self):
         report = self.directory / "macos" / "macos-verification.txt"

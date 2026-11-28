@@ -5,7 +5,7 @@ die() { printf '%s\n' "$*" >&2; exit 1; }
 
 [[ "$(uname -s)" == Darwin ]] || die "Run this script on macOS with Rust and Xcode command-line tools."
 profile=offline
-expected_level=WARN
+expected_level=ERROR
 export VARIAX_LOG_PROFILE=v1
 features=gui,portable-math
 if [[ "${1:-}" == --owner-usb ]]; then

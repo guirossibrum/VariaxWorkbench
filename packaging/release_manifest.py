@@ -69,7 +69,7 @@ def record(directory, platform, revision, build_number=None, *, local_windows=Fa
     native_digests = re.findall(pattern, report, flags=re.MULTILINE)
     if native_digests != [package_digest]:
         raise ValueError(f"{platform}: package checksum differs from native verification")
-    level = verify_report(lines, "TRACE" if local_windows else "WARN")
+    level = verify_report(lines, "TRACE" if local_windows else "ERROR")
     manifest = {
         "platform": platform,
         "default_log_level": level,

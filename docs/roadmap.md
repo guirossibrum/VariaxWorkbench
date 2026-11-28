@@ -3,6 +3,8 @@
 GitHub issues and the [project board](https://github.com/users/guirossibrum/projects/17) track priorities and dependencies.
 
 ## Pending implementation or validation
+- [ ] [#343](https://github.com/guirossibrum/VariaxWorkbench/issues/343) needs Gatekeeper verification of ERROR in the built Linux and macOS public executables, including both macOS slices, and TRACE in the corresponding owner packages. [Packaged checklist](session-log.md#gatekeeper-checklist-for-the-packaged-linux-and-macos-owner-runs).
+
 - [ ] [#320](https://github.com/guirossibrum/VariaxWorkbench/issues/320) still needs coverage for remaining shell and family interactions and broader device and native transport operations. Native package and owner verification are pending, including the Diagnostics save picker and folder opener. [Coverage](session-log.md).
 
 - [ ] [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316) tracks comprehensive CLI capability declarations and the device-onboarding coverage check. Preset help lists offline file support using the core product profiles. The shared mapping from GUI and device operations to CLI commands or exemptions is pending.

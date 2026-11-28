@@ -11,7 +11,7 @@ output=$3
 [[ -z "$(git status --porcelain)" ]]
 features=gui,portable-math
 case "$profile" in
-    offline) export VARIAX_LOG_PROFILE=v1; expected_level=WARN ;;
+    offline) export VARIAX_LOG_PROFILE=v1; expected_level=ERROR ;;
     owner-usb) features+=,usb; export VARIAX_LOG_PROFILE=owner; expected_level=TRACE ;;
     *) exit 2 ;;
 esac

@@ -21,7 +21,7 @@ pub(crate) const APP_VERSION: &str = if env!("CARGO_PKG_VERSION_MINOR").len() ==
 // metadata command and static package check read these same compiled bytes.
 static LOG_DEFAULT: &str = match session_log::DEFAULT_LEVEL {
     session_log::Severity::Trace => "Variax Workbench log default v1: TRACE\n",
-    session_log::Severity::Warn => "Variax Workbench log default v1: WARN\n",
+    session_log::Severity::Error => "Variax Workbench log default v1: ERROR\n",
     _ => panic!("Unsupported package default log level"),
 };
 

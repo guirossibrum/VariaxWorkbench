@@ -23,7 +23,7 @@ def verify_report(lines, expected):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("expected", choices=("TRACE", "WARN"))
+    parser.add_argument("expected", choices=("TRACE", "ERROR"))
     parser.add_argument("executables", type=Path, nargs="+")
     args = parser.parse_args()
     for executable in args.executables:

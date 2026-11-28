@@ -75,8 +75,8 @@ def smoke(extracted, scratch, env):
     require(version, "Variax Workbench")
     if number := env.get("VARIAX_BUILD_NUMBER"):
         require(version, f"(build {number})")
-    if run(workbench, "--log-default-level", env=env, cwd=extracted).strip() != "WARN":
-        raise ValueError("Packaged public Workbench must default to WARN.")
+    if run(workbench, "--log-default-level", env=env, cwd=extracted).strip() != "ERROR":
+        raise ValueError("Packaged public Workbench must default to ERROR.")
     require(run(rig, "--catalogue", env=env, cwd=extracted), "0.1 Computer", "8.1 Audio")
 
     practice = scratch / "practice"
@@ -179,7 +179,7 @@ def main():
         if number := env.get("VARIAX_BUILD_NUMBER"):
             build_info += f"\nBuild number {number}"
         binary_dir = target_dir / TARGET / "release"
-        level = verify_executable((binary_dir / APPS["Variax Workbench.exe"]).read_bytes(), "WARN")
+        level = verify_executable((binary_dir / APPS["Variax Workbench.exe"]).read_bytes(), "ERROR")
         build_info += "\n" + REPORT_PREFIX + level
         verification = build_zip(
             archive, binary_dir, HERE / "How to open.txt", build_info
