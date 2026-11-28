@@ -156,7 +156,7 @@ pub(super) fn begin_action(
         return Err(format!("{STOPPED}Stopped by you."));
     }
     let decision = ctx.op.prepare_action(ctx.rec.id, see, hear);
-    diagnostics::decision(Prompt::GuidedReady, decision);
+    diagnostics::operator_decision(ctx.op, Prompt::GuidedReady, decision);
     match decision {
         Decision::Run => {}
         Decision::Skip => return Err(format!("{SKIPPED}You skipped {what}.")),
@@ -231,7 +231,7 @@ pub(super) fn missed(ctx: &mut Ctx<'_>, what: &str, seen: &str) -> Result<(), St
     let observation = format!("Expected {what}. Saw {seen}.");
     ctx.rec.note(observation.clone());
     let retry = ctx.op.not_seen(ctx.rec.id, &observation);
-    diagnostics::decision(Prompt::GuidedRetry, retry);
+    diagnostics::operator_decision(ctx.op, Prompt::GuidedRetry, retry);
     match retry {
         Retry::TryAgain => {
             ctx.rec.note("You chose Try again.");

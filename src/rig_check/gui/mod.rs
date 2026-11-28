@@ -12,7 +12,9 @@
 pub mod raster;
 
 use super::catalogue::{self, Risk, SaveNotice, Step, StepId};
-use super::diagnostics::{self, Active, Choice, Control, Prompt as DiagnosticPrompt};
+use super::diagnostics::{
+    self, Active, Choice, Control, Prompt as DiagnosticPrompt, PromptInterruption,
+};
 use super::history::{self, Review};
 use super::record::{Mode, Outcome, RunRecord, StepRecord, plain_result};
 use super::resume::{self, BlockedResume, Plan, ResumeCleanup, VERIFY_USB_CLEANUP};
@@ -98,20 +100,48 @@ pub enum Reply {
     Repeat,
 }
 
+#[derive(Default)]
+struct PromptLog {
+    active: Option<Active>,
+    pending: Option<DiagnosticPrompt>,
+    started: bool,
+    closed: bool,
+}
+
+impl PromptLog {
+    fn close(&mut self, local: Option<&Active>) {
+        if self.closed {
+            return;
+        }
+        self.closed = true;
+        if let (Some(prompt), Some(active)) = (self.pending.take(), &self.active) {
+            active.interrupted(prompt, PromptInterruption::WindowClosed);
+        } else if !self.started
+            && let Some(local) = local
+        {
+            local.interrupted(
+                DiagnosticPrompt::BeforeRun,
+                PromptInterruption::WindowClosed,
+            );
+        }
+    }
+}
+
 /// The runner's side: blocks on the window's answer. A closed window
-/// answers with the safe default (do not run).
+/// supplies the same safe fallback as an interrupted channel.
 pub struct ChannelOperator {
     pub to_ui: Sender<Prompt>,
     pub from_ui: Receiver<Reply>,
     pub stop: Arc<AtomicBool>,
     pub repaint: Option<egui::Context>,
-    diagnostic: Arc<Mutex<Option<Active>>>,
+    diagnostic: Arc<Mutex<PromptLog>>,
+    prompt_interrupted: bool,
 }
 
 impl ChannelOperator {
     pub fn send(&self, prompt: Prompt) {
-        if prompt.needs_reply() || matches!(prompt, Prompt::WatchAction(..)) {
-            *self.diagnostic.lock().unwrap() = diagnostics::active();
+        if matches!(prompt, Prompt::WatchAction(..)) {
+            self.diagnostic.lock().unwrap().active = diagnostics::active();
         }
         let _ = self.to_ui.send(prompt);
         if let Some(ctx) = &self.repaint {
@@ -119,33 +149,60 @@ impl ChannelOperator {
         }
     }
 
-    fn request(&self, prompt: Prompt) -> Option<Reply> {
+    fn request(&mut self, prompt: Prompt, kind: DiagnosticPrompt) -> Option<Reply> {
+        {
+            let mut log = self.diagnostic.lock().unwrap();
+            if !log.closed {
+                log.active = diagnostics::active();
+                log.pending = Some(kind);
+            }
+        }
         self.send(prompt);
-        self.from_ui.recv().ok()
+        let reply = self.from_ui.recv().ok();
+        self.prompt_interrupted = reply.is_none();
+        if self.prompt_interrupted {
+            self.diagnostic.lock().unwrap().close(None);
+        }
+        reply
     }
 }
 
 impl Operator for ChannelOperator {
+    fn begin_run_log(&mut self) -> bool {
+        let mut log = self.diagnostic.lock().unwrap();
+        log.started = !log.closed;
+        log.started
+    }
+
+    fn take_prompt_interruption(&mut self) -> bool {
+        std::mem::take(&mut self.prompt_interrupted)
+    }
+
     fn accept_start(&mut self, notice: &str) -> bool {
+        let kind =
+            diagnostics::active().map_or(DiagnosticPrompt::Start, |active| active.notice_prompt());
         matches!(
-            self.request(Prompt::Start(notice.into())),
+            self.request(Prompt::Start(notice.into()), kind),
             Some(Reply::Accept(true))
         )
     }
 
     fn confirm(&mut self, step: &Step, mode: Mode, note: Option<String>) -> Decision {
         self.stop.store(false, Ordering::Relaxed);
-        match self.request(Prompt::Card(step.id, mode, note)) {
+        match self.request(Prompt::Card(step.id, mode, note), DiagnosticPrompt::Stage) {
             Some(Reply::Decision(decision)) => decision,
             _ => Decision::Skip,
         }
     }
 
     fn confirm_save(&mut self, notice: &SaveNotice) -> Option<String> {
-        match self.request(Prompt::Save {
-            text: notice.text(),
-            confirmation: notice.confirmation.clone(),
-        }) {
+        match self.request(
+            Prompt::Save {
+                text: notice.text(),
+                confirmation: notice.confirmation.clone(),
+            },
+            DiagnosticPrompt::Save,
+        ) {
             Some(Reply::Typed(typed)) => typed,
             _ => None,
         }
@@ -160,11 +217,14 @@ impl Operator for ChannelOperator {
     }
 
     fn prepare_action(&mut self, step: StepId, see: &str, hear: &str) -> Decision {
-        match self.request(Prompt::PrepareAction {
-            step,
-            see: see.into(),
-            hear: hear.into(),
-        }) {
+        match self.request(
+            Prompt::PrepareAction {
+                step,
+                see: see.into(),
+                hear: hear.into(),
+            },
+            DiagnosticPrompt::GuidedReady,
+        ) {
             Some(Reply::Decision(decision)) => decision,
             _ => Decision::Stop,
         }
@@ -183,23 +243,26 @@ impl Operator for ChannelOperator {
 
     fn variax_connected(&mut self) -> bool {
         matches!(
-            self.request(Prompt::VariaxConnected),
+            self.request(Prompt::VariaxConnected, DiagnosticPrompt::CableConnected),
             Some(Reply::Retry(Retry::TryAgain))
         )
     }
 
     fn not_seen(&mut self, step: StepId, what: &str) -> Retry {
-        match self.request(Prompt::NotSeen {
-            step,
-            what: what.into(),
-        }) {
+        match self.request(
+            Prompt::NotSeen {
+                step,
+                what: what.into(),
+            },
+            DiagnosticPrompt::GuidedRetry,
+        ) {
             Some(Reply::Retry(retry)) => retry,
             _ => Retry::Stop,
         }
     }
 
     fn ask(&mut self, question: &Question) -> (Answer, String) {
-        match self.request(Prompt::Ask(question.clone())) {
+        match self.request(Prompt::Ask(question.clone()), DiagnosticPrompt::Listen) {
             Some(Reply::Answer(answer, note)) => (answer, note),
             _ => (Answer::NotSure, String::new()),
         }
@@ -215,7 +278,7 @@ impl Operator for ChannelOperator {
             self.send(prompt);
             return ResultDecision::Continue;
         }
-        match self.request(prompt) {
+        match self.request(prompt, DiagnosticPrompt::Result) {
             Some(Reply::Continue(true)) => ResultDecision::Continue,
             Some(Reply::Different(value)) => ResultDecision::Different(value),
             Some(Reply::Repeat) => ResultDecision::Repeat,
@@ -255,7 +318,7 @@ pub struct Wizard {
     pub stop: Arc<AtomicBool>,
     to_runner: Option<Sender<Reply>>,
     from_runner: Option<Receiver<Prompt>>,
-    diagnostic: Arc<Mutex<Option<Active>>>,
+    diagnostic: Arc<Mutex<PromptLog>>,
     local: Option<Active>,
     focus_armed: bool,
 }
@@ -306,10 +369,16 @@ pub fn spawn(
         stop: wizard.stop.clone(),
         repaint: Some(ctx.clone()),
         diagnostic: wizard.diagnostic.clone(),
+        prompt_interrupted: false,
     };
     wizard.to_runner = Some(to_runner);
     wizard.from_runner = Some(from_runner);
-    std::thread::spawn(move || start(op));
+    std::thread::spawn(move || {
+        let closed = op.diagnostic.lock().unwrap().closed;
+        if !closed {
+            start(op);
+        }
+    });
 }
 
 fn outcome_tag(outcome: &Outcome) -> (&'static str, Color32) {
@@ -366,7 +435,11 @@ impl Wizard {
             self.step_start = Some(Instant::now());
         }
         if let Some(tx) = &self.to_runner {
-            let _ = tx.send(reply);
+            // Clear this prompt before the worker can install the next one.
+            let mut log = self.diagnostic.lock().unwrap();
+            if tx.send(reply).is_ok() {
+                log.pending = None;
+            }
         }
         if matches!(
             self.prompt,
@@ -614,7 +687,11 @@ impl Wizard {
     }
 
     fn log_decision(&self, prompt: DiagnosticPrompt, choice: Choice) {
-        diagnostics::ui(self.diagnostic.lock().unwrap().as_ref(), prompt, choice);
+        diagnostics::ui(
+            self.diagnostic.lock().unwrap().active.as_ref(),
+            prompt,
+            choice,
+        );
     }
 
     fn go_back(&mut self) {
@@ -992,7 +1069,7 @@ impl Wizard {
     }
 
     fn log_difference(&self, disposition: Disposition) {
-        if let Some(log) = self.diagnostic.lock().unwrap().as_ref() {
+        if let Some(log) = self.diagnostic.lock().unwrap().active.as_ref() {
             log.control(Control::ReportDifference, disposition);
         }
     }
@@ -1784,10 +1861,24 @@ impl App {
     }
 }
 
+impl Drop for App {
+    fn drop(&mut self) {
+        // Record on the UI thread before the window releases the reply
+        // channel and the process starts shutting down its session log.
+        self.wizard
+            .diagnostic
+            .lock()
+            .unwrap()
+            .close(self.wizard.local.as_ref());
+    }
+}
+
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.wizard.show(ctx);
-        self.start_if_ready(ctx);
+        if !ctx.input(|input| input.viewport().close_requested()) {
+            self.wizard.show(ctx);
+            self.start_if_ready(ctx);
+        }
     }
 }
 

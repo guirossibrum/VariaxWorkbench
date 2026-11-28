@@ -648,7 +648,11 @@ fn variax_identity(ctx: &mut Ctx<'_>) -> Result<(), String> {
             break identified;
         }
         let connected = ctx.op.variax_connected();
-        super::diagnostics::yes_no(super::diagnostics::Prompt::CableConnected, connected);
+        super::diagnostics::yes_no(
+            ctx.op,
+            super::diagnostics::Prompt::CableConnected,
+            connected,
+        );
         if !connected {
             ctx.data.no_variax = true;
             return Err(format!(

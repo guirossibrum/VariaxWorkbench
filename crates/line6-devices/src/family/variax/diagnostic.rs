@@ -39,6 +39,13 @@ pub enum Operation {
     StringLevelsRead,
     StringLevelsEdit,
     StringLevelsStore,
+    CaptureLibrary,
+    CaptureOpen,
+    CaptureContinuity,
+    CaptureStartPosition,
+    CaptureReturnPosition,
+    CaptureRelease,
+    CaptureLateCancellation,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

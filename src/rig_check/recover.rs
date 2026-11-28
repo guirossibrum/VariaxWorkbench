@@ -218,7 +218,7 @@ fn confirm_manual_recovery(
     );
     let _recovery = diagnostics::stage(Phase::Recovery, None);
     let accepted = op.accept_start(&notice);
-    diagnostics::yes_no(Prompt::Resume, accepted);
+    diagnostics::yes_no(op, Prompt::Resume, accepted);
     if accepted {
         diagnostics::complete(Status::Passed);
         Ok(())
@@ -497,7 +497,7 @@ fn offer_restore_checked(
         Outcome::NotAuthorized(reason)
     } else {
         let choice = op.confirm(step, mode, Some(state.describe()));
-        diagnostics::decision(Prompt::Stage, choice);
+        diagnostics::operator_decision(op, Prompt::Stage, choice);
         match choice {
             Decision::Run => {
                 diagnostics::admit();

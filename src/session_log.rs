@@ -1032,10 +1032,15 @@ impl Operation {
                     observation.stage,
                     Stage::Retry
                         | Stage::Podxt(PodxtFact::Retry { .. } | PodxtFact::Bank { .. })
-                        | Stage::Variax(line6_devices::family::variax::diagnostic::Observation {
-                            retry: true,
-                            ..
-                        })
+                        | Stage::Variax(
+                            line6_devices::family::variax::diagnostic::Observation {
+                                retry: true,
+                                ..
+                            } | line6_devices::family::variax::diagnostic::Observation {
+                                operation: VariaxOperation::CaptureLibrary,
+                                ..
+                            }
+                        )
                 ) =>
             {
                 Severity::Info
@@ -1050,7 +1055,14 @@ impl Operation {
                             operation: VariaxOperation::Preflight
                                 | VariaxOperation::LibrarySweep
                                 | VariaxOperation::PresetReturn
-                                | VariaxOperation::FollowSetup,
+                                | VariaxOperation::FollowSetup
+                                | VariaxOperation::CaptureLibrary
+                                | VariaxOperation::CaptureOpen
+                                | VariaxOperation::CaptureContinuity
+                                | VariaxOperation::CaptureStartPosition
+                                | VariaxOperation::CaptureReturnPosition
+                                | VariaxOperation::CaptureRelease
+                                | VariaxOperation::CaptureLateCancellation,
                             ..
                         })
                 ) =>

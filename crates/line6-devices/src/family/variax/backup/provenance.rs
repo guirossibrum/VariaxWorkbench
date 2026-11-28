@@ -12,12 +12,14 @@ use crate::{
         podxt::check_live_identity,
         variax::{
             BANKS, KnownStart, Library, Preset, PresetMetadata, Restore, StoredPreset,
-            procedures::check_identity, same_preset, sweep_library_from,
+            diagnostic::{Operation as Phase, Reason},
+            procedures::check_identity,
+            same_preset, sweep_library_from,
         },
     },
     gate::{GatePolicy, Operation},
     identity::Identity,
-    session::{Link, Log, Path, Session},
+    session::{self, Link, Log, Outcome, Path, RouteClass, Session, Stage},
 };
 use std::{
     path::{Component, Path as FilePath, PathBuf},
@@ -332,7 +334,11 @@ pub fn capture_library<A: CaptureAttachment>(
 
     let captured_at = SystemTime::now();
     let mut link = CheckedLink {
-        link: opener.open(&rig, &attachment)?,
+        link: session::observe_boundary(
+            RouteClass::Unspecified,
+            Stage::Variax(Phase::CaptureOpen.event()),
+            || opener.open(&rig, &attachment),
+        )?,
         selected: &attachment,
         continuity_error: None,
     };
@@ -343,7 +349,11 @@ pub fn capture_library<A: CaptureAttachment>(
         if cancelled() {
             return Err(CANCELLED.into());
         }
-        let start = link.clean_position()?;
+        let start = session::observe_boundary(
+            link.route_class(),
+            Stage::Variax(Phase::CaptureStartPosition.event()),
+            || link.clean_position(),
+        )?;
         let mut programs = ProgramCaptures::default();
         let settings = sweep_library_from(
             &mut Session::new(&mut link, policy, log),
@@ -363,14 +373,24 @@ pub fn capture_library<A: CaptureAttachment>(
             }
         };
         library.check_complete(&start)?;
-        let returned = link.clean_position()?;
-        if returned.preset != start.preset
-            || !same_preset(&returned.stored_metadata, &start.stored_metadata)
-        {
-            return Err("The returned Variax position differs from the verified start.".into());
-        }
+        session::observe_boundary(
+            link.route_class(),
+            Stage::Variax(Phase::CaptureReturnPosition.event()),
+            || {
+                let returned = link.clean_position()?;
+                if returned.preset != start.preset
+                    || !same_preset(&returned.stored_metadata, &start.stored_metadata)
+                {
+                    return Err(String::from(
+                        "The returned Variax position differs from the verified start.",
+                    ));
+                }
+                Ok(())
+            },
+        )?;
         Ok(library)
     })();
+    let route = link.route_class();
     let library = match (read, link.finish()) {
         (Ok(library), Ok(())) => library,
         (Err(error), Ok(())) => return Err(error),
@@ -383,6 +403,12 @@ pub fn capture_library<A: CaptureAttachment>(
     };
     drop(rig);
     if cancelled() {
+        emit_capture_fact(
+            route,
+            Phase::CaptureLateCancellation,
+            Some(Reason::Cancelled),
+            Outcome::Blocked,
+        );
         return Err(CANCELLED.into());
     }
     Ok(FinalizedCapture {
@@ -393,6 +419,21 @@ pub fn capture_library<A: CaptureAttachment>(
         guitar: attachment.guitar,
         relay: attachment.relay,
     })
+}
+
+fn emit_capture_fact(route: RouteClass, phase: Phase, reason: Option<Reason>, outcome: Outcome) {
+    let mut fact = phase.event();
+    fact.reason = reason;
+    session::emit(session::Observation {
+        stage: Stage::Variax(fact),
+        request: None,
+        outcome,
+        duration: None,
+        route,
+        request_kind: None,
+        reply_kind: None,
+        sequence: None,
+    });
 }
 
 struct CheckedLink<'a, L: CaptureLink> {
@@ -406,13 +447,27 @@ impl<L: CaptureLink> CheckedLink<'_, L> {
         if let Some(error) = &self.continuity_error {
             return Err(error.clone());
         }
-        let result = self.link.observe_attachment().and_then(|actual| {
-            if actual == *self.selected {
-                Ok(())
-            } else {
+        let result = match self.link.observe_attachment() {
+            Ok(actual) if actual == *self.selected => Ok(()),
+            Ok(_) => {
+                emit_capture_fact(
+                    self.route_class(),
+                    Phase::CaptureContinuity,
+                    Some(Reason::AttachmentMismatch),
+                    Outcome::Failed,
+                );
                 Err("The selected Variax/PODxt attachment changed.".into())
             }
-        });
+            Err(error) => {
+                emit_capture_fact(
+                    self.route_class(),
+                    Phase::CaptureContinuity,
+                    Some(Reason::ReadFailed),
+                    Outcome::Failed,
+                );
+                Err(error)
+            }
+        };
         self.continuity_error = result.as_ref().err().cloned();
         result
     }
@@ -426,7 +481,19 @@ impl<L: CaptureLink> CheckedLink<'_, L> {
 
     fn finish(mut self) -> Result<(), String> {
         let continuity = self.check();
-        let release = self.link.finish_capture(self.selected);
+        if continuity.is_ok() {
+            emit_capture_fact(
+                self.route_class(),
+                Phase::CaptureContinuity,
+                None,
+                Outcome::Succeeded,
+            );
+        }
+        let release = session::observe_boundary(
+            self.route_class(),
+            Stage::Variax(Phase::CaptureRelease.event()),
+            || self.link.finish_capture(self.selected),
+        );
         match (continuity, release) {
             (Err(error), Err(release)) => Err(format!("{error} {release}")),
             (continuity, release) => continuity.and(release),
@@ -435,6 +502,10 @@ impl<L: CaptureLink> CheckedLink<'_, L> {
 }
 
 impl<L: CaptureLink> Link for CheckedLink<'_, L> {
+    fn route_class(&self) -> RouteClass {
+        self.link.route_class()
+    }
+
     fn path(&self) -> Path {
         self.link.path()
     }

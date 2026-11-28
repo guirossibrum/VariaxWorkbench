@@ -16,6 +16,43 @@ fn frame(ctx: &egui::Context, wizard: &mut Wizard, events: Vec<Event>) -> Vec<St
     labels(&output).into_iter().map(|(text, _)| text).collect()
 }
 
+fn click_label(label: &str, mut show: impl FnMut(Vec<Event>) -> egui::FullOutput) {
+    let position = labels(&show(Vec::new()))
+        .into_iter()
+        .find(|(text, _)| text == label)
+        .unwrap_or_else(|| panic!("missing button {label:?}"))
+        .1;
+    let pointer = |pressed| Event::PointerButton {
+        pos: position,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    show(vec![Event::PointerMoved(position), pointer(true)]);
+    show(vec![pointer(false)]);
+}
+
+fn click_wizard(ctx: &egui::Context, wizard: &mut Wizard, label: &str) {
+    click_label(label, |events| {
+        ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1180.0, 800.0))),
+                events,
+                ..Default::default()
+            },
+            |ctx| wizard.show(ctx),
+        )
+    });
+}
+
+fn log_rows(log: &crate::session_log::SessionLog) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(log.status().path.unwrap())
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
 fn label_bounds(output: &egui::FullOutput) -> Vec<(String, Rect, Rect)> {
     fn walk(shape: &egui::Shape, clip: Rect, texts: &mut Vec<(String, Rect, Rect)>) {
         match shape {
@@ -243,6 +280,7 @@ fn the_channel_operator_runs_practice_mode_from_another_thread() {
             stop: op_stop,
             repaint: None,
             diagnostic: Default::default(),
+            prompt_interrupted: false,
         };
         let (run, _, rig) = run_practice(
             Faults {
@@ -394,30 +432,7 @@ fn different_opens_a_field_and_enter_records_exact_text() {
     record.outcome = Outcome::Passed;
     record.look_at("Compare the display.", "Practice 5B");
     let (mut wizard, replies) = wired(Prompt::Finished(Box::new(record)));
-    let output = ctx.run(
-        RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1180.0, 800.0))),
-            ..Default::default()
-        },
-        |ctx| wizard.show(ctx),
-    );
-    let position = labels(&output)
-        .into_iter()
-        .find(|(label, _)| label == "Different…")
-        .unwrap()
-        .1;
-    let pointer = |pressed| Event::PointerButton {
-        pos: position,
-        button: egui::PointerButton::Primary,
-        pressed,
-        modifiers: Modifiers::NONE,
-    };
-    frame(
-        &ctx,
-        &mut wizard,
-        vec![Event::PointerMoved(position), pointer(true)],
-    );
-    frame(&ctx, &mut wizard, vec![pointer(false)]);
+    click_wizard(&ctx, &mut wizard, "Different…");
     let texts = frame(&ctx, &mut wizard, Vec::new());
     assert!(
         texts
@@ -434,6 +449,186 @@ fn different_opens_a_field_and_enter_records_exact_text() {
     assert!(
         matches!(replies.try_recv(), Ok(Reply::Different(value)) if value == "  A different tone  ")
     );
+}
+
+#[test]
+fn difference_entry_open_and_cancel_log_without_publishing_a_result() {
+    use crate::session_log::{Endpoint, Operation, SessionLog, Severity};
+
+    let folder = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(folder.path().into()), Severity::Trace);
+    let step = StepId(2, 2);
+    let mut record = StepRecord::new(step);
+    record.started = Some("practice".into());
+    record.outcome = Outcome::Passed;
+    record.look_at("Compare the display.", "Practice 5B");
+    let (mut wizard, replies) = wired(Prompt::Finished(Box::new(record)));
+    let operation = Operation::with_log(&log, Endpoint::RigCheck);
+    let _scope = diagnostics::enter(operation, diagnostics::Phase::Catalogue, Some(step));
+    wizard.diagnostic.lock().unwrap().active = diagnostics::active();
+    let ctx = egui::Context::default();
+    click_wizard(&ctx, &mut wizard, "Different…");
+    frame(
+        &ctx,
+        &mut wizard,
+        vec![Event::Text("private evidence draft".into())],
+    );
+    click_wizard(&ctx, &mut wizard, "Cancel");
+    assert!(!wizard.different_open);
+    assert!(wizard.typed.is_empty());
+    assert!(replies.try_recv().is_err());
+
+    drop(guard);
+    let rows = log_rows(&log);
+    assert!(
+        rows.iter()
+            .all(|row| !row.to_string().contains("private evidence draft"))
+    );
+    let actions: Vec<_> = rows
+        .iter()
+        .filter(|row| row["control"] == "report_difference")
+        .collect();
+    assert_eq!(actions.len(), 2);
+    for (action, disposition) in actions.into_iter().zip(["accepted", "cancelled"]) {
+        assert_eq!(action["severity"], "TRACE");
+        assert_eq!(action["step"], serde_json::json!([2, 2]));
+        assert_eq!(action["disposition"], disposition);
+    }
+    assert!(rows.iter().all(|row| row["event"] != "decision"));
+}
+
+#[test]
+fn guided_watch_frames_log_extend_continue_and_stop_at_info() {
+    use crate::session_log::{Endpoint, Operation, SessionLog, Severity};
+
+    let folder = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(folder.path().into()), Severity::Info);
+    let step = StepId(7, 1);
+    let operation = Operation::with_log(&log, Endpoint::Variax);
+    let operation_id = serde_json::json!(operation.id());
+    let _scope = diagnostics::enter(operation, diagnostics::Phase::Catalogue, Some(step));
+    let advance = Arc::new(AtomicBool::new(false));
+    let clock = Arc::new(super::super::guided::ActionClock::default());
+    let mut wizard = Wizard {
+        mode: Some(Mode::Practice),
+        instruction: Some((step, "Turn the selector".into(), "Hear the change".into())),
+        guided_action: Some((advance.clone(), clock.clone())),
+        ..Wizard::default()
+    };
+    wizard.diagnostic.lock().unwrap().active = diagnostics::active();
+    let ctx = egui::Context::default();
+    click_wizard(&ctx, &mut wizard, "+10 seconds");
+    assert_eq!(
+        clock.ready_duration(),
+        super::super::guided::READY_DELAY + Duration::from_secs(10)
+    );
+    click_wizard(&ctx, &mut wizard, "Continue");
+    assert!(advance.load(Ordering::Relaxed));
+    click_wizard(&ctx, &mut wizard, "Stop");
+    click_wizard(&ctx, &mut wizard, "Stop");
+    assert!(wizard.stop.load(Ordering::Relaxed));
+
+    drop(guard);
+    let rows = log_rows(&log);
+    let decisions: Vec<_> = rows
+        .iter()
+        .filter(|row| row["event"] == "decision")
+        .collect();
+    assert_eq!(decisions.len(), 3);
+    for (row, (prompt, choice)) in decisions.into_iter().zip([
+        ("guided_advance", "extend"),
+        ("guided_advance", "continue"),
+        ("stop", "stop"),
+    ]) {
+        assert_eq!(row["severity"], "INFO");
+        assert_eq!(row["step"], serde_json::json!([7, 1]));
+        assert_eq!(row["prompt"], prompt);
+        assert_eq!(row["choice"], choice);
+        assert_eq!(row["operation"], operation_id);
+    }
+}
+
+#[test]
+fn closing_before_start_or_with_a_pending_prompt_records_the_interruption_once() {
+    use crate::rig_check::{port::PracticePort, practice::SimRig, runner::Runner};
+    use crate::session_log::{SessionLog, Severity};
+
+    for (launch, wait_for_prompt, prompt) in [
+        (false, false, "before_run"),
+        (true, false, "before_run"),
+        (true, true, "start"),
+    ] {
+        let folder = tempfile::tempdir().unwrap();
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(folder.path().into()), Severity::Info);
+        let (finished, done) = channel();
+        let (ready, worker_ready) = channel();
+        let release = Arc::new(std::sync::Barrier::new(2));
+        let worker_release = release.clone();
+        let worker_log = log.clone();
+        let mut app = App::new(folder.path().into(), None, None, move |_, _, mut op| {
+            ready.send(()).unwrap();
+            worker_release.wait();
+            let rig = SimRig::shared(Faults::default());
+            let (run, _) = Runner::new(
+                &mut PracticePort::new(rig.clone()),
+                &mut op,
+                &mut NoReport,
+                RunData::default(),
+            )
+            .with_log(&worker_log)
+            .run();
+            assert!(rig.borrow().wire_writes.is_empty());
+            finished.send(run.start_notice_accepted).unwrap();
+        });
+        app.wizard.local = Some(Active::local(&log));
+        if launch {
+            app.wizard.mode = Some(Mode::Practice);
+            app.start_if_ready(&egui::Context::default());
+            worker_ready.recv_timeout(Duration::from_secs(2)).unwrap();
+        }
+        if wait_for_prompt {
+            release.wait();
+            assert!(matches!(
+                app.wizard
+                    .from_runner
+                    .as_ref()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(2)),
+                Ok(Prompt::Start(_)),
+            ));
+        }
+        drop(app);
+        if launch {
+            if !wait_for_prompt {
+                release.wait();
+            }
+            assert!(!done.recv_timeout(Duration::from_secs(2)).unwrap());
+        } else {
+            assert!(matches!(
+                done.try_recv(),
+                Err(std::sync::mpsc::TryRecvError::Disconnected)
+            ));
+        }
+        drop(guard);
+        let rows = log_rows(&log);
+        let events: Vec<_> = rows
+            .iter()
+            .filter(|row| row["event"] == "prompt_interrupted")
+            .collect();
+        assert_eq!(events.len(), 1, "{rows:?}");
+        let interruption = events[0];
+        assert_eq!(interruption["prompt"], prompt);
+        assert_eq!(interruption["reason"], "window_closed");
+        assert_eq!(interruption["severity"], "INFO");
+        assert!(rows.iter().all(|row| row["event"] != "decision"));
+        assert_eq!(
+            rows.iter().any(|row| row["event"] == "run_started"),
+            wait_for_prompt
+        );
+    }
 }
 
 #[test]
@@ -948,6 +1143,7 @@ fn stop_at_a_result_offers_the_guard_without_offering_another_step() {
             stop: Arc::new(AtomicBool::new(false)),
             repaint: None,
             diagnostic: Default::default(),
+            prompt_interrupted: false,
         };
         run_practice(
             Faults::default(),
@@ -988,7 +1184,7 @@ fn backspace_reviews_previous_results_and_c_resumes_the_same_card() {
     let operation = Operation::with_log(&log, Endpoint::RigCheck);
     let operation_id = serde_json::json!(operation.id());
     let _scope = diagnostics::enter(operation, diagnostics::Phase::Catalogue, Some(pending));
-    *wizard.diagnostic.lock().unwrap() = diagnostics::active();
+    wizard.diagnostic.lock().unwrap().active = diagnostics::active();
     wizard.local = Some(Active::local(&log));
     wizard.start_accepted = Some(catalogue::START_NOTICE);
     for id in [StepId(2, 1), StepId(1, 2)] {
@@ -1133,6 +1329,134 @@ fn startup_opens_saved_reports_without_starting_a_run() {
     );
     assert!(!text.iter().any(|line| line == "Resume…"));
     assert_eq!(app.wizard.mode, None);
+}
+
+#[test]
+fn startup_mode_frames_record_the_explicit_selection() {
+    use crate::session_log::{SessionLog, Severity};
+
+    let folder = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(folder.path().into()), Severity::Trace);
+    for (requested, selected) in [(None, Mode::Real), (Some(Mode::Practice), Mode::Practice)] {
+        let mut app = App::new(folder.path().into(), None, requested, |_, _, _| {
+            panic!("fixture renders the launch decision without dispatching")
+        });
+        app.wizard.local = Some(Active::local(&log));
+        let ctx = egui::Context::default();
+        click_wizard(&ctx, &mut app.wizard, "Start new");
+        if requested.is_none() {
+            click_wizard(&ctx, &mut app.wizard, Wizard::REAL_MODE_TITLE);
+        }
+        assert_eq!(app.wizard.mode, Some(selected));
+    }
+    drop(guard);
+    let rows = log_rows(&log);
+    let controls: Vec<_> = rows
+        .iter()
+        .filter(|row| row["event"] == "control")
+        .collect();
+    assert_eq!(controls.len(), 3);
+    for (row, (control, mode, severity)) in controls.into_iter().zip([
+        ("start_new", serde_json::Value::Null, "TRACE"),
+        ("mode", serde_json::json!(Mode::Real), "INFO"),
+        ("start_new", serde_json::json!(Mode::Practice), "INFO"),
+    ]) {
+        assert_eq!(row["control"], control);
+        assert_eq!(row["mode"], mode);
+        assert_eq!(row["severity"], severity);
+        assert_eq!(row["disposition"], "accepted");
+    }
+}
+
+#[test]
+fn both_report_open_buttons_log_success_and_resume_logs_the_selected_plan() {
+    use crate::rig_check::{
+        record::sha256_hex,
+        recover::{RigState, write_state},
+        report::render_plain,
+    };
+    use crate::session_log::{SessionLog, Severity};
+
+    let folder = tempfile::tempdir().unwrap();
+    let reports = tempfile::tempdir().unwrap();
+    let report = reports.path().join("rig-check-private-source.txt");
+    let run = RunRecord::new(Mode::Practice, "2026-11-28 00:00:00 UTC".into());
+    let text = render_plain(&run, &run.started);
+    let mut state = RigState::from_run(
+        &run,
+        &RunData::default(),
+        report.file_name().unwrap().to_str().unwrap(),
+    );
+    state.report_sha256 = Some(sha256_hex(text.as_bytes()));
+    std::fs::write(&report, text).unwrap();
+    write_state(&report.with_extension("state"), &state).unwrap();
+    let expected = resume::open(&report).unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(folder.path().into()), Severity::Trace);
+    let active = Active::local(&log);
+    for button in ["Open last report", "Choose report…"] {
+        let mut app = App::new(reports.path().into(), None, None, |_, _, _| {
+            panic!("fixture renders the launch decision without dispatching")
+        });
+        let launch = app.wizard.launch.as_mut().unwrap();
+        let ctx = egui::Context::default();
+        let mut mode = None;
+        let mut show = |events| {
+            ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1180.0, 800.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        mode = launch.show(ui, Some(&active), |_| Some(report.clone()));
+                    });
+                },
+            )
+        };
+        click_label(button, &mut show);
+        click_label("Resume…", &mut show);
+        assert_eq!(mode, Some(expected.mode));
+        assert_eq!(launch.selected.as_ref().unwrap().target, expected.target);
+    }
+
+    drop(guard);
+    let rows = log_rows(&log);
+    assert!(
+        rows.iter()
+            .all(|row| !row.to_string().contains("rig-check-private-source"))
+    );
+    let controls: Vec<_> = rows
+        .iter()
+        .filter(|row| row["event"] == "control")
+        .collect();
+    assert_eq!(controls.len(), 6);
+    for (actions, control) in controls
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(["open_last_report", "choose_report"])
+    {
+        assert_eq!(actions[0]["control"], control);
+        assert_eq!(actions[0]["disposition"], "accepted");
+        assert_eq!(actions[1]["control"], control);
+        assert_eq!(actions[1]["disposition"], "applied");
+        assert_eq!(actions[0]["operation"], actions[1]["operation"]);
+        assert_eq!(actions[0]["severity"], "TRACE");
+        assert_eq!(actions[1]["severity"], "TRACE");
+        assert_eq!(actions[2]["control"], "resume_report");
+        assert_eq!(actions[2]["disposition"], "accepted");
+        assert_eq!(actions[2]["severity"], "INFO");
+        assert_eq!(actions[2]["mode"], serde_json::json!(expected.mode));
+        assert_eq!(
+            actions[2]["step"],
+            serde_json::json!([expected.target.0, expected.target.1])
+        );
+        assert_eq!(actions[1]["parent_operation"], actions[2]["operation"]);
+    }
+    assert_ne!(controls[0]["operation"], controls[3]["operation"]);
 }
 
 #[test]
