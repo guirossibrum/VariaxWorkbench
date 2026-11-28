@@ -246,6 +246,7 @@ struct RetainedWire<'a> {
     ready: Option<mpsc::Sender<()>>,
     notifications: mpsc::Receiver<Vec<u8>>,
     overrun: Arc<AtomicBool>,
+    wire_writes: Arc<std::sync::atomic::AtomicUsize>,
     acknowledge: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
 }
 
@@ -262,7 +263,9 @@ impl Link for RetainedWire<'_> {
             reached.send(()).unwrap();
             resume.recv_timeout(WAIT).unwrap();
         }
-        self.link.write(bytes)
+        self.link.write(bytes)?;
+        self.wire_writes.fetch_add(1, Ordering::Release);
+        Ok(())
     }
 
     fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
@@ -295,9 +298,15 @@ impl Link for RetainedWire<'_> {
     }
 }
 
+enum ReceiverFixture {
+    Idle(Box<dyn FnMut() -> Result<bool, String> + Send>),
+    Shared(Arc<detection::variax_companion::Dispatch>),
+}
+
 struct RetainedReceiver {
     yield_now: Arc<AtomicBool>,
     overrun: Arc<AtomicBool>,
+    wire_writes: Arc<std::sync::atomic::AtomicUsize>,
     incoming: mpsc::Sender<Vec<u8>>,
     closed: mpsc::Receiver<()>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -318,6 +327,20 @@ impl RetainedReceiver {
         acknowledge: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
         idle: impl FnMut() -> Result<bool, String> + Send + 'static,
     ) -> Self {
+        Self::start_worker(
+            panel,
+            script,
+            acknowledge,
+            ReceiverFixture::Idle(Box::new(idle)),
+        )
+    }
+
+    fn start_worker(
+        panel: &LivePanel,
+        script: Requests,
+        acknowledge: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
+        fixture: ReceiverFixture,
+    ) -> Self {
         let endpoint = panel.device.clone().unwrap();
         let ingress = Arc::clone(&panel.save_ingress);
         let pending = Arc::clone(&panel.editor.reply_pending);
@@ -325,6 +348,8 @@ impl RetainedReceiver {
         let stop = Arc::clone(&yield_now);
         let overrun = Arc::<AtomicBool>::default();
         let continuity = Arc::clone(&overrun);
+        let wire_writes = Arc::<std::sync::atomic::AtomicUsize>::default();
+        let worker_writes = Arc::clone(&wire_writes);
         let (ready, listening) = mpsc::channel();
         let (incoming, notifications) = mpsc::channel();
         let (did_close, closed) = mpsc::channel();
@@ -333,38 +358,65 @@ impl RetainedReceiver {
             let time = Cell::new(Duration::ZERO);
             let writes = Cell::new(0);
             let expected = script.len();
-            detection::ordered::run_fixture_with_idle(
-                &endpoint.attachment,
-                &ingress,
-                &pending,
-                RetainedWire {
-                    link: FakeLink {
-                        held: &held,
-                        script: script.into(),
-                        reply: None,
-                        time: &time,
-                        writes: &writes,
-                    },
-                    ready: Some(ready),
-                    notifications,
-                    overrun: continuity,
-                    acknowledge,
+            let link = RetainedWire {
+                link: FakeLink {
+                    held: &held,
+                    script: script.into(),
+                    reply: None,
+                    time: &time,
+                    writes: &writes,
                 },
-                || stop.load(Ordering::Acquire),
-                |wire| {
-                    assert_eq!(writes.get(), expected);
-                    drop(wire);
-                    held.set(false);
-                    did_close.send(()).unwrap();
-                    Ok(())
-                },
-                idle,
-            );
+                ready: Some(ready),
+                notifications,
+                overrun: continuity,
+                wire_writes: worker_writes,
+                acknowledge,
+            };
+            let finish = |wire| {
+                assert_eq!(writes.get(), expected);
+                drop(wire);
+                held.set(false);
+                did_close.send(()).unwrap();
+                Ok(())
+            };
+            let stopping = || stop.load(Ordering::Acquire);
+            match fixture {
+                ReceiverFixture::Idle(idle) => detection::ordered::run_fixture_with_idle(
+                    &endpoint.attachment,
+                    &ingress,
+                    &pending,
+                    link,
+                    stopping,
+                    finish,
+                    idle,
+                ),
+                ReceiverFixture::Shared(dispatch) => {
+                    use line6_devices::device_lock::FollowDeviceLock;
+                    let lease = FollowDeviceLock::acquire_passive().unwrap();
+                    detection::ordered::run_fixture_with_companion(
+                        &endpoint.attachment,
+                        &ingress,
+                        &pending,
+                        link,
+                        || stopping() || lease.yield_requested(),
+                        finish,
+                        detection::ordered::Companion {
+                            serve: |cancelled: &dyn Fn() -> bool| {
+                                dispatch.serve(&endpoint.attachment, lease.rig(), cancelled)
+                            },
+                            stop: || dispatch.stop(),
+                            presence: |notice| dispatch.observe_presence(notice),
+                        },
+                    )
+                    .unwrap();
+                }
+            }
         });
         listening.recv_timeout(WAIT).unwrap();
         Self {
             yield_now,
             overrun,
+            wire_writes,
             incoming,
             closed,
             thread: Some(thread),
@@ -727,4 +779,242 @@ fn failed_idle_probe_closes_the_receiver_and_ends_cached_coverage() {
     click_text(&ctx, &mut app, "2B  Saved 2B");
     finish_action(&ctx, &mut app, &steps);
     assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&changed_b));
+}
+
+#[test]
+fn late_guitar_sweep_and_preset_follow_keep_the_shared_sidebar_bank() {
+    const CHILD: &str = "VARIAX_TEST_SHARED_EDITOR_RIG";
+    if std::env::var_os(CHILD).is_none() {
+        let runtime = tempfile::tempdir().unwrap();
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let executable = std::env::args_os().next().unwrap();
+        let exact =
+            format!("{module}::late_guitar_sweep_and_preset_follow_keep_the_shared_sidebar_bank");
+        let output = std::process::Command::new(executable)
+            .args(["--exact", &exact, "--nocapture"])
+            .env(CHILD, runtime.path())
+            .env("XDG_RUNTIME_DIR", runtime.path())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    assert_eq!(std::env::var_os(CHILD), std::env::var_os("XDG_RUNTIME_DIR"));
+
+    use line6_devices::family::variax::VariaxRequest;
+    let follow_start = [
+        VariaxRequest::Identity.bytes(),
+        vec![0xf0, 0, 1, 0x0c, 3, 0x23, 1, 0xf7],
+        VariaxRequest::SessionOn.bytes(),
+    ];
+    let follow_stop = [
+        VariaxRequest::SessionOff.bytes(),
+        vec![0xf0, 0, 1, 0x0c, 3, 0x23, 0, 0xf7],
+    ];
+    for announced in [true, false] {
+        let ctx = egui::Context::default();
+        let (a, b) = recall_pair();
+        let saved_a = valid_dump("Saved 2A");
+        let saved_b = valid_dump("Saved 2B");
+        let runtime = PathBuf::from(std::env::var_os(CHILD).unwrap());
+        let preferences = runtime.join(if announced {
+            "announced.conf"
+        } else {
+            "polled.conf"
+        });
+        let mut app = startup_app(&ctx, Some(preferences));
+        app.startup_connection = true;
+        let presence = Presence::default();
+        presence.attached.set(true);
+        app.detection = Some(DetectionService::new(Box::new(presence.clone())));
+        render_stage(&ctx, &mut app, vec![]);
+
+        let steps = RecallSteps::default();
+        {
+            let editor = app.podxt_mut();
+            editor.table_view_in_test = true;
+            editor.live.test_ordered_bank = true;
+            editor.live.editor.use_scripted_actions(Arc::clone(&steps));
+        }
+        let mut current = recall_source(a, &saved_a);
+        current.extend([recall_packs(), recall_channel(a)]);
+        expect_action(&steps, None, current, || Ok(()));
+        presence.identified.set(true);
+        app.next_detection = Instant::now();
+        let deadline = Instant::now() + WAIT;
+        while app.podxt().live.device.is_none() {
+            assert!(Instant::now() < deadline, "POD-only startup did not verify");
+            render_stage(&ctx, &mut app, vec![]);
+        }
+        ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-shell-variax-download"), true));
+        let panel = &app.podxt().live;
+        let parent = panel.device.clone().unwrap().attachment;
+        let companion = app
+            .detection
+            .as_ref()
+            .unwrap()
+            .variax_companion_for_test(&parent);
+        let mut script = startup_library(&saved_a, &saved_b);
+        script.extend(cached_recall::fast_requests(a, b));
+        script.extend(cached_recall::fast_requests(b, a));
+        let mut receiver = RetainedReceiver::start_worker(
+            panel,
+            script,
+            None,
+            ReceiverFixture::Shared(Arc::clone(&companion)),
+        );
+        let deadline = Instant::now() + WAIT;
+        while app.podxt().live.snapshot.complete_tone_bank().is_none() || app.podxt().live.busy() {
+            assert!(
+                Instant::now() < deadline,
+                "POD-only startup bank did not complete"
+            );
+            render_stage(&ctx, &mut app, vec![]);
+            std::thread::yield_now();
+        }
+        app.startup_connection = false;
+        app.connections.dismiss();
+        app.tabs.active = Some(app.test_editor_id::<crate::editor::PodxtEditor>());
+        assert!(steps.lock().unwrap().is_empty());
+        assert!(
+            app.tabs
+                .entries
+                .iter()
+                .all(|entry| entry.family.info().id != "variax")
+        );
+        let baseline = app.podxt().live.save_ingress.revision();
+
+        presence.guitar_verified.set(true);
+        if announced {
+            receiver
+                .incoming
+                .send(vec![0xf0, 0, 1, 0x0c, 3, 0x11, 0, 0, 0, 1, 0xf7])
+                .unwrap();
+        } else {
+            app.detection
+                .as_mut()
+                .unwrap()
+                .make_linux_guitar_poll_due(&parent);
+        }
+
+        let deadline = Instant::now() + WAIT;
+        loop {
+            if Instant::now() >= deadline {
+                let tabs: Vec<_> = app
+                    .tabs
+                    .entries
+                    .iter()
+                    .map(|entry| {
+                        (
+                            entry.title(),
+                            entry.has_session_library(),
+                            entry.editor.busy(),
+                        )
+                    })
+                    .collect();
+                panic!(
+                    "late guitar sweep or Follow did not start (notice={announced}): {tabs:?}, writes {:?}, coverage {} -> {}, stage {}",
+                    companion.fixture_writes(),
+                    baseline,
+                    app.podxt().live.save_ingress.revision(),
+                    stage_frame(&ctx, &mut app)
+                );
+            }
+            app.next_detection = Instant::now();
+            render_stage(&ctx, &mut app, vec![]);
+            let checked_library = app
+                .tabs
+                .entries
+                .iter()
+                .any(|entry| entry.family.info().id == "variax" && entry.has_session_library());
+            if checked_library && companion.fixture_writes().ends_with(&follow_start) {
+                break;
+            }
+            std::thread::yield_now();
+        }
+        let setup = companion.fixture_writes();
+        let pod_writes = receiver.wire_writes.load(Ordering::Acquire);
+        assert_eq!(pod_writes, 129);
+        assert_ne!(app.variax().fixture_selection(), Some((4, 2)));
+        companion.fixture_packet(vec![0xc0, 77]);
+        let deadline = Instant::now() + WAIT;
+        while app.variax().fixture_selection() != Some((4, 2)) {
+            if Instant::now() >= deadline {
+                let selected = app.variax().fixture_selection();
+                app.tabs.active = Some(app.test_editor_id::<crate::editor::VariaxEditor>());
+                panic!(
+                    "the physical selector did not update the real editor: {selected:?}, writes {:?}, stage {}",
+                    companion.fixture_writes(),
+                    stage_frame(&ctx, &mut app)
+                );
+            }
+            render_stage(&ctx, &mut app, vec![]);
+            std::thread::yield_now();
+        }
+        assert_eq!(
+            companion.fixture_writes(),
+            setup,
+            "the selector interval sent MIDI"
+        );
+        assert_eq!(
+            receiver.wire_writes.load(Ordering::Acquire),
+            pod_writes,
+            "the selector interval sent PODxt MIDI"
+        );
+        assert_eq!(app.podxt().live.save_ingress.revision(), baseline);
+        assert!(!app.podxt().live.library_needs_verification());
+
+        click_text(&ctx, &mut app, "2B  Saved 2B");
+        finish_action(&ctx, &mut app, &steps);
+        assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&saved_b));
+        click_text(&ctx, &mut app, "2A  Saved 2A");
+        finish_action(&ctx, &mut app, &steps);
+        assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&saved_a));
+        assert_eq!(
+            companion.fixture_writes(),
+            setup,
+            "PODxt recall stopped Variax Follow"
+        );
+        assert_eq!(app.podxt().live.save_ingress.revision(), baseline);
+
+        if announced {
+            // The real lock API requests a foreground handoff in the isolated
+            // directory. Both fake interfaces must close before it acquires.
+            let foreground = std::thread::spawn(|| {
+                use line6_devices::device_lock::DeviceLock;
+                let deadline = Instant::now() + WAIT;
+                DeviceLock::acquire_for_download(
+                    || Instant::now() >= deadline,
+                    &AtomicBool::new(false),
+                )
+            });
+            receiver.closed.recv_timeout(WAIT).unwrap();
+            let _rig = foreground.join().unwrap().unwrap();
+            assert_eq!(
+                &companion.fixture_writes()[setup.len()..],
+                &follow_stop,
+                "the rig was handed out before checked Follow shutdown"
+            );
+        } else {
+            receiver.overrun.store(true, Ordering::Release);
+            receiver.closed.recv_timeout(WAIT).unwrap();
+            assert!(app.podxt().live.library_needs_verification());
+            let changed = valid_dump("Checked after overrun");
+            expect_action(
+                &steps,
+                Some(b),
+                recall_script(a, &saved_a, b, &changed),
+                || Ok(()),
+            );
+            click_text(&ctx, &mut app, "2B  Saved 2B");
+            finish_action(&ctx, &mut app, &steps);
+            assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&changed));
+        }
+        receiver.thread.take().unwrap().join().unwrap();
+    }
 }

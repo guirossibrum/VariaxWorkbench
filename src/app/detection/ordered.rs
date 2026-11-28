@@ -251,7 +251,7 @@ impl Dispatch {
     }
 }
 
-pub(super) struct Companion<Serve, Stop, Presence> {
+pub(in crate::editor) struct Companion<Serve, Stop, Presence> {
     pub serve: Serve,
     pub stop: Stop,
     pub presence: Presence,
@@ -371,6 +371,7 @@ pub(super) struct Receiver<'a> {
 impl Receiver<'_> {
     /// Own the descriptor across retained exchanges, then close it before
     /// handing the rig back. Ordinary work is acknowledged after checked close.
+    #[cfg(test)]
     pub(super) fn run<L: Link>(
         self,
         link: L,
@@ -388,6 +389,7 @@ impl Receiver<'_> {
     /// descriptor stays open. The caller decides when it is due and reports
     /// whether it ran. Revalidate the attachment and sample any enabled input
     /// loss counter before accepting more work through the retained observer.
+    #[cfg(test)]
     pub(super) fn run_with_idle<L: Link>(
         self,
         link: L,
@@ -702,10 +704,11 @@ pub(in crate::editor) fn run_fixture_with_companion<L: Link>(
     link: L,
     yield_requested: impl Fn() -> bool,
     finish: impl FnOnce(L) -> Result<(), String>,
-    (serve, presence): (
+    companion: Companion<
         impl FnOnce(&dyn Fn() -> bool) -> Result<(), String> + Send,
+        impl Fn(),
         impl Fn(Notice),
-    ),
+    >,
 ) -> Result<(), String> {
     let saves = ingress.begin();
     Receiver {
@@ -720,11 +723,7 @@ pub(in crate::editor) fn run_fixture_with_companion<L: Link>(
         yield_requested,
         || Ok(()),
         finish,
-        Companion {
-            serve,
-            stop: || {},
-            presence,
-        },
+        companion,
     )
 }
 
@@ -861,7 +860,9 @@ mod shared_tests {
 
     #[test]
     fn shared_pump_forwards_vdi_and_saves_during_companion_work_and_joins_before_release() {
-        for companion_close_fails in [false, true] {
+        for (companion_close_fails, alsa_close_fails) in
+            [(false, false), (true, false), (false, true), (true, true)]
+        {
             let attachment = AttachmentKey {
                 path: "fake-8-2.1".into(),
                 address: Some(10),
@@ -895,10 +896,14 @@ mod shared_tests {
                         || stop.load(Ordering::Acquire),
                         |_| {
                             retired.send(()).unwrap();
-                            Ok(())
+                            if alsa_close_fails {
+                                Err("Fake ALSA close failed.".into())
+                            } else {
+                                Ok(())
+                            }
                         },
-                        (
-                            move |cancelled: &dyn Fn() -> bool| {
+                        Companion {
+                            serve: move |cancelled: &dyn Fn() -> bool| {
                                 ready.send(()).unwrap();
                                 while !cancelled() {
                                     thread::sleep(Duration::from_millis(1));
@@ -911,8 +916,9 @@ mod shared_tests {
                                     Ok(())
                                 }
                             },
-                            move |notice| revoke.send(notice).unwrap(),
-                        ),
+                            stop: || {},
+                            presence: move |notice| revoke.send(notice).unwrap(),
+                        },
                     )
                 }
             });
@@ -964,15 +970,20 @@ mod shared_tests {
             );
             release_guitar.send(()).unwrap();
             alsa_closed.recv_timeout(wait).unwrap();
+            let release = parent.join().unwrap();
+            match (companion_close_fails, alsa_close_fails) {
+                (true, true) => assert_eq!(
+                    release.unwrap_err(),
+                    "Fake Variax release failed. Fake ALSA close failed."
+                ),
+                (true, false) => assert_eq!(release.unwrap_err(), "Fake Variax release failed."),
+                (false, true) => assert_eq!(release.unwrap_err(), "Fake ALSA close failed."),
+                (false, false) => assert_eq!(release, Ok(())),
+            }
             assert_eq!(
-                parent.join().unwrap(),
-                if companion_close_fails {
-                    Err("Fake Variax release failed.".into())
-                } else {
-                    Ok(())
-                },
+                pending.load(Ordering::Acquire),
+                companion_close_fails || alsa_close_fails
             );
-            assert_eq!(pending.load(Ordering::Acquire), companion_close_fails);
         }
     }
 }
