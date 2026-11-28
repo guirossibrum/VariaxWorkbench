@@ -177,8 +177,10 @@ fn cancellation_racing_success_retires_one_packet_before_release_and_unlock() {
     #[cfg(target_os = "linux")]
     let (dir, lock, script) = {
         use crate::device_lock::DeviceLock;
-        let dir =
-            std::env::temp_dir().join(format!("podxt-interrupt-release-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "macos-podxt-interrupt-release-{}",
+            std::process::id()
+        ));
         std::fs::create_dir(&dir).unwrap();
         let lock = dir.join("rig.lock");
         let mut script = script;
