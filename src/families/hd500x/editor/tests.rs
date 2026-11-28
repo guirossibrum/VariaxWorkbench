@@ -3189,7 +3189,7 @@ fn exercise_hd_editor_explicit_replacement_lifecycle(
     let (context, mut app) = app();
     context.style_mut(|style| style.animation_time = 0.0);
     let directory = tempfile::tempdir().unwrap();
-    let (log, guard) = session_log::SessionLog::open(
+    let (log, guard) = session_log::SessionLog::open_lossless_for_test(
         Some(directory.path().join("logs")),
         session_log::Severity::Trace,
     );
@@ -3748,8 +3748,10 @@ fn hd_editor_explicit_default_replacements_stages_reverts_saves_and_guards_quit(
 fn hd_editor_numeric_control_updates_only_its_traced_value_offline() {
     let (context, mut app) = app();
     let temp = tempfile::tempdir().unwrap();
-    let (log, guard) =
-        session_log::SessionLog::open(Some(temp.path().into()), session_log::Severity::Trace);
+    let (log, guard) = session_log::SessionLog::open_lossless_for_test(
+        Some(temp.path().into()),
+        session_log::Severity::Trace,
+    );
     app.hd_mut().session_log = Some(log.clone());
     let source_document = app.variax().document.as_ref().unwrap().as_bytes().to_vec();
     let mut bytes = sample_hd_editor_preset();
@@ -3906,8 +3908,10 @@ fn hd_editor_vintage_pre_type1b_value_patches_through_gui_save_and_quit_offline(
 fn hd_editor_mapped_type1_control_updates_its_traced_value_offline() {
     let (context, mut app) = app();
     let temp = tempfile::tempdir().unwrap();
-    let (log, guard) =
-        session_log::SessionLog::open(Some(temp.path().into()), session_log::Severity::Trace);
+    let (log, guard) = session_log::SessionLog::open_lossless_for_test(
+        Some(temp.path().into()),
+        session_log::Severity::Trace,
+    );
     app.hd_mut().session_log = Some(log.clone());
     let control = pod_preset::HD_TYPE1_MAPPED_CONTROLS[0];
     let mut bytes = sample_hd_editor_preset();
@@ -5490,8 +5494,10 @@ fn hd_choice_frames_log_stage_apply_and_discard_for_each_choice_family() {
         let (context, mut app) = app();
         context.style_mut(|style| style.animation_time = 0.0);
         let temp = tempfile::tempdir().unwrap();
-        let (log, guard) =
-            session_log::SessionLog::open(Some(temp.path().into()), session_log::Severity::Trace);
+        let (log, guard) = session_log::SessionLog::open_lossless_for_test(
+            Some(temp.path().into()),
+            session_log::Severity::Trace,
+        );
         app.hd_mut().session_log = Some(log.clone());
         let slot = 5;
         let original = sample_hd_type9_preset_for(slot, 9, 0, model, key);
@@ -5551,8 +5557,10 @@ fn hd_reverb_defaults_frames_log_panel_menu_and_target_selection() {
     let (context, mut app) = app();
     context.style_mut(|style| style.animation_time = 0.0);
     let temp = tempfile::tempdir().unwrap();
-    let (log, guard) =
-        session_log::SessionLog::open(Some(temp.path().into()), session_log::Severity::Trace);
+    let (log, guard) = session_log::SessionLog::open_lossless_for_test(
+        Some(temp.path().into()),
+        session_log::Severity::Trace,
+    );
     app.hd_mut().session_log = Some(log.clone());
     let mut original = sample_hd_editor_preset();
     let model = pod_preset::H5EP_HEADER_BYTES + 0x428;
