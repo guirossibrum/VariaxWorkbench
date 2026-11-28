@@ -99,7 +99,11 @@ states remain open under #275.
    2A → 2B → 2A. Require one Program Change per switch, bounded confirmation,
    the downloaded tone settings, and zero addressed, edit-buffer or bank
    dumps during the switches.
-3. Inject receive loss, stale parent and guitar generations, and failed
+3. With Follow active, omit the disconnect notice and advance the identity
+   deadline. The silent identity reply retires the old guitar generation
+   without ending PODxt bank coverage. Verify the same relay again and
+   require a fresh guitar generation to reuse its RAM library without a sweep.
+4. Inject receive loss, stale parent and guitar generations, and failed
    cleanup for either path. Verify that old evidence is revoked where
    coverage was lost, that stale guitar events cannot select a preset, and
    that a genuine handoff waits for both checked finalizers. Verify the
