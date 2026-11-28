@@ -2,6 +2,7 @@
 //! The file worker owns serialization, writes, retention and explicit exports.
 
 mod connection;
+mod hd500x;
 mod profile;
 mod sink;
 #[cfg(test)]
@@ -21,6 +22,10 @@ use transport::serialize_observation;
 pub use crate::families::variax::diagnostics::*;
 pub use connection::{
     CompletedVariaxFetch, ConnectionOutcome, ConnectionReason, ConnectionRoute, ConnectionStage,
+};
+pub use hd500x::{
+    Hd500xChoices, Hd500xDefaultGroup, Hd500xEdit, Hd500xField, Hd500xFileCommand, Hd500xFilePhase,
+    Hd500xIntent, Hd500xParameter, Hd500xSurface, Hd500xValue,
 };
 pub use profile::{DEFAULT_LEVEL, Severity};
 pub use sink::{
@@ -60,6 +65,7 @@ pub enum Control {
     HdOpenFile,
     HdEffectEnabled,
     HdEffectSlot,
+    Hd500xEditor,
     PodxtChannel,
     PodxtControl,
     PodxtFileControl,
@@ -74,6 +80,11 @@ pub enum Control {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum UiAction {
     Button,
+    Hd500xEditor {
+        input: WidgetInput,
+        #[serde(flatten)]
+        intent: Hd500xIntent,
+    },
     ShellCommand {
         id: ShellAction,
         input: ShellInput,
