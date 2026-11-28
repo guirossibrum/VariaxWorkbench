@@ -21,14 +21,31 @@ The worker discards events when the queue is full and records the drop count whe
 
 | Area | Recorded now | Coverage pending |
 | --- | --- | --- |
-| Buttons | HD500X Open HD Edit file, including cancelled open and load outcome | Other editor actions, dialogs, Home, connection controls and Rig Check |
-| Switches | HD500X effect enable offline and PODxt Live stage switches | Other switches and toggles in the family editors, shell and tools |
-| Dials and sliders | HD500X Effect slot slider and normal PODxt Live stage controls. PODxt batches correlate changed queue values, coalescing, dispatch and checked outcomes | Other editor dials and sliders, individual PODxt control identifiers, and staged or file-only PODxt edits |
+| Buttons | HD500X Open HD Edit file, plus the normal PODxt editor action inventory below | Other family editors, shell commands and dialogs, Home, connection controls and Rig Check |
+| Switches | HD500X effect enable offline and individually identified PODxt Live stage switches | Other switches and toggles in the family editors, shell and tools |
+| Dials and sliders | HD500X Effect slot slider and individually identified PODxt Live stage dials and choices. PODxt batches correlate queued values, coalescing, dispatch and checked outcomes | Other editor dials and sliders, staged and file-only PODxt values |
 | Device | Variax portion of Device check step 3 on Linux and macOS. Logs logical sends, packet polls, identity reply or timeout, orphan-tail outcomes, and separate read and checked interface release outcomes | UI-to-worker correlation for Device check, connection/open/verification stages, individual native USB transfers, reply subtypes and final metadata timeout classification, explicit retry reasons, other device operations and release sites, and Rig Check |
-| PODxt recall | Live sidebar clicks, approval and cancellation, addressed comparison, device-buffer draft retention, Program Change, checked readback and release with one operation ID | Native owner verification and separate logging for draft replay, manual Send, Undo, store, Follow and library operations |
+| PODxt edit and recall | Live sidebar recall, consent and cancellation, current-tone toolbar read, Live entry, manual Apply and Undo. Correlation covers requests, outcomes and checked release in the existing editor worker | Native owner verification and transport correlation for draft replay, store, Follow, tuner and library operations |
 
 PODxt recall records zero-based Program Change indices and uses the saved-slot reply read on the checked link as evidence. A mismatch can include a name-change flag, bounded CC numbers and values with their classification, and opaque offsets with XOR masks. The editor records device-buffer draft provenance after checked release and before attempting continuation. Preset names and draft bytes stay in the editor. Live control values use the existing PODxt encoding and report the verified value after release. Repeated input for an identical pending value adds no queue event.
 
-The Variax step 3 fixture exercises the existing identity retry and expected-reply logic with a scripted link. PODxt headless editor tests exercise the actual sidebar, confirmation controls, Drive knob and amp switch through the scripted device transaction and inspect the JSON Lines records.
+### PODxt normal editor action inventory
+
+PODxt UI command records use `control: "podxt_command"` and a closed `podxt_action` identifier. The Live sidebar recall retains its `podxt_channel` identifier and separate channel evidence. Button records describe invocation, including picker admission and cancellation where applicable. An accepted invocation does not assert that the requested operation succeeded. Save copy records the local result, and the checked edit worker records read/apply/undo outcomes. Widget labels, filenames, tone names, metadata and confirmation text remain outside the log.
+
+| Surface | Covered commands |
+| --- | --- |
+| File actions | Open menu, show file editor, open a tone file in the PODxt tab, import library backup, create tone/bundle/collection, both Practice samples, export file tone list, save copy, request/confirm/cancel revert, Undo and Redo |
+| File stage and document prompts | Save copy and open, discard and open, cancel open, apply name and metadata, open a playing tone as a file copy, return to playing tone, browse or explicitly open a sidebar channel copy, select file bank/tone, open Manage entry, duplicate/remove/move entry, select stage block, reset EQ, open Model packs, tap tempo |
+| PODxt close prompts | Keep editing, discard staged Locker changes or tone edits, discard retained drafts, save/discard tone or bank, apply/discard pending AMP choice or EQ reset |
+| Live stage | Edit, Live, Read playing tone, view staged tone, apply/discard staged edits, request/cancel live Undo, recall and confirm/cancel channel switch, review/close Store, verify Store backup, confirm/cancel Store, open/stop/dismiss tuner |
+| Tone Locker files and backups | Open/close Locker, choose folder, select/open/copy file tone, save clipboard, select backup slot, open backup copy |
+| Tone Locker device and Sync | Read/cancel library, save backup, stage bundle, export list, select device slot, open/copy device tone, stage clipboard or editor tone, review/dismiss channel preview, stage rename, queue all or selected slots, revert selected or all, choose backup, prepare/confirm slot, cancel Sync or pending Store |
+
+Live value events keep `control: "podxt_control"` and carry a `podxt_control` object with the logical `id`, the main MIDI controller number `cc` and `low_cc` for split values. The IDs come from the typed PODxt control inventory. The action records encoded old/new dial or choice values, or logical on/off for switches, including the inverted amp enable. For example, Drive is `drive` on CC 13 and Tempo uses CC 89/90. The fields describe control values and do not include message bytes.
+
+Still pending are file and staged value changes and file preview pack toggles, drag-and-drop and presentation-only expanders, disabled widget gestures suppressed by the UI, full outcomes for Locker file actions, and correlation from Tap or store/tuner/library buttons through transport. The shell, Variax editor, Device Check, and native route discovery/open/transfer/retry/release coverage remain separate, along with packaged desktop and owner-rig acceptance.
+
+The Variax step 3 fixture exercises the existing identity retry and expected-reply logic with a scripted link. PODxt headless editor tests exercise the actual sidebar, confirmation controls, Drive knob and amp switch through scripted transactions. Normal toolbar tests exercise Edit, file copy, picker cancellation, return to the playing tone, one checked read and a separate offline disk save. They verify no device requests for the local actions, the exact fake read exchange, shared operation IDs, filename and tone-name omission, and no repaint events.
 
 The headless Help → Diagnostics checks exercise the normal toolbar and panel controls with offline log sinks and the app-owned picker. Native picker and file-manager acceptance remains pending.

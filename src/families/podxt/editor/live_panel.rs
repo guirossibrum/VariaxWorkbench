@@ -2,6 +2,7 @@ use super::*;
 use tabs::{SyncAdmission, SyncUpdate};
 #[cfg(all(not(target_os = "linux"), not(test), feature = "usb"))]
 use variax_workbench::hardware_gates::Gate;
+use variax_workbench::session_log::Disposition;
 
 mod edit;
 mod follow;
@@ -788,7 +789,7 @@ impl LivePanel {
             if remaining.is_zero() {
                 self.linux_follow_due = None;
                 self.linux_follow_read = true;
-                self.refresh_current_after_program(Some(target), ctx);
+                self.refresh_current_after_program(Some(target), ctx, None);
             } else {
                 ctx.request_repaint_after(remaining);
             }
@@ -1038,10 +1039,15 @@ impl LivePanel {
     }
 
     pub(super) fn refresh_current(&mut self, ctx: &egui::Context) {
-        self.refresh_current_after_program(None, ctx);
+        self.refresh_current_after_program(None, ctx, None);
     }
 
-    fn refresh_current_after_program(&mut self, target: Option<Location>, ctx: &egui::Context) {
+    fn refresh_current_after_program(
+        &mut self,
+        target: Option<Location>,
+        ctx: &egui::Context,
+        command: Option<PodxtAction>,
+    ) {
         #[cfg(test)]
         {
             self.device_requests += 1;
@@ -1053,7 +1059,7 @@ impl LivePanel {
             if let Some(target) = target {
                 self.editor.get_after_program(target, device, ctx);
             } else {
-                self.editor.get(device, ctx);
+                self.editor.get(device, ctx, command);
             }
         }
     }
@@ -1136,7 +1142,7 @@ impl LivePanel {
         }
         self.resume_live = true;
         self.follow.reset();
-        self.refresh_current(ctx);
+        self.refresh_current_after_program(None, ctx, Some(PodxtAction::EnterLive));
     }
 
     pub(super) fn has_staged_edits(&self) -> bool {
@@ -1153,7 +1159,7 @@ impl LivePanel {
         if self.connected() {
             if ui
                 .add_enabled(idle && self.live_editing, egui::Button::new("Edit"))
-                .clicked()
+                .podxt_clicked(PodxtAction::EnterEdit)
             {
                 self.enter_edit();
             }
@@ -1200,10 +1206,15 @@ impl LivePanel {
                 .clicked()
         {
             self.message = None;
-            self.refresh_current(ui.ctx());
+            self.refresh_current_after_program(None, ui.ctx(), Some(PodxtAction::ReadPlayingTone));
             *current = true;
         }
-        if !*current && self.has_staged_edits() && ui.button("Staged PODxt tone").clicked() {
+        if !*current
+            && self.has_staged_edits()
+            && ui
+                .button("Staged PODxt tone")
+                .podxt_clicked(PodxtAction::ViewStagedTone)
+        {
             *current = true;
         }
         if *current {
@@ -1228,7 +1239,11 @@ impl LivePanel {
                 )
                 .on_hover_text(help)
                 .on_disabled_hover_text(help)
-                .clicked()
+                .podxt_clicked(if selected {
+                    PodxtAction::CloseCurrentStore
+                } else {
+                    PodxtAction::ReviewCurrentStore
+                })
             {
                 self.store.clear_preparation();
                 self.panel = (!selected).then_some(StagePanel::Store);
@@ -1247,13 +1262,18 @@ impl LivePanel {
         }
         let available = self.device_ready() && !self.busy() && Self::admitted(ReadCommand::Tuner);
         let response = ui.add_enabled(available, egui::Button::new("Tuner"));
-        if response.clicked() && !self.tuner.is_open() {
-            let result = self.start_read(ReadCommand::Tuner, ui.ctx(), false);
-            if result.is_ok() {
-                self.snapshot.tuner_mode = false;
+        if response.clicked() {
+            if self.tuner.is_open() {
+                diagnostics::record(ui.ctx(), PodxtAction::OpenTuner, Disposition::Blocked);
+            } else {
+                diagnostics::record(ui.ctx(), PodxtAction::OpenTuner, Disposition::Accepted);
+                let result = self.start_read(ReadCommand::Tuner, ui.ctx(), false);
+                if result.is_ok() {
+                    self.snapshot.tuner_mode = false;
+                }
+                self.tuner.started(result);
+                ui.ctx().request_repaint();
             }
-            self.tuner.started(result);
-            ui.ctx().request_repaint();
         }
         Some(response)
     }
@@ -1288,7 +1308,10 @@ impl LivePanel {
         {
             let total = library_total(worker.command);
             ui.weak(format!("Reading library · {count}/{total}"));
-            if ui.button("Cancel library read").clicked() {
+            if ui
+                .button("Cancel library read")
+                .podxt_cancelled(PodxtAction::CancelLibraryRead)
+            {
                 worker.stop.store(true, Ordering::Release);
             }
         }
@@ -1359,7 +1382,7 @@ impl LivePanel {
                     !worker.stop.load(Ordering::Acquire),
                     egui::Button::new("Cancel library read"),
                 )
-                .clicked()
+                .podxt_cancelled(PodxtAction::CancelLibraryRead)
             {
                 worker.stop.store(true, Ordering::Release);
             }
@@ -1388,13 +1411,12 @@ impl LivePanel {
                 )
                 .clicked()
             {
-                services.request_picker::<PodxtEditor>(
+                diagnostics::pick(
+                    services,
                     ui.ctx(),
+                    PodxtAction::VerifyCurrentStoreBackup,
                     PickRequest::Folder,
                     move |editor, path, _| {
-                        let Some(path) = path else {
-                            return;
-                        };
                         let live = &mut editor.live;
                         if live.panel == Some(StagePanel::Store)
                             && !live.locker.syncing()

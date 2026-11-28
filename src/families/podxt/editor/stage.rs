@@ -317,17 +317,19 @@ impl PodxtEditor {
         services: &mut EditorServices<'_>,
     ) {
         if self.busy() || self.stage_has_pending_document() {
+            diagnostics::record(ctx, PodxtAction::OpenToneFile, Disposition::Blocked);
             return;
         }
-        services.request_picker::<Self>(ctx, PickRequest::OpenTone, |editor, path, _| {
-            let Some(path) = path else {
-                return;
-            };
-            match tabs::open_candidate(&path, pod_preset::BUNDLE_BYTES_CEILING) {
+        diagnostics::pick(
+            services,
+            ctx,
+            PodxtAction::OpenToneFile,
+            PickRequest::OpenTone,
+            |editor, path, _| match tabs::open_candidate(&path, pod_preset::BUNDLE_BYTES_CEILING) {
                 Ok(bytes) => editor.request_stage_document(bytes, StageSource::File, Some(path)),
                 Err(error) => editor.pod_message = error,
-            }
-        });
+            },
+        );
     }
 
     pub(super) fn open_stage_document(&mut self, bytes: Vec<u8>) {
@@ -421,18 +423,24 @@ impl PodxtEditor {
                 ui.label("The current document has unsaved edits.");
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Save copy and open").clicked()
-                        && let Some(index) = self.pod_selected
-                        && self.write_pod_copy(services, index)
+                        && self.logged_pod_copy(
+                            ui.ctx(),
+                            services,
+                            self.pod_selected,
+                            PodxtAction::SaveCopyAndOpen,
+                        )
                         && let Some(document) = self.stage.pending_document.take()
                     {
                         self.adopt_stage_document(document);
                     }
-                    if ui.button("Discard and open").clicked()
+                    if ui
+                        .button("Discard and open")
+                        .podxt_clicked(PodxtAction::DiscardAndOpen)
                         && let Some(document) = self.stage.pending_document.take()
                     {
                         self.adopt_stage_document(document);
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui.button("Cancel").podxt_cancelled(PodxtAction::CancelOpen) {
                         self.stage.pending_document = None;
                     }
                 });
@@ -518,9 +526,11 @@ impl PodxtEditor {
                 ui.label(self.pod_revert_scope());
                 ui.horizontal(|ui| {
                     if self.pod_button(ui, "revert-pod-confirm", "Discard edits") {
+                        diagnostics::record(ui.ctx(), PodxtAction::ConfirmFileRevert, Disposition::Accepted);
                         self.revert_pod_edits();
                     }
                     if self.pod_button(ui, "revert-pod-cancel", "Cancel") {
+                        diagnostics::record(ui.ctx(), PodxtAction::CancelFileRevert, Disposition::Cancelled);
                         self.pod_revert_confirm = false;
                     }
                 });
@@ -533,36 +543,36 @@ impl PodxtEditor {
         let mut tuner_controls = None;
         ui.horizontal_wrapped(|ui| {
             ui.menu_button("File actions", |ui| {
-                if ui.button("Open file editor").clicked() {
+                if ui
+                    .button("Open file editor")
+                    .podxt_clicked(PodxtAction::OpenFileEditor)
+                {
                     self.show_file_stage();
                     ui.close();
                 }
                 if ui.button("Use library backup…").clicked() {
-                    services.request_picker::<Self>(
+                    diagnostics::pick(
+                        services,
                         ui.ctx(),
+                        PodxtAction::ImportLibraryBackup,
                         PickRequest::Folder,
-                        |editor, path, _| {
-                            let Some(path) = path else {
-                                return;
-                            };
-                            match pod_preset::load_complete_podxt_backup(&path) {
-                                Ok(backup) => {
-                                    editor.stage.backup = Some(backup);
-                                    if let Some(preferences) = &editor.stage.preferences
-                                        && let Err(error) =
-                                            pod_preset::remember_podxt_backup(preferences, &path)
-                                    {
-                                        editor.pod_message = error;
-                                        return;
-                                    }
-                                    if !editor.pod_dirty() {
-                                        #[cfg(feature = "usb")]
-                                        editor.live.enter_edit();
-                                        editor.open_fallback_tone();
-                                    }
+                        |editor, path, _| match pod_preset::load_complete_podxt_backup(&path) {
+                            Ok(backup) => {
+                                editor.stage.backup = Some(backup);
+                                if let Some(preferences) = &editor.stage.preferences
+                                    && let Err(error) =
+                                        pod_preset::remember_podxt_backup(preferences, &path)
+                                {
+                                    editor.pod_message = error;
+                                    return;
                                 }
-                                Err(error) => editor.pod_message = error,
+                                if !editor.pod_dirty() {
+                                    #[cfg(feature = "usb")]
+                                    editor.live.enter_edit();
+                                    editor.open_fallback_tone();
+                                }
                             }
+                            Err(error) => editor.pod_message = error,
                         },
                     );
                     ui.close();
@@ -583,15 +593,22 @@ impl PodxtEditor {
                 #[cfg(test)]
                 self.pod_buttons.insert("save-pod", save_copy.rect);
                 if save_copy.clicked() {
-                    self.save_pod_tone(services);
+                    self.save_copy(ui.ctx(), services);
                     ui.close();
                 }
                 if self.pod_button_enabled(ui, "revert-pod", "Revert edits…", self.pod_can_revert())
                 {
+                    diagnostics::record(
+                        ui.ctx(),
+                        PodxtAction::RevertFileEdits,
+                        Disposition::Accepted,
+                    );
                     self.pod_revert_confirm = true;
                     ui.close();
                 }
-            });
+            })
+            .response
+            .podxt_clicked(PodxtAction::FileActions);
             let file_actions = !self.stage_is_current();
             if self.pod_button_enabled(
                 ui,
@@ -599,6 +616,7 @@ impl PodxtEditor {
                 "Undo",
                 file_actions && self.parameter_panel.can_history(self.pod_selected, false),
             ) {
+                diagnostics::record(ui.ctx(), PodxtAction::UndoFileEdit, Disposition::Accepted);
                 self.table_history(false);
             }
             if self.pod_button_enabled(
@@ -607,6 +625,7 @@ impl PodxtEditor {
                 "Redo",
                 file_actions && self.parameter_panel.can_history(self.pod_selected, true),
             ) {
+                diagnostics::record(ui.ctx(), PodxtAction::RedoFileEdit, Disposition::Accepted);
                 self.table_history(true);
             }
             let tone_locker = self.locker.toolbar(ui);
@@ -711,7 +730,10 @@ impl PodxtEditor {
                 {
                     ui.label("Unsynchronized");
                 }
-                if ui.button("Edit a file copy").clicked() {
+                if ui
+                    .button("Edit a file copy")
+                    .podxt_clicked(PodxtAction::EditPlayingCopy)
+                {
                     self.open_stage_copy(tone.clone(), StageSource::File);
                 }
             });
@@ -742,6 +764,7 @@ impl PodxtEditor {
                 if (response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)))
                     || (name_changed && ui.button("Apply name").clicked())
                 {
+                    diagnostics::record(ui.ctx(), PodxtAction::ApplyName, Disposition::Accepted);
                     self.apply_pod_name();
                 }
                 ui.vertical(|ui| {
@@ -779,7 +802,11 @@ impl PodxtEditor {
             if let Some(slot) = playing_channel {
                 ui.strong(format!("Playing · {}", slot.slot_name()));
             }
-            if !current && ui.button("Back to playing tone").clicked() {
+            if !current
+                && ui
+                    .button("Back to playing tone")
+                    .podxt_clicked(PodxtAction::BackToPlayingTone)
+            {
                 self.stage.view_current = true;
                 self.stage.reveal_playing_channel();
             }
@@ -899,7 +926,7 @@ impl PodxtEditor {
                     }
                     response.context_menu(|ui| {
                         if let Some(dump) = dump
-                            && ui.button("Open as file copy").clicked()
+                            && ui.button("Open as file copy").podxt_clicked(PodxtAction::OpenChannelCopy)
                         {
                             file_copy = Some((*slot, dump));
                             ui.close();
@@ -918,6 +945,14 @@ impl PodxtEditor {
                 self.live.recall(slot, ui.ctx());
                 self.stage.view_current = true;
                 return;
+            }
+            if selected.is_some() {
+                let disposition = if !current || historical {
+                    Disposition::Accepted
+                } else {
+                    Disposition::Blocked
+                };
+                diagnostics::record(ui.ctx(), PodxtAction::ViewChannelCopy, disposition);
             }
             if let Some((slot, dump)) = file_copy.or_else(|| {
                 selected
@@ -963,6 +998,11 @@ impl PodxtEditor {
                         .pod_selected_channel()
                         .unwrap_or(0)
                         .min(self.pod_channel_count(bank).saturating_sub(1));
+                    diagnostics::record(
+                        ui.ctx(),
+                        PodxtAction::SelectFileBank,
+                        Disposition::Accepted,
+                    );
                     self.show_pod_channel(bank, slot);
                     self.pod_bank = bank;
                 }
@@ -1009,7 +1049,7 @@ impl PodxtEditor {
                         );
                         #[cfg(test)]
                         self.pod_rows.insert(*index, response.rect);
-                        if response.clicked() {
+                        if response.podxt_clicked(PodxtAction::SelectFileTone) {
                             self.select_pod_index(*index);
                         }
                     }
@@ -1022,18 +1062,43 @@ impl PodxtEditor {
                 if flexible || bundle.fixed_bank_reorder_editable(bank) {
                     let count = bundle.preset_count(bank).unwrap_or(0);
                     ui.menu_button("Manage entry", |ui| {
-                        for (name, action, available) in [
-                            ("Duplicate", PodMembershipAction::Duplicate, flexible),
-                            ("Remove", PodMembershipAction::Remove, flexible),
-                            ("Move up", PodMembershipAction::MoveUp, slot > 0),
-                            ("Move down", PodMembershipAction::MoveDown, slot + 1 < count),
+                        for (name, action, command, available) in [
+                            (
+                                "Duplicate",
+                                PodMembershipAction::Duplicate,
+                                PodxtAction::DuplicateEntry,
+                                flexible,
+                            ),
+                            (
+                                "Remove",
+                                PodMembershipAction::Remove,
+                                PodxtAction::RemoveEntry,
+                                flexible,
+                            ),
+                            (
+                                "Move up",
+                                PodMembershipAction::MoveUp,
+                                PodxtAction::MoveEntryUp,
+                                slot > 0,
+                            ),
+                            (
+                                "Move down",
+                                PodMembershipAction::MoveDown,
+                                PodxtAction::MoveEntryDown,
+                                slot + 1 < count,
+                            ),
                         ] {
-                            if ui.add_enabled(available, egui::Button::new(name)).clicked() {
+                            if ui
+                                .add_enabled(available, egui::Button::new(name))
+                                .podxt_clicked(command)
+                            {
                                 self.apply_pod_membership_action(action, bank, slot);
                                 ui.close();
                             }
                         }
-                    });
+                    })
+                    .response
+                    .podxt_clicked(PodxtAction::ManageEntry);
                 }
             }
         });
@@ -1141,7 +1206,10 @@ impl PodxtEditor {
             #[cfg(test)]
             self.pod_buttons
                 .insert(block.test_id(), interaction.select.rect);
-            if interaction.select.clicked() {
+            if interaction
+                .select
+                .podxt_clicked(PodxtAction::SelectStageBlock)
+            {
                 self.stage.block = block;
             }
             if interaction.toggle
@@ -1290,7 +1358,7 @@ impl PodxtEditor {
             index != CURRENT_STAGE && tone.podxt_eq_reset_context().is_ok(),
             "The stored EQ is unavailable.",
         )
-        .clicked()
+        .podxt_clicked(PodxtAction::ResetEq)
             && let Err(error) = self.table_edit(index, |tone| {
                 tone.reset_podxt_eq()?;
                 Ok(PodModelChange::default())
@@ -1565,7 +1633,7 @@ impl PodxtEditor {
                 }
                 let tap =
                     chrome::toolbar_button(ui, "Tap", enabled, "").on_hover_text("Set tone tempo");
-                if tap.clicked() {
+                if tap.podxt_clicked(PodxtAction::TapTempo) {
                     let now = Instant::now();
                     let prior = self.stage.tap.replace((scope, now));
                     if let Some((_, prior)) = prior.filter(|(previous, _)| *previous == scope)
@@ -1647,7 +1715,9 @@ impl PodxtEditor {
                                 self.parameter_panel.packs ^= mask;
                             }
                         }
-                    });
+                    })
+                    .response
+                    .podxt_clicked(PodxtAction::OpenModelPacks);
                 });
             }
             let family = get(rows, "VARIAX_FAMILY").and_then(|row| row.bits);

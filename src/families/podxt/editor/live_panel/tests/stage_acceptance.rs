@@ -472,7 +472,7 @@ fn playing_channel_update_reveals_the_row_and_live_click_uses_checked_recall() {
     live.editor.set_live(true);
     live.editor.use_fake_recall();
     let requests = live.device_requests;
-    let log = EditorLog::attach(&mut app);
+    let log = EditorLog::attach(&ctx, &mut app);
     click_text(&ctx, &mut app, "31D  Saved Channel");
     let deadline = Instant::now() + Duration::from_secs(2);
     while app.podxt().live.editor.busy() {
@@ -1243,10 +1243,11 @@ struct EditorLog {
 }
 
 impl EditorLog {
-    fn attach(app: &mut Workbench) -> Self {
+    fn attach(ctx: &egui::Context, app: &mut Workbench) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let (sink, guard) = SessionLog::open(Some(folder.path().join("logs")), Severity::Trace);
         app.podxt_mut().live.editor.use_session_log(sink.clone());
+        crate::editor::podxt_panel::diagnostics::use_log(ctx, sink.clone());
         Self {
             _folder: folder,
             guard,
@@ -1336,7 +1337,7 @@ fn connected_sidebar_recall_2a_2b_2a_publishes_only_after_checked_release() {
     let mut playing_a = saved_a.clone();
     playing_a.raw[39 + 7] = 91;
     let (mut app, _, steps, saved_b) = recall_fixture(&ctx, &playing_a, &saved_a);
-    let log = EditorLog::attach(&mut app);
+    let log = EditorLog::attach(&ctx, &mut app);
     assert!(!app.podxt().live.channel_modified(a));
     let library = app.podxt().live.snapshot.library.clone();
 
@@ -1398,7 +1399,7 @@ fn connected_sidebar_consent_survives_volatile_motion_and_second_destination() {
     let mut edited = saved_a.clone();
     edited.raw[39 + usize::from(Control::Drive.cc())] = 42;
     let (mut app, _, steps, saved_b) = recall_fixture(&ctx, &edited, &saved_a);
-    let log = EditorLog::attach(&mut app);
+    let log = EditorLog::attach(&ctx, &mut app);
     assert!(app.podxt().live.channel_modified(a));
     // Unknown bytes cannot be assumed to be a known editable parameter.
     saved_a.raw[23] ^= 1;
@@ -1479,7 +1480,7 @@ fn connected_sidebar_distinguishes_cached_and_opaque_comparisons_and_cancel_send
         addressed.raw[23] ^= 1;
         addressed.raw[38] ^= 2;
         let (mut app, _, steps, _) = recall_fixture(&ctx, &playing, &cached);
-        let log = EditorLog::attach(&mut app);
+        let log = EditorLog::attach(&ctx, &mut app);
         assert_eq!(app.podxt().live.channel_modified(a), stale);
         if stale {
             let details = app.podxt().live.channel_comparison_text(a).unwrap();
@@ -1542,7 +1543,7 @@ fn connected_sidebar_keeps_old_highlight_after_uncertain_readback_or_release() {
         let ctx = egui::Context::default();
         let saved_a = valid_dump("Saved 2A");
         let (mut app, _, steps, saved_b) = recall_fixture(&ctx, &saved_a, &saved_a);
-        let log = EditorLog::attach(&mut app);
+        let log = EditorLog::attach(&ctx, &mut app);
         let readback = if release_failed { &saved_b } else { &saved_a };
         let mut requests = recall_source(a, &saved_a);
         requests.push((PodxtRequest::Stored(a), saved_a.raw.clone()));
@@ -1689,7 +1690,7 @@ fn one_sidebar_click_retains_exact_startup_device_edit_before_switching() {
         let mut playing = saved.clone();
         playing.raw[39 + usize::from(Control::Drive.cc())] = 42;
         let (mut app, _, steps, saved_b) = recall_fixture(&ctx, &playing, &saved);
-        let log = EditorLog::attach(&mut app);
+        let log = EditorLog::attach(&ctx, &mut app);
         rendered(&ctx, &mut app, &["Playing · 2A", "2A !"]);
         assert!(!app.podxt().dirty());
 
@@ -1795,7 +1796,7 @@ fn normal_live_drive_drag_and_amp_switch_log_one_coalesced_checked_batch() {
     before.raw[39 + usize::from(Control::Drive.cc())] = 20;
     before.raw[39 + usize::from(Control::AmpEnable.cc())] = Control::AmpEnable.switch_value(true);
     let (mut app, _, steps, _) = recall_fixture(&ctx, &before, &before);
-    let log = EditorLog::attach(&mut app);
+    let log = EditorLog::attach(&ctx, &mut app);
     rendered(&ctx, &mut app, &["Drive"]);
     let start = app.podxt().pod_buttons["stage-drive"].center();
     let amp = app.podxt().pod_buttons["pod-block-amp"].left_top() + egui::vec2(11.0, 15.0);
@@ -1896,4 +1897,119 @@ fn normal_live_drive_drag_and_amp_switch_log_one_coalesced_checked_batch() {
         ),
     ];
     assert_eq!(events, expected);
+    for row in rows.iter().filter(|row| row["control"] == "podxt_control") {
+        let control = match row["action"]["kind"].as_str() {
+            Some("dial") => Control::Drive,
+            Some("switch") => Control::AmpEnable,
+            other => panic!("unexpected control kind {other:?}"),
+        };
+        assert_eq!(
+            row["podxt_control"],
+            serde_json::json!({"id": control.name(), "cc": control.cc()})
+        );
+    }
+}
+
+#[test]
+fn normal_editor_buttons_log_picker_cancellation_and_one_checked_read() {
+    let ctx = egui::Context::default();
+    let (slot, _) = recall_pair();
+    let playing = valid_dump("Private editor tone");
+    let (mut app, _, steps, _) = recall_fixture(&ctx, &playing, &playing);
+    app.dialogs = Box::new(FakeDialogs {
+        folder: [None].into(),
+        ..Default::default()
+    });
+    let log = EditorLog::attach(&ctx, &mut app);
+    let before = app.podxt().live.device_requests;
+
+    click_text(&ctx, &mut app, "Edit");
+    click_text(&ctx, &mut app, "Edit a file copy");
+    click_text(&ctx, &mut app, "File actions");
+    click_text(&ctx, &mut app, "Use library backup…");
+    render_stage(&ctx, &mut app, vec![]);
+    click_text(&ctx, &mut app, "Back to playing tone");
+    assert_eq!(app.podxt().live.device_requests, before);
+    assert!(steps.lock().unwrap().is_empty());
+
+    let mut requests = recall_source(slot, &playing);
+    requests.extend([recall_packs(), recall_channel(slot)]);
+    expect_action(&steps, None, requests, || Ok(()));
+    click_text(&ctx, &mut app, "Read playing tone");
+    finish_action(&ctx, &mut app, &steps);
+    assert_eq!(app.podxt().live.device_requests, before + 1);
+
+    for _ in 0..3 {
+        render_stage(&ctx, &mut app, vec![]);
+    }
+    let rows = log.read(&["Private editor tone", "Private editor t", "Saved 2B"]);
+    let buttons: Vec<_> = rows
+        .iter()
+        .filter(|row| row["control"] == "podxt_command")
+        .map(|row| {
+            assert_eq!(row["severity"], "TRACE");
+            assert_eq!(row["action"]["kind"], "button");
+            (
+                row["podxt_action"].as_str().unwrap(),
+                row["disposition"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        buttons,
+        [
+            ("enter_edit", "accepted"),
+            ("edit_playing_copy", "accepted"),
+            ("file_actions", "accepted"),
+            ("import_library_backup", "queued"),
+            ("import_library_backup", "cancelled"),
+            ("back_to_playing_tone", "accepted"),
+            ("read_playing_tone", "accepted"),
+            ("read_playing_tone", "applied"),
+        ]
+    );
+    let queued = position(&rows, |row| row["disposition"] == "queued");
+    assert_eq!(rows[queued]["operation"], rows[queued + 1]["operation"]);
+
+    let accepted = position(&rows, |row| row["podxt_action"] == "read_playing_tone");
+    let first_send = position(&rows, |row| row["observation"]["outcome"] == "Sent");
+    let release = position(&rows, |row| row["category"] == "checked_release");
+    let applied = position(&rows, |row| {
+        row["podxt_action"] == "read_playing_tone" && row["disposition"] == "applied"
+    });
+    assert!(accepted < first_send && first_send < release && release < applied);
+    assert!(
+        rows[accepted..]
+            .iter()
+            .all(|row| row["operation"] == rows[accepted]["operation"])
+    );
+}
+
+#[test]
+fn normal_editor_save_copy_logs_the_outcome_without_file_or_tone_names() {
+    let ctx = egui::Context::default();
+    let mut app = startup_app(&ctx, None);
+    app.new_tab(&super::super::super::FAMILY);
+    app.podxt_mut().table_view_in_test = true;
+    let log = EditorLog::attach(&ctx, &mut app);
+    let directory = tempfile::tempdir().unwrap();
+    let destination = directory.path().join("private-editor-copy.l6t");
+    app.dialogs = Box::new(FakeDialogs {
+        pod_save: [Some(destination.clone())].into(),
+        ..Default::default()
+    });
+
+    click_text(&ctx, &mut app, "File actions");
+    click_text(&ctx, &mut app, "Save copy (disk)…");
+    assert!(destination.is_file());
+    assert_eq!(app.podxt().live.device_requests, 0);
+
+    let rows = log.read(&["Default Tone", "private-editor-copy.l6t"]);
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0]["podxt_action"], "file_actions");
+    assert_eq!(rows[1]["podxt_action"], "save_copy");
+    assert_eq!(rows[1]["disposition"], "accepted");
+    assert_eq!(rows[2]["podxt_action"], "save_copy");
+    assert_eq!(rows[2]["disposition"], "applied");
+    assert_eq!(rows[1]["operation"], rows[2]["operation"]);
 }

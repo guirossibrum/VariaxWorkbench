@@ -139,6 +139,7 @@ impl Drafts {
 struct QueuedUndo {
     device: detection::DeviceKey,
     snapshot: EditorBuffer,
+    log: CommandLog,
 }
 
 #[derive(Default)]
@@ -235,12 +236,39 @@ enum EditOutcome {
     Recall(EditorRecall),
 }
 
+#[derive(Clone)]
+struct CommandLog {
+    operation: SessionOperation,
+    action: PodxtAction,
+}
+
+impl CommandLog {
+    fn record(&self, disposition: Disposition) {
+        self.operation.podxt_action(self.action, disposition);
+    }
+
+    fn finish(&self, disposition: Disposition) {
+        self.record(disposition);
+        match disposition {
+            Disposition::Applied => self.operation.finished(true),
+            Disposition::Failed => self.operation.finished(false),
+            _ => {}
+        }
+    }
+}
+
+enum EditLog {
+    Recall(RecallLog),
+    Command(CommandLog),
+}
+
 struct EditWorker {
     action: Action,
     device: Option<detection::DeviceKey>,
     stop: Arc<AtomicBool>,
     targets: Vec<LiveTarget>,
     recall_log: Option<RecallLog>,
+    command_log: Option<CommandLog>,
     control_log: Option<Arc<ControlBatch>>,
     superseded: bool,
     program_read: bool,
@@ -324,6 +352,7 @@ enum RecallAuthorization {
 
 struct Job {
     recall_log: Option<RecallLog>,
+    command_log: Option<CommandLog>,
     control_log: Option<SessionOperation>,
     recall_authorization: Option<RecallAuthorization>,
     outgoing_draft: Option<(Location, TonePayload)>,
@@ -342,6 +371,7 @@ impl Job {
             .as_ref()
             .map(RecallLog::operation)
             .or(self.control_log.as_ref())
+            .or(self.command_log.as_ref().map(|log| &log.operation))
     }
 }
 
@@ -982,6 +1012,13 @@ impl LiveEditor {
         self.start_job(action, device, ctx, None, None, None);
     }
 
+    fn command_log(&self, action: PodxtAction) -> CommandLog {
+        CommandLog {
+            operation: self.log_operation(),
+            action,
+        }
+    }
+
     fn start_job(
         &mut self,
         action: Action,
@@ -989,8 +1026,13 @@ impl LiveEditor {
         ctx: &egui::Context,
         recall_authorization: Option<RecallAuthorization>,
         replay: Option<Arc<DraftReplay>>,
-        recall_log: Option<RecallLog>,
+        log: Option<EditLog>,
     ) {
+        let (recall_log, command_log) = match log {
+            Some(EditLog::Recall(log)) => (Some(log), None),
+            Some(EditLog::Command(log)) => (None, Some(log)),
+            None => (None, None),
+        };
         let admitted = if action == Action::Get {
             self.can_get()
         } else {
@@ -1017,7 +1059,13 @@ impl LiveEditor {
             || matches!(action, Action::Recall(_)) && (self.stage_only || self.has_pending())
         {
             self.recall_blocked(recall_log.as_ref());
+            if let Some(log) = &command_log {
+                log.record(Disposition::Blocked);
+            }
             return;
+        }
+        if let Some(log) = &command_log {
+            log.record(Disposition::Accepted);
         }
         let retained_recall = matches!(
             recall_authorization,
@@ -1065,6 +1113,7 @@ impl LiveEditor {
         }
         let job = Job {
             recall_log: recall_log.clone(),
+            command_log: command_log.clone(),
             control_log: control_log.as_ref().map(|batch| batch.operation.clone()),
             recall_authorization,
             outgoing_draft,
@@ -1134,6 +1183,7 @@ impl LiveEditor {
                     stop,
                     targets,
                     recall_log,
+                    command_log,
                     control_log,
                     superseded: false,
                     program_read: matches!(action, Action::Follow(_)),
@@ -1142,6 +1192,9 @@ impl LiveEditor {
                 });
             }
             Err(error) => {
+                if let Some(log) = command_log {
+                    log.finish(Disposition::Failed);
+                }
                 self.pending.targets = targets;
                 self.pending.log = control_log.and_then(Arc::into_inner);
                 if let Some(log) = recall_log {
@@ -1392,13 +1445,22 @@ impl LiveEditor {
                 if !self.stage_only && !self.pending.targets.is_empty() {
                     ctx.request_repaint();
                 }
+                let stopped = worker.stop.load(Ordering::Acquire);
+                if let Some(log) = &worker.command_log {
+                    log.finish(if stopped || worker.superseded {
+                        Disposition::Cancelled
+                    } else if result.is_ok() {
+                        Disposition::Applied
+                    } else {
+                        Disposition::Failed
+                    });
+                }
                 if worker.action == Action::Send && self.stage_only && result.is_err() {
                     self.needs_get = true;
                     self.pending.targets = worker.targets.clone();
                     self.message = Some(result.map(|_| String::new()));
                     return None;
                 }
-                let stopped = worker.stop.load(Ordering::Acquire);
                 if worker.superseded {
                     if let Some(log) = &worker.recall_log {
                         log.sync(None, Reason::Superseded, Evidence::None);
@@ -1470,6 +1532,9 @@ impl LiveEditor {
             if let Some(batch) = &worker.control_log {
                 batch.record(Disposition::Cancelled, None);
             }
+            if let Some(log) = &worker.command_log {
+                log.finish(Disposition::Cancelled);
+            }
             self.cancel_queued_undo("The PODxt Live attachment changed.");
         }
         if let Some(device) =
@@ -1522,7 +1587,7 @@ impl LiveEditor {
             ctx,
             Some(RecallAuthorization::RetainedDraft),
             None,
-            log,
+            log.map(EditLog::Recall),
         );
     }
 
@@ -1558,16 +1623,26 @@ impl LiveEditor {
             None
         };
         if let Some(reason) = failure {
+            undo.log.finish(Disposition::Cancelled);
             self.message = Some(Err(format!("Undo cancelled. {reason}")));
         } else if self.can_undo() {
-            self.start(Action::Undo, device, ctx);
+            self.start_job(
+                Action::Undo,
+                device,
+                ctx,
+                None,
+                None,
+                Some(EditLog::Command(undo.log)),
+            );
         } else if self
             .session
             .as_ref()
             .is_some_and(|active| active.current.tone == undo.snapshot.tone)
         {
+            undo.log.finish(Disposition::Applied);
             self.message = Some(Ok("No live edits to restore.".into()));
         } else {
+            undo.log.finish(Disposition::Cancelled);
             self.message = Some(Err(
                 "Undo cancelled. The playing tone has differences Undo cannot restore.".into(),
             ));
@@ -1575,7 +1650,8 @@ impl LiveEditor {
     }
 
     fn cancel_queued_undo(&mut self, reason: &str) {
-        if self.queued_undo.take().is_some() {
+        if let Some(undo) = self.queued_undo.take() {
+            undo.log.finish(Disposition::Cancelled);
             self.message = Some(Err(format!("Undo cancelled. {reason}")));
         }
     }
@@ -1597,21 +1673,33 @@ impl LiveEditor {
     }
 
     fn request_undo(&mut self, device: &detection::DeviceKey, ctx: &egui::Context) {
+        let log = self.command_log(PodxtAction::UndoLiveEdits);
         if !self.can_request_undo(device) {
+            log.record(Disposition::Blocked);
             return;
         }
         self.clear_recall_confirmation();
         self.pending.clear(Disposition::Cancelled);
         if self.worker.is_some() {
             let active = self.session.as_ref().expect("Undo request has a snapshot");
+            log.record(Disposition::Queued);
             self.queued_undo = Some(QueuedUndo {
                 device: device.clone(),
                 snapshot: active.original.clone(),
+                log,
             });
             ctx.request_repaint();
         } else if self.can_undo() {
-            self.start(Action::Undo, device, ctx);
+            self.start_job(
+                Action::Undo,
+                device,
+                ctx,
+                None,
+                None,
+                Some(EditLog::Command(log)),
+            );
         } else {
+            log.finish(Disposition::Applied);
             self.message = Some(Ok("Pending live edits discarded.".into()));
         }
     }
@@ -1634,9 +1722,15 @@ impl LiveEditor {
             && Self::admitted_on(available, true, Action::Get)
     }
 
-    pub(super) fn get(&mut self, device: &detection::DeviceKey, ctx: &egui::Context) {
+    pub(super) fn get(
+        &mut self,
+        device: &detection::DeviceKey,
+        ctx: &egui::Context,
+        command: Option<PodxtAction>,
+    ) {
+        let log = command.map(|action| EditLog::Command(self.command_log(action)));
         if self.can_get() {
-            self.start(Action::Get, device, ctx);
+            self.start_job(Action::Get, device, ctx, None, None, log);
         }
     }
 
@@ -1697,7 +1791,7 @@ impl LiveEditor {
                 ctx,
                 cache.map(RecallAuthorization::Cached),
                 None,
-                log,
+                log.map(EditLog::Recall),
             );
         } else {
             self.recall_blocked(log.as_ref());
@@ -1713,7 +1807,8 @@ impl LiveEditor {
             .as_ref()
             .and_then(|pending| pending.log.as_ref())
         {
-            log.button(Disposition::Cancelled);
+            log.operation()
+                .podxt_action(PodxtAction::CancelChannelSwitch, Disposition::Cancelled);
         }
         self.dismiss_recall_confirmation(Reason::Cancelled);
         self.message = Some(Ok("Kept the playing tone.".into()));
@@ -1729,7 +1824,8 @@ impl LiveEditor {
             log,
         } = self.recall_confirmation.take()?;
         if let Some(log) = &log {
-            log.button(Disposition::Accepted);
+            log.operation()
+                .podxt_action(PodxtAction::ConfirmChannelSwitch, Disposition::Accepted);
         }
         if attachment == *device
             && !self.stage_only
@@ -1811,7 +1907,7 @@ impl LiveEditor {
                     ui.ctx(),
                     Some(RecallAuthorization::Confirmed(confirmation)),
                     None,
-                    log,
+                    log.map(EditLog::Recall),
                 );
             }
         });
@@ -1982,7 +2078,15 @@ impl LiveEditor {
             .clicked()
             && let Some(device) = device
         {
-            self.start(Action::Send, device, ui.ctx());
+            let log = self.command_log(PodxtAction::ApplyStagedEdits);
+            self.start_job(
+                Action::Send,
+                device,
+                ui.ctx(),
+                None,
+                None,
+                Some(EditLog::Command(log)),
+            );
         }
         if ui
             .add_enabled(
@@ -1994,10 +2098,19 @@ impl LiveEditor {
         {
             self.request_undo(device, ui.ctx());
         }
-        if self.queued_undo.is_some() && ui.button("Cancel pending Undo").clicked() {
+        if self.queued_undo.is_some()
+            && ui
+                .button("Cancel pending Undo")
+                .podxt_cancelled(PodxtAction::CancelLiveUndo)
+        {
             self.cancel_queued_undo("The pending restore was cancelled.");
         }
-        if self.stage_only && self.has_pending() && ui.button("Discard staged edits").clicked() {
+        if self.stage_only
+            && self.has_pending()
+            && ui
+                .button("Discard staged edits")
+                .podxt_clicked(PodxtAction::DiscardStagedEdits)
+        {
             self.discard_staged();
         }
     }

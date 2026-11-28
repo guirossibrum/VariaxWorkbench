@@ -1,8 +1,10 @@
 use super::*;
-use variax_workbench::pod_preset::Library;
+use variax_workbench::{pod_preset::Library, session_log::Disposition};
 
+mod diagnostics;
 #[cfg(feature = "usb")]
 mod live_panel;
+use diagnostics::{PodxtAction, PodxtClick};
 mod locker;
 mod parameter_panel;
 mod stage;
@@ -555,10 +557,16 @@ impl PodxtEditor {
                 .show(ctx, |ui| {
                     ui.label("Closing discards the staged Tone Locker changes.");
                     ui.horizontal(|ui| {
-                        if ui.button("Keep working").clicked() {
+                        if ui
+                            .button("Keep working")
+                            .podxt_cancelled(PodxtAction::KeepEditingOnClose)
+                        {
                             services.close = CloseResult::Cancelled;
                         }
-                        if ui.button("Discard staged changes").clicked() {
+                        if ui
+                            .button("Discard staged changes")
+                            .podxt_clicked(PodxtAction::DiscardLockerChangesOnClose)
+                        {
                             self.live.discard_locker();
                             services.finish_close_if(!self.needs_close());
                         }
@@ -574,10 +582,16 @@ impl PodxtEditor {
                 .show(ctx, |ui| {
                     ui.label("Closing discards the staged edits to the PODxt tone.");
                     ui.horizontal(|ui| {
-                        if ui.button("Keep editing").clicked() {
+                        if ui
+                            .button("Keep editing")
+                            .podxt_cancelled(PodxtAction::KeepEditingOnClose)
+                        {
                             services.close = CloseResult::Cancelled;
                         }
-                        if ui.button("Discard staged edits").clicked() {
+                        if ui
+                            .button("Discard staged edits")
+                            .podxt_clicked(PodxtAction::DiscardStagedEditsOnClose)
+                        {
                             self.live.discard_staged();
                             services.finish_close_if(!self.needs_close());
                         }
@@ -617,10 +631,16 @@ impl PodxtEditor {
                                 format!("Closing discards {count} retained PODxt channel drafts.")
                             });
                             ui.horizontal(|ui| {
-                                if ui.button("Keep drafts").clicked() {
+                                if ui
+                                    .button("Keep drafts")
+                                    .podxt_cancelled(PodxtAction::KeepEditingOnClose)
+                                {
                                     services.close = CloseResult::Cancelled;
                                 }
-                                if ui.button("Discard drafts and close").clicked() {
+                                if ui
+                                    .button("Discard drafts and close")
+                                    .podxt_clicked(PodxtAction::DiscardDraftsOnClose)
+                                {
                                     // Quit may still be cancelled by another tab or recording.
                                     services.close = CloseResult::Ready;
                                 }
@@ -669,13 +689,13 @@ impl PodxtEditor {
                     let response = ui.button("Keep editing");
                     #[cfg(test)]
                     services.prompt_buttons.insert("cancel", response.rect);
-                    if response.clicked() {
+                    if response.podxt_cancelled(PodxtAction::KeepEditingOnClose) {
                         cancel = true;
                     }
                     let response = ui.button("Discard this tone");
                     #[cfg(test)]
                     services.prompt_buttons.insert("discard", response.rect);
-                    if response.clicked() {
+                    if response.podxt_clicked(PodxtAction::DiscardToneOnClose) {
                         discard = true;
                     }
                 });
@@ -683,7 +703,7 @@ impl PodxtEditor {
         if cancel {
             services.close = CloseResult::Cancelled;
         } else if save_continue {
-            if self.save_next_dirty_pod(services) {
+            if self.save_next_dirty_pod(ctx, services) {
                 services.finish_close_if(!self.needs_close());
             }
         } else if discard && self.discard_next_dirty_pod() {
@@ -723,17 +743,17 @@ impl PodxtEditor {
                     let response = ui.button("Apply and continue…");
                     #[cfg(test)]
                     services.prompt_buttons.insert("amp-apply", response.rect);
-                    apply = response.clicked();
+                    apply = response.podxt_clicked(PodxtAction::ApplyPendingAmpOnClose);
                     let response = ui.button("Discard AMP choice");
                     #[cfg(test)]
                     services.prompt_buttons.insert("amp-discard", response.rect);
-                    discard = response.clicked();
+                    discard = response.podxt_clicked(PodxtAction::DiscardPendingAmpOnClose);
                     let response = ui.button("Keep editing");
                     #[cfg(test)]
                     services
                         .prompt_buttons
                         .insert("amp-keep-editing", response.rect);
-                    keep_editing = response.clicked();
+                    keep_editing = response.podxt_cancelled(PodxtAction::KeepEditingOnClose);
                 });
             });
 
@@ -786,19 +806,19 @@ impl PodxtEditor {
                     services
                         .prompt_buttons
                         .insert("eq-reset-quit-apply", response.rect);
-                    apply = response.clicked();
+                    apply = response.podxt_clicked(PodxtAction::ApplyPendingEqResetOnClose);
                     let response = ui.button("Discard EQ reset");
                     #[cfg(test)]
                     services
                         .prompt_buttons
                         .insert("eq-reset-quit-discard", response.rect);
-                    discard = response.clicked();
+                    discard = response.podxt_clicked(PodxtAction::DiscardPendingEqResetOnClose);
                     let response = ui.button("Keep editing");
                     #[cfg(test)]
                     services
                         .prompt_buttons
                         .insert("eq-reset-quit-keep", response.rect);
-                    keep_editing = response.clicked();
+                    keep_editing = response.podxt_cancelled(PodxtAction::KeepEditingOnClose);
                 });
             });
         if apply {
@@ -837,18 +857,18 @@ impl PodxtEditor {
                     let response = ui.button("Keep editing");
                     #[cfg(test)]
                     services.prompt_buttons.insert("cancel", response.rect);
-                    cancel = response.clicked();
+                    cancel = response.podxt_cancelled(PodxtAction::KeepEditingOnClose);
                     let response = ui.button("Discard bank edits");
                     #[cfg(test)]
                     services.prompt_buttons.insert("discard", response.rect);
-                    discard = response.clicked();
+                    discard = response.podxt_clicked(PodxtAction::DiscardBankOnClose);
                 });
             });
         if cancel {
             services.close = CloseResult::Cancelled;
         } else if save_continue {
             let index = self.pod_library.first_dirty().unwrap_or(0);
-            if self.write_pod_copy(services, index) {
+            if self.logged_pod_copy(ctx, services, Some(index), PodxtAction::SaveBankAndClose) {
                 services.finish_close_if(!self.needs_close());
             }
         } else if discard {
@@ -869,11 +889,17 @@ impl PodxtEditor {
         }
     }
 
-    pub(super) fn save_next_dirty_pod(&mut self, services: &mut EditorServices<'_>) -> bool {
-        if let Some(index) = self.pod_library.first_dirty() {
-            return self.write_pod_copy(services, index);
-        }
-        false
+    fn save_next_dirty_pod(
+        &mut self,
+        ctx: &egui::Context,
+        services: &mut EditorServices<'_>,
+    ) -> bool {
+        self.logged_pod_copy(
+            ctx,
+            services,
+            self.pod_library.first_dirty(),
+            PodxtAction::SaveToneAndClose,
+        )
     }
 
     pub(super) fn discard_next_dirty_pod(&mut self) -> bool {
@@ -1080,7 +1106,7 @@ impl PodxtEditor {
                         self.apply_pod_name();
                     }
                     if self.pod_button(ui, "save-pod", "Save copy…") {
-                        self.save_pod_tone(services);
+                        self.save_copy(ui.ctx(), services);
                     }
                     if self.pod_button_enabled(ui, "revert-pod", "Revert", self.pod_can_revert()) {
                         self.pod_revert_confirm = true;
@@ -2944,7 +2970,10 @@ impl PodxtEditor {
             .show_ui(ui, |ui| {
                 for sample in PracticeTone::ALL {
                     let response = ui.selectable_label(false, sample.label());
-                    if response.clicked() {
+                    if response.podxt_clicked(match sample {
+                        PracticeTone::AmpAndEffects => PodxtAction::PracticeAmpAndEffects,
+                        PracticeTone::StompboxCollection => PodxtAction::PracticeStompboxCollection,
+                    }) {
                         chosen = Some(sample);
                     }
                     #[cfg(test)]
@@ -3742,15 +3771,26 @@ impl PodxtEditor {
         }
     }
 
-    pub(super) fn save_pod_tone(&mut self, services: &mut EditorServices<'_>) {
-        let Some(index) = self.pod_selected else {
+    fn logged_pod_copy(
+        &mut self,
+        ctx: &egui::Context,
+        services: &mut EditorServices<'_>,
+        index: Option<usize>,
+        action: PodxtAction,
+    ) -> bool {
+        let operation = diagnostics::operation(ctx);
+        let outcome = if let Some(index) = index {
+            operation.podxt_action(action, Disposition::Accepted);
+            self.write_pod_copy(services, index)
+        } else {
             self.pod_message = "Select a tone before saving a copy.".into();
-            return;
+            Disposition::Blocked
         };
-        self.write_pod_copy(services, index);
+        operation.podxt_action(action, outcome);
+        outcome == Disposition::Applied
     }
 
-    fn write_pod_copy(&mut self, services: &mut EditorServices<'_>, index: usize) -> bool {
+    fn write_pod_copy(&mut self, services: &mut EditorServices<'_>, index: usize) -> Disposition {
         if let Some(bundle) = &self.pod_bundle {
             let name = if bundle.as_bytes().get(8..12) == Some(b"L6CO") {
                 "PODxt Live Collection.l6c"
@@ -3759,7 +3799,7 @@ impl PodxtEditor {
             };
             let Some(path) = services.dialogs.save_pod_tone(name) else {
                 self.pod_message = "Save cancelled. No file was written.".into();
-                return false;
+                return Disposition::Cancelled;
             };
             match bundle.save_copy(&path) {
                 Ok(()) => {
@@ -3775,11 +3815,11 @@ impl PodxtEditor {
                         "Saved a new bank/collection copy at {}. Existing files were not replaced. Nothing was sent.",
                         path.display()
                     );
-                    return true;
+                    return Disposition::Applied;
                 }
                 Err(error) => {
                     self.pod_message = error.detail();
-                    return false;
+                    return Disposition::Failed;
                 }
             }
         }
@@ -3789,11 +3829,11 @@ impl PodxtEditor {
             .map(|tone| (tone.as_bytes().to_vec(), suggested_tone_name(tone.name())))
         else {
             self.pod_message = "Select a tone before saving a copy.".into();
-            return false;
+            return Disposition::Blocked;
         };
         let Some(path) = services.dialogs.save_pod_tone(&suggested) else {
             self.pod_message = "Save cancelled. No file was written.".into();
-            return false;
+            return Disposition::Cancelled;
         };
         match Session::initial_rig().save_pod_copy(RoleKind::Pod, &path, &bytes) {
             Ok(()) => match self.pod_library.note_saved(index) {
@@ -3802,16 +3842,16 @@ impl PodxtEditor {
                         "Saved a new copy at {}. Existing files were not replaced. Nothing was sent.",
                         path.display()
                     );
-                    true
+                    Disposition::Applied
                 }
                 Err(error) => {
                     self.pod_message = error.detail();
-                    false
+                    Disposition::Failed
                 }
             },
             Err(error) => {
                 self.pod_message = rejection_text(&error);
-                false
+                Disposition::Failed
             }
         }
     }
@@ -3820,14 +3860,17 @@ impl PodxtEditor {
 impl PodxtEditor {
     fn show_new_documents(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>) {
         ui.horizontal_wrapped(|ui| {
-            if ui.button("New tone").clicked() {
+            if ui.button("New tone").podxt_clicked(PodxtAction::NewTone) {
                 match pod_preset::PodTone::new_podxt_tone("New Tone") {
                     Ok(tone) => self.open_stage_document(tone.into_bytes()),
                     Err(error) => self.pod_message = error.detail(),
                 }
             }
-            for (label, fixed) in [("New bundle", true), ("New collection", false)] {
-                if ui.button(label).clicked() {
+            for (label, fixed, command) in [
+                ("New bundle", true, PodxtAction::NewBundle),
+                ("New collection", false, PodxtAction::NewCollection),
+            ] {
+                if ui.button(label).podxt_clicked(command) {
                     match pod_preset::new_podxt_bundle(fixed) {
                         Ok(bundle) => self.open_stage_document(bundle.as_bytes().to_vec()),
                         Err(error) => self.pod_message = error.detail(),
@@ -3855,24 +3898,24 @@ impl PodxtEditor {
                         Some((location, tone.name().to_owned()))
                     })
                     .collect();
-                services.request_picker::<Self>(
+                diagnostics::pick(
+                    services,
                     ui.ctx(),
+                    PodxtAction::ExportFileToneList,
                     PickRequest::SaveTone {
                         name: "PODxt Tones.html".into(),
                     },
                     move |editor, path, _| {
-                        if let Some(path) = path {
-                            let result = pod_preset::save_podxt_html(
-                                &path,
-                                entries
-                                    .iter()
-                                    .map(|(location, name)| (location.as_str(), name.as_str())),
-                            );
-                            editor.pod_message = match result {
-                                Ok(()) => "Exported tone list.".into(),
-                                Err(error) => error.detail(),
-                            };
-                        }
+                        let result = pod_preset::save_podxt_html(
+                            &path,
+                            entries
+                                .iter()
+                                .map(|(location, name)| (location.as_str(), name.as_str())),
+                        );
+                        editor.pod_message = match result {
+                            Ok(()) => "Exported tone list.".into(),
+                            Err(error) => error.detail(),
+                        };
                     },
                 );
             }
@@ -3970,8 +4013,8 @@ impl FamilyTab for PodxtEditor {
         }
         (&self.pod_message, None)
     }
-    fn save_copy(&mut self, _ctx: &egui::Context, services: &mut EditorServices<'_>) {
-        self.save_pod_tone(services);
+    fn save_copy(&mut self, ctx: &egui::Context, services: &mut EditorServices<'_>) {
+        self.logged_pod_copy(ctx, services, self.pod_selected, PodxtAction::SaveCopy);
     }
     fn observe_device(&mut self, device: Option<&tabs::DeviceTab>) {
         self.stage.observe(device);

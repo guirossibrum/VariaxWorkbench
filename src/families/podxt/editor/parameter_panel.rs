@@ -204,6 +204,7 @@ impl PodxtEditor {
                 });
             }
             if self.pod_button(ui, "apply-metadata", "Apply metadata") {
+                diagnostics::record(ui.ctx(), PodxtAction::ApplyMetadata, Disposition::Accepted);
                 let draft = self
                     .parameter_panel
                     .metadata
