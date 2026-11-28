@@ -61,8 +61,20 @@ impl EditorServices<'_> {
         request: PickRequest,
         complete: impl FnOnce(&mut E, Option<PathBuf>, &mut EditorServices<'_>) + 'static,
     ) -> bool {
+        self.request_picker_with_discard::<E>(ctx, request, complete, || {})
+    }
+
+    /// Supply a completion for a discarded result whose editor is unavailable.
+    pub fn request_picker_with_discard<E: FamilyTab>(
+        &mut self,
+        ctx: &egui::Context,
+        request: PickRequest,
+        complete: impl FnOnce(&mut E, Option<PathBuf>, &mut EditorServices<'_>) + 'static,
+        discard: impl FnOnce() + 'static,
+    ) -> bool {
         let action = PickerAction::Tab {
             id: self.tab,
+            discard: Box::new(discard),
             complete: Box::new(move |editor, path, services| {
                 let editor = (editor as &mut dyn std::any::Any)
                     .downcast_mut::<E>()
