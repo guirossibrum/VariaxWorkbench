@@ -1501,6 +1501,7 @@ impl DetectionService {
         };
         #[cfg(not(test))]
         let operation_job = job.clone();
+        let companion = Arc::clone(&bridge.companion);
         let submitted = bridge.companion.submit(
             &key,
             None,
@@ -1518,9 +1519,26 @@ impl DetectionService {
                         simulated
                     }
                 };
+                if matches!(
+                    &outcome,
+                    Outcome::Finished {
+                        guitar: Guitar::Silent
+                            | Guitar::Unverified(_)
+                            | Guitar::Unavailable(_)
+                            | Guitar::CleanupFailed
+                            | Guitar::DriverUnbound(_),
+                        ..
+                    }
+                ) && !cancelled()
+                {
+                    // Stop queued work for an old key before the inventory
+                    // frame publishes the observed loss or change.
+                    companion.retire_guitar_after_identity();
+                }
                 Completed {
                     cleanup_failed: linux_guitar_watch::needs_cleanup(&outcome),
                     result: outcome,
+                    retired_diagnostic: false,
                 }
             },
         );

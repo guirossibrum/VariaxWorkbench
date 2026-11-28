@@ -1104,6 +1104,7 @@ fn follow_on_rig(
     Completed {
         result,
         cleanup_failed: cleanup_uncertain.get(),
+        retired_diagnostic: false,
     }
 }
 

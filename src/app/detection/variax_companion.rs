@@ -22,9 +22,16 @@ pub(in crate::editor) enum Operation {
 pub(in crate::editor) struct Completed<T> {
     pub result: T,
     pub cleanup_failed: bool,
+    pub retired_diagnostic: bool,
 }
 
-type Run = Box<dyn FnOnce(&DeviceLock, &AtomicBool, &dyn Fn() -> bool) -> bool + Send>;
+struct Publication {
+    cleanup_failed: bool,
+    retired_diagnostic: bool,
+    send: Box<dyn FnOnce()>,
+}
+
+type Run = Box<dyn FnOnce(&DeviceLock, &AtomicBool, &dyn Fn() -> bool) -> Publication + Send>;
 
 struct Job {
     operation: Operation,
@@ -111,6 +118,14 @@ impl Dispatch {
         self.changed.notify_all();
     }
 
+    pub(super) fn retire_guitar_after_identity(&self) {
+        let mut state = self.state.lock().expect("Variax companion");
+        if state.guitar.is_some() {
+            state.invalidated = state.guitar.clone();
+            Self::replace_guitar(&mut state, None);
+        }
+    }
+
     pub(in crate::editor) fn is_current(&self, guitar: &DeviceKey) -> bool {
         let state = self.state.lock().expect("Variax companion");
         !state.failed && state.guitar.as_ref() == Some(guitar)
@@ -160,22 +175,24 @@ impl Dispatch {
         if state.failed {
             return Err("Variax interface release failed. Reconnect PODxt Live USB.".into());
         }
+        if state.parent.as_ref() != Some(parent) || state.stopping {
+            return Ok(None);
+        }
         if let Some(guitar) = guitar
             && (state.guitar.as_ref() != Some(guitar) || &guitar.attachment != parent)
         {
             return Err("The verified guitar attachment changed.".into());
         }
-        if state.parent.as_ref() != Some(parent) || state.stopping {
-            return Ok(None);
-        }
         let active = state.active.as_ref();
-        if operation == Operation::Identity && (active.is_some() || !state.queue.is_empty())
+        if operation == Operation::Identity
+            && (active.is_some_and(|job| job.operation != Operation::Follow)
+                || !state.queue.is_empty())
             || active.is_some_and(|job| job.operation == operation)
             || state.queue.iter().any(|job| job.operation == operation)
         {
             return Ok(None);
         }
-        if operation == Operation::Sweep
+        if matches!(operation, Operation::Sweep | Operation::Identity)
             && let Some(active) = active
             && active.operation == Operation::Follow
         {
@@ -188,8 +205,13 @@ impl Dispatch {
             stop,
             run: Box::new(move |rig, stop, cancelled| {
                 let completed = run(rig, stop, cancelled);
-                let _ = send.send(completed.result);
-                completed.cleanup_failed
+                Publication {
+                    cleanup_failed: completed.cleanup_failed,
+                    retired_diagnostic: completed.retired_diagnostic,
+                    send: Box::new(move || {
+                        let _ = send.send(completed.result);
+                    }),
+                }
             }),
         };
         if operation == Operation::Sweep {
@@ -256,16 +278,28 @@ impl Dispatch {
             }
             state.active = Some(Active {
                 operation: job.operation,
-                guitar: job.guitar,
+                guitar: job.guitar.clone(),
                 stop: Arc::clone(&job.stop),
             });
             drop(state);
             let should_stop = || job.stop.load(Ordering::Acquire) || cancelled();
-            let failed = (job.run)(rig, &job.stop, &should_stop);
+            let publication = (job.run)(rig, &job.stop, &should_stop);
             state = self.state.lock().expect("Variax companion");
             state.active = None;
-            if failed {
-                state.failed = true;
+            state.failed |= publication.cleanup_failed;
+
+            let still_current = job
+                .guitar
+                .as_ref()
+                .is_none_or(|key| state.guitar.as_ref() == Some(key));
+            let current_result = still_current
+                && (job.operation == Operation::Follow || !state.stopping && !should_stop());
+            if current_result || publication.cleanup_failed || publication.retired_diagnostic {
+                // A waiter can submit again only after the previous mode has
+                // been retired and any failed cleanup has been latched.
+                (publication.send)();
+            }
+            if state.failed {
                 break;
             }
         }
@@ -360,6 +394,7 @@ mod tests {
                         Completed {
                             result: (),
                             cleanup_failed: false,
+                            retired_diagnostic: false,
                         }
                     },
                 )
@@ -367,18 +402,26 @@ mod tests {
                 .unwrap();
             started.recv_timeout(WAIT).unwrap();
 
+            let identity_released = Arc::clone(&follow_released);
             let identity = companion
                 .submit(
                     &parent,
                     None,
                     Operation::Identity,
                     Arc::default(),
-                    |_, _, _| -> Completed<()> {
-                        panic!("identity must leave active Follow alone")
+                    move |_, _, _| {
+                        assert!(identity_released.load(Ordering::Acquire));
+                        Completed {
+                            result: (),
+                            cleanup_failed: false,
+                            retired_diagnostic: false,
+                        }
                     },
                 )
+                .unwrap()
                 .unwrap();
-            assert!(identity.is_none());
+            follow.recv_timeout(WAIT).unwrap();
+            identity.recv_timeout(WAIT).unwrap();
 
             let sweep = companion
                 .submit(
@@ -391,16 +434,39 @@ mod tests {
                         Completed {
                             result: (),
                             cleanup_failed: false,
+                            retired_diagnostic: false,
                         }
                     },
                 )
                 .unwrap()
                 .unwrap();
-            follow.recv_timeout(WAIT).unwrap();
             sweep.recv_timeout(WAIT).unwrap();
 
+            let (ready, started) = mpsc::channel();
+            let retiring = companion
+                .submit(
+                    &parent,
+                    Some(&guitar),
+                    Operation::Sweep,
+                    Arc::default(),
+                    move |_, _, stop| {
+                        ready.send(()).unwrap();
+                        while !stop() {
+                            std::thread::yield_now();
+                        }
+                        Completed {
+                            result: "restore diagnostic",
+                            cleanup_failed: false,
+                            retired_diagnostic: true,
+                        }
+                    },
+                )
+                .unwrap()
+                .unwrap();
+            started.recv_timeout(WAIT).unwrap();
             companion.observe_presence(Notice::Disconnected);
             companion.register(Some(guitar.clone()));
+            assert_eq!(retiring.recv_timeout(WAIT).unwrap(), "restore diagnostic");
             assert!(!companion.is_current(&guitar));
             assert!(
                 companion
@@ -428,12 +494,12 @@ mod tests {
                     |_, _, _| Completed {
                         result: (),
                         cleanup_failed: true,
+                        retired_diagnostic: false,
                     },
                 )
                 .unwrap()
                 .unwrap();
             failure.recv_timeout(WAIT).unwrap();
-            assert!(runner.join().unwrap().is_err());
             assert!(
                 companion
                     .submit(
@@ -447,6 +513,7 @@ mod tests {
                     )
                     .is_err()
             );
+            assert!(runner.join().unwrap().is_err());
         });
     }
 }

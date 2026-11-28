@@ -58,7 +58,7 @@ impl Input {
             raw[..name.len()].copy_from_slice(name.as_bytes());
         }
         let mut reply = vec![0xf0, 0, 1, 0x0c, 7, 4, 0x3c];
-        for word in raw.chunks_exact(3) {
+        for word in raw.as_chunks::<3>().0 {
             let value = u32::from_be_bytes([0, word[0], word[1], word[2]]);
             reply.extend((0..6).map(|nibble| ((value >> (nibble * 4)) & 15) as u8));
         }

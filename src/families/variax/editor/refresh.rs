@@ -820,15 +820,22 @@ fn read_on_companion(
                     paired_sweep_fixture::Input::finish,
                 )
             };
+            let retired_diagnostic = match &result {
+                Ok(capture) => {
+                    cleanup_diagnostic(&capture.restore, capture.release_error.as_deref()).is_some()
+                }
+                Err(failure) => failure.diagnostic.is_some(),
+            };
             Completed {
                 result,
                 cleanup_failed,
+                retired_diagnostic,
             }
         },
     );
     match submitted {
         Ok(Some(result)) => Some(result.recv().unwrap_or_else(|_| {
-            Err("The shared Variax download was cancelled before opening.".into())
+            Err("The shared Variax download was cancelled or its attachment changed.".into())
         })),
         Ok(None) if companion.owns(&attachment.key.attachment) => {
             Some(Err("The shared Variax interface is busy.".into()))
@@ -1789,6 +1796,9 @@ pub(super) mod tests {
             ))
         };
         editor.start_refresh(interrupted, false);
+        // Leave the completed transport result uncollected, then retire this
+        // attachment. This exercises cleanup reporting, not rejection before open.
+        wait_for_worker(editor);
         let profiles = crate::editor::registry::DEVICE_PROFILES;
         rig.report_guitar_disconnect(&old.device.key, profiles)
             .unwrap();
