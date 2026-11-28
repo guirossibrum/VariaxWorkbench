@@ -432,6 +432,8 @@ pub enum DragKind {
 
 /// A gesture. The value is the proposed position or angle, already clamped.
 /// The caller stores it, including grouping one drag into one undo step.
+/// Indices identify the logical pickup slots when set with
+/// [`BodyCanvas::pickup_slots`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum BodyEvent {
     DragStarted {
@@ -473,6 +475,7 @@ pub struct PickupSprite<'a> {
 pub struct BodyCanvas<'a> {
     body: &'a UiImage,
     pickups: &'a [PickupSprite<'a>],
+    pickup_slots: Option<&'a [Pickup]>,
     /// One unmultiplied RGBA buffer per pickup, in pickup order.
     alphas: &'a [Option<&'a [u8]>],
     placement: PickupPlacement,
@@ -496,10 +499,27 @@ impl<'a> BodyCanvas<'a> {
         Self {
             body,
             pickups,
+            pickup_slots: None,
             alphas: &[],
             placement: PickupPlacement::default(),
             interactive: true,
         }
+    }
+
+    /// Identify the pickup represented by each sprite. Pass the slots in the
+    /// same order as the sprites, omitting the slot of any missing sprite.
+    /// Without a mapping, events use the sprite slice order.
+    pub fn pickup_slots(mut self, slots: &'a [Pickup]) -> Self {
+        assert_eq!(slots.len(), self.pickups.len());
+        assert!(
+            slots.len() <= 2
+                && !matches!(
+                    slots,
+                    [Pickup::First, Pickup::First] | [Pickup::Second, Pickup::Second]
+                )
+        );
+        self.pickup_slots = Some(slots);
+        self
     }
 
     /// Per-pickup hit pixels, in pickup order. Each buffer is unmultiplied
@@ -575,6 +595,7 @@ impl<'a> BodyCanvas<'a> {
                     art_rect,
                     placed: &placed,
                     pickups: self.pickups,
+                    pickup_slots: self.pickup_slots,
                     alphas: self.alphas,
                     placement,
                     scale,
@@ -808,6 +829,7 @@ struct Gesture<'a> {
     art_rect: Rect,
     placed: &'a [SpriteHit],
     pickups: &'a [PickupSprite<'a>],
+    pickup_slots: Option<&'a [Pickup]>,
     alphas: &'a [Option<&'a [u8]>],
     placement: PickupPlacement,
     scale: f32,
@@ -860,10 +882,16 @@ fn interact(ui: &mut egui::Ui, gesture: &Gesture<'_>, events: &mut Vec<BodyEvent
         art_rect,
         placed,
         pickups,
+        pickup_slots,
         alphas,
         placement,
         scale,
     } = *gesture;
+    let logical_index = |sprite_index| match pickup_slots.map(|slots| slots[sprite_index]) {
+        Some(Pickup::First) => 0,
+        Some(Pickup::Second) => 1,
+        None => sprite_index,
+    };
     let fine = ui.input(|input| input.modifiers.ctrl);
     let pointer = response.interact_pointer_pos();
     let hover = pointer.and_then(|pos| locate(pos, placed, pickups, alphas, placement, scale));
@@ -918,6 +946,7 @@ fn interact(ui: &mut egui::Ui, gesture: &Gesture<'_>, events: &mut Vec<BodyEvent
         let pos = ui.input(|input| input.pointer.press_origin()).or(pointer);
         if let Some(pos) = pos {
             if let Some((index, _)) = locate(pos, placed, pickups, alphas, placement, scale) {
+                let index = logical_index(index);
                 events.push(BodyEvent::PickupClicked { index });
                 if let Some(pickup) = Pickup::from_index(index) {
                     record(ui, SharedWidget::PickupSelect { pickup });
@@ -942,7 +971,7 @@ fn interact(ui: &mut egui::Ui, gesture: &Gesture<'_>, events: &mut Vec<BodyEvent
             let inches = pickups[index].position_inches;
             let degrees = pickups[index].angle_degrees;
             let mut drag = ActiveDrag {
-                index,
+                index: logical_index(index),
                 kind,
                 press: origin,
                 origin_inches: inches,
@@ -959,7 +988,10 @@ fn interact(ui: &mut egui::Ui, gesture: &Gesture<'_>, events: &mut Vec<BodyEvent
                     source_pixels(pickups[index].image, placement),
                 ),
             };
-            events.push(BodyEvent::DragStarted { index, kind });
+            events.push(BodyEvent::DragStarted {
+                index: drag.index,
+                kind,
+            });
             if let Some(event) = step_drag(ui, &mut drag, now, fine) {
                 events.push(event);
             }
@@ -977,8 +1009,9 @@ fn interact(ui: &mut egui::Ui, gesture: &Gesture<'_>, events: &mut Vec<BodyEvent
         && let Some(pos) = pos
         && let Some((index, _)) = locate(pos, placed, pickups, alphas, placement, scale)
     {
-        events.push(BodyEvent::PickupToggled { index });
-        if let Some(pickup) = Pickup::from_index(index) {
+        let slot = logical_index(index);
+        events.push(BodyEvent::PickupToggled { index: slot });
+        if let Some(pickup) = Pickup::from_index(slot) {
             let old = pickups[index].enabled;
             record(
                 ui,

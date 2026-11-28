@@ -31,6 +31,7 @@ fn click_hd_editor(context: &egui::Context, app: &mut Workbench, id: &'static st
             | "apply-hd-type10-choice"
             | "discard-hd-type10-choice"
             | "save-hd-copy"
+            | "Ducking"
             | "load-hd-file"
             | "hd-type9-choice-option-0"
             | "hd-type9-choice-option-1"
@@ -3187,6 +3188,13 @@ fn exercise_hd_editor_explicit_replacement_lifecycle(
 ) {
     let (context, mut app) = app();
     context.style_mut(|style| style.animation_time = 0.0);
+    let directory = tempfile::tempdir().unwrap();
+    let (log, guard) = session_log::SessionLog::open_lossless_for_test(
+        Some(directory.path().join("logs")),
+        session_log::Severity::Trace,
+    );
+    app.hd_mut().session_log = Some(log.clone());
+
     let source_document = app.variax().document.as_ref().unwrap().as_bytes().to_vec();
     let mut original = sample_hd_editor_preset();
     let block = pod_preset::H5EP_HEADER_BYTES + 0x428;
@@ -3293,7 +3301,6 @@ fn exercise_hd_editor_explicit_replacement_lifecycle(
         app.hd().hd_buttons.get(button_id),
         app.hd().hd_scroll_area
     );
-    let directory = tempfile::tempdir().unwrap();
     let blocked = directory.path().join("blocked-directory");
     std::fs::create_dir(&blocked).unwrap();
     let collision = directory.path().join("existing.5xe");
@@ -3333,8 +3340,35 @@ fn exercise_hd_editor_explicit_replacement_lifecycle(
     let reopened = pod_preset::OpaqueH5epPreset::parse(written).unwrap();
     assert_eq!(reopened.effect_model_id(0), Some(target_model));
     assert!(reopened.trailing_bytes().is_empty());
-    assert!(app.variax().read_worker.is_none());
+    assert_hd_offline(&mut app);
     assert!(!hardware_gates::is_locked(Gate::CurrentSettingsRead));
+
+    drop(guard);
+    let (raw, rows) = hd_log_rows(&log);
+    let group = match targets {
+        HdExplicitReplacementTargets {
+            distortion: Some(_),
+            ..
+        } => "distortion",
+        HdExplicitReplacementTargets {
+            dynamics: Some(_), ..
+        } => "dynamics",
+        HdExplicitReplacementTargets {
+            reverb: Some(_), ..
+        } => "reverb",
+        _ => "fixed",
+    };
+    assert_hd_action(
+        &rows,
+        serde_json::json!({
+            "kind": "hd500x_editor", "id": "edit", "edit": "apply", "input": "pointer",
+            "surface": "editor", "field": "default_model", "group": group, "slot": 0,
+            "old": { "kind": "model", "value": 0x0205_000c },
+            "new": { "kind": "model", "value": target_model },
+        }),
+        "applied",
+    );
+    assert!(!raw.contains(message_label) && !raw.contains(output_name));
 }
 
 #[test]
@@ -3712,7 +3746,13 @@ fn hd_editor_explicit_default_replacements_stages_reverts_saves_and_guards_quit(
 
 #[test]
 fn hd_editor_numeric_control_updates_only_its_traced_value_offline() {
-    let (_context, mut app) = app();
+    let (context, mut app) = app();
+    let temp = tempfile::tempdir().unwrap();
+    let (log, guard) = session_log::SessionLog::open_lossless_for_test(
+        Some(temp.path().into()),
+        session_log::Severity::Trace,
+    );
+    app.hd_mut().session_log = Some(log.clone());
     let source_document = app.variax().document.as_ref().unwrap().as_bytes().to_vec();
     let mut bytes = sample_hd_editor_preset();
     let body = pod_preset::H5EP_HEADER_BYTES;
@@ -3745,7 +3785,7 @@ fn hd_editor_numeric_control_updates_only_its_traced_value_offline() {
     assert_eq!(control.label(), "80Hz");
     assert_eq!(app.hd().hd_numeric_value, 120);
     app.hd_mut().hd_numeric_value = 180;
-    app.hd_mut().apply_hd_numeric_control(index);
+    click_hd_editor(&context, &mut app, "apply-hd-numeric-control");
     assert!(app.hd().hd_library.is_dirty(index));
     assert_eq!(
         app.variax().document.as_ref().unwrap().as_bytes(),
@@ -3759,8 +3799,22 @@ fn hd_editor_numeric_control_updates_only_its_traced_value_offline() {
         &0.75f32.to_bits().to_be_bytes()
     );
     assert_eq!(&edited[value_at + 4..], &original[value_at + 4..]);
-    assert!(app.variax().read_worker.is_none());
+    assert_hd_offline(&mut app);
     assert!(!hardware_gates::is_locked(Gate::CurrentSettingsRead));
+
+    drop(guard);
+    let (_, rows) = hd_log_rows(&log);
+    assert_hd_action(
+        &rows,
+        serde_json::json!({
+            "kind": "hd500x_editor", "id": "edit", "edit": "apply", "input": "pointer",
+            "surface": "editor", "field": "parameter", "slot": 0,
+            "parameter": { "kind": "numeric", "catalog_index": 0 },
+            "old": { "kind": "integer", "value": 120 },
+            "new": { "kind": "integer", "value": 180 },
+        }),
+        "applied",
+    );
 }
 
 #[test]
@@ -3852,7 +3906,13 @@ fn hd_editor_vintage_pre_type1b_value_patches_through_gui_save_and_quit_offline(
 
 #[test]
 fn hd_editor_mapped_type1_control_updates_its_traced_value_offline() {
-    let (_context, mut app) = app();
+    let (context, mut app) = app();
+    let temp = tempfile::tempdir().unwrap();
+    let (log, guard) = session_log::SessionLog::open_lossless_for_test(
+        Some(temp.path().into()),
+        session_log::Severity::Trace,
+    );
+    app.hd_mut().session_log = Some(log.clone());
     let control = pod_preset::HD_TYPE1_MAPPED_CONTROLS[0];
     let mut bytes = sample_hd_editor_preset();
     let body = pod_preset::H5EP_HEADER_BYTES;
@@ -3869,7 +3929,7 @@ fn hd_editor_mapped_type1_control_updates_its_traced_value_offline() {
     assert_eq!(app.hd().hd_control_percent, 50);
 
     app.hd_mut().hd_control_percent = 75;
-    app.hd_mut().apply_hd_mapped_control(index);
+    click_hd_editor(&context, &mut app, "apply-hd-mapped-type1-control");
     assert_eq!(
         app.hd().hd_library.file(index).and_then(|file| match file {
             HdEditFile::H5ep(preset) => {
@@ -3886,7 +3946,21 @@ fn hd_editor_mapped_type1_control_updates_its_traced_value_offline() {
         expected
     );
     assert!(app.hd().hd_library.is_dirty(index));
-    assert!(app.variax().read_worker.is_none());
+    assert_hd_offline(&mut app);
+
+    drop(guard);
+    let (_, rows) = hd_log_rows(&log);
+    assert_hd_action(
+        &rows,
+        serde_json::json!({
+            "kind": "hd500x_editor", "id": "edit", "edit": "apply", "input": "pointer",
+            "surface": "editor", "field": "parameter", "slot": 0,
+            "parameter": { "kind": "mapped", "catalog_index": 0 },
+            "old": { "kind": "percent", "value": 50 },
+            "new": { "kind": "percent", "value": 75 },
+        }),
+        "applied",
+    );
 }
 
 #[test]
@@ -5343,4 +5417,203 @@ fn hd_bundle_frames_log_extraction_and_keep_the_parent_bytes() {
         })
     );
     assert_eq!(rows[0]["disposition"], "applied");
+}
+
+#[test]
+fn hd_choice_frames_log_stage_apply_and_discard_for_each_choice_family() {
+    use pod_preset::{
+        HD_TYPE8_CHOICE_KEY, HD_TYPE8_CHOICE_MODEL_ID, HD_TYPE9_CHOICE_MODEL_ID,
+        HD_TYPE10_CHOICE_KEY, HD_TYPE10_CHOICE_MODEL_ID, HD_TYPE12_CHOICE_KEY,
+        HD_TYPE12_CHOICE_MODEL_ID, HD_TYPE13_CHOICE_KEY, HD_TYPE13_CHOICE_MODEL_ID,
+        HD_TYPE19_CHOICE_KEY, HD_TYPE19_CHOICE_MODEL_ID,
+    };
+
+    let type11 = pod_preset::HdType11Control::ALL[0];
+    type Choose = fn(&egui::Context, &mut Workbench, usize);
+    let cases: [(_, _, _, Choose, _, _); 7] = [
+        (
+            "type8",
+            HD_TYPE8_CHOICE_MODEL_ID,
+            HD_TYPE8_CHOICE_KEY,
+            click_hd_type8_choice,
+            "apply-hd-type8-choice",
+            "discard-hd-type8-choice",
+        ),
+        (
+            "type9",
+            HD_TYPE9_CHOICE_MODEL_ID,
+            0x3f10_0004,
+            click_hd_type9_choice,
+            "apply-hd-type9-choice",
+            "discard-hd-type9-choice",
+        ),
+        (
+            "type10",
+            HD_TYPE10_CHOICE_MODEL_ID,
+            HD_TYPE10_CHOICE_KEY,
+            click_hd_type10_choice,
+            "apply-hd-type10-choice",
+            "discard-hd-type10-choice",
+        ),
+        (
+            "type11",
+            type11.model_id(),
+            type11.key(),
+            |ctx, app, choice| {
+                click_hd_type11_choice(ctx, app, pod_preset::HdType11Control::ALL[0], choice)
+            },
+            hd_type11_apply_button(type11),
+            hd_type11_discard_button(type11),
+        ),
+        (
+            "type12",
+            HD_TYPE12_CHOICE_MODEL_ID,
+            HD_TYPE12_CHOICE_KEY,
+            click_hd_type12_choice,
+            hd_type12_apply_button(),
+            hd_type12_discard_button(),
+        ),
+        (
+            "type13",
+            HD_TYPE13_CHOICE_MODEL_ID,
+            HD_TYPE13_CHOICE_KEY,
+            click_hd_type13_choice,
+            hd_type13_apply_button(),
+            hd_type13_discard_button(),
+        ),
+        (
+            "type19",
+            HD_TYPE19_CHOICE_MODEL_ID,
+            HD_TYPE19_CHOICE_KEY,
+            click_hd_type19_choice,
+            hd_type19_apply_button(),
+            hd_type19_discard_button(),
+        ),
+    ];
+    for (choices, model, key, choose, apply, discard) in cases {
+        let (context, mut app) = app();
+        context.style_mut(|style| style.animation_time = 0.0);
+        let temp = tempfile::tempdir().unwrap();
+        let (log, guard) = session_log::SessionLog::open_lossless_for_test(
+            Some(temp.path().into()),
+            session_log::Severity::Trace,
+        );
+        app.hd_mut().session_log = Some(log.clone());
+        let slot = 5;
+        let original = sample_hd_type9_preset_for(slot, 9, 0, model, key);
+        app.hd_mut().import_hd_bytes(original.clone()).unwrap();
+        let index = app.hd().hd_selected.unwrap();
+        app.select_test_editor::<HdEditor>();
+        app.hd_mut().hd_effect_slot = slot;
+
+        choose(&context, &mut app, 1);
+        assert_eq!(
+            app.hd().hd_library.file(index).unwrap().as_bytes(),
+            original
+        );
+        click_hd_editor(&context, &mut app, apply);
+        let applied = app.hd().hd_library.file(index).unwrap().as_bytes().to_vec();
+        assert_ne!(applied, original);
+        choose(&context, &mut app, 0);
+        click_hd_editor(&context, &mut app, discard);
+        assert_eq!(app.hd().hd_library.file(index).unwrap().as_bytes(), applied);
+        assert_hd_offline(&mut app);
+
+        drop(guard);
+        let (raw, rows) = hd_log_rows(&log);
+        assert!(!raw.contains("type9-tail"));
+        for (edit, old, new, disposition) in [
+            ("stage", 0, 1, "accepted"),
+            ("apply", 0, 1, "applied"),
+            ("stage", 1, 0, "accepted"),
+            ("discard", 0, 1, "applied"),
+        ] {
+            let expected = serde_json::json!({
+                "kind": "hd500x_editor", "id": "edit", "edit": edit, "input": "pointer",
+                "surface": "editor", "field": "choice", "slot": slot, "model": model,
+                "key": key, "choices": choices,
+                "old": { "kind": "choice", "value": old },
+                "new": { "kind": "choice", "value": new },
+            });
+            assert_hd_action(&rows, expected, disposition);
+        }
+    }
+}
+
+fn assert_hd_action(rows: &[serde_json::Value], expected: serde_json::Value, disposition: &str) {
+    assert!(
+        rows.iter().any(|row| row["control"] == "hd500x_editor"
+            && row["endpoint"] == "hd500x"
+            && row["action"] == expected
+            && row["disposition"] == disposition),
+        "expected {disposition} {expected}, got {rows:?}"
+    );
+}
+
+#[test]
+fn hd_reverb_defaults_frames_log_panel_menu_and_target_selection() {
+    use pod_preset::HdReverbDefault;
+
+    let (context, mut app) = app();
+    context.style_mut(|style| style.animation_time = 0.0);
+    let temp = tempfile::tempdir().unwrap();
+    let (log, guard) = session_log::SessionLog::open_lossless_for_test(
+        Some(temp.path().into()),
+        session_log::Severity::Trace,
+    );
+    app.hd_mut().session_log = Some(log.clone());
+    let mut original = sample_hd_editor_preset();
+    let model = pod_preset::H5EP_HEADER_BYTES + 0x428;
+    original[model..model + 4].copy_from_slice(&0x0205_000cu32.to_be_bytes());
+    app.hd_mut().import_hd_bytes(original.clone()).unwrap();
+    let index = app.hd().hd_selected.unwrap();
+    app.hd_mut().hd_reverb_default_target = HdReverbDefault::Octo;
+
+    click_hd_editor(&context, &mut app, "hd-reverb-defaults-panel");
+    click_hd_editor(&context, &mut app, "hd-reverb-defaults-panel");
+    click_hd_editor(&context, &mut app, "hd-reverb-default-target");
+    click_hd_editor(&context, &mut app, HdReverbDefault::Ducking.label());
+
+    assert_eq!(app.hd().hd_reverb_default_target, HdReverbDefault::Ducking);
+    assert_eq!(
+        app.hd().hd_library.file(index).unwrap().as_bytes(),
+        original
+    );
+    assert_hd_offline(&mut app);
+    drop(guard);
+
+    let (raw, rows) = hd_log_rows(&log);
+    assert!(!raw.contains(HdReverbDefault::Ducking.label()));
+    for (old, new) in [(true, false), (false, true)] {
+        assert_hd_action(
+            &rows,
+            serde_json::json!({
+                "kind": "hd500x_editor", "id": "edit", "edit": "toggle_menu", "input": "pointer",
+                "surface": "editor", "field": "reverb_defaults_panel",
+                "old": { "kind": "toggle", "value": old },
+                "new": { "kind": "toggle", "value": new },
+            }),
+            "applied",
+        );
+    }
+    assert_hd_action(
+        &rows,
+        serde_json::json!({
+            "kind": "hd500x_editor", "id": "edit", "edit": "toggle_menu", "input": "pointer",
+            "surface": "editor", "field": "default_model", "group": "reverb", "slot": 0,
+            "old": { "kind": "toggle", "value": false },
+            "new": { "kind": "toggle", "value": true },
+        }),
+        "applied",
+    );
+    assert_hd_action(
+        &rows,
+        serde_json::json!({
+            "kind": "hd500x_editor", "id": "edit", "edit": "select", "input": "pointer",
+            "surface": "editor", "field": "default_model", "group": "reverb", "slot": 0,
+            "old": { "kind": "model", "value": 0x0204_0023 },
+            "new": { "kind": "model", "value": 0x0204_0022 },
+        }),
+        "applied",
+    );
 }

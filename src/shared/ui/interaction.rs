@@ -134,8 +134,9 @@ pub(super) fn ambiguous_focus_change(input: &egui::InputState) -> bool {
     input.pointer.any_pressed() || input.key_pressed(Key::Tab) || !input.focused
 }
 
+/// Attach a test sink shared with the family editor using this context.
 #[cfg(test)]
-pub(super) fn use_log(ctx: &egui::Context, log: SessionLog) {
+pub(crate) fn use_log(ctx: &egui::Context, log: SessionLog) {
     ctx.data_mut(|data| data.insert_temp(egui::Id::new("shared-widget-test-log"), log));
 }
 

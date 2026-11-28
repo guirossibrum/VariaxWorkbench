@@ -3364,3 +3364,222 @@ fn tuning_focus_loss_with_an_unrelated_enter_does_not_claim_keyboard_provenance(
     assert_eq!(records[0]["action"]["input"], "other");
     assert_eq!(records[0]["action"]["new"], -3);
 }
+
+#[test]
+fn body_canvas_keeps_logical_pickup_slot_through_draw_order_and_missing_sprite() {
+    use crate::session_log::Pickup;
+
+    let log = LogCapture::new(Severity::Trace);
+    let mut harness = Harness::new();
+    log.attach(&harness.ctx);
+    let body = missing_image("body", [426, 412]);
+    let pickup = missing_image("pickup", [120, 120]);
+    let sprites = [true, false].map(|selected| PickupSprite {
+        position_inches: 3.0,
+        angle_degrees: 0.0,
+        enabled: selected,
+        selected,
+        image: &pickup,
+    });
+    let mut frame = |input, only_second| {
+        let mut output = None;
+        harness.run(input, Modifiers::NONE, |_, ui| {
+            let (sprites, slots): (&[_], &[_]) = if only_second {
+                (&sprites[..1], &[Pickup::Second])
+            } else {
+                (&sprites, &[Pickup::Second, Pickup::First])
+            };
+            output = Some(BodyCanvas::new(&body, sprites).pickup_slots(slots).show(ui));
+        });
+        output.unwrap()
+    };
+
+    let art = frame(vec![], false).art_rect;
+    let center = PickupPlacement::default().screen_point(art, 3.0);
+    assert_eq!(
+        frame(
+            vec![egui::Event::PointerMoved(center), pointer(center, true)],
+            false
+        )
+        .events,
+        [BodyEvent::PickupClicked { index: 1 }]
+    );
+    assert!(frame(vec![pointer(center, false)], false).events.is_empty());
+    assert_eq!(
+        frame(vec![pointer(center, true)], true).events,
+        [BodyEvent::PickupClicked { index: 1 }]
+    );
+    assert_eq!(
+        frame(vec![pointer(center, false)], true).events,
+        [BodyEvent::PickupToggled { index: 1 }]
+    );
+    assert_eq!(
+        frame(vec![pointer(center, true)], true).events,
+        [BodyEvent::PickupClicked { index: 1 }]
+    );
+    let end = center + egui::vec2(30.0, 0.0);
+    let output = frame(vec![egui::Event::PointerMoved(end)], false);
+    let [
+        BodyEvent::DragStarted {
+            index: 1,
+            kind: DragKind::Move,
+        },
+        BodyEvent::Moved { index: 1, inches },
+    ] = output.events.as_slice()
+    else {
+        panic!("unexpected drag events: {:?}", output.events);
+    };
+    assert_eq!(
+        frame(vec![pointer(end, false)], true).events,
+        [BodyEvent::DragFinished {
+            index: 1,
+            kind: DragKind::Move
+        }]
+    );
+
+    let (_, rows) = log.finish();
+    assert!(rows.iter().all(|row| row["action"]["pickup"] == "second"));
+    for action in [
+        serde_json::json!({
+            "kind": "shared_widget", "id": "pickup_select", "input": "pointer",
+            "gesture": "button", "pickup": "second",
+        }),
+        serde_json::json!({
+            "kind": "shared_widget", "id": "pickup_enable", "input": "pointer",
+            "gesture": "switch", "pickup": "second", "old": true, "new": false,
+        }),
+    ] {
+        assert!(
+            rows.iter().any(|row| row["action"] == action),
+            "{action}: {rows:?}"
+        );
+    }
+    let moved = rows
+        .iter()
+        .find(|row| row["action"]["id"] == "pickup_position")
+        .unwrap();
+    assert_eq!(moved["action"]["old"], 3.0);
+    assert_eq!(moved["action"]["new"].as_f64().unwrap() as f32, *inches);
+}
+
+#[test]
+fn neck_drag_emits_the_release_frame_shift_before_finishing() {
+    let log = LogCapture::new(Severity::Trace);
+    let mut harness = Harness::new();
+    log.attach(&harness.ctx);
+    let labels = std::array::from_fn(|_| "0 semitones".to_owned());
+    let mut rows = open_rows(&labels);
+    rows.iter_mut().find(|row| row.id == 0).unwrap().shift = -2;
+    let mut frame = |input| {
+        let mut output = None;
+        harness.run(input, Modifiers::NONE, |_, ui| {
+            output = Some(TuningPanel::new(&rows).show(ui));
+        });
+        output.unwrap()
+    };
+    let initial = frame(vec![]);
+    let y = initial.rows.iter().find(|row| row.id == 0).unwrap().y;
+    let at = |shift| tuning_panel::marker_center(initial.neck, y, shift);
+    let start = at(-2);
+    frame(vec![egui::Event::PointerMoved(start), pointer(start, true)]);
+    assert_eq!(
+        frame(vec![egui::Event::PointerMoved(at(1))]).events,
+        [
+            TuningEvent::DragStarted { id: 0 },
+            TuningEvent::Shift {
+                id: 0,
+                semitones: 1
+            }
+        ]
+    );
+    assert_eq!(
+        frame(vec![
+            pointer(at(6), false),
+            egui::Event::PointerMoved(at(7)),
+        ])
+        .events,
+        [
+            TuningEvent::Shift {
+                id: 0,
+                semitones: 6
+            },
+            TuningEvent::DragFinished { id: 0 }
+        ]
+    );
+    assert!(frame(vec![]).events.is_empty());
+
+    let (_, rows) = log.finish();
+    let action = serde_json::json!({
+        "kind": "shared_widget", "id": "tuning_shift_lane", "input": "pointer",
+        "gesture": "slider", "string": "one", "old": 1, "new": 6,
+    });
+    assert!(
+        rows.iter().any(|row| row["action"] == action
+            && row["disposition"] == "accepted"
+            && row["endpoint"] == "variax"),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn slider_uses_other_when_a_focused_value_changes_during_pointer_and_keyboard_input() {
+    let mut harness = Harness::new();
+    let mut value = 12;
+    let mut frame = |events| {
+        let mut output = None;
+        harness.run(events, Modifiers::NONE, |_, ui| {
+            output = Some(interaction::slider(ui, &mut value, 0..=100));
+        });
+        output.unwrap()
+    };
+    let slider = frame(vec![]).response;
+    slider.request_focus();
+    let point = egui::pos2(slider.rect.right() - 10.0, slider.rect.center().y);
+    let changed = frame(vec![
+        egui::Event::PointerMoved(point),
+        pointer(point, true),
+        key(egui::Key::ArrowLeft),
+    ])
+    .change
+    .unwrap();
+    assert_eq!(changed.old, 12);
+    assert!(changed.new > 70);
+    assert_eq!(changed.input, WidgetInput::Other);
+    if let Some(release) = frame(vec![pointer(point, false)]).change {
+        assert_eq!(release.input, WidgetInput::Pointer);
+    }
+    assert!(frame(vec![]).change.is_none());
+}
+
+#[test]
+fn knob_commit_with_pointer_focus_loss_and_enter_has_ambiguous_input() {
+    let mut harness = Harness::new();
+    let mut value = 50.0;
+    let mut outside = Rect::NOTHING;
+    let mut frame = |events| {
+        let mut output = None;
+        harness.run(events, Modifiers::NONE, |_, ui| {
+            output = Some(Knob::percent("Drive", &mut value).show(ui));
+            outside = ui.button("Other control").rect;
+        });
+        (output.unwrap(), outside.center())
+    };
+    frame(vec![]).0.response.request_focus();
+    assert!(frame(vec![key(egui::Key::Enter)]).0.change.is_none());
+    let (_, outside) = frame(vec![egui::Event::Paste("42".to_owned())]);
+    assert_eq!(
+        frame(vec![
+            egui::Event::PointerMoved(outside),
+            pointer(outside, true),
+            key(egui::Key::Enter),
+        ])
+        .0
+        .change,
+        Some(ValueChange {
+            old: 50.0,
+            new: 42.0,
+            input: WidgetInput::Other
+        })
+    );
+    assert!(frame(vec![pointer(outside, false)]).0.change.is_none());
+}
