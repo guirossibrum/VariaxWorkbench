@@ -197,7 +197,8 @@ impl<'a, L: Link> Session<'a, L> {
         self.check_receive_continuity()
     }
 
-    fn check_receive_continuity(&mut self) -> Result<(), String> {
+    /// Sample the input-loss counter if monitoring has been enabled.
+    pub fn check_receive_continuity(&mut self) -> Result<(), String> {
         if self.monitor_input {
             let result = self.link.check_receive_continuity();
             if result.is_err() {

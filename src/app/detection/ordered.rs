@@ -285,11 +285,29 @@ impl Receiver<'_> {
     /// handing the rig back. Ordinary work is acknowledged after checked close.
     pub(super) fn run<L: Link>(
         self,
+        link: L,
+        cancelled: impl Fn() -> bool,
+        yield_requested: impl Fn() -> bool,
+        revalidate: impl Fn() -> Result<(), String>,
+        finish: impl FnOnce(L) -> Result<(), String>,
+    ) -> Vec<Notice> {
+        self.run_with_idle(link, cancelled, yield_requested, revalidate, finish, || {
+            Ok(false)
+        })
+    }
+
+    /// A checked idle job may use the existing rig lease while this exact
+    /// descriptor stays open. The caller decides when it is due and reports
+    /// whether it ran. Revalidate the attachment and sample any enabled input
+    /// loss counter before accepting more work through the retained observer.
+    pub(super) fn run_with_idle<L: Link>(
+        self,
         mut link: L,
         cancelled: impl Fn() -> bool,
         yield_requested: impl Fn() -> bool,
         revalidate: impl Fn() -> Result<(), String>,
         finish: impl FnOnce(L) -> Result<(), String>,
+        mut idle: impl FnMut() -> Result<bool, String>,
     ) -> Vec<Notice> {
         let stopping = || cancelled() || yield_requested();
         let _withdraw = Withdraw(self.dispatch);
@@ -368,6 +386,19 @@ impl Receiver<'_> {
                     break (None, Ok(()));
                 }
             }
+            if !stopping() && self.saves.covers_stream() {
+                let checked = idle().and_then(|ran| {
+                    if ran {
+                        session.check_receive_continuity()?;
+                        revalidate()?;
+                    }
+                    Ok(())
+                });
+                if let Err(error) = checked {
+                    session.receive_gap();
+                    break (None, Err(error));
+                }
+            }
         };
         self.dispatch.withdraw();
         // A submission can race the last passive read. Reject it only after
@@ -422,6 +453,27 @@ pub(in crate::editor) fn run_fixture<L: Link>(
     yield_requested: impl Fn() -> bool,
     finish: impl FnOnce(L) -> Result<(), String>,
 ) {
+    run_fixture_with_idle(
+        attachment,
+        ingress,
+        pending_reply,
+        link,
+        yield_requested,
+        finish,
+        || Ok(false),
+    );
+}
+
+#[cfg(test)]
+pub(in crate::editor) fn run_fixture_with_idle<L: Link>(
+    attachment: &AttachmentKey,
+    ingress: &std::sync::Arc<super::PodxtSaveIngress>,
+    pending_reply: &AtomicBool,
+    link: L,
+    yield_requested: impl Fn() -> bool,
+    finish: impl FnOnce(L) -> Result<(), String>,
+    idle: impl FnMut() -> Result<bool, String>,
+) {
     let saves = ingress.begin();
     Receiver {
         attachment,
@@ -429,7 +481,7 @@ pub(in crate::editor) fn run_fixture<L: Link>(
         saves: &saves,
         pending_reply,
     }
-    .run(link, || false, yield_requested, || Ok(()), finish);
+    .run_with_idle(link, || false, yield_requested, || Ok(()), finish, idle);
 }
 
 #[cfg(test)]
