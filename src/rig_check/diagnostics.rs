@@ -3,7 +3,7 @@
 use super::catalogue::{RIG_GUARD, StepId, is_variax_step};
 use super::record::{Mode, Outcome};
 use super::runner::{Answer, Decision, ResultDecision, Retry};
-use crate::session_log::{Endpoint, Operation, Severity};
+use crate::session_log::{Disposition, Endpoint, Operation, Severity};
 use line6_devices::session::{
     Observation, Outcome as ExchangeOutcome, ReplyKind, RequestKind, Stage,
 };
@@ -149,6 +149,7 @@ pub(crate) enum Route {
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Procedure {
+    Inventory,
     Claim,
     ReuseClaim,
     Variax,
@@ -176,6 +177,34 @@ pub(crate) enum PodxtCheck {
 }
 
 #[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Control {
+    #[cfg(feature = "gui")]
+    StartNew,
+    #[cfg(feature = "gui")]
+    Mode,
+    #[cfg(feature = "gui")]
+    OpenLastReport,
+    #[cfg(feature = "gui")]
+    ChooseReport,
+    #[cfg(feature = "gui")]
+    BrowseLegacyReports,
+    #[cfg(feature = "gui")]
+    PreviewReport,
+    #[cfg(feature = "gui")]
+    ResumeReport,
+    #[cfg(feature = "gui")]
+    OpenSourceReport,
+    #[cfg(feature = "gui")]
+    StartFresh,
+    #[cfg(feature = "gui")]
+    ReviewResult,
+    ReturnToCurrentStep,
+    ReportDifference,
+    SaveReport,
+}
+
+#[derive(Clone, Copy, Serialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub(crate) enum Event {
     Opened,
@@ -192,6 +221,14 @@ pub(crate) enum Event {
     Decision {
         prompt: Prompt,
         choice: Choice,
+    },
+    Control {
+        control: Control,
+        disposition: Disposition,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        mode: Option<Mode>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        visible: Option<bool>,
     },
     Boundary {
         procedure: Procedure,
@@ -216,6 +253,52 @@ pub(super) struct Active {
 }
 
 impl Active {
+    pub(super) fn local_operation() -> Option<Self> {
+        crate::session_log::current().map(Self::local)
+    }
+
+    pub(super) fn local(log: &crate::session_log::SessionLog) -> Self {
+        Self {
+            operation: Operation::with_log(log, Endpoint::RigCheck),
+            phase: Phase::Run,
+            step: None,
+        }
+    }
+
+    pub(super) fn child(&self) -> Self {
+        Self {
+            operation: self.operation.child(Endpoint::RigCheck),
+            ..self.clone()
+        }
+    }
+
+    pub(super) fn control(&self, control: Control, disposition: Disposition) {
+        self.control_value(control, disposition, None, None, None);
+    }
+
+    pub(super) fn control_value(
+        &self,
+        control: Control,
+        disposition: Disposition,
+        mode: Option<Mode>,
+        visible: Option<bool>,
+        target: Option<StepId>,
+    ) {
+        let context = Self {
+            step: target.or(self.step),
+            ..self.clone()
+        };
+        context.record(
+            Severity::Trace,
+            Event::Control {
+                control,
+                disposition,
+                mode,
+                visible,
+            },
+        );
+    }
+
     fn record(&self, severity: Severity, event: Event) {
         self.operation.rig_check(
             severity,
@@ -305,6 +388,12 @@ pub(super) fn result_changed(status: Status) {
     record(status.severity(), Event::ResultChanged { status });
 }
 
+pub(super) fn control(control: Control, disposition: Disposition) {
+    if let Some(active) = active() {
+        active.control(control, disposition);
+    }
+}
+
 pub(super) fn cancel() {
     record(Severity::Warn, Event::Cancelled);
 }
@@ -370,9 +459,10 @@ fn observe_device<T>(
     let Some(active) = active() else {
         return run();
     };
-    let endpoint = if endpoint == Endpoint::Variax
-        && matches!(procedure, Procedure::Release)
-        && active.step == Some(RIG_GUARD)
+    let endpoint = if matches!(procedure, Procedure::Inventory)
+        || (endpoint == Endpoint::Variax
+            && matches!(procedure, Procedure::Release)
+            && active.step == Some(RIG_GUARD))
     {
         Endpoint::RigCheck
     } else {
@@ -383,7 +473,9 @@ fn observe_device<T>(
         ..active
     };
     let severity = match procedure {
-        Procedure::Claim | Procedure::Podxt | Procedure::Release => Severity::Info,
+        Procedure::Inventory | Procedure::Claim | Procedure::Podxt | Procedure::Release => {
+            Severity::Info
+        }
         _ => Severity::Trace,
     };
     device.record(severity, Event::Boundary { procedure, route });

@@ -161,6 +161,10 @@ pub(super) fn read_active_spans<L: Link>(
 ) -> Result<(), String> {
     for &span in spans {
         if stopping() {
+            Trace::BufferSpan
+                .event()
+                .reason(Reason::Cancelled)
+                .record(session, Outcome::Failed);
             return Err("Variax buffer read cancelled or log unavailable.".into());
         }
         let reply = read_span(session, span, REPLY_WINDOW, ReadKind::Buffer, &mut stopping)

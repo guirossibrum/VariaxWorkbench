@@ -326,11 +326,14 @@ fn computer_usb(ctx: &mut Ctx<'_>) -> Result<(), String> {
 }
 
 fn computer_direct_usb(ctx: &mut Ctx<'_>) -> Result<(), String> {
+    use super::diagnostics::{self, Procedure, Route};
     use computer::other::{NOT_AVAILABLE, SystemCommands, mac_host_devices};
 
     let mut lines = mac_host_devices(&SystemCommands, true);
     lines.push(("libusb".into(), ctx.port.libusb()));
-    let inventory = ctx.port.direct_usb_inventory();
+    let inventory = diagnostics::device(Procedure::Inventory, Route::DirectUsb, || {
+        ctx.port.direct_usb_inventory()
+    });
     match &inventory {
         Ok(view) => lines.extend(view.lines.iter().cloned()),
         Err(_) => lines.push(("PODxt Live USB".into(), NOT_AVAILABLE.into())),

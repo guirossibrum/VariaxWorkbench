@@ -988,6 +988,7 @@ fn backspace_reviews_previous_results_and_c_resumes_the_same_card() {
     let operation_id = serde_json::json!(operation.id());
     let _scope = diagnostics::enter(operation, diagnostics::Phase::Catalogue, Some(pending));
     *wizard.diagnostic.lock().unwrap() = diagnostics::active();
+    wizard.local = Some(Active::local(&log));
     wizard.start_accepted = Some(catalogue::START_NOTICE);
     for id in [StepId(2, 1), StepId(1, 2)] {
         let mut record = StepRecord::new(id);
@@ -1018,10 +1019,13 @@ fn backspace_reviews_previous_results_and_c_resumes_the_same_card() {
     drop(guard);
     let path = log.status().path.unwrap();
     let events = std::fs::read_to_string(path).unwrap();
-    let decisions: Vec<serde_json::Value> = events
+    let rows: Vec<serde_json::Value> = events
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
-        .filter(|row: &serde_json::Value| row["event"] == "decision")
+        .collect();
+    let decisions: Vec<_> = rows
+        .iter()
+        .filter(|row| row["event"] == "decision")
         .collect();
     assert_eq!(decisions.len(), 2);
     assert!(decisions.iter().all(|row| {
@@ -1030,6 +1034,13 @@ fn backspace_reviews_previous_results_and_c_resumes_the_same_card() {
             && row["operation"] == operation_id
             && row["severity"] == "TRACE"
     }));
+    let controls: Vec<_> = rows
+        .iter()
+        .filter(|row| row["event"] == "control")
+        .collect();
+    assert_eq!(controls.len(), 1);
+    assert_eq!(controls[0]["control"], "return_to_current_step");
+    assert_eq!(controls[0]["disposition"], "applied");
 }
 
 #[test]
@@ -1109,7 +1120,11 @@ fn startup_opens_saved_reports_without_starting_a_run() {
     ] {
         assert!(text.iter().any(|line| line == label), "{text:?}");
     }
-    app.wizard.launch.as_mut().unwrap().open(path);
+    app.wizard
+        .launch
+        .as_mut()
+        .unwrap()
+        .open(path, None, Control::ChooseReport);
     let text = frame(&ctx, &mut app.wizard, Vec::new());
     assert!(
         text.iter()
@@ -1155,7 +1170,11 @@ fn blocked_resume_offers_safe_report_focus_and_a_fresh_start_without_a_plan() {
         wizard.from_runner = Some(from_runner);
         to_ui.send(blocked_attempt()).unwrap();
     };
-    app.wizard.launch.as_mut().unwrap().open(source.clone());
+    app.wizard
+        .launch
+        .as_mut()
+        .unwrap()
+        .open(source.clone(), None, Control::ChooseReport);
     show_blocked(&mut app.wizard);
     let text = frame(&ctx, &mut app.wizard, Vec::new());
     for expected in [
@@ -1260,4 +1279,111 @@ fn failed_release_opens_only_the_attempt_report_and_never_restarts() {
         replies.try_recv(),
         Err(std::sync::mpsc::TryRecvError::Empty)
     ));
+}
+
+#[test]
+fn report_picker_frames_record_cancel_and_parse_failure_without_private_paths() {
+    use crate::session_log::{SessionLog, Severity};
+    use serde_json::Value;
+
+    let folder = tempfile::tempdir().unwrap();
+    let reports = tempfile::tempdir().unwrap();
+    let private = reports.path().join("private-report-name.txt");
+    std::fs::write(&private, "private report contents").unwrap();
+    let (log, guard) = SessionLog::open(Some(folder.path().into()), Severity::Trace);
+    let active = Active::local(&log);
+    let mut app = App::new(reports.path().into(), None, None, |_, _, _| {
+        panic!("reviewing a report cannot start a run")
+    });
+    let launch = app.wizard.launch.as_mut().unwrap();
+    let ctx = egui::Context::default();
+    let input = |events| RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1180.0, 800.0))),
+        events,
+        ..Default::default()
+    };
+    let mut show = |events, result: Option<PathBuf>| {
+        ctx.run(input(events), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                assert!(launch.show(ui, Some(&active), |_| result.clone()).is_none());
+            });
+        })
+    };
+    for result in [None, Some(private)] {
+        let output = show(Vec::new(), None);
+        let position = labels(&output)
+            .into_iter()
+            .find(|(label, _)| label == "Choose report…")
+            .unwrap()
+            .1;
+        let pointer = |pressed| Event::PointerButton {
+            pos: position,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        show(vec![Event::PointerMoved(position), pointer(true)], None);
+        show(vec![pointer(false)], result);
+    }
+    show(Vec::new(), None);
+    assert!(launch.error.is_some());
+    assert!(launch.selected.is_none());
+    drop(guard);
+    let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    assert!(!text.contains("private-report-name"));
+    assert!(!text.contains("private report contents"));
+    assert!(!text.contains(reports.path().to_str().unwrap()));
+    let rows: Vec<Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|row: &Value| row["event"] == "control")
+        .collect();
+    assert_eq!(rows.len(), 4);
+    assert!(rows.iter().all(|row| row["control"] == "choose_report"));
+    assert_eq!(rows[0]["disposition"], "accepted");
+    assert_eq!(rows[1]["disposition"], "cancelled");
+    assert_eq!(rows[2]["disposition"], "accepted");
+    assert_eq!(rows[3]["disposition"], "failed");
+    assert_eq!(rows[0]["operation"], rows[1]["operation"]);
+    assert_eq!(rows[2]["operation"], rows[3]["operation"]);
+    assert_ne!(rows[0]["operation"], rows[2]["operation"]);
+}
+
+#[test]
+fn report_save_records_outcome_and_preserves_the_first_copy() {
+    use crate::session_log::{SessionLog, Severity};
+    use serde_json::Value;
+
+    let folder = tempfile::tempdir().unwrap();
+    let (log, guard) = SessionLog::open(Some(folder.path().into()), Severity::Trace);
+    let active = Active::local(&log);
+    let private = folder.path().join("private-destination.txt");
+    let save = |report, choice| save_dialog(report, Some(&active), || choice);
+    assert_eq!(save("private first copy", None), "Not saved.");
+    assert!(save("private first copy", Some(private.clone())).starts_with("Saved "));
+    assert!(save("replacement", Some(private.clone())).starts_with("Not saved:"));
+    assert_eq!(
+        std::fs::read_to_string(private).unwrap(),
+        "private first copy"
+    );
+    drop(guard);
+    let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    assert!(!text.contains("private"));
+    let rows: Vec<Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|row: &Value| row["event"] == "control")
+        .collect();
+    assert_eq!(rows.len(), 6);
+    for (pair, disposition) in
+        rows.as_chunks::<2>()
+            .0
+            .iter()
+            .zip(["cancelled", "applied", "failed"])
+    {
+        assert!(pair.iter().all(|row| row["control"] == "save_report"));
+        assert_eq!(pair[0]["operation"], pair[1]["operation"]);
+        assert_eq!(pair[0]["disposition"], "accepted");
+        assert_eq!(pair[1]["disposition"], disposition);
+    }
 }

@@ -12,13 +12,14 @@
 pub mod raster;
 
 use super::catalogue::{self, Risk, SaveNotice, Step, StepId};
-use super::diagnostics::{self, Active, Choice, Prompt as DiagnosticPrompt};
+use super::diagnostics::{self, Active, Choice, Control, Prompt as DiagnosticPrompt};
 use super::history::{self, Review};
 use super::record::{Mode, Outcome, RunRecord, StepRecord, plain_result};
 use super::resume::{self, BlockedResume, Plan, ResumeCleanup, VERIFY_USB_CLEANUP};
 use super::runner::{
     Answer, CONTROLS_NOTICE, Decision, Operator, Progress, Question, ResultDecision, Retry,
 };
+use crate::session_log::Disposition;
 use crate::ui::chrome::section_panel;
 use crate::ui::theme::{
     self, AMBER, BG, BODY, DANGER, DIM, LINE, MUTED, OK, PANEL, RAISED, SECTION, SPACE_8, SPACE_12,
@@ -255,6 +256,7 @@ pub struct Wizard {
     to_runner: Option<Sender<Reply>>,
     from_runner: Option<Receiver<Prompt>>,
     diagnostic: Arc<Mutex<Option<Active>>>,
+    local: Option<Active>,
     focus_armed: bool,
 }
 
@@ -283,6 +285,7 @@ impl Default for Wizard {
             to_runner: None,
             from_runner: None,
             diagnostic: Arc::default(),
+            local: None,
             focus_armed: true,
         }
     }
@@ -513,6 +516,9 @@ impl Wizard {
                         if ui.add(egui::Button::new(title).truncate().selected(
                             self.reviewing == Some(Review::Result(*id)) || (self.reviewing.is_none() && active)
                         )).clicked() {
+                            if let Some(log) = &self.local {
+                                log.control_value(Control::ReviewResult, Disposition::Applied, None, None, Some(*id));
+                            }
                             self.reviewing = (!active).then_some(Review::Result(*id));
                             self.focus_armed = true;
                         }
@@ -627,6 +633,9 @@ impl Wizard {
             if resume.clicked()
                 || ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::C))
             {
+                if let Some(log) = &self.local {
+                    log.control(Control::ReturnToCurrentStep, Disposition::Applied);
+                }
                 self.reviewing = None;
                 self.focus_armed = true;
             } else if back.clicked() {
@@ -640,7 +649,7 @@ impl Wizard {
             if let Some(launch) = &mut self.launch
                 && !launch.show_modes
             {
-                self.mode = launch.show(ui);
+                self.mode = launch.show(ui, self.local.as_ref(), open_report_dialog);
                 return;
             }
             ui.label(
@@ -668,10 +677,10 @@ impl Wizard {
                 let practice = button(ui, "Practice", true);
                 self.focus_once(&practice);
                 if practice.clicked() {
-                    self.mode = Some(Mode::Practice);
+                    self.choose_mode(Mode::Practice);
                 }
                 if button(ui, Self::REAL_MODE_TITLE, true).clicked() {
-                    self.mode = Some(Mode::Real);
+                    self.choose_mode(Mode::Real);
                 }
             });
             return;
@@ -778,6 +787,26 @@ impl Wizard {
         }
     }
 
+    fn choose_mode(&mut self, mode: Mode) {
+        if let Some(log) = &self.local {
+            log.control_value(Control::Mode, Disposition::Accepted, Some(mode), None, None);
+        }
+        self.mode = Some(mode);
+    }
+
+    fn toggle_preview(&mut self) {
+        self.preview = !self.preview;
+        if let Some(log) = &self.local {
+            log.control_value(
+                Control::PreviewReport,
+                Disposition::Applied,
+                None,
+                Some(self.preview),
+                None,
+            );
+        }
+    }
+
     fn blocked_resume(
         &mut self,
         ui: &mut egui::Ui,
@@ -815,7 +844,7 @@ impl Wizard {
             );
             self.focus_once(&open);
             if open.clicked() {
-                self.preview = !self.preview;
+                self.toggle_preview();
             }
             if self.preview {
                 ui.monospace(report.split("\nSTEPS\n").next().unwrap_or(report));
@@ -853,14 +882,22 @@ impl Wizard {
         launch.text = None;
         let mut mode = None;
         if start_fresh {
+            if let Some(log) = &self.local {
+                log.control(Control::StartFresh, Disposition::Accepted);
+            }
             launch.report = None;
             mode = self.mode;
         } else if let Some(path) = launch.report.take() {
-            launch.open(path);
+            let log = self.local.as_ref().map(Active::child);
+            if let Some(log) = &log {
+                log.control(Control::OpenSourceReport, Disposition::Accepted);
+            }
+            launch.open(path, log.as_ref(), Control::OpenSourceReport);
         }
         *self = Self {
             launch: Some(launch),
             mode,
+            local: self.local.take(),
             ..Self::default()
         };
     }
@@ -911,6 +948,7 @@ impl Wizard {
                 if button(ui, "Record difference", enabled).clicked() || (enabled && enter) {
                     self.reply(Reply::Different(self.typed.clone()));
                 } else if button(ui, "Cancel", true).clicked() {
+                    self.log_difference(Disposition::Cancelled);
                     self.different_open = false;
                     self.typed.clear();
                     self.focus_armed = true;
@@ -934,6 +972,7 @@ impl Wizard {
                 if back.clicked() {
                     self.go_back();
                 } else if different {
+                    self.log_difference(Disposition::Accepted);
                     self.different_open = true;
                     self.focus_armed = true;
                 } else if repeat {
@@ -949,6 +988,12 @@ impl Wizard {
                 ui.label("No upload or store was sent. If this is the current step, return to it to try again. After the run ends, reopen its report to retry step 5.1.");
             }
             self.review_navigation(ui);
+        }
+    }
+
+    fn log_difference(&self, disposition: Disposition) {
+        if let Some(log) = self.diagnostic.lock().unwrap().as_ref() {
+            log.control(Control::ReportDifference, disposition);
         }
     }
 
@@ -1410,10 +1455,10 @@ impl Wizard {
             );
             self.focus_once(&preview);
             if preview.clicked() {
-                self.preview = !self.preview;
+                self.toggle_preview();
             }
             if button(ui, "Save report…", true).clicked() {
-                self.saved = Some(save_dialog(report));
+                self.saved = Some(save_dialog(report, self.local.as_ref(), report_destination));
             }
         });
         if let Some(saved) = &self.saved {
@@ -1457,23 +1502,38 @@ impl Wizard {
 }
 
 /// Save a copy of the report where the person chooses (never overwrites).
-fn save_dialog(report: &str) -> String {
+fn report_destination() -> Option<PathBuf> {
     if cfg!(test) {
-        return "Saving is not available in tests.".into();
+        return None;
     }
     #[cfg(target_os = "macos")]
-    let path = crate::macos_dialog::Dialog::Save("rig-check-report.txt".into()).select();
+    return crate::macos_dialog::Dialog::Save("rig-check-report.txt".into()).select();
     #[cfg(not(target_os = "macos"))]
-    let path = rfd::FileDialog::new()
+    rfd::FileDialog::new()
         .set_file_name("rig-check-report.txt")
-        .save_file();
-    match path {
-        Some(path) => match super::report::save_copy(report, &path) {
-            Ok(()) => format!("Saved {}.", path.display()),
-            Err(error) => format!("Not saved: {error}"),
-        },
-        None => "Not saved.".into(),
+        .save_file()
+}
+
+fn save_dialog(
+    report: &str,
+    log: Option<&Active>,
+    pick: impl FnOnce() -> Option<PathBuf>,
+) -> String {
+    let log = log.map(Active::child);
+    if let Some(log) = &log {
+        log.control(Control::SaveReport, Disposition::Accepted);
     }
+    let (message, disposition) = match pick() {
+        Some(path) => match super::report::save_copy(report, &path) {
+            Ok(()) => (format!("Saved {}.", path.display()), Disposition::Applied),
+            Err(error) => (format!("Not saved: {error}"), Disposition::Failed),
+        },
+        None => ("Not saved.".into(), Disposition::Cancelled),
+    };
+    if let Some(log) = &log {
+        log.control(Control::SaveReport, disposition);
+    }
+    message
 }
 
 struct Launch {
@@ -1489,7 +1549,7 @@ struct Launch {
 }
 
 impl Launch {
-    fn open(&mut self, path: PathBuf) {
+    fn open(&mut self, path: PathBuf, log: Option<&Active>, control: Control) {
         self.text = None;
         match resume::open(&path) {
             Ok(plan) if self.requested_mode.is_none_or(|mode| mode == plan.mode) => {
@@ -1504,40 +1564,75 @@ impl Launch {
             }
         }
         self.report = Some(path);
+        if let Some(log) = log {
+            let disposition = if self.preview.is_some() {
+                Disposition::Applied
+            } else {
+                Disposition::Failed
+            };
+            log.control(control, disposition);
+        }
     }
 
-    fn show(&mut self, ui: &mut egui::Ui) -> Option<Mode> {
+    fn picked(&mut self, path: Option<PathBuf>, log: Option<&Active>, control: Control) {
+        if let Some(path) = path {
+            self.open(path, log, control);
+        } else if let Some(log) = log {
+            log.control(control, Disposition::Cancelled);
+        }
+    }
+
+    fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        log: Option<&Active>,
+        pick: impl Fn(&Path) -> Option<PathBuf>,
+    ) -> Option<Mode> {
         ui.label(RichText::new("Welcome to Rig Check").size(TITLE).strong());
         let mut mode = None;
         ui.horizontal(|ui| {
             if button(ui, "Start new", true).clicked() {
                 self.show_modes = true;
                 mode = self.requested_mode;
+                if let Some(log) = log {
+                    log.control_value(Control::StartNew, Disposition::Accepted, mode, None, None);
+                }
             }
             let legacy = self.legacy_dir.as_deref();
             let last = resume::last_report(&self.dir);
             let has_report =
                 last.is_some() || legacy.is_some_and(|dir| resume::has_mac_reports(&self.dir, dir));
             if button(ui, "Open last report", has_report).clicked() {
+                let log = log.map(Active::child);
+                if let Some(log) = &log {
+                    log.control(Control::OpenLastReport, Disposition::Accepted);
+                }
                 let selected = match legacy {
                     Some(dir) => resume::last_mac_report(&self.dir, dir, self.requested_mode),
                     None => last,
                 };
                 if let Some(path) = selected {
-                    self.open(path);
+                    self.open(path, log.as_ref(), Control::OpenLastReport);
+                } else if let Some(log) = &log {
+                    log.control(Control::OpenLastReport, Disposition::Failed);
                 }
             }
-            if button(ui, "Choose report…", true).clicked()
-                && let Some(path) = open_report_dialog(&self.dir)
-            {
-                self.open(path);
+            if button(ui, "Choose report…", true).clicked() {
+                let log = log.map(Active::child);
+                if let Some(log) = &log {
+                    log.control(Control::ChooseReport, Disposition::Accepted);
+                }
+                self.picked(pick(&self.dir), log.as_ref(), Control::ChooseReport);
             }
         });
         if let Some(dir) = self.legacy_dir.as_deref().filter(|dir| dir.is_dir())
             && button(ui, "Browse Application Support…", true).clicked()
-            && let Some(path) = open_report_dialog(dir)
         {
-            self.open(path);
+            let log = log.map(Active::child);
+            if let Some(log) = &log {
+                log.control(Control::BrowseLegacyReports, Disposition::Accepted);
+            }
+            self.picked(pick(dir), log.as_ref(), Control::BrowseLegacyReports);
         }
         if let Some(path) = &self.report {
             ui.add_space(SPACE_16);
@@ -1560,6 +1655,15 @@ impl Launch {
                 }
                 ui.label("Rig Check will verify firmware and read the current device settings before continuing.");
                 if button(ui, "Resume…", true).clicked() {
+                    if let Some(log) = log {
+                        log.control_value(
+                            Control::ResumeReport,
+                            Disposition::Accepted,
+                            Some(plan.mode),
+                            None,
+                            Some(plan.target),
+                        );
+                    }
                     self.selected = self.preview.take();
                     return self.selected.as_ref().map(|plan| plan.mode);
                 }
@@ -1575,11 +1679,25 @@ impl Launch {
             )
             .clicked()
             {
-                if self.text.is_some() {
-                    self.text = None;
-                } else {
+                let visible = self.text.is_none();
+                let mut disposition = Disposition::Applied;
+                if visible {
                     let result = std::fs::read_to_string(path);
+                    if result.is_err() {
+                        disposition = Disposition::Failed;
+                    }
                     self.text = Some(result.unwrap_or_else(|error| error.to_string()));
+                } else {
+                    self.text = None;
+                }
+                if let Some(log) = log {
+                    log.control_value(
+                        Control::PreviewReport,
+                        disposition,
+                        None,
+                        Some(visible),
+                        None,
+                    );
                 }
             }
             if let Some(text) = &self.text {
@@ -1644,6 +1762,7 @@ impl App {
                     error: None,
                     text: None,
                 }),
+                local: Active::local_operation(),
                 ..Wizard::default()
             },
             start: Arc::new(start),

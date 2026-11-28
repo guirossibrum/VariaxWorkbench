@@ -340,3 +340,120 @@ and per-severity drop counts. PODxt fixtures exercise current-tone retry,
 both packet shapes of the optional end marker, rejected replies, cancellation,
 the bank sweep, verified and silent stores, and checked release success and
 failure. Packaged acceptance and owner-run hardware verification are pending.
+
+### Lane 5 audit (#333)
+
+Reviewed Rig Check, the Variax device-family entry points, and the tracked
+`tools/` device commands from `bd36664371d6c21b653f4ee3ea270c2497ca92c4`.
+PODxt catalogue procedures belong to Lane 2 under #331. The shared Rig Check
+runner, mixed-family recovery and guard, and the standalone tools are listed
+here where they cross that boundary.
+
+#### Wizard and terminal decisions
+
+Runner answers use the typed `rig_check` `decision` event at TRACE with prompt
+and choice. Its phase, step and operation identify where the answer was
+handled. Local controls use TRACE `control` with fixed control and disposition
+values. They carry only a mode, preview visibility or catalogue ID when
+applicable. Selector and file-copy admission and completion share a child
+operation for that invocation. Local window activity has its own operation
+across attempts in the same window. The navigation choice identifies the
+target catalogue result when one is selected in the sidebar.
+
+| Surface and routes | Record or gap | Offline evidence |
+| --- | --- | --- |
+| Start new, Practice, Real rig / This Mac / This computer | `start_new` accepted with launch mode when supplied, or `mode` accepted for the explicit choice. Runner `run_started` records the resulting mode. | `startup_opens_saved_reports_without_starting_a_run`, `the_channel_operator_runs_practice_mode_from_another_thread`, scripted runner parity. Startup mode records need a dedicated assertion. |
+| Open last report, Choose report, Browse Application Support | `open_last_report`, `choose_report`, `browse_legacy_reports`. Accepted on invocation, applied for a valid resume plan, failed for an incompatible or unreadable report, cancelled for a dismissed picker. | `report_picker_frames_record_cancel_and_parse_failure_without_private_paths`, `startup_opens_saved_reports_without_starting_a_run`, resume parser tests. Native picker checks and direct success assertions on both open buttons remain pending. |
+| Launch Preview report / Hide report, Resume | `preview_report` records visibility and applied or failed. `resume_report` accepted with target and mode. Runner records revalidation, resume admission and results. | `startup_opens_saved_reports_without_starting_a_run`, `collected_legacy_report_with_stopped_guard_runs_only_guided_checks_and_a_fresh_guard`, `ordinary_resume_offers_a_failed_or_interrupted_live_step_without_auto_restore`. Resume record from a valid launch frame needs a dedicated assertion. |
+| Startup, evidence, or recovery notice, Quit or Accept and continue | `start`, `evidence` or `resume` with accept or decline. Quit has default focus. Terminal accepts A/Accept; other input declines. | `the_start_notice_defaults_to_quit_and_save_needs_the_exact_text`, `declining_notice_or_skipping_card_leaves_no_evidence_traffic`, recovery tests and full runner parity. |
+| Run/Start, Skip, Stop the run and equivalent R/S/Q shortcuts; default Enter skips. Terminal also accepts the printed words. | `stage` with run, skip or stop. The runner logs admission, refusal, completion and cancellation as applicable. | `keyboard_shortcuts_run_and_stop`, `the_step_card_shows_its_sections_and_enter_skips`, `nothing_runs_without_an_explicit_run`. |
+| Typed save confirmation, Save or Skip; terminal exact phrase or blank | `save` with accept, mismatch or decline for values returned to the save procedure. The GUI disables Save for a mismatched phrase. | `the_start_notice_defaults_to_quit_and_save_needs_the_exact_text`, `a_wrong_or_missing_confirmation_saves_nothing`, `full_run_with_listening_and_saves_has_the_same_report_and_device_actions`. |
+| Guided OK/Skip/Stop; Continue during watch, running Stop and +10 seconds; terminal guided controls | `guided_ready` run/skip/stop, `guided_advance` continue/extend, `stop` stop; runner cancellation is a separate event. | `running_shows_latest_action_count_time_and_playing_notice`, `repeated_work_reports_completed_counts_and_guided_waits_have_a_limit`, `stop_during_countdown_listen_or_identity_read_never_starts_another_check`. Direct frame assertions for Continue/Extend records remain pending. |
+| No Variax / Try again, and guided action not seen Try again / Skip / Stop | `cable_connected` decline/accept; `guided_retry` repeat/skip/stop, with subsequent family retry and stage outcome where applicable. Terminal uses the printed responses. | `retrying_after_a_cable_check_can_find_the_guitar`, `notices_complete_listening_and_the_return_is_checked_once`, `identity_retry_cancel_and_release_preserve_the_transcript_clock_and_report`. |
+| Listening Yes, No or Not sure; terminal aliases and optional note | `listen` with yes/no/not_sure. Note stays in the report path. | `full_run_with_listening_and_saves_has_the_same_report_and_device_actions`. |
+| Result Continue/Stop/Repeat this step, or Try again after a retryable save preflight; terminal C/Q/R and aliases | `result` with continue, stop or repeat. New catalogue attempt and operation on repeat. | `try_again_is_shown_only_for_an_active_save_result_before_upload`, `stop_at_a_result_offers_the_guard_without_offering_another_step`, `repeating_a_listening_step_sends_and_returns_again_without_repeating_saves`. |
+| Different opens evidence entry; Record difference click or Enter; Cancel. Terminal D/Different, exact text, or blank/EOF. | `report_difference` accepted or cancelled on the editor route, and `result/different` on submission. Only the private report receives the typed text. | `different_opens_a_field_and_enter_records_exact_text`, `different_accepts_exact_display_text_after_d`, full scripted parity with private-answer omission. Direct assertions for GUI open/cancel records remain pending. |
+| Back button or Backspace, terminal B/Back; choose a previous or current sidebar result; Return to current step or C, terminal C/Continue/Return or Enter | `history/back` on the current attempt, `review_result` applied with selected catalogue ID, `return_to_current_step` applied. Tab navigation and focused Enter/Space act through the same buttons. | `backspace_reviews_previous_results_and_c_resumes_the_same_card`, `clicking_a_finished_step_replays_it_without_continuing_the_active_result`, `terminal_back_replays_history_without_sending_messages_and_resumes_the_same_prompt`. |
+| Blocked resume Open source report or Start fresh after verified release; open/hide attempt report when release could not be verified | `open_source_report` accepted plus applied/failed; `start_fresh` accepted; `preview_report` applied with visibility. | `blocked_resume_offers_safe_report_focus_and_a_fresh_start_without_a_plan`, `failed_release_opens_only_the_attempt_report_and_never_restarts`. These assert routing and safe focus. |
+| Summary Preview results / Hide results and Save report; terminal copy uses path or Enter to skip | `preview_report` with visibility; `save_report` accepted, then applied, failed or cancelled under the same operation. Save keeps the original on a destination collision. | `report_save_records_outcome_and_preserves_the_first_copy`, `report_copy_records_cancel_and_success_without_path_or_contents`. |
+| Window close or terminal EOF during a pending prompt | Existing safe fallback and available runner decision/outcome. Gap for distinguishing an implicit close/EOF from an explicit answer and for a close before the runner starts. | `the_channel_operator_runs_practice_mode_from_another_thread`, terminal EOF paths. #333 Lane 5 with shell close ownership review. |
+
+Show/Hide technical details, scrolling, focus, hover and other display-only
+expansion produce no events. The confirmation and evidence text edits are
+private drafting fields. Their submitted decision or cancellation is recorded
+with no typed text, counts, key text or clipboard contents. Repaints and
+disabled widgets do not invoke these actions. Command-line mode selection is
+reflected in `run_started`. The report output directory, local engine folder
+and evidence destination stay outside the session log. Catalogue, mockup and
+offline audio comparisons do not start a device run.
+
+#### Device operation entry points
+
+Family APIs receive a caller-owned `Session`; its closed protocol
+observations flow into the caller's operation and don't allocate a second
+app-level scope. Rig Check installs `observe_device` on the same thread in
+`diagnostics::device`, including the child scopes for the Variax session,
+claim and checked release. Type and route come from the closed enums. Native
+release belongs to the link owner, and the family records protocol cleanup
+such as Session Off, Bridge Off and DSP restore. The tests below identify
+whether the evidence is a diagnostic assertion or a protocol fixture.
+
+| Entry points | Record, scope or gap | Offline evidence |
+| --- | --- | --- |
+| Rig Check 0.2 direct inventory, 0.2/1.1 OS USB inventory and 8.1 audio inventory | Direct inventory has a route-bearing `boundary/inventory` child and correlated catalogue result. OS inventory uses the catalogue operation and result. These are passive inventories with no send, wait, claim or release. 8.2–8.5 have no stream implementation. | `direct_usb_inventory_records_route_without_claiming_or_sending`, `computer_report_preserves_passive_usb_evidence_and_inventory_errors`, `real_mode_never_offers_audio_cards`. |
+| Rig Check 1.2 `open_and_release`; `claim_variax`, `checked_variax_release`, `checked_direct_release`, port cleanup | Typed claim/reuse and release boundaries, route and outcome. Descriptor release is checked on the existing exits. | `the_report_records_port_speed_and_drivers`, `warn_profile_keeps_failed_checked_release_and_filters_ui_choices`, `final_cleanup_failure_fails_the_guard_and_releases_the_handle`. |
+| Rig Check 3.1–3.5 identity, settings, full buffer, sweep and single selected preset | `with_variax` / `with_variax_progress` observe identity attempt, reply, retry, timeout, selection, settings spans, library sweep and verified return. Runner observes cancellation and final outcome. | `identity_retry_cancel_and_release_preserve_the_transcript_clock_and_report`, `direct_usb_silence_records_timeout_and_preserves_the_run`, `variax_reads_compare_with_the_backup_and_return`. |
+| Rig Check 3.7 firmware evidence | Same Variax child scope for identity, settings, firmware program spans and checked cleanup. Practice uses recorded replay. Report evidence may contain bytes. Session log carries category and bounded stage outcomes. | `declining_notice_or_skipping_card_leaves_no_evidence_traffic`, `stop_during_evidence_marks_it_partial_and_releases_the_guitar`, `reads_settings_and_all_35_chunks_for_verified_and_unverified_firmware`. |
+| Rig Check 4.2–4.5 own bytes, model audition, trim and tuning edit | Scoped full/difference upload, readback and restoration under the step. Listening answers and report comparisons remain distinguishable. | `live_steps_restore_and_never_store`, `active_tuning_uses_a_different_offset_and_restores_the_start`, full parity fixture. |
+| Rig Check 5.1, 5.3, 5.4 own-byte store, edit-and-restore, Sync | Scoped identity preflight, reopened preflight if already allowed by the procedure, selected-slot read, upload, acknowledge/timeout, verification and return. Existing silent-timeout stop and no retransmission. | `the_exact_transcript_gets_one_read_only_reclaim_and_then_normal_save_order`, `a_silent_store_is_never_repeated_and_waits_two_minutes`, full parity fixture. |
+| Rig Check 6.1 VDI disconnect/reconnect and 7.1–7.2 guided selector and knobs | Scoped Follow setup, observed events, selector verification/readback and return; cancellation and bounded listen/identity fallback. | `silent_notices_use_bounded_intervals_with_no_cable_cue_during_reads`, `stop_during_countdown_listen_or_identity_read_never_starts_another_check`, `guided_recall_keeps_valid_motion_advisory_but_saves_mixed_and_checksum_stops`. |
+| Rig Check 6.2 guard, continuation revalidation, pending recovery restore and cleanup-only exits | Runner resume/revalidation/recovery/cleanup phases contain scoped Variax identity, compare, restore and checked release. PODxt halves use the #331 shared PODxt wrapper; on the audit base they only had the runner context. | `crash_restore_cleans_up_both_interfaces_and_keeps_state_pending_if_release_fails`, `failed_usb_release_preserves_manual_recovery_before_any_follow_up_device_access`, `final_guard_refuses_to_upload_unsaved_edits_over_a_changed_saved_slot`. |
+| Family identity/settings/bank names and low-level listen/bridge; `procedures::{identify, identify_reported, identify_for_save_preflight, identify_after_save_preflight_reopen, read_settings, read_settings_checked}` | Scoped transport and typed family identity, incomplete/orphan/no reply, retries and supported-identity check; matched metadata and bank-name replies; session and bridge events. Callers own the link. | `startup_incomplete_second_identity_reports_retry_without_starting_sweep`, `read_sends_exactly_the_authorized_sequence`, `listen_only_adds_session_on_and_off_and_is_capped`. |
+| Family `read_buffer`, `read_unmodified`, `return_to_preset`, `span_read::{read_spans, read_selected_spans, read_active_spans, read_span}` | Family span and selection observations including attempts, retry, timeout, cancellation before a next span or resend, returned image check and cleanup. | `cancellation_between_spans_preserves_the_in_flight_reply_and_cleans_up`, `a_dropped_byte_retries_the_same_span_after_100_ms_and_delivers_only_the_good_reply`, `cancelled_recall_cleans_up_before_a_separate_checked_return`. |
+| Family `backup::{read_full_library, read_full_library_in_session, refresh_library}`, `read_library` and both sweep variants | Metadata/settings and bank-name totals, complete/partial results, selection, match ambiguity and checked return, protocol cleanup. Native descriptor release uses the enclosing owner. | `checked_sweep_keeps_failure_return_and_release_distinct_on_the_same_wire`, `library_reads_all_presets_and_names_in_order_then_restores_and_releases`. |
+| Family `backup::provenance::capture_library` | Detached API exercised by fakes only in this tree. Its sweep can use an enclosing observer. Its adapter-owned open, continuity/clean-position checks, checked release and late cancellation lack a dedicated app-scoped lifecycle. | `seals_both_coverage_modes_after_the_same_link_releases_under_the_rig_lock`, `refuses_replacement_during_capture_and_during_checked_release`, `refuses_partial_malformed_or_cancelled_sweeps_and_attempts_return`. Gap #333 Lane 5 with Lane 1 for transport when wiring a caller. |
+| Family `follow`, `follow_reporting_cleanup`, `follow_reporting_preflight`, `follow_window`, `follow_action` | Typed setup/listen, blocked route, classified events, discard, disconnect, cancel and protocol cleanup. App workers own any descriptor/retained input release. | `follows_knobs_presets_and_notices_in_wire_order_with_no_domain_sends`, `cancel_while_idle_closes_the_session_and_releases_the_bridge`, `disconnect_attempts_both_cleanup_sends_and_preserves_all_failures`. |
+| Family `procedures::{send_buffer, send_buffer_verified, store_verified, store_once, store_once_observing, store_and_reload, store_and_reload_observing}`; `write::{audition, edit, store, store_checked, store_observing_commit, rename_bank}` | Transaction scope from calling worker; upload or difference, DSP/session release, store/rename acknowledgement, silence or rejection, verified readback for checked variants. Some caller-local exits aggregate as failed/stopped rather than a family cancellation subevent. | `every_difference_reply_is_read_before_the_next_write_and_store_gets_its_own_reply`, `stop_mid_transfer_terminates_sysex_without_storing`, `store_checked_identifies_silent_timeout_only_after_cleanup_sends_succeed`, `bank_name_reply_validation_and_timeout_keep_cleanup_order`. |
+| Family `slot_read::read_slots`, `firmware_read::read_current_program` and offline `replay_current_program` | Scoped slot request/reply, timeout and typed cancellation with cleanup when a caller installs an observer. Owner slot probe has no app scope. Firmware read has a Rig Check worker scope; offline replay reads local evidence only. | `cancelling_a_slot_wait_records_the_reason_and_keeps_cleanup_order`, `silence_and_unterminated_frames_time_out_and_close_the_session`, `a_malformed_program_chunk_retries_and_cleans_up_without_a_partial_result`. |
+| Family `string_levels::{read_ram, with_temporary_edit}` and `Edit` set/restore/request_store | Editor worker scope; RAM response, verification, restore and single store-send result. The family doesn't assert a received store acknowledgement for that request. User level data stays out of the session log. | `verified_read_skips_notices_and_closes_the_session`, `cancellation_and_failed_set_both_restore_the_original`, `one_store_request_after_verified_ram_even_if_caller_tries_twice`. |
+| Family Linux driver `check` / `restore` | Runs under the native USB checked open/release or passive binding caller. The final checked release is observed; individual binding samples, reattach attempts and delays are only in existing diagnostic text. | Family `driver` fake binding tests, including `leaves_an_unexpected_driver_in_place`. Gap #324 Lane 1 with Lane 5 for the shared driver classification. |
+
+#### Standalone owner tools
+
+These are separate binaries or scripts. They currently use private captures,
+stdout or local report logs. They have no Workbench session-log operation
+scope, even when they call the same observable family API. Existing raw
+captures are protocol evidence and can contain names, byte payloads, paths,
+attachment identifiers and errors. Keep that evidence local. For #320
+coverage beyond the packaged apps, instrument the command boundary and its
+existing checked cleanup with a bounded, typed sink. Preserve the approved
+sequence and treat any paths that only drop a descriptor as a separate owner
+review.
+
+| Entry points and decisions | Current record and missing evidence | Offline fixtures / follow-up |
+| --- | --- | --- |
+| `variax-probe variax identity/read/listen/library`, including library sweep and return | Private `Capture` plans, replies and library files. No JSONL command admission, route, retry, timeout, cancellation or finish correlation. | Parser and shared Variax protocol tests. #333 Lane 5. |
+| `variax-probe podxt read/listen/library/packs/status/tuner`, `channel`/`channel-test` and optional expected start/return, `stomp-test`/`live-test` including `run-live-test` and its `--print` route | Private `Capture` plans, replies, comparisons, and action/undo results; `--print` is offline. No operation records or complete per-command tool fixtures. | Parser and shared PODxt tests for sends, verification and cleanup. #333 Lane 5 with PODxt family owner. |
+| `variax-probe podxt release-variax-control`, `linked-variax-model-test`, `run-linked-recall` and its lock path | Private reason and captures. Linked recall invokes distinct probe subprocesses, compares captures, and traps early termination to attempt an existing return. Missing cross-command correlation and scripted entry-point logging evidence. `plan-linked-recall` emits text only. | Parser and family commands have offline tests. #333 Lane 5 with Lane 1 for the lock path. |
+| `variax-probe podxt variax-notices` and `passive-ingress-probe observe` | Existing separate raw-MIDI and USB notices, signal/lease-yield branches and checked release in private output. No shared scope or typed standalone sink. | `exact_sequence_and_single_orphan_tail_resend`, `cancellation_and_errors_send_both_off_messages_before_release`, `decoded_routes_overlap_and_cancel_with_the_waiter_pending_through_both_releases`, `protocol_driver_and_alsa_failures_remain_visible_and_all_cleanup_is_attempted`. #333 Lane 5 with Lane 1 for ingress and lease. |
+| `podxt-recall-evidence --owner-run` on Linux or macOS | Stdout route, state, comparisons and checked finish. No Workbench scope. | Shared scripted family readback and native route components. #333 Lane 5 with PODxt and transport owners. |
+| `variax-reso5-test` stage-1/stage-2, full-read, slot-read | `--check` preflight is offline. Live stages use typed confirmation and trace files with raw transport, claim, result and cleanup text. Missing bounded operation and release record. | `both_stages_use_the_original_full_edit_sequence_and_read_back`, `interrupted_transfer_terminates_sysex_and_attempts_all_cleanup`, full-read and slot-read procedure scripts. #333 Lane 5. |
+| `variax-reso5-test` store ladder, any-selection, diff-listen and listen-list | Private trace of typed confirmations, Enter/play and return decisions, cancel, acknowledgement or timeout, verification and cleanup. No structured scope spanning these decisions. | Store and selection fake suites, including `refuses_unconfirmed_write_without_upload_and_switches_back_after_cancelled_upload`. #333 Lane 5. |
+| `tools/podxt-macos-coexistence.rs` | Offline model of a transport, including selection/approval, open, preflight, optional activation, checked close and publication. No native executable device entry point here. | `read_only_fresh_zero_closes_without_activation`, `host_refusal_is_once_and_close_failure_is_kept`, `accepted_activation_with_close_error_stops_before_observation`. |
+
+The remaining UI evidence gaps in the first table are assigned to Lane 5 in
+#333. Native picker and packaged verification belong to #320 owner
+acceptance. Session serialization uses typed dispositions, catalogue IDs,
+booleans, route and protocol enums. No report name, path, serial, raw
+payload, confirmation phrase, answer or free-form error crosses the log
+boundary. The existing reports and probe captures have their own formats.
+
+For #332, promote explicit run-driving decisions to INFO, including consent,
+Run/Skip/Stop, guided advance/retry, listening, save confirmation and
+recovery. Those decisions explain later device activity and occur at human
+pace. INFO uses capacity reserved from TRACE/DEBUG traffic. The overall
+queue can still fill and the public WARN threshold still excludes INFO.
+Routine review, preview and picker interaction can stay TRACE. Add a
+paused-writer test for an explicit decision emitted during saturation if
+the Gatekeeper approves the level change. Decision severities are unchanged
+in this audit.

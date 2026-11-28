@@ -359,13 +359,7 @@ fn main() -> std::process::ExitCode {
         rig_check::record::plain_result(&run.rig_state),
         sink.path.display()
     );
-    let target = person.prompt_for_report_copy();
-    if !target.is_empty() {
-        match report::save_copy(&sink.last, std::path::Path::new(&target)) {
-            Ok(()) => println!("Saved {target}."),
-            Err(error) => println!("Not saved: {error}"),
-        }
-    }
+    person.save_report_copy(&sink.last);
     std::process::ExitCode::SUCCESS
 }
 

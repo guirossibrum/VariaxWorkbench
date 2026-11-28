@@ -384,3 +384,24 @@ fn trace_saturation_keeps_scripted_rig_check_milestones() {
         &release["operation"]
     ));
 }
+
+#[test]
+fn direct_usb_inventory_records_route_without_claiming_or_sending() {
+    let (records, _) = compare(
+        Faults::default(),
+        || {
+            let mut person = Script::run_all();
+            person.overrides.push((StepId(0, 3), Decision::Stop));
+            person
+        },
+        true,
+    );
+    let stage = event(&records, "admitted", StepId(0, 2)).next().unwrap();
+    let inventory = event(&records, "boundary", StepId(0, 2))
+        .find(|row| row["procedure"] == "inventory")
+        .unwrap();
+    assert_eq!(inventory["route"], "direct_usb");
+    assert_eq!(inventory["parent_operation"], stage["operation"]);
+    assert!(!records.iter().any(|row| row["category"] == "transport"
+        && row["observation"]["stage"].as_str() == Some("Send")));
+}

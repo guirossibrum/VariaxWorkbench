@@ -1,11 +1,12 @@
 //! Terminal front end. Every answer defaults to "do not run".
 
 use super::catalogue::{SaveNotice, Step, StepId, accepted_start_notice};
-use super::diagnostics::{self, Choice, Prompt};
+use super::diagnostics::{self, Active, Choice, Control, Prompt};
 use super::history::{self, Review};
 use super::record::{Mode, StepRecord, plain_result};
 use super::resume::BlockedResume;
 use super::runner::{Answer, Decision, Operator, Progress, Question, ResultDecision, Retry};
+use crate::session_log::Disposition;
 use std::cell::Cell;
 use std::io::{self, BufRead, Write};
 use std::rc::Rc;
@@ -39,6 +40,35 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
 
     fn response(&mut self) -> Option<String> {
         self.raw_response().map(|text| text.trim().to_owned())
+    }
+
+    pub fn save_report_copy(&mut self, report: &str) {
+        self.copy_report(report, Active::local_operation().as_ref());
+    }
+
+    fn copy_report(&mut self, report: &str, log: Option<&Active>) {
+        let log = log.map(Active::child);
+        if let Some(log) = &log {
+            log.control(Control::SaveReport, Disposition::Accepted);
+        }
+        let target = self.prompt_for_report_copy();
+        let disposition = if target.is_empty() {
+            Disposition::Cancelled
+        } else {
+            match super::report::save_copy(report, std::path::Path::new(&target)) {
+                Ok(()) => {
+                    self.say(&format!("Saved {target}."));
+                    Disposition::Applied
+                }
+                Err(error) => {
+                    self.say(&format!("Not saved: {error}"));
+                    Disposition::Failed
+                }
+            }
+        };
+        if let Some(log) = &log {
+            log.control(Control::SaveReport, disposition);
+        }
     }
 
     pub fn prompt_for_report_copy(&mut self) -> String {
@@ -111,7 +141,10 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
                         view = previous;
                     }
                 }
-                "" | "c" | "continue" | "return" => break,
+                "" | "c" | "continue" | "return" => {
+                    diagnostics::control(Control::ReturnToCurrentStep, Disposition::Applied);
+                    break;
+                }
                 _ => {}
             }
         }
@@ -373,11 +406,16 @@ impl<R: BufRead, W: Write> Operator for Terminal<R, W> {
                     return ResultDecision::Repeat;
                 }
                 "d" | "different" if look => {
+                    diagnostics::control(Control::ReportDifference, Disposition::Accepted);
                     self.say("Type exactly what the device shows. Enter alone goes back.");
                     match self.raw_response() {
                         Some(text) if !text.is_empty() => return ResultDecision::Different(text),
-                        Some(_) => {}
-                        None => return ResultDecision::Stop,
+                        response => {
+                            diagnostics::control(Control::ReportDifference, Disposition::Cancelled);
+                            if response.is_none() {
+                                return ResultDecision::Stop;
+                            }
+                        }
                     }
                 }
                 "b" | "back" => {
@@ -401,6 +439,36 @@ impl<R: BufRead, W: Write> Operator for Terminal<R, W> {
 mod tests {
     use super::*;
     use crate::rig_check::record::Outcome;
+
+    #[test]
+    fn report_copy_records_cancel_and_success_without_path_or_contents() {
+        use crate::session_log::{SessionLog, Severity};
+        use serde_json::Value;
+
+        let folder = tempfile::tempdir().unwrap();
+        let (log, guard) = SessionLog::open(Some(folder.path().into()), Severity::Trace);
+        let active = Active::local(&log);
+        let target = folder.path().join("private-copy.txt");
+        let input = format!("\n{}\n", target.display());
+        let mut terminal = Terminal::new(input.as_bytes(), Vec::new());
+        terminal.copy_report("private contents", Some(&active));
+        terminal.copy_report("private contents", Some(&active));
+        assert_eq!(std::fs::read_to_string(target).unwrap(), "private contents");
+
+        drop(guard);
+        let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+        assert!(!text.contains("private"));
+        let rows: Vec<Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .filter(|row: &Value| row["control"] == "save_report")
+            .collect();
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0]["operation"], rows[1]["operation"]);
+        assert_eq!(rows[2]["operation"], rows[3]["operation"]);
+        assert_eq!(rows[1]["disposition"], "cancelled");
+        assert_eq!(rows[3]["disposition"], "applied");
+    }
 
     #[test]
     fn different_accepts_exact_display_text_after_d() {
