@@ -101,6 +101,10 @@ pub enum UiAction {
         id: ShellAction,
         input: ShellInput,
     },
+    ShellCloseTab {
+        id: ShellAction,
+        tab: u64,
+    },
     DeviceCheck {
         #[serde(flatten)]
         intent: DeviceCheckIntent,
@@ -267,6 +271,9 @@ pub enum ShellAction {
     SelectTab,
     CloseTab,
     CancelClose,
+    CloseAffectedTab,
+    DiscardClose,
+    SaveClose,
     OfflineMenu,
     NewOfflineTab,
     ToolsMenu,

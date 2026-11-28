@@ -1357,10 +1357,10 @@ fn same_port_replug_hands_the_verified_new_address_to_the_existing_editor() {
 
     impl FamilyTab for EditorSpy {
         fn show(&mut self, _: &mut egui::Ui, _: &mut EditorServices<'_>) {}
-        fn dirty(&self) -> bool {
-            false
+        fn pending_changes(&self) -> tabs::PendingChanges {
+            Vec::new()
         }
-        fn close_prompt(&mut self, _: &egui::Context, _: &mut EditorServices<'_>) {}
+        fn close_prompt(&mut self, _: &mut egui::Ui, _: &mut EditorServices<'_>) {}
         fn status(&self) -> (&str, Option<&str>) {
             ("", None)
         }
@@ -2336,11 +2336,14 @@ impl FamilyTab for SyncEditor {
         }
         ui.label(format!("Test gain {}", state.gain));
     }
-    fn dirty(&self) -> bool {
-        self.state.borrow().gain != 0
+    fn pending_changes(&self) -> tabs::PendingChanges {
+        (self.state.borrow().gain != 0)
+            .then(|| "Test gain".into())
+            .into_iter()
+            .collect()
     }
-    fn close_prompt(&mut self, ctx: &egui::Context, services: &mut EditorServices<'_>) {
-        egui::Modal::new(egui::Id::new("keep-test-edits")).show(ctx, |ui| {
+    fn close_prompt(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>) {
+        ui.scope(|ui| {
             if ui.button("Keep test edits").clicked() {
                 services.close = CloseResult::Cancelled;
             }

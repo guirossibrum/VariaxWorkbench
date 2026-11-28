@@ -39,6 +39,16 @@ impl DocumentState {
         )
     }
 
+    #[cfg(feature = "gui")]
+    fn bank_name(&self, bank: usize) -> Option<&str> {
+        self.bundle
+            .as_ref()?
+            .file
+            .banks()
+            .get(bank)
+            .map(|bank| bank.name.as_str())
+    }
+
     fn slot_bytes(&self, bank: usize, preset: usize) -> Option<&[u8]> {
         self.bundle
             .as_ref()?
@@ -57,6 +67,8 @@ pub struct EditorDocument {
     redo: Vec<DocumentState>,
     saved: DocumentState,
     library_baseline: Option<Arc<BundleFile>>,
+    #[cfg(feature = "gui")]
+    verified_guitar_positions: BTreeSet<(usize, usize)>,
     group_base: Option<DocumentState>,
     pub source: PathBuf,
 }
@@ -140,6 +152,8 @@ impl EditorDocument {
         Self {
             saved: state.clone(),
             library_baseline: state.bundle.as_ref().map(|bundle| Arc::clone(&bundle.file)),
+            #[cfg(feature = "gui")]
+            verified_guitar_positions: BTreeSet::new(),
             state,
             undo: vec![],
             redo: vec![],
@@ -229,14 +243,60 @@ impl EditorDocument {
     /// Compare with the library before local changes. Saving a file copy
     /// does not establish that the guitar's stored position changed.
     pub fn slot_is_unsent(&self, bank: usize, slot: usize) -> bool {
+        self.state.pasted_positions.contains(&(bank, slot))
+            || self.slot_differs_from_guitar(bank, slot)
+    }
+
+    fn slot_differs_from_guitar(&self, bank: usize, slot: usize) -> bool {
         let baseline = self
             .library_baseline
             .as_ref()
             .and_then(|bundle| bundle.banks().get(bank))
             .and_then(|bank| bank.presets().get(slot))
             .map(PresetFile::as_bytes);
-        self.state.pasted_positions.contains(&(bank, slot))
-            || self.state.slot_bytes(bank, slot) != baseline
+        self.state.slot_bytes(bank, slot) != baseline
+    }
+
+    #[cfg(feature = "gui")]
+    pub fn has_pending_slot_pastes(&self) -> bool {
+        !self.state.pasted_positions.is_empty()
+    }
+
+    #[cfg(feature = "gui")]
+    pub fn slot_has_unsaved_changes(&self, bank: usize, slot: usize) -> bool {
+        let position = (bank, slot);
+        let file_dirty = self.slot_is_dirty(bank, slot);
+        let pasted = self.state.pasted_positions.contains(&position);
+        if !pasted && !self.verified_guitar_positions.contains(&position) {
+            return file_dirty;
+        }
+        // A same-byte device paste carries a position-specific intent a copy
+        // cannot record. Other models are covered by either persistence path.
+        if self.slot_differs_from_guitar(bank, slot) {
+            file_dirty
+        } else {
+            pasted
+        }
+    }
+
+    #[cfg(feature = "gui")]
+    pub fn bank_name_is_dirty(&self, bank: usize) -> bool {
+        self.state.bank_name(bank) != self.saved.bank_name(bank)
+    }
+
+    #[cfg(feature = "gui")]
+    pub fn bundle_layout_is_dirty(&self) -> bool {
+        match (&self.state.bundle, &self.saved.bundle) {
+            (Some(current), Some(saved)) => {
+                let count_slots = |bank: &Bank| bank.presets().len();
+                current.file.banks().iter().map(count_slots).ne(saved
+                    .file
+                    .banks()
+                    .iter()
+                    .map(count_slots))
+            }
+            _ => false,
+        }
     }
 
     /// Accept verified guitar state independently from the file-save baseline.
@@ -274,6 +334,9 @@ impl EditorDocument {
                 state.pasted_positions.remove(&(*bank, *slot));
             }
         }
+        #[cfg(feature = "gui")]
+        self.verified_guitar_positions
+            .extend(models.iter().map(|&(bank, slot, _)| (bank, slot)));
         self.library_baseline = Some(Arc::new(baseline));
         Ok(())
     }

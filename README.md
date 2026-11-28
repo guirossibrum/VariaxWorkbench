@@ -20,6 +20,9 @@ Earlier captures from floating windows using test presets with device discovery 
 
 ## What works today
 
+- **Unsaved changes.** Closing an editor lists that tab’s pending edits. Quit
+  lists all affected tabs, including live working-buffer edits. Keep editing
+  preserves pending drafts.
 - **Offline CLI.** Run `variax-workbench --help` for commands. Inspect or save a
   renamed copy of an original Variax electric preset or PODxt Live tone.
   `variax-workbench gui` opens the desktop app in builds with GUI support.

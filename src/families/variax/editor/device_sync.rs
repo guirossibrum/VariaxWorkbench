@@ -670,6 +670,17 @@ mod tests {
         doc.paste_into_guitar_position().unwrap();
         assert_eq!(editor.modified_guitar_positions(), [(0, 0), (0, 1)]);
 
+        assert_eq!(editor.pending_changes().len(), 2);
+        editor.finish_device_sync(
+            Action::WriteSelected,
+            Report {
+                store_unknown: true,
+                error: Some("No verified read-back".into()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(editor.pending_changes().len(), 2);
+
         editor.finish_device_sync(
             Action::WriteSelected,
             Report {
@@ -679,6 +690,20 @@ mod tests {
         );
         assert_eq!(editor.modified_guitar_positions(), [(0, 1)]);
         assert!(editor.dirty());
+        assert_eq!(editor.pending_changes().len(), 1);
+        let stored = editor.document.as_ref().unwrap().preset().clone();
+        editor.finish_device_sync(
+            Action::WriteSelected,
+            Report {
+                verified: vec![(0, 1, stored)],
+                ..Default::default()
+            },
+        );
+        assert!(editor.pending_changes().is_empty());
+        assert!(
+            editor.dirty(),
+            "a verified store leaves the independent file baseline intact"
+        );
 
         editor.finish_device_sync(
             Action::ReadUnmodified,

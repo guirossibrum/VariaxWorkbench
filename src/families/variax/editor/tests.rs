@@ -1259,33 +1259,30 @@ mod close_library {
         }
     }
 
-    fn warning(ctx: &egui::Context, app: &mut Workbench) -> Option<String> {
-        fn find(shape: &egui::Shape) -> Option<&str> {
+    fn warning(ctx: &egui::Context, app: &mut Workbench) -> Vec<String> {
+        fn collect(shape: &egui::Shape, items: &mut Vec<String>) {
             match shape {
-                egui::Shape::Text(text)
-                    if text
-                        .galley
-                        .text()
-                        .contains("Closing the library discards pending changes") =>
-                {
-                    Some(text.galley.text())
+                egui::Shape::Text(text) if text.galley.text().starts_with("• ") => {
+                    items.push(text.galley.text().into());
                 }
-                egui::Shape::Vec(shapes) => shapes.iter().find_map(find),
-                _ => None,
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, items)),
+                _ => {}
             }
         }
         prompt_frame(ctx, app, vec![]);
-        ctx.run(
+        let output = ctx.run(
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1120., 760.))),
                 ..Default::default()
             },
             |ctx| app.pending_dialog(ctx),
-        )
-        .shapes
-        .iter()
-        .find_map(|item| find(&item.shape))
-        .map(str::to_owned)
+        );
+        let mut items = Vec::new();
+        output
+            .shapes
+            .iter()
+            .for_each(|item| collect(&item.shape, &mut items));
+        items
     }
 
     fn assert_attached_and_idle(app: &Workbench) {
@@ -1324,11 +1321,9 @@ mod close_library {
 
             request_close(&ctx, &mut app, quit);
             assert_eq!(app.closing_tab, Some(id));
-            assert!(
-                warning(&ctx, &mut app)
-                    .unwrap()
-                    .contains("1 guitar position")
-            );
+            let items = warning(&ctx, &mut app);
+            assert_eq!(items.len(), 1);
+            assert!(items[0].contains("Position 1-1"));
             click_prompt(&ctx, &mut app, "cancel");
             assert!(!app.permit_close);
             assert!(app.close_request.is_none());
@@ -1352,11 +1347,9 @@ mod close_library {
             });
 
             request_close(&ctx, &mut app, quit);
-            assert!(
-                warning(&ctx, &mut app)
-                    .unwrap()
-                    .contains("2 guitar positions")
-            );
+            let items = warning(&ctx, &mut app);
+            assert_eq!(items.len(), 2);
+            assert!(items[1].contains("Position 1-2: Keep this edit"));
             click_prompt(&ctx, &mut app, "save");
             assert_eq!(std::fs::read(copy).unwrap(), expected);
             assert_eq!(
@@ -1365,6 +1358,9 @@ mod close_library {
                 "a file copy leaves pending guitar positions"
             );
             assert!(!app.permit_close);
+            let items = warning(&ctx, &mut app);
+            assert_eq!(items.len(), 1);
+            assert!(items[0].contains("Position 1-1"));
             assert_eq!(app.variax().modified_guitar_positions(), [(0, 0), (0, 1)]);
             assert_attached_and_idle(&app);
 
@@ -1399,7 +1395,7 @@ mod close_library {
 
             request_close(&ctx, &mut app, quit);
             assert_eq!(app.closing_tab, Some(id));
-            assert_eq!(warning(&ctx, &mut app), None);
+            assert_eq!(warning(&ctx, &mut app), ["• Position 1-1: Historical edit"]);
             click_prompt(&ctx, &mut app, "cancel");
             assert!(!app.permit_close);
             assert!(app.close_request.is_none());

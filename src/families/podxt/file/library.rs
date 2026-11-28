@@ -42,6 +42,13 @@ impl Library {
         self.tones.get(index).map(|entry| &entry.tone)
     }
 
+    #[cfg(feature = "gui")]
+    pub fn saved_amp_model(&self, index: usize) -> Option<u32> {
+        PodTone::parse(self.tones.get(index)?.saved.clone())
+            .ok()?
+            .amp_model_id()
+    }
+
     pub fn set_model_enabled(
         &mut self,
         index: usize,

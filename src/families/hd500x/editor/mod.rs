@@ -452,10 +452,15 @@ impl HdEditor {
         let _ = scroll;
     }
 
+    #[cfg(test)]
     pub(super) fn discard_next_dirty_hd(&mut self) -> bool {
         let Some(index) = self.hd_library.first_dirty() else {
             return false;
         };
+        self.discard_hd_at(index)
+    }
+
+    fn discard_hd_at(&mut self, index: usize) -> bool {
         match self.hd_library.revert_unsaved(index) {
             Ok(()) => {
                 if self
@@ -494,20 +499,15 @@ impl HdEditor {
         }
     }
 
-    pub(super) fn hd_quit_dialog(
-        &mut self,
-        services: &mut EditorServices<'_>,
-        ctx: &egui::Context,
-    ) {
-        if let Some(staged) = self.hd_type8_pending {
+    pub(super) fn hd_quit_dialog(&mut self, services: &mut EditorServices<'_>, ui: &mut egui::Ui) {
+        let staged = self
+            .staged_choices()
+            .find(|choice| !services.discard_approved(choice.close_key()));
+        if let Some(PendingChoice::Type8(staged)) = staged {
             let mut apply = None;
             let mut discard = None;
             let mut cancel = None;
-            egui::Window::new("Staged HD type-8 choice")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-                .show(ctx, |ui| {
+            ui.scope(|ui| {
                     ui.label(format!(
                         "{} for H5EP entry {} / FX slot {} is staged but not applied.",
                         staged.choice.label(),
@@ -539,15 +539,11 @@ impl HdEditor {
             );
             return;
         }
-        if let Some(staged) = self.hd_type9_pending {
+        if let Some(PendingChoice::Type9(staged)) = staged {
             let mut apply = None;
             let mut discard = None;
             let mut cancel = None;
-            egui::Window::new("Staged HD type-9 choice")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-                .show(ctx, |ui| {
+            ui.scope(|ui| {
                     ui.label(format!(
                         "{} for H5EP entry {} / FX slot {} is staged but not applied.",
                         staged.choice.label(),
@@ -579,37 +575,33 @@ impl HdEditor {
             );
             return;
         }
-        if let Some(staged) = self.hd_type10_pending {
+        if let Some(PendingChoice::Type10(staged)) = staged {
             let mut apply = None;
             let mut discard = None;
             let mut cancel = None;
-            egui::Window::new("Staged HD type-10 choice")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-                .show(ctx, |ui| {
-                    ui.label(format!(
-                        "{} for H5EP entry {} / FX slot {} is staged but not applied.",
-                        staged.choice.label(),
-                        staged.file_index,
-                        staged.slot.index()
-                    ));
-                    ui.label("Apply changes only the selected offline H5EP value.");
-                    ui.horizontal(|ui| {
-                        let r = ui.button("Apply staged choice");
-                        #[cfg(test)]
-                        services.prompt_buttons.insert("apply-type10", r.rect);
-                        apply = interaction::button_input(&r);
-                        let r = ui.button("Keep editing");
-                        #[cfg(test)]
-                        services.prompt_buttons.insert("cancel", r.rect);
-                        cancel = interaction::button_input(&r);
-                        let r = ui.button("Discard staged choice");
-                        #[cfg(test)]
-                        services.prompt_buttons.insert("discard", r.rect);
-                        discard = interaction::button_input(&r);
-                    });
+            ui.scope(|ui| {
+                ui.label(format!(
+                    "{} for H5EP entry {} / FX slot {} is staged but not applied.",
+                    staged.choice.label(),
+                    staged.file_index,
+                    staged.slot.index()
+                ));
+                ui.label("Apply changes only the selected offline H5EP value.");
+                ui.horizontal(|ui| {
+                    let r = ui.button("Apply staged choice");
+                    #[cfg(test)]
+                    services.prompt_buttons.insert("apply-type10", r.rect);
+                    apply = interaction::button_input(&r);
+                    let r = ui.button("Keep editing");
+                    #[cfg(test)]
+                    services.prompt_buttons.insert("cancel", r.rect);
+                    cancel = interaction::button_input(&r);
+                    let r = ui.button("Discard staged choice");
+                    #[cfg(test)]
+                    services.prompt_buttons.insert("discard", r.rect);
+                    discard = interaction::button_input(&r);
                 });
+            });
             self.resolve_hd_close_choice(
                 services,
                 PendingChoice::Type10(staged),
@@ -619,38 +611,34 @@ impl HdEditor {
             );
             return;
         }
-        if let Some(staged) = self.hd_type11_pending.values().next().copied() {
+        if let Some(PendingChoice::Type11(staged)) = staged {
             let mut apply = None;
             let mut discard = None;
             let mut cancel = None;
-            egui::Window::new("Staged HD type-11 choice")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-                .show(ctx, |ui| {
-                    ui.label(format!(
-                        "{} ({}) for H5EP entry {} / FX slot {} is staged but not applied.",
-                        staged.choice.label(),
-                        staged.control.label(),
-                        staged.file_index,
-                        staged.slot.index()
-                    ));
-                    ui.label("Apply changes only the selected offline H5EP value.");
-                    ui.horizontal(|ui| {
-                        let r = ui.button("Apply staged choice");
-                        #[cfg(test)]
-                        services.prompt_buttons.insert("apply-type11", r.rect);
-                        apply = interaction::button_input(&r);
-                        let r = ui.button("Keep editing");
-                        #[cfg(test)]
-                        services.prompt_buttons.insert("cancel", r.rect);
-                        cancel = interaction::button_input(&r);
-                        let r = ui.button("Discard staged choice");
-                        #[cfg(test)]
-                        services.prompt_buttons.insert("discard", r.rect);
-                        discard = interaction::button_input(&r);
-                    });
+            ui.scope(|ui| {
+                ui.label(format!(
+                    "{} ({}) for H5EP entry {} / FX slot {} is staged but not applied.",
+                    staged.choice.label(),
+                    staged.control.label(),
+                    staged.file_index,
+                    staged.slot.index()
+                ));
+                ui.label("Apply changes only the selected offline H5EP value.");
+                ui.horizontal(|ui| {
+                    let r = ui.button("Apply staged choice");
+                    #[cfg(test)]
+                    services.prompt_buttons.insert("apply-type11", r.rect);
+                    apply = interaction::button_input(&r);
+                    let r = ui.button("Keep editing");
+                    #[cfg(test)]
+                    services.prompt_buttons.insert("cancel", r.rect);
+                    cancel = interaction::button_input(&r);
+                    let r = ui.button("Discard staged choice");
+                    #[cfg(test)]
+                    services.prompt_buttons.insert("discard", r.rect);
+                    discard = interaction::button_input(&r);
                 });
+            });
             self.resolve_hd_close_choice(
                 services,
                 PendingChoice::Type11(staged),
@@ -660,37 +648,33 @@ impl HdEditor {
             );
             return;
         }
-        if let Some(staged) = self.hd_type12_pending.values().next().copied() {
+        if let Some(PendingChoice::Type12(staged)) = staged {
             let mut apply = None;
             let mut discard = None;
             let mut cancel = None;
-            egui::Window::new("Staged HD type-12 choice")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-                .show(ctx, |ui| {
-                    ui.label(format!(
-                        "{} for H5EP entry {} / FX slot {} is staged but not applied.",
-                        staged.choice.label(),
-                        staged.file_index,
-                        staged.slot.index()
-                    ));
-                    ui.label("Apply changes only the selected offline H5EP value.");
-                    ui.horizontal(|ui| {
-                        let r = ui.button("Apply staged choice");
-                        #[cfg(test)]
-                        services.prompt_buttons.insert("apply-type12", r.rect);
-                        apply = interaction::button_input(&r);
-                        let r = ui.button("Keep editing");
-                        #[cfg(test)]
-                        services.prompt_buttons.insert("cancel", r.rect);
-                        cancel = interaction::button_input(&r);
-                        let r = ui.button("Discard staged choice");
-                        #[cfg(test)]
-                        services.prompt_buttons.insert("discard", r.rect);
-                        discard = interaction::button_input(&r);
-                    });
+            ui.scope(|ui| {
+                ui.label(format!(
+                    "{} for H5EP entry {} / FX slot {} is staged but not applied.",
+                    staged.choice.label(),
+                    staged.file_index,
+                    staged.slot.index()
+                ));
+                ui.label("Apply changes only the selected offline H5EP value.");
+                ui.horizontal(|ui| {
+                    let r = ui.button("Apply staged choice");
+                    #[cfg(test)]
+                    services.prompt_buttons.insert("apply-type12", r.rect);
+                    apply = interaction::button_input(&r);
+                    let r = ui.button("Keep editing");
+                    #[cfg(test)]
+                    services.prompt_buttons.insert("cancel", r.rect);
+                    cancel = interaction::button_input(&r);
+                    let r = ui.button("Discard staged choice");
+                    #[cfg(test)]
+                    services.prompt_buttons.insert("discard", r.rect);
+                    discard = interaction::button_input(&r);
                 });
+            });
             self.resolve_hd_close_choice(
                 services,
                 PendingChoice::Type12(staged),
@@ -700,15 +684,11 @@ impl HdEditor {
             );
             return;
         }
-        if let Some(staged) = self.hd_type13_pending.values().next().copied() {
+        if let Some(PendingChoice::Type13(staged)) = staged {
             let mut apply = None;
             let mut discard = None;
             let mut cancel = None;
-            egui::Window::new("Staged HD type-0x0D choice")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-                .show(ctx, |ui| {
+            ui.scope(|ui| {
                     ui.label(format!("{} for H5EP entry {} / FX slot {} is staged but not applied.", staged.choice.label(), staged.file_index, staged.slot.index()));
                     ui.label("Static-derived neutral choice; Apply changes only this offline H5EP value word.");
                     ui.horizontal(|ui| {
@@ -732,15 +712,11 @@ impl HdEditor {
             );
             return;
         }
-        if let Some(staged) = self.hd_type19_pending.values().next().copied() {
+        if let Some(PendingChoice::Type19(staged)) = staged {
             let mut apply = None;
             let mut discard = None;
             let mut cancel = None;
-            egui::Window::new("Staged HD type-0x13 choice")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-                .show(ctx, |ui| {
+            ui.scope(|ui| {
                     ui.label(format!("{} for H5EP entry {} / FX slot {} is staged but not applied.", staged.choice.label(), staged.file_index, staged.slot.index()));
                     ui.label("Static-derived neutral choice; Apply changes only this offline H5EP value word.");
                     ui.horizontal(|ui| {
@@ -764,8 +740,8 @@ impl HdEditor {
             );
             return;
         }
-        let Some(index) = self.hd_library.first_dirty() else {
-            services.finish_close_if(!self.needs_close());
+        let Some(index) = self.close_file(services) else {
+            services.finish_close_if(!self.hd_close_remaining(services));
             return;
         };
         let kind = self
@@ -777,11 +753,7 @@ impl HdEditor {
         let mut discard = None;
         let mut save_continue = None;
         let mut cancel = None;
-        egui::Window::new("Unsaved HD Edit file")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
+        ui.scope(|ui| {
                 ui.label(format!(
                     "The selected {kind} has an offline edit that is not saved. {remaining} HD file(s) are unsaved."
                 ));
@@ -811,22 +783,25 @@ impl HdEditor {
                 Hd500xFileCommand::SaveAndClose,
                 input,
             ) {
-                services.finish_close_if(!self.needs_close());
+                services.finish_close_if(!self.hd_close_remaining(services));
             }
         } else if let Some(input) = discard {
-            let discarded = self.discard_next_dirty_hd();
-            self.record_hd(
-                input,
-                Hd500xIntent::DiscardUnsaved,
-                if discarded {
-                    Disposition::Applied
-                } else {
-                    Disposition::Failed
+            services.defer_discard::<Self>(
+                egui::Id::new(("hd-close-file", index)),
+                move |editor| {
+                    let discarded = editor.discard_hd_at(index);
+                    editor.record_hd(
+                        input,
+                        Hd500xIntent::DiscardUnsaved,
+                        if discarded {
+                            Disposition::Applied
+                        } else {
+                            Disposition::Failed
+                        },
+                    );
                 },
             );
-            if discarded {
-                services.finish_close_if(!self.needs_close());
-            }
+            services.finish_close_if(!self.hd_close_remaining(services));
         }
     }
 
@@ -846,12 +821,24 @@ impl HdEditor {
                 Hd500xSurface::CloseDialog,
             );
             services.close = CloseResult::Cancelled;
-        } else if let Some((input, decision)) = apply
-            .map(|input| (input, ChoiceDecision::Apply))
-            .or_else(|| discard.map(|input| (input, ChoiceDecision::Discard)))
-        {
-            self.resolve_hd_choice(input, pending, decision, Hd500xSurface::CloseDialog);
-            services.finish_close_if(!self.needs_close());
+        } else if let Some(input) = apply {
+            self.resolve_hd_choice(
+                input,
+                pending,
+                ChoiceDecision::Apply,
+                Hd500xSurface::CloseDialog,
+            );
+            services.finish_close_if(!self.hd_close_remaining(services));
+        } else if let Some(input) = discard {
+            services.defer_discard::<Self>(pending.close_key(), move |editor| {
+                editor.resolve_hd_choice(
+                    input,
+                    pending,
+                    ChoiceDecision::Discard,
+                    Hd500xSurface::CloseDialog,
+                );
+            });
+            services.finish_close_if(!self.hd_close_remaining(services));
         }
     }
 
@@ -3133,6 +3120,7 @@ impl HdEditor {
         command: Hd500xFileCommand,
         input: WidgetInput,
     ) -> bool {
+        let closing = matches!(command, Hd500xFileCommand::SaveAndClose);
         let operation = services
             .operation
             .clone()
@@ -3146,6 +3134,9 @@ impl HdEditor {
             if index.is_some() {
                 self.hd_message = "Select an HD Edit file before saving a copy.".into();
             }
+            if closing {
+                services.close_save(Disposition::Blocked);
+            }
             return false;
         };
         record(Hd500xFilePhase::Requested, Disposition::Accepted);
@@ -3157,6 +3148,9 @@ impl HdEditor {
         let Some(path) = services.dialogs.save_pod_tone(suggested) else {
             record(Hd500xFilePhase::Picker, Disposition::Cancelled);
             self.hd_message = "Save cancelled. No file was written.".into();
+            if closing {
+                services.close_save(Disposition::Cancelled);
+            }
             return false;
         };
         record(Hd500xFilePhase::Picker, Disposition::Accepted);
@@ -3189,6 +3183,13 @@ impl HdEditor {
             },
         );
         operation.finished(saved);
+        if closing {
+            services.close_save(if saved {
+                Disposition::Applied
+            } else {
+                Disposition::Failed
+            });
+        }
         saved
     }
 }
@@ -3201,8 +3202,50 @@ fn hd_rejection_text(rejection: &Rejection) -> String {
 }
 
 impl HdEditor {
-    fn needs_close(&self) -> bool {
-        self.hd_library.any_dirty() || self.has_staged_choice()
+    fn close_file(&self, services: &EditorServices<'_>) -> Option<usize> {
+        (0..self.hd_library.len()).find(|&index| {
+            self.hd_library.is_dirty(index)
+                && !services.discard_approved(egui::Id::new(("hd-close-file", index)))
+        })
+    }
+
+    fn staged_choices(&self) -> impl Iterator<Item = PendingChoice> + '_ {
+        self.hd_type8_pending
+            .map(PendingChoice::Type8)
+            .into_iter()
+            .chain(self.hd_type9_pending.map(PendingChoice::Type9))
+            .chain(self.hd_type10_pending.map(PendingChoice::Type10))
+            .chain(
+                self.hd_type11_pending
+                    .values()
+                    .copied()
+                    .map(PendingChoice::Type11),
+            )
+            .chain(
+                self.hd_type12_pending
+                    .values()
+                    .copied()
+                    .map(PendingChoice::Type12),
+            )
+            .chain(
+                self.hd_type13_pending
+                    .values()
+                    .copied()
+                    .map(PendingChoice::Type13),
+            )
+            .chain(
+                self.hd_type19_pending
+                    .values()
+                    .copied()
+                    .map(PendingChoice::Type19),
+            )
+    }
+
+    fn hd_close_remaining(&self, services: &EditorServices<'_>) -> bool {
+        self.close_file(services).is_some()
+            || self
+                .staged_choices()
+                .any(|choice| !services.discard_approved(choice.close_key()))
     }
 
     fn has_staged_choice(&self) -> bool {
@@ -3222,11 +3265,23 @@ impl FamilyTab for HdEditor {
         self.hd_buttons.clear();
         self.show_hd_panel(services, ui);
     }
-    fn dirty(&self) -> bool {
-        self.needs_close()
+    fn pending_changes(&self) -> crate::editor::tabs::PendingChanges {
+        let mut pending = (0..self.hd_library.len())
+            .filter(|&index| self.hd_library.is_dirty(index))
+            .filter_map(|index| {
+                self.hd_library
+                    .file(index)
+                    .map(|file| format!("Offline HD Edit {} (file {})", file.kind(), index + 1))
+            })
+            .collect::<Vec<_>>();
+        let staged = self.staged_choices().count();
+        if staged > 0 {
+            pending.push(format!("Staged HD Edit choices: {staged}"));
+        }
+        pending
     }
-    fn close_prompt(&mut self, ctx: &egui::Context, services: &mut EditorServices<'_>) {
-        self.hd_quit_dialog(services, ctx);
+    fn close_prompt(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>) {
+        self.hd_quit_dialog(services, ui);
     }
     fn status(&self) -> (&str, Option<&str>) {
         (&self.hd_message, None)

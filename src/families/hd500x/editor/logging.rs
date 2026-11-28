@@ -84,6 +84,19 @@ pub(super) enum PendingChoice {
 }
 
 impl PendingChoice {
+    pub(super) fn close_key(self) -> egui::Id {
+        let (kind, slot, control) = match self {
+            Self::Type8(p) => (8, p.slot, ""),
+            Self::Type9(p) => (9, p.slot, ""),
+            Self::Type10(p) => (10, p.slot, ""),
+            Self::Type11(p) => (11, p.slot, p.control.label()),
+            Self::Type12(p) => (12, p.slot, p.control.label()),
+            Self::Type13(p) => (13, p.slot, p.control.label()),
+            Self::Type19(p) => (19, p.slot, p.control.label()),
+        };
+        egui::Id::new(("hd-staged", kind, self.file_index(), slot.index(), control))
+    }
+
     fn file_index(self) -> usize {
         match self {
             Self::Type8(pending) => pending.file_index,

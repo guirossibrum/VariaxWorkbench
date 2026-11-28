@@ -2652,19 +2652,21 @@ fn pod_amp_failed_apply_retains_pending_choice_and_tone_bytes() {
     assert!(matches!(app.test_pending(), Some(Pending::QuitPod)));
     assert_eq!(app.podxt().pod_amp_model_pending, pending);
     click_prompt(&context, &mut app, "discard");
-    assert!(!app.podxt().pod_library.is_dirty(0));
+    assert!(app.podxt().pod_library.is_dirty(0));
     assert!(app.podxt().pod_library.is_dirty(1));
+    assert_eq!(app.podxt().pod_amp_model_pending, pending);
+    click_prompt(&context, &mut app, "discard");
+    assert!(app.podxt().pod_library.is_dirty(0));
+    assert!(app.podxt().pod_library.is_dirty(1));
+    assert_eq!(app.podxt().pod_amp_model_pending, pending);
+    click_prompt(&context, &mut app, "amp-discard");
+    assert_eq!(app.podxt().pod_amp_model_pending, None);
+    assert!(!app.podxt().pod_library.any_dirty());
     assert_eq!(
         app.podxt().pod_library.tone(0).unwrap().as_bytes(),
         original
     );
-    assert_eq!(app.podxt().pod_amp_model_pending, pending);
-    click_prompt(&context, &mut app, "discard");
-    assert!(!app.podxt().pod_library.is_dirty(1));
     assert_eq!(app.podxt().pod_library.tone(1).unwrap().as_bytes(), sibling);
-    assert_eq!(app.podxt().pod_amp_model_pending, pending);
-    click_prompt(&context, &mut app, "amp-discard");
-    assert_eq!(app.podxt().pod_amp_model_pending, None);
     const {
         assert!(!hardware_gates::is_locked(Gate::CurrentSettingsRead));
     }
@@ -2839,16 +2841,17 @@ fn pod_amp_stage_only_quit_resolves_failed_apply_and_other_quit_prompts() {
     app.request_close(&context);
     assert_eq!(app.podxt().pod_amp_model_pending, staged_before_edit);
     click_prompt(&context, &mut app, "discard");
-    assert_eq!(
-        app.podxt().pod_library.tone(0).unwrap().as_bytes(),
-        original
-    );
-    assert!(!app.podxt().pod_library.is_dirty(0));
+    assert!(app.podxt().pod_library.is_dirty(0));
     assert_eq!(app.podxt().pod_amp_model_pending, staged_before_edit);
     assert!(matches!(app.test_pending(), Some(Pending::QuitPod)));
     click_prompt(&context, &mut app, "amp-discard");
     assert_eq!(app.podxt().pod_amp_model_pending, None);
     assert!(app.permit_close);
+    assert!(!app.podxt().pod_library.is_dirty(0));
+    assert_eq!(
+        app.podxt().pod_library.tone(0).unwrap().as_bytes(),
+        original
+    );
     const {
         assert!(!hardware_gates::is_locked(Gate::CurrentSettingsRead));
     }
@@ -3047,13 +3050,13 @@ fn pod_amp_bundle_quit_discard_preserves_only_matching_stage_origin() {
     click_prompt(&context, &mut app, "discard");
     assert_eq!(
         app.podxt().pod_bundle.as_ref().unwrap().as_bytes(),
-        original_bundle
+        dirty_bundle
     );
     assert_eq!(
         app.podxt().pod_library.tone(0).unwrap().as_bytes(),
-        original_tone
+        dirty_tone
     );
-    assert!(!app.podxt().pod_dirty());
+    assert!(app.podxt().pod_dirty());
     assert_eq!(app.podxt().pod_amp_model_pending, pending);
     assert!(matches!(app.test_pending(), Some(Pending::QuitPod)));
     assert!(!app.permit_close);
@@ -3063,9 +3066,19 @@ fn pod_amp_bundle_quit_discard_preserves_only_matching_stage_origin() {
     assert_eq!(app.podxt().pod_amp_model_pending, pending);
     app.request_close(&context);
     assert!(matches!(app.test_pending(), Some(Pending::QuitPod)));
+    assert!(app.podxt().pod_dirty());
+    click_prompt(&context, &mut app, "discard");
     click_prompt(&context, &mut app, "amp-discard");
     assert_eq!(app.podxt().pod_amp_model_pending, None);
     assert!(app.permit_close);
+    assert_eq!(
+        app.podxt().pod_bundle.as_ref().unwrap().as_bytes(),
+        original_bundle
+    );
+    assert_eq!(
+        app.podxt().pod_library.tone(0).unwrap().as_bytes(),
+        original_tone
+    );
 
     let (context, mut app) = super::super::tests::app();
     context.style_mut(|style| style.animation_time = 0.0);
@@ -3527,7 +3540,7 @@ fn fixed_bank_reorder_controls_keep_selection_save_and_quit_state_offline() {
 }
 
 #[test]
-fn reverting_pod_membership_before_recording_quit_cancel_keeps_selection_valid() {
+fn cancelling_recording_quit_preserves_pending_pod_membership_changes() {
     let (context, mut app) = app();
     context.style_mut(|style| style.animation_time = 0.0);
     let fixed_tone = sample_drive_pod_tone();
@@ -3543,13 +3556,17 @@ fn reverting_pod_membership_before_recording_quit_cancel_keeps_selection_valid()
     assert_eq!(app.podxt().pod_selected, Some(2));
     assert_eq!(app.podxt().pod_bundle.as_ref().unwrap().entry_count(), 3);
 
+    assert_eq!(
+        app.podxt().pending_changes(),
+        ["Offline PODxt collection edits"]
+    );
     prepare_quit_take(&mut app, ClockSelection::Integer(48_000));
     app.request_close(&context);
     assert!(matches!(app.test_pending(), Some(Pending::QuitPod)));
     click_prompt(&context, &mut app, "discard");
-    assert_eq!(app.podxt().pod_bundle.as_ref().unwrap().entry_count(), 2);
-    assert!(!app.podxt().pod_bundle.as_ref().unwrap().is_dirty());
-    assert_eq!(app.podxt().pod_selected, Some(1));
+    assert_eq!(app.podxt().pod_bundle.as_ref().unwrap().entry_count(), 3);
+    assert!(app.podxt().pod_bundle.as_ref().unwrap().is_dirty());
+    assert_eq!(app.podxt().pod_selected, Some(2));
     assert_eq!(
         app.podxt().pod_name,
         pod_preset::PodTone::parse(folder_tone).unwrap().name()
@@ -3559,9 +3576,9 @@ fn reverting_pod_membership_before_recording_quit_cancel_keeps_selection_valid()
     click_prompt(&context, &mut app, "cancel");
     assert!(app.test_pending().is_none());
     assert!(app.recorder.has_unsaved_take());
-    assert_eq!(app.podxt().pod_selected, Some(1));
+    assert_eq!(app.podxt().pod_selected, Some(2));
     recording_frame(&context, &mut app, vec![]);
-    assert!(app.podxt().pod_rows.contains_key(&1));
+    assert!(app.podxt().pod_rows.contains_key(&2));
     assert!(app.podxt().pod_buttons.contains_key("pod-duplicate-entry"));
     const {
         assert!(!hardware_gates::is_locked(Gate::CurrentSettingsRead));
@@ -3882,10 +3899,11 @@ fn podxt_eq_and_amp_stages_resolve_against_a_loaded_bundle() {
     app.request_close(&context);
     click_prompt(&context, &mut app, "eq-reset-quit-discard");
     assert!(matches!(app.test_pending(), Some(Pending::QuitPod)));
-    assert!(app.podxt().pod_eq_reset_pending.is_none());
+    assert!(app.podxt().pod_eq_reset_pending.is_some());
     assert_eq!(app.podxt().pod_amp_model_pending, amp_stage);
     click_prompt(&context, &mut app, "amp-keep-editing");
     assert!(app.test_pending().is_none());
+    assert!(app.podxt().pod_eq_reset_pending.is_some());
     assert_eq!(app.podxt().pod_amp_model_pending, amp_stage);
     assert_eq!(
         app.podxt().pod_bundle.as_ref().unwrap().as_bytes(),
@@ -3899,7 +3917,6 @@ fn podxt_eq_and_amp_stages_resolve_against_a_loaded_bundle() {
 
     // Apply EQ, then exercise the bundle cancel/discard path while the AMP
     // choice remains independently staged.
-    click_pod_button_tall(&context, &mut app, "pod-eq-reset-stage");
     app.request_close(&context);
     click_prompt(&context, &mut app, "eq-reset-quit-apply");
     assert!(matches!(app.test_pending(), Some(Pending::QuitPod)));
@@ -3918,6 +3935,17 @@ fn podxt_eq_and_amp_stages_resolve_against_a_loaded_bundle() {
     app.request_close(&context);
     click_prompt(&context, &mut app, "discard");
     assert!(matches!(app.test_pending(), Some(Pending::QuitPod)));
+    assert!(app.podxt().pod_dirty());
+    assert_eq!(app.podxt().pod_amp_model_pending, amp_stage);
+    click_prompt(&context, &mut app, "amp-keep-editing");
+    assert!(app.test_pending().is_none());
+    assert!(app.podxt().pod_dirty());
+    assert_eq!(app.podxt().pod_amp_model_pending, amp_stage);
+    app.request_close(&context);
+    click_prompt(&context, &mut app, "discard");
+    click_prompt(&context, &mut app, "amp-discard");
+    assert!(app.permit_close);
+    assert_eq!(app.podxt().pod_amp_model_pending, None);
     assert_eq!(
         app.podxt().pod_library.tone(0).unwrap().as_bytes(),
         original
@@ -3926,14 +3954,6 @@ fn podxt_eq_and_amp_stages_resolve_against_a_loaded_bundle() {
         app.podxt().pod_bundle.as_ref().unwrap().as_bytes(),
         bundle_bytes
     );
-    assert_eq!(app.podxt().pod_amp_model_pending, amp_stage);
-    click_prompt(&context, &mut app, "amp-keep-editing");
-    assert!(app.test_pending().is_none());
-    assert_eq!(app.podxt().pod_amp_model_pending, amp_stage);
-    app.request_close(&context);
-    click_prompt(&context, &mut app, "amp-discard");
-    assert!(app.permit_close);
-    assert_eq!(app.podxt().pod_amp_model_pending, None);
 
     // Exercise the Apply rejection path after a real bundle load. Removing
     // the selected bundle row behind the Library forces atomic publication
@@ -4112,6 +4132,10 @@ fn applied_pod_rename_blocks_quit_until_each_tone_is_saved_or_discarded() {
     click_pod(&context, &mut app, "apply-pod-name");
     assert!(app.podxt().pod_library.is_dirty(0));
     assert!(app.podxt().pod_library.is_dirty(1));
+    assert_eq!(
+        app.podxt().pending_changes(),
+        ["Tone 1: Alpha", "Tone 2: Beta"]
+    );
     assert_eq!(pod_tone_name(&app, 0), "Alpha");
     assert_eq!(pod_tone_name(&app, 1), "Beta");
     assert!(!app.variax().dirty());
