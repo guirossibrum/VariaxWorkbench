@@ -124,11 +124,13 @@ impl Tuner {
         let action = self.popup.show(ctx, state);
         match action {
             Some(TunerAction::Stop) => {
+                diagnostics::record(ctx, PodxtAction::StopTuner, Disposition::Cancelled);
                 let worker = worker.expect("tuner stop requires an active worker");
                 worker.request_stop();
                 ctx.request_repaint();
             }
             Some(TunerAction::Dismiss) => {
+                diagnostics::record(ctx, PodxtAction::DismissTuner, Disposition::Accepted);
                 self.state = State::Hidden;
                 self.popup.restore_focus(focus_target);
                 ctx.request_repaint();

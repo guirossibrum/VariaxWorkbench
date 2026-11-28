@@ -282,3 +282,49 @@ fn dial_queue_fixture_coalesces_then_sends_and_verifies_under_one_operation() {
     assert_eq!(rows[11]["action"]["new"], 30);
     assert_eq!(rows[12]["category"], "checked_release");
 }
+
+#[test]
+fn podxt_control_identifiers_are_unique_and_include_split_value_metadata() {
+    use line6_devices::family::podxt::{Control as Basic, Setting};
+
+    let controls = Basic::ALL
+        .into_iter()
+        .map(LiveControl::Basic)
+        .chain(Setting::ALL.into_iter().map(LiveControl::Additional));
+    let mut ids = std::collections::HashSet::new();
+    for control in controls {
+        assert!(
+            ids.insert(control.name()),
+            "duplicate identifier for {control:?}"
+        );
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let (log, guard) = SessionLog::open(Some(temp.path().join("logs")), Severity::Trace);
+    let op = Operation::with_log(&log, Endpoint::Podxt);
+    op.podxt_control(
+        LiveControl::Additional(Setting::Tempo),
+        UiAction::Dial {
+            old: 1200,
+            new: 1234,
+        },
+        Disposition::Queued,
+    );
+    drop(guard);
+    let contents = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let rows = contents
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap());
+    let tempo = rows
+        .into_iter()
+        .find(|row| row["control"] == "podxt_control")
+        .unwrap();
+    assert_eq!(
+        tempo["podxt_control"],
+        serde_json::json!({"id": "tempo", "cc": 89, "low_cc": 90})
+    );
+    assert_eq!(
+        tempo["action"],
+        serde_json::json!({"kind": "dial", "old": 1200, "new": 1234})
+    );
+}

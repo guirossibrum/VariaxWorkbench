@@ -4,6 +4,7 @@ use line6_devices::{
     family::podxt::{BankKind, Location},
 };
 use pod_preset::{ContainerKind, PodTone};
+use variax_workbench::session_log::Disposition;
 use variax_workbench::ui::theme;
 
 const TITLE: &str = "Tone Locker";
@@ -32,7 +33,7 @@ impl LockerWindow {
             "Browse local files and PODxt Live banks. CustomTone was a separate online service.",
         );
         self.toolbar_id = Some(button.id);
-        if button.clicked() {
+        if button.podxt_clicked(PodxtAction::OpenToneLocker) {
             self.open = true;
             self.focus = true;
         }
@@ -149,6 +150,11 @@ impl LockerWindow {
         );
         self.open = open;
         if !open {
+            diagnostics::record(
+                ui.ctx(),
+                PodxtAction::CloseToneLocker,
+                Disposition::Accepted,
+            );
             if let Some(id) = self.toolbar_id {
                 ui.ctx().memory_mut(|memory| memory.request_focus(id));
             }
@@ -191,7 +197,7 @@ impl LockerWindow {
                                     self.backup_slot == Some(slot),
                                     format!("{} · {}", slot.slot_name(), entry.tone.name()),
                                 )
-                                .clicked()
+                                .podxt_clicked(PodxtAction::SelectBackupSlot)
                             {
                                 self.backup_slot = Some(slot);
                             }
@@ -204,7 +210,9 @@ impl LockerWindow {
             .and_then(|slot| backup?.entries.iter().find(|entry| entry.location == slot))
         {
             ui.label(format!("Backup slot: {}", entry.location.slot_name()));
-            if ui.button("Open backup copy in editor").clicked()
+            if ui
+                .button("Open backup copy in editor")
+                .podxt_clicked(PodxtAction::OpenBackupCopy)
                 && let Some(tone) = stage::decode_tone(&entry.tone, entry.location.kind())
             {
                 document = Some(Document::Backup(entry.location, tone));
@@ -221,7 +229,7 @@ pub(super) fn list_height(ui: &egui::Ui) -> f32 {
 pub(super) fn read_library_button(ui: &mut egui::Ui, enabled: bool) -> bool {
     ui.add_enabled(enabled, egui::Button::new("Read full library"))
         .on_hover_text("Get bundle reads all 299 stored tones and setups from PODxt Live.")
-        .clicked()
+        .podxt_clicked(PodxtAction::ReadLibrary)
 }
 
 pub(super) fn bank_group(
@@ -336,17 +344,17 @@ impl FileBrowser {
         let mut open_document = None;
         ui.strong("Files");
         if ui.button("Choose folder…").clicked() {
-            services.request_picker::<PodxtEditor>(
+            diagnostics::pick(
+                services,
                 ui.ctx(),
+                PodxtAction::ChooseFileFolder,
                 PickRequest::Folder,
                 |editor, path, _| {
-                    if let Some(path) = path {
-                        let locker = &mut editor.locker.files;
-                        locker.directory = Some(path);
-                        locker.file = None;
-                        let result = locker.refresh_files();
-                        locker.remember(result, "");
-                    }
+                    let locker = &mut editor.locker.files;
+                    locker.directory = Some(path);
+                    locker.file = None;
+                    let result = locker.refresh_files();
+                    locker.remember(result, "");
                 },
             );
         }
@@ -369,7 +377,7 @@ impl FileBrowser {
                     if device_tone.is_some() {
                         response.dnd_set_drag_payload(Drag::File(path.clone()));
                     }
-                    if response.clicked() {
+                    if response.podxt_clicked(PodxtAction::SelectLockerFile) {
                         self.file = Some(path.clone());
                     }
                 }
@@ -412,8 +420,12 @@ impl FileBrowser {
         }
         ui.horizontal_wrapped(|ui| {
             if let Some(path) = &self.file {
-                let open = ui.button("Open in editor").clicked();
-                let copy = ui.button("Copy file tone").clicked();
+                let open = ui
+                    .button("Open in editor")
+                    .podxt_clicked(PodxtAction::OpenLockerFile);
+                let copy = ui
+                    .button("Copy file tone")
+                    .podxt_clicked(PodxtAction::CopyLockerFileTone);
                 if open {
                     match read_file(path) {
                         Ok(bytes) => open_document = Some(Document::File(path.clone(), bytes)),
@@ -438,18 +450,18 @@ impl FileBrowser {
                     ContainerKind::L6fs => "FX Setup copy.l6t",
                 };
                 let tone = tone.clone();
-                services.request_picker::<PodxtEditor>(
+                diagnostics::pick(
+                    services,
                     ui.ctx(),
+                    PodxtAction::SaveLockerClipboard,
                     PickRequest::SaveTone { name: name.into() },
                     move |editor, path, _| {
-                        if let Some(path) = path {
-                            let locker = &mut editor.locker.files;
-                            let result = tone
-                                .save_copy(&path)
-                                .map_err(|error| error.detail())
-                                .and_then(|()| locker.refresh_files());
-                            locker.remember(result, "Saved tone copy.");
-                        }
+                        let locker = &mut editor.locker.files;
+                        let result = tone
+                            .save_copy(&path)
+                            .map_err(|error| error.detail())
+                            .and_then(|()| locker.refresh_files());
+                        locker.remember(result, "Saved tone copy.");
                     },
                 );
             }

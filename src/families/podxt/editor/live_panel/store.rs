@@ -402,18 +402,22 @@ impl StorePanel {
                         ui.label(format!("Type {phrase} to confirm the destination."));
                         ui.text_edit_singleline(&mut self.typed);
                         let confirmed = self.typed == phrase && admitted(*stage);
-                        if ui
-                            .add_enabled(
-                                confirmed && device.is_some(),
-                                egui::Button::new(match view {
-                                    StoreView::Original => "Store original to slot",
-                                    StoreView::Current => "Store to POD",
-                                    StoreView::Sync => "Store selected slot",
-                                }),
-                            )
-                            .clicked()
-                            && let Some(device) = device
-                        {
+                        let button = ui.add_enabled(
+                            confirmed && device.is_some(),
+                            egui::Button::new(match view {
+                                StoreView::Original => "Store original to slot",
+                                StoreView::Current => "Store to POD",
+                                StoreView::Sync => "Store selected slot",
+                            }),
+                        );
+                        let clicked = match view {
+                            StoreView::Original => button.clicked(),
+                            StoreView::Current => {
+                                button.podxt_clicked(PodxtAction::StoreCurrentTone)
+                            }
+                            StoreView::Sync => button.podxt_clicked(PodxtAction::StoreSyncSlot),
+                        };
+                        if clicked && let Some(device) = device {
                             self.start(device, reply_pending, ui.ctx());
                         }
                     }
@@ -421,14 +425,19 @@ impl StorePanel {
                 if let Some(worker) = &self.worker {
                     if worker.control.started() {
                         ui.label("Store dispatched. Waiting for acknowledgement and readback.");
-                    } else if ui
-                        .add_enabled(
+                    } else {
+                        let button = ui.add_enabled(
                             !worker.control.cancelled(),
                             egui::Button::new("Cancel before store"),
-                        )
-                        .clicked()
-                    {
-                        worker.control.cancel();
+                        );
+                        let clicked = if view == StoreView::Original {
+                            button.clicked()
+                        } else {
+                            button.podxt_cancelled(PodxtAction::CancelStore)
+                        };
+                        if clicked {
+                            worker.control.cancel();
+                        }
                     }
                 }
                 if let Some(status) = &self.status {

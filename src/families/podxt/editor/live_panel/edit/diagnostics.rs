@@ -137,6 +137,23 @@ impl ControlChange {
                 old: control.is_on(self.old as u8),
                 new: control.is_on(self.new as u8),
             },
+            LiveControl::Additional(
+                Setting::AmpModel
+                | Setting::CabModel
+                | Setting::StompModel
+                | Setting::ModModel
+                | Setting::DelayModel
+                | Setting::ReverbModel
+                | Setting::WahModel
+                | Setting::Mic
+                | Setting::ModNote
+                | Setting::DelayNote
+                | Setting::TweakParam
+                | Setting::PedalAssign,
+            ) => UiAction::Choice {
+                old: self.old,
+                new: self.new,
+            },
             _ => UiAction::Dial {
                 old: i32::from(self.old),
                 new: i32::from(self.new),
@@ -186,6 +203,6 @@ impl ControlBatch {
 
     fn event(&self, change: ControlChange, disposition: Disposition) {
         self.operation
-            .ui(LogControl::PodxtControl, change.action(), disposition);
+            .podxt_control(change.control, change.action(), disposition);
     }
 }

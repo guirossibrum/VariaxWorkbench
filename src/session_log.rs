@@ -9,6 +9,7 @@ pub(crate) mod tests;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use line6_devices::family::podxt::LiveControl;
 use serde::Serialize;
 
 pub use profile::{DEFAULT_LEVEL, Severity};
@@ -45,6 +46,7 @@ pub enum Control {
     HdEffectSlot,
     PodxtChannel,
     PodxtControl,
+    PodxtCommand,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -53,6 +55,118 @@ pub enum UiAction {
     Button,
     Switch { old: bool, new: bool },
     Dial { old: i32, new: i32 },
+    Choice { old: u16, new: u16 },
+}
+
+/// Logical commands from the normal PODxt editor. Values are independent of
+/// widget labels, device responses, file paths and preset metadata.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PodxtAction {
+    FileActions,
+    OpenFileEditor,
+    OpenToneFile,
+    ImportLibraryBackup,
+    NewTone,
+    NewBundle,
+    NewCollection,
+    PracticeAmpAndEffects,
+    PracticeStompboxCollection,
+    ExportFileToneList,
+    SaveCopy,
+    RevertFileEdits,
+    ConfirmFileRevert,
+    CancelFileRevert,
+    UndoFileEdit,
+    RedoFileEdit,
+    SaveCopyAndOpen,
+    DiscardAndOpen,
+    CancelOpen,
+    ApplyName,
+    ApplyMetadata,
+    KeepEditingOnClose,
+    DiscardLockerChangesOnClose,
+    DiscardStagedEditsOnClose,
+    DiscardDraftsOnClose,
+    SaveToneAndClose,
+    DiscardToneOnClose,
+    ApplyPendingAmpOnClose,
+    DiscardPendingAmpOnClose,
+    ApplyPendingEqResetOnClose,
+    DiscardPendingEqResetOnClose,
+    SaveBankAndClose,
+    DiscardBankOnClose,
+    EditPlayingCopy,
+    BackToPlayingTone,
+    ViewChannelCopy,
+    OpenChannelCopy,
+    SelectFileBank,
+    SelectFileTone,
+    ManageEntry,
+    DuplicateEntry,
+    RemoveEntry,
+    MoveEntryUp,
+    MoveEntryDown,
+    SelectStageBlock,
+    ResetEq,
+    OpenModelPacks,
+    TapTempo,
+    EnterEdit,
+    EnterLive,
+    ReadPlayingTone,
+    ViewStagedTone,
+    ApplyStagedEdits,
+    UndoLiveEdits,
+    CancelLiveUndo,
+    DiscardStagedEdits,
+    ConfirmChannelSwitch,
+    CancelChannelSwitch,
+    ReviewCurrentStore,
+    CloseCurrentStore,
+    VerifyCurrentStoreBackup,
+    StoreCurrentTone,
+    StoreSyncSlot,
+    CancelStore,
+    OpenTuner,
+    StopTuner,
+    DismissTuner,
+    OpenToneLocker,
+    CloseToneLocker,
+    ChooseFileFolder,
+    SelectLockerFile,
+    OpenLockerFile,
+    CopyLockerFileTone,
+    SaveLockerClipboard,
+    SelectBackupSlot,
+    OpenBackupCopy,
+    ReadLibrary,
+    CancelLibraryRead,
+    SaveDeviceBackup,
+    StageDeviceBundle,
+    ExportDeviceList,
+    SelectDeviceSlot,
+    OpenDeviceCopy,
+    CopyDeviceTone,
+    StageClipboardTone,
+    StageEditorTone,
+    ReviewLockerChannel,
+    DismissLockerChannelReview,
+    StageSlotRename,
+    QueueSync,
+    QueueSelectedSlot,
+    RevertSelectedSlot,
+    RevertStagedSlots,
+    ChooseSyncBackup,
+    PrepareSyncSlot,
+    CancelSync,
+}
+
+#[derive(Clone, Copy, Serialize)]
+struct PodxtControl {
+    id: &'static str,
+    cc: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    low_cc: Option<u8>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -174,6 +288,10 @@ enum Event {
     Ui {
         control: Control,
         action: UiAction,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        podxt_control: Option<PodxtControl>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        podxt_action: Option<PodxtAction>,
         disposition: Disposition,
     },
     PodxtSync {
@@ -279,6 +397,38 @@ impl Operation {
             Event::Ui {
                 control,
                 action,
+                podxt_control: None,
+                podxt_action: None,
+                disposition,
+            },
+        );
+    }
+
+    pub fn podxt_action(&self, action: PodxtAction, disposition: Disposition) {
+        self.record(
+            Severity::Trace,
+            Event::Ui {
+                control: Control::PodxtCommand,
+                action: UiAction::Button,
+                podxt_control: None,
+                podxt_action: Some(action),
+                disposition,
+            },
+        );
+    }
+
+    pub fn podxt_control(&self, control: LiveControl, action: UiAction, disposition: Disposition) {
+        self.record(
+            Severity::Trace,
+            Event::Ui {
+                control: Control::PodxtControl,
+                action,
+                podxt_control: Some(PodxtControl {
+                    id: control.name(),
+                    cc: control.cc(),
+                    low_cc: control.low_cc(),
+                }),
+                podxt_action: None,
                 disposition,
             },
         );

@@ -303,6 +303,7 @@ fn g6_transaction_holds_the_rig_lock_for_cc_and_readback_and_denies_other_writes
     };
     let job = Job {
         recall_log: None,
+        command_log: None,
         control_log: None,
         recall_authorization: None,
         outgoing_draft: None,
@@ -488,6 +489,7 @@ fn stage_get_recovers_and_recall_sends_one_selection_after_final_read() {
         let result = edit_transaction(
             &Job {
                 recall_log: None,
+                command_log: None,
                 control_log: None,
                 recall_authorization: None,
                 outgoing_draft: None,
@@ -540,6 +542,7 @@ pub(in crate::editor::podxt_panel::live_panel) fn assert_recall_and_edit_blocked
         let result = edit_transaction(
             &Job {
                 recall_log: None,
+                command_log: None,
                 control_log: None,
                 recall_authorization: None,
                 outgoing_draft: None,
@@ -577,6 +580,7 @@ fn refusal(
     let result = edit_transaction(
         &Job {
             recall_log: None,
+            command_log: None,
             control_log: None,
             recall_authorization: None,
             outgoing_draft: None,
@@ -858,6 +862,7 @@ fn automatic_edits_hide_progress_and_success_but_keep_errors_visible() {
     ] {
         editor.worker = Some(EditWorker {
             recall_log: None,
+            command_log: None,
             control_log: None,
             superseded: false,
             program_read: false,
@@ -1231,6 +1236,7 @@ fn undo_never_queues_behind_non_control_jobs() {
     ] {
         fixture.editor.worker = Some(EditWorker {
             recall_log: None,
+            command_log: None,
             control_log: None,
             superseded: false,
             program_read: false,

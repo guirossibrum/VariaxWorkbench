@@ -315,20 +315,17 @@ impl Locker {
             let complete = snapshot.library.len() == 299;
             if ui.add_enabled(complete, egui::Button::new("Save PODxt backup to file…")).clicked() {
                 let snapshot = snapshot.clone();
-                services.request_picker::<PodxtEditor>(ui.ctx(), PickRequest::SaveTone {
+                diagnostics::pick(services, ui.ctx(), PodxtAction::SaveDeviceBackup, PickRequest::SaveTone {
                     name: "PODxt Live Backup.l6b".into(),
                 }, move |editor, path, _| {
-                    if let Some(path) = path {
-                        let result = backup_bundle(&snapshot)
+                    let result = backup_bundle(&snapshot)
                             .and_then(|bundle| bundle.save_copy(&path).map_err(|error| error.detail()));
-                        editor.live.locker.remember(result, "Saved Line 6 Edit backup bundle.");
-                    }
+                    editor.live.locker.remember(result, "Saved Line 6 Edit backup bundle.");
                 });
             }
             if ui.add_enabled(complete && !self.dirty() && !self.syncing(), egui::Button::new("Stage bundle to PODxt Live…")).clicked() {
                 let original = snapshot.library.clone();
-                services.request_picker::<PodxtEditor>(ui.ctx(), PickRequest::OpenTone, move |editor, path, _| {
-                    let Some(path) = path else { return; };
+                diagnostics::pick(services, ui.ctx(), PodxtAction::StageDeviceBundle, PickRequest::OpenTone, move |editor, path, _| {
                     let live = &mut editor.live;
                     if live.locker.dirty() || live.locker.syncing() || live.snapshot.library != original {
                         live.locker.status = "The library or staged edits changed. Review and select the bundle again.".into();
@@ -350,14 +347,12 @@ impl Locker {
                 let list: Vec<_> = Location::all(&BankKind::ALL).filter_map(|slot| {
                     snapshot.library.get(&slot.address()).map(|tone| (slot.slot_name(), tone.name()))
                 }).collect();
-                services.request_picker::<PodxtEditor>(ui.ctx(), PickRequest::SaveTone {
+                diagnostics::pick(services, ui.ctx(), PodxtAction::ExportDeviceList, PickRequest::SaveTone {
                     name: "PODxt Live Tones.html".into(),
                 }, move |editor, path, _| {
-                    if let Some(path) = path {
-                        let result = save_podxt_html(&path, list.iter().map(|(slot, name)| (slot.as_str(), name.as_str())))
+                    let result = save_podxt_html(&path, list.iter().map(|(slot, name)| (slot.as_str(), name.as_str())))
                             .map_err(|error| error.detail());
-                        editor.live.locker.remember(result, "Exported tone list.");
-                    }
+                    editor.live.locker.remember(result, "Exported tone list.");
                 });
             }
         });
@@ -404,7 +399,7 @@ impl Locker {
                                     slot.slot_name()
                                 ));
                             response.dnd_set_drag_payload(Drag::Device(slot));
-                            if response.clicked() {
+                            if response.podxt_clicked(PodxtAction::SelectDeviceSlot) {
                                 self.selected = Some(slot);
                                 self.new_name = name;
                             }
@@ -453,13 +448,19 @@ impl Locker {
             pod_variax_link(payload.as_bytes()).label
         ));
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Open PODxt copy in editor").clicked() {
+            if ui
+                .button("Open PODxt copy in editor")
+                .podxt_clicked(PodxtAction::OpenDeviceCopy)
+            {
                 match decode(&payload, slot) {
                     Ok(tone) => action.open = Some(Document::Device(slot, tone)),
                     Err(error) => self.status = error,
                 }
             }
-            if ui.button("Copy device tone").clicked() {
+            if ui
+                .button("Copy device tone")
+                .podxt_clicked(PodxtAction::CopyDeviceTone)
+            {
                 match decode(&payload, slot) {
                     Ok(tone) => files.clipboard = Some(tone),
                     Err(error) => self.status = error,
@@ -470,7 +471,7 @@ impl Locker {
                     files.clipboard.is_some() && !self.syncing(),
                     egui::Button::new(format!("Stage clipboard → {}", slot.slot_name())),
                 )
-                .clicked()
+                .podxt_clicked(PodxtAction::StageClipboardTone)
             {
                 let tone = files.clipboard.clone().expect("clipboard available");
                 let result = self.revise(slot, &tone, snapshot);
@@ -482,19 +483,26 @@ impl Locker {
                         !self.syncing(),
                         egui::Button::new(format!("Stage file editor tone → {}", slot.slot_name())),
                     )
-                    .clicked()
+                    .podxt_clicked(PodxtAction::StageEditorTone)
             {
                 let result = self.revise(slot, tone, snapshot);
                 self.remember(result, "Editor tone staged for Sync.");
             }
-            if slot.kind() == BankKind::Tones && ui.button("Review channel change").clicked() {
+            if slot.kind() == BankKind::Tones
+                && ui
+                    .button("Review channel change")
+                    .podxt_clicked(PodxtAction::ReviewLockerChannel)
+            {
                 self.switch_preview = Some(slot);
             }
         });
         ui.add_enabled_ui(!self.syncing(), |ui| {
             ui.horizontal(|ui| {
                 ui.text_edit_singleline(&mut self.new_name);
-                if ui.button("Stage rename").clicked() {
+                if ui
+                    .button("Stage rename")
+                    .podxt_clicked(PodxtAction::StageSlotRename)
+                {
                     let result = decode(&payload, slot).and_then(|mut tone| {
                         tone.rename(&self.new_name)
                             .map_err(|error| error.detail())?;
@@ -513,7 +521,10 @@ impl Locker {
                         ui.label(warning);
                     }
                     ui.add_enabled(false, egui::Button::new("Switch channel · not approved"));
-                    if ui.button("Close").clicked() {
+                    if ui
+                        .button("Close")
+                        .podxt_clicked(PodxtAction::DismissLockerChannelReview)
+                    {
                         self.switch_preview = None;
                     }
                 });
@@ -542,7 +553,7 @@ impl Locker {
                     idle && !self.syncing(),
                     egui::Button::new("Sync modified slots"),
                 )
-                .clicked()
+                .podxt_clicked(PodxtAction::QueueSync)
             {
                 store.clear_preparation();
                 self.queue = Location::all(&BankKind::ALL)
@@ -555,14 +566,14 @@ impl Locker {
             {
                 if ui
                     .add_enabled(idle, egui::Button::new("Write selected slot"))
-                    .clicked()
+                    .podxt_clicked(PodxtAction::QueueSelectedSlot)
                 {
                     store.clear_preparation();
                     self.queue.push_back(slot);
                 }
                 if ui
                     .add_enabled(idle, egui::Button::new("Revert selected"))
-                    .clicked()
+                    .podxt_clicked(PodxtAction::RevertSelectedSlot)
                 {
                     self.staged.remove(&slot.address());
                 }
@@ -572,7 +583,7 @@ impl Locker {
                     idle && !self.syncing(),
                     egui::Button::new("Revert all staged"),
                 )
-                .clicked()
+                .podxt_clicked(PodxtAction::RevertStagedSlots)
             {
                 self.discard(store);
             }
@@ -590,15 +601,14 @@ impl Locker {
                 )
                 .clicked()
             {
-                services.request_picker::<PodxtEditor>(
+                diagnostics::pick(
+                    services,
                     ui.ctx(),
+                    PodxtAction::ChooseSyncBackup,
                     PickRequest::Folder,
                     move |editor, path, _| {
                         let locker = &mut editor.live.locker;
-                        if let Some(path) = path
-                            && locker.queue.front() == Some(&slot)
-                            && locker.awaiting.is_none()
-                        {
+                        if locker.queue.front() == Some(&slot) && locker.awaiting.is_none() {
                             locker.backup = Some(path);
                         }
                     },
@@ -609,7 +619,7 @@ impl Locker {
                     idle && self.awaiting.is_none() && self.backup.is_some(),
                     egui::Button::new("Prepare next slot"),
                 )
-                .clicked()
+                .podxt_clicked(PodxtAction::PrepareSyncSlot)
             {
                 let folder = self.backup.as_ref().expect("backup selected");
                 let tone = self
@@ -635,7 +645,7 @@ impl Locker {
             }
             if ui
                 .add_enabled(idle, egui::Button::new("Cancel Sync"))
-                .clicked()
+                .podxt_cancelled(PodxtAction::CancelSync)
             {
                 self.end_sync(store);
             }
