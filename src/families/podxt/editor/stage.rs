@@ -1486,12 +1486,7 @@ impl PodxtEditor {
                         ui.label(label);
                         ui.add_enabled_ui(enabled, |ui| stage_selector(ui, row))
                             .inner
-                            .map(|bits| {
-                                (
-                                    bits,
-                                    PodxtGesture::Choice(diagnostics::value_input(ui.ctx())),
-                                )
-                            })
+                            .map(|(bits, input)| (bits, PodxtGesture::Choice(input)))
                     } else if let (Some([min, max]), Some(format)) =
                         (row.display_range(), row.format)
                         && max > min
@@ -1524,7 +1519,15 @@ impl PodxtEditor {
                             self.parameter_panel.slider = None;
                         }
                         stage_drag_value(&output.response, output.changed, streaming, current, row)
-                            .map(|bits| (bits, dial_gesture(&output.response)))
+                            .map(|bits| {
+                                // A non-drag change from Knob requires an Enter commit.
+                                let input = if output.response.dragged() || !output.changed {
+                                    PodxtInput::Pointer
+                                } else {
+                                    PodxtInput::Keyboard
+                                };
+                                (bits, PodxtGesture::Dial(input))
+                            })
                     } else {
                         ui.label(label);
                         None
@@ -1629,6 +1632,7 @@ impl PodxtEditor {
                             .or_else(|| value(row))
                             .or_else(|| row.neutral_bits().and_then(|bits| row.displayed(bits)))
                             .unwrap_or(min);
+                        let keyboard = tempo_keyboard_input(ui, widget);
                         let tempo = ui
                             .add_enabled(
                                 enabled,
@@ -1665,7 +1669,7 @@ impl PodxtEditor {
                                 index,
                                 row,
                                 bits,
-                                dial_gesture(&tempo),
+                                PodxtGesture::Dial(tempo_input(&tempo, keyboard)),
                             );
                         }
                     });
@@ -1713,13 +1717,7 @@ impl PodxtEditor {
                         .selected_text(current)
                         .width(width)
                         .truncate()
-                        .show_ui(ui, |ui| {
-                            let mut selected = row.bits;
-                            for (bits, text) in &row.choices {
-                                ui.selectable_value(&mut selected, Some(*bits), text.as_ref());
-                            }
-                            selected.filter(|selected| Some(*selected) != row.bits)
-                        })
+                        .show_ui(ui, |ui| stage_choice_items(ui, row))
                 })
                 .inner;
             let response = combo.response.labelled_by(label.id).on_hover_text(current);
@@ -1729,9 +1727,8 @@ impl PodxtEditor {
             }
             #[cfg(not(feature = "usb"))]
             let _ = response;
-            if let Some(bits) = combo.inner.flatten() {
-                let gesture = PodxtGesture::Choice(diagnostics::value_input(ui.ctx()));
-                self.edit_stage_value_with_ui(ui, index, row, bits, gesture);
+            if let Some((bits, input)) = combo.inner.flatten() {
+                self.edit_stage_value_with_ui(ui, index, row, bits, PodxtGesture::Choice(input));
             }
         });
     }
@@ -1800,13 +1797,50 @@ fn stage_drag_active(response: &egui::Response) -> bool {
     response.dragged() || response.drag_started()
 }
 
-fn dial_gesture(response: &egui::Response) -> PodxtGesture {
-    let input = if stage_drag_active(response) || response.drag_stopped() {
-        PodxtInput::Pointer
+fn tempo_keyboard_input(ui: &egui::Ui, id: egui::Id) -> (bool, bool) {
+    if !ui.memory(|memory| memory.has_focus(id)) {
+        return (false, false);
+    }
+    ui.input(|input| {
+        let pressed = |wanted| {
+            input.events.iter().any(|event| {
+                matches!(event, egui::Event::Key { key, pressed: true, modifiers, .. }
+                    if *key == wanted && modifiers.matches_logically(egui::Modifiers::NONE))
+            })
+        };
+        (
+            pressed(egui::Key::Enter),
+            pressed(egui::Key::ArrowUp) || pressed(egui::Key::ArrowDown),
+        )
+    })
+}
+
+fn tempo_input(response: &egui::Response, (enter, step): (bool, bool)) -> PodxtInput {
+    if stage_drag_active(response) || response.drag_stopped() {
+        return PodxtInput::Pointer;
+    }
+    // DragValue can commit on focus loss alone. Only attribute a typed
+    // commit to the keyboard when the focused widget saw its commit key
+    // and the pointer did not also give it a reason to surrender focus.
+    let commit_key = if response.lost_focus() { enter } else { step };
+    if commit_key && !tempo_pointer_blur(response) {
+        PodxtInput::Keyboard
     } else {
-        diagnostics::value_input(&response.ctx)
-    };
-    PodxtGesture::Dial(input)
+        PodxtInput::Other
+    }
+}
+
+fn tempo_pointer_blur(response: &egui::Response) -> bool {
+    match response
+        .ctx
+        .options(|options| options.input_options.surrender_focus_on)
+    {
+        egui::SurrenderFocusOn::Presses => {
+            !response.contains_pointer() && response.ctx.input(|input| input.pointer.any_pressed())
+        }
+        egui::SurrenderFocusOn::Clicks => response.clicked_elsewhere(),
+        egui::SurrenderFocusOn::Never => false,
+    }
 }
 
 fn stage_drag_value(
@@ -1837,25 +1871,27 @@ fn linked_model_row<'a>(rows: &'a [PodControl<'static>]) -> Option<&'a PodContro
     })
 }
 
-fn stage_selector(ui: &mut egui::Ui, row: &PodControl<'_>) -> Option<u32> {
-    let choices: Vec<_> = row.choices.iter().map(|(_, text)| text.as_ref()).collect();
-    let starting = row
-        .choices
-        .iter()
-        .position(|(bits, _)| Some(*bits) == row.bits);
-    let mut selected = starting;
-    ui.add(
-        controls::Selector::new(
-            ui.id().with(("choice", &row.parameter.key)),
-            &mut selected,
-            &choices,
-            choice(row).unwrap_or("Select…"),
-        )
-        .enabled(!choices.is_empty()),
-    );
+fn stage_selector(ui: &mut egui::Ui, row: &PodControl<'_>) -> Option<(u32, PodxtInput)> {
+    egui::ComboBox::from_id_salt(ui.id().with(("choice", &row.parameter.key)))
+        .selected_text(egui::RichText::new(choice(row).unwrap_or("Select…")).size(theme::BODY))
+        .width(180.0)
+        .show_ui(ui, |ui| stage_choice_items(ui, row))
+        .inner
+        .flatten()
+}
+
+fn stage_choice_items(ui: &mut egui::Ui, row: &PodControl<'_>) -> Option<(u32, PodxtInput)> {
+    let mut selected = row.bits;
+    let mut input = PodxtInput::Other;
+    for (bits, text) in &row.choices {
+        let item = ui.selectable_value(&mut selected, Some(*bits), text.as_ref());
+        if item.changed() {
+            input = diagnostics::click_input(&item).unwrap_or(PodxtInput::Other);
+        }
+    }
     selected
-        .filter(|&selected| Some(selected) != starting)
-        .map(|selected| row.choices[selected].0)
+        .filter(|&bits| Some(bits) != row.bits)
+        .map(|bits| (bits, input))
 }
 
 struct Tile<'a> {

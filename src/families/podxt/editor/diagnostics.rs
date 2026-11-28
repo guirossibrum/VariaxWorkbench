@@ -75,26 +75,19 @@ pub(super) fn use_log(ctx: &egui::Context, log: variax_workbench::session_log::S
 use variax_workbench::session_log::{PodxtEditScope, PodxtEditValue, UiAction};
 pub(super) use variax_workbench::session_log::{PodxtFileControl, PodxtGesture, PodxtInput};
 
-/// The activation frame of the widget (or of its selected popup item).
-pub(super) fn value_input(ctx: &egui::Context) -> PodxtInput {
-    ctx.input(|input| {
-        for event in input.raw.events.iter().rev() {
-            match event {
-                egui::Event::Key { pressed: true, .. } => return PodxtInput::Keyboard,
-                egui::Event::PointerButton { .. } => return PodxtInput::Pointer,
-                _ => {}
-            }
-        }
-        PodxtInput::Other
-    })
-}
-
+/// Use the clicked widget's pointer hit or focused keyboard activation.
 pub(super) fn click_input(response: &egui::Response) -> Option<PodxtInput> {
     response.clicked().then(|| {
         if response.clicked_by(egui::PointerButton::Primary) {
             PodxtInput::Pointer
+        } else if response.has_focus()
+            && response.ctx.input(|input| {
+                input.key_pressed(egui::Key::Enter) || input.key_pressed(egui::Key::Space)
+            })
+        {
+            PodxtInput::Keyboard
         } else {
-            value_input(&response.ctx)
+            PodxtInput::Other
         }
     })
 }
@@ -154,7 +147,7 @@ fn file_control(key: &str) -> Option<PodxtFileControl> {
 pub(super) fn file_option(response: &egui::Response, control: PodxtFileControl, new: bool) {
     operation(&response.ctx).podxt_file_control(
         control,
-        PodxtGesture::Switch(click_input(response).unwrap_or_else(|| value_input(&response.ctx))),
+        PodxtGesture::Switch(click_input(response).unwrap_or(PodxtInput::Other)),
         Some(PodxtEditValue::Switch(!new)),
         PodxtEditValue::Switch(new),
         Disposition::Applied,

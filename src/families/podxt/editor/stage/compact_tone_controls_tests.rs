@@ -729,3 +729,70 @@ fn file_widgets_log_committed_values_and_skip_cancelled_edits() {
         json!({"encoding": "switch", "value": !old_amp})
     );
 }
+
+#[test]
+fn mixed_input_widget_provenance_uses_the_acting_widget() {
+    use serde_json::{Value, json};
+    use variax_workbench::session_log::{SessionLog, Severity};
+
+    let mut tone = linked_tone("Provenance");
+    tone.set_table_model("CAB_MODEL", 0x0102_0007, 0, false, &UnknownPodDefaults)
+        .unwrap();
+    let mut gui = StageGui::new(VIEWPORTS[0], vec![tone]);
+    let dir = tempfile::tempdir().unwrap();
+    let (log, guard) = SessionLog::open(Some(dir.path().into()), Severity::Trace);
+    diagnostics::use_log(&gui.ctx, log.clone());
+
+    gui.click("1x12 Blackface");
+    let cab = gui.label("No Cab").unwrap().center();
+    gui.frame(vec![Event::PointerMoved(cab), pointer(cab, true)]);
+    gui.frame(vec![pointer(cab, false), key_event(Key::A)]);
+    assert_eq!(gui.bits(0, "CAB_MODEL"), Some(0x0102_0000));
+
+    let drive = gui.app.podxt().pod_buttons["stage-drive"].center();
+    gui.frame(vec![Event::PointerMoved(drive), pointer(drive, true)]);
+    gui.frame(vec![pointer(drive, false)]);
+    gui.key(Key::Enter);
+    gui.frame(vec![Event::Text("70".into())]);
+    let unrelated_pointer = |pressed| Event::PointerButton {
+        pos: egui::pos2(1.0, 1.0),
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    gui.frame(vec![key_event(Key::Enter), unrelated_pointer(true)]);
+    assert_eq!(gui.bits(0, "DRIVE"), Some(0.7_f32.to_bits()));
+    gui.frame(vec![unrelated_pointer(false)]);
+
+    gui.click("120.0 BPM");
+    gui.frame(vec![Event::Text("149.5".into())]);
+    // DragValue also commits on focus loss. The outside click can end
+    // editing in the same frame as Enter, and its response reports only
+    // the value change and focus loss.
+    let outside = egui::pos2(1220.0, 300.0);
+    gui.frame(vec![Event::PointerMoved(outside), pointer(outside, true)]);
+    gui.frame(vec![pointer(outside, false), key_event(Key::Enter)]);
+    assert_eq!(gui.bits(0, "TEMPO"), Some(149.5_f32.to_bits()));
+
+    drop(guard);
+    let output = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let edits: Vec<_> = output
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|row| row["action"]["kind"] == "podxt_edit")
+        .map(|row| {
+            json!([
+                row["podxt_control"]["id"],
+                row["action"]["gesture"]["input"]
+            ])
+        })
+        .collect();
+    assert_eq!(
+        edits,
+        [
+            json!(["cab-model", "pointer"]),
+            json!(["drive", "keyboard"]),
+            json!(["tempo", "other"]),
+        ]
+    );
+}
