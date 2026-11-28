@@ -436,3 +436,74 @@ fn permanently_failed_pump_quarantines_without_waiting_again_or_releasing() {
     assert!(receiver.finish().unwrap_err().contains("still owned"));
     assert_eq!(receiver.finish_or_quarantine().unwrap_err(), QUARANTINED);
 }
+
+#[test]
+fn interrupt_facts_report_rearm_failure_cancel_drain_and_quarantine_without_idle_records() {
+    use crate::session::{Observation, with_observer};
+    use std::{cell::RefCell, rc::Rc};
+    let records = Rc::new(RefCell::new(Vec::<Observation>::new()));
+    let sink = Rc::clone(&records);
+    with_observer(Rc::new(move |event| sink.borrow_mut().push(event)), || {
+        let mut receiver = Receiver::new(Script::new([
+            Step::submit(0),
+            Step::deadline(),
+            Step::packet(0, &[0xc0, 0x42]),
+            Step::Submit(1, Err("private submit failure".into())),
+            Step::Release(Ok(())),
+        ]));
+        assert_eq!(receiver.poll(WAIT), Ingress::Deadline);
+        assert!(matches!(receiver.poll(WAIT), Ingress::Packet(_)));
+        assert!(matches!(receiver.arm(), Err(Gap::Submit(_))));
+        finish(receiver, Ok(()));
+
+        let mut receiver = Receiver::new(Script::new([
+            Step::submit(0),
+            Step::Cancel(Err("private cancellation failure".into())),
+            Step::Wait(Err("private wait failure".into())),
+            Step::Wait(Err("private repeated wait failure".into())),
+            Step::deadline(),
+            Step::Quarantine,
+        ]));
+        assert_eq!(receiver.arm(), Ok(true));
+        assert!(receiver.request_stop().is_err());
+        for _ in 0..2 {
+            assert!(matches!(
+                receiver.poll(WAIT),
+                Ingress::Gap {
+                    reason: Gap::Wait(_),
+                    ..
+                }
+            ));
+        }
+        assert_eq!(receiver.poll(WAIT), Ingress::Deadline);
+        assert_eq!(receiver.finish_or_quarantine().unwrap_err(), QUARANTINED);
+    });
+    let records = records.borrow();
+    assert!(records.iter().all(|event| event.route == ROUTE));
+    assert_eq!(
+        records
+            .iter()
+            .map(|event| (event.stage, event.outcome))
+            .collect::<Vec<_>>(),
+        [
+            (
+                Stage::Boundary(Boundary::InterruptSubmit),
+                Outcome::Succeeded
+            ),
+            (Stage::Boundary(Boundary::InterruptRearm), Outcome::Failed),
+            (Stage::Release, Outcome::Started),
+            (Stage::Release, Outcome::Succeeded),
+            (
+                Stage::Boundary(Boundary::InterruptSubmit),
+                Outcome::Succeeded
+            ),
+            (Stage::Boundary(Boundary::InterruptCancel), Outcome::Started),
+            (Stage::Boundary(Boundary::InterruptCancel), Outcome::Failed),
+            (Stage::Boundary(Boundary::InterruptDrain), Outcome::Failed),
+            (
+                Stage::Boundary(Boundary::InterruptQuarantine),
+                Outcome::Quarantined
+            ),
+        ],
+    );
+}

@@ -329,32 +329,46 @@ fn cancellation_keeps_independent_checked_close_error() {
     let error = with_observer(
         Rc::new(move |event| observed.borrow_mut().push(event)),
         || {
-            ScopedRawMidiLink::open_with(
-                &selection(),
-                &rig,
-                || opened.get(),
-                || Ok(identity()),
-                |_| {
-                    opened.set(true);
-                    Ok(port)
-                },
-                |_| panic!("cancellation already requested"),
-                |port| {
-                    fixture.assert_locked();
-                    close_once(port)?;
-                    Err(io::Error::from_raw_os_error(libc::EIO))
-                },
-            )
+            observe_open(|| {
+                ScopedRawMidiLink::open_with(
+                    &selection(),
+                    &rig,
+                    || opened.get(),
+                    || Ok(identity()),
+                    |_| {
+                        opened.set(true);
+                        Ok(port)
+                    },
+                    |_| panic!("cancellation already requested"),
+                    |port| {
+                        fixture.assert_locked();
+                        close_once(port)?;
+                        Err(io::Error::from_raw_os_error(libc::EIO))
+                    },
+                )
+            })
             .err()
             .unwrap()
         },
     );
-    let facts = events.borrow();
-    assert_eq!(facts.len(), 2);
-    assert_eq!(facts[0].outcome, Outcome::Started);
-    assert_eq!(facts[1].outcome, Outcome::Failed);
-    assert!(facts[1].duration.is_some());
-    assert!(facts.iter().all(|event| {
+    let events = events.borrow();
+    let facts: Vec<_> = events
+        .iter()
+        .filter(|event| event.route == RouteClass::LinuxPodxtRawMidi)
+        .collect();
+    assert_eq!(facts.len(), 4);
+    assert_eq!(
+        (facts[0].stage, facts[0].outcome),
+        (Stage::Open, Outcome::Started)
+    );
+    assert_eq!(
+        (facts[3].stage, facts[3].outcome),
+        (Stage::Open, Outcome::Cancelled)
+    );
+    assert_eq!(facts[1].outcome, Outcome::Started);
+    assert_eq!(facts[2].outcome, Outcome::Failed);
+    assert!(facts[2].duration.is_some());
+    assert!(facts[1..3].iter().all(|event| {
         event.route == RouteClass::LinuxPodxtRawMidi
             && event.stage == Stage::Release
             && event.request.is_none()
@@ -646,4 +660,36 @@ fn scoped_receive_observer_ends_before_checked_close_releases_the_rig() {
     assert_closed_without_traffic(&peer);
     drop(rig);
     let _next = fixture.lock();
+}
+
+#[test]
+fn passive_read_observations_discard_empty_polls_and_private_error_text() {
+    use crate::session::{Observation, with_observer};
+    use std::{cell::RefCell, rc::Rc};
+
+    let records = Rc::new(RefCell::new(Vec::<Observation>::new()));
+    let sink = Rc::clone(&records);
+    with_observer(Rc::new(move |event| sink.borrow_mut().push(event)), || {
+        for _ in 0..128 {
+            assert_eq!(observe_passive_read(|| Ok(None)), Ok(None));
+        }
+        assert_eq!(
+            observe_passive_read(|| Ok(Some(vec![0xc0, 0x42]))),
+            Ok(Some(vec![0xc0, 0x42]))
+        );
+        assert_eq!(
+            observe_passive_read(|| Err("private ALSA path".into())),
+            Err("private ALSA path".into())
+        );
+    });
+    let records = records.borrow();
+    assert_eq!(records.len(), 2);
+    assert!(records.iter().all(|event| {
+        event.route == RouteClass::LinuxPodxtRawMidi
+            && event.stage == Stage::Boundary(Boundary::RawInputRead)
+            && event.request.is_none()
+            && event.reply_kind.is_none()
+    }));
+    assert_eq!(records[0].outcome, Outcome::Packet);
+    assert_eq!(records[1].outcome, Outcome::Failed);
 }

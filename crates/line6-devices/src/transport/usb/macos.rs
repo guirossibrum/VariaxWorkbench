@@ -120,7 +120,14 @@ pub fn open_ready_attachment<'rig>(
     expected: &Attachment,
     before_open: impl FnOnce() -> Result<(), String>,
 ) -> Result<UsbInterfaceLink<&'rig DeviceLock>, String> {
-    open_ready_with_lease(rig, spec, registry_id, expected, before_open)
+    open_ready_with_lease(
+        rig,
+        spec,
+        registry_id,
+        expected,
+        super::RouteClass::usb(spec.path),
+        before_open,
+    )
 }
 
 #[cfg(target_os = "macos")]
@@ -129,13 +136,16 @@ fn open_ready_with_lease<Rig>(
     spec: InterfaceSpec,
     registry_id: u64,
     expected: &Attachment,
+    route: super::RouteClass,
     before_open: impl FnOnce() -> Result<(), String>,
 ) -> Result<UsbInterfaceLink<Rig>, String> {
-    check_open(spec, true)?;
-    podxt::check_open(spec, true)?;
-    with_ready_device(registry_id, expected, |device| {
-        before_open()?;
-        UsbInterfaceLink::open_device(spec, device, rig)
+    super::observe_boundary(route, super::Stage::Open, || {
+        check_open(spec, true)?;
+        podxt::check_open(spec, true)?;
+        with_ready_device(registry_id, expected, |device| {
+            before_open()?;
+            UsbInterfaceLink::open_prepared(spec, device, rig, route)
+        })
     })
 }
 

@@ -134,7 +134,7 @@ pub(in crate::editor) enum Outcome {
 }
 
 #[cfg(not(test))]
-pub(super) type Identify = fn(&Job, &AtomicBool) -> Outcome;
+pub(super) type Identify = fn(&Job, &AtomicBool, Option<&TraceOperation>) -> Outcome;
 
 #[cfg(test)]
 pub(super) type Identify = Arc<dyn Fn(&Job, &AtomicBool) -> Outcome + Send + Sync>;
@@ -148,6 +148,7 @@ enum Cancellation {
 pub(super) struct Worker {
     pub job: Job,
     pub trace: TraceOperation,
+    pub guitar_trace: Option<TraceOperation>,
     cancel: Arc<AtomicBool>,
     handle: JoinHandle<Outcome>,
     cancellation: Option<Cancellation>,
@@ -160,31 +161,49 @@ impl Worker {
         identify: impl FnOnce(&Job, &AtomicBool) -> Outcome + Send + 'static,
     ) -> std::io::Result<Self> {
         let trace = TraceOperation::begin(diagnostics::endpoint(&job));
-        Self::start_traced(job, trace, identify)
+        Self::start_traced(job, trace, |job, cancel, _, _| identify(job, cancel))
     }
 
     pub fn start_traced(
         job: Job,
         trace: TraceOperation,
-        identify: impl FnOnce(&Job, &AtomicBool) -> Outcome + Send + 'static,
+        identify: impl FnOnce(&Job, &AtomicBool, &TraceOperation, Option<&TraceOperation>) -> Outcome
+        + Send
+        + 'static,
     ) -> std::io::Result<Self> {
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = Arc::clone(&cancel);
         let worker_job = job.clone();
         let worker_trace = trace.clone();
+        let guitar_trace = (job.kind == JobKind::Initial)
+            .then(|| trace.child(variax_workbench::session_log::Endpoint::Variax));
+        let worker_guitar = guitar_trace.clone();
         let handle = std::thread::Builder::new()
             .name("rig-identity".into())
             .spawn(move || {
-                diagnostics::record(
-                    &worker_trace,
-                    &worker_job,
-                    variax_workbench::session_log::ConnectionOutcome::Started,
+                diagnostics::started(&worker_trace, &worker_job);
+                worker_trace.observe_device(|| {
+                    identify(
+                        &worker_job,
+                        &worker_cancel,
+                        &worker_trace,
+                        worker_guitar.as_ref(),
+                    )
+                })
+            })
+            .inspect_err(|_| {
+                use variax_workbench::session_log::{ConnectionOutcome, ConnectionReason};
+                diagnostics::reason(
+                    &trace,
+                    &job,
+                    ConnectionOutcome::Failed,
+                    ConnectionReason::SpawnRefused,
                 );
-                worker_trace.observe_device(|| identify(&worker_job, &worker_cancel))
             })?;
         Ok(Self {
             job,
             trace,
+            guitar_trace,
             cancel,
             handle,
             cancellation: None,
@@ -270,6 +289,7 @@ mod live {
         variax_companion::Dispatch,
     };
     use super::*;
+    use super::{TraceOperation, diagnostics};
     use line6_devices::device_lock::{DeviceLock, FollowDeviceLock, LockError};
     use line6_devices::transport::rawmidi::{
         RawMidiAttachment, ScopedRawMidiInput, ScopedRawMidiLink,
@@ -288,9 +308,14 @@ mod live {
     use variax_workbench::identity_stage::{
         BRIDGE_VERSION, DiscoveryIdentity, GUITAR_VERSION, IdentifyError, IdentityFailure,
     };
+    use variax_workbench::session_log::{ConnectionOutcome, ConnectionReason};
     use variax_workbench::usb;
 
-    pub(super) fn identify(job: &Job, cancel: &AtomicBool) -> Outcome {
+    pub(super) fn identify(
+        job: &Job,
+        cancel: &AtomicBool,
+        guitar: Option<&TraceOperation>,
+    ) -> Outcome {
         if is_locked(Gate::OsDiscovery) {
             return unavailable("USB discovery is closed.");
         }
@@ -303,7 +328,7 @@ mod live {
                         return Outcome::Deferred;
                     }
                     let outcome = run_if_unlocked(Gate::OsDiscovery, || {
-                        Ok(identify_on(lease.rig(), job, cancel))
+                        Ok(identify_on(lease.rig(), job, cancel, None))
                     })
                     .unwrap_or_else(unavailable);
                     if matches!(
@@ -327,8 +352,10 @@ mod live {
             Err(LockError::BusyHere) => return Outcome::Deferred,
             Err(error) => return unavailable(error.to_string()),
         };
-        run_if_unlocked(Gate::OsDiscovery, || Ok(identify_on(&rig, job, cancel)))
-            .unwrap_or_else(unavailable)
+        run_if_unlocked(Gate::OsDiscovery, || {
+            Ok(identify_on(&rig, job, cancel, guitar))
+        })
+        .unwrap_or_else(unavailable)
     }
 
     pub(in crate::editor::detection) fn listen(
@@ -336,12 +363,20 @@ mod live {
         cancel: &AtomicBool,
         verified: Option<&(Arc<PodxtSaveIngress>, Arc<AtomicBool>, Arc<Dispatch>)>,
         watch: Option<&LinuxGuitarWatch>,
+        trace: &TraceOperation,
     ) -> Outcome {
         let mut cleanup_failed = false;
         let notices = run_if_unlocked(Gate::OsDiscovery, || {
             run_if_unlocked(Gate::IdentityRequest, || {
                 run_if_unlocked(Gate::DeviceCheckCurrentSettingsRead, || {
-                    Ok(listen_on(job, cancel, verified, watch, &mut cleanup_failed))
+                    Ok(listen_on(
+                        job,
+                        cancel,
+                        verified,
+                        watch,
+                        &mut cleanup_failed,
+                        trace,
+                    ))
                 })
             })
         })
@@ -361,10 +396,13 @@ mod live {
         verified: Option<&(Arc<PodxtSaveIngress>, Arc<AtomicBool>, Arc<Dispatch>)>,
         watch: Option<&LinuxGuitarWatch>,
         cleanup_failed: &mut bool,
+        trace: &TraceOperation,
     ) -> Option<Vec<Notice>> {
         let rig = FollowDeviceLock::acquire_passive().ok()?;
         let (path, address) = job.attachment.usb_location()?;
-        let stopping = || cancel.load(Ordering::Relaxed) || rig.yield_requested();
+        let cancelled = || cancel.load(Ordering::Relaxed);
+        let yielding = diagnostics::listener_yield(trace, job, || rig.yield_requested());
+        let stopping = || cancelled() || yielding();
         if stopping() {
             return None;
         }
@@ -392,8 +430,18 @@ mod live {
                         &rig,
                         link,
                         cancel,
-                        || selected.revalidate(rig.rig()),
+                        || {
+                            selected.revalidate(rig.rig()).inspect_err(|_| {
+                                diagnostics::reason(
+                                    trace,
+                                    job,
+                                    ConnectionOutcome::Stale,
+                                    ConnectionReason::LeaseLost,
+                                );
+                            })
+                        },
                         companion,
+                        &yielding,
                     ) {
                         *cleanup_failed = true;
                         eprintln!("Paired PODxt and Variax receiver: {error}");
@@ -412,6 +460,12 @@ mod live {
                 Err(_) => {}
             }
         }
+        diagnostics::reason(
+            trace,
+            job,
+            ConnectionOutcome::Observed,
+            ConnectionReason::RawInputFallback,
+        );
         let mut input =
             match ScopedRawMidiInput::open_attachment_borrowed(&selected, rig.rig(), stopping) {
                 Ok(input) => input,
@@ -430,10 +484,21 @@ mod live {
         let notices = read_notices(
             |wait| input.read(wait),
             || {
-                stopping()
-                    || watch
-                        .and_then(LinuxGuitarWatch::deadline)
-                        .is_some_and(|deadline| Instant::now() >= deadline)
+                if stopping() {
+                    return true;
+                }
+                let due = watch
+                    .and_then(LinuxGuitarWatch::deadline)
+                    .is_some_and(|deadline| Instant::now() >= deadline);
+                if due {
+                    diagnostics::reason(
+                        trace,
+                        job,
+                        ConnectionOutcome::Observed,
+                        ConnectionReason::TimedCheck,
+                    );
+                }
+                due
             },
             |message| eprintln!("PODxt Variax presence: {message}"),
             saves
@@ -461,7 +526,7 @@ mod live {
         if cancelled() {
             return Outcome::Deferred;
         }
-        let outcome = run_if_unlocked(Gate::OsDiscovery, || Ok(identify_on(rig, job, stop)))
+        let outcome = run_if_unlocked(Gate::OsDiscovery, || Ok(identify_on(rig, job, stop, None)))
             .unwrap_or_else(unavailable);
         if cancelled() && !needs_cleanup(&outcome) {
             Outcome::Deferred
@@ -470,7 +535,12 @@ mod live {
         }
     }
 
-    fn identify_on(rig: &DeviceLock, job: &Job, cancel: &AtomicBool) -> Outcome {
+    fn identify_on(
+        rig: &DeviceLock,
+        job: &Job,
+        cancel: &AtomicBool,
+        guitar: Option<&TraceOperation>,
+    ) -> Outcome {
         if cancel.load(Ordering::Relaxed) {
             return unavailable("Identification cancelled.");
         }
@@ -522,9 +592,14 @@ mod live {
         if metadata.usb_device_address(path) != Some(address) {
             return Outcome::Deferred;
         }
+        let verify = || identify_guitar(rig, job.kind, (path, address), cancel);
+        let guitar = match guitar {
+            Some(trace) => trace.observe_device(verify),
+            None => verify(),
+        };
         Outcome::Finished {
             pod_firmware,
-            guitar: identify_guitar(rig, job.kind, (path, address), cancel),
+            guitar,
         }
     }
 

@@ -26,6 +26,53 @@ pub(super) fn record(trace: &Operation, job: &Job, outcome: ConnectionOutcome) {
     verification(trace, job, endpoint(job), outcome, None);
 }
 
+pub(super) fn reason(
+    trace: &Operation,
+    job: &Job,
+    outcome: ConnectionOutcome,
+    reason: ConnectionReason,
+) {
+    verification(trace, job, endpoint(job), outcome, Some(reason));
+}
+
+pub(super) fn started(trace: &Operation, job: &Job) {
+    if job.kind == JobKind::PollLinuxGuitar {
+        reason(
+            trace,
+            job,
+            ConnectionOutcome::Started,
+            ConnectionReason::TimedCheck,
+        );
+    } else {
+        record(trace, job, ConnectionOutcome::Started);
+    }
+}
+
+#[cfg(all(
+    feature = "usb",
+    any(target_os = "linux", target_os = "macos"),
+    not(test)
+))]
+pub(super) fn listener_yield<'a>(
+    trace: &'a Operation,
+    job: &'a Job,
+    requested: impl Fn() -> bool + 'a,
+) -> impl Fn() -> bool + 'a {
+    let recorded = std::cell::Cell::new(false);
+    move || {
+        let yielding = requested();
+        if yielding && !recorded.replace(true) {
+            reason(
+                trace,
+                job,
+                ConnectionOutcome::Yielded,
+                ConnectionReason::ForegroundYield,
+            );
+        }
+        yielding
+    }
+}
+
 fn verification(
     trace: &Operation,
     job: &Job,
@@ -45,7 +92,12 @@ fn verification(
     }
 }
 
-pub(super) fn result(trace: &Operation, job: &Job, outcome: &Outcome) {
+pub(super) fn result(
+    trace: &Operation,
+    job: &Job,
+    outcome: &Outcome,
+    initial_guitar: Option<&Operation>,
+) {
     use ConnectionOutcome as Status;
     use ConnectionReason as Reason;
 
@@ -90,15 +142,11 @@ pub(super) fn result(trace: &Operation, job: &Job, outcome: &Outcome) {
         }
         Guitar::Unavailable(_) => (Status::Unavailable, None),
     };
-    if job.kind == JobKind::Initial {
-        verification(
-            &trace.child(Endpoint::Variax),
-            job,
-            Endpoint::Variax,
-            outcome,
-            reason,
-        );
-    } else {
-        verification(trace, job, Endpoint::Variax, outcome, reason);
-    }
+    verification(
+        initial_guitar.unwrap_or(trace),
+        job,
+        Endpoint::Variax,
+        outcome,
+        reason,
+    );
 }

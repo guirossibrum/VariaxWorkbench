@@ -1,6 +1,7 @@
 //! The exact PODxt interrupt receiver and Variax companion share a yieldable
 //! rig lease. Only these workers wait for native USB shutdown.
 use super::{
+    diagnostics,
     identity::{Job, Outcome},
     notice::PodxtSaveIngress,
     ordered::{Companion, Receiver},
@@ -18,6 +19,7 @@ use std::{
     time::{Duration, Instant},
 };
 use variax_workbench::hardware_gates::{Gate, run_if_unlocked};
+use variax_workbench::session_log::{ConnectionOutcome, ConnectionReason, Operation};
 
 pub(super) fn listen(
     job: &Job,
@@ -25,11 +27,19 @@ pub(super) fn listen(
     ingress: &Arc<PodxtSaveIngress>,
     pending_reply: &AtomicBool,
     companion: &Dispatch,
+    trace: &Operation,
 ) -> Outcome {
     let result = run_if_unlocked(Gate::OsDiscovery, || {
         run_if_unlocked(Gate::IdentityRequest, || {
             run_if_unlocked(Gate::DeviceCheckCurrentSettingsRead, || {
-                Ok(listen_on(job, cancel, ingress, pending_reply, companion))
+                Ok(listen_on(
+                    job,
+                    cancel,
+                    ingress,
+                    pending_reply,
+                    companion,
+                    trace,
+                ))
             })
         })
     });
@@ -45,6 +55,7 @@ fn listen_on(
     ingress: &Arc<PodxtSaveIngress>,
     pending_reply: &AtomicBool,
     companion: &Dispatch,
+    trace: &Operation,
 ) -> Outcome {
     let (Some((path, address)), Some(registry_id)) = (
         job.attachment.usb_location(),
@@ -62,8 +73,9 @@ fn listen_on(
         address,
     };
     let cancelled = || cancel.load(Ordering::Acquire);
+    let yielding = diagnostics::listener_yield(trace, job, || rig.yield_requested());
     let link = PodxtInterruptLink::open_ready(Arc::clone(&rig), registry_id, &expected, || {
-        if cancelled() || rig.yield_requested() {
+        if cancelled() || yielding() {
             return Err("PODxt USB receiver cancelled before opening.".into());
         }
         Ok(())
@@ -77,7 +89,7 @@ fn listen_on(
                 eprintln!("Paired PODxt and Variax USB receiver: {error}");
                 return Outcome::ListenerCleanupFailed;
             }
-            if cancelled() || rig.yield_requested() {
+            if cancelled() || yielding() {
                 return Outcome::Notices(Vec::new());
             }
             return Outcome::MacListenerUnavailable(format!("PODxt USB interface 0: {error}"));
@@ -102,8 +114,17 @@ fn listen_on(
     let result = receiver.run_scoped(
         link,
         cancelled,
-        || rig.yield_requested(),
-        || macos::verify_ready_generation(registry_id, &expected),
+        yielding,
+        || {
+            macos::verify_ready_generation(registry_id, &expected).inspect_err(|_| {
+                diagnostics::reason(
+                    trace,
+                    job,
+                    ConnectionOutcome::Stale,
+                    ConnectionReason::LeaseLost,
+                );
+            })
+        },
         finish,
         Companion {
             serve: |cancelled: &dyn Fn() -> bool| {

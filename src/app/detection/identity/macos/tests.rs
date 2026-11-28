@@ -35,9 +35,14 @@ struct FakeLink<'a> {
 
 impl Rig {
     fn run(&self, kind: JobKind) -> Outcome {
+        self.run_traced(kind, None)
+    }
+
+    fn run_traced(&self, kind: JobKind, guitar: Option<&TraceOperation>) -> Outcome {
         identify_on(
             kind,
             &self.cancel,
+            guitar,
             |side| {
                 self.events.borrow_mut().push(Event::Open(side));
                 if let Some((expected, error)) = self.open_failure
@@ -561,4 +566,57 @@ fn a_hard_read_failure_is_preserved_if_cancellation_arrives_during_the_read() {
                 .ends_with(&[Event::Finish(side), Event::Drop(side)])
         );
     }
+}
+
+#[test]
+fn initial_variax_wire_and_publication_share_one_child_without_changing_traffic() {
+    use variax_workbench::session_log::{Endpoint, SessionLog, Severity};
+    let make_rig = || Rig {
+        guitar_replies: vec![split_reply(guitar_reply())],
+        ..Default::default()
+    };
+    let baseline = make_rig();
+    baseline.run(JobKind::Initial);
+    let rig = make_rig();
+    let folder = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(folder.path().into()), Severity::Trace);
+    let pod = TraceOperation::with_log(&log, Endpoint::Podxt);
+    let guitar = pod.child(Endpoint::Variax);
+    let outcome = pod.observe_device(|| rig.run_traced(JobKind::Initial, Some(&guitar)));
+    let job = Job {
+        kind: JobKind::Initial,
+        attachment: AttachmentKey {
+            path: "private-location".into(),
+            address: Some(7),
+            generation: 1,
+            registry_id: Some(42),
+        },
+    };
+    diagnostics::result(&pod, &job, &outcome, Some(&guitar));
+    assert_eq!(*baseline.events.borrow(), *rig.events.borrow());
+    drop(guard);
+
+    let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let rows: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    for (endpoint, request) in [("variax", "VariaxIdentity"), ("podxt", "PodxtIdentity")] {
+        let verification = rows
+            .iter()
+            .find(|row| row["endpoint"] == endpoint && row["outcome"] == "verified")
+            .unwrap();
+        assert!(
+            rows.iter().any(|row| {
+                row["category"] == "transport"
+                    && row["observation"]["request"] == request
+                    && row["observation"]["outcome"] == "Sent"
+                    && row["operation"] == verification["operation"]
+                    && row["endpoint"] == endpoint
+            }),
+            "{text}"
+        );
+    }
+    assert!(!text.contains("private-location"));
 }

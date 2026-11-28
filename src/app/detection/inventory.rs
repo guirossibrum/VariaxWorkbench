@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Instant;
 use variax_workbench::session_log::{
-    ConnectionOutcome, ConnectionRoute, ConnectionStage, Endpoint, Operation, SessionLog,
+    ConnectionOutcome, ConnectionReason, ConnectionRoute, ConnectionStage, Endpoint, Operation,
+    SessionLog,
 };
 
 pub(super) struct Observation {
@@ -164,11 +165,20 @@ impl InventoryRefresh {
             _ => scan,
         };
         let trace = self.startup(None).child(Endpoint::Workbench);
-        trace.connection(
-            ConnectionRoute::Unspecified,
-            ConnectionStage::Scan,
-            ConnectionOutcome::Started,
-        );
+        if matches!(scan, Scan::Confirmed) {
+            trace.connection_reason(
+                ConnectionRoute::Unspecified,
+                ConnectionStage::Scan,
+                ConnectionOutcome::Started,
+                ConnectionReason::ConfirmedScan,
+            );
+        } else {
+            trace.connection(
+                ConnectionRoute::Unspecified,
+                ConnectionStage::Scan,
+                ConnectionOutcome::Started,
+            );
+        }
         self.serial += 1;
         if let Some(previous) = self.pending.replace(Request {
             serial: self.serial,
@@ -221,8 +231,13 @@ impl InventoryRefresh {
                 ))
             });
             if request.serial == self.serial {
-                let result =
-                    service.apply_inventory(request.scan, profiles, Instant::now(), snapshot);
+                let result = service.apply_inventory(
+                    request.scan,
+                    profiles,
+                    Instant::now(),
+                    snapshot,
+                    Some(&request.trace),
+                );
                 request.record_result(&result);
                 return Some((request.scan, result));
             }
@@ -230,16 +245,28 @@ impl InventoryRefresh {
         }
         let request = self.pending.take()?;
         #[cfg(test)]
-        if service.source.inline_fixture().is_some() {
-            let result = service.refresh(request.scan, profiles);
+        if let Some(source) = service.source.inline_fixture() {
+            let snapshot = capture(source, profiles);
+            let result = service.apply_inventory(
+                request.scan,
+                profiles,
+                Instant::now(),
+                snapshot,
+                Some(&request.trace),
+            );
             request.record_result(&result);
             return Some((request.scan, result));
         }
         match service.source.start(profiles) {
             Ok(worker) => self.running = Some(Running { request, worker }),
             Err(error) => {
-                let result =
-                    service.apply_inventory(request.scan, profiles, Instant::now(), Err(error));
+                let result = service.apply_inventory(
+                    request.scan,
+                    profiles,
+                    Instant::now(),
+                    Err(error),
+                    Some(&request.trace),
+                );
                 request.record_result(&result);
                 return Some((request.scan, result));
             }

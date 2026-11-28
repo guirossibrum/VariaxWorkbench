@@ -3,7 +3,14 @@
 //! buffer and discharges transfer ownership.
 
 use super::super::podxt::{SPEC, normalize_received};
+use crate::session::{Boundary, Outcome, RouteClass, Stage, observe_boundary, record_boundary};
 use std::time::Duration;
+
+const ROUTE: RouteClass = RouteClass::MacPodxtInterrupt;
+
+fn interrupt_fact(boundary: Boundary, outcome: Outcome) {
+    record_boundary(ROUTE, Stage::Boundary(boundary), outcome, None);
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -84,6 +91,7 @@ struct Receiver<B> {
     pending: Option<u64>,
     stop: Option<Result<(), Gap>>,
     gap: bool,
+    drain_wait_failed: bool,
     release: Option<Result<(), String>>,
 }
 
@@ -95,6 +103,7 @@ impl<B: InterruptBackend> Receiver<B> {
             pending: None,
             stop: None,
             gap: false,
+            drain_wait_failed: false,
             release: None,
         }
     }
@@ -106,7 +115,19 @@ impl<B: InterruptBackend> Receiver<B> {
         if self.pending.is_none() {
             let ticket = self.next_ticket;
             self.next_ticket = ticket.checked_add(1).expect("interrupt ticket exhausted");
-            if let Err(error) = self.backend.submit(ticket, SPEC.endpoint_in, SPEC.packet) {
+            let boundary = if ticket == 0 {
+                Boundary::InterruptSubmit
+            } else {
+                Boundary::InterruptRearm
+            };
+            let result = self.backend.submit(ticket, SPEC.endpoint_in, SPEC.packet);
+            let outcome = if result.is_ok() {
+                Outcome::Succeeded
+            } else {
+                Outcome::Failed
+            };
+            interrupt_fact(boundary, outcome);
+            if let Err(error) = result {
                 self.gap = true;
                 return Err(Gap::Submit(error));
             }
@@ -127,7 +148,13 @@ impl<B: InterruptBackend> Receiver<B> {
         match self.backend.wait(wait) {
             Ok(None) => Ingress::Deadline,
             Ok(Some(completion)) => self.complete(completion),
-            Err(error) => self.mark_gap(Vec::new(), Gap::Wait(error)),
+            Err(error) => {
+                if self.stop.is_some() && !self.drain_wait_failed {
+                    self.drain_wait_failed = true;
+                    interrupt_fact(Boundary::InterruptDrain, Outcome::Failed);
+                }
+                self.mark_gap(Vec::new(), Gap::Wait(error))
+            }
         }
     }
 
@@ -136,6 +163,17 @@ impl<B: InterruptBackend> Receiver<B> {
             return self.mark_gap(Vec::new(), Gap::UnexpectedCompletion);
         }
         self.pending = None;
+        if self.stop.is_some() {
+            interrupt_fact(
+                Boundary::InterruptDrain,
+                match completion.status {
+                    Status::Completed => Outcome::Succeeded,
+                    Status::Cancelled => Outcome::Cancelled,
+                    Status::TimedOut => Outcome::Timeout,
+                    Status::Detached | Status::Failed => Outcome::Failed,
+                },
+            );
+        }
         let Completion {
             status,
             actual,
@@ -178,7 +216,10 @@ impl<B: InterruptBackend> Receiver<B> {
         self.stop
             .get_or_insert_with(|| {
                 if self.pending.is_some() {
-                    self.backend.cancel().map_err(|error| {
+                    observe_boundary(ROUTE, Stage::Boundary(Boundary::InterruptCancel), || {
+                        self.backend.cancel()
+                    })
+                    .map_err(|error| {
                         self.gap = true;
                         Gap::Cancel(error)
                     })?;
@@ -191,6 +232,7 @@ impl<B: InterruptBackend> Receiver<B> {
     fn finish_or_quarantine(mut self) -> Result<(), String> {
         if self.pending.is_some() {
             self.backend.quarantine_pending();
+            interrupt_fact(Boundary::InterruptQuarantine, Outcome::Quarantined);
             return Err(QUARANTINED.into());
         }
         self.finish()
@@ -201,7 +243,9 @@ impl<B: InterruptBackend> Receiver<B> {
             return Err("Interrupt receive is still owned by the backend.".into());
         }
         self.release
-            .get_or_insert_with(|| self.backend.checked_release())
+            .get_or_insert_with(|| {
+                observe_boundary(ROUTE, Stage::Release, || self.backend.checked_release())
+            })
             .clone()
     }
 }

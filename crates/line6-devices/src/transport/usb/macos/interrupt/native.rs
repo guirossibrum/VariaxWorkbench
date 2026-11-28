@@ -1,8 +1,10 @@
 use super::super::{Attachment, PODXT_MIDI, open_ready_with_lease};
 use super::transfer::Transfer;
-use super::{Completion, Gap, Ingress, InterruptBackend, QUARANTINED, Receiver};
+use super::{
+    Completion, Gap, Ingress, InterruptBackend, QUARANTINED, ROUTE, Receiver, interrupt_fact,
+};
 use crate::device_lock::FollowDeviceLock;
-use crate::session::{Link, Path, Receive};
+use crate::session::{Boundary, Link, Outcome, Path, Receive};
 use crate::transport::usb::UsbInterfaceLink;
 use rusb::{UsbContext, ffi};
 use std::io::Write;
@@ -23,7 +25,8 @@ impl PodxtInterruptLink {
         expected: &Attachment,
         before_open: impl FnOnce() -> Result<(), String>,
     ) -> Result<Self, String> {
-        let link = open_ready_with_lease(rig, PODXT_MIDI, registry_id, expected, before_open)?;
+        let link =
+            open_ready_with_lease(rig, PODXT_MIDI, registry_id, expected, ROUTE, before_open)?;
         Ok(Self {
             receiver: Receiver::new(NativeBackend {
                 pending: None,
@@ -73,7 +76,7 @@ impl PodxtInterruptLink {
 
 impl Link for PodxtInterruptLink {
     fn route_class(&self) -> crate::session::RouteClass {
-        crate::session::RouteClass::MacPodxtInterrupt
+        ROUTE
     }
 
     fn path(&self) -> Path {
@@ -187,7 +190,7 @@ impl InterruptBackend for NativeBackend {
 
     fn checked_release(&mut self) -> Result<(), String> {
         assert!(self.pending.is_none());
-        self.link().finish()
+        self.link().finish_checked()
     }
 
     fn quarantine_pending(&mut self) {
@@ -204,6 +207,7 @@ impl Drop for NativeBackend {
     fn drop(&mut self) {
         if self.pending.is_some() {
             self.quarantine_pending();
+            interrupt_fact(Boundary::InterruptQuarantine, Outcome::Quarantined);
             let _ = writeln!(std::io::stderr(), "{QUARANTINED}");
         }
     }

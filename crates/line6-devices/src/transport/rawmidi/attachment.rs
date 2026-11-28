@@ -6,7 +6,10 @@ mod native;
 mod tests;
 
 use super::{RawMidiLink, open_port, read_port};
-use crate::session::{RouteClass, Stage, observe_boundary};
+use crate::session::{
+    Boundary, Outcome, RouteClass, Stage, observe_boundary, observe_boundary_result,
+    record_boundary,
+};
 use crate::{
     device_lock::DeviceLock,
     family::podxt::transport::PODXT_LIVE_MIDI,
@@ -181,7 +184,7 @@ impl<'rig> ScopedRawMidiLink<'rig> {
         rig: &'rig DeviceLock,
         cancelled: impl FnMut() -> bool,
     ) -> Result<Self, RawMidiOpenError> {
-        observe_boundary(RouteClass::LinuxPodxtRawMidi, Stage::Open, || {
+        observe_open(|| {
             Self::open_with(
                 selected,
                 rig,
@@ -313,13 +316,49 @@ pub struct ScopedRawMidiInput<'rig> {
     _rig: &'rig DeviceLock,
 }
 
+fn observe_open<T>(
+    run: impl FnOnce() -> Result<T, RawMidiOpenError>,
+) -> Result<T, RawMidiOpenError> {
+    observe_boundary_result(
+        RouteClass::LinuxPodxtRawMidi,
+        Stage::Open,
+        run,
+        |result| match result {
+            Ok(_) => Outcome::Succeeded,
+            Err(error) if matches!(error.failure, RawMidiOpenFailure::Cancelled) => {
+                Outcome::Cancelled
+            }
+            Err(_) => Outcome::Failed,
+        },
+    )
+}
+
+fn observe_passive_read(
+    read: impl FnOnce() -> Result<Option<Vec<u8>>, String>,
+) -> Result<Option<Vec<u8>>, String> {
+    let start = Instant::now();
+    let result = read();
+    let outcome = match &result {
+        Ok(None) => return result,
+        Ok(Some(_)) => Outcome::Packet,
+        Err(_) => Outcome::Failed,
+    };
+    record_boundary(
+        RouteClass::LinuxPodxtRawMidi,
+        Stage::Boundary(Boundary::RawInputRead),
+        outcome,
+        Some(start.elapsed()),
+    );
+    result
+}
+
 impl<'rig> ScopedRawMidiInput<'rig> {
     pub fn open_attachment_borrowed(
         selected: &RawMidiAttachment,
         rig: &'rig DeviceLock,
         cancelled: impl FnMut() -> bool,
     ) -> Result<Self, RawMidiOpenError> {
-        let port = observe_boundary(RouteClass::LinuxPodxtRawMidi, Stage::Open, || {
+        let port = observe_open(|| {
             open_verified_port(
                 selected,
                 cancelled,
@@ -337,7 +376,7 @@ impl<'rig> ScopedRawMidiInput<'rig> {
     }
 
     pub fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
-        read_port(self.port.as_mut().expect("scoped input is open"), wait)
+        observe_passive_read(|| read_port(self.port.as_mut().expect("scoped input is open"), wait))
     }
 
     pub fn finish(self) -> Result<(), RawMidiCloseError> {

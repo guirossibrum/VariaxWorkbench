@@ -5,7 +5,7 @@
 //! it and gives it back to the kernel driver. Other interfaces are untouched.
 
 use crate::device_lock::DeviceLock;
-use crate::session::{Link, Path};
+use crate::session::{Boundary, Link, Path, RouteClass, Stage, observe_boundary};
 #[cfg(target_os = "linux")]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -25,6 +25,7 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
 
 pub struct UsbInterfaceLink<Rig = Option<DeviceLock>> {
     spec: InterfaceSpec,
+    route: RouteClass,
     handle: rusb::DeviceHandle<rusb::GlobalContext>,
     opened: Instant,
     detached: bool,
@@ -110,8 +111,6 @@ impl UsbInterfaceLink {
         rig: &'rig DeviceLock,
         before_claim: impl FnOnce() -> Result<(), String>,
     ) -> Result<UsbInterfaceLink<&'rig DeviceLock>, String> {
-        use crate::session::{RouteClass, Stage, observe_boundary};
-
         let spec = VARIAX_VIA_PODXT_LIVE;
         observe_boundary(RouteClass::usb(spec.path), Stage::Open, || {
             with_matching_attachment(rig, spec, path, address, |device| {
@@ -130,14 +129,24 @@ impl<Rig> UsbInterfaceLink<Rig> {
         device: &rusb::Device<rusb::GlobalContext>,
         rig: Rig,
     ) -> Result<Self, String> {
-        use crate::session::{RouteClass, Stage, observe_boundary};
-
-        observe_boundary(RouteClass::usb(spec.path), Stage::Open, || {
-            if cfg!(target_os = "macos") || podxt::targets_interface(spec) {
-                podxt::verify_descriptor(device, spec)?;
-            }
-            Self::open_handle(spec, device, rig)?.prepare_checked(Self::prepare)
+        let route = RouteClass::usb(spec.path);
+        observe_boundary(route, Stage::Open, || {
+            Self::open_prepared(spec, device, rig, route)
         })
+    }
+
+    fn open_prepared(
+        spec: InterfaceSpec,
+        device: &rusb::Device<rusb::GlobalContext>,
+        rig: Rig,
+        route: RouteClass,
+    ) -> Result<Self, String> {
+        if cfg!(target_os = "macos") || podxt::targets_interface(spec) {
+            podxt::verify_descriptor(device, spec)?;
+        }
+        let mut link = Self::open_handle(spec, device, rig)?;
+        link.route = route;
+        link.prepare_checked(Self::prepare)
     }
 
     fn open_handle(
@@ -153,6 +162,7 @@ impl<Rig> UsbInterfaceLink<Rig> {
         })?;
         Ok(Self {
             spec,
+            route: RouteClass::usb(spec.path),
             handle,
             opened: Instant::now(),
             detached: false,
@@ -177,25 +187,31 @@ impl<Rig> UsbInterfaceLink<Rig> {
 
     fn prepare(&mut self) -> Result<(), String> {
         #[cfg(target_os = "macos")]
-        macos::check_interfaces(|number| self.handle.kernel_driver_active(number))?;
+        observe_usb(self.route, Boundary::UsbDriverCheck, || {
+            macos::check_interfaces(|number| self.handle.kernel_driver_active(number))
+        })?;
         #[cfg(not(target_os = "macos"))]
         {
             let interface = self.spec.interface;
-            let driver_active = self
-                .handle
-                .kernel_driver_active(interface)
-                .map_err(|e| format!("Kernel driver check: {e}"))?;
-            #[cfg(target_os = "linux")]
-            if podxt::targets_interface(self.spec) {
-                if !driver_active {
-                    return Err("PODxt Live interface 0 has no active kernel driver.".into());
+            let driver_active = observe_usb(self.route, Boundary::UsbDriverCheck, || {
+                let active = self
+                    .handle
+                    .kernel_driver_active(interface)
+                    .map_err(|e| format!("Kernel driver check: {e}"))?;
+                #[cfg(target_os = "linux")]
+                if podxt::targets_interface(self.spec) {
+                    if !active {
+                        return Err("PODxt Live interface 0 has no active kernel driver.".into());
+                    }
+                    podxt::require_driver(&self.handle)?;
                 }
-                podxt::require_driver(&self.handle)?;
-            }
+                Ok::<_, String>(active)
+            })?;
             if driver_active {
-                self.handle
-                    .detach_kernel_driver(interface)
-                    .map_err(|e| format!("Detach interface {interface}: {e}"))?;
+                observe_usb(self.route, Boundary::UsbDriverDetach, || {
+                    self.handle.detach_kernel_driver(interface)
+                })
+                .map_err(|e| format!("Detach interface {interface}: {e}"))?;
                 self.detached = true;
             }
         }
@@ -204,24 +220,31 @@ impl<Rig> UsbInterfaceLink<Rig> {
 
     fn claim_and_select(&mut self) -> Result<(), String> {
         let interface = self.spec.interface;
-        self.handle.claim_interface(interface).map_err(|error| {
-            #[cfg(target_os = "macos")]
-            return format!(
-                "Claim PODxt Live interface {interface}: {}",
-                macos::open_error(error)
-            );
-            #[cfg(not(target_os = "macos"))]
-            format!("Claim interface {interface}: {error}")
-        })?;
-        self.claimed = true;
-        self.handle
-            .set_alternate_setting(interface, self.spec.altsetting)
-            .map_err(|e| {
-                format!(
-                    "Altsetting {} on interface {interface}: {e}",
-                    self.spec.altsetting
-                )
-            })
+        prepare_interface(
+            self.route,
+            &mut self.claimed,
+            || {
+                self.handle.claim_interface(interface).map_err(|error| {
+                    #[cfg(target_os = "macos")]
+                    return format!(
+                        "Claim PODxt Live interface {interface}: {}",
+                        macos::open_error(error)
+                    );
+                    #[cfg(not(target_os = "macos"))]
+                    format!("Claim interface {interface}: {error}")
+                })
+            },
+            || {
+                self.handle
+                    .set_alternate_setting(interface, self.spec.altsetting)
+                    .map_err(|e| {
+                        format!(
+                            "Altsetting {} on interface {interface}: {e}",
+                            self.spec.altsetting
+                        )
+                    })
+            },
+        )
     }
 
     /// Bus and port path of the USB handle used for this capture.
@@ -243,9 +266,10 @@ impl<Rig> UsbInterfaceLink<Rig> {
         if podxt::targets_interface(self.spec) {
             return podxt::return_driver(&self.handle);
         }
-        self.handle
-            .attach_kernel_driver(self.spec.interface)
-            .map_err(|error| error.to_string())
+        observe_usb(self.route, Boundary::UsbDriverAttach, || {
+            self.handle.attach_kernel_driver(self.spec.interface)
+        })
+        .map_err(|error| error.to_string())
     }
 
     /// Release the interface and give it back to the kernel driver.
@@ -253,8 +277,6 @@ impl<Rig> UsbInterfaceLink<Rig> {
         if self.finished {
             return Ok(());
         }
-        use crate::session::{Stage, observe_boundary};
-
         observe_boundary(self.route_class(), Stage::Release, || self.finish_checked())
     }
 
@@ -264,7 +286,9 @@ impl<Rig> UsbInterfaceLink<Rig> {
         let mut errors = Vec::new();
         let verify_driver = self.claimed || self.detached;
         if self.claimed {
-            match self.handle.release_interface(interface) {
+            match observe_usb(self.route, Boundary::UsbInterfaceRelease, || {
+                self.handle.release_interface(interface)
+            }) {
                 Ok(()) => self.claimed = false,
                 Err(e) => errors.push(format!("release interface {interface}: {e}")),
             }
@@ -290,6 +314,37 @@ impl<Rig> UsbInterfaceLink<Rig> {
     }
 }
 
+fn prepare_interface(
+    route: RouteClass,
+    claimed: &mut bool,
+    claim: impl FnOnce() -> Result<(), String>,
+    select: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    observe_usb(route, Boundary::UsbClaim, claim)?;
+    *claimed = true;
+    observe_usb(route, Boundary::UsbAlternate, select)
+}
+
+fn observe_usb<T, E>(
+    route: RouteClass,
+    boundary: Boundary,
+    run: impl FnOnce() -> Result<T, E>,
+) -> Result<T, E> {
+    observe_boundary(route, Stage::Boundary(boundary), run)
+}
+
+#[cfg(target_os = "linux")]
+fn driver_retry_delay(route: RouteClass, delay: Duration, wait: impl FnOnce(Duration)) {
+    use crate::session::{Outcome, record_boundary};
+    record_boundary(
+        route,
+        Stage::Boundary(Boundary::UsbDriverRetry),
+        Outcome::Started,
+        Some(delay),
+    );
+    wait(delay);
+}
+
 /// Verify the Variax driver after release, including a bounded retry if needed.
 pub fn return_variax_driver(
     handle: &rusb::DeviceHandle<rusb::GlobalContext>,
@@ -305,12 +360,21 @@ pub fn return_variax_driver(
         crate::family::variax::driver::linux::restore(
             || variax_driver_binding(&path, device.address()),
             || {
-                handle
-                    .attach_kernel_driver(VARIAX_VIA_PODXT_LIVE.interface)
-                    .map_err(|error| error.to_string())
+                observe_usb(
+                    RouteClass::LinuxVariaxViaPodxtUsb,
+                    Boundary::UsbDriverAttach,
+                    || handle.attach_kernel_driver(VARIAX_VIA_PODXT_LIVE.interface),
+                )
+                .map_err(|error| error.to_string())
             },
             detached,
-            std::thread::sleep,
+            |delay| {
+                driver_retry_delay(
+                    RouteClass::LinuxVariaxViaPodxtUsb,
+                    delay,
+                    std::thread::sleep,
+                )
+            },
             |line| eprintln!("{line}"),
         )
         .inspect_err(|error| eprintln!("PODxt Live interface 1 cleanup: {error}"))
@@ -399,12 +463,20 @@ fn recover_unbound_variax<L>(
     if !still_unbound()? {
         return Ok(());
     }
-    let link = open()?;
+    let link = observe_usb(
+        RouteClass::LinuxVariaxViaPodxtUsb,
+        Boundary::RecoveryOpen,
+        open,
+    )?;
     check_cancel()?;
     if !still_unbound()? {
         return Ok(());
     }
-    if driver_active(&link)? {
+    if observe_usb(
+        RouteClass::LinuxVariaxViaPodxtUsb,
+        Boundary::UsbDriverCheck,
+        || driver_active(&link),
+    )? {
         return if still_unbound()? {
             Err("A kernel driver became active on the guitar interface before the claim.".into())
         } else {
@@ -494,7 +566,7 @@ impl<Rig> Drop for UsbInterfaceLink<Rig> {
 
 impl<Rig> Link for UsbInterfaceLink<Rig> {
     fn route_class(&self) -> crate::session::RouteClass {
-        crate::session::RouteClass::usb(self.spec.path)
+        self.route
     }
 
     fn path(&self) -> Path {
@@ -836,5 +908,84 @@ mod tests {
         drop(rig);
         assert!(File::open(&path).unwrap().try_lock().is_ok());
         fs::remove_dir_all(&folder).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod preparation_observation_tests {
+    use super::*;
+    use crate::session::{Outcome, with_observer};
+    use std::{cell::RefCell, rc::Rc};
+
+    #[test]
+    fn injected_preparation_failures_preserve_claim_state_and_attempt_order() {
+        for claim_fails in [true, false] {
+            let records = Rc::new(RefCell::new(Vec::new()));
+            let sink = Rc::clone(&records);
+            let mut claimed = false;
+            with_observer(Rc::new(move |event| sink.borrow_mut().push(event)), || {
+                assert!(
+                    prepare_interface(
+                        RouteClass::MacPodxtInterrupt,
+                        &mut claimed,
+                        || if claim_fails {
+                            Err("private claim".into())
+                        } else {
+                            Ok(())
+                        },
+                        || {
+                            assert!(!claim_fails);
+                            Err("private alternate".into())
+                        },
+                    )
+                    .is_err(),
+                );
+            });
+            assert_eq!(claimed, !claim_fails);
+            let records = records.borrow();
+            assert!(
+                records
+                    .iter()
+                    .all(|event| event.route == RouteClass::MacPodxtInterrupt)
+            );
+            assert_eq!(records.len(), if claim_fails { 2 } else { 4 });
+            let terminal = records.last().unwrap();
+            assert_eq!(
+                terminal.stage,
+                Stage::Boundary(if claim_fails {
+                    Boundary::UsbClaim
+                } else {
+                    Boundary::UsbAlternate
+                })
+            );
+            assert_eq!(terminal.outcome, Outcome::Failed);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn injected_recovery_open_failure_is_observed_without_claim_or_retry() {
+        let records = Rc::new(RefCell::new(Vec::new()));
+        let sink = Rc::clone(&records);
+        let result = with_observer(Rc::new(move |event| sink.borrow_mut().push(event)), || {
+            recover_unbound_variax::<()>(
+                || Ok(VariaxDriverBinding::Unbound),
+                || false,
+                || Err("private device location".into()),
+                |_| panic!("no handle"),
+                |_| panic!("no claim"),
+            )
+        });
+        assert_eq!(
+            result.as_ref().err().map(String::as_str),
+            Some("private device location")
+        );
+        let records = records.borrow();
+        assert_eq!(records.len(), 2);
+        assert!(records.iter().all(|event| {
+            event.route == RouteClass::LinuxVariaxViaPodxtUsb
+                && event.stage == Stage::Boundary(Boundary::RecoveryOpen)
+        }));
+        assert_eq!(records[1].outcome, Outcome::Failed);
     }
 }

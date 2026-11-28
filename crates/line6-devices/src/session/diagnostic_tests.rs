@@ -177,3 +177,72 @@ fn explicit_log_precedes_scoped_observer_and_nested_scopes_restore() {
             .all(|record| matches!(record.stage, Stage::Open | Stage::Release))
     );
 }
+
+#[test]
+fn checked_cancellation_and_io_failure_have_distinct_wait_and_send_outcomes() {
+    let records = Rc::new(RefCell::new(Vec::new()));
+    let sink = Rc::clone(&records);
+    with_observer(Rc::new(move |event| sink.borrow_mut().push(event)), || {
+        struct Broken;
+
+        impl Link for Broken {
+            fn path(&self) -> Path {
+                Path::VariaxViaPodxt
+            }
+
+            fn write(&mut self, _: &[u8]) -> Result<(), String> {
+                Err("private error".into())
+            }
+
+            fn read(&mut self, _: Duration) -> Result<Option<Vec<u8>>, String> {
+                Err("private error".into())
+            }
+
+            fn elapsed(&self) -> Duration {
+                Duration::ZERO
+            }
+
+            fn pause(&mut self, _: Duration) {}
+        }
+
+        let mut quiet = Quiet;
+        let mut session = Session::new(Broken, &AllowAll, &mut quiet);
+        for cancelled in [true, false] {
+            let stop = || {
+                if cancelled {
+                    Err("private error")
+                } else {
+                    Ok(())
+                }
+            };
+            assert_eq!(
+                session
+                    .wait_for_checked(
+                        Duration::from_millis(20),
+                        |_| true,
+                        false,
+                        || { stop().map_err(str::to_owned) }
+                    )
+                    .err()
+                    .as_deref(),
+                Some("private error"),
+            );
+            assert!(
+                session
+                    .send_chunked_sysex(VariaxRequest::Identity, 32, None, stop)
+                    .is_err()
+            );
+        }
+    });
+    let records = records.borrow();
+    for stage in [Stage::Send, Stage::WaitForReply] {
+        assert_eq!(
+            records
+                .iter()
+                .filter(|record| record.stage == stage && record.outcome != Outcome::Started)
+                .map(|record| record.outcome)
+                .collect::<Vec<_>>(),
+            [Outcome::Cancelled, Outcome::Failed],
+        );
+    }
+}

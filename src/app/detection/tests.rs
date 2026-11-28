@@ -595,7 +595,11 @@ fn linux_loss_revokes_in_flight_identity_and_return_waits_for_release() {
         );
         assert!(!service.queue_guitar_refresh(&job.attachment, false));
 
-        service.apply_linux_notices(&job.attachment, vec![Notice::Connected, Notice::Connected]);
+        service.apply_linux_notices(
+            &job.attachment,
+            vec![Notice::Connected, Notice::Connected],
+            None,
+        );
         service.refresh_at(Scan::Automatic, profiles, now).unwrap();
         assert_eq!(service.worker.as_ref().unwrap().job, job);
         assert_eq!(service.known.len(), 1);
@@ -666,14 +670,14 @@ fn linux_listener_loss_preserves_manual_dispatch_and_busy_retry() {
 
         // A further loss revokes in-flight proof, even if the worker has
         // already finished but its outcome has yet to be collected.
-        service.apply_linux_notices(key, vec![Notice::Connected, Notice::Disconnected]);
+        service.apply_linux_notices(key, vec![Notice::Connected, Notice::Disconnected], None);
         await_worker(&service);
         service.refresh_at(Scan::Automatic, profiles, now).unwrap();
         assert!(service.worker.is_none(), "a busy result defers dispatch");
         assert!(service.bridge_mut(key).unwrap().waiting_for_other_process);
 
         // Accept further notices while the busy retry is queued.
-        service.apply_linux_notices(key, vec![Notice::Connected, Notice::Disconnected]);
+        service.apply_linux_notices(key, vec![Notice::Connected, Notice::Disconnected], None);
         assert!(service.bridge_mut(key).unwrap().waiting_for_other_process);
         service.identify = Some(Arc::new(|_, _| Outcome::Finished {
             pod_firmware: None,
@@ -759,7 +763,7 @@ fn save_evidence_does_not_cross_disconnect_with_reused_usb_coordinates() {
     let profiles = super::super::registry::DEVICE_PROFILES;
     let state = Rc::new(Cell::new(InventoryState::Ready));
     let absent = UsbFixture(SyntheticSysfs::new(), Rc::clone(&state), None);
-    service.refresh_attachments(inventory::capture(&absent, profiles).unwrap());
+    service.refresh_attachments(inventory::capture(&absent, profiles).unwrap(), None);
     assert!(!listener.is_current());
     assert!(old.revision() > revision);
     let after_removal = old.revision();
@@ -767,7 +771,7 @@ fn save_evidence_does_not_cross_disconnect_with_reused_usb_coordinates() {
     let mut usb = SyntheticSysfs::new();
     usb.add_device("1-1", 0x0e41, 0x4650, "PODxt Live", &[]);
     let present = UsbFixture(usb, state, None);
-    service.refresh_attachments(inventory::capture(&present, profiles).unwrap());
+    service.refresh_attachments(inventory::capture(&present, profiles).unwrap(), None);
     let replacement = &service.attachments["1-1"];
     assert_eq!(
         replacement.key.usb_location(),
@@ -795,7 +799,7 @@ fn linux_program_notices_follow_the_verified_attachment_and_do_not_change_guitar
     };
     let mut stale = job.attachment.clone();
     stale.generation += 1;
-    service.apply_linux_notices(&stale, vec![Notice::PodxtProgram(program)]);
+    service.apply_linux_notices(&stale, vec![Notice::PodxtProgram(program)], None);
     service.rebuild_devices(Scan::Automatic, profiles);
     assert!(
         service
@@ -813,6 +817,7 @@ fn linux_program_notices_follow_the_verified_attachment_and_do_not_change_guitar
                 observed_at: now - Duration::from_millis(1),
             }),
         ],
+        None,
     );
     service.rebuild_devices(Scan::Automatic, profiles);
     let pod = service
@@ -1038,8 +1043,9 @@ fn failed_podxt_release_keeps_the_worker_route_and_suspends_detection() {
         let (mut service, _, job, now) = in_flight_with_registry(kind, registry_id);
         service.set_trace_root(&trace);
         let worker_trace = service.trace_identity(&job);
-        service.worker =
-            Some(Worker::start_traced(job.clone(), worker_trace, move |_, _| outcome).unwrap());
+        service.worker = Some(
+            Worker::start_traced(job.clone(), worker_trace, move |_, _, _, _| outcome).unwrap(),
+        );
         await_worker(&service);
         service.finish_worker(now);
         let bridge = service.bridge_mut(&job.attachment).unwrap();
@@ -1165,4 +1171,96 @@ fn ordered_linux_watcher_drops_revoked_proof_and_reports_unchecked_cleanup() {
         assert_eq!(bridge.suspended, cleanup_failed);
         assert_eq!(watch.deadline(), (!cleanup_failed).then_some(now));
     }
+}
+
+#[test]
+fn verified_scan_and_notice_keep_the_immediate_operation_across_scheduling() {
+    use variax_workbench::session_log::{SessionLog, Severity};
+
+    let folder = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(folder.path().into()), Severity::Trace);
+    let profiles = super::super::registry::DEVICE_PROFILES;
+    let mut inventory = InventoryRefresh::default();
+    inventory.startup(Some(&log));
+    let mut usb = SyntheticSysfs::new();
+    usb.add_device("1-1", 0x0e41, 0x4650, "PODxt Live", &[]);
+    let mut detector = DetectionService::new(Box::new(UsbFixture(
+        usb,
+        Rc::new(Cell::new(InventoryState::Ready)),
+        None,
+    )));
+    detector.identify = Some(Arc::new(|job, _| Outcome::Finished {
+        pod_firmware: (job.kind == JobKind::Initial).then_some("3.01"),
+        guitar: Guitar::Verified("3.10"),
+    }));
+    inventory.request(Scan::Confirmed);
+    assert!(matches!(
+        inventory.poll(&mut detector, profiles),
+        Some((Scan::Confirmed, Ok(_)))
+    ));
+    assert!(detector.worker.is_none());
+    let now = Instant::now();
+    detector.start_queued(now);
+    await_worker(&detector);
+    detector.finish_worker(now);
+    let key = detector.attachments["1-1"].key.clone();
+    let listener = detector.trace_operation(Endpoint::Podxt);
+    detector.apply_linux_notices(
+        &key,
+        vec![Notice::Disconnected, Notice::Connected],
+        Some(&listener),
+    );
+    detector.start_queued(now);
+    assert_eq!(
+        detector.worker.as_ref().unwrap().job.kind,
+        JobKind::VerifyGuitarOnReturn
+    );
+    await_worker(&detector);
+    detector.finish_worker(now);
+    detector.identify = Some(Arc::new(|_, _| Outcome::Finished {
+        pod_firmware: None,
+        guitar: Guitar::Silent,
+    }));
+    detector
+        .bridge_mut(&key)
+        .unwrap()
+        .linux_guitar_watch
+        .schedule(Some(now));
+    detector.start_queued(now);
+    assert_eq!(
+        detector.worker.as_ref().unwrap().job.kind,
+        JobKind::PollLinuxGuitar
+    );
+    await_worker(&detector);
+    detector.finish_worker(now);
+    drop(guard);
+
+    let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let rows: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let scan = rows
+        .iter()
+        .find(|row| row["reason"] == "confirmed_scan")
+        .unwrap();
+    let notice = rows
+        .iter()
+        .find(|row| row["reason"] == "passive_notice" && row["outcome"] == "observed")
+        .unwrap();
+    for cause in [scan, notice] {
+        assert!(
+            rows.iter().any(|row| {
+                row["parent_operation"] == cause["operation"]
+                    && row["stage"] == "verification"
+                    && row["outcome"] == "started"
+            }),
+            "{text}"
+        );
+    }
+    for reason in ["timed_check", "rearmed"] {
+        assert!(rows.iter().any(|row| row["reason"] == reason), "{text}");
+    }
+    assert!(!text.contains(r#""1-1""#));
 }

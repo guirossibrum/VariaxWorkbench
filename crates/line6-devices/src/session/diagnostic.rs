@@ -250,28 +250,45 @@ pub fn observe_boundary<T, E>(
     stage: Stage,
     run: impl FnOnce() -> Result<T, E>,
 ) -> Result<T, E> {
+    observe_boundary_result(route, stage, run, |result| {
+        if result.is_ok() {
+            Outcome::Succeeded
+        } else {
+            Outcome::Failed
+        }
+    })
+}
+
+pub(crate) fn observe_boundary_result<T>(
+    route: RouteClass,
+    stage: Stage,
+    run: impl FnOnce() -> T,
+    classify: impl FnOnce(&T) -> Outcome,
+) -> T {
     if !observing() {
         return run();
     }
-    let mut event = Observation {
+    record_boundary(route, stage, Outcome::Started, None);
+    let start = Instant::now();
+    let result = run();
+    record_boundary(route, stage, classify(&result), Some(start.elapsed()));
+    result
+}
+
+pub(crate) fn record_boundary(
+    route: RouteClass,
+    stage: Stage,
+    outcome: Outcome,
+    duration: Option<Duration>,
+) {
+    emit(Observation {
         stage,
         request: None,
-        outcome: Outcome::Started,
-        duration: None,
+        outcome,
+        duration,
         route,
         request_kind: None,
         reply_kind: None,
         sequence: None,
-    };
-    emit(event);
-    let start = Instant::now();
-    let result = run();
-    event.duration = Some(start.elapsed());
-    event.outcome = if result.is_ok() {
-        Outcome::Succeeded
-    } else {
-        Outcome::Failed
-    };
-    emit(event);
-    result
+    });
 }

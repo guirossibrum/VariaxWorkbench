@@ -178,6 +178,9 @@ fn restore_binding(
     mut attach: impl FnMut() -> Result<(), String>,
     wait: impl FnOnce(Duration),
 ) -> Result<(), String> {
+    use crate::session::{Boundary, RouteClass};
+    let route = RouteClass::LinuxUsbInterrupt;
+    let mut attach = || super::observe_usb(route, Boundary::UsbDriverAttach, &mut attach);
     if bound()? {
         return Ok(());
     }
@@ -185,7 +188,7 @@ fn restore_binding(
     if bound()? {
         return Ok(());
     }
-    wait(Duration::from_millis(150));
+    super::driver_retry_delay(route, Duration::from_millis(150), wait);
     if bound()? {
         return Ok(());
     }

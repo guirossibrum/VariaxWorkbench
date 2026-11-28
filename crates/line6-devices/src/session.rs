@@ -13,6 +13,8 @@ pub use diagnostic::{
     with_observer,
 };
 
+pub(crate) use diagnostic::{observe_boundary_result, record_boundary};
+
 static NEXT_EXCHANGE: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Copy)]
@@ -258,7 +260,14 @@ impl<'a, L: Link> Session<'a, L> {
         let (started, bytes) = self.begin_send(request)?;
         self.note(format!("OUT {}", hex(&bytes)));
         let result = self.link.write(&bytes);
-        self.end_send(started, result.is_ok());
+        self.end_send(
+            started,
+            if result.is_ok() {
+                Outcome::Sent
+            } else {
+                Outcome::Failed
+            },
+        );
         if result.is_err() {
             self.receive_gap();
         }
@@ -399,19 +408,13 @@ impl<'a, L: Link> Session<'a, L> {
         Ok((started, bytes.expect("allowed request was encoded")))
     }
 
-    fn end_send(&mut self, start: Option<TimedObservation>, success: bool) {
-        if success && let Some(TimedObservation { request, .. }) = start {
+    fn end_send(&mut self, start: Option<TimedObservation>, outcome: Outcome) {
+        if outcome == Outcome::Sent
+            && let Some(TimedObservation { request, .. }) = start
+        {
             self.last_request = request;
         }
-        self.end_observation(
-            start,
-            Stage::Send,
-            if success {
-                Outcome::Sent
-            } else {
-                Outcome::Failed
-            },
-        );
+        self.end_observation(start, Stage::Send, outcome);
     }
 
     fn check_request<R: Request>(&self, request: R) -> Result<(), String> {
@@ -450,9 +453,9 @@ impl<'a, L: Link> Session<'a, L> {
             .into_iter()
             .flat_map(|segment| segment.chunks(chunk_size));
         for (index, chunk) in chunks.enumerate() {
-            let (result, possibly_partial) = match check_stop() {
-                Err(message) => (Err(message.into()), index != 0),
-                Ok(()) => (self.link.write(chunk), true),
+            let (result, possibly_partial, outcome) = match check_stop() {
+                Err(message) => (Err(message.into()), index != 0, Outcome::Cancelled),
+                Ok(()) => (self.link.write(chunk), true, Outcome::Failed),
             };
             if let Err(error) = result {
                 let cleanup = if possibly_partial {
@@ -460,7 +463,7 @@ impl<'a, L: Link> Session<'a, L> {
                 } else {
                     Ok(())
                 };
-                self.end_send(started, false);
+                self.end_send(started, outcome);
                 if possibly_partial && let Some(observation) = started {
                     self.observe(
                         Stage::Cleanup,
@@ -480,7 +483,7 @@ impl<'a, L: Link> Session<'a, L> {
                 return Err(error);
             }
         }
-        self.end_send(started, true);
+        self.end_send(started, Outcome::Sent);
         self.sent.push(bytes);
         Ok(())
     }
@@ -614,13 +617,17 @@ impl<'a, L: Link> Session<'a, L> {
         check: impl Fn() -> Result<(), String>,
     ) -> Result<Wait, String> {
         let started = self.begin_observation(Stage::WaitForReply, self.last_request);
-        let result = self.wait_for_reply(window, wanted, stop_on_orphan_quiet, check);
+        let stopped = std::cell::Cell::new(false);
+        let result = self.wait_for_reply(window, wanted, stop_on_orphan_quiet, || {
+            check().inspect_err(|_| stopped.set(true))
+        });
         if let Some(TimedObservation { start, request }) = started {
             let (outcome, kind) = match &result {
                 Ok(Wait::Found(reply)) => (Outcome::Reply, Some(ReplyKind::sysex(reply))),
                 Ok(Wait::Timeout) if self.has_partial_sysex() => (Outcome::Incomplete, None),
                 Ok(Wait::Timeout) => (Outcome::Timeout, None),
                 Ok(Wait::OrphanQuiet) => (Outcome::OrphanQuiet, None),
+                Err(_) if stopped.get() => (Outcome::Cancelled, None),
                 Err(_) => (Outcome::Failed, None),
             };
             self.observe(
@@ -716,7 +723,7 @@ impl<'a, L: Link> Session<'a, L> {
         let mut tally = ControllerTally::default();
         let end = self.link.elapsed() + window;
         while self.link.elapsed() < end {
-            check()?;
+            check().inspect_err(|_| self.observe_stage(Stage::Poll, Outcome::Cancelled))?;
             let left = end.saturating_sub(self.link.elapsed());
             if let Some(events) = self.poll(left.min(POLL))? {
                 for event in events {

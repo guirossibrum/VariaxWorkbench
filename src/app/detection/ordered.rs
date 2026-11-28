@@ -18,6 +18,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+use variax_workbench::session_log::{
+    ConnectionOutcome, ConnectionReason, ConnectionRoute, ConnectionStage,
+    Operation as TraceOperation,
+};
+
 type MidiSession<'a, 'link> = Session<'a, &'link mut dyn Link>;
 type Complete = Box<dyn FnOnce(CompletionBoundary)>;
 type Run =
@@ -60,10 +65,17 @@ impl Dispatch {
         log: Option<variax_workbench::session_log::Operation>,
         run: impl FnOnce(&mut MidiSession<'_, '_>) -> Result<T, String> + Send + 'static,
     ) -> Option<Result<T, String>> {
-        let (work, receive) = Self::work(false, policy, log, |session, _| {
+        let (work, receive) = Self::work(false, policy, log.clone(), |session, _| {
             run(session).map(AfterExchange::Release)
         });
-        self.send_and_receive(attachment, work, receive, Duration::ZERO, || false)
+        self.send_and_receive(
+            attachment,
+            work,
+            receive,
+            Duration::ZERO,
+            || false,
+            log.as_ref(),
+        )
     }
 
     /// Retain the descriptor on a successful exchange. The listener passed
@@ -79,8 +91,15 @@ impl Dispatch {
         + Send
         + 'static,
     ) -> Option<Result<T, String>> {
-        let (work, receive) = Self::work(true, policy, log, run);
-        self.send_and_receive(attachment, work, receive, await_offer, cancelled)
+        let (work, receive) = Self::work(true, policy, log.clone(), run);
+        self.send_and_receive(
+            attachment,
+            work,
+            receive,
+            await_offer,
+            cancelled,
+            log.as_ref(),
+        )
     }
 
     fn work<T: Send + 'static>(
@@ -141,26 +160,46 @@ impl Dispatch {
         receive: WorkResult<T>,
         await_offer: Duration,
         cancelled: impl Fn() -> bool,
+        log: Option<&TraceOperation>,
     ) -> Option<Result<T, String>> {
+        let route = if attachment.usb_registry_id().is_some() {
+            ConnectionRoute::MacPodxtInterrupt
+        } else {
+            ConnectionRoute::LinuxPodxtRawMidi
+        };
+        let record = |outcome, reason| {
+            if let Some(log) = log {
+                log.connection_reason(route, ConnectionStage::Follow, outcome, reason);
+            }
+        };
         let deadline = Instant::now() + await_offer;
         loop {
             if cancelled() {
+                record(
+                    ConnectionOutcome::Cancelled,
+                    ConnectionReason::UserCancelled,
+                );
                 return None;
             }
             {
                 let mut offer = self.offer.lock().expect("ordered PODxt offer");
                 if offer.as_ref().is_some_and(|(key, _)| key == attachment) {
                     let (_, send) = offer.take().expect("matching PODxt offer");
-                    send.try_send(work).ok()?;
+                    if send.try_send(work).is_err() {
+                        record(ConnectionOutcome::Unavailable, ConnectionReason::LeaseLost);
+                        return None;
+                    }
                     break;
                 }
             }
             if Instant::now() >= deadline {
+                record(ConnectionOutcome::Unavailable, ConnectionReason::NoOffer);
                 return None;
             }
             std::thread::sleep(Duration::from_millis(20));
         }
         receive.recv().unwrap_or_else(|_| {
+            record(ConnectionOutcome::Stale, ConnectionReason::LeaseLost);
             Some(Err(
                 "The shared PODxt receiver stopped before validating the operation.".into(),
             ))
@@ -1022,5 +1061,77 @@ mod shared_tests {
                 companion_close_fails || alsa_close_fails
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod admission_observation_tests {
+    use super::*;
+    use variax_workbench::session_log::{Endpoint, SessionLog, Severity};
+
+    #[test]
+    fn caller_observes_no_offer_cancellation_and_lost_receiver_without_running_work() {
+        let folder = tempfile::tempdir().unwrap();
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(folder.path().into()), Severity::Trace);
+        let trace = TraceOperation::with_log(&log, Endpoint::Podxt);
+        let dispatch = Dispatch::default();
+        let attachment = AttachmentKey {
+            path: "private-alsa-node".into(),
+            address: Some(42),
+            generation: 1,
+            registry_id: None,
+        };
+        assert!(
+            dispatch
+                .submit::<()>(&attachment, Passive, Some(trace.clone()), |_| {
+                    panic!("no session offered")
+                })
+                .is_none()
+        );
+        assert!(
+            dispatch
+                .submit_retained::<()>(
+                    &attachment,
+                    Passive,
+                    Some(trace.clone()),
+                    Duration::ZERO,
+                    || true,
+                    |_, _| panic!("cancelled before admission"),
+                )
+                .is_none()
+        );
+        let (send, receive) = mpsc::sync_channel(1);
+        dispatch.advertise(&attachment, &send);
+        drop(receive);
+        assert!(
+            dispatch
+                .submit::<()>(&attachment, Passive, Some(trace), |_| {
+                    panic!("receiver disappeared")
+                })
+                .is_none()
+        );
+        drop(guard);
+        let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+        let facts = text
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|row| row["stage"] == "follow")
+            .map(|row| {
+                (
+                    row["outcome"].as_str().unwrap().to_owned(),
+                    row["reason"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            facts,
+            [
+                ("unavailable".into(), "no_offer".into()),
+                ("cancelled".into(), "user_cancelled".into()),
+                ("unavailable".into(), "lease_lost".into()),
+            ]
+        );
+        assert!(!text.contains("private-alsa-node"));
     }
 }

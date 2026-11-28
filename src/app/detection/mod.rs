@@ -921,7 +921,7 @@ impl DetectionService {
                 .expect("inline test inventory source"),
             profiles,
         );
-        self.apply_inventory(scan, profiles, now, snapshot)
+        self.apply_inventory(scan, profiles, now, snapshot, None)
     }
 
     fn apply_inventory(
@@ -930,6 +930,7 @@ impl DetectionService {
         profiles: &[DiscoveryProfile],
         now: Instant,
         snapshot: inventory::Snapshot,
+        scan_trace: Option<&TraceOperation>,
     ) -> Result<Vec<DetectedDevice>, MetadataError> {
         let listed = match snapshot {
             Ok(listed) => listed,
@@ -967,7 +968,11 @@ impl DetectionService {
                 return Err(error);
             }
         };
-        self.refresh_attachments(listed);
+        let confirmed = match scan {
+            Scan::Confirmed => scan_trace,
+            Scan::Automatic => None,
+        };
+        self.refresh_attachments(listed, confirmed);
         #[cfg(test)]
         if matches!(scan, Scan::Automatic)
             && let Some(source) = self.source.inline_fixture()
@@ -983,7 +988,7 @@ impl DetectionService {
                 })
                 .collect();
             for (key, notices) in batches {
-                self.apply_linux_notices(&key, notices);
+                self.apply_linux_notices(&key, notices, None);
             }
         }
         #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
@@ -1002,7 +1007,7 @@ impl DetectionService {
                 })
                 .collect();
             for (key, notices) in presence {
-                self.apply_ordered_notices(&key, notices);
+                self.apply_ordered_notices(&key, notices, None);
             }
             let programs: Vec<_> = self
                 .attachments
@@ -1017,7 +1022,7 @@ impl DetectionService {
                 })
                 .collect();
             for (key, program) in programs {
-                self.apply_ordered_notices(&key, vec![Notice::PodxtProgram(program)]);
+                self.apply_ordered_notices(&key, vec![Notice::PodxtProgram(program)], None);
             }
         }
         let waiting_for_other_process = self.finish_worker(now);
@@ -1033,7 +1038,11 @@ impl DetectionService {
         Ok(self.known.values().cloned().collect())
     }
 
-    fn refresh_attachments(&mut self, listed: BTreeMap<String, inventory::Observation>) {
+    fn refresh_attachments(
+        &mut self,
+        listed: BTreeMap<String, inventory::Observation>,
+        confirmed: Option<&TraceOperation>,
+    ) {
         // An absence or changed attachment identity starts a new generation.
         // Published interface availability is independent of that identity.
         let mut previous = std::mem::take(&mut self.attachments);
@@ -1106,6 +1115,9 @@ impl DetectionService {
                             && can_identify
                         {
                             bridge.queued = Some(JobKind::Initial);
+                            if let Some(trace) = confirmed {
+                                bridge.trace_cause = Some(trace.clone());
+                            }
                         }
                     }
                     Attachment {
@@ -1143,7 +1155,13 @@ impl DetectionService {
                         #[cfg(feature = "usb")]
                         podxt_saves: Arc::default(),
                         usb,
-                        bridge: automatic.then(|| Bridge::new(open_candidate && can_identify)),
+                        bridge: automatic.then(|| {
+                            let mut bridge = Bridge::new(open_candidate && can_identify);
+                            if bridge.queued.is_some() {
+                                bridge.trace_cause = confirmed.cloned();
+                            }
+                            bridge
+                        }),
                         open_candidate,
                         readiness_reason,
                         observed_coordinates,
@@ -1218,13 +1236,23 @@ impl DetectionService {
             .as_mut()
     }
 
-    fn apply_linux_notices(&mut self, key: &AttachmentKey, notices: Vec<Notice>) {
+    fn apply_linux_notices(
+        &mut self,
+        key: &AttachmentKey,
+        notices: Vec<Notice>,
+        listener: Option<&TraceOperation>,
+    ) {
         if key.registry_id.is_none() {
-            self.apply_ordered_notices(key, notices);
+            self.apply_ordered_notices(key, notices, listener);
         }
     }
 
-    fn apply_ordered_notices(&mut self, key: &AttachmentKey, notices: Vec<Notice>) {
+    fn apply_ordered_notices(
+        &mut self,
+        key: &AttachmentKey,
+        notices: Vec<Notice>,
+        listener: Option<&TraceOperation>,
+    ) {
         if notices.is_empty()
             || self
                 .attachments
@@ -1235,7 +1263,15 @@ impl DetectionService {
         {
             return;
         }
-        let trace = self.trace_operation(Endpoint::Variax);
+        let listener = listener.or_else(|| {
+            self.worker
+                .as_ref()
+                .filter(|worker| {
+                    worker.job.kind == JobKind::Listen && worker.job.attachment == *key
+                })
+                .map(|worker| &worker.trace)
+        });
+        let source = listener.or(self.trace_root.as_ref());
         if let Some(bridge) = self
             .attachments
             .get_mut(&key.path)
@@ -1254,7 +1290,11 @@ impl DetectionService {
                     }
                 } else {
                     if bridge.last_notice != Some(notice) {
-                        trace.connection(
+                        let trace = source.map_or_else(
+                            || TraceOperation::begin(Endpoint::Variax),
+                            |source| source.child(Endpoint::Variax),
+                        );
+                        trace.connection_reason(
                             diagnostics::route(key, Endpoint::Variax),
                             ConnectionStage::Presence,
                             if notice == Notice::Disconnected {
@@ -1262,9 +1302,19 @@ impl DetectionService {
                             } else {
                                 ConnectionOutcome::Observed
                             },
+                            ConnectionReason::PassiveNotice,
                         );
+                        bridge.observe_notice(notice);
+                        if (notice == Notice::Connected
+                            && bridge.queued == Some(JobKind::VerifyGuitarOnReturn))
+                            || (notice == Notice::Disconnected
+                                && bridge.queued.is_none()
+                                && !bridge.suspended
+                                && !bridge.driver_unbound)
+                        {
+                            bridge.trace_cause = Some(trace);
+                        }
                     }
-                    bridge.observe_notice(notice);
                 }
             }
         }
@@ -1304,6 +1354,7 @@ impl DetectionService {
                 bridge.queued = Some(JobKind::DiscoverGuitar);
             }
         }
+        bridge.trace_cause = Some(trace);
         self.rebuild_devices(Scan::Automatic, profiles);
         Some(self.known.values().cloned().collect())
     }
@@ -1448,7 +1499,7 @@ impl DetectionService {
                 || TraceOperation::begin(Endpoint::Variax),
                 |root| root.child(Endpoint::Variax),
             );
-            diagnostics::result(&trace, &job, &outcome);
+            diagnostics::result(&trace, &job, &outcome, None);
             bridge.complete_linux_poll(&job, outcome, &mut self.generation, now);
         }
     }
@@ -1459,8 +1510,9 @@ impl DetectionService {
         if let Some(bridge) = self.bridge_mut(&job.attachment) {
             bridge.trace_cause = None;
         }
-        diagnostics::record(&trace, &job, ConnectionOutcome::Started);
-        self.apply_outcome_traced(job, outcome, now, &trace);
+        diagnostics::started(&trace, &job);
+        let guitar = (job.kind == JobKind::Initial).then(|| trace.child(Endpoint::Variax));
+        self.apply_outcome_traced(job, outcome, now, &trace, guitar.as_ref());
     }
 
     fn apply_outcome_traced(
@@ -1469,6 +1521,7 @@ impl DetectionService {
         outcome: Outcome,
         now: Instant,
         trace: &TraceOperation,
+        guitar: Option<&TraceOperation>,
     ) {
         let Some(attachment) = self
             .attachments
@@ -1482,7 +1535,7 @@ impl DetectionService {
             if bridge.running_guitar_invalidated && !linux_guitar_watch::needs_cleanup(&outcome) {
                 diagnostics::record(trace, &job, ConnectionOutcome::Stale);
             } else {
-                diagnostics::result(trace, &job, &outcome);
+                diagnostics::result(trace, &job, &outcome, guitar);
             }
             let retry = if job.attachment.registry_id.is_some() {
                 match (&outcome, job.kind) {
@@ -1509,7 +1562,12 @@ impl DetectionService {
                 ) || job.kind == JobKind::PollLinuxGuitar
                     && matches!(&outcome, Outcome::Deferred | Outcome::OtherProcessBusy);
                 if retrying && !bridge.running_guitar_invalidated {
-                    diagnostics::record(trace, &job, ConnectionOutcome::RetryScheduled);
+                    diagnostics::reason(
+                        trace,
+                        &job,
+                        ConnectionOutcome::RetryScheduled,
+                        ConnectionReason::Rearmed,
+                    );
                     bridge.trace_cause = Some(trace.clone());
                 }
                 bridge.complete_linux_poll(&job, outcome, &mut self.generation, now);
@@ -1527,7 +1585,12 @@ impl DetectionService {
             {
                 bridge.queued = Some(kind);
                 self.next_mac_identity = Some(now + MAC_DISCOVERY_INTERVAL);
-                diagnostics::record(trace, &job, ConnectionOutcome::RetryScheduled);
+                diagnostics::reason(
+                    trace,
+                    &job,
+                    ConnectionOutcome::RetryScheduled,
+                    ConnectionReason::Rearmed,
+                );
                 bridge.trace_cause = Some(trace.clone());
             }
         }
@@ -1541,15 +1604,21 @@ impl DetectionService {
         let revoked = worker.observation_revoked();
         let quitting = worker.quitting();
         let trace = worker.trace.clone();
+        let guitar = worker.guitar_trace.clone();
         let (job, outcome) = worker.finish();
         if revoked || quitting {
-            diagnostics::record(
+            diagnostics::reason(
                 &trace,
                 &job,
                 if quitting {
                     ConnectionOutcome::Cancelled
                 } else {
                     ConnectionOutcome::Stale
+                },
+                if quitting {
+                    ConnectionReason::ApplicationQuit
+                } else {
+                    ConnectionReason::LeaseLost
                 },
             );
             if linux_guitar_watch::needs_cleanup(&outcome)
@@ -1564,7 +1633,7 @@ impl DetectionService {
         match outcome {
             Outcome::Notices(notices) => {
                 if !revoked && !quitting {
-                    self.apply_linux_notices(&job.attachment, notices);
+                    self.apply_linux_notices(&job.attachment, notices, Some(&trace));
                 }
                 return false;
             }
@@ -1638,15 +1707,22 @@ impl DetectionService {
                     .bridge_mut(&job.attachment)
                     .is_some_and(|bridge| bridge.running == Some(job.kind)))
         {
-            self.finish_invalidated(job, outcome, revoked, now);
+            self.finish_invalidated(job, outcome, revoked, now, &trace);
             return false;
         }
         let waiting_for_other_process = matches!(outcome, Outcome::OtherProcessBusy);
-        self.apply_outcome_traced(job, outcome, now, &trace);
+        self.apply_outcome_traced(job, outcome, now, &trace, guitar.as_ref());
         waiting_for_other_process
     }
 
-    fn finish_invalidated(&mut self, job: Job, outcome: Outcome, revoked: bool, now: Instant) {
+    fn finish_invalidated(
+        &mut self,
+        job: Job,
+        outcome: Outcome,
+        revoked: bool,
+        now: Instant,
+        trace: &TraceOperation,
+    ) {
         let Some(bridge) = self
             .attachments
             .get_mut(&job.attachment.path)
@@ -1672,6 +1748,13 @@ impl DetectionService {
                 // The worker gave back its link or stopped before opening it.
                 // Restart from the last accepted stage without adopting revoked proof.
                 bridge.queued = Some(job.kind);
+                bridge.trace_cause = Some(trace.clone());
+                diagnostics::reason(
+                    trace,
+                    &job,
+                    ConnectionOutcome::RetryScheduled,
+                    ConnectionReason::Rearmed,
+                );
                 self.next_mac_identity = Some(now + MAC_DISCOVERY_INTERVAL);
             }
             Outcome::UnverifiedPod(_) | Outcome::PodIdentityReleaseFailed => {
@@ -1721,7 +1804,14 @@ impl DetectionService {
                 eprintln!(
                     "Paired USB cleanup did not finish before the Quit deadline. The worker retains the rig until cleanup or process exit."
                 );
-                self.worker.take();
+                if let Some(worker) = self.worker.take() {
+                    diagnostics::reason(
+                        &worker.trace,
+                        &worker.job,
+                        ConnectionOutcome::CleanupFailed,
+                        ConnectionReason::QuitDeadline,
+                    );
+                }
             }
         }
         self.worker.is_some()
@@ -1809,8 +1899,8 @@ impl DetectionService {
         self.next_mac_identity = Some(now + MAC_DISCOVERY_INTERVAL);
         self.mac_quit_deadline = None;
         let trace = self.trace_operation(Endpoint::Podxt);
-        match Worker::start_traced(job, trace, move |job, cancel| {
-            macos_ordered::listen(job, cancel, &ingress, &pending, &companion)
+        match Worker::start_traced(job, trace, move |job, cancel, trace, _| {
+            macos_ordered::listen(job, cancel, &ingress, &pending, &companion, trace)
         }) {
             Ok(worker) => self.worker = Some(worker),
             Err(error) => {
@@ -1853,7 +1943,7 @@ impl DetectionService {
             if bridge.running_guitar_invalidated && !linux_guitar_watch::needs_cleanup(&outcome) {
                 diagnostics::record(&trace, &job, ConnectionOutcome::Stale);
             } else {
-                diagnostics::result(&trace, &job, &outcome);
+                diagnostics::result(&trace, &job, &outcome, None);
             }
             if !bridge.running_guitar_invalidated
                 && matches!(
@@ -1865,7 +1955,12 @@ impl DetectionService {
                         | Outcome::OtherProcessBusy
                 )
             {
-                diagnostics::record(&trace, &job, ConnectionOutcome::RetryScheduled);
+                diagnostics::reason(
+                    &trace,
+                    &job,
+                    ConnectionOutcome::RetryScheduled,
+                    ConnectionReason::Rearmed,
+                );
                 bridge.trace_cause = Some(trace.clone());
             }
             bridge.complete_linux_poll(&job, outcome, &mut self.generation, now);
@@ -1934,7 +2029,7 @@ impl DetectionService {
             Operation::Identity,
             Arc::default(),
             move |rig, stop, cancelled| {
-                diagnostics::record(&worker_trace, &trace_job, ConnectionOutcome::Started);
+                diagnostics::started(&worker_trace, &trace_job);
                 let outcome = worker_trace.observe_device(|| {
                     #[cfg(all(target_os = "linux", not(test)))]
                     let outcome = identity::identify_borrowed(rig, &operation_job, stop, cancelled);
@@ -2128,29 +2223,45 @@ impl DetectionService {
         {
             bridge.trace_cause = None;
         }
-        match Worker::start_traced(job.clone(), trace.clone(), move |job, cancel| {
-            #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
-            if job.kind == JobKind::Listen {
-                return identity::listen(job, cancel, verified_listener.as_ref(), watch.as_deref());
-            }
-            identify(job, cancel)
-        }) {
+        match Worker::start_traced(
+            job.clone(),
+            trace.clone(),
+            move |job, cancel, trace, guitar| {
+                #[cfg(any(test, not(target_os = "linux")))]
+                let _ = trace;
+                #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
+                if job.kind == JobKind::Listen {
+                    return identity::listen(
+                        job,
+                        cancel,
+                        verified_listener.as_ref(),
+                        watch.as_deref(),
+                        trace,
+                    );
+                }
+                #[cfg(test)]
+                {
+                    let _ = guitar;
+                    identify(job, cancel)
+                }
+                #[cfg(not(test))]
+                identify(job, cancel, guitar)
+            },
+        ) {
             Ok(worker) => self.worker = Some(worker),
             Err(error) if job.kind == JobKind::Listen => {
                 eprintln!("PODxt Variax presence: could not start listener: {error}.");
             }
-            Err(error) => {
-                diagnostics::record(&trace, &job, ConnectionOutcome::Failed);
-                self.apply_outcome_traced(
-                    job,
-                    Outcome::Finished {
-                        pod_firmware: None,
-                        guitar: Guitar::Unavailable(format!("Could not start identity: {error}.")),
-                    },
-                    now,
-                    &trace,
-                )
-            }
+            Err(error) => self.apply_outcome_traced(
+                job,
+                Outcome::Finished {
+                    pod_firmware: None,
+                    guitar: Guitar::Unavailable(format!("Could not start identity: {error}.")),
+                },
+                now,
+                &trace,
+                None,
+            ),
         }
     }
 
@@ -2326,6 +2437,12 @@ impl Drop for DetectionService {
             worker.cancel();
             #[cfg(all(feature = "usb", target_os = "macos", not(test)))]
             if is_mac_listener(&worker) && !worker.finished() {
+                diagnostics::reason(
+                    &worker.trace,
+                    &worker.job,
+                    ConnectionOutcome::Unavailable,
+                    ConnectionReason::ApplicationQuit,
+                );
                 return;
             }
             worker.finish();

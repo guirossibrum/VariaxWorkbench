@@ -1,4 +1,7 @@
 //! Cooperative exclusion for the PODxt Live and its guitar interface.
+use crate::session::{
+    Boundary, Outcome, RouteClass, Stage, observe_boundary_result, record_boundary,
+};
 use std::fmt;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
@@ -21,6 +24,31 @@ impl fmt::Display for LockError {
             Self::Unavailable(error) => write!(f, "Cannot lock the PODxt Live: {error}."),
         }
     }
+}
+
+fn observe_lock<T>(
+    boundary: Boundary,
+    run: impl FnOnce() -> Result<T, LockError>,
+) -> Result<T, LockError> {
+    observe_boundary_result(
+        RouteClass::Unspecified,
+        Stage::Boundary(boundary),
+        run,
+        |result| match result {
+            Ok(_) => Outcome::Succeeded,
+            Err(LockError::Busy | LockError::BusyHere) => Outcome::Busy,
+            Err(LockError::Unavailable(_)) => Outcome::Failed,
+        },
+    )
+}
+
+fn lock_fact(boundary: Boundary, outcome: Outcome, duration: Option<Duration>) {
+    record_boundary(
+        RouteClass::Unspecified,
+        Stage::Boundary(boundary),
+        outcome,
+        duration,
+    );
 }
 
 const LOCK_NAME: &str = "variax-workbench-podxt-live.lock";
@@ -52,7 +80,9 @@ pub struct DeviceLock {
 
 impl DeviceLock {
     pub fn acquire() -> Result<Self, LockError> {
-        Self::acquire_waiting(wait_for_rig)
+        observe_lock(Boundary::ForegroundAdmission, || {
+            Self::acquire_waiting(wait_for_rig)
+        })
     }
 
     fn acquire_waiting(
@@ -97,10 +127,12 @@ impl DeviceLock {
     /// A child command may reuse the lock only through the inherited descriptor.
     #[cfg(unix)]
     pub fn verify_inherited_stdin() -> Result<(), LockError> {
-        verify(
-            std::io::stdin(),
-            &lock_path(std::env::var_os("XDG_RUNTIME_DIR")),
-        )
+        observe_lock(Boundary::InheritedAdmission, || {
+            verify(
+                std::io::stdin(),
+                &lock_path(std::env::var_os("XDG_RUNTIME_DIR")),
+            )
+        })
     }
 }
 
@@ -110,23 +142,48 @@ fn wait_for_download<T>(
     mut acquire: impl FnMut() -> Result<T, LockError>,
     mut pause: impl FnMut(Duration),
 ) -> Result<T, String> {
-    while !cancelled() {
+    let start = Instant::now();
+    let mut waited = false;
+    let (result, outcome) = loop {
+        if cancelled() {
+            break (
+                Err("Download cancelled before opening the connection.".into()),
+                Outcome::Cancelled,
+            );
+        }
         match acquire() {
             Ok(guard) if !cancelled() => {
                 acquired.store(true, Ordering::Release);
-                return Ok(guard);
+                break (Ok(guard), Outcome::Succeeded);
             }
-            Ok(_) => break,
+            Ok(_) => {
+                break (
+                    Err("Download cancelled before opening the connection.".into()),
+                    Outcome::Cancelled,
+                );
+            }
             Err(LockError::Busy | LockError::BusyHere) => {
                 if cancelled() {
-                    break;
+                    break (
+                        Err("Download cancelled before opening the connection.".into()),
+                        Outcome::Cancelled,
+                    );
                 }
+                waited = true;
                 pause(Duration::from_millis(60));
             }
-            Err(error) => return Err(error.to_string()),
+            Err(error) => break (Err(error.to_string()), Outcome::Failed),
         }
+    };
+    if waited {
+        lock_fact(Boundary::DownloadWait, outcome, Some(start.elapsed()));
     }
-    Err("Download cancelled before opening the connection.".into())
+    lock_fact(
+        Boundary::ForegroundAdmission,
+        outcome,
+        Some(start.elapsed()),
+    );
+    result
 }
 
 fn lock_path(runtime: Option<std::ffi::OsString>) -> PathBuf {
@@ -248,8 +305,10 @@ impl<'a> ForegroundRequest<'a> {
         // The monitor may be in its brief try/unlock check when active work arrives.
         match lock(&active) {
             Err(LockError::Busy) => {
-                std::thread::sleep(Duration::from_millis(4));
-                lock(&active)?;
+                observe_lock(Boundary::ActiveIntentWait, || {
+                    std::thread::sleep(Duration::from_millis(4));
+                    lock(&active)
+                })?;
             }
             result => result?,
         }
@@ -266,10 +325,10 @@ impl<'a> ForegroundRequest<'a> {
         wait_for: impl FnOnce(&File, Duration) -> Result<(), LockError>,
     ) -> Result<DeviceLock, LockError> {
         // Follow may be finishing an identity exchange or returning the driver.
-        let wait = if self
+        let handing_off = self
             .handoff
-            .is_some_and(|state| state.held.load(Ordering::Acquire))
-        {
+            .is_some_and(|state| state.held.load(Ordering::Acquire));
+        let wait = if handing_off {
             Duration::from_secs(10)
         } else {
             Duration::from_millis(100)
@@ -280,9 +339,13 @@ impl<'a> ForegroundRequest<'a> {
             .map(|state| state.failures.load(Ordering::Acquire))
             != self.failures_before
         {
+            lock_fact(Boundary::FollowHandoff, Outcome::Failed, None);
             return Err(unavailable(
                 "Variax Follow could not cleanly release the rig",
             ));
+        }
+        if handing_off {
+            lock_fact(Boundary::FollowHandoff, Outcome::Succeeded, None);
         }
         Ok(DeviceLock {
             _file: self.file,
@@ -301,17 +364,31 @@ fn wait_for_rig_until(
     wait: Duration,
     cancelled: impl Fn() -> bool,
 ) -> Result<(), LockError> {
-    let deadline = Instant::now() + wait;
+    let start = Instant::now();
+    let deadline = start + wait;
+    let mut waited = false;
     loop {
         if cancelled() {
             // Match the outer admission's contention path so it can report cancellation.
+            lock_fact(Boundary::RigWait, Outcome::Cancelled, Some(start.elapsed()));
             return Err(LockError::Busy);
         }
         match lock(file) {
             Err(LockError::Busy) if Instant::now() < deadline => {
+                waited = true;
                 std::thread::sleep(Duration::from_millis(4));
             }
-            result => return result,
+            result => {
+                if waited || result == Err(LockError::Busy) {
+                    let outcome = match &result {
+                        Ok(()) => Outcome::Succeeded,
+                        Err(LockError::Busy | LockError::BusyHere) => Outcome::Busy,
+                        Err(LockError::Unavailable(_)) => Outcome::Failed,
+                    };
+                    lock_fact(Boundary::RigWait, outcome, Some(start.elapsed()));
+                }
+                return result;
+            }
         }
     }
 }
@@ -338,26 +415,31 @@ pub struct FollowDeviceLock<'a> {
     rig: DeviceLock,
     active: File,
     handoff: &'a FollowHandoff,
+    yield_recorded: AtomicBool,
 }
 
 impl FollowDeviceLock<'static> {
     pub fn acquire() -> Result<Self, LockError> {
-        if ACTIVE_HERE.load(Ordering::Acquire) {
-            return Err(LockError::BusyHere);
-        }
-        Self::acquire_at(
-            &lock_path(std::env::var_os("XDG_RUNTIME_DIR")),
-            &FOLLOW_HANDOFF,
-        )
+        observe_lock(Boundary::FollowAdmission, || {
+            if ACTIVE_HERE.load(Ordering::Acquire) {
+                return Err(LockError::BusyHere);
+            }
+            Self::acquire_at(
+                &lock_path(std::env::var_os("XDG_RUNTIME_DIR")),
+                &FOLLOW_HANDOFF,
+            )
+        })
     }
 
     /// Acquire for passive input without requesting another Follow lease to yield.
     /// Retain the same checked cleanup reporting as an ordinary Follow lease.
     pub fn acquire_passive() -> Result<Self, LockError> {
-        Self::acquire_passive_at(
-            &lock_path(std::env::var_os("XDG_RUNTIME_DIR")),
-            &FOLLOW_HANDOFF,
-        )
+        observe_lock(Boundary::PassiveAdmission, || {
+            Self::acquire_passive_at(
+                &lock_path(std::env::var_os("XDG_RUNTIME_DIR")),
+                &FOLLOW_HANDOFF,
+            )
+        })
     }
 }
 
@@ -389,6 +471,7 @@ impl<'a> FollowDeviceLock<'a> {
             },
             active,
             handoff,
+            yield_recorded: AtomicBool::new(false),
         };
         lease.active.unlock().map_err(unavailable)?;
         Ok(lease)
@@ -400,12 +483,17 @@ impl<'a> FollowDeviceLock<'a> {
 
     /// Once a handoff is requested, finish the current session before yielding.
     pub fn yield_requested(&self) -> bool {
-        active_requested(&self.active)
+        let requested = active_requested(&self.active);
+        if requested && !self.yield_recorded.swap(true, Ordering::Relaxed) {
+            lock_fact(Boundary::FollowHandoff, Outcome::Yielded, None);
+        }
+        requested
     }
 
     /// Reject a concurrent foreground acquisition if the handoff failed.
     pub fn cleanup_failed(&self) {
         self.handoff.failures.fetch_add(1, Ordering::Release);
+        lock_fact(Boundary::FollowHandoff, Outcome::Failed, None);
     }
 }
 
@@ -416,7 +504,19 @@ impl Drop for FollowDeviceLock<'_> {
 }
 
 fn active_requested(active: &File) -> bool {
-    lock(active).is_err() || active.unlock().is_err()
+    match lock(active) {
+        Err(LockError::Busy | LockError::BusyHere) => true,
+        Err(LockError::Unavailable(_)) => {
+            lock_fact(Boundary::FollowHandoff, Outcome::Failed, None);
+            true
+        }
+        Ok(()) => active
+            .unlock()
+            .inspect_err(|_| {
+                lock_fact(Boundary::FollowHandoff, Outcome::Failed, None);
+            })
+            .is_err(),
+    }
 }
 
 /// An interruptible lease on the normal rig lock for passive input only.
@@ -428,10 +528,12 @@ pub struct PassiveDeviceLock {
 
 impl PassiveDeviceLock {
     pub fn acquire() -> Result<Self, LockError> {
-        let local = LocalLease::acquire(&PASSIVE_HERE)?;
-        let mut guard = Self::acquire_at(&lock_path(std::env::var_os("XDG_RUNTIME_DIR")))?;
-        guard._local = Some(local);
-        Ok(guard)
+        observe_lock(Boundary::PassiveAdmission, || {
+            let local = LocalLease::acquire(&PASSIVE_HERE)?;
+            let mut guard = Self::acquire_at(&lock_path(std::env::var_os("XDG_RUNTIME_DIR")))?;
+            guard._local = Some(local);
+            Ok(guard)
+        })
     }
 
     fn acquire_at(path: &Path) -> Result<Self, LockError> {
@@ -810,6 +912,8 @@ mod linux {
 
     #[test]
     fn failed_follow_cleanup_refuses_the_waiting_foreground_acquisition() {
+        use crate::session::with_observer;
+        use std::{cell::RefCell, rc::Rc};
         let folder =
             std::env::temp_dir().join(format!("variax-follow-failed-{}", std::process::id()));
         std::fs::create_dir(&folder).unwrap();
@@ -822,14 +926,28 @@ mod linux {
                 FollowDeviceLock::acquire_at(&path, &handoff)
             }
             .unwrap();
-            let result = acquire_with_wait(&path, Some(&handoff), |file, wait| {
-                assert_eq!(wait, Duration::from_secs(10));
-                assert!(lease.yield_requested());
-                assert!(matches!(lock(file), Err(LockError::Busy)));
-                lease.cleanup_failed();
-                drop(lease);
-                lock(file)
+            let records = Rc::new(RefCell::new(Vec::new()));
+            let sink = Rc::clone(&records);
+            let result = with_observer(Rc::new(move |event| sink.borrow_mut().push(event)), || {
+                acquire_with_wait(&path, Some(&handoff), |file, wait| {
+                    assert_eq!(wait, Duration::from_secs(10));
+                    assert!(lease.yield_requested());
+                    assert!(lease.yield_requested());
+                    assert!(matches!(lock(file), Err(LockError::Busy)));
+                    lease.cleanup_failed();
+                    drop(lease);
+                    lock(file)
+                })
             });
+            assert_eq!(
+                records
+                    .borrow()
+                    .iter()
+                    .filter(|event| event.stage == Stage::Boundary(Boundary::FollowHandoff))
+                    .map(|event| event.outcome)
+                    .collect::<Vec<_>>(),
+                [Outcome::Yielded, Outcome::Failed, Outcome::Failed],
+            );
             assert!(matches!(
                 result,
                 Err(LockError::Unavailable(message)) if message.contains("could not cleanly release")
@@ -857,5 +975,67 @@ mod linux {
         drop(inherited);
         assert!(acquire_at(&path).is_ok());
         std::fs::remove_dir_all(folder).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod observations {
+    use super::*;
+    use crate::session::with_observer;
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
+
+    #[test]
+    fn only_bounded_admission_and_handoff_facts_survive_contention_and_cancellation() {
+        let records = Rc::new(RefCell::new(Vec::new()));
+        let sink = Rc::clone(&records);
+        with_observer(Rc::new(move |event| sink.borrow_mut().push(event)), || {
+            assert!(matches!(
+                observe_lock::<()>(Boundary::PassiveAdmission, || Err(LockError::Busy)),
+                Err(LockError::Busy),
+            ));
+            let acquired = AtomicBool::new(false);
+            let cancelled = Cell::new(false);
+            assert!(
+                wait_for_download(
+                    || cancelled.get(),
+                    &acquired,
+                    || Err::<(), _>(LockError::BusyHere),
+                    |delay| {
+                        assert_eq!(delay, Duration::from_millis(60));
+                        cancelled.set(true);
+                    },
+                )
+                .is_err()
+            );
+            assert!(!acquired.load(Ordering::Acquire));
+            assert!(matches!(
+                observe_lock::<()>(Boundary::FollowHandoff, || Err(unavailable("private path"))),
+                Err(LockError::Unavailable(_)),
+            ));
+        });
+        let records = records.borrow();
+        assert_eq!(
+            records
+                .iter()
+                .map(|event| (event.stage, event.outcome))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    Stage::Boundary(Boundary::PassiveAdmission),
+                    Outcome::Started
+                ),
+                (Stage::Boundary(Boundary::PassiveAdmission), Outcome::Busy),
+                (Stage::Boundary(Boundary::DownloadWait), Outcome::Cancelled),
+                (
+                    Stage::Boundary(Boundary::ForegroundAdmission),
+                    Outcome::Cancelled
+                ),
+                (Stage::Boundary(Boundary::FollowHandoff), Outcome::Started),
+                (Stage::Boundary(Boundary::FollowHandoff), Outcome::Failed),
+            ]
+        );
     }
 }

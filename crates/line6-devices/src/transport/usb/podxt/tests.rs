@@ -135,20 +135,54 @@ fn driver_probe_checks_the_exact_attachment_and_interface() {
 #[cfg(target_os = "linux")]
 #[test]
 fn driver_return_checks_binding_even_if_attach_succeeds_and_retries_once() {
-    use std::cell::Cell;
+    use crate::session::{Boundary, Outcome, RouteClass, Stage, with_observer};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
     for attached_after in [Some(1), Some(2), None] {
         let calls = Cell::new(0);
         let waits = Cell::new(0);
-        let result = restore_binding(
-            || Ok(Some(calls.get()) == attached_after),
-            || {
-                calls.set(calls.get() + 1);
-                Ok(())
-            },
-            |duration| {
-                assert_eq!(duration, Duration::from_millis(150));
-                waits.set(waits.get() + 1);
-            },
+        let records = Rc::new(RefCell::new(Vec::new()));
+        let sink = Rc::clone(&records);
+        let result = with_observer(Rc::new(move |event| sink.borrow_mut().push(event)), || {
+            restore_binding(
+                || Ok(Some(calls.get()) == attached_after),
+                || {
+                    calls.set(calls.get() + 1);
+                    Ok(())
+                },
+                |duration| {
+                    assert_eq!(duration, Duration::from_millis(150));
+                    waits.set(waits.get() + 1);
+                },
+            )
+        });
+        let records = records.borrow();
+        assert!(
+            records
+                .iter()
+                .all(|event| event.route == RouteClass::LinuxUsbInterrupt)
+        );
+        let retries = records
+            .iter()
+            .filter(|event| event.stage == Stage::Boundary(Boundary::UsbDriverRetry))
+            .collect::<Vec<_>>();
+        assert_eq!(retries.len(), usize::from(attached_after != Some(1)));
+        assert!(
+            retries
+                .iter()
+                .all(|event| event.duration == Some(Duration::from_millis(150)))
+        );
+        assert_eq!(
+            records
+                .iter()
+                .filter(
+                    |event| event.stage == Stage::Boundary(Boundary::UsbDriverAttach)
+                        && event.outcome == Outcome::Succeeded
+                )
+                .count(),
+            calls.get()
         );
         assert_eq!(result.is_ok(), attached_after.is_some());
         assert_eq!(calls.get(), attached_after.unwrap_or(2));

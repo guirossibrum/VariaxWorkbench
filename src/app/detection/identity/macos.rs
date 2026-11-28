@@ -24,7 +24,11 @@ impl GatePolicy for GuitarIdentityOnly {
 }
 
 #[cfg(all(target_os = "macos", not(test)))]
-pub(super) fn identify(job: &Job, cancel: &AtomicBool) -> Outcome {
+pub(super) fn identify(
+    job: &Job,
+    cancel: &AtomicBool,
+    guitar: Option<&super::TraceOperation>,
+) -> Outcome {
     use line6_devices::{
         device_lock::{DeviceLock, LockError},
         transport::usb::{UsbInterfaceLink, VARIAX_VIA_PODXT_LIVE, macos},
@@ -53,6 +57,7 @@ pub(super) fn identify(job: &Job, cancel: &AtomicBool) -> Outcome {
                 Ok(identify_on(
                     job.kind,
                     cancel,
+                    guitar,
                     |side| {
                         let spec = match side {
                             Interface::Podxt => macos::PODXT_MIDI,
@@ -76,6 +81,7 @@ pub(super) fn identify(job: &Job, cancel: &AtomicBool) -> Outcome {
 fn identify_on<L: Link>(
     kind: JobKind,
     cancel: &AtomicBool,
+    guitar: Option<&super::TraceOperation>,
     mut open: impl FnMut(Interface) -> Result<L, String>,
     finish: impl Fn(&mut L) -> Result<(), String>,
 ) -> Outcome {
@@ -119,13 +125,19 @@ fn identify_on<L: Link>(
         }
     };
 
-    identify_guitar(
-        kind,
-        pod_firmware,
-        &stopping,
-        || open(Interface::Variax),
-        finish,
-    )
+    let verify = || {
+        identify_guitar(
+            kind,
+            pod_firmware,
+            &stopping,
+            || open(Interface::Variax),
+            finish,
+        )
+    };
+    match guitar {
+        Some(trace) => trace.observe_device(verify),
+        None => verify(),
+    }
 }
 
 fn identify_guitar<L: Link>(

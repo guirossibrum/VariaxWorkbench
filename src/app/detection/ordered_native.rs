@@ -14,12 +14,13 @@ pub(super) fn run(
     cancel: &AtomicBool,
     revalidate: impl Fn() -> Result<(), String>,
     companion: &Dispatch,
+    yield_requested: impl Fn() -> bool,
 ) -> Result<(), String> {
     let parent = receiver.attachment;
     let result = receiver.run_scoped(
         link,
         || cancel.load(Ordering::Acquire),
-        || rig.yield_requested(),
+        yield_requested,
         revalidate,
         |link| link.finish().map_err(|error| error.to_string()),
         Companion {
