@@ -5,6 +5,7 @@ mod profile;
 mod sink;
 #[cfg(test)]
 pub(crate) mod tests;
+mod widget;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -17,6 +18,11 @@ use crate::device_probe::{Consent, Stage, StageStatus};
 pub use profile::{DEFAULT_LEVEL, Severity};
 pub use sink::{
     Export, LogStatus, SessionGuard, SessionLog, SinkState, current, export_current, start, status,
+};
+
+pub use widget::{
+    DetuneCents, MixFraction, Pickup, PickupDegrees, PickupInches, Semitones, SharedWidget,
+    TunerView, TuningString, WidgetGesture, WidgetInput,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -52,6 +58,7 @@ pub enum Control {
     PodxtCommand,
     ShellCommand,
     DeviceCheck,
+    SharedWidget,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -65,6 +72,12 @@ pub enum UiAction {
     DeviceCheck {
         #[serde(flatten)]
         intent: DeviceCheckIntent,
+    },
+    SharedWidget {
+        input: WidgetInput,
+        gesture: WidgetGesture,
+        #[serde(flatten)]
+        widget: SharedWidget,
     },
     Switch {
         old: bool,
