@@ -213,6 +213,20 @@ fn platform_available() -> bool {
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 type RunOnLink<'a, T> = Box<dyn FnOnce(&mut dyn Link) -> Result<T, String> + 'a>;
 
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+fn check_session_admission(
+    cancelled: impl Fn() -> bool,
+    reply_pending: &AtomicBool,
+) -> Result<(), String> {
+    if reply_pending.load(Ordering::Acquire) {
+        Err(PENDING_REPLY.into())
+    } else if cancelled() {
+        Err("PODxt Live operation cancelled.".into())
+    } else {
+        Ok(())
+    }
+}
+
 /// The guard outlives the scoped link, including cleanup on errors.
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 fn with_session<'a, G, T>(
@@ -226,18 +240,9 @@ fn with_session<'a, G, T>(
 ) -> Result<T, String> {
     hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
         hardware_gates::run_if_unlocked(Gate::CurrentSettingsRead, || {
-            let check_admission = || {
-                if reply_pending.load(Ordering::Acquire) {
-                    Err(PENDING_REPLY.into())
-                } else if cancelled() {
-                    Err("PODxt Live operation cancelled.".into())
-                } else {
-                    Ok::<(), String>(())
-                }
-            };
-            check_admission()?;
+            check_session_admission(&cancelled, reply_pending)?;
             let rig = lock()?;
-            check_admission()?;
+            check_session_admission(cancelled, reply_pending)?;
             with_link(
                 &rig,
                 Box::new(move |link| {
@@ -508,6 +513,10 @@ impl LivePanel {
         self.recall_observer = None;
         self.save_ingress =
             verified.map_or_else(Arc::default, |tab| Arc::clone(&tab.device.podxt_saves));
+        #[cfg(target_os = "linux")]
+        {
+            self.editor.ordered_ingress = verified.map(|_| Arc::clone(&self.save_ingress));
+        }
         if let Some(tab) = verified {
             self.editor.reply_pending = Arc::clone(&tab.device.podxt_reply_pending);
         }

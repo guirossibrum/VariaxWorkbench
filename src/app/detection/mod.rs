@@ -3,6 +3,8 @@ mod identity;
 mod inventory;
 pub(super) use inventory::InventoryRefresh;
 mod notice;
+#[cfg(all(feature = "usb", target_os = "linux"))]
+pub(in crate::editor) mod ordered;
 #[cfg(feature = "usb")]
 pub(super) use notice::PodxtSaveIngress;
 #[cfg(feature = "usb")]
@@ -778,6 +780,24 @@ impl DetectionService {
                 self.apply_linux_notices(&key, notices);
             }
         }
+        #[cfg(all(feature = "usb", target_os = "linux"))]
+        {
+            let programs: Vec<_> = self
+                .attachments
+                .values()
+                .filter_map(|attachment| {
+                    attachment
+                        .podxt_saves
+                        .ordered
+                        .take_program()
+                        .filter(|_| attachment.open_candidate)
+                        .map(|program| (attachment.key.clone(), program))
+                })
+                .collect();
+            for (key, program) in programs {
+                self.apply_linux_notices(&key, vec![Notice::PodxtProgram(program)]);
+            }
+        }
         let waiting_for_other_process = self.finish_worker(now);
         if matches!(scan, Scan::Automatic) && !waiting_for_other_process {
             self.start_queued(now);
@@ -1214,16 +1234,21 @@ impl DetectionService {
             bridge.running = Some(job.kind);
         }
         #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
-        let save_listener = (job.kind == JobKind::Listen)
+        let verified_listener = (job.kind == JobKind::Listen)
             .then(|| &self.attachments[&job.attachment.path])
             .filter(|attachment| {
                 attachment.bridge.as_ref().and_then(|bridge| bridge.pod) == Some("3.01")
             })
-            .map(|attachment| attachment.podxt_saves.begin());
+            .map(|attachment| {
+                (
+                    Arc::clone(&attachment.podxt_saves),
+                    Arc::clone(&attachment.podxt_reply_pending),
+                )
+            });
         match Worker::start(job.clone(), move |job, cancel| {
             #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
             if job.kind == JobKind::Listen {
-                return identity::listen(job, cancel, save_listener.as_ref());
+                return identity::listen(job, cancel, verified_listener.as_ref());
             }
             identify(job, cancel)
         }) {

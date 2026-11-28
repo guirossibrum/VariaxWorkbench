@@ -162,6 +162,30 @@ impl<'a, L: Link> Session<'a, L> {
         self
     }
 
+    /// Change the operation policy and log without restarting the receiver.
+    /// The link, framing state and observer stay with the conversation.
+    pub fn continue_with<'b>(
+        self,
+        policy: &'b dyn GatePolicy,
+        log: &'b mut dyn Log,
+    ) -> Session<'b, L>
+    where
+        'a: 'b,
+    {
+        Session {
+            link: self.link,
+            policy,
+            log,
+            assembler: self.assembler,
+            receive_observer: self.receive_observer,
+            sent: self.sent,
+            log_packets: self.log_packets,
+            packets_in: self.packets_in,
+            require_expected_sysex: self.require_expected_sysex,
+            last_request: self.last_request,
+        }
+    }
+
     /// End the window when the caller cancels, yields without catch-up, or
     /// cannot account for received data. A later session needs new evidence.
     pub fn receive_gap(&mut self) {
