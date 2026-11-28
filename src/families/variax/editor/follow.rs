@@ -1056,11 +1056,9 @@ fn follow_on_rig(
                 return Ok(ListenEnd::Yielded);
             }
             cleanup_uncertain.set(true);
-            let link = variax_workbench::usb::open_variax_bridge_borrowed(
-                rig,
-                (&attachment.path, attachment.address),
-            )
-            .map_err(|error| format!("USB open (interface 1): {error}"))?;
+            let link = attachment
+                .open_checked(rig, cancelled)
+                .map_err(|error| format!("USB open (interface 1): {error}"))?;
             cleanup_uncertain.set(false);
             let mut log = ListenerLog {
                 ready,

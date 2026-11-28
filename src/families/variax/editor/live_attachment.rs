@@ -19,6 +19,41 @@ impl Attachment {
         true
     }
 
+    #[cfg(all(target_os = "linux", not(test)))]
+    pub(super) fn open_checked<'rig>(
+        &self,
+        rig: &'rig line6_devices::device_lock::DeviceLock,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<
+        line6_devices::transport::usb::UsbInterfaceLink<
+            &'rig line6_devices::device_lock::DeviceLock,
+        >,
+        String,
+    > {
+        use line6_devices::transport::usb::UsbInterfaceLink;
+        use variax_workbench::hardware_gates::{Gate, run_if_unlocked};
+
+        run_if_unlocked(Gate::OsDiscovery, || {
+            run_if_unlocked(Gate::IdentityRequest, || {
+                UsbInterfaceLink::open_variax_attachment_borrowed_checked(
+                    &self.path,
+                    self.address,
+                    rig,
+                    || {
+                        if cancelled() || !self.current_for_companion() {
+                            Err(
+                                "The verified Variax attachment changed before interface 1 claim."
+                                    .into(),
+                            )
+                        } else {
+                            Ok(())
+                        }
+                    },
+                )
+            })
+        })
+    }
+
     pub(super) fn verified(device: &DeviceTab) -> Option<Self> {
         let (path, address) = device.verified_attachment()?;
         Some(Self {

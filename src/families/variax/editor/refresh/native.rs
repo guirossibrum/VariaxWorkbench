@@ -46,12 +46,20 @@ fn macos_registry_id(attachment: &Attachment) -> Result<u64, &'static str> {
 pub(super) fn open<'rig>(
     rig: &'rig DeviceLock,
     attachment: &Attachment,
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<UsbInterfaceLink<&'rig DeviceLock>, String> {
-    use variax_workbench::usb;
-
-    let coordinates = (attachment.path.as_str(), attachment.address);
     #[cfg(target_os = "linux")]
-    return usb::open_variax_bridge_borrowed(rig, coordinates);
+    return attachment.open_checked(rig, cancelled);
     #[cfg(target_os = "macos")]
-    usb::open_macos_variax_bridge_borrowed(rig, macos_registry_id(attachment)?, coordinates)
+    {
+        if cancelled() {
+            return Err("Guitar refresh cancelled before opening the attachment.".into());
+        }
+        let coordinates = (attachment.path.as_str(), attachment.address);
+        variax_workbench::usb::open_macos_variax_bridge_borrowed(
+            rig,
+            macos_registry_id(attachment)?,
+            coordinates,
+        )
+    }
 }
