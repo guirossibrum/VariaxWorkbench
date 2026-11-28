@@ -328,4 +328,6 @@ fn platform_follow(
 }
 
 #[cfg(test)]
+pub(super) use tests::quiet_poll_then_release;
+#[cfg(test)]
 mod tests;

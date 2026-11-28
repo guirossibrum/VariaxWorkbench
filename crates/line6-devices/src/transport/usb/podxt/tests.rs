@@ -81,6 +81,35 @@ fn raw_identity_reassembles_from_short_reads_with_pod_status_normalization() {
     assert_eq!(on_interface_one, [0xf2]);
 }
 
+#[test]
+fn interface_zero_timeout_cannot_distinguish_a_late_packet_from_silence() {
+    let save = [0xf2, 0, 1, 12, 3, 0x24, 1, 5, 0xf7];
+    let read = |completion: &[u8], status| {
+        super::super::read_packet(SPEC, Duration::from_millis(20), |endpoint, packet, wait| {
+            assert_eq!(endpoint, 0x84);
+            assert_eq!(packet.len(), 16);
+            assert_eq!(wait, Duration::from_millis(20));
+            packet[..completion.len()].copy_from_slice(completion);
+            status
+        })
+        .unwrap()
+    };
+
+    assert_eq!(read(&[], Err(rusb::Error::Timeout)), None);
+    // Model data present in the native buffer when Darwin marks a completed
+    // interrupt transfer timed out. rusb reports the status without its count.
+    assert_eq!(read(&save, Err(rusb::Error::Timeout)), None);
+    let packet = read(&save, Ok(save.len())).unwrap();
+    let events = Assembler::default().feed(&packet).unwrap();
+    let [crate::midi::Event::Sysex(frame)] = events.as_slice() else {
+        panic!("expected one complete save on successful delivery");
+    };
+    assert_eq!(
+        crate::family::podxt::save_notification(frame),
+        crate::family::podxt::Location::tone_from_label("2B")
+    );
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn driver_probe_checks_the_exact_attachment_and_interface() {

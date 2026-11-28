@@ -145,6 +145,40 @@ fn yielding_while_the_program_is_settling_closes_without_requesting_a_tone() {
     assert!(!pending.load(Ordering::Acquire));
 }
 
+// Start at the Link boundary. The transport regression covers how an
+// interrupt timeout, with or without received bytes, becomes this empty poll.
+pub(in crate::editor::podxt_panel::live_panel) fn quiet_poll_then_release(saves: &SaveListener) {
+    let held = Cell::new(true);
+    let rig = FakeLock(&held);
+    let writes = Cell::new(0);
+    let clock = Cell::new(Duration::ZERO);
+    let pending = AtomicBool::new(false);
+    let result = follow_on_link(
+        || !clock.get().is_zero(),
+        &pending,
+        false,
+        saves,
+        |run| {
+            let result = run(&mut FakeLink {
+                held: &held,
+                writes: &writes,
+                time: &clock,
+                script: VecDeque::new(),
+                reply: None,
+            })?;
+            assert!(held.get(), "checked close must hold the rig");
+            let slot = Location::tone_from_label("2B").unwrap();
+            assert!(saves.begin_saved_slot_refresh(slot).is_none());
+            Ok(result)
+        },
+        || panic!("the fake checked release succeeds"),
+    );
+    drop(rig);
+    assert!(matches!(result, Ok(Outcome::Stopped)));
+    assert_eq!(writes.get(), 0);
+    assert!(!pending.load(Ordering::Acquire));
+}
+
 fn program(buffer: EditorBuffer) -> Outcome {
     Outcome::Changed(Update {
         program_target: Some(buffer.channel),

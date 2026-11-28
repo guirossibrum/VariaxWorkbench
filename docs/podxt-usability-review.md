@@ -92,16 +92,9 @@ Native enablement requires independent evidence for each route.
   replay/catch-up for the exact USB generation. The addressed reader must
   collect its slot proof while covered and report checked close. Merely
   reopening the same ALSA endpoint leaves the gap.
-- **macOS direct USB MIDI, interface 0.** `Follow::pause` ends the save
-  window before foreground work. When Follow starts its own checked tone
-  read, `follow::listen` also closes the observation window because the
-  reply reader does not forward saves. The checked foreground adapter
-  `with_verified_workbench_link` revalidates registry ID, path and address
-  under the rig lock and checks interface release. The patch boundary is
-  macOS Follow, its handoff to the addressed reader and foreground recall,
-  and the interface-0 receive dispatcher. The same generation needs one
-  ordered stream of notices and replies across yields or verified replay
-  across gaps.
+- **macOS direct USB MIDI, interface 0.** The macOS receive audit below
+  traces the exact opener, the checked fallback and the transfer contract
+  needed to share the receiver.
 
 For each platform, verify the actual global reply framing, global 17's
 independent post-switch index, and global 28's behavior for clean selection,
@@ -112,3 +105,85 @@ coverage gap, establish freshness with replay and catch-up or acquire
 new addressed proof under a covered link. The scripted tests establish
 the app protocol and fallback behavior. Native shortcut admission stays closed
 and the physical Linux and macOS runs remain pending.
+
+
+### macOS ordered receive audit
+
+The macOS opener can hold one exact handle across an in-process handoff.
+`open_ready_attachment` requires a single ready registry record with both
+interfaces published, then matches registry entry ID, physical path and
+USB address against the selected native device. The active descriptor must
+match interface 0, alternate setting 1, with 16-byte interrupt transfers
+on IN `0x84` and OUT `0x03`. Both interfaces must be free of a kernel driver.
+The claim is non-seizing and runs under the same rig arbiter as Variax.
+[*Exact opener*](../crates/line6-devices/src/transport/usb/macos.rs),
+[*claim and checked release*](../crates/line6-devices/src/transport/usb.rs),
+[*PODxt descriptor*](../crates/line6-devices/src/transport/usb/podxt.rs)
+
+- **Passive Follow.** The macOS editor holds a yielding `FollowDeviceLock`
+  and reads interface 0 through `with_platform_link`, which selects by
+  path and address and checks release. It applies complete save notices
+  from passive polls, settles the latest Program Change and ends save
+  coverage before its checked playing-tone read. Yield, cancellation and
+  close also end coverage. A successful read stays private until cleanup.
+  [*Follow lifecycle*](../src/families/podxt/editor/live_panel/follow.rs)
+- **Addressed reads.** `start_read` pauses Follow. The managed tone-bank
+  download waits for its own rig lease and uses the exact-generation
+  opener. Other read commands use the existing separately owned link.
+  Stored dumps have no embedded slot address, so the bounded request/reply
+  exchange assigns each result to its requested slot.
+  [*Workbench read dispatch*](../src/families/podxt/editor/live_panel.rs),
+  [*Device read exchange*](../crates/line6-devices/src/family/podxt/live_read.rs)
+- **Ordinary sidebar recall.** The editor pauses Follow and takes a foreground
+  rig lease before opening the verified generation. Checked recall reads the
+  playing buffer and the addressed source and destination as needed, then
+  validates the switch and readback. Interface release is checked before
+  publishing a result. The ordered `Dispatch` is wired into Linux only.
+  [*Checked editor dispatch*](../src/families/podxt/editor/live_panel/edit.rs)
+
+**Transfer contract missing.** On Darwin, libusb submits an interrupt IN
+read with `ReadPipeAsync`. A libusb deadline cancels via `AbortPipe`. In the
+completion race, Darwin can count data from a successful IOKit completion
+while the libusb timeout flag makes the status `TIMED_OUT`. The synchronous
+C API reports the status and actual length separately. The vendored
+`rusb::DeviceHandle::read_interrupt` exposes the count on success and
+on certain interrupted results, and drops it on timeout.
+`UsbInterfaceLink::read` then reports that timeout as an empty poll. A quiet
+poll and a timeout which discards a save or a fragment are indistinguishable
+to the assembler and save observer. The same registry generation, claim
+and application session cannot establish continuity through that poll.
+[*Darwin completion and cancellation*](../third_party/usb/libusb1-sys-0.7.0/libusb/libusb/os/darwin_usb.c),
+[*libusb timeout processing*](../third_party/usb/libusb1-sys-0.7.0/libusb/libusb/io.c),
+[*synchronous transfer outputs*](../third_party/usb/libusb1-sys-0.7.0/libusb/libusb/sync.c),
+[*Rust interrupt wrapper*](../third_party/usb/rusb-0.9.4/src/device_handle.rs)
+
+A receiver needs an ordered completion contract on the exact claimed
+endpoint. A scheduler deadline must distinguish a still-owned read from a
+terminal completion or cancellation. Each completion must deliver its
+authoritative bytes once, in stream order, or report a coverage gap before
+work is admitted or a freshness result is published. Yield to Variax
+requires quiescing the receive operation, accounting for its terminal
+completion and checking interface release before handing off the rig.
+When a gap cannot be reconciled, the old slot proof expires. The current
+blocking API supplies neither the required progress distinction nor proof
+that abort/reopen catches up missed saves. The checked owned fallback and
+closed native cache admission are the current product behavior.
+
+Run the two scripted cases without a device:
+
+```sh
+cargo test --offline --all-features --manifest-path crates/line6-devices/Cargo.toml \
+  interface_zero_timeout_cannot_distinguish_a_late_packet_from_silence
+cargo test --offline --all-features --bin variax-workbench-gui \
+  sidebar_checks_the_addressed_slot_after_a_quiet_mac_follow_release
+```
+
+The first injects an empty timeout and a timeout with a complete save in the
+native buffer. Both yield an empty poll. Successful delivery of the same
+bytes identifies the saved slot. The second drives the macOS Follow loop
+with that empty poll and then clicks the ordinary sidebar row. A test-only
+bank proof expires at Follow release even though no save was delivered.
+The actual sidebar transcript requests addressed data, confirms readback
+and waits for checked close before publishing. The tests model the
+completion race and the checked fallback offline. The rig timing and
+reliable global 17/28 replies still require physical evidence.
