@@ -349,44 +349,43 @@ mod live {
                             error.to_string()
                         })
                     };
-                    let notices =
-                        if let Some(watch) = watch.filter(|watch| watch.deadline().is_some()) {
-                            let probe = Job {
-                                attachment: job.attachment.clone(),
-                                kind: JobKind::PollLinuxGuitar,
-                            };
-                            receiver.run_with_idle(
-                                link,
-                                cancelled,
-                                || rig.yield_requested(),
-                                revalidate,
-                                finish,
-                                || {
-                                    watch.poll(Instant::now(), || {
-                                        if let Err(error) = revalidate() {
-                                            return unavailable(error);
-                                        }
-                                        let outcome = identify_on(rig.rig(), &probe, cancel);
-                                        if needs_cleanup(&outcome) {
-                                            rig.cleanup_failed();
-                                            return outcome;
-                                        }
-                                        match revalidate() {
-                                            Ok(()) => outcome,
-                                            Err(error) => unavailable(error),
-                                        }
-                                    })
-                                },
-                            )
-                        } else {
-                            receiver.run(
-                                link,
-                                cancelled,
-                                || rig.yield_requested(),
-                                revalidate,
-                                finish,
-                            )
+                    let notices = if let Some(watch) = watch {
+                        let probe = Job {
+                            attachment: job.attachment.clone(),
+                            kind: JobKind::PollLinuxGuitar,
                         };
+                        receiver.run_with_idle(
+                            link,
+                            cancelled,
+                            || rig.yield_requested(),
+                            revalidate,
+                            finish,
+                            || {
+                                watch.poll(Instant::now(), || {
+                                    if let Err(error) = revalidate() {
+                                        return unavailable(error);
+                                    }
+                                    let outcome = identify_on(rig.rig(), &probe, cancel);
+                                    if needs_cleanup(&outcome) {
+                                        rig.cleanup_failed();
+                                        return outcome;
+                                    }
+                                    match revalidate() {
+                                        Ok(()) => outcome,
+                                        Err(error) => unavailable(error),
+                                    }
+                                })
+                            },
+                        )
+                    } else {
+                        receiver.run(
+                            link,
+                            cancelled,
+                            || rig.yield_requested(),
+                            revalidate,
+                            finish,
+                        )
+                    };
                     return Some(notices);
                 }
                 Err(error) if error.cleanup.is_some() => {

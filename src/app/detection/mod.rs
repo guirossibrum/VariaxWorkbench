@@ -1139,7 +1139,9 @@ impl DetectionService {
                 continue;
             };
             let cleanup_failed = linux_guitar_watch::needs_cleanup(&outcome);
-            if !cleanup_failed && (!attachment.open_candidate || !bridge.can_refresh()) {
+            if cleanup_failed {
+                bridge.queued = None;
+            } else if !attachment.open_candidate || !bridge.can_refresh() {
                 continue;
             }
             let job = Job {
