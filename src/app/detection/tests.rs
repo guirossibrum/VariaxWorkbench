@@ -814,8 +814,8 @@ fn linux_linked_follow_inputs_share_one_exclusive_rig_lease() {
                 Ok(Some(vec![0xc0, 127]))
             },
             || cancel.load(Ordering::Relaxed) || lease.yield_requested(),
-            |_| unreachable!("no save in this fixture"),
             |_| unreachable!("valid PODxt program change"),
+            None,
         ))
     }
 
