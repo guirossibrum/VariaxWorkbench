@@ -3,7 +3,7 @@ use super::*;
 use crate::editor::detection::variax_companion::{Completed, Dispatch};
 use line6_devices::{
     device_lock::DeviceLock,
-    family::variax::follow_reporting_cleanup,
+    family::variax::follow_reporting_preflight,
     gate::{GatePolicy, Operation},
     session::{Link, Path, Session},
 };
@@ -20,7 +20,7 @@ pub(super) fn unavailable(
 
 struct Input<'a> {
     dispatch: &'a Dispatch,
-    identity: bool,
+    identity: Option<Vec<u8>>,
     elapsed: Duration,
 }
 
@@ -36,9 +36,8 @@ impl Link for Input<'_> {
 
     fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
         self.elapsed += wait;
-        if self.identity {
-            self.identity = false;
-            return Ok(Some(variax_workbench::identity_stage::guitar_reply()));
+        if let Some(identity) = self.identity.take() {
+            return Ok(Some(identity));
         }
         if let Some(packet) = self.dispatch.fixture_read() {
             return Ok(Some(packet));
@@ -76,10 +75,14 @@ pub(super) fn follow(
         ready,
         listening: false,
     };
+    let mut identity = variax_workbench::identity_stage::guitar_reply();
+    if dispatch.fixture_take_partial_follow() {
+        identity.truncate(8);
+    }
     let mut session = Session::new(
         Input {
             dispatch,
-            identity: true,
+            identity: Some(identity),
             elapsed: Duration::ZERO,
         },
         &ReadOnly,
@@ -87,22 +90,31 @@ pub(super) fn follow(
     );
     session.log_packets = false;
     let cleanup_failed = std::cell::Cell::new(false);
-    let result = follow_reporting_cleanup(
+    let identity_miss = std::cell::Cell::new(None);
+    let result = follow_reporting_preflight(
         rig,
         &mut session,
         cancelled,
         |update| publish(update, Instant::now()),
         || cleanup_failed.set(true),
+        |miss| identity_miss.set(Some(miss)),
     );
     continuous.store(false, Ordering::Release);
     Completed {
-        result: result.map(|()| {
-            if cancelled() {
-                ListenEnd::Yielded
-            } else {
-                ListenEnd::Stopped
-            }
-        }),
+        result: if let Some(reason) = identity_miss.get()
+            && !cleanup_failed.get()
+            && !cancelled()
+        {
+            Ok(ListenEnd::IdentityMiss(reason))
+        } else {
+            result.map(|()| {
+                if cancelled() {
+                    ListenEnd::Yielded
+                } else {
+                    ListenEnd::Stopped
+                }
+            })
+        },
         cleanup_failed: cleanup_failed.get(),
         retired_diagnostic: false,
     }

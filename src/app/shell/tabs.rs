@@ -90,6 +90,8 @@ pub(super) enum DeviceEvent {
     #[cfg_attr(not(any(feature = "usb", test)), allow(dead_code))]
     GuitarDisconnected(DeviceKey),
     #[cfg_attr(not(any(feature = "usb", test)), allow(dead_code))]
+    FollowIdentityMiss(DeviceKey, line6_devices::family::variax::FollowIdentityMiss),
+    #[cfg_attr(not(any(feature = "usb", test)), allow(dead_code))]
     GuitarCleanupWarning {
         attachment: DeviceKey,
         message: String,
@@ -110,7 +112,33 @@ pub(super) enum SyncAdmission {
 pub(super) enum SyncUpdate {
     WaitingForRig,
     Reading(usize),
+    Retry(SyncRetry),
     Finished(Result<(), String>),
+}
+
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(not(feature = "usb"), allow(dead_code))]
+pub(super) enum SyncRetry {
+    IdentitySilent,
+    IdentityIncompleteReply,
+    IdentityIncompleteSecondReply,
+    RouteBusy,
+    VerificationInterrupted,
+}
+
+impl SyncRetry {
+    pub(super) const fn reason(self) -> &'static str {
+        match self {
+            Self::IdentitySilent => "guitar identity did not answer; checking again automatically",
+            Self::IdentityIncompleteReply | Self::IdentityIncompleteSecondReply => {
+                "guitar identity was incomplete; checking again automatically"
+            }
+            Self::RouteBusy => "guitar control route is busy; trying again automatically",
+            Self::VerificationInterrupted => {
+                "guitar verification was interrupted; checking again automatically"
+            }
+        }
+    }
 }
 
 pub(super) const PODXT_SYNC_RESOURCE: &str = "the PODxt Live connection";
@@ -151,6 +179,8 @@ pub(super) trait FamilyTab: std::any::Any {
         None
     }
     fn cancel_connection_sync(&mut self) {}
+    fn permit_connection_retry(&mut self) {}
+
     /// A complete checked bank can be kept locally, even after its source
     /// attachment ceases to be current.
     fn has_session_library(&self) -> bool {
@@ -275,6 +305,7 @@ impl TabEntry {
 
     pub fn remember_connection_library(&mut self) {
         if let Some(device) = self.device.as_ref()
+            && (device.device.key.family_id != "variax" || self.editor.has_session_library())
             && device.connection == Connection::Present
             && let DeviceSupport::Verified(firmware) = device.device.support
         {
@@ -283,12 +314,23 @@ impl TabEntry {
     }
 
     pub fn reuses_library(&self, device: &DetectedDevice) -> bool {
+        (device.key.family_id != "variax" || self.editor.has_session_library())
+            && self
+                .session_library
+                .as_ref()
+                .is_some_and(|(key, firmware)| {
+                    key.same_session_route(&device.key)
+                        && device.support == DeviceSupport::Verified(firmware)
+                })
+    }
+
+    /// The caption requires an earlier checked download and a different,
+    /// currently verified attachment on the same route. Files are never proof.
+    pub fn reuses_guitar_library(&self, device: &DetectedDevice) -> bool {
         self.session_library
             .as_ref()
-            .is_some_and(|(key, firmware)| {
-                key.same_session_route(&device.key)
-                    && device.support == DeviceSupport::Verified(firmware)
-            })
+            .is_some_and(|(key, _)| key != &device.key)
+            && self.reuses_library(device)
     }
 
     fn observe_library_identity(&mut self, device: &DetectedDevice) {

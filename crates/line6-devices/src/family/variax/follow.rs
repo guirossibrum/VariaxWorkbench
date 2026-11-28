@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use super::{Preset, identify_variax, is_reply, with_bridged_read_session_reporting_cleanup};
+use super::{Preset, is_reply, with_bridged_read_session_reporting_cleanup};
 use crate::{
     device_lock::DeviceLock,
     gate::Operation,
@@ -53,13 +53,39 @@ pub fn follow<L: Link>(
 /// As in [follow], reporting failed session or relay shutdown separately
 /// from identity and listener errors.
 pub fn follow_reporting_cleanup<L: Link>(
-    _rig: &DeviceLock,
+    rig: &DeviceLock,
     session: &mut Session<L>,
     cancelled: impl Fn() -> bool,
     publish: impl FnMut(FollowUpdate),
     cleanup_failed: impl Fn(),
 ) -> Result<(), String> {
-    follow_on_reporting_cleanup(session, None, cancelled, publish, cleanup_failed)
+    follow_reporting_preflight(rig, session, cancelled, publish, cleanup_failed, |_| {})
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FollowIdentityMiss {
+    Silent,
+    Partial,
+}
+
+/// Report an expected identity reply that was absent or incomplete before
+/// opening a Follow session. The caller still has to check native release.
+pub fn follow_reporting_preflight<L: Link>(
+    _rig: &DeviceLock,
+    session: &mut Session<L>,
+    cancelled: impl Fn() -> bool,
+    publish: impl FnMut(FollowUpdate),
+    cleanup_failed: impl Fn(),
+    identity_missed: impl Fn(FollowIdentityMiss),
+) -> Result<(), String> {
+    follow_on_reporting_cleanup(
+        session,
+        None,
+        cancelled,
+        publish,
+        cleanup_failed,
+        identity_missed,
+    )
 }
 
 #[cfg(test)]
@@ -69,7 +95,7 @@ fn follow_on<L: Link>(
     cancelled: impl Fn() -> bool,
     publish: impl FnMut(FollowUpdate),
 ) -> Result<(), String> {
-    follow_on_reporting_cleanup(session, window, cancelled, publish, || {})
+    follow_on_reporting_cleanup(session, window, cancelled, publish, || {}, |_| {})
 }
 
 fn follow_on_reporting_cleanup<L: Link>(
@@ -78,6 +104,7 @@ fn follow_on_reporting_cleanup<L: Link>(
     cancelled: impl Fn() -> bool,
     publish: impl FnMut(FollowUpdate),
     cleanup_failed: impl Fn(),
+    identity_missed: impl Fn(FollowIdentityMiss),
 ) -> Result<(), String> {
     if session.link.path() != Path::VariaxViaPodxt
         || !session.allows(Operation::VariaxIdentity)
@@ -91,7 +118,27 @@ fn follow_on_reporting_cleanup<L: Link>(
     if cancelled() {
         return Ok(());
     }
-    let identity = identify_variax(session)?.identity;
+    let packets = session.packets_in;
+    let identity = match super::identify_exchange(session, None, false, None) {
+        Ok(Some(identified)) => super::require_variax(identified)?.identity,
+        Ok(None) => {
+            if super::has_partial_identity_reply(session) {
+                identity_missed(FollowIdentityMiss::Partial);
+            } else if session.packets_in == packets {
+                identity_missed(FollowIdentityMiss::Silent);
+            }
+            return Err(
+                "No reply to the identity request: nothing arrived from the guitar.".into(),
+            );
+        }
+        Err(super::IdentityExchangeError::IncompleteSecondReply) => {
+            identity_missed(FollowIdentityMiss::Partial);
+            return Err(String::from(
+                super::IdentityExchangeError::IncompleteSecondReply,
+            ));
+        }
+        Err(error) => return Err(error.into()),
+    };
     if identity.member != 4 || identity.version != *b"0310" {
         return Err("The open link did not verify as Variax 300/600 firmware 3.10.".into());
     }
@@ -115,7 +162,7 @@ pub fn follow_window<L: Link>(
     if waiting_for_replug {
         listen_updates(session, Some(window), cancelled, publish, || {})
     } else {
-        follow_on_reporting_cleanup(session, Some(window), cancelled, publish, || {})
+        follow_on_reporting_cleanup(session, Some(window), cancelled, publish, || {}, |_| {})
     }
 }
 

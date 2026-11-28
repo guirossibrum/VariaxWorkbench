@@ -11,7 +11,10 @@ pub mod driver;
 pub mod firmware_read;
 mod follow;
 pub mod procedures;
-pub use follow::{FollowUpdate, follow, follow_action, follow_reporting_cleanup, follow_window};
+pub use follow::{
+    FollowIdentityMiss, FollowUpdate, follow, follow_action, follow_reporting_cleanup,
+    follow_reporting_preflight, follow_window,
+};
 pub mod slot_read;
 pub mod span_read;
 pub mod string_levels;
@@ -187,7 +190,7 @@ pub fn identify_if_present_retrying_silence<L: Link>(
     session: &mut Session<L>,
     delay: Duration,
 ) -> Result<Option<Identified>, String> {
-    identify_exchange(session, Some(delay), true, None)
+    identify_exchange(session, Some(delay), true, None).map_err(String::from)
 }
 
 /// The same bounded identity exchange as [`identify`]. A timeout without
@@ -196,7 +199,7 @@ pub fn identify_if_present_retrying_silence<L: Link>(
 pub fn identify_if_present<L: Link>(
     session: &mut Session<L>,
 ) -> Result<Option<Identified>, String> {
-    identify_exchange(session, None, false, None)
+    identify_exchange(session, None, false, None).map_err(String::from)
 }
 
 /// Cancellation result from the cancellable identity exchange.
@@ -210,7 +213,41 @@ pub fn identify_if_present_cancellable<L: Link>(
     stopping: &dyn Fn() -> bool,
 ) -> Result<Option<Identified>, String> {
     session.require_expected_sysex();
-    identify_exchange(session, silence_delay, true, Some(stopping))
+    identify_exchange(session, silence_delay, true, Some(stopping)).map_err(String::from)
+}
+
+enum IdentityExchangeError {
+    IncompleteReply,
+    IncompleteSecondReply,
+    Other(String),
+}
+
+impl From<String> for IdentityExchangeError {
+    fn from(error: String) -> Self {
+        Self::Other(error)
+    }
+}
+
+impl From<IdentityExchangeError> for String {
+    fn from(error: IdentityExchangeError) -> Self {
+        match error {
+            IdentityExchangeError::IncompleteReply => {
+                "The guitar sent data without a valid Variax identity reply.".into()
+            }
+            IdentityExchangeError::IncompleteSecondReply => {
+                "No complete identity reply after the second request.".into()
+            }
+            IdentityExchangeError::Other(error) => error,
+        }
+    }
+}
+
+fn has_partial_identity_reply<L: Link>(session: &Session<L>) -> bool {
+    let header = [0xf0, 0x7e, 0x7f, 0x06, 0x02];
+    session
+        .assembler
+        .partial_sysex()
+        .is_some_and(|bytes| bytes.starts_with(&header))
 }
 
 fn identify_exchange<L: Link>(
@@ -218,8 +255,8 @@ fn identify_exchange<L: Link>(
     silence_delay: Option<Duration>,
     distinguish_silence: bool,
     stopping: Option<&dyn Fn() -> bool>,
-) -> Result<Option<Identified>, String> {
-    let check = || {
+) -> Result<Option<Identified>, IdentityExchangeError> {
+    let check = || -> Result<(), String> {
         if stopping.is_some_and(|stopping| stopping()) {
             Err(IDENTITY_CANCELLED.into())
         } else {
@@ -259,7 +296,12 @@ fn identify_exchange<L: Link>(
                     session.link.pause(delay);
                 }
             } else if distinguish_silence && !first_silent {
-                return Err("The guitar sent data without a valid Variax identity reply.".into());
+                if has_partial_identity_reply(session) {
+                    return Err(IdentityExchangeError::IncompleteReply);
+                }
+                return Err(IdentityExchangeError::Other(
+                    "The guitar sent data without a valid Variax identity reply.".into(),
+                ));
             } else {
                 return Ok(None);
             }
@@ -271,7 +313,7 @@ fn identify_exchange<L: Link>(
                 _ if distinguish_silence && first_silent && session.packets_in == retry_packets => {
                     return Ok(None);
                 }
-                _ => return Err("No complete identity reply after the second request.".into()),
+                _ => return Err(IdentityExchangeError::IncompleteSecondReply),
             }
         }
     };
@@ -757,6 +799,33 @@ fn sweep_library_from<L: Link>(
         programs,
         known_start,
     )
+    .map_err(String::from)
+}
+
+struct SweepError {
+    message: String,
+    cleanup_failed: bool,
+}
+
+impl From<String> for SweepError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            cleanup_failed: false,
+        }
+    }
+}
+
+impl From<&str> for SweepError {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
+
+impl From<SweepError> for String {
+    fn from(error: SweepError) -> Self {
+        error.message
+    }
 }
 
 fn sweep_identified_library<L: Link>(
@@ -766,7 +835,7 @@ fn sweep_identified_library<L: Link>(
     mut progress: impl FnMut(&StoredPreset),
     mut programs: Option<&mut backup::ProgramCaptures>,
     known_start: Option<KnownStart<'_>>,
-) -> Result<Library, String> {
+) -> Result<Library, SweepError> {
     const CANCELLED: &str = "Variax library read cancelled.";
     if known_start
         .as_ref()
@@ -782,6 +851,7 @@ fn sweep_identified_library<L: Link>(
     if cancelled() {
         return Err(CANCELLED.into());
     }
+    let session_cleanup_failed = std::cell::Cell::new(false);
     let (result, release_error) = with_library_bridge(session, |session| {
         if programs.is_some() {
             session.link.pause(span_read::BRIDGE_SETTLE);
@@ -789,87 +859,97 @@ fn sweep_identified_library<L: Link>(
                 return Err(CANCELLED.into());
             }
         }
-        in_session(session, |session| {
-            let (original_replies, original) = read_metadata(session)
-                .map_err(|error| format!("Could not read the starting guitar model: {error}"))?;
-            if known_start
-                .as_ref()
-                .is_some_and(|start| !same_preset(&original, start.stored_metadata))
-            {
-                return Err(
-                    "The starting Variax metadata differs from the verified stored preset.".into(),
-                );
-            }
-            let mut switched = false;
-            let mut presets = Vec::new();
-            let mut bank_names = Vec::new();
-            let mut stopped = None;
-            for preset in Preset::all() {
-                if cancelled() {
-                    stopped = Some(CANCELLED.into());
-                    break;
+        in_session_reporting_cleanup(
+            session,
+            |session| {
+                let (original_replies, original) = read_metadata(session).map_err(|error| {
+                    format!("Could not read the starting guitar model: {error}")
+                })?;
+                if known_start
+                    .as_ref()
+                    .is_some_and(|start| !same_preset(&original, start.stored_metadata))
+                {
+                    return Err(
+                        "The starting Variax metadata differs from the verified stored preset."
+                            .into(),
+                    );
                 }
-                switched = true;
-                let stored = match read_stored(session, preset) {
-                    Ok(stored) => stored,
-                    Err(error) => {
+                let mut switched = false;
+                let mut presets = Vec::new();
+                let mut bank_names = Vec::new();
+                let mut stopped = None;
+                for preset in Preset::all() {
+                    if cancelled() {
+                        stopped = Some(CANCELLED.into());
+                        break;
+                    }
+                    switched = true;
+                    let stored = match read_stored(session, preset) {
+                        Ok(stored) => stored,
+                        Err(error) => {
+                            stopped = Some(format!(
+                                "{} {}: {error}",
+                                preset.bank_name(),
+                                preset.slot() + 1
+                            ));
+                            break;
+                        }
+                    };
+                    presets.push(stored);
+                    if let Some(programs) = &mut programs
+                        && let Err(error) = programs.capture(session, preset, &mut cancelled)
+                    {
                         stopped = Some(format!(
-                            "{} {}: {error}",
+                            "{} {} full program: {error}",
                             preset.bank_name(),
                             preset.slot() + 1
                         ));
                         break;
                     }
-                };
-                presets.push(stored);
-                if let Some(programs) = &mut programs
-                    && let Err(error) = programs.capture(session, preset, &mut cancelled)
-                {
-                    stopped = Some(format!(
-                        "{} {} full program: {error}",
-                        preset.bank_name(),
-                        preset.slot() + 1
-                    ));
-                    break;
-                }
-                progress(presets.last().expect("the preset just read"));
-                if preset.slot() + 1 == PRESETS_PER_BANK {
-                    if cancelled() {
-                        stopped = Some(CANCELLED.into());
-                        break;
-                    }
-                    match read_current_bank_name(session) {
-                        Ok(name) => bank_names.push((preset.bank(), name)),
-                        Err(error) => {
-                            stopped = Some(format!("{} bank name: {error}", preset.bank_name()));
+                    progress(presets.last().expect("the preset just read"));
+                    if preset.slot() + 1 == PRESETS_PER_BANK {
+                        if cancelled() {
+                            stopped = Some(CANCELLED.into());
                             break;
+                        }
+                        match read_current_bank_name(session) {
+                            Ok(name) => bank_names.push((preset.bank(), name)),
+                            Err(error) => {
+                                stopped =
+                                    Some(format!("{} bank name: {error}", preset.bank_name()));
+                                break;
+                            }
                         }
                     }
                 }
-            }
-            let restore = match known_start {
-                Some(start) if switched => switch_back(session, start.preset, &original),
-                Some(_) => Restore::NoUniqueMatch { matches: 0 },
-                None => restore(session, &original, &presets),
-            };
-            Ok(Library {
-                identified,
-                original_replies,
-                original,
-                presets,
-                bank_names,
-                restore,
-                stopped,
-                release_error: None,
-            })
-        })
+                let restore = match known_start {
+                    Some(start) if switched => switch_back(session, start.preset, &original),
+                    Some(_) => Restore::NoUniqueMatch { matches: 0 },
+                    None => restore(session, &original, &presets),
+                };
+                Ok(Library {
+                    identified,
+                    original_replies,
+                    original,
+                    presets,
+                    bank_names,
+                    restore,
+                    stopped,
+                    release_error: None,
+                })
+            },
+            || session_cleanup_failed.set(true),
+        )
     });
     match result {
         Ok(mut library) => {
             library.release_error = release_error;
             Ok(library)
         }
-        Err(error) => Err(with_release_error(error, release_error)),
+        Err(error) => Err(SweepError {
+            cleanup_failed: session_cleanup_failed.get() || release_error.is_some(),
+            message: with_release_error(error, release_error),
+        }),
     }
 }
 

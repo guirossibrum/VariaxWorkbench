@@ -343,9 +343,22 @@ pub struct RefreshedLibrary {
     pub release_error: Option<String>,
 }
 
+/// An identity miss before any bridge setup or preset selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreflightMiss {
+    Silent,
+    IncompleteReply,
+    IncompleteSecondReply,
+}
+
 #[derive(Debug)]
 pub enum RefreshError {
+    PreflightMiss(PreflightMiss),
     Read(String),
+    Preparation {
+        message: String,
+        cleanup_failed: bool,
+    },
     Incomplete {
         reason: String,
         restore: variax::Restore,
@@ -356,7 +369,22 @@ pub enum RefreshError {
 impl fmt::Display for RefreshError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::PreflightMiss(miss) => {
+                let reason = match miss {
+                    PreflightMiss::Silent => "No reply after two requests.",
+                    PreflightMiss::IncompleteReply => {
+                        "The guitar sent an incomplete identity reply."
+                    }
+                    PreflightMiss::IncompleteSecondReply => {
+                        "No complete identity reply after the second request."
+                    }
+                };
+                write!(formatter, "Guitar sync identity: {reason}")
+            }
             Self::Read(error) => formatter.write_str(error),
+            Self::Preparation { message, .. } => {
+                write!(formatter, "Guitar sync preparation: {message}")
+            }
             Self::Incomplete {
                 reason,
                 restore,
@@ -430,18 +458,28 @@ fn refresh_on<L: Link>(
             )));
         }
     }
-    let identified = variax::identify_exchange(
+    let identified = match variax::identify_exchange(
         session,
         Some(variax::procedures::IDENTITY_RETRY_DELAY),
         true,
         Some(&cancelled),
-    )
-    .and_then(|reply| reply.ok_or_else(|| "No reply after two requests.".into()))
-    .and_then(|identified| {
-        variax::procedures::check_identity(&identified.identity)?;
-        Ok(identified)
-    })
-    .map_err(|error| RefreshError::Read(format!("Guitar sync identity: {error}")))?;
+    ) {
+        Ok(Some(identified)) => identified,
+        Ok(None) => return Err(RefreshError::PreflightMiss(PreflightMiss::Silent)),
+        Err(variax::IdentityExchangeError::IncompleteReply) => {
+            return Err(RefreshError::PreflightMiss(PreflightMiss::IncompleteReply));
+        }
+        Err(variax::IdentityExchangeError::IncompleteSecondReply) => {
+            return Err(RefreshError::PreflightMiss(
+                PreflightMiss::IncompleteSecondReply,
+            ));
+        }
+        Err(variax::IdentityExchangeError::Other(error)) => {
+            return Err(RefreshError::Read(format!("Guitar sync identity: {error}")));
+        }
+    };
+    variax::procedures::check_identity(&identified.identity)
+        .map_err(|error| RefreshError::Read(format!("Guitar sync identity: {error}")))?;
     let read = variax::sweep_identified_library(
         session,
         identified,
@@ -450,7 +488,10 @@ fn refresh_on<L: Link>(
         None,
         None,
     )
-    .map_err(|error| RefreshError::Read(format!("Guitar sync preparation: {error}")))?;
+    .map_err(|error| RefreshError::Preparation {
+        message: error.message,
+        cleanup_failed: error.cleanup_failed,
+    })?;
     if let Some(reason) = read.stopped {
         return Err(RefreshError::Incomplete {
             reason,

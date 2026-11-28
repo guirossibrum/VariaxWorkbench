@@ -780,6 +780,13 @@ fn dismissal_lasts_only_for_the_current_logical_attachment() {
     app.refresh_guitar(&ctx, &parent);
     source.guitar(parent.clone());
     app.refresh_guitar(&ctx, &parent);
+    assert_eq!(entries(&app).len(), 1, "same attachment remains dismissed");
+
+    source.notice(&parent, SimulatedNotice::Disconnected);
+    tick(&ctx, &mut app);
+    source.notice(&parent, SimulatedNotice::Connected);
+    source.guitar(parent.clone());
+    tick(&ctx, &mut app);
     assert_eq!(entries(&app).len(), 2);
     assert_ne!(entries(&app)[1].2.device.key, old_key);
 }
@@ -868,7 +875,7 @@ fn refresh_button_waits_while_the_rig_is_busy_and_opens_only_after_verification(
 }
 
 #[test]
-fn refresh_silence_detaches_guitar_and_keeps_last_verified_identity_as_history() {
+fn refresh_silence_withdraws_verification_and_keeps_last_identity_as_history() {
     let (ctx, mut app, source) = fixture();
     source.usb(true, false);
     tick(&ctx, &mut app);
@@ -886,11 +893,11 @@ fn refresh_silence_detaches_guitar_and_keeps_last_verified_identity_as_history()
     tick(&ctx, &mut app);
     let tabs = entries(&app);
     assert_eq!(tabs[1].1, guitar);
-    assert_eq!(tabs[1].2.connection, Connection::Disconnected);
-    assert_eq!(
-        tabs[0].2.device.guitar_status.as_deref(),
-        Some("Guitar: no guitar answered · last verified Variax 600 3.10")
-    );
+    assert_eq!(tabs[1].2.device.support, DeviceSupport::PresenceUncertain);
+    assert!(tabs[1].2.verified_attachment().is_none());
+    let status = tabs[0].2.device.guitar_status.as_deref().unwrap();
+    assert!(status.contains("checking again"));
+    assert!(status.contains("last verified Variax 600 3.10"));
 }
 
 #[test]
@@ -1790,9 +1797,10 @@ fn mac_identity_diagnostics_keep_current_usb_and_historical_guitar_distinct() {
     let devices = service
         .refresh_at(Scan::Automatic, profiles, now + Duration::from_secs(1))
         .unwrap();
-    let [pod] = devices.as_slice() else {
-        panic!("only the verified PODxt remains")
+    let [pod, guitar] = devices.as_slice() else {
+        panic!("the waiting guitar remains alongside the PODxt")
     };
+    assert_eq!(guitar.support, DeviceSupport::PresenceUncertain);
     assert_eq!(pod.support, DeviceSupport::Verified("3.01"));
     let status = pod.guitar_status.as_deref().unwrap();
     assert!(status.contains("One Variax identity request went unanswered"));
@@ -2106,7 +2114,8 @@ impl FamilyTab for SyncEditor {
             Some(tabs::SyncUpdate::WaitingForRig) => Some(tabs::SyncUpdate::WaitingForRig),
             _ => {
                 let update = state.update.take();
-                state.complete_library |= matches!(update, Some(tabs::SyncUpdate::Finished(Ok(()))));
+                state.complete_library |=
+                    matches!(update, Some(tabs::SyncUpdate::Finished(Ok(()))));
                 update
             }
         }
@@ -2693,6 +2702,37 @@ fn startup_completion_leaves_keyboard_focus_on_cancel_and_opens_via_tab_and_ente
 }
 
 #[test]
+fn cancelling_startup_guitar_identity_retry_stops_the_automatic_queue() {
+    use tabs::{SyncRetry, SyncUpdate};
+    let StartupRig {
+        ctx,
+        mut app,
+        pod,
+        guitar,
+        ..
+    } = startup_rig_with_fake_downloads();
+    pod.borrow_mut().update = Some(SyncUpdate::Finished(Ok(())));
+    frame(&ctx, &mut app, vec![]);
+    frame(&ctx, &mut app, vec![]);
+    assert_eq!(guitar.borrow().starts, 1);
+    guitar.borrow_mut().update = Some(SyncUpdate::Retry(SyncRetry::IdentityIncompleteSecondReply));
+    let pending = frame(&ctx, &mut app, vec![]);
+    assert!(has_label(
+        &pending.shapes,
+        "Waiting to sync · guitar identity was incomplete; checking again automatically"
+    ));
+    assert!(!has_label(&pending.shapes, "Sync failed"));
+    assert!(!has_label(&pending.shapes, "Session library reused"));
+    assert_eq!(guitar.borrow().starts, 1);
+
+    click_sync_label(&ctx, &mut app, "Cancel download");
+    std::thread::sleep(Duration::from_millis(800));
+    frame(&ctx, &mut app, vec![]);
+    assert_eq!(guitar.borrow().starts, 1);
+    assert!(!guitar.borrow().complete_library);
+}
+
+#[test]
 fn skipping_the_queued_startup_guitar_leaves_the_pod_read_running() {
     let StartupRig {
         ctx,
@@ -2930,23 +2970,34 @@ fn linux_watcher_downloads_once_then_reuses_the_library_on_vdi_and_usb_return() 
     source.finish(relay.clone(), SimulatedGuitar::Silent);
     due(&mut app, &relay);
     tick(&ctx, &mut app);
-    assert_eq!(entries(&app)[1].2.connection, Connection::Disconnected);
+    assert_eq!(entries(&app)[1].2.device.key, original);
+    assert_eq!(
+        entries(&app)[1].2.device.support,
+        DeviceSupport::PresenceUncertain
+    );
     assert_eq!(entries(&app)[0].2.connection, Connection::Present);
+    assert!(!has_label(
+        &frame(&ctx, &mut app, vec![]).shapes,
+        "Device connections"
+    ));
+
+    source.guitar(relay.clone());
+    due(&mut app, &relay);
+    tick(&ctx, &mut app);
+    assert_eq!(entries(&app)[1].2.device.key, original);
+    assert!(entries(&app)[1].2.verified_attachment().is_some());
+    assert!(!app.variax().is_reading());
+
+    source.notice(&relay, SimulatedNotice::Disconnected);
+    tick(&ctx, &mut app);
+    assert_eq!(entries(&app)[1].2.connection, Connection::Disconnected);
     assert!(has_label(
         &frame(&ctx, &mut app, vec![]).shapes,
         "Disconnected"
     ));
-    source.finish(relay.clone(), SimulatedGuitar::Silent);
-    due(&mut app, &relay);
-    tick(&ctx, &mut app);
-    assert_eq!(
-        source.0.borrow().completed.last().unwrap().kind,
-        PollLinuxGuitar
-    );
-    assert_eq!(entries(&app)[1].2.connection, Connection::Disconnected);
 
+    source.notice(&relay, SimulatedNotice::Connected);
     source.guitar(relay.clone());
-    due(&mut app, &relay);
     tick(&ctx, &mut app);
     let returned = frame(&ctx, &mut app, vec![]);
     assert!(has_label(&returned.shapes, "Reconnected after disconnect"));
@@ -3013,6 +3064,75 @@ fn linux_watcher_downloads_once_then_reuses_the_library_on_vdi_and_usb_return() 
     assert_eq!(
         app.variax().document.as_ref().unwrap().preset().name(),
         original_name
+    );
+}
+
+#[cfg(all(feature = "usb", target_os = "linux"))]
+#[test]
+fn cold_processes_each_fetch_a_checked_library_with_the_same_saved_data() {
+    const CHILD: &str = "VARIAX_TEST_COLD_START_DATA";
+    let Some(data) = std::env::var_os(CHILD).map(PathBuf::from) else {
+        let data = tempfile::tempdir().unwrap();
+        let saved = variax_workbench::bundle::BundleFile::new_default_bundle().unwrap();
+        std::fs::write(data.path().join("saved.vwb"), saved.as_bytes()).unwrap();
+        let old = data.path().join("variax-library-snapshots/backups");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("download-30-0-old.vwb"), saved.as_bytes()).unwrap();
+        let test = std::thread::current();
+        for _ in 0..2 {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", test.name().unwrap(), "--nocapture"])
+                .env(CHILD, data.path())
+                .env("XDG_RUNTIME_DIR", data.path())
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "{stdout}\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        assert_eq!(std::fs::read_dir(&old).unwrap().count(), 1);
+        assert_eq!(
+            std::fs::read(data.path().join("saved.vwb")).unwrap(),
+            saved.as_bytes()
+        );
+        return;
+    };
+
+    let (ctx, mut app, source) = fixture();
+    app.defaults.preferences = Some(data.join("editor-preferences.txt"));
+    ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-shell-variax-checked-startup"), true));
+    app.startup_connection = true;
+    source.usb(true, false);
+    tick(&ctx, &mut app);
+    let relay = app.detection.as_ref().unwrap().attachment_key("8-2.1");
+    let state = Rc::new(RefCell::new(FakeSync::default()));
+    app.tabs.entries[0].editor = Box::new(SyncEditor {
+        state: state.clone(),
+        total: 128.try_into().unwrap(),
+        consent: false,
+    });
+    source.guitar(relay);
+    app.next_detection = Instant::now();
+    app.poll_detection(&ctx);
+    let guitar = entries(&app)[1].1;
+    app.tabs.active = Some(guitar);
+    app.variax_mut().load(&data.join("saved.vwb"));
+    assert!(app.variax().document.is_some());
+    assert!(!app.tabs.entries[app.tabs.index(guitar).unwrap()].has_session_library());
+    frame(&ctx, &mut app, vec![]);
+    state.borrow_mut().update = Some(tabs::SyncUpdate::Finished(Ok(())));
+    finish_frame_guitar_download(&ctx, &mut app);
+    let complete = frame(&ctx, &mut app, vec![]);
+    assert!(has_label(&complete.shapes, "Model Sync Complete"));
+    assert!(!has_label(&complete.shapes, "Session library reused"));
+    assert_eq!(
+        app.tabs.entries[app.tabs.index(guitar).unwrap()]
+            .editor
+            .source_path(),
+        Some(data.join("saved.vwb").as_path()),
     );
 }
 

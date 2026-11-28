@@ -51,6 +51,7 @@ struct State {
     parent: Option<AttachmentKey>,
     guitar: Option<DeviceKey>,
     invalidated: Option<DeviceKey>,
+    waiting_for_identity: Option<DeviceKey>,
     stopping: bool,
     failed: bool,
     active: Option<Active>,
@@ -65,6 +66,12 @@ pub(in crate::editor) struct Dispatch {
     fixture_input: Mutex<VecDeque<Vec<u8>>>,
     #[cfg(test)]
     fixture_output: Mutex<Vec<Vec<u8>>>,
+    #[cfg(test)]
+    fixture_sweep_misses: Mutex<usize>,
+    #[cfg(test)]
+    fixture_sweeps: Mutex<Vec<(usize, usize, usize)>>,
+    #[cfg(test)]
+    fixture_follow_partial: AtomicBool,
 }
 
 impl std::fmt::Debug for State {
@@ -81,7 +88,10 @@ impl Dispatch {
     /// Register only the detector's current, verified linked generation.
     pub(super) fn register(&self, guitar: Option<DeviceKey>) {
         let mut state = self.state.lock().expect("Variax companion");
-        if state.guitar == guitar || guitar.is_some() && state.invalidated == guitar {
+        if state.guitar == guitar
+            || guitar.is_some()
+                && (state.invalidated == guitar || state.waiting_for_identity == guitar)
+        {
             return;
         }
         Self::replace_guitar(&mut state, guitar);
@@ -101,15 +111,41 @@ impl Dispatch {
         }
     }
 
+    /// A missing reply temporarily closes this generation. Inventory
+    /// snapshots cannot reopen it before checked identity succeeds.
+    pub(super) fn withhold_guitar_verification(&self) {
+        let mut state = self.state.lock().expect("Variax companion");
+        if state.guitar.is_some() {
+            state.waiting_for_identity = state.guitar.clone();
+            Self::replace_guitar(&mut state, None);
+            self.changed.notify_all();
+        }
+    }
+
+    pub(super) fn accept_guitar_revalidation(&self) {
+        self.state
+            .lock()
+            .expect("Variax companion")
+            .waiting_for_identity = None;
+    }
+
+    fn invalidate_guitar(state: &mut State) {
+        if let Some(key) = state
+            .guitar
+            .clone()
+            .or_else(|| state.waiting_for_identity.take())
+        {
+            state.invalidated = Some(key);
+            Self::replace_guitar(state, None);
+        }
+    }
+
     /// Revoke the interface-1 generation before the GUI sees the notice.
     pub(in crate::editor) fn observe_presence(&self, notice: Notice) {
         let mut state = self.state.lock().expect("Variax companion");
         match notice {
             Notice::Disconnected => {
-                if state.guitar.is_some() {
-                    state.invalidated = state.guitar.clone();
-                    Self::replace_guitar(&mut state, None);
-                }
+                Self::invalidate_guitar(&mut state);
                 Self::cancel_identity_inner(&mut state);
             }
             Notice::Connected if state.guitar.is_none() => Self::cancel_identity_inner(&mut state),
@@ -120,10 +156,7 @@ impl Dispatch {
 
     pub(super) fn retire_guitar_after_identity(&self) {
         let mut state = self.state.lock().expect("Variax companion");
-        if state.guitar.is_some() {
-            state.invalidated = state.guitar.clone();
-            Self::replace_guitar(&mut state, None);
-        }
+        Self::invalidate_guitar(&mut state);
     }
 
     pub(in crate::editor) fn is_current(&self, guitar: &DeviceKey) -> bool {
@@ -221,6 +254,47 @@ impl Dispatch {
         }
         self.changed.notify_all();
         Ok(Some(receive))
+    }
+
+    #[cfg(test)]
+    pub(in crate::editor) fn fixture_miss_sweeps(&self, count: usize) {
+        *self.fixture_sweep_misses.lock().unwrap() = count;
+    }
+
+    #[cfg(test)]
+    pub(in crate::editor) fn fixture_take_sweep_miss(&self) -> bool {
+        let mut pending = self.fixture_sweep_misses.lock().unwrap();
+        let miss = *pending > 0;
+        *pending = pending.saturating_sub(1);
+        miss
+    }
+
+    #[cfg(test)]
+    pub(in crate::editor) fn fixture_finish_sweep(
+        &self,
+        identities: usize,
+        selects: usize,
+        banks: usize,
+    ) {
+        self.fixture_sweeps
+            .lock()
+            .unwrap()
+            .push((identities, selects, banks));
+    }
+
+    #[cfg(test)]
+    pub(in crate::editor) fn fixture_sweeps(&self) -> Vec<(usize, usize, usize)> {
+        self.fixture_sweeps.lock().unwrap().clone()
+    }
+
+    #[cfg(test)]
+    pub(in crate::editor) fn fixture_partial_follow(&self) {
+        self.fixture_follow_partial.store(true, Ordering::Release);
+    }
+
+    #[cfg(test)]
+    pub(in crate::editor) fn fixture_take_partial_follow(&self) -> bool {
+        self.fixture_follow_partial.swap(false, Ordering::AcqRel)
     }
 
     #[cfg(test)]
@@ -325,6 +399,33 @@ mod tests {
         fn drop(&mut self) {
             self.0.stop();
         }
+    }
+
+    #[test]
+    fn inventory_cannot_reopen_a_suspended_key_and_detach_retires_it_permanently() {
+        let guitar = DeviceKey {
+            attachment: AttachmentKey {
+                path: "fake-port".into(),
+                address: Some(10),
+                generation: 1,
+                registry_id: None,
+            },
+            family_id: "variax",
+            linked_generation: Some(2),
+        };
+        let companion = Dispatch::default();
+        companion.register(Some(guitar.clone()));
+        companion.withhold_guitar_verification();
+        companion.register(Some(guitar.clone()));
+        assert!(!companion.is_current(&guitar));
+        companion.accept_guitar_revalidation();
+        companion.register(Some(guitar.clone()));
+        assert!(companion.is_current(&guitar));
+        companion.withhold_guitar_verification();
+        companion.observe_presence(Notice::Disconnected);
+        companion.accept_guitar_revalidation();
+        companion.register(Some(guitar.clone()));
+        assert!(!companion.is_current(&guitar));
     }
 
     #[test]

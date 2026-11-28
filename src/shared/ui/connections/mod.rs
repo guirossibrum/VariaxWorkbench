@@ -274,6 +274,15 @@ impl Connections {
 
     /// An editor can restore an exact, checked library without a new read.
     pub fn library_restored(&mut self, attachment: Attachment) {
+        self.checked_library(attachment, true);
+    }
+
+    /// Show a checked fetch on the current attachment that finished in the editor.
+    pub fn library_already_checked(&mut self, attachment: Attachment) {
+        self.checked_library(attachment, false);
+    }
+
+    fn checked_library(&mut self, attachment: Attachment, reused: bool) {
         let Some(row) = self.row_mut(attachment) else {
             return;
         };
@@ -283,9 +292,17 @@ impl Connections {
                 Status::Connected | Status::Waiting | Status::Consent(_)
             )
         {
-            row.status = Status::Complete { reused: true };
+            row.status = Status::Complete { reused };
             row.wait_reason = None;
             self.completed_read |= self.visible;
+        }
+    }
+
+    /// Keep a released attempt in the automatic queue without surfacing a failure.
+    pub fn retrying(&mut self, read: Read, reason: &'static str) {
+        if let Some(row) = self.reading_mut(read) {
+            row.status = Status::Waiting;
+            row.wait_reason = Some(reason);
         }
     }
 
