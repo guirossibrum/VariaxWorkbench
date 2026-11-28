@@ -18,6 +18,9 @@ use serde::Serialize;
 use crate::device_probe::{Consent, Stage, StageStatus};
 use transport::serialize_observation;
 
+pub use crate::families::variax::diagnostics::{
+    Command, Decision, Dialog, EditorAction, Inspector, NumericGesture, Position, TextField,
+};
 pub use connection::{
     CompletedVariaxFetch, ConnectionOutcome, ConnectionReason, ConnectionRoute, ConnectionStage,
 };
@@ -66,6 +69,7 @@ pub enum Control {
     ShellCommand,
     DeviceCheck,
     SharedWidget,
+    VariaxEditor,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -85,6 +89,10 @@ pub enum UiAction {
         gesture: WidgetGesture,
         #[serde(flatten)]
         widget: SharedWidget,
+    },
+    VariaxEditor {
+        #[serde(flatten)]
+        action: EditorAction,
     },
     Switch {
         old: bool,
@@ -684,6 +692,19 @@ impl Operation {
                 stage,
                 lifecycle: DeviceCheckStageEvent::Completed { status },
             },
+        );
+    }
+
+    pub fn variax_editor(&self, action: EditorAction, disposition: Disposition) {
+        if let EditorAction::ParameterNumber { new, .. } = action
+            && !new.is_finite()
+        {
+            return;
+        }
+        self.ui(
+            Control::VariaxEditor,
+            UiAction::VariaxEditor { action },
+            disposition,
         );
     }
 

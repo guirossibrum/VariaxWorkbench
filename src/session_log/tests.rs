@@ -569,3 +569,38 @@ fn scoped_observer_keeps_requested_packets_and_release_without_idle_poll_noise()
     assert_eq!(rows[7]["observation"]["outcome"], "Succeeded");
     assert_eq!(rows[7]["observation"]["route"], "linux_podxt_raw_midi");
 }
+
+#[test]
+fn variax_editor_records_typed_input_and_disposition_without_text() {
+    let directory = tempfile::tempdir().unwrap();
+    let (log, guard) = SessionLog::open(Some(directory.path().into()), Severity::Trace);
+    let operation = Operation::with_log(&log, Endpoint::Variax);
+    operation.variax_editor(
+        EditorAction::TextEdited {
+            field: TextField::Notes,
+            input: WidgetInput::Keyboard,
+        },
+        Disposition::Applied,
+    );
+    operation.variax_editor(
+        EditorAction::Command {
+            command: Command::Undo,
+            input: WidgetInput::Keyboard,
+        },
+        Disposition::NoOp,
+    );
+    drop(guard);
+    let rows: Vec<Value> = fs::read_to_string(log.status().path.unwrap())
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|row| row["control"] == "variax_editor")
+        .collect();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        rows[0]["action"],
+        json!({"kind":"variax_editor", "id":"text_edited", "field":"notes", "input":"keyboard"}),
+    );
+    assert_eq!(rows[1]["operation"], json!(operation.id()));
+    assert_eq!(rows[1]["disposition"], "no_op");
+}
