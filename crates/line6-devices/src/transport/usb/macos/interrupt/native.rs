@@ -1,7 +1,8 @@
 use super::super::{Attachment, PODXT_MIDI, open_ready_with_lease};
 use super::transfer::Transfer;
 use super::{Completion, Gap, Ingress, InterruptBackend, QUARANTINED, Receiver};
-use crate::device_lock::DeviceLock;
+use crate::device_lock::FollowDeviceLock;
+use crate::session::{Link, Path, Receive};
 use crate::transport::usb::UsbInterfaceLink;
 use rusb::{UsbContext, ffi};
 use std::io::Write;
@@ -17,7 +18,7 @@ pub struct PodxtInterruptLink {
 
 impl PodxtInterruptLink {
     pub fn open_ready(
-        rig: Arc<DeviceLock>,
+        rig: Arc<FollowDeviceLock<'static>>,
         registry_id: u64,
         expected: &Attachment,
         before_open: impl FnOnce() -> Result<(), String>,
@@ -33,14 +34,13 @@ impl PodxtInterruptLink {
 
     /// Wait up to the scheduler budget. A deadline leaves the transfer active.
     pub fn poll(&mut self, wait: Duration) -> Ingress {
-        self.receiver.poll(wait)
-    }
-
-    pub fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
-        if !self.receiver.can_write() {
-            return Err("PODxt USB interrupt coverage has ended.".into());
+        match self.receiver.poll(wait) {
+            Ingress::Packet(prefix) => match self.receiver.arm() {
+                Ok(_) => Ingress::Packet(prefix),
+                Err(reason) => Ingress::Gap { prefix, reason },
+            },
+            other => other,
         }
-        self.receiver.backend.link().write_usb_packets(bytes)
     }
 
     /// Stop submitting, request cancellation once, and continue polling
@@ -62,13 +62,67 @@ impl PodxtInterruptLink {
     }
 }
 
+impl Link for PodxtInterruptLink {
+    fn path(&self) -> Path {
+        PODXT_MIDI.path
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+        match self.receiver.arm() {
+            Ok(true) => self.receiver.backend.link().write_usb_packets(bytes),
+            Ok(false) => Err("PODxt USB interrupt coverage has ended.".into()),
+            Err(reason) => Err(reason.to_string()),
+        }
+    }
+
+    fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
+        match self.receive(wait)? {
+            Receive::Deadline => Ok(None),
+            Receive::Packet(bytes) => Ok(Some(bytes)),
+            Receive::Gap { reason, .. } => Err(reason),
+        }
+    }
+
+    fn receive(&mut self, wait: Duration) -> Result<Receive, String> {
+        match self.poll(wait) {
+            Ingress::Deadline => Ok(Receive::Deadline),
+            Ingress::Packet(bytes) => Ok(Receive::Packet(bytes)),
+            Ingress::Gap { prefix, reason } => Ok(Receive::Gap {
+                prefix,
+                reason: reason.to_string(),
+            }),
+            Ingress::Stopped => Err("PODxt USB interrupt coverage has ended.".into()),
+        }
+    }
+
+    fn check_receive_continuity(&mut self) -> Result<(), String> {
+        if self.receiver.has_gap() {
+            return Err("PODxt USB interrupt coverage has ended.".into());
+        }
+        Ok(())
+    }
+
+    fn elapsed(&self) -> Duration {
+        self.receiver
+            .backend
+            .link
+            .as_ref()
+            .expect("PODxt USB link retained")
+            .elapsed()
+    }
+
+    fn pause(&mut self, duration: Duration) {
+        std::thread::sleep(duration);
+    }
+}
+
 struct NativeBackend {
     pending: Option<Transfer>,
-    link: Option<UsbInterfaceLink<Arc<DeviceLock>>>,
+    link: Option<UsbInterfaceLink<Arc<FollowDeviceLock<'static>>>>,
 }
 
 impl NativeBackend {
-    fn link(&mut self) -> &mut UsbInterfaceLink<Arc<DeviceLock>> {
+    fn link(&mut self) -> &mut UsbInterfaceLink<Arc<FollowDeviceLock<'static>>> {
         self.link.as_mut().expect("PODxt USB link retained")
     }
 }
@@ -129,6 +183,7 @@ impl InterruptBackend for NativeBackend {
     fn quarantine_pending(&mut self) {
         let transfer = self.pending.take().expect("PODxt USB transfer retained");
         let link = self.link.take().expect("PODxt USB link retained");
+        link._rig.cleanup_failed();
         // The callback may still run on another libusb event handler. Keep
         // the allocations and OS rig lock alive without blocking shutdown.
         std::mem::forget((transfer, link));
@@ -144,4 +199,6 @@ impl Drop for NativeBackend {
     }
 }
 
-const MAX_EVENT_WAIT: Duration = Duration::from_millis(100);
+// Another interface can handle the callback on the shared libusb context.
+// Recheck its completion frequently even when that event waiter is active.
+const MAX_EVENT_WAIT: Duration = Duration::from_millis(2);

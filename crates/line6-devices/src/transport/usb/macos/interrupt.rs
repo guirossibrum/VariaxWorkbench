@@ -52,6 +52,22 @@ pub enum Gap {
     Failed,
 }
 
+#[cfg(target_os = "macos")]
+impl std::fmt::Display for Gap {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Submit(error) | Self::Wait(error) | Self::Cancel(error) => f.write_str(error),
+            Self::UnexpectedCompletion => f.write_str("Unexpected PODxt USB interrupt completion."),
+            Self::InvalidCount => f.write_str("Invalid PODxt USB interrupt byte count."),
+            Self::Interrupted(status) => {
+                write!(f, "PODxt USB interrupt receive ended ({status:?}).")
+            }
+            Self::Detached => f.write_str("PODxt USB attachment disconnected during receive."),
+            Self::Failed => f.write_str("PODxt USB interrupt receive failed."),
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Ingress {
     Deadline,
@@ -83,17 +99,29 @@ impl<B: InterruptBackend> Receiver<B> {
         }
     }
 
-    fn poll(&mut self, wait: Duration) -> Ingress {
+    fn arm(&mut self) -> Result<bool, Gap> {
+        if self.stop.is_some() || self.gap || self.release.is_some() {
+            return Ok(false);
+        }
         if self.pending.is_none() {
-            if self.stop.is_some() || self.gap || self.release.is_some() {
-                return Ingress::Stopped;
-            }
             let ticket = self.next_ticket;
             self.next_ticket = ticket.checked_add(1).expect("interrupt ticket exhausted");
             if let Err(error) = self.backend.submit(ticket, SPEC.endpoint_in, SPEC.packet) {
-                return self.mark_gap(Vec::new(), Gap::Submit(error));
+                self.gap = true;
+                return Err(Gap::Submit(error));
             }
             self.pending = Some(ticket);
+        }
+        Ok(true)
+    }
+
+    fn poll(&mut self, wait: Duration) -> Ingress {
+        if self.pending.is_none() {
+            match self.arm() {
+                Ok(true) => {}
+                Ok(false) => return Ingress::Stopped,
+                Err(reason) => return self.mark_gap(Vec::new(), reason),
+            }
         }
 
         match self.backend.wait(wait) {
@@ -144,11 +172,6 @@ impl<B: InterruptBackend> Receiver<B> {
 
     fn has_gap(&self) -> bool {
         self.gap
-    }
-
-    #[cfg(target_os = "macos")]
-    fn can_write(&self) -> bool {
-        !self.has_gap() && self.stop.is_none() && self.release.is_none()
     }
 
     fn request_stop(&mut self) -> Result<(), Gap> {

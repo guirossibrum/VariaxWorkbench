@@ -102,7 +102,12 @@ impl Workbench {
         let startup_relay = self
             .detection
             .as_ref()
-            .and_then(|service| service.linux_paired_relay())
+            .and_then(|service| {
+                let linux = service.linux_paired_relay();
+                #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+                let linux = linux.or_else(|| service.mac_paired_relay());
+                linux
+            })
             .and_then(|attachment| {
                 let row = self
                     .connection_inventory
@@ -140,10 +145,12 @@ impl Workbench {
             .filter(|key| key.family_id == "podxt" && self.verified_connection_tab(key).is_some())
             .cloned()
             .collect();
-        let linux_relay = self
-            .detection
-            .as_ref()
-            .and_then(|service| service.linux_paired_relay());
+        let paired_relay = self.detection.as_ref().and_then(|service| {
+            let linux = service.linux_paired_relay();
+            #[cfg(all(feature = "usb", any(test, target_os = "linux", target_os = "macos")))]
+            let linux = linux.or_else(|| service.mac_paired_relay());
+            linux
+        });
         let sweep_first: BTreeSet<_> = self
             .connection_inventory
             .rows
@@ -157,7 +164,7 @@ impl Workbench {
             .filter(|key| self.verified_connection_tab(key).is_some())
             .filter_map(DeviceKey::podxt_upstream)
             .filter(|parent| {
-                linux_relay == Some(&parent.attachment)
+                paired_relay == Some(&parent.attachment)
                     && relays_syncing.contains(parent)
                     && self
                         .connection_inventory
@@ -465,19 +472,26 @@ impl ConnectionInventory {
                 else {
                     continue;
                 };
-                // A new Linux VDI connection can verify after startup.
-                // Reusing a complete library is decided independently.
+                // A verified paired relay can discover its first VDI guitar after startup.
+                // Connection sync independently checks for a complete session library.
                 let first_startup_guitar = connections.startup_in_background()
                     && relay.startup
                     && !self.rows.contains_key(&logical_row);
-                let auto_variax = cfg!(any(target_os = "linux", test))
-                    && key.family_id == "variax"
-                    && parent.attachment.usb_registry_id().is_none()
+                let auto_variax = key.family_id == "variax"
                     && parent.attachment.usb_location().is_some()
-                    && self
-                        .devices
-                        .get(&parent)
-                        .is_some_and(|device| device.support == DeviceSupport::Verified("3.01"));
+                    && self.devices.get(&parent).is_some_and(|device| {
+                        if device.support != DeviceSupport::Verified("3.01") {
+                            return false;
+                        }
+                        #[cfg(all(
+                            feature = "usb",
+                            any(test, target_os = "linux", target_os = "macos")
+                        ))]
+                        if parent.attachment.usb_registry_id().is_some() {
+                            return device.variax_companion.is_some();
+                        }
+                        cfg!(any(target_os = "linux", test))
+                    });
                 (
                     Some(relay.attachment),
                     startup || first_startup_guitar,

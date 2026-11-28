@@ -22,7 +22,7 @@ const AUTOMATIC_DRAFT_REPLAY_APPROVED: bool = false;
 
 pub(super) struct LiveEditor {
     pub(super) reply_pending: Arc<AtomicBool>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(super) ordered_ingress: Option<Arc<detection::PodxtSaveIngress>>,
     session: Option<ActiveEdit>,
     cached_playing: Option<(Location, Arc<recall_cache::Bank>)>,
@@ -56,7 +56,7 @@ impl Default for LiveEditor {
     fn default() -> Self {
         Self {
             reply_pending: Arc::default(),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             ordered_ingress: None,
             session: None,
             cached_playing: None,
@@ -605,7 +605,7 @@ fn wait_for_edit_lock<T>(
     Err("PODxt Live operation cancelled before opening the connection.".into())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn ordered_edit(
     device: &detection::DeviceKey,
     ingress: &detection::PodxtSaveIngress,
@@ -629,6 +629,7 @@ fn ordered_edit(
     );
     let policy = EditPolicy(job.action);
     let log = job.operation().cloned();
+    let retain_read = device.attachment.usb_registry_id().is_some() && job.action.is_read();
     let job = Arc::clone(job);
     let stop = Arc::clone(stop);
     let run = move |session: &mut MidiSession<'_, &mut dyn Link>| {
@@ -641,7 +642,7 @@ fn ordered_edit(
             })
         })
     };
-    if retain {
+    if retain || retain_read {
         ingress.ordered.submit_retained(
             &device.attachment,
             policy,
@@ -652,6 +653,7 @@ fn ordered_edit(
                 use detection::ordered::AfterExchange;
                 run(session).map(|result| match result {
                     EditOutcome::CachedSelection { .. } => AfterExchange::Retain(result),
+                    EditOutcome::Buffer(_) if retain_read => AfterExchange::Retain(result),
                     _ => AfterExchange::Release(result),
                 })
             },
@@ -1229,7 +1231,7 @@ impl LiveEditor {
             original: self.session.as_ref().map(|active| active.original.clone()),
             targets: targets.clone(),
         });
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         let ordered_ingress = self.ordered_ingress.clone();
         let endpoint = device.clone();
         let stop = Arc::new(AtomicBool::new(false));
@@ -1268,7 +1270,7 @@ impl LiveEditor {
                         run()
                     }
                 };
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
                 let run = || {
                     if let Some(ingress) = &ordered_ingress
                         && let Some(result) = ordered_edit(&endpoint, ingress, &job, &worker_stop)

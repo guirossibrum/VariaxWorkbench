@@ -25,7 +25,10 @@ pub(in crate::editor) struct PodxtProgram {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(
-    not(any(test, all(feature = "usb", target_os = "linux"))),
+    not(any(
+        test,
+        all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+    )),
     allow(dead_code)
 )]
 pub(in crate::editor) enum Notice {
@@ -40,7 +43,7 @@ pub(in crate::editor) enum Notice {
 #[derive(Debug, Default)]
 pub(in crate::editor) struct PodxtSaveIngress {
     state: Mutex<SaveState>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub ordered: super::ordered::Dispatch,
 }
 
@@ -102,7 +105,7 @@ impl PodxtSaveIngress {
                 state.gap(window);
             }
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         self.ordered.clear();
     }
 
@@ -197,7 +200,7 @@ impl SaveListener {
 
     /// A checked playing-tone result can finish after passive coverage ends,
     /// but must be discarded after the attachment observation is revoked.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(super) fn covers_stream(&self) -> bool {
         self.ingress
             .state
@@ -249,7 +252,10 @@ impl Drop for SaveListener {
     }
 }
 
-#[cfg(any(test, all(feature = "usb", target_os = "linux")))]
+#[cfg(any(
+    test,
+    all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+))]
 const LINE6_HEADER: [u8; 4] = [0xf0, 0x00, 0x01, 0x0c];
 
 #[cfg(any(test, all(feature = "usb", target_os = "linux")))]
@@ -257,7 +263,10 @@ fn known_prefix(bytes: &[u8]) -> bool {
     bytes.starts_with(&LINE6_HEADER) && matches!(bytes.get(4..6), Some([0x03, 0x11] | [0x7f, 0x03]))
 }
 
-#[cfg(any(test, all(feature = "usb", target_os = "linux")))]
+#[cfg(any(
+    test,
+    all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+))]
 pub(super) fn decode(frame: &[u8]) -> Option<Result<Notice, &'static str>> {
     if !frame.starts_with(&LINE6_HEADER) {
         return None;

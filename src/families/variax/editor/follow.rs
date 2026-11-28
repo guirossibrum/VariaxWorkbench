@@ -163,6 +163,7 @@ pub(super) struct Follow {
     deferred_for_podxt: bool,
     resume: Option<Instant>,
     paused_since: Option<Instant>,
+    close_deadline: Option<Instant>,
     #[cfg(test)]
     test_source: Option<Source>,
     snapshot: Snapshot,
@@ -308,7 +309,14 @@ impl Follow {
                     .then_some(paired_follow_fixture::unavailable)
             })
         }
-        #[cfg(all(not(target_os = "linux"), not(test)))]
+        #[cfg(all(target_os = "macos", not(test)))]
+        {
+            self.attachment
+                .as_ref()
+                .and_then(|attachment| attachment.companion.as_ref())
+                .map(|_| wait_for_mac_companion as Source)
+        }
+        #[cfg(all(not(any(target_os = "linux", target_os = "macos")), not(test)))]
         {
             None
         }
@@ -381,7 +389,7 @@ impl Follow {
                         std::thread::park_timeout(RIG_RETRY);
                         continue;
                     }
-                    #[cfg(any(test, target_os = "linux"))]
+                    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
                     let shared = {
                         let (ready, publish) = callbacks(
                             worker_progress.clone(),
@@ -396,7 +404,7 @@ impl Follow {
                             publish,
                         )
                     };
-                    #[cfg(not(any(test, target_os = "linux")))]
+                    #[cfg(not(any(test, target_os = "linux", target_os = "macos")))]
                     let shared: Option<Result<ListenEnd, String>> = None;
                     let result = shared.unwrap_or_else(|| {
                         let (mut ready, mut publish) = callbacks(
@@ -450,6 +458,10 @@ impl Follow {
     pub(super) fn begin_close(&mut self) {
         self.stop();
         self.device_event = None;
+        self.close_deadline = self.worker.as_ref().and_then(|worker| {
+            worker.attachment.key.attachment.usb_registry_id()?;
+            Some(Instant::now() + Duration::from_secs(2))
+        });
     }
 
     pub(super) fn poll_close(&mut self) -> Poll<Option<String>> {
@@ -457,6 +469,13 @@ impl Follow {
             return Poll::Ready(None);
         };
         if !worker.thread.is_finished() {
+            if self
+                .close_deadline
+                .is_some_and(|deadline| Instant::now() >= deadline)
+            {
+                self.worker.take();
+                return Poll::Ready(Some("Variax Follow cleanup is still pending. The USB worker retains the rig until it finishes.".into()));
+            }
             return Poll::Pending;
         }
         // Only collect the checked result. Observations from the departing
@@ -766,7 +785,10 @@ impl Follow {
 impl Drop for Follow {
     fn drop(&mut self) {
         self.stop();
-        if let Some(worker) = self.worker.take() {
+        if let Some(worker) = self.worker.take()
+            && (worker.attachment.key.attachment.usb_registry_id().is_none()
+                || worker.thread.is_finished())
+        {
             let _ = worker.thread.join();
         }
     }
@@ -833,13 +855,13 @@ impl VariaxEditor {
     }
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 struct ListenerLog<'a> {
     ready: &'a mut dyn FnMut(),
     listening: bool,
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 impl line6_devices::session::Log for ListenerLog<'_> {
     fn line(&mut self, line: String) {
         // The family emits this after identity, bridge enable and session on.
@@ -851,7 +873,7 @@ impl line6_devices::session::Log for ListenerLog<'_> {
     }
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 fn report_session(
     result: Result<(), String>,
     listening: bool,
@@ -928,7 +950,7 @@ fn callbacks(
     (ready, publish)
 }
 
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 fn read_on_companion(
     attachment: &Attachment,
     stop: &Arc<AtomicBool>,
@@ -977,6 +999,17 @@ fn read_on_companion(
     }
 }
 
+#[cfg(all(target_os = "macos", not(test)))]
+fn wait_for_mac_companion(
+    _: &Attachment,
+    _: &AtomicBool,
+    _: &AtomicBool,
+    _: &mut dyn FnMut(),
+    _: &mut dyn FnMut(FollowUpdate, Instant),
+) -> Result<ListenEnd, String> {
+    Ok(ListenEnd::Busy)
+}
+
 #[cfg(all(target_os = "linux", not(test)))]
 fn read_updates(
     attachment: &Attachment,
@@ -1018,7 +1051,7 @@ fn read_updates(
     }
 }
 
-#[cfg(all(target_os = "linux", not(test)))]
+#[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
 fn follow_on_rig(
     rig: &line6_devices::device_lock::DeviceLock,
     attachment: &Attachment,
@@ -1056,11 +1089,23 @@ fn follow_on_rig(
                 return Ok(ListenEnd::Yielded);
             }
             cleanup_uncertain.set(true);
-            let link = variax_workbench::usb::open_variax_bridge_borrowed(
-                rig,
-                (&attachment.path, attachment.address),
-            )
-            .map_err(|error| format!("USB open (interface 1): {error}"))?;
+            let coordinates = (attachment.path.as_str(), attachment.address);
+            #[cfg(target_os = "linux")]
+            let link = variax_workbench::usb::open_variax_bridge_borrowed(rig, coordinates);
+            #[cfg(target_os = "macos")]
+            let link = {
+                let registry_id = attachment
+                    .key
+                    .attachment
+                    .usb_registry_id()
+                    .ok_or("The verified Variax USB registry generation is unavailable.")?;
+                variax_workbench::usb::open_macos_variax_bridge_borrowed(
+                    rig,
+                    registry_id,
+                    coordinates,
+                )
+            };
+            let link = link.map_err(|error| format!("USB open (interface 1): {error}"))?;
             cleanup_uncertain.set(false);
             let mut log = ListenerLog {
                 ready,
@@ -1072,7 +1117,15 @@ fn follow_on_rig(
                 rig,
                 &mut session,
                 cancelled,
-                |update| publish(update, Instant::now()),
+                |update| {
+                    #[cfg(target_os = "macos")]
+                    if matches!(update, FollowUpdate::Disconnected)
+                        && let Some(companion) = &attachment.companion
+                    {
+                        companion.observe_presence(crate::editor::detection::Notice::Disconnected);
+                    }
+                    publish(update, Instant::now());
+                },
                 || cleanup_uncertain.set(true),
             );
             let packets = session.packets_in;

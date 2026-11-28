@@ -122,11 +122,27 @@ fn identify_on<L: Link>(
         }
     };
 
+    identify_guitar(
+        kind,
+        pod_firmware,
+        &stopping,
+        || open(Interface::Variax),
+        finish,
+    )
+}
+
+fn identify_guitar<L: Link>(
+    kind: JobKind,
+    pod_firmware: Option<&'static str>,
+    stopping: &dyn Fn() -> bool,
+    open: impl FnOnce() -> Result<L, String>,
+    finish: impl FnOnce(&mut L) -> Result<(), String>,
+) -> Outcome {
     if stopping() {
         return Outcome::MacCancelled { pod_firmware };
     }
     let guitar = (|| {
-        let mut link = open(Interface::Variax).map_err(|error| {
+        let mut link = open().map_err(|error| {
             at_stage(
                 "Variax via PODxt Live interface 1 preparation failed",
                 error,
@@ -136,7 +152,7 @@ fn identify_on<L: Link>(
         let mut session = Session::new(&mut link, &GuitarIdentityOnly, &mut quiet);
         let silence_delay = matches!(kind, JobKind::Initial | JobKind::DiscoverGuitar)
             .then_some(STARTUP_SILENCE_DELAY);
-        let reply = variax::identify_if_present_cancellable(&mut session, silence_delay, &stopping);
+        let reply = variax::identify_if_present_cancellable(&mut session, silence_delay, stopping);
         if let Err(error) = finish(&mut link) {
             eprintln!("PODxt Live interface 1 cleanup: {error}");
             return Ok(Guitar::CleanupFailed);
@@ -155,6 +171,54 @@ fn identify_on<L: Link>(
         Ok(guitar) => finished(pod_firmware, guitar),
         Err(error) => failed(pod_firmware, error),
     }
+}
+
+#[cfg(all(target_os = "macos", not(test)))]
+pub(in crate::editor::detection) fn identify_borrowed(
+    rig: &line6_devices::device_lock::DeviceLock,
+    job: &Job,
+    cancelled: &dyn Fn() -> bool,
+) -> Outcome {
+    use line6_devices::transport::usb::{UsbInterfaceLink, VARIAX_VIA_PODXT_LIVE, macos};
+    use variax_workbench::hardware_gates::{Gate, run_if_unlocked};
+
+    let (Some((path, address)), Some(registry_id)) = (
+        job.attachment.usb_location(),
+        job.attachment.usb_registry_id(),
+    ) else {
+        return Outcome::Deferred;
+    };
+    let attachment = macos::Attachment {
+        path: path.into(),
+        address,
+    };
+    let result = run_if_unlocked(Gate::OsDiscovery, || {
+        run_if_unlocked(Gate::IdentityRequest, || {
+            run_if_unlocked(Gate::DeviceCheckCurrentSettingsRead, || {
+                Ok(identify_guitar(
+                    job.kind,
+                    None,
+                    cancelled,
+                    || {
+                        macos::open_ready_attachment(
+                            rig,
+                            VARIAX_VIA_PODXT_LIVE,
+                            registry_id,
+                            &attachment,
+                            || {
+                                if cancelled() {
+                                    return Err(IDENTITY_CANCELLED.into());
+                                }
+                                Ok(())
+                            },
+                        )
+                    },
+                    UsbInterfaceLink::finish,
+                ))
+            })
+        })
+    });
+    result.unwrap_or_else(|error| finished(None, Guitar::Unavailable(error)))
 }
 
 fn at_stage(stage: &str, error: String) -> String {

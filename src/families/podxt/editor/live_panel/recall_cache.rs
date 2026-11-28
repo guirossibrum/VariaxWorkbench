@@ -1,6 +1,6 @@
 use super::*;
 use detection::FreshSavedSlot;
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 use detection::SavedSlotRefresh;
 use std::collections::BTreeMap;
 
@@ -24,13 +24,13 @@ impl Observer {
     }
 }
 
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 pub(super) struct BankRead {
     ingress: Arc<detection::PodxtSaveIngress>,
     slots: Vec<(Location, SavedSlotRefresh)>,
 }
 
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 impl BankRead {
     pub(super) fn begin(
         ingress: &Arc<detection::PodxtSaveIngress>,

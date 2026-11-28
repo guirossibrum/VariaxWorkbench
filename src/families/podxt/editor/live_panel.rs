@@ -362,13 +362,7 @@ fn with_platform_link<T>(
     }
     #[cfg(target_os = "macos")]
     {
-        let attachment = device
-            .attachment
-            .usb_location()
-            .ok_or("The verified PODxt Live attachment is no longer available.")?;
-        variax_workbench::podxt_live::with_workbench_link(rig, Some(attachment), |link, _| {
-            run(link)
-        })
+        with_verified_platform_link(device, rig, None, run)
     }
 }
 
@@ -520,7 +514,7 @@ impl LivePanel {
         }
         self.save_ingress =
             verified.map_or_else(Arc::default, |tab| Arc::clone(&tab.device.podxt_saves));
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             self.editor.ordered_ingress = verified.map(|_| Arc::clone(&self.save_ingress));
         }
@@ -650,7 +644,7 @@ impl LivePanel {
             previous.library_count = None;
             previous.library_save_baseline = self.save_ingress.revision();
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         let ingress = Arc::clone(&self.save_ingress);
         let snapshot = Arc::new(Mutex::new(previous));
         let stop = Arc::new(AtomicBool::new(false));
@@ -683,7 +677,7 @@ impl LivePanel {
                         }
                     }
                 };
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
                 if requires_library(command) {
                     let bank_ingress = Arc::clone(&ingress);
                     let stop = Arc::clone(&worker_stop);
@@ -888,7 +882,9 @@ impl LivePanel {
             }
         }
         match self.follow.poll(
-            self.device.as_ref().filter(|_| eligible),
+            self.device
+                .as_ref()
+                .filter(|_| eligible && self.editor.ordered_ingress.is_none()),
             &self.save_ingress,
             &self.editor.reply_pending,
             ctx,

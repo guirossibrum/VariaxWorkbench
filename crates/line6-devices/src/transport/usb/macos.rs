@@ -133,6 +133,25 @@ fn open_ready_with_lease<Rig>(
 ) -> Result<UsbInterfaceLink<Rig>, String> {
     check_open(spec, true)?;
     podxt::check_open(spec, true)?;
+    with_ready_device(registry_id, expected, |device| {
+        before_open()?;
+        UsbInterfaceLink::open_device(spec, device, rig)
+    })
+}
+
+/// Recheck the published interfaces and the native registry generation without a claim.
+#[cfg(target_os = "macos")]
+pub fn verify_ready_generation(registry_id: u64, expected: &Attachment) -> Result<(), String> {
+    check_available()?;
+    with_ready_device(registry_id, expected, |_| Ok(()))
+}
+
+#[cfg(target_os = "macos")]
+fn with_ready_device<T>(
+    registry_id: u64,
+    expected: &Attachment,
+    check: impl FnOnce(&NativeDevice) -> Result<T, String>,
+) -> Result<T, String> {
     let candidate = ready_attachment_for(registry_id, expected, &inventory()?)?;
     let devices = native_podxts()?;
     with_exact_generation(
@@ -141,10 +160,7 @@ fn open_ready_with_lease<Rig>(
         registry_id,
         native_attachment,
         |device| device.darwin_registry_entry_id().ok(),
-        |device| {
-            before_open()?;
-            UsbInterfaceLink::open_device(spec, device, rig)
-        },
+        check,
     )
 }
 
