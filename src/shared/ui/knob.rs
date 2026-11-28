@@ -6,6 +6,7 @@ use std::ops::RangeInclusive;
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{self, Key, RichText, Sense, Vec2, Widget, vec2};
 
+use super::interaction::{ValueChange, WidgetInput, ambiguous_focus_change};
 use super::theme::{self, AMBER, DIM, FOCUS, LINE, MUTED, TEXT};
 
 const DIAL: f32 = 64.0;
@@ -64,6 +65,7 @@ impl<'a> Knob<'a> {
 pub struct KnobOutput {
     pub response: egui::Response,
     pub changed: bool,
+    pub change: Option<ValueChange<f64>>,
 }
 
 impl Widget for Knob<'_> {
@@ -83,7 +85,6 @@ impl Knob<'_> {
             enabled,
         } = self;
         let id = ui.make_persistent_id(("knob", label));
-        let mut changed = false;
         let laid_out = ui.vertical(|ui| {
             ui.set_min_width(DIAL + theme::SPACE_8);
             let sense = if enabled {
@@ -92,12 +93,30 @@ impl Knob<'_> {
                 Sense::hover()
             };
             let (rect, response) = ui.allocate_exact_size(Vec2::splat(DIAL), sense);
+            let mut change = None;
+            let mut changed = false;
             if enabled {
                 if response.clicked() {
                     response.request_focus();
                 }
-                changed |= apply_drag(ui, &response, value, &range);
-                changed |= edit_value(ui, id, &response, value, &range, decimals, suffix);
+                let old = *value;
+                let dragged = apply_drag(ui, &response, value, &range);
+                let keyboard_commit = ui.memory(|memory| memory.has_focus(id.with("text")))
+                    && !ui.input(ambiguous_focus_change);
+                let committed = edit_value(ui, id, &response, value, &range, decimals, suffix);
+                changed = dragged || committed;
+                if changed && old.is_finite() && value.is_finite() && old != *value {
+                    let input = match (dragged, committed) {
+                        (true, false) => WidgetInput::Pointer,
+                        (false, true) if keyboard_commit => WidgetInput::Keyboard,
+                        _ => WidgetInput::Other,
+                    };
+                    change = Some(ValueChange {
+                        old,
+                        new: *value,
+                        input,
+                    });
+                }
             }
             paint_dial(ui, rect, &response, *value, &range, enabled);
             ui.label(
@@ -111,7 +130,11 @@ impl Knob<'_> {
                     .size(theme::KNOB_LABEL)
                     .color(if enabled { MUTED } else { DIM }),
             );
-            KnobOutput { response, changed }
+            KnobOutput {
+                response,
+                changed,
+                change,
+            }
         });
         laid_out.inner
     }

@@ -12,6 +12,11 @@ use eframe::egui::{
 
 use eframe::egui::text::{CCursor, CCursorRange};
 
+use crate::session_log::{
+    DetuneCents, Disposition, Endpoint, MixFraction, Semitones, SharedWidget, TuningString,
+};
+
+use super::interaction::{self, DragValueInput, WidgetInput, button_input};
 use super::theme::{
     self, AMBER, BODY, COMPACT, DIM, FOCUS, INK, LINE, MUTED, PANEL, RADIUS_PANEL, TARGET, TEXT,
 };
@@ -295,8 +300,16 @@ impl TuningPanel<'_> {
                     "Turn on alternate tuning"
                 },
             );
-            if enable.clicked() {
+            if let Some(input) = button_input(&enable) {
                 events.push(TuningEvent::Enable);
+                record(
+                    ui,
+                    SharedWidget::TuningEnable {
+                        old: self.enabled,
+                        new: !self.enabled,
+                    },
+                    input,
+                );
             }
             let presets = text_button(
                 ui,
@@ -305,8 +318,9 @@ impl TuningPanel<'_> {
                 false,
                 "",
             );
-            if presets.clicked() {
+            if let Some(input) = button_input(&presets) {
                 events.push(TuningEvent::Presets);
+                record(ui, SharedWidget::TuningPresets, input);
             }
             (enable.rect, presets.rect, ui.min_rect().center().y)
         });
@@ -332,6 +346,16 @@ impl TuningPanel<'_> {
             reveal_on_focus(&lock);
             if can_lock && locked != self.locked {
                 events.push(TuningEvent::Lock(locked));
+                if let Some(input) = button_input(&lock) {
+                    record(
+                        ui,
+                        SharedWidget::TuningMixLock {
+                            old: self.locked,
+                            new: locked,
+                        },
+                        input,
+                    );
+                }
             }
             let reset = text_button(
                 ui,
@@ -340,8 +364,9 @@ impl TuningPanel<'_> {
                 false,
                 "Return all six strings to standard tuning",
             );
-            if reset.clicked() {
+            if let Some(input) = button_input(&reset) {
                 events.push(TuningEvent::Reset);
+                record(ui, SharedWidget::TuningReset, input);
             }
             (lock.rect, reset.rect, ui.min_rect().center().y)
         });
@@ -371,6 +396,7 @@ impl TuningPanel<'_> {
                 SHIFT_W,
                 Some(f64::from(row.shift)),
                 CellFormat::Shift(row.shift_label),
+                TuningString::from_index(row.id),
                 self.interactive,
             );
             if let Some(value) = next_shift {
@@ -386,7 +412,9 @@ impl TuningPanel<'_> {
                 let values = rows.iter().find(|values| values.id == row.id);
                 let mix = values.and_then(|values| values.mix).map(f64::from);
                 let detune = values.and_then(|values| values.detune).map(f64::from);
-                let (rect, value) = value_cell(ui, MIX_W, mix, CellFormat::Mix, self.interactive);
+                let string = TuningString::from_index(row.id);
+                let (rect, value) =
+                    value_cell(ui, MIX_W, mix, CellFormat::Mix, string, self.interactive);
                 mix_cell = Some(rect);
                 if let Some(value) = value {
                     events.push(TuningEvent::Mix {
@@ -394,8 +422,14 @@ impl TuningPanel<'_> {
                         fraction: value as f32,
                     });
                 }
-                let (rect, value) =
-                    value_cell(ui, DETUNE_W, detune, CellFormat::Detune, self.interactive);
+                let (rect, value) = value_cell(
+                    ui,
+                    DETUNE_W,
+                    detune,
+                    CellFormat::Detune,
+                    string,
+                    self.interactive,
+                );
                 detune_cell = Some(rect);
                 if let Some(value) = value {
                     events.push(TuningEvent::Detune {
@@ -450,6 +484,26 @@ enum CellFormat<'a> {
 }
 
 impl CellFormat<'_> {
+    fn widget(self, string: TuningString, old: f64, new: f64) -> Option<SharedWidget> {
+        Some(match self {
+            Self::Shift(_) => SharedWidget::TuningShiftField {
+                string,
+                old: Semitones::new(old as i32),
+                new: Semitones::new(new as i32)?,
+            },
+            Self::Mix => SharedWidget::TuningMix {
+                string,
+                old: MixFraction::new(old as f32),
+                new: MixFraction::new(new as f32)?,
+            },
+            Self::Detune => SharedWidget::TuningDetune {
+                string,
+                old: DetuneCents::new(old as f32),
+                new: DetuneCents::new(new as f32)?,
+            },
+        })
+    }
+
     fn range(self) -> std::ops::RangeInclusive<f64> {
         match self {
             Self::Shift(_) => f64::from(SEMITONE_MIN)..=f64::from(SEMITONE_MAX),
@@ -509,6 +563,7 @@ fn value_cell(
     width: f32,
     stored: Option<f64>,
     format: CellFormat<'_>,
+    string: Option<TuningString>,
     interactive: bool,
 ) -> (Rect, Option<f64>) {
     let Some(stored) = stored.filter(|value| value.is_finite()) else {
@@ -525,7 +580,7 @@ fn value_cell(
     let interactive = interactive && ui.is_enabled();
     let mut value = stored;
     let range = format.range();
-    let response = ui
+    let (response, input) = ui
         .allocate_ui_with_layout(
             vec2(width, TARGET),
             egui::Layout::left_to_right(egui::Align::Center),
@@ -533,8 +588,9 @@ fn value_cell(
                 ui.spacing_mut().interact_size = vec2(width, TARGET);
                 ui.spacing_mut().button_padding.x = 8.0;
                 ui.style_mut().drag_value_text_style = egui::TextStyle::Body;
-                let editing =
-                    interactive && ui.memory(|memory| memory.has_focus(ui.next_auto_id()));
+                let id = ui.next_auto_id();
+                let editing = interactive && ui.memory(|memory| memory.has_focus(id));
+                let provenance = DragValueInput::capture(ui, id);
                 let speed = match format {
                     CellFormat::Mix => 0.01,
                     _ => 1.0,
@@ -562,7 +618,8 @@ fn value_cell(
                         .set_char_range(Some(CCursorRange::two(CCursor::new(0), end)));
                     egui::TextEdit::store_state(ui.ctx(), response.id, state);
                 }
-                response
+                let input = provenance.classify(&response);
+                (response, input)
             },
         )
         .inner;
@@ -577,7 +634,23 @@ fn value_cell(
     } else {
         None
     };
+    if let Some(string) = string
+        && let Some(value) = changed
+        && let Some(widget) = format.widget(string, stored, value)
+    {
+        record(ui, widget, input);
+    }
     (response.rect, changed)
+}
+
+fn record(ui: &egui::Ui, widget: SharedWidget, input: WidgetInput) {
+    interaction::record(
+        ui.ctx(),
+        Endpoint::Variax,
+        widget,
+        input,
+        Disposition::Accepted,
+    );
 }
 
 fn cell(ui: &mut egui::Ui, width: f32, text: &str) {
@@ -676,21 +749,34 @@ fn accidentals(
 ) -> (Rect, Rect, bool, bool) {
     let enabled = panel.interactive && panel.transpose_enabled;
     let zero = scale_x(neck, 0);
-    let (flat, flattened) = place_symbol(
+    let flat = place_symbol(
         ui,
         Rect::from_center_size(Pos2::new(zero - 20.0, tools_y), Vec2::splat(TARGET)),
         "♭",
         enabled,
         "Lower every string by one semitone",
     );
-    let (sharp, sharpened) = place_symbol(
+    let sharp = place_symbol(
         ui,
         Rect::from_center_size(Pos2::new(zero + 20.0, tools_y), Vec2::splat(TARGET)),
         "♯",
         enabled,
         "Raise every string by one semitone",
     );
-    (flat, sharp, flattened, sharpened)
+    let flat_input = button_input(&flat);
+    let sharp_input = button_input(&sharp);
+    if let Some(input) = flat_input {
+        record(ui, SharedWidget::TuningFlatten, input);
+    }
+    if let Some(input) = sharp_input {
+        record(ui, SharedWidget::TuningSharpen, input);
+    }
+    (
+        flat.rect,
+        sharp.rect,
+        flat_input.is_some(),
+        sharp_input.is_some(),
+    )
 }
 
 fn place_symbol(
@@ -699,7 +785,7 @@ fn place_symbol(
     label: &str,
     enabled: bool,
     tip: &str,
-) -> (Rect, bool) {
+) -> egui::Response {
     let mut builder = egui::UiBuilder::new().id_salt(label).max_rect(rect).layout(
         egui::Layout::centered_and_justified(egui::Direction::TopDown),
     );
@@ -715,7 +801,7 @@ fn place_symbol(
         .on_hover_text(tip)
         .on_disabled_hover_text(tip);
     reveal_on_focus(&response);
-    (response.rect, enabled && response.clicked())
+    response
 }
 
 fn paint_neck(ui: &egui::Ui, neck: Rect, rows: &[LaidRow]) {
@@ -807,7 +893,14 @@ fn lane_input(
         if response.dragged()
             && let Some(pos) = pointer
         {
-            push_shift(&mut events, &mut drag, row.id, semitone_at(neck, pos.x));
+            push_shift(
+                ui,
+                &mut events,
+                &mut drag,
+                row.id,
+                semitone_at(neck, pos.x),
+                WidgetInput::Pointer,
+            );
             ui.data_mut(|data| data.insert_temp(id, drag));
         }
         if response.drag_stopped() || !ui.input(|input| input.pointer.primary_down()) {
@@ -820,27 +913,54 @@ fn lane_input(
         let mut drag = LaneDrag { last: current };
         events.push(TuningEvent::DragStarted { id: row.id });
         if let Some(pos) = pointer {
-            push_shift(&mut events, &mut drag, row.id, semitone_at(neck, pos.x));
+            push_shift(
+                ui,
+                &mut events,
+                &mut drag,
+                row.id,
+                semitone_at(neck, pos.x),
+                WidgetInput::Pointer,
+            );
         }
         ui.data_mut(|data| data.insert_temp(id, drag));
         return Some(events);
     }
-    if response.clicked()
+    if let Some(input) = button_input(&response)
         && let Some(pos) = pointer
     {
-        let semitones = semitone_at(neck, pos.x);
-        if semitones != current {
-            events.push(TuningEvent::Shift {
-                id: row.id,
-                semitones,
-            });
-        }
+        push_shift(
+            ui,
+            &mut events,
+            &mut LaneDrag { last: current },
+            row.id,
+            semitone_at(neck, pos.x),
+            input,
+        );
     }
     Some(events).filter(|events| !events.is_empty())
 }
 
-fn push_shift(events: &mut Vec<TuningEvent>, drag: &mut LaneDrag, id: usize, semitones: i32) {
+fn push_shift(
+    ui: &egui::Ui,
+    events: &mut Vec<TuningEvent>,
+    drag: &mut LaneDrag,
+    id: usize,
+    semitones: i32,
+    input: WidgetInput,
+) {
     if semitones != drag.last {
+        if let (Some(string), Some(new)) = (TuningString::from_index(id), Semitones::new(semitones))
+        {
+            record(
+                ui,
+                SharedWidget::TuningShiftLane {
+                    string,
+                    old: Semitones::new(drag.last),
+                    new,
+                },
+                input,
+            );
+        }
         drag.last = semitones;
         events.push(TuningEvent::Shift { id, semitones });
     }

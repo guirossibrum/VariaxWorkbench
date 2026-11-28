@@ -18,7 +18,12 @@
 
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Sense, Stroke, Vec2, vec2};
 
+use crate::session_log::{
+    Disposition, Endpoint, Pickup, PickupDegrees, PickupInches, SharedWidget,
+};
+
 use super::assets::{self, UiImage};
+use super::interaction::{self, WidgetInput};
 use super::theme::{BG, LINE, RADIUS_PANEL};
 
 /// Spank body art, and the art size the default placement uses.
@@ -892,7 +897,7 @@ fn interact(ui: &mut egui::Ui, gesture: &Gesture<'_>, events: &mut Vec<BodyEvent
         if response.dragged()
             && let Some(now) = pointer
         {
-            if let Some(event) = step_drag(&mut drag, now, fine) {
+            if let Some(event) = step_drag(ui, &mut drag, now, fine) {
                 events.push(event);
             }
             // Ctrl can rebase the angle without moving it. Keep that origin.
@@ -914,8 +919,12 @@ fn interact(ui: &mut egui::Ui, gesture: &Gesture<'_>, events: &mut Vec<BodyEvent
         if let Some(pos) = pos {
             if let Some((index, _)) = locate(pos, placed, pickups, alphas, placement, scale) {
                 events.push(BodyEvent::PickupClicked { index });
+                if let Some(pickup) = Pickup::from_index(index) {
+                    record(ui, SharedWidget::PickupSelect { pickup });
+                }
             } else if art_rect.contains(pos) {
                 events.push(BodyEvent::BodyClicked);
+                record(ui, SharedWidget::BodySelect);
             }
         }
     }
@@ -951,7 +960,7 @@ fn interact(ui: &mut egui::Ui, gesture: &Gesture<'_>, events: &mut Vec<BodyEvent
                 ),
             };
             events.push(BodyEvent::DragStarted { index, kind });
-            if let Some(event) = step_drag(&mut drag, now, fine) {
+            if let Some(event) = step_drag(ui, &mut drag, now, fine) {
                 events.push(event);
             }
             ui.data_mut(|data| data.insert_temp(id, drag));
@@ -969,10 +978,31 @@ fn interact(ui: &mut egui::Ui, gesture: &Gesture<'_>, events: &mut Vec<BodyEvent
         && let Some((index, _)) = locate(pos, placed, pickups, alphas, placement, scale)
     {
         events.push(BodyEvent::PickupToggled { index });
+        if let Some(pickup) = Pickup::from_index(index) {
+            let old = pickups[index].enabled;
+            record(
+                ui,
+                SharedWidget::PickupEnable {
+                    pickup,
+                    old,
+                    new: !old,
+                },
+            );
+        }
     }
 }
 
-fn step_drag(drag: &mut ActiveDrag, now: Pos2, fine: bool) -> Option<BodyEvent> {
+fn record(ui: &egui::Ui, widget: SharedWidget) {
+    interaction::record(
+        ui.ctx(),
+        Endpoint::Variax,
+        widget,
+        WidgetInput::Pointer,
+        Disposition::Accepted,
+    );
+}
+
+fn step_drag(ui: &egui::Ui, drag: &mut ActiveDrag, now: Pos2, fine: bool) -> Option<BodyEvent> {
     let total = now - drag.press;
     match drag.kind {
         DragKind::Move => {
@@ -985,6 +1015,18 @@ fn step_drag(drag: &mut ActiveDrag, now: Pos2, fine: bool) -> Option<BodyEvent> 
             if (inches - drag.reported_inches).abs() <= 1.0e-4 {
                 None
             } else {
+                if let (Some(pickup), Some(new)) =
+                    (Pickup::from_index(drag.index), PickupInches::new(inches))
+                {
+                    record(
+                        ui,
+                        SharedWidget::PickupPosition {
+                            pickup,
+                            old: PickupInches::new(drag.reported_inches),
+                            new,
+                        },
+                    );
+                }
                 drag.reported_inches = inches;
                 Some(BodyEvent::Moved {
                     index: drag.index,
@@ -1006,6 +1048,18 @@ fn step_drag(drag: &mut ActiveDrag, now: Pos2, fine: bool) -> Option<BodyEvent> 
             if (degrees - drag.reported_degrees).abs() <= 1.0e-4 {
                 None
             } else {
+                if let (Some(pickup), Some(new)) =
+                    (Pickup::from_index(drag.index), PickupDegrees::new(degrees))
+                {
+                    record(
+                        ui,
+                        SharedWidget::PickupAngle {
+                            pickup,
+                            old: PickupDegrees::new(drag.reported_degrees),
+                            new,
+                        },
+                    );
+                }
                 drag.reported_degrees = degrees;
                 Some(BodyEvent::Rotated {
                     index: drag.index,

@@ -1,4 +1,6 @@
 use super::*;
+use crate::session_log::Severity;
+use crate::ui::interaction::LogCapture;
 use egui::{Event, Pos2, Rect, Shape, Vec2};
 
 struct Harness {
@@ -437,6 +439,7 @@ fn compact_viewport_keeps_title_views_and_status_visible_at_both_densities() {
 
 #[test]
 fn view_preference_is_shared_and_persisted_without_session_actions() {
+    let log = LogCapture::new(Severity::Trace);
     let dir = tempfile::tempdir().unwrap();
     let preferences = dir.path().join("settings").join("editor-preferences.txt");
     let path = preferences.with_file_name("tuner-view.txt");
@@ -444,6 +447,7 @@ fn view_preference_is_shared_and_persisted_without_session_actions() {
     fs::write(&path, "unknown view").unwrap();
 
     let mut gui = Harness::new(vec2(740.0, 460.0));
+    log.attach(&gui.ctx);
     gui.popup = TunerPopup::with_preferences(Some(&preferences));
     let active = reading(TunerNote::Named("E"), Some(-12), gui.now);
     assert_labels(&gui.open(active), &["−12 cents"]);
@@ -455,6 +459,7 @@ fn view_preference_is_shared_and_persisted_without_session_actions() {
     assert_labels(&gui.open(active), &["−50¢"]);
     assert_eq!(gui.focus_index(), Some(1));
     let mut restarted = Harness::new(vec2(740.0, 460.0));
+    log.attach(&restarted.ctx);
     restarted.popup = TunerPopup::with_preferences(Some(&preferences));
     assert_labels(&restarted.open(active), &["−50¢"]);
 
@@ -466,4 +471,45 @@ fn view_preference_is_shared_and_persisted_without_session_actions() {
     );
     assert_eq!(restarted.action, None);
     assert_labels(&restarted.draw(active), &["−12 cents"]);
+    let (raw, rows) = log.finish();
+    assert!(!raw.contains("editor-preferences") && !raw.contains("tuner-view.txt"));
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(rows.iter().all(|row| row["endpoint"] == "podxt"
+        && row["action"]["id"] == "tuner_view"
+        && row["action"]["gesture"] == "choice"
+        && row["action"]["input"] == "keyboard"));
+    assert_eq!(rows[0]["disposition"], "applied");
+    assert_eq!(rows[0]["action"]["old"], "digital");
+    assert_eq!(rows[0]["action"]["new"], "analog");
+    assert_eq!(rows[1]["disposition"], "failed");
+    assert_eq!(rows[1]["action"]["old"], "analog");
+    assert_eq!(rows[1]["action"]["new"], "digital");
+}
+
+#[test]
+fn tuner_view_pointer_change_is_trace_and_does_not_duplicate_tuner_commands() {
+    for (level, expected_count) in [(Severity::Trace, 1), (Severity::Warn, 0)] {
+        let log = LogCapture::new(level);
+        let mut gui = Harness::new(vec2(740.0, 460.0));
+        log.attach(&gui.ctx);
+        let state = TunerState::Stopped;
+        let frame = gui.open(state);
+        let analog = visible_label(&frame, "Analog").unwrap().center();
+        gui.click(state, analog);
+        assert_eq!(gui.action, None);
+        gui.draw(state);
+        gui.click(state, analog);
+        assert_eq!(gui.action, None);
+        gui.key(state, Key::Escape, Modifiers::NONE);
+        assert_eq!(gui.action, Some(TunerAction::Dismiss));
+        let (_, rows) = log.finish();
+        assert_eq!(rows.len(), expected_count, "{rows:?}");
+        if let Some(row) = rows.first() {
+            assert_eq!(row["action"]["id"], "tuner_view");
+            assert_eq!(row["action"]["input"], "pointer");
+            assert_eq!(row["action"]["old"], "digital");
+            assert_eq!(row["action"]["new"], "analog");
+            assert_eq!(row["disposition"], "applied");
+        }
+    }
 }
