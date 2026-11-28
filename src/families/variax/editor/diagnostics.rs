@@ -70,12 +70,48 @@ pub(super) fn input(response: &egui::Response) -> WidgetInput {
     button_input(response).unwrap_or_else(|| {
         if response.dragged() || response.drag_started() || response.drag_stopped() {
             WidgetInput::Pointer
-        } else if response.has_focus() || response.lost_focus() {
+        } else if keyboard_input(response, |key| {
+            matches!(
+                key,
+                egui::Key::ArrowUp
+                    | egui::Key::ArrowDown
+                    | egui::Key::ArrowLeft
+                    | egui::Key::ArrowRight
+                    | egui::Key::Enter
+            )
+        }) {
             WidgetInput::Keyboard
         } else {
             WidgetInput::Other
         }
     })
+}
+
+pub(super) fn text_input(response: &egui::Response) -> WidgetInput {
+    if keyboard_input(response, |key| {
+        matches!(key, egui::Key::Backspace | egui::Key::Delete)
+    }) {
+        WidgetInput::Keyboard
+    } else {
+        WidgetInput::Other
+    }
+}
+
+fn keyboard_input(response: &egui::Response, key_matches: impl Fn(egui::Key) -> bool) -> bool {
+    use egui::{Event, Key};
+    (response.has_focus() || response.lost_focus())
+        && response.ctx.input(|input| {
+            input.focused
+                && !input.pointer.any_pressed()
+                && !input.key_pressed(Key::Tab)
+                && input.events.iter().any(|event| match event {
+                    Event::Text(_) => true,
+                    Event::Key {
+                        key, pressed: true, ..
+                    } => key_matches(*key),
+                    _ => false,
+                })
+        })
 }
 
 pub(super) fn button(response: &egui::Response, command: Command) -> bool {

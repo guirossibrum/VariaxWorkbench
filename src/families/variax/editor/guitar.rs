@@ -897,7 +897,7 @@ impl VariaxEditor {
             self.record_edit(
                 EditorAction::TextEdited {
                     field: TextField::Notes,
-                    input: WidgetInput::Keyboard,
+                    input: diagnostics::text_input(&response),
                 },
                 outcome,
             );
@@ -938,7 +938,7 @@ impl VariaxEditor {
         };
         let text_edit = EditorAction::TextEdited {
             field,
-            input: WidgetInput::Keyboard,
+            input: diagnostics::text_input(&response),
         };
         let limits = self
             .document
@@ -1122,7 +1122,19 @@ impl VariaxEditor {
         }
         let presets_clicked = output.events.contains(&TuningEvent::Presets);
         self.tuning_preset_menu(ui, output.presets, complete_pitch, presets_clicked);
-        for event in output.events {
+        let released = ui.input(|input| {
+            input.events.iter().rev().find_map(|event| match event {
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    ..
+                } => Some(*pos),
+                _ => None,
+            })
+        });
+        let mut events = output.events.into_iter().peekable();
+        while let Some(event) = events.next() {
             match event {
                 TuningEvent::Enable => {
                     let outcome = self.apply_change(|preset| preset.set_enabled(TUNING, !enabled));
@@ -1146,7 +1158,15 @@ impl VariaxEditor {
                     |old| old.map(|n| n.saturating_add(1).clamp(-12, 12)),
                     enabled,
                 ),
-                TuningEvent::Shift { id, semitones } => self.set_string_shift(id, semitones, false),
+                TuningEvent::Shift { id, semitones } => {
+                    // The shared neck can include a final sample immediately
+                    // before DragFinished. Apply the release in one place.
+                    let release_sample = released.is_some()
+                        && matches!(events.peek(), Some(TuningEvent::DragFinished { id: finished }) if *finished == id);
+                    if !release_sample {
+                        self.set_string_shift(id, semitones, false);
+                    }
+                }
                 TuningEvent::Mix { .. } | TuningEvent::Detune { .. } => {}
                 TuningEvent::DragStarted { id } => {
                     if self.tuning_parameter(PITCH + id as u32, 0)
@@ -1157,15 +1177,7 @@ impl VariaxEditor {
                     }
                 }
                 TuningEvent::DragFinished { id } => {
-                    if can_edit
-                        && let Some(pointer) = ui.input(|input| {
-                            input
-                                .pointer
-                                .button_released(egui::PointerButton::Primary)
-                                .then(|| input.pointer.interact_pos())
-                                .flatten()
-                        })
-                    {
+                    if can_edit && let Some(pointer) = released {
                         self.set_string_shift(id, semitone_at(output.neck, pointer.x), true);
                     }
                     self.neck_edit_trace = None;
@@ -1946,7 +1958,14 @@ mod tests {
         frame(&ctx, &mut app, vec![egui::Event::PointerMoved(mid)]);
         assert_eq!(offsets(&app)[0], 1);
         // No intermediate move: the release frame must apply the final marker.
-        frame(&ctx, &mut app, vec![pointer(final_pos, false)]);
+        frame(
+            &ctx,
+            &mut app,
+            vec![
+                pointer(final_pos, false),
+                egui::Event::PointerMoved(marker(7)),
+            ],
+        );
         assert_eq!(offsets(&app)[0], 6);
         app.variax_mut().undo();
         assert_eq!(offsets(&app)[0], -2);
