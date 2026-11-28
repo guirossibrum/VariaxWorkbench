@@ -65,7 +65,7 @@ fn compare_logged(
     prepare: impl Fn(Rc<RefCell<SimRig>>) -> (Box<dyn RigPort>, Script),
 ) -> (Vec<Value>, String) {
     let folder = tempfile::tempdir().unwrap();
-    let (log, guard) = SessionLog::open(Some(folder.path().to_owned()), level);
+    let (log, guard) = SessionLog::open_lossless_for_test(Some(folder.path().to_owned()), level);
     let execute = |logging| {
         with_test_utc(FIXED_TIME, || {
             let rig = SimRig::shared(faults.clone());

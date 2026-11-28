@@ -306,7 +306,8 @@ mod logging_tests {
         for (identity_timeout, metadata_timeout) in [(false, false), (false, true), (true, false)] {
             let read_succeeded = !identity_timeout && !metadata_timeout;
             let temp = tempfile::tempdir().unwrap();
-            let (log, guard) = SessionLog::open(Some(temp.path().into()), Severity::Trace);
+            let (log, guard) =
+                SessionLog::open_lossless_for_test(Some(temp.path().into()), Severity::Trace);
             let script = if identity_timeout {
                 vec![(Identity, None)]
             } else {

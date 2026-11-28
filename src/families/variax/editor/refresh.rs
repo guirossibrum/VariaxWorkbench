@@ -1503,7 +1503,8 @@ pub(super) mod tests {
 
         let (ctx, mut app) = app();
         let folder = tempfile::tempdir().unwrap();
-        let (log, guard) = SessionLog::open(Some(folder.path().to_owned()), Severity::Trace);
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(folder.path().to_owned()), Severity::Trace);
         let editor = app.variax_mut();
         editor.change(|preset| preset.rename("Private edit"));
         attach_macos(editor, 984);
@@ -1589,7 +1590,8 @@ pub(super) mod tests {
 
         let (ctx, mut app) = app();
         let folder = tempfile::tempdir().unwrap();
-        let (log, guard) = SessionLog::open(Some(folder.path().to_owned()), Severity::Trace);
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(folder.path().to_owned()), Severity::Trace);
         let editor = app.variax_mut();
         editor.document = None;
         editor.source_path = None;

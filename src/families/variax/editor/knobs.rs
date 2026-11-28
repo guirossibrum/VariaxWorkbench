@@ -277,7 +277,8 @@ mod tests {
 
         let (ctx, mut app) = app();
         let folder = tempfile::tempdir().unwrap();
-        let (log, guard) = SessionLog::open(Some(folder.path().to_owned()), Severity::Trace);
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(folder.path().to_owned()), Severity::Trace);
         diagnostics::with_log(&log, || {
             frame(&ctx, &mut app, vec![]);
             click_text(&ctx, &mut app, "Controls");

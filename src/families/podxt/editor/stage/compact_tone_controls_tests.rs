@@ -625,7 +625,7 @@ fn file_widgets_log_committed_values_and_skip_cancelled_edits() {
     let initial_drive = get(&tone.table_controls(0), "DRIVE").unwrap().bits.unwrap();
     let mut gui = StageGui::new(VIEWPORTS[0], vec![tone]);
     let dir = tempfile::tempdir().unwrap();
-    let (log, guard) = SessionLog::open(Some(dir.path().into()), Severity::Trace);
+    let (log, guard) = SessionLog::open_lossless_for_test(Some(dir.path().into()), Severity::Trace);
     diagnostics::use_log(&gui.ctx, log.clone());
 
     let start = gui.app.podxt().pod_buttons["stage-drive"].center();
@@ -740,7 +740,7 @@ fn mixed_input_widget_provenance_uses_the_acting_widget() {
         .unwrap();
     let mut gui = StageGui::new(VIEWPORTS[0], vec![tone]);
     let dir = tempfile::tempdir().unwrap();
-    let (log, guard) = SessionLog::open(Some(dir.path().into()), Severity::Trace);
+    let (log, guard) = SessionLog::open_lossless_for_test(Some(dir.path().into()), Severity::Trace);
     diagnostics::use_log(&gui.ctx, log.clone());
 
     gui.click("1x12 Blackface");

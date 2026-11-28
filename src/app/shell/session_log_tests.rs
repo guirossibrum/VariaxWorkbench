@@ -159,7 +159,7 @@ fn help_diagnostics_handles_cancel_collision_and_destination_failure() {
     let mut app = empty_shell(&ctx);
     let root = tempfile::tempdir().unwrap();
     let folder = root.path().join("logs");
-    let (log, guard) = SessionLog::open(Some(folder.clone()), Severity::Trace);
+    let (log, guard) = SessionLog::open_lossless_for_test(Some(folder.clone()), Severity::Trace);
     app.session_log_panel.use_log(log.clone());
     let existing = root.path().join("existing.jsonl");
     let missing = root.path().join("missing").join("export.jsonl");
@@ -227,7 +227,7 @@ fn help_diagnostics_folder_open_failure_is_correlated_without_logging_the_path()
     let root = tempfile::tempdir().unwrap();
     let folder = root.path().join("private-log-folder");
     let moved = root.path().join("moved");
-    let (log, guard) = SessionLog::open(Some(folder.clone()), Severity::Trace);
+    let (log, guard) = SessionLog::open_lossless_for_test(Some(folder.clone()), Severity::Trace);
     app.session_log_panel.use_log(log.clone());
     open_from_help(&mut app, &ctx);
     wait_for_visible(&mut app, &ctx, "Recording to the session log.");
@@ -288,7 +288,8 @@ fn home_open_and_shortcut_log_picker_admission_cancel_and_failure_without_privat
     let ctx = egui::Context::default();
     let mut app = empty_shell(&ctx);
     let root = tempfile::tempdir().unwrap();
-    let (log, guard) = SessionLog::open(Some(root.path().join("logs")), Severity::Trace);
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(root.path().join("logs")), Severity::Trace);
     app.session_log_panel.use_log(log.clone());
     let private_path = root.path().join("private-guitar-preset-320.vwm");
     let ready = Rc::new(Cell::new(false));
@@ -364,7 +365,8 @@ fn in_editor_shortcuts_keep_the_tab_and_record_open_and_save_as_picker_cancellat
     let ctx = egui::Context::default();
     let mut app = empty_shell(&ctx);
     let root = tempfile::tempdir().unwrap();
-    let (log, guard) = SessionLog::open(Some(root.path().join("logs")), Severity::Trace);
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(root.path().join("logs")), Severity::Trace);
     app.session_log_panel.use_log(log.clone());
     app.new_tab(registry::LEGACY_STARTUP);
     let tab = app.tabs.active;

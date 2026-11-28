@@ -7,6 +7,9 @@ mod backup_import;
 #[cfg(any(feature = "usb", feature = "gui"))]
 pub use backup_import::BackupBundle;
 
+#[cfg(all(test, any(feature = "usb", feature = "gui")))]
+pub(crate) mod synthetic_backup;
+
 #[derive(Clone, Debug)]
 pub struct Bank {
     pub name: String,

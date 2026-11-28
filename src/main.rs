@@ -1,3 +1,6 @@
+// Desktop unit tests live in the library test harness.
+#![cfg(not(test))]
+
 mod cli;
 #[cfg(feature = "gui")]
 #[path = "gui.rs"]

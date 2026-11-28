@@ -44,10 +44,46 @@ enum Message {
 
 pub type Export = Receiver<io::Result<()>>;
 
+enum QueueSender {
+    Bounded(SyncSender<Message>),
+    #[cfg(test)]
+    Lossless(mpsc::Sender<Message>),
+}
+
+impl QueueSender {
+    fn send(&self, message: Message) -> Result<(), io::ErrorKind> {
+        match self {
+            Self::Bounded(sender) => sender.send(message),
+            #[cfg(test)]
+            Self::Lossless(sender) => sender.send(message),
+        }
+        .map_err(|_| io::ErrorKind::NotConnected)
+    }
+
+    fn try_send(&self, message: Message) -> Result<(), io::ErrorKind> {
+        match self {
+            Self::Bounded(sender) => sender.try_send(message).map_err(|error| match error {
+                TrySendError::Full(_) => io::ErrorKind::WouldBlock,
+                TrySendError::Disconnected(_) => io::ErrorKind::NotConnected,
+            }),
+            #[cfg(test)]
+            Self::Lossless(_) => self.send(message),
+        }
+    }
+
+    fn counts_as_routine(&self, severity: Severity) -> bool {
+        #[cfg(test)]
+        if matches!(self, Self::Lossless(_)) {
+            return false;
+        }
+        severity < Severity::Info
+    }
+}
+
 struct Inner {
     level: Severity,
     status: Mutex<LogStatus>,
-    sender: SyncSender<Message>,
+    sender: QueueSender,
     routine_pending: AtomicUsize,
     dropped: [AtomicU64; 6],
     accepting: AtomicBool,
@@ -160,6 +196,26 @@ impl SessionLog {
     /// The desktop uses [start] to select and publish its process-wide sink.
     pub fn open(folder: Option<PathBuf>, level: Severity) -> (Self, SessionGuard) {
         let (log, receiver) = Self::channel(folder.clone(), level);
+        Self::start_writer(log, folder, receiver)
+    }
+
+    /// Capture every record admitted by the severity filter for assertions.
+    /// Fixtures that exercise production queue or file limits use the bounded sink.
+    #[cfg(test)]
+    pub fn open_lossless_for_test(
+        folder: Option<PathBuf>,
+        level: Severity,
+    ) -> (Self, SessionGuard) {
+        let (sender, receiver) = mpsc::channel();
+        let log = Self::with_sender(folder.clone(), level, QueueSender::Lossless(sender));
+        Self::start_writer(log, folder, receiver)
+    }
+
+    fn start_writer(
+        log: Self,
+        folder: Option<PathBuf>,
+        receiver: Receiver<Message>,
+    ) -> (Self, SessionGuard) {
         let mut guard = SessionGuard {
             log: log.clone(),
             worker: None,
@@ -192,7 +248,12 @@ impl SessionLog {
 
     fn channel(folder: Option<PathBuf>, level: Severity) -> (Self, Receiver<Message>) {
         let (sender, receiver) = mpsc::sync_channel(QUEUE_CAPACITY);
-        let log = Self(Arc::new(Inner {
+        let log = Self::with_sender(folder, level, QueueSender::Bounded(sender));
+        (log, receiver)
+    }
+
+    fn with_sender(folder: Option<PathBuf>, level: Severity, sender: QueueSender) -> Self {
+        Self(Arc::new(Inner {
             level,
             status: Mutex::new(LogStatus {
                 level,
@@ -204,8 +265,7 @@ impl SessionLog {
             routine_pending: AtomicUsize::new(0),
             dropped: Default::default(),
             accepting: AtomicBool::new(true),
-        }));
-        (log, receiver)
+        }))
     }
 
     pub fn status(&self) -> LogStatus {
@@ -228,13 +288,7 @@ impl SessionLog {
         self.0
             .sender
             .try_send(Message::Export(destination, reply))
-            .map_err(|error| {
-                let kind = match error {
-                    TrySendError::Full(_) => io::ErrorKind::WouldBlock,
-                    TrySendError::Disconnected(_) => io::ErrorKind::NotConnected,
-                };
-                io::Error::from(kind)
-            })?;
+            .map_err(io::Error::from)?;
         Ok(response)
     }
 
@@ -259,7 +313,7 @@ impl SessionLog {
         if severity < self.0.level || !self.accepting() {
             return;
         }
-        let routine = severity < Severity::Info;
+        let routine = self.0.sender.counts_as_routine(severity);
         let dropped = &self.0.dropped[severity as usize];
         if routine
             && self
@@ -285,7 +339,7 @@ impl SessionLog {
             if routine {
                 self.0.routine_pending.fetch_sub(1, Ordering::Relaxed);
             }
-            if matches!(error, TrySendError::Full(_)) {
+            if error == io::ErrorKind::WouldBlock {
                 dropped.fetch_add(1, Ordering::Relaxed);
             }
         }
@@ -306,6 +360,10 @@ impl SessionLog {
             status.path = Some(writer.path.clone());
             status.state = SinkState::Recording;
         }
+        #[cfg(test)]
+        {
+            writer.lossless = matches!(self.0.sender, QueueSender::Lossless(_));
+        }
         prune(folder, &writer.path);
         if self
             .write_milestone(&mut writer, Event::SessionStarted)
@@ -318,7 +376,7 @@ impl SessionLog {
         while let Ok(message) = receiver.recv() {
             let report = match &message {
                 Message::Record(record) => {
-                    if record.severity < Severity::Info {
+                    if self.0.sender.counts_as_routine(record.severity) {
                         self.0.routine_pending.fetch_sub(1, Ordering::Relaxed);
                     }
                     since_report += 1;
@@ -388,6 +446,8 @@ struct Writer {
     buffer: Vec<u8>,
     bytes: usize,
     limited: bool,
+    #[cfg(test)]
+    lossless: bool,
 }
 
 impl Writer {
@@ -416,10 +476,17 @@ impl Writer {
             buffer: Vec::with_capacity(512),
             bytes: 0,
             limited: false,
+            #[cfg(test)]
+            lossless: false,
         })
     }
 
     fn write(&mut self, record: Record) -> io::Result<()> {
+        #[cfg(test)]
+        if self.lossless {
+            self.encode(record)?;
+            return self.append();
+        }
         if self.limited && record.severity < Severity::Warn {
             return Ok(());
         }
@@ -677,6 +744,33 @@ mod tests {
                 "trace": 70, "debug": 32, "info": 0, "warn": 0, "error": 0, "critical": 0
             })
         );
+    }
+
+    #[test]
+    fn lossless_capture_keeps_all_routine_records_past_the_production_limits() {
+        let directory = tempfile::tempdir().unwrap();
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(directory.path().into()), Severity::Trace);
+        let pairs = 16_384;
+        for _ in 0..pairs {
+            for severity in [Severity::Trace, Severity::Debug] {
+                log.record(
+                    severity,
+                    Endpoint::Workbench,
+                    None,
+                    None,
+                    Event::SessionStarted,
+                );
+            }
+        }
+        drop(guard);
+
+        let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+        assert!(text.len() > FILE_LIMIT);
+        assert_eq!(text.matches(r#""severity":"TRACE""#).count(), pairs);
+        assert_eq!(text.matches(r#""severity":"DEBUG""#).count(), pairs);
+        assert!(!text.contains(r#""category":"queue_overflow""#));
+        assert!(!text.contains(r#""category":"size_limit""#));
     }
 
     #[test]

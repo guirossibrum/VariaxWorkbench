@@ -186,11 +186,8 @@ fn editor_metadata(metadata: &variax::PresetMetadata) -> PresetMetadata {
 }
 
 #[cfg(test)]
-#[path = "synthetic_backup.rs"]
-mod synthetic_backup;
-
-#[cfg(test)]
 mod tests {
+    use super::super::synthetic_backup;
     use super::*;
     use crate::{
         document::{EditorDocument, save_new},

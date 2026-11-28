@@ -184,7 +184,8 @@ fn slider_frames_log_each_value_and_keep_preview_coalescing() {
     let (mut worker, traffic) = fake_worker(root.path(), false);
     until(&mut worker, |worker| worker.draft.is_some());
     let original_value = worker.draft.as_ref().unwrap().values[0];
-    let (log, guard) = SessionLog::open(Some(root.path().join("data")), Severity::Trace);
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(root.path().join("data")), Severity::Trace);
     let trace = Operation::with_log(&log, Endpoint::Variax);
     let ctx = egui::Context::default();
     let mut app = crate::editor::Workbench::with_context(&ctx, None, PathBuf::new(), None);

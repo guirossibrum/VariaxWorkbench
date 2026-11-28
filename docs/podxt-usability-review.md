@@ -192,7 +192,7 @@ Run the two scripted cases without a device:
 ```sh
 cargo test --offline --all-features --manifest-path crates/line6-devices/Cargo.toml \
   interface_zero_timeout_cannot_distinguish_a_late_packet_from_silence
-cargo test --offline --all-features --bin variax-workbench-gui \
+cargo test --offline --all-features --lib \
   sidebar_checks_the_addressed_slot_after_a_quiet_mac_follow_release
 ```
 

@@ -1822,7 +1822,8 @@ fn family_help_logs_link_and_repository_refresh_without_checkout_details() {
 
     let ctx = egui::Context::default();
     let folder = tempfile::tempdir().unwrap();
-    let (log, guard) = SessionLog::open(Some(folder.path().to_owned()), Severity::Trace);
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(folder.path().to_owned()), Severity::Trace);
     let frame = |events| {
         ctx.run(
             egui::RawInput {

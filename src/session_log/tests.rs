@@ -84,7 +84,8 @@ fn unavailable_log_folder_does_not_prevent_operation_events_from_returning() {
 #[test]
 fn recall_facts_accept_only_bounded_control_differences() {
     let temp = tempfile::tempdir().unwrap();
-    let (log, guard) = SessionLog::open(Some(temp.path().join("logs")), Severity::Trace);
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(temp.path().join("logs")), Severity::Trace);
     let op = Operation::with_log(&log, Endpoint::Podxt);
     let source = PodxtChannel::new(4);
     let target = PodxtChannel::new(7).unwrap();
@@ -224,7 +225,8 @@ fn dial_queue_fixture_coalesces_then_sends_and_verifies_under_one_operation() {
     }
 
     let directory = tempfile::tempdir().unwrap();
-    let (log, guard) = SessionLog::open(Some(directory.path().into()), Severity::Trace);
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(directory.path().into()), Severity::Trace);
     let operation = Operation::with_log(&log, Endpoint::Podxt);
 
     // The future editor adapter reports the incoming values, the one replaced
@@ -301,7 +303,8 @@ fn podxt_control_identifiers_are_unique_and_include_split_value_metadata() {
     }
 
     let temp = tempfile::tempdir().unwrap();
-    let (log, guard) = SessionLog::open(Some(temp.path().join("logs")), Severity::Trace);
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(temp.path().join("logs")), Severity::Trace);
     let op = Operation::with_log(&log, Endpoint::Podxt);
     op.podxt_control(
         LiveControl::Additional(Setting::Tempo),
@@ -336,8 +339,10 @@ fn connection_events_link_retry_cause_and_complete_fetch_within_one_session() {
 
     let folder = tempfile::tempdir().unwrap();
     let private_dir = folder.path().join("PRIVATE-DATA-LOCATION");
-    let (log, guard) = SessionLog::open(Some(private_dir.clone()), Severity::Trace);
-    let (other_log, other_guard) = SessionLog::open(Some(private_dir), Severity::Trace);
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(private_dir.clone()), Severity::Trace);
+    let (other_log, other_guard) =
+        SessionLog::open_lossless_for_test(Some(private_dir), Severity::Trace);
     let root = Operation::with_log(&log, Endpoint::Workbench);
     let route = ConnectionRoute::LinuxVariaxViaPodxtUsb;
     root.connection(route, ConnectionStage::Startup, ConnectionOutcome::Started);
@@ -503,7 +508,8 @@ fn scoped_observer_keeps_requested_packets_and_release_without_idle_poll_noise()
     }
 
     let directory = tempfile::tempdir().unwrap();
-    let (log, guard) = SessionLog::open(Some(directory.path().into()), Severity::Trace);
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(directory.path().into()), Severity::Trace);
     let root = Operation::with_log(&log, Endpoint::Workbench);
     let operation = root.child(Endpoint::Podxt);
     operation.observe_device(|| {
@@ -573,7 +579,8 @@ fn scoped_observer_keeps_requested_packets_and_release_without_idle_poll_noise()
 #[test]
 fn variax_editor_records_typed_input_and_disposition_without_text() {
     let directory = tempfile::tempdir().unwrap();
-    let (log, guard) = SessionLog::open(Some(directory.path().into()), Severity::Trace);
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(directory.path().into()), Severity::Trace);
     let operation = Operation::with_log(&log, Endpoint::Variax);
     operation.variax_editor(
         EditorAction::TextEdited {
@@ -615,7 +622,8 @@ fn variax_transport_serializes_bounded_family_facts_and_keeps_checked_route() {
     };
 
     let directory = tempfile::tempdir().unwrap();
-    let (log, guard) = SessionLog::open(Some(directory.path().into()), Severity::Trace);
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(directory.path().into()), Severity::Trace);
     let operation = Operation::with_log(&log, Endpoint::Variax);
     let transport = |facts, outcome| Observation {
         stage: Stage::Variax(facts),
@@ -687,7 +695,8 @@ fn podxt_command_schema_keeps_selection_and_redacted_outcomes_under_one_operatio
     use line6_devices::family::podxt::{BankKind, Location};
 
     let temp = tempfile::tempdir().unwrap();
-    let (log, guard) = SessionLog::open(Some(temp.path().join("logs")), Severity::Trace);
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(temp.path().join("logs")), Severity::Trace);
     let parent = Operation::with_log(&log, Endpoint::Podxt);
     let operation = parent.child(Endpoint::Podxt);
     let keyboard = PodxtCommandInput::from(WidgetInput::Keyboard);

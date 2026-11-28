@@ -1,3 +1,6 @@
+// Desktop unit tests live in the library test harness.
+#![cfg(not(test))]
+
 #[path = "../src/gui.rs"]
 mod editor;
 mod launcher;

@@ -983,7 +983,8 @@ fn backspace_reviews_previous_results_and_c_resumes_the_same_card() {
     let (mut wizard, replies) = wired(Prompt::Card(pending, Mode::Practice, None));
     use crate::session_log::{Endpoint, Operation, SessionLog, Severity};
     let folder = tempfile::tempdir().unwrap();
-    let (log, guard) = SessionLog::open(Some(folder.path().into()), Severity::Trace);
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(folder.path().into()), Severity::Trace);
     let operation = Operation::with_log(&log, Endpoint::RigCheck);
     let operation_id = serde_json::json!(operation.id());
     let _scope = diagnostics::enter(operation, diagnostics::Phase::Catalogue, Some(pending));
@@ -1290,7 +1291,8 @@ fn report_picker_frames_record_cancel_and_parse_failure_without_private_paths() 
     let reports = tempfile::tempdir().unwrap();
     let private = reports.path().join("private-report-name.txt");
     std::fs::write(&private, "private report contents").unwrap();
-    let (log, guard) = SessionLog::open(Some(folder.path().into()), Severity::Trace);
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(folder.path().into()), Severity::Trace);
     let active = Active::local(&log);
     let mut app = App::new(reports.path().into(), None, None, |_, _, _| {
         panic!("reviewing a report cannot start a run")
@@ -1355,7 +1357,8 @@ fn report_save_records_outcome_and_preserves_the_first_copy() {
     use serde_json::Value;
 
     let folder = tempfile::tempdir().unwrap();
-    let (log, guard) = SessionLog::open(Some(folder.path().into()), Severity::Trace);
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(folder.path().into()), Severity::Trace);
     let active = Active::local(&log);
     let private = folder.path().join("private-destination.txt");
     let save = |report, choice| save_dialog(report, Some(&active), || choice);

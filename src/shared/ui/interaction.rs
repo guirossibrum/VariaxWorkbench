@@ -180,7 +180,7 @@ pub(super) struct LogCapture {
 impl LogCapture {
     pub(super) fn new(level: crate::session_log::Severity) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let (log, guard) = SessionLog::open(Some(dir.path().into()), level);
+        let (log, guard) = SessionLog::open_lossless_for_test(Some(dir.path().into()), level);
         Self {
             _dir: dir,
             log,

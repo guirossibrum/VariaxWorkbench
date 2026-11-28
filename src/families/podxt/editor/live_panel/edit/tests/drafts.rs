@@ -413,7 +413,8 @@ fn dispatcher_replays_a_retained_draft_for_app_and_footswitch_selection() {
         use variax_workbench::session_log::{SessionLog, Severity};
         let mut f = Fixture::new();
         let log_dir = tempfile::tempdir().unwrap();
-        let (sink, guard) = SessionLog::open(Some(log_dir.path().join("log")), Severity::Trace);
+        let (sink, guard) =
+            SessionLog::open_lossless_for_test(Some(log_dir.path().join("log")), Severity::Trace);
         f.panel.editor.use_session_log(sink.clone());
         f.panel.editor.accept_follow(f.draft.clone());
         f.panel.accept_editor_read(f.draft.clone(), &f.ctx);

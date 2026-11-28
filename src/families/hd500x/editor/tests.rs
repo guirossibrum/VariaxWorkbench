@@ -4931,8 +4931,10 @@ fn session_log_records_actual_hd_button_switch_and_drag_without_repaint_events()
     let (context, mut app) = app();
     context.style_mut(|style| style.animation_time = 0.0);
     let temp = tempfile::tempdir().unwrap();
-    let (log, guard) =
-        session_log::SessionLog::open(Some(temp.path().join("logs")), session_log::Severity::Trace);
+    let (log, guard) = session_log::SessionLog::open_lossless_for_test(
+        Some(temp.path().join("logs")),
+        session_log::Severity::Trace,
+    );
     app.hd_mut().session_log = Some(log.clone());
     app.dialogs = Box::new(FakeDialogs {
         pod_open: [None].into(),
@@ -5052,7 +5054,8 @@ fn hd_file_frames_log_pointer_keyboard_and_picker_outcomes_with_identical_saved_
         std::fs::write(&source, &original).unwrap();
         std::fs::write(&invalid, b"private-invalid-content").unwrap();
         std::fs::write(&collision, b"private-existing-content").unwrap();
-        let (log, guard) = session_log::SessionLog::open(Some(temp.path().join("logs")), level);
+        let (log, guard) =
+            session_log::SessionLog::open_lossless_for_test(Some(temp.path().join("logs")), level);
         app.hd_mut().session_log = Some(log.clone());
         app.session_log_panel.use_log(log.clone());
         app.dialogs = Box::new(FakeDialogs {
@@ -5238,8 +5241,10 @@ fn hd_staged_choices_log_close_decisions_and_ignore_disabled_options() {
     let (context, mut app) = app();
     context.style_mut(|style| style.animation_time = 0.0);
     let temp = tempfile::tempdir().unwrap();
-    let (log, guard) =
-        session_log::SessionLog::open(Some(temp.path().into()), session_log::Severity::Trace);
+    let (log, guard) = session_log::SessionLog::open_lossless_for_test(
+        Some(temp.path().into()),
+        session_log::Severity::Trace,
+    );
     app.hd_mut().session_log = Some(log.clone());
 
     let nonfinite = sample_hd_type8_preset(0, 3, 0x7fc0_beef);
@@ -5291,8 +5296,10 @@ fn hd_staged_choices_log_close_decisions_and_ignore_disabled_options() {
 fn hd_bundle_frames_log_extraction_and_keep_the_parent_bytes() {
     let (context, mut app) = app();
     let temp = tempfile::tempdir().unwrap();
-    let (log, guard) =
-        session_log::SessionLog::open(Some(temp.path().into()), session_log::Severity::Trace);
+    let (log, guard) = session_log::SessionLog::open_lossless_for_test(
+        Some(temp.path().into()),
+        session_log::Severity::Trace,
+    );
     app.hd_mut().session_log = Some(log.clone());
 
     let preset = sample_hd_editor_preset();

@@ -446,7 +446,8 @@ mod tests {
         use serde_json::Value;
 
         let folder = tempfile::tempdir().unwrap();
-        let (log, guard) = SessionLog::open(Some(folder.path().into()), Severity::Trace);
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(folder.path().into()), Severity::Trace);
         let active = Active::local(&log);
         let target = folder.path().join("private-copy.txt");
         let input = format!("\n{}\n", target.display());

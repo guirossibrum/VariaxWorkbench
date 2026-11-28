@@ -136,7 +136,8 @@ fn read_with_log(
 fn diagnostics_recovers_after_a_timeout_and_discards_a_late_dump_before_resending() {
     use variax_workbench::session_log::{Endpoint, Operation, SessionLog, Severity};
     let folder = tempfile::tempdir().unwrap();
-    let (sink, guard) = SessionLog::open(Some(folder.path().join("logs")), Severity::Trace);
+    let (sink, guard) =
+        SessionLog::open_lossless_for_test(Some(folder.path().join("logs")), Severity::Trace);
     let operation = Operation::with_log(&sink, Endpoint::Podxt);
     let pending = AtomicBool::new(false);
     let wanted = tone(b"Fresh current");
@@ -472,7 +473,8 @@ fn library_retries_only_the_missing_address_and_continues_after_the_guard() {
 fn library_stops_after_three_missing_dumps_at_one_address() {
     use variax_workbench::session_log::{Endpoint, Operation, SessionLog, Severity};
     let folder = tempfile::tempdir().unwrap();
-    let (sink, guard) = SessionLog::open(Some(folder.path().join("logs")), Severity::Trace);
+    let (sink, guard) =
+        SessionLog::open_lossless_for_test(Some(folder.path().join("logs")), Severity::Trace);
     let operation = Operation::with_log(&sink, Endpoint::Podxt);
     let first = Location::new(BankKind::Tones, 0).unwrap();
     let pending = AtomicBool::new(false);

@@ -1553,7 +1553,8 @@ fn device_check_auxiliary_actions_correlate_consent_picker_wire_and_release() {
     assert!(app.verified_backup_guitar().is_some());
 
     let root = tempfile::tempdir().unwrap();
-    let (log, guard) = SessionLog::open(Some(root.path().join("logs")), Severity::Trace);
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(root.path().join("logs")), Severity::Trace);
     app.session_log_panel.use_log(log.clone());
     app.dialogs = Box::new(FakeDialogs {
         folder: [
@@ -2749,7 +2750,8 @@ fn completed_startup_card_opens_its_editor_and_keeps_background_sync_and_edits()
         ..
     } = startup_rig_with_fake_downloads();
     let root = tempfile::tempdir().unwrap();
-    let (log, guard) = SessionLog::open(Some(root.path().join("logs")), Severity::Trace);
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(root.path().join("logs")), Severity::Trace);
     app.session_log_panel.use_log(log.clone());
     let pod_tab = entries(&app)[0].1;
     pod.borrow_mut().update = Some(Finished(Ok(())));
@@ -2818,7 +2820,8 @@ fn opening_the_recovered_startup_editor_dismisses_finished_progress() {
     use tabs::SyncUpdate::Finished;
     use variax_workbench::session_log::{SessionLog, Severity};
     let folder = tempfile::tempdir().unwrap();
-    let (log, guard) = SessionLog::open(Some(folder.path().to_owned()), Severity::Trace);
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(folder.path().to_owned()), Severity::Trace);
     let StartupRig {
         ctx,
         mut app,
@@ -3015,7 +3018,8 @@ fn cancelling_startup_guitar_identity_retry_stops_the_automatic_queue() {
     use tabs::{SyncRetry, SyncUpdate};
     use variax_workbench::session_log::{SessionLog, Severity};
     let folder = tempfile::tempdir().unwrap();
-    let (log, guard) = SessionLog::open(Some(folder.path().to_owned()), Severity::Trace);
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(folder.path().to_owned()), Severity::Trace);
     let StartupRig {
         ctx,
         mut app,
@@ -4023,7 +4027,8 @@ fn logging_startup_skip_records_one_cancellation_without_an_extra_device_read() 
         guitar,
     } = startup_rig_with_fake_downloads();
     let root = tempfile::tempdir().unwrap();
-    let (log, guard) = SessionLog::open(Some(root.path().join("logs")), Severity::Trace);
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(root.path().join("logs")), Severity::Trace);
     app.session_log_panel.use_log(log.clone());
 
     click_sync_label(&ctx, &mut app, "Skip");
@@ -4065,7 +4070,8 @@ fn logging_manual_detect_cancel_does_not_schedule_a_scan_on_the_fake_source() {
 
     let (ctx, mut app, source) = fixture();
     let root = tempfile::tempdir().unwrap();
-    let (log, guard) = SessionLog::open(Some(root.path().join("logs")), Severity::Trace);
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(root.path().join("logs")), Severity::Trace);
     app.session_log_panel.use_log(log.clone());
     tick(&ctx, &mut app);
     app.next_detection = Instant::now() + Duration::from_secs(60);
@@ -4104,7 +4110,8 @@ fn logging_progress_close_records_only_the_enabled_manual_click() {
 
     let (ctx, mut app, source) = fixture();
     let root = tempfile::tempdir().unwrap();
-    let (log, guard) = SessionLog::open(Some(root.path().join("logs")), Severity::Trace);
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(root.path().join("logs")), Severity::Trace);
     app.session_log_panel.use_log(log.clone());
     app.next_detection = Instant::now() + Duration::from_secs(60);
 

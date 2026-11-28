@@ -2052,7 +2052,8 @@ mod tests {
     ) {
         use variax_workbench::session_log::{SessionLog, Severity};
 
-        let (log, guard) = SessionLog::open(Some(folder.to_owned()), Severity::Trace);
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(folder.to_owned()), Severity::Trace);
         app.session_log_panel.use_log(log.clone());
         (log, guard)
     }
@@ -2523,7 +2524,8 @@ mod tests {
         use variax_workbench::session_log::{SessionLog, Severity};
 
         let dir = tempfile::tempdir().unwrap();
-        let (log, guard) = SessionLog::open(Some(dir.path().join("logs")), Severity::Trace);
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(dir.path().join("logs")), Severity::Trace);
         let (context, mut app, release) = delayed_identity(false, &log);
         recording_frame(&context, &mut app, vec![]);
         assert!(app.device_check_visible.contains("Step 2 is running"));
@@ -2639,7 +2641,8 @@ mod tests {
         use variax_workbench::session_log::{SessionLog, Severity};
 
         let dir = tempfile::tempdir().unwrap();
-        let (log, guard) = SessionLog::open(Some(dir.path().join("logs")), Severity::Trace);
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(dir.path().join("logs")), Severity::Trace);
         let (context, mut app, release) = delayed_identity(false, &log);
         recording_frame(&context, &mut app, vec![]);
         let window = context
@@ -2679,7 +2682,8 @@ mod tests {
 
         for native_close in [false, true] {
             let dir = tempfile::tempdir().unwrap();
-            let (log, guard) = SessionLog::open(Some(dir.path().join("logs")), Severity::Trace);
+            let (log, guard) =
+                SessionLog::open_lossless_for_test(Some(dir.path().join("logs")), Severity::Trace);
             let (context, mut app, release) = delayed_identity(true, &log);
             let mut input = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 8000.0))),

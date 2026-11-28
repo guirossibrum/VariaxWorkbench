@@ -89,7 +89,8 @@ fn store_holds_the_rig_lock_and_cancellation_ends_before_the_first_write() {
     let mut store = vec![0xf0, 0, 1, 0x0c, 3, 0x71, 0x0a, 0x01, 0x40];
     store.extend_from_slice(&raw[7..]);
     use variax_workbench::session_log::{Endpoint, SessionLog, Severity};
-    let (sink, guard) = SessionLog::open(Some(root.path().join("logs")), Severity::Trace);
+    let (sink, guard) =
+        SessionLog::open_lossless_for_test(Some(root.path().join("logs")), Severity::Trace);
     let operation = variax_workbench::session_log::Operation::with_log(&sink, Endpoint::Podxt);
     let result = store_transaction(
         plan,

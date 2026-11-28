@@ -274,7 +274,8 @@ mod tests {
         });
         use variax_workbench::session_log::{SessionLog, Severity};
         let log_folder = tempfile::tempdir().unwrap();
-        let (log, guard) = SessionLog::open(Some(log_folder.path().to_owned()), Severity::Trace);
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(log_folder.path().to_owned()), Severity::Trace);
         diagnostics::with_log(&log, || {
             export(&ctx, &mut app);
             assert!(app.variax().error.is_none());

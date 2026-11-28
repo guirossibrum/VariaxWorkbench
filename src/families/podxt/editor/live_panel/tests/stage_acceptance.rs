@@ -298,7 +298,8 @@ fn shell_open_keeps_a_dirty_podxt_document_when_the_prompt_is_cancelled() {
 fn connected_file_and_device_library_previews_keep_the_playing_snapshot_until_disconnect() {
     let ctx = egui::Context::default();
     let (mut app, presence) = current_fixture(&ctx);
-    let directory = tempfile::tempdir().unwrap();
+    // The displayed local path must fit without hiding the library row.
+    let directory = tempfile::tempdir_in(".").unwrap();
     app.dialogs = Box::new(FakeDialogs {
         pod_open: [Some(local_tone(directory.path()))].into(),
         ..Default::default()
@@ -1427,7 +1428,8 @@ struct EditorLog {
 impl EditorLog {
     fn attach(ctx: &egui::Context, app: &mut Workbench) -> Self {
         let folder = tempfile::tempdir().unwrap();
-        let (sink, guard) = SessionLog::open(Some(folder.path().join("logs")), Severity::Trace);
+        let (sink, guard) =
+            SessionLog::open_lossless_for_test(Some(folder.path().join("logs")), Severity::Trace);
         app.podxt_mut().live.editor.use_session_log(sink.clone());
         crate::editor::podxt_panel::diagnostics::use_log(ctx, sink.clone());
         Self {

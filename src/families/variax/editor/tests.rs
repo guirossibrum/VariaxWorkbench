@@ -172,7 +172,8 @@ fn actual_pickup_slider_drag_is_one_undo_group() {
 
     let (context, mut app) = app();
     let folder = tempfile::tempdir().unwrap();
-    let (log, guard) = SessionLog::open(Some(folder.path().to_owned()), Severity::Trace);
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(folder.path().to_owned()), Severity::Trace);
     context.style_mut(|style| style.spacing.slider_width = 200.);
     app.variax_mut().load(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/synthetic-host-preset.vwm"),
