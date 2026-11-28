@@ -544,122 +544,184 @@ impl PodxtEditor {
         }
     }
 
-    pub(super) fn pod_quit_dialog(
-        &mut self,
-        services: &mut EditorServices<'_>,
-        ctx: &egui::Context,
-    ) {
+    fn close_tone(&self, services: &EditorServices<'_>) -> Option<usize> {
+        if self.pod_bundle.is_some() && services.discard_approved(egui::Id::new("pod-close-bank")) {
+            return None;
+        }
+        (0..self.pod_library.len()).find(|&index| {
+            self.pod_library.is_dirty(index)
+                && !services.discard_approved(egui::Id::new(("pod-close-tone", index)))
+        })
+    }
+
+    fn close_amp_choice(&self, services: &EditorServices<'_>) -> bool {
+        let Some((index, origin, _)) = self.pod_amp_model_pending else {
+            return false;
+        };
+        if services.discard_approved(egui::Id::new("pod-close-amp")) {
+            return false;
+        }
+        // A confirmed file discard may invalidate an amp choice rooted in the
+        // edited tone. Check its future baseline without changing the draft.
+        if services.discard_approved(egui::Id::new("pod-close-bank"))
+            && let Some(mut saved) = self.pod_bundle.clone()
+        {
+            return saved.revert().is_ok()
+                && saved
+                    .entry_location(index)
+                    .and_then(|(bank, slot)| saved.tone(bank, slot).ok())
+                    .and_then(|tone| tone.amp_model_id())
+                    == Some(origin);
+        }
+        if services.discard_approved(egui::Id::new(("pod-close-tone", index))) {
+            return self.pod_library.saved_amp_model(index) == Some(origin);
+        }
+        true
+    }
+
+    fn pod_close_remaining(&self, services: &EditorServices<'_>) -> bool {
         #[cfg(feature = "usb")]
-        if self.live.locker_dirty() {
-            egui::Window::new("Staged PODxt device changes")
-                .collapsible(false)
-                .resizable(false)
-                .show(ctx, |ui| {
-                    ui.label("Closing discards the staged Tone Locker changes.");
-                    ui.horizontal(|ui| {
-                        if ui
-                            .button("Keep working")
-                            .podxt_cancelled(PodxtAction::KeepEditingOnClose)
-                        {
-                            services.close = CloseResult::Cancelled;
-                        }
-                        let discard = ui.button("Discard staged changes");
-                        #[cfg(test)]
-                        services
-                            .prompt_buttons
-                            .insert("pod-close-discard-locker", discard.rect);
-                        if let Some(log) =
-                            discard.podxt_command(PodxtAction::DiscardLockerChangesOnClose)
-                        {
-                            self.live.discard_locker();
-                            log.result(true);
-                            services.finish_close_if(!self.needs_close());
-                        }
-                    });
+        if (self.live.locker_dirty()
+            && !services.discard_approved(egui::Id::new("pod-close-locker")))
+            || (self.live.has_staged_edits()
+                && !services.discard_approved(egui::Id::new("pod-close-staged")))
+            || (self.live.draft_counts() != (0, 0)
+                && !services.discard_approved(egui::Id::new("pod-close-drafts")))
+        {
+            return true;
+        }
+        (self.pod_eq_reset_pending.is_some()
+            && !services.discard_approved(egui::Id::new("pod-close-eq")))
+            || self.close_amp_choice(services)
+            || (self
+                .pod_bundle
+                .as_ref()
+                .is_some_and(pod_preset::PodBundleLibrary::is_dirty)
+                && !services.discard_approved(egui::Id::new("pod-close-bank")))
+            || self.close_tone(services).is_some()
+    }
+
+    pub(super) fn pod_quit_dialog(&mut self, services: &mut EditorServices<'_>, ui: &mut egui::Ui) {
+        #[cfg(feature = "usb")]
+        if self.live.locker_dirty() && !services.discard_approved(egui::Id::new("pod-close-locker"))
+        {
+            ui.scope(|ui| {
+                ui.label("Closing discards the staged Tone Locker changes.");
+                ui.horizontal(|ui| {
+                    if ui
+                        .button("Keep working")
+                        .podxt_cancelled(PodxtAction::KeepEditingOnClose)
+                    {
+                        services.close = CloseResult::Cancelled;
+                    }
+                    let discard = ui.button("Discard staged changes");
+                    #[cfg(test)]
+                    services
+                        .prompt_buttons
+                        .insert("pod-close-discard-locker", discard.rect);
+                    if let Some(log) =
+                        discard.podxt_command(PodxtAction::DiscardLockerChangesOnClose)
+                    {
+                        services.defer_discard::<Self>(
+                            egui::Id::new("pod-close-locker"),
+                            move |editor| {
+                                editor.live.discard_locker();
+                                log.result(true);
+                            },
+                        );
+                        services.finish_close_if(!self.pod_close_remaining(services));
+                    }
                 });
+            });
             return;
         }
         #[cfg(feature = "usb")]
-        if self.live.has_staged_edits() {
-            egui::Window::new("Staged PODxt tone edits")
-                .collapsible(false)
-                .resizable(false)
-                .show(ctx, |ui| {
-                    ui.label("Closing discards the staged edits to the PODxt tone.");
-                    ui.horizontal(|ui| {
-                        if ui
-                            .button("Keep editing")
-                            .podxt_cancelled(PodxtAction::KeepEditingOnClose)
-                        {
-                            services.close = CloseResult::Cancelled;
-                        }
-                        let discard = ui.button("Discard staged edits");
-                        #[cfg(test)]
-                        services
-                            .prompt_buttons
-                            .insert("pod-close-discard-staged", discard.rect);
-                        if let Some(log) =
-                            discard.podxt_command(PodxtAction::DiscardStagedEditsOnClose)
-                        {
-                            self.live.discard_staged();
-                            log.result(true);
-                            services.finish_close_if(!self.needs_close());
-                        }
-                    });
+        if self.live.has_staged_edits()
+            && !services.discard_approved(egui::Id::new("pod-close-staged"))
+        {
+            ui.scope(|ui| {
+                ui.label("Closing discards the staged edits to the PODxt tone.");
+                ui.horizontal(|ui| {
+                    if ui
+                        .button("Keep editing")
+                        .podxt_cancelled(PodxtAction::KeepEditingOnClose)
+                    {
+                        services.close = CloseResult::Cancelled;
+                    }
+                    let discard = ui.button("Discard staged edits");
+                    #[cfg(test)]
+                    services
+                        .prompt_buttons
+                        .insert("pod-close-discard-staged", discard.rect);
+                    if let Some(log) = discard.podxt_command(PodxtAction::DiscardStagedEditsOnClose)
+                    {
+                        services.defer_discard::<Self>(
+                            egui::Id::new("pod-close-staged"),
+                            move |editor| {
+                                editor.live.discard_staged();
+                                log.result(true);
+                            },
+                        );
+                        services.finish_close_if(!self.pod_close_remaining(services));
+                    }
                 });
+            });
             return;
         }
-        if self.pod_eq_reset_pending.is_some() {
-            self.pod_eq_reset_quit_dialog(services, ctx);
+        if self.pod_eq_reset_pending.is_some()
+            && !services.discard_approved(egui::Id::new("pod-close-eq"))
+        {
+            self.pod_eq_reset_quit_dialog(services, ui);
             return;
         }
         if self
             .pod_bundle
             .as_ref()
             .is_some_and(|bundle| bundle.is_dirty())
+            && !services.discard_approved(egui::Id::new("pod-close-bank"))
         {
-            self.pod_bundle_quit_dialog(services, ctx);
+            self.pod_bundle_quit_dialog(services, ui);
             return;
         }
-        let Some(index) = self.pod_library.first_dirty() else {
-            if self.pod_has_staged_amp_choice() {
-                self.pod_amp_quit_dialog(services, ctx);
+        let Some(index) = self.close_tone(services) else {
+            if self.close_amp_choice(services) {
+                self.pod_amp_quit_dialog(services, ui);
                 return;
             }
             #[cfg(feature = "usb")]
             {
                 let (attached, previous) = self.live.draft_counts();
                 let count = attached + previous;
-                if count > 0 {
-                    egui::Window::new("PODxt session drafts")
-                        .collapsible(false)
-                        .resizable(false)
-                        .show(ctx, |ui| {
-                            ui.label(if count == 1 {
-                                "Closing discards one retained PODxt channel draft.".into()
-                            } else {
-                                format!("Closing discards {count} retained PODxt channel drafts.")
-                            });
-                            ui.horizontal(|ui| {
-                                if ui
-                                    .button("Keep drafts")
-                                    .podxt_cancelled(PodxtAction::KeepEditingOnClose)
-                                {
-                                    services.close = CloseResult::Cancelled;
-                                }
-                                if ui
-                                    .button("Discard drafts and close")
-                                    .podxt_clicked(PodxtAction::DiscardDraftsOnClose)
-                                {
-                                    // Quit may still be cancelled by another tab or recording.
-                                    services.close = CloseResult::Ready;
-                                }
-                            });
+                if count > 0 && !services.discard_approved(egui::Id::new("pod-close-drafts")) {
+                    ui.scope(|ui| {
+                        ui.label(if count == 1 {
+                            "Closing discards one retained PODxt channel draft.".into()
+                        } else {
+                            format!("Closing discards {count} retained PODxt channel drafts.")
                         });
+                        ui.horizontal(|ui| {
+                            if ui
+                                .button("Keep drafts")
+                                .podxt_cancelled(PodxtAction::KeepEditingOnClose)
+                            {
+                                services.close = CloseResult::Cancelled;
+                            }
+                            if ui
+                                .button("Discard drafts and close")
+                                .podxt_clicked(PodxtAction::DiscardDraftsOnClose)
+                            {
+                                services.defer_discard::<Self>(
+                                    egui::Id::new("pod-close-drafts"),
+                                    |_| {},
+                                );
+                                services.close = CloseResult::Ready;
+                            }
+                        });
+                    });
                     return;
                 }
             }
-            services.finish_close_if(!self.needs_close());
+            services.finish_close_if(!self.pod_close_remaining(services));
             return;
         };
         let Some(name) = self
@@ -681,51 +743,51 @@ impl PodxtEditor {
         let mut discard = None;
         let mut save_continue = None;
         let mut cancel = false;
-        egui::Window::new("Unsaved PODxt Live tone")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
-                ui.label(format!(
-                    "\"{name}\" has applied edits that have not been saved. {still}"
-                ));
-                ui.horizontal(|ui| {
-                    let response = ui.button("Save copy and continue…");
-                    #[cfg(test)]
-                    services.prompt_buttons.insert("save", response.rect);
-                    save_continue = diagnostics::click_input(&response);
-                    let response = ui.button("Keep editing");
-                    #[cfg(test)]
-                    services.prompt_buttons.insert("cancel", response.rect);
-                    if response.podxt_cancelled(PodxtAction::KeepEditingOnClose) {
-                        cancel = true;
-                    }
-                    let response = ui.button("Discard this tone");
-                    #[cfg(test)]
-                    services.prompt_buttons.insert("discard", response.rect);
-                    discard = response.podxt_command(PodxtAction::DiscardToneOnClose);
-                });
+        ui.scope(|ui| {
+            ui.label(format!(
+                "\"{name}\" has applied edits that have not been saved. {still}"
+            ));
+            ui.horizontal(|ui| {
+                let response = ui.button("Save copy and continue…");
+                #[cfg(test)]
+                services.prompt_buttons.insert("save", response.rect);
+                save_continue = diagnostics::click_input(&response);
+                let response = ui.button("Keep editing");
+                #[cfg(test)]
+                services.prompt_buttons.insert("cancel", response.rect);
+                if response.podxt_cancelled(PodxtAction::KeepEditingOnClose) {
+                    cancel = true;
+                }
+                let response = ui.button("Discard this tone");
+                #[cfg(test)]
+                services.prompt_buttons.insert("discard", response.rect);
+                discard = response.podxt_command(PodxtAction::DiscardToneOnClose);
             });
+        });
         if cancel {
             services.close = CloseResult::Cancelled;
         } else if let Some(input) = save_continue {
-            let log = diagnostics::CommandLog::begin(ctx, PodxtAction::SaveToneAndClose)
+            let log = diagnostics::CommandLog::begin(ui.ctx(), PodxtAction::SaveToneAndClose)
                 .with_input(input.into());
-            if self.write_logged_pod_copy(services, self.pod_library.first_dirty(), log) {
-                services.finish_close_if(!self.needs_close());
+            let saved = self.write_logged_pod_copy_outcome(services, Some(index), log);
+            services.close_save(saved);
+            if saved == Disposition::Applied {
+                services.finish_close_if(!self.pod_close_remaining(services));
             }
         } else if let Some(log) = discard {
-            let discarded = self.discard_next_dirty_pod();
-            log.result(discarded);
-            if discarded {
-                services.finish_close_if(!self.needs_close());
-            }
+            services.defer_discard::<Self>(
+                egui::Id::new(("pod-close-tone", index)),
+                move |editor| {
+                    log.result(editor.discard_pod_at(index));
+                },
+            );
+            services.finish_close_if(!self.pod_close_remaining(services));
         }
     }
 
-    fn pod_amp_quit_dialog(&mut self, services: &mut EditorServices<'_>, ctx: &egui::Context) {
+    fn pod_amp_quit_dialog(&mut self, services: &mut EditorServices<'_>, ui: &mut egui::Ui) {
         let Some((index, origin_id, choice)) = self.pod_amp_model_pending else {
-            services.finish_close_if(!self.needs_close());
+            services.finish_close_if(!self.pod_close_remaining(services));
             return;
         };
         let current_id = self
@@ -734,40 +796,36 @@ impl PodxtEditor {
             .and_then(pod_preset::PodTone::amp_model_id);
         if current_id != Some(origin_id) {
             self.pod_amp_model_pending = None;
-            services.finish_close_if(!self.needs_close());
+            services.finish_close_if(!self.pod_close_remaining(services));
             return;
         }
 
         let mut apply = None;
         let mut discard = None;
         let mut keep_editing = false;
-        egui::Window::new("Unapplied PODxt Live AMP choice")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
-                ui.label(format!(
-                    "AMP {:08x} is staged for tone {} but has not changed its bytes.",
-                    choice.model_id(),
-                    index + 1
-                ));
-                ui.horizontal(|ui| {
-                    let response = ui.button("Apply and continue…");
-                    #[cfg(test)]
-                    services.prompt_buttons.insert("amp-apply", response.rect);
-                    apply = response.podxt_command(PodxtAction::ApplyPendingAmpOnClose);
-                    let response = ui.button("Discard AMP choice");
-                    #[cfg(test)]
-                    services.prompt_buttons.insert("amp-discard", response.rect);
-                    discard = response.podxt_command(PodxtAction::DiscardPendingAmpOnClose);
-                    let response = ui.button("Keep editing");
-                    #[cfg(test)]
-                    services
-                        .prompt_buttons
-                        .insert("amp-keep-editing", response.rect);
-                    keep_editing = response.podxt_cancelled(PodxtAction::KeepEditingOnClose);
-                });
+        ui.scope(|ui| {
+            ui.label(format!(
+                "AMP {:08x} is staged for tone {} but has not changed its bytes.",
+                choice.model_id(),
+                index + 1
+            ));
+            ui.horizontal(|ui| {
+                let response = ui.button("Apply and continue…");
+                #[cfg(test)]
+                services.prompt_buttons.insert("amp-apply", response.rect);
+                apply = response.podxt_command(PodxtAction::ApplyPendingAmpOnClose);
+                let response = ui.button("Discard AMP choice");
+                #[cfg(test)]
+                services.prompt_buttons.insert("amp-discard", response.rect);
+                discard = response.podxt_command(PodxtAction::DiscardPendingAmpOnClose);
+                let response = ui.button("Keep editing");
+                #[cfg(test)]
+                services
+                    .prompt_buttons
+                    .insert("amp-keep-editing", response.rect);
+                keep_editing = response.podxt_cancelled(PodxtAction::KeepEditingOnClose);
             });
+        });
 
         if let Some(log) = apply {
             self.pod_selected = Some(index);
@@ -775,18 +833,22 @@ impl PodxtEditor {
             log.result(applied);
             if applied {
                 self.pod_amp_model_pending = None;
+                services.reconsider_discard(egui::Id::new("pod-close-bank"));
+                services.reconsider_discard(egui::Id::new(("pod-close-tone", index)));
                 self.continue_staged_pod_quit(services);
             }
         } else if let Some(log) = discard {
-            self.pod_amp_model_pending = None;
-            log.result(true);
+            services.defer_discard::<Self>(egui::Id::new("pod-close-amp"), move |editor| {
+                editor.pod_amp_model_pending = None;
+                log.result(true);
+            });
             self.continue_staged_pod_quit(services);
         } else if keep_editing {
             services.close = CloseResult::Cancelled;
         }
     }
 
-    fn pod_eq_reset_quit_dialog(&mut self, services: &mut EditorServices<'_>, ctx: &egui::Context) {
+    fn pod_eq_reset_quit_dialog(&mut self, services: &mut EditorServices<'_>, ui: &mut egui::Ui) {
         let Some(pending) = self.pod_eq_reset_pending.clone() else {
             self.continue_staged_pod_quit(services);
             return;
@@ -806,36 +868,32 @@ impl PodxtEditor {
         let mut apply = None;
         let mut discard = None;
         let mut keep_editing = false;
-        egui::Window::new("Unapplied PODxt Live EQ reset")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
-                ui.label(format!(
-                    "The four-band EQ reset is staged for tone {}. No bytes have changed yet.",
-                    pending.index + 1
-                ));
-                ui.horizontal(|ui| {
-                    let response = ui.button("Apply reset and continue…");
-                    #[cfg(test)]
-                    services
-                        .prompt_buttons
-                        .insert("eq-reset-quit-apply", response.rect);
-                    apply = response.podxt_command(PodxtAction::ApplyPendingEqResetOnClose);
-                    let response = ui.button("Discard EQ reset");
-                    #[cfg(test)]
-                    services
-                        .prompt_buttons
-                        .insert("eq-reset-quit-discard", response.rect);
-                    discard = response.podxt_command(PodxtAction::DiscardPendingEqResetOnClose);
-                    let response = ui.button("Keep editing");
-                    #[cfg(test)]
-                    services
-                        .prompt_buttons
-                        .insert("eq-reset-quit-keep", response.rect);
-                    keep_editing = response.podxt_cancelled(PodxtAction::KeepEditingOnClose);
-                });
+        ui.scope(|ui| {
+            ui.label(format!(
+                "The four-band EQ reset is staged for tone {}. No bytes have changed yet.",
+                pending.index + 1
+            ));
+            ui.horizontal(|ui| {
+                let response = ui.button("Apply reset and continue…");
+                #[cfg(test)]
+                services
+                    .prompt_buttons
+                    .insert("eq-reset-quit-apply", response.rect);
+                apply = response.podxt_command(PodxtAction::ApplyPendingEqResetOnClose);
+                let response = ui.button("Discard EQ reset");
+                #[cfg(test)]
+                services
+                    .prompt_buttons
+                    .insert("eq-reset-quit-discard", response.rect);
+                discard = response.podxt_command(PodxtAction::DiscardPendingEqResetOnClose);
+                let response = ui.button("Keep editing");
+                #[cfg(test)]
+                services
+                    .prompt_buttons
+                    .insert("eq-reset-quit-keep", response.rect);
+                keep_editing = response.podxt_cancelled(PodxtAction::KeepEditingOnClose);
             });
+        });
         if let Some(log) = apply {
             self.pod_selected = Some(pending.index);
             let applied = self.apply_pod_eq_reset(Some(&pending));
@@ -845,8 +903,10 @@ impl PodxtEditor {
                 self.continue_staged_pod_quit(services);
             }
         } else if let Some(log) = discard {
-            self.pod_eq_reset_pending = None;
-            log.result(true);
+            services.defer_discard::<Self>(egui::Id::new("pod-close-eq"), move |editor| {
+                editor.pod_eq_reset_pending = None;
+                log.result(true);
+            });
             self.continue_staged_pod_quit(services);
         } else if keep_editing {
             services.close = CloseResult::Cancelled;
@@ -854,60 +914,46 @@ impl PodxtEditor {
     }
 
     fn continue_staged_pod_quit(&mut self, services: &mut EditorServices<'_>) {
-        services.finish_close_if(!self.needs_close());
+        services.finish_close_if(!self.pod_close_remaining(services));
     }
 
-    fn pod_bundle_quit_dialog(&mut self, services: &mut EditorServices<'_>, ctx: &egui::Context) {
+    fn pod_bundle_quit_dialog(&mut self, services: &mut EditorServices<'_>, ui: &mut egui::Ui) {
         let mut discard = None;
         let mut save_continue = None;
         let mut cancel = false;
-        egui::Window::new("Unsaved POD bank or collection")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
-                ui.label("This bank/collection has offline edits that have not been saved.");
-                ui.horizontal(|ui| {
-                    let response = ui.button("Save bank copy and continue…");
-                    #[cfg(test)]
-                    services.prompt_buttons.insert("save", response.rect);
-                    save_continue = diagnostics::click_input(&response);
-                    let response = ui.button("Keep editing");
-                    #[cfg(test)]
-                    services.prompt_buttons.insert("cancel", response.rect);
-                    cancel = response.podxt_cancelled(PodxtAction::KeepEditingOnClose);
-                    let response = ui.button("Discard bank edits");
-                    #[cfg(test)]
-                    services.prompt_buttons.insert("discard", response.rect);
-                    discard = response.podxt_command(PodxtAction::DiscardBankOnClose);
-                });
+        ui.scope(|ui| {
+            ui.label("This bank/collection has offline edits that have not been saved.");
+            ui.horizontal(|ui| {
+                let response = ui.button("Save bank copy and continue…");
+                #[cfg(test)]
+                services.prompt_buttons.insert("save", response.rect);
+                save_continue = diagnostics::click_input(&response);
+                let response = ui.button("Keep editing");
+                #[cfg(test)]
+                services.prompt_buttons.insert("cancel", response.rect);
+                cancel = response.podxt_cancelled(PodxtAction::KeepEditingOnClose);
+                let response = ui.button("Discard bank edits");
+                #[cfg(test)]
+                services.prompt_buttons.insert("discard", response.rect);
+                discard = response.podxt_command(PodxtAction::DiscardBankOnClose);
             });
+        });
         if cancel {
             services.close = CloseResult::Cancelled;
         } else if let Some(input) = save_continue {
             let index = self.pod_library.first_dirty().unwrap_or(0);
-            let log = diagnostics::CommandLog::begin(ctx, PodxtAction::SaveBankAndClose)
+            let log = diagnostics::CommandLog::begin(ui.ctx(), PodxtAction::SaveBankAndClose)
                 .with_input(input.into());
-            if self.write_logged_pod_copy(services, Some(index), log) {
-                services.finish_close_if(!self.needs_close());
+            let saved = self.write_logged_pod_copy_outcome(services, Some(index), log);
+            services.close_save(saved);
+            if saved == Disposition::Applied {
+                services.finish_close_if(!self.pod_close_remaining(services));
             }
         } else if let Some(log) = discard {
-            let staged_amp = self.pod_amp_model_pending;
-            let result = self
-                .pod_bundle
-                .as_mut()
-                .map_or(Ok(()), |bundle| bundle.revert());
-            let result = result.and_then(|()| self.refresh_pod_library_from_bundle());
-            log.result(result.is_ok());
-            match result {
-                Ok(()) => {
-                    self.refresh_selected_pod_name();
-                    self.restore_staged_amp_if_origin_matches(staged_amp);
-                    self.pod_message = "Discarded offline bank edits. Nothing was sent.".into();
-                    services.finish_close_if(!self.needs_close());
-                }
-                Err(error) => self.pod_message = error.detail(),
-            }
+            services.defer_discard::<Self>(egui::Id::new("pod-close-bank"), move |editor| {
+                log.result(editor.discard_next_dirty_pod());
+            });
+            services.finish_close_if(!self.pod_close_remaining(services));
         }
     }
 
@@ -930,24 +976,27 @@ impl PodxtEditor {
                 }
             };
         }
-        if let Some(index) = self.pod_library.first_dirty() {
-            return match self.pod_library.revert_unsaved(index) {
-                Ok(()) => {
-                    self.parameter_panel.clear_tone_history(index);
-                    let staged_amp = self.pod_amp_model_pending;
-                    self.refresh_selected_pod_name();
-                    self.restore_staged_amp_if_origin_matches(staged_amp);
-                    self.pod_message =
-                        "Discarded the unsaved edits for one tone. Nothing was sent.".into();
-                    true
-                }
-                Err(error) => {
-                    self.pod_message = error.detail();
-                    false
-                }
-            };
+        self.pod_library
+            .first_dirty()
+            .is_some_and(|index| self.discard_pod_at(index))
+    }
+
+    fn discard_pod_at(&mut self, index: usize) -> bool {
+        match self.pod_library.revert_unsaved(index) {
+            Ok(()) => {
+                self.parameter_panel.clear_tone_history(index);
+                let staged_amp = self.pod_amp_model_pending;
+                self.refresh_selected_pod_name();
+                self.restore_staged_amp_if_origin_matches(staged_amp);
+                self.pod_message =
+                    "Discarded the unsaved edits for one tone. Nothing was sent.".into();
+                true
+            }
+            Err(error) => {
+                self.pod_message = error.detail();
+                false
+            }
         }
-        false
     }
 
     fn restore_staged_amp_if_origin_matches(
@@ -3855,6 +3904,15 @@ impl PodxtEditor {
         index: Option<usize>,
         log: diagnostics::CommandLog,
     ) -> bool {
+        self.write_logged_pod_copy_outcome(services, index, log) == Disposition::Applied
+    }
+
+    fn write_logged_pod_copy_outcome(
+        &mut self,
+        services: &mut EditorServices<'_>,
+        index: Option<usize>,
+        log: diagnostics::CommandLog,
+    ) -> Disposition {
         let outcome = if let Some(index) = index {
             log.record(Disposition::Accepted);
             self.write_pod_copy(services, index)
@@ -3863,7 +3921,7 @@ impl PodxtEditor {
             Disposition::Blocked
         };
         log.record(outcome);
-        outcome == Disposition::Applied
+        outcome
     }
 
     fn write_pod_copy(&mut self, services: &mut EditorServices<'_>, index: usize) -> Disposition {
@@ -4013,17 +4071,6 @@ impl PodxtEditor {
     ) {
         self.live.device_check_panel(ui, services);
     }
-
-    fn needs_close(&self) -> bool {
-        #[cfg(feature = "usb")]
-        if self.live.locker_dirty()
-            || self.live.has_staged_edits()
-            || self.live.draft_counts() != (0, 0)
-        {
-            return true;
-        }
-        self.pod_dirty() || self.pod_has_staged_edit()
-    }
 }
 
 impl FamilyTab for PodxtEditor {
@@ -4083,11 +4130,52 @@ impl FamilyTab for PodxtEditor {
             self.table_history(true);
         }
     }
-    fn dirty(&self) -> bool {
-        self.needs_close()
+    fn pending_changes(&self) -> tabs::PendingChanges {
+        let mut pending = Vec::new();
+        if let Some(bundle) = &self.pod_bundle {
+            if self.pod_dirty() {
+                let kind = if bundle.as_bytes().get(8..12) == Some(b"L6CO") {
+                    "collection"
+                } else {
+                    "bank"
+                };
+                pending.push(format!("Offline PODxt {kind} edits"));
+            }
+        } else {
+            for index in 0..self.pod_library.len() {
+                if self.pod_library.is_dirty(index)
+                    && let Some(tone) = self.pod_library.tone(index)
+                {
+                    pending.push(format!("Tone {}: {}", index + 1, tone.name()));
+                }
+            }
+        }
+        if self.pod_has_staged_amp_choice() {
+            pending.push("Staged offline amp choice".into());
+        }
+        if self.pod_eq_reset_pending.is_some() {
+            pending.push("Staged offline EQ reset".into());
+        }
+        #[cfg(feature = "usb")]
+        {
+            if self.live.locker_dirty() {
+                pending.push("Staged Tone Locker changes".into());
+            }
+            if self.live.has_staged_edits() {
+                pending.push("Staged PODxt working-buffer controls".into());
+            }
+            let (attached, previous) = self.live.draft_counts();
+            if attached + previous != 0 {
+                pending.push(format!(
+                    "{} unsaved PODxt channel drafts (working-buffer edits)",
+                    attached + previous
+                ));
+            }
+        }
+        pending
     }
-    fn close_prompt(&mut self, ctx: &egui::Context, services: &mut EditorServices<'_>) {
-        self.pod_quit_dialog(services, ctx);
+    fn close_prompt(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>) {
+        self.pod_quit_dialog(services, ui);
     }
     #[cfg(feature = "usb")]
     fn poll_close(&mut self) -> std::task::Poll<tabs::CloseRelease> {

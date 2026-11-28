@@ -944,6 +944,21 @@ mod tests {
         assert_eq!(app.variax().document.as_ref().unwrap().as_bytes(), original);
         app.variax_mut().redo();
         assert_eq!(app.variax().document.as_ref().unwrap().as_bytes(), edited);
+        assert_eq!(
+            crate::editor::FamilyTab::pending_changes(app.variax()),
+            ["Bank 1 name: 123456789012345678"]
+        );
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("local-bank.vwb");
+        app.dialogs = Box::new(FakeDialogs {
+            save: [Some(path.clone())].into(),
+            ..Default::default()
+        });
+        app.request_close(&ctx);
+        click_prompt(&ctx, &mut app, "save");
+        assert!(app.permit_close);
+        assert_eq!(std::fs::read(path).unwrap(), edited);
+        assert!(crate::editor::FamilyTab::pending_changes(app.variax()).is_empty());
         drop(test_log);
         let (text, records) = capture.finish();
         assert!(!text.contains("Too long") && !text.contains("123456789012345678"));

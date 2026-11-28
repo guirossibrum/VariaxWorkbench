@@ -369,7 +369,7 @@ fn guitar_and_pod_quit_continuations_cannot_skip_an_unsaved_take() {
     assert!(matches!(app.test_pending(), Some(Pending::QuitPod)));
     assert!(!app.permit_close);
     click_prompt(&context, &mut app, "discard");
-    assert!(!app.podxt().pod_library.any_dirty());
+    assert!(app.podxt().pod_library.any_dirty());
     assert!(matches!(app.test_pending(), Some(Pending::QuitRecording)));
     assert!(app.recorder.has_unsaved_take());
     assert!(!app.permit_close);
@@ -380,10 +380,14 @@ fn guitar_and_pod_quit_continuations_cannot_skip_an_unsaved_take() {
     click_prompt(&context, &mut app, "cancel");
     assert!(app.test_pending().is_none());
     assert!(app.recorder.has_unsaved_take());
+    assert!(app.podxt().pod_library.any_dirty());
     app.request_close(&context);
+    assert!(matches!(app.test_pending(), Some(Pending::QuitPod)));
+    click_prompt(&context, &mut app, "discard");
     assert!(matches!(app.test_pending(), Some(Pending::QuitRecording)));
     click_prompt(&context, &mut app, "discard");
     assert!(app.permit_close);
+    assert!(!app.podxt().pod_library.any_dirty());
     assert!(!app.recorder.has_unsaved_take());
     assert!(app.variax().read_worker.is_none());
     const {

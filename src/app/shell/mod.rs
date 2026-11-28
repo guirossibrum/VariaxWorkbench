@@ -24,6 +24,25 @@ pub(super) enum CloseRequest {
     ReleaseQuit,
 }
 
+fn show_close_summary(ui: &mut egui::Ui, selected: TabId, tabs: &[tabs::PendingTab]) {
+    egui::ScrollArea::vertical()
+        .id_salt("pending-tab-changes")
+        .max_height(200.0)
+        .show(ui, |ui| {
+            for tab in tabs {
+                if tab.id == selected {
+                    ui.strong(&tab.title);
+                } else {
+                    ui.label(&tab.title);
+                }
+                for item in &tab.items {
+                    ui.label(format!("• {item}"));
+                }
+            }
+        });
+    ui.separator();
+}
+
 impl Workbench {
     pub(super) fn new(ctx: &egui::Context, defaults: EditorDefaults) -> Self {
         theme::apply(ctx);
@@ -105,6 +124,7 @@ impl Workbench {
             close_release_failed: false,
             waiting_for_hardware: false,
             closing_tab: None,
+            close_discards: Vec::new(),
             recording_close_pending: false,
             #[cfg(test)]
             tab_buttons: HashMap::new(),
@@ -290,18 +310,34 @@ impl Workbench {
         id: TabId,
         action: impl FnOnce(&mut TabEntry, &mut EditorServices<'_>),
     ) -> Option<CloseResult> {
+        self.with_tab_prompt(id, None, action)
+    }
+
+    fn with_tab_prompt(
+        &mut self,
+        id: TabId,
+        close_discards: Option<&mut Vec<tabs::DeferredDiscard>>,
+        action: impl FnOnce(&mut TabEntry, &mut EditorServices<'_>),
+    ) -> Option<CloseResult> {
         let index = self.tabs.index(id)?;
         let mut services = EditorServices {
             dialogs: self.dialogs.as_mut(),
             picker: &mut self.picker,
             tab: id,
             close: CloseResult::Pending,
+            close_discards,
+            close_saving: None,
             operation: None,
             #[cfg(test)]
             prompt_buttons: &mut self.pending_buttons,
         };
         action(&mut self.tabs.entries[index], &mut services);
-        Some(services.close)
+        let result = services.close;
+        let saving = services.close_saving;
+        if let Some(outcome) = saving {
+            self.record_close_decision(id, ShellAction::SaveClose, outcome);
+        }
+        Some(result)
     }
 
     fn with_active(&mut self, action: impl FnOnce(&mut TabEntry, &mut EditorServices<'_>)) {
@@ -342,9 +378,27 @@ impl Workbench {
         if self.recording_close_pending {
             self.recording_quit_dialog(ctx);
         } else if let Some(id) = self.closing_tab {
-            let result = self.with_tab(id, |entry, services| {
-                entry.editor.close_prompt(ctx, services)
-            });
+            let summaries = self.close_summaries();
+            let mut discards = std::mem::take(&mut self.close_discards);
+            let prior_discards = discards.len();
+            let result = egui::Window::new("Unsaved changes")
+                .id(egui::Id::new("workbench-close-warning"))
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .show(ctx, |ui| {
+                    show_close_summary(ui, id, &summaries);
+                    self.with_tab_prompt(id, Some(&mut discards), |entry, services| {
+                        entry.editor.close_prompt(ui, services)
+                    })
+                })
+                .map_or(Some(CloseResult::Pending), |response| {
+                    response.inner.flatten()
+                });
+            if discards.len() > prior_discards {
+                self.record_close_decision(id, ShellAction::DiscardClose, Disposition::Accepted);
+            }
+            self.close_discards = discards;
             self.apply_tab_close_result(id, result, ctx);
         } else {
             self.with_active(|entry, services| {
@@ -352,6 +406,57 @@ impl Workbench {
                     entry.editor.local_prompt(ctx, services);
                 }
             });
+        }
+    }
+
+    fn close_summaries(&self) -> Vec<tabs::PendingTab> {
+        self.tabs
+            .entries
+            .iter()
+            .filter_map(|entry| {
+                if matches!(self.close_request, Some(CloseRequest::Tab(id)) if id != entry.id) {
+                    return None;
+                }
+                let items = entry.editor.pending_changes();
+                (!items.is_empty()).then(|| tabs::PendingTab {
+                    id: entry.id,
+                    title: entry.title(),
+                    items,
+                })
+            })
+            .collect()
+    }
+
+    fn record_close_decision(&self, id: TabId, action: ShellAction, disposition: Disposition) {
+        if let Some(invocation) = &self.close_invocation
+            && let Some(index) = self.tabs.index(id)
+        {
+            let operation = invocation
+                .operation
+                .child(events::endpoint(self.tabs.entries[index].family.info().id));
+            operation.ui(
+                variax_workbench::session_log::Control::ShellCommand,
+                variax_workbench::session_log::UiAction::ShellCloseTab {
+                    id: action,
+                    tab: id,
+                },
+                disposition,
+            );
+            if disposition == Disposition::Failed {
+                operation.finished(false);
+            }
+        }
+    }
+
+    fn record_close_targets(&self, tab: Option<TabId>) {
+        for entry in &self.tabs.entries {
+            if tab.is_none_or(|id| entry.id == id) {
+                self.record_close_decision(
+                    entry.id,
+                    ShellAction::CloseAffectedTab,
+                    Disposition::Accepted,
+                );
+            }
         }
     }
 
@@ -364,21 +469,7 @@ impl Workbench {
         match result {
             Some(CloseResult::Pending) => {}
             Some(CloseResult::Cancelled) => {
-                let family = self
-                    .tabs
-                    .index(id)
-                    .map(|index| self.tabs.entries[index].family.info().id);
-                let family = family.unwrap_or_default();
-                if let Some(invocation) = &self.close_invocation {
-                    invocation.operation.child(events::endpoint(family)).ui(
-                        variax_workbench::session_log::Control::ShellCommand,
-                        variax_workbench::session_log::UiAction::ShellCommand {
-                            id: ShellAction::CancelClose,
-                            input: ShellInput::Dialog,
-                        },
-                        Disposition::Cancelled,
-                    );
-                }
+                self.record_close_decision(id, ShellAction::CancelClose, Disposition::Cancelled);
                 self.cancel_close();
             }
             Some(CloseResult::Ready) | None => {
@@ -396,6 +487,13 @@ impl Workbench {
     }
 
     pub(super) fn cancel_close(&mut self) {
+        for discard in &self.close_discards {
+            self.record_close_decision(
+                discard.tab,
+                ShellAction::DiscardClose,
+                Disposition::Cancelled,
+            );
+        }
         self.finish_close(Disposition::Cancelled);
     }
 
@@ -403,6 +501,7 @@ impl Workbench {
         if let Some(invocation) = self.close_invocation.take() {
             invocation.record(outcome);
         }
+        self.close_discards.clear();
         self.close_release_failed = false;
         self.closing_tab = None;
         self.close_request = None;
@@ -471,6 +570,16 @@ impl Workbench {
     }
 
     fn begin_close_release(&mut self, tab: Option<TabId>, ctx: &egui::Context) {
+        for discard in std::mem::take(&mut self.close_discards) {
+            if let Some(index) = self.tabs.index(discard.tab) {
+                (discard.apply)(self.tabs.entries[index].editor.as_mut());
+                self.record_close_decision(
+                    discard.tab,
+                    ShellAction::DiscardClose,
+                    Disposition::Applied,
+                );
+            }
+        }
         self.close_request = Some(match tab {
             Some(id) => CloseRequest::ReleaseTab { id },
             None => CloseRequest::ReleaseQuit,
@@ -579,6 +688,7 @@ impl Workbench {
 
     fn start_quit(&mut self, ctx: &egui::Context, invocation: ShellInvocation) {
         self.close_invocation = Some(invocation);
+        self.record_close_targets(None);
         self.close_request = Some(CloseRequest::Quit {
             approved: Vec::new(),
         });
@@ -601,6 +711,7 @@ impl Workbench {
         }
         invocation.record(Disposition::Accepted);
         self.close_invocation = Some(invocation);
+        self.record_close_targets(Some(id));
         self.close_request = Some(CloseRequest::Tab(id));
         self.advance_close(ctx);
     }

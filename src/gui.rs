@@ -470,6 +470,7 @@ struct Workbench {
     close_release_failed: bool,
     waiting_for_hardware: bool,
     closing_tab: Option<TabId>,
+    close_discards: Vec<tabs::DeferredDiscard>,
     recording_close_pending: bool,
     #[cfg(test)]
     tab_buttons: HashMap<&'static str, Rect>,

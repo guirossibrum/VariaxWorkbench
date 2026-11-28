@@ -447,6 +447,15 @@ fn retained_draft_status_survives_file_preview_and_warns_before_close() {
         .change(|preset| preset.rename("Pending edit"));
 
     app.request_close(&ctx);
+    rendered(
+        &ctx,
+        &mut app,
+        &[
+            "PODxt channel drafts (working-buffer edits)",
+            "Variax",
+            "Position 1-2: Pending edit",
+        ],
+    );
     click_text(&ctx, &mut app, "Discard drafts and close");
     click_text(&ctx, &mut app, "Keep editing");
     assert!(!app.permit_close);
@@ -2077,6 +2086,12 @@ fn normal_live_drive_drag_and_amp_switch_log_one_coalesced_checked_batch() {
     finish_action(&ctx, &mut app, &steps);
     assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&after));
 
+    assert!(
+        app.podxt()
+            .pending_changes()
+            .iter()
+            .any(|item| item.contains("working-buffer edits"))
+    );
     let rows = log.read(&["Private knob tone"]);
     let operation = rows[0]["operation"].as_u64().unwrap();
     assert!(rows.iter().all(|row| row["operation"] == operation));

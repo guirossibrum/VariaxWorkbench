@@ -1629,15 +1629,21 @@ fn hd_type13_quit_keep_discard_and_apply_resolve_all_three_stages_first() {
     };
     discard.request_close(&context);
     click_prompt(&context, &mut discard, "discard");
-    assert_eq!(discard.hd().hd_type11_pending.len(), 1);
-    let remaining = discard
-        .hd()
-        .hd_type11_pending
-        .values()
-        .next()
-        .copied()
-        .unwrap();
-    assert!(remaining == discard_first || remaining == discard_second);
+    assert_eq!(discard.hd().hd_type11_pending.len(), 2);
+    assert!(
+        discard
+            .hd()
+            .hd_type11_pending
+            .values()
+            .any(|choice| *choice == discard_first)
+    );
+    assert!(
+        discard
+            .hd()
+            .hd_type11_pending
+            .values()
+            .any(|choice| *choice == discard_second)
+    );
     assert_eq!(
         discard.hd().hd_type13_pending.get(&(
             discard_index,
@@ -1661,7 +1667,7 @@ fn hd_type13_quit_keep_discard_and_apply_resolve_all_three_stages_first() {
         "first quit Discard keeps complete source bytes",
     );
     click_prompt(&context, &mut discard, "discard");
-    assert!(discard.hd().hd_type11_pending.is_empty());
+    assert_eq!(discard.hd().hd_type11_pending.len(), 2);
     assert_eq!(
         discard.hd().hd_type13_pending.get(&(
             discard_index,
@@ -1686,6 +1692,7 @@ fn hd_type13_quit_keep_discard_and_apply_resolve_all_three_stages_first() {
     );
     click_prompt(&context, &mut discard, "discard");
     assert!(discard.hd().hd_type13_pending.is_empty());
+    assert!(discard.hd().hd_type11_pending.is_empty());
     assert!(
         discard.permit_close,
         "quit discard closes only after all three stages are cleared"
@@ -3024,7 +3031,7 @@ fn hd_type11_quit_processes_every_staged_control_for(model_id: u32) {
     app.request_close(&context);
     assert!(matches!(app.test_pending(), Some(Pending::QuitHd)));
     click_prompt(&context, &mut app, "discard");
-    assert_eq!(app.hd().hd_type11_pending.len(), 1);
+    assert_eq!(app.hd().hd_type11_pending.len(), 2);
     assert!(!app.permit_close);
     click_prompt(&context, &mut app, "discard");
     assert!(app.hd().hd_type11_pending.is_empty());
@@ -4084,10 +4091,16 @@ fn hd_type9_choice_stages_per_entry_slot_then_applies_or_discards_explicitly() {
     assert!(app.hd().hd_type9_pending.is_some());
     assert!(!app.permit_close);
 
+    assert_eq!(app.hd().pending_changes(), ["Staged HD Edit choices: 1"]);
     app.request_close(&context);
     click_prompt(&context, &mut app, "apply-type9");
     assert!(app.hd().hd_type9_pending.is_none());
     assert!(app.hd().hd_library.is_dirty(index));
+    assert_eq!(
+        app.hd().pending_changes(),
+        ["Offline HD Edit H5EP preset (file 1)"]
+    );
+
     assert!(matches!(app.test_pending(), Some(Pending::QuitHd)));
     click_prompt(&context, &mut app, "cancel");
     assert!(app.test_pending().is_none());
@@ -4097,7 +4110,7 @@ fn hd_type9_choice_stages_per_entry_slot_then_applies_or_discards_explicitly() {
     click_hd_type9_choice(&context, &mut app, 1);
     app.request_close(&context);
     click_prompt(&context, &mut app, "discard");
-    assert!(app.hd().hd_type9_pending.is_none());
+    assert!(app.hd().hd_type9_pending.is_some());
     assert!(app.hd().hd_library.is_dirty(index));
     assert!(matches!(app.test_pending(), Some(Pending::QuitHd)));
     click_prompt(&context, &mut app, "discard");
@@ -4423,7 +4436,7 @@ fn hd_type8_choice_uses_distinct_two_option_ui_and_clears_cross_type_staging() {
     app.request_close(&context);
     assert!(matches!(app.test_pending(), Some(Pending::QuitHd)));
     click_prompt(&context, &mut app, "discard");
-    assert!(app.hd().hd_type8_pending.is_none());
+    assert!(app.hd().hd_type8_pending.is_some());
     assert!(app.hd().hd_library.is_dirty(type8));
     click_prompt(&context, &mut app, "discard");
     assert_hd_bytes_eq(
@@ -4629,7 +4642,7 @@ fn hd_type10_and_type9_choices_stage_and_apply_independently_for(model_id: u32) 
     app.request_close(&context);
     assert!(matches!(app.test_pending(), Some(Pending::QuitHd)));
     click_prompt(&context, &mut app, "discard");
-    assert!(app.hd().hd_type9_pending.is_none());
+    assert!(app.hd().hd_type9_pending.is_some());
     assert!(
         app.hd().hd_type10_pending.is_some(),
         "quit processes the remaining type-10 stage"

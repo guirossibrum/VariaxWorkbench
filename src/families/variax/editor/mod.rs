@@ -665,22 +665,35 @@ impl VariaxEditor {
             extension: extension.into(),
         };
         let continuation_ctx = ctx.clone();
-        diagnostics::request_picker(
+        let closing = matches!(self.pending, Some(GuitarPending::Quit));
+        let started = diagnostics::request_picker(
             services,
             ctx,
             request,
             Command::SaveAs,
             move |editor, path, services| {
-                let Some(path) = path else {
-                    return Disposition::Cancelled;
+                let outcome = if let Some(path) = path {
+                    let saved = editor.save_copy_to(path);
+                    if saved && continue_after_save && (!closing || !FamilyTab::dirty(editor)) {
+                        editor.continue_pending(&continuation_ctx, services);
+                    }
+                    diagnostics::applied_or_failed(saved)
+                } else {
+                    Disposition::Cancelled
                 };
-                let saved = editor.save_copy_to(path);
-                if saved && continue_after_save {
-                    editor.continue_pending(&continuation_ctx, services);
+                if closing {
+                    services.close_save(outcome);
                 }
-                diagnostics::applied_or_failed(saved)
+                outcome
             },
         );
+        if closing {
+            services.close_save(if started {
+                Disposition::Queued
+            } else {
+                Disposition::Blocked
+            });
+        }
     }
 
     fn save_copy_to(&mut self, path: PathBuf) -> bool {
@@ -1545,71 +1558,63 @@ impl VariaxEditor {
     }
 
     fn unsaved_dialog(&mut self, services: &mut EditorServices<'_>, ctx: &egui::Context) {
+        egui::Window::new("Unsaved changes")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| self.unsaved_controls(services, ctx, ui));
+    }
+
+    fn unsaved_controls(
+        &mut self,
+        services: &mut EditorServices<'_>,
+        ctx: &egui::Context,
+        ui: &mut egui::Ui,
+    ) {
         let save_open =
             matches!(self.pending, Some(GuitarPending::Open(_))) && self.source_path.is_some();
-        let modified_positions = match self.pending {
-            #[cfg(feature = "usb")]
-            Some(GuitarPending::Quit) => self.modified_guitar_positions().len(),
-            _ => 0,
-        };
+        let closing = matches!(self.pending, Some(GuitarPending::Quit));
         let mut discard = false;
         let mut save = false;
         let mut cancel = false;
-        egui::Window::new("Unsaved changes")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-                .show(ctx, |ui| {
-                    if modified_positions == 0 {
-                        ui.label("Save or discard your changes before continuing.");
-                    } else {
-                        let positions = if modified_positions == 1 {
-                            "position"
-                        } else {
-                            "positions"
-                        };
-                        ui.label(format!(
-                            "Closing the library discards pending changes at {modified_positions} guitar {positions}."
-                        ));
-                    }
-                    if let Some(error) = &self.error {
-                        ui.label(error);
-                    }
-                    ui.horizontal(|ui| {
-                        let response = ui.button(if modified_positions != 0 {
-                            "Save a copy…"
-                        } else if save_open {
-                            "Save and continue"
-                        } else {
-                            "Save As and continue…"
-                        });
-                        #[cfg(test)]
-                        services.prompt_buttons.insert("save", response.rect);
-                        if diagnostics::decision(&response, Dialog::UnsavedChanges, Decision::Save) {
-                            save = true;
-                        }
-                        if save_open {
-                            let save_as = ui.button("Save As…");
-                            #[cfg(test)]
-                            services.prompt_buttons.insert("save-as", save_as.rect);
-                            if diagnostics::decision(&save_as, Dialog::UnsavedChanges, Decision::SaveAs) {
-                                self.save_dialog(ctx, services, true);
-                            }
-                        }
-                        let response = ui.button("Keep editing");
-                        #[cfg(test)]
-                        services.prompt_buttons.insert("cancel", response.rect);
-                        if diagnostics::decision(&response, Dialog::UnsavedChanges, Decision::Cancel) {
-                            cancel = true;
-                        }
-                        let response = ui.button("Discard changes");
-                        #[cfg(test)]
-                        services.prompt_buttons.insert("discard", response.rect);
-                        if diagnostics::decision(&response, Dialog::UnsavedChanges, Decision::Discard) {
-                            discard = true;
-                        }
-                    });
-                });
+        if !closing {
+            ui.label("Save or discard your changes before continuing.");
+        }
+        if let Some(error) = &self.error {
+            ui.label(error);
+        }
+        ui.horizontal(|ui| {
+            let response = ui.button(if save_open {
+                "Save and continue"
+            } else {
+                "Save As and continue…"
+            });
+            #[cfg(test)]
+            services.prompt_buttons.insert("save", response.rect);
+            if diagnostics::decision(&response, Dialog::UnsavedChanges, Decision::Save) {
+                save = true;
+            }
+            if save_open {
+                let save_as = ui.button("Save As…");
+                #[cfg(test)]
+                services.prompt_buttons.insert("save-as", save_as.rect);
+                if diagnostics::decision(&save_as, Dialog::UnsavedChanges, Decision::SaveAs) {
+                    self.save_dialog(ctx, services, true);
+                }
+            }
+            let response = ui.button("Keep editing");
+            #[cfg(test)]
+            services.prompt_buttons.insert("cancel", response.rect);
+            if diagnostics::decision(&response, Dialog::UnsavedChanges, Decision::Cancel) {
+                cancel = true;
+            }
+            let response = ui.button("Discard changes");
+            #[cfg(test)]
+            services.prompt_buttons.insert("discard", response.rect);
+            if diagnostics::decision(&response, Dialog::UnsavedChanges, Decision::Discard) {
+                discard = true;
+            }
+        });
         if cancel {
             #[cfg(feature = "usb")]
             if matches!(
@@ -1638,10 +1643,13 @@ impl VariaxEditor {
             if save_open {
                 self.save_file(ctx, services, true);
             } else {
-                self.save_dialog(ctx, services, modified_positions == 0);
+                self.save_dialog(ctx, services, true);
             }
         }
         if discard {
+            if closing && services.close_discards.is_some() {
+                services.defer_discard::<Self>(egui::Id::new("variax-tab"), |_| {});
+            }
             self.continue_pending(ctx, services);
         }
     }
@@ -1718,27 +1726,68 @@ pub(super) enum OpenDestination {
     EditBuffer,
 }
 
+fn document_pending_changes(document: &EditorDocument) -> crate::editor::tabs::PendingChanges {
+    let mut pending = Vec::new();
+    if !document.is_dirty() && !document.has_pending_slot_pastes() {
+        return pending;
+    }
+    if let Some(banks) = document.banks() {
+        for (bank, entry) in banks.iter().enumerate() {
+            if document.bank_name_is_dirty(bank) {
+                pending.push(format!("Bank {} name: {}", bank + 1, entry.name));
+            }
+            for (slot, preset) in entry.presets().iter().enumerate() {
+                if document.slot_has_unsaved_changes(bank, slot) {
+                    pending.push(format!(
+                        "Position {}-{}: {}",
+                        bank + 1,
+                        slot + 1,
+                        preset.name()
+                    ));
+                }
+            }
+        }
+        if document.bundle_layout_is_dirty() {
+            pending.push("Variax bank or collection layout".into());
+        }
+    } else if document.is_dirty() {
+        pending.push(format!("Variax model: {}", document.preset().name()));
+    }
+    pending
+}
+
 impl FamilyTab for VariaxEditor {
     fn show(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>) {
         self.guitar_workspace(services, ui);
     }
-    fn dirty(&self) -> bool {
-        #[cfg(feature = "usb")]
-        if !self.modified_guitar_positions().is_empty() {
-            return true;
+    fn pending_changes(&self) -> crate::editor::tabs::PendingChanges {
+        let mut summary = self
+            .document
+            .as_ref()
+            .map_or_else(Vec::new, document_pending_changes);
+        if let Some(parked) = &self.parked_library {
+            summary.extend(
+                document_pending_changes(&parked.document)
+                    .into_iter()
+                    .map(|item| format!("Library · {item}")),
+            );
         }
-        VariaxEditor::dirty(self)
+        summary
     }
-    fn close_prompt(&mut self, ctx: &egui::Context, services: &mut EditorServices<'_>) {
-        #[cfg(feature = "usb")]
-        self.live_edit.stop();
+    fn close_prompt(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>) {
         if self.pending.is_none() {
             self.pend(GuitarPending::Quit);
         }
-        self.variax_pending_dialog(services, ctx);
+        let trace = self
+            .pending_trace
+            .clone()
+            .unwrap_or_else(diagnostics::begin);
+        let ctx = ui.ctx().clone();
+        Self::with_operation(&trace, || self.unsaved_controls(services, &ctx, ui));
     }
     #[cfg(feature = "usb")]
     fn begin_close(&mut self) {
+        self.live_edit.stop();
         self.follow.begin_close();
     }
     #[cfg(feature = "usb")]

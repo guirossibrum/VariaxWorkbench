@@ -499,6 +499,148 @@ fn discarded_editor_open_completes_the_family_operation_without_reading_the_path
     assert!(!text.contains("PRIVATE-tab-picker"));
 }
 
+struct DraftCloseFixture {
+    draft: Rc<Cell<bool>>,
+    label: &'static str,
+}
+
+impl FamilyTab for DraftCloseFixture {
+    fn show(&mut self, _: &mut egui::Ui, _: &mut EditorServices<'_>) {}
+
+    fn pending_changes(&self) -> tabs::PendingChanges {
+        self.draft
+            .get()
+            .then(|| self.label.into())
+            .into_iter()
+            .collect()
+    }
+
+    fn close_prompt(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>) {
+        ui.scope(|ui| {
+            if ui.button("Fail the test save").clicked() {
+                services.close_save(Disposition::Failed);
+            }
+            if ui.button("Discard the test draft").clicked() {
+                services.defer_discard::<Self>(egui::Id::new("draft"), |editor| {
+                    editor.draft.set(false);
+                });
+                services.close = CloseResult::Ready;
+            }
+            if ui.button("Keep the test draft").clicked() {
+                services.close = CloseResult::Cancelled;
+            }
+        });
+    }
+
+    fn status(&self) -> (&str, Option<&str>) {
+        ("", None)
+    }
+
+    fn save_copy(&mut self, _: &egui::Context, _: &mut EditorServices<'_>) {}
+}
+
+#[test]
+fn shared_close_lists_tab_items_and_logs_failed_save_and_cancel_without_discarding() {
+    let ctx = egui::Context::default();
+    let mut app = Workbench::new(
+        &ctx,
+        EditorDefaults {
+            artwork: PathBuf::new(),
+            preferences: None,
+            startup_panel: None,
+        },
+    );
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    let folder = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(folder.path().to_path_buf()), Severity::Trace);
+    app.session_log_panel.use_log(log.clone());
+    let guitar_draft = Rc::new(Cell::new(true));
+    let pod_draft = Rc::new(Cell::new(true));
+    let guitar_label = "PRIVATE Variax draft";
+    let pod_label = "PRIVATE PODxt draft";
+    app.new_tab(registry::LEGACY_STARTUP);
+    app.tabs.entries[0].editor = Box::new(DraftCloseFixture {
+        draft: guitar_draft.clone(),
+        label: guitar_label,
+    });
+    app.new_tab(
+        registry::FAMILIES
+            .iter()
+            .copied()
+            .find(|family| family.info().id == "podxt")
+            .unwrap(),
+    );
+    app.tabs.entries[1].editor = Box::new(DraftCloseFixture {
+        draft: pod_draft.clone(),
+        label: pod_label,
+    });
+    let guitar = app.tabs.entries[0].id;
+    let pod = app.tabs.entries[1].id;
+
+    let expect_items = |app: &mut Workbench, both: bool| {
+        frame(app, &ctx, vec![]);
+        let labels = frame(app, &ctx, vec![]);
+        assert!(labels.iter().any(|(text, _)| text.contains(guitar_label)));
+        assert_eq!(
+            labels.iter().any(|(text, _)| text.contains(pod_label)),
+            both
+        );
+    };
+    app.close_tab(guitar, &ctx);
+    expect_items(&mut app, false);
+    click(&mut app, &ctx, "Fail the test save");
+    expect_items(&mut app, false);
+    assert_eq!(app.closing_tab, Some(guitar));
+    click(&mut app, &ctx, "Keep the test draft");
+
+    app.request_close(&ctx);
+    expect_items(&mut app, true);
+    click(&mut app, &ctx, "Discard the test draft");
+    assert_eq!(app.closing_tab, Some(pod));
+    assert!(guitar_draft.get());
+    click(&mut app, &ctx, "Keep the test draft");
+    assert!(guitar_draft.get() && pod_draft.get());
+    assert_eq!(app.tabs.entries.len(), 2);
+    assert!(!app.permit_close && app.close_request.is_none());
+
+    drop(guard);
+    let log_text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    assert!(!log_text.contains(guitar_label) && !log_text.contains(pod_label));
+    let rows = log_text
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    let shell_ops = shell_records(&log_text);
+    let quit = shell_ops
+        .iter()
+        .find(|row| row["action"]["id"] == "quit")
+        .unwrap();
+    let close = shell_ops
+        .iter()
+        .find(|row| row["action"]["id"] == "close_tab")
+        .unwrap();
+    for (operation, id, tab, outcome) in [
+        (close, "save_close", guitar, "failed"),
+        (quit, "close_affected_tab", guitar, "accepted"),
+        (quit, "close_affected_tab", pod, "accepted"),
+        (quit, "discard_close", guitar, "accepted"),
+        (quit, "discard_close", guitar, "cancelled"),
+        (quit, "cancel_close", pod, "cancelled"),
+    ] {
+        assert!(
+            rows.iter().any(|row| {
+                row["parent_operation"] == operation["operation"]
+                    && row["action"]["id"] == id
+                    && row["action"]["tab"] == tab
+                    && row["disposition"] == outcome
+            }),
+            "missing {id}, tab {tab}, outcome {outcome}"
+        );
+    }
+    assert!(!rows.iter().any(|row| row["category"] == "transport"));
+}
+
 struct CheckedCloseFixture {
     ready: Rc<Cell<bool>>,
     failed: bool,
@@ -506,10 +648,10 @@ struct CheckedCloseFixture {
 
 impl FamilyTab for CheckedCloseFixture {
     fn show(&mut self, _: &mut egui::Ui, _: &mut EditorServices<'_>) {}
-    fn dirty(&self) -> bool {
-        false
+    fn pending_changes(&self) -> tabs::PendingChanges {
+        Vec::new()
     }
-    fn close_prompt(&mut self, _: &egui::Context, _: &mut EditorServices<'_>) {}
+    fn close_prompt(&mut self, _: &mut egui::Ui, _: &mut EditorServices<'_>) {}
     fn poll_close(&mut self) -> Poll<tabs::CloseRelease> {
         if !self.ready.get() {
             return Poll::Pending;

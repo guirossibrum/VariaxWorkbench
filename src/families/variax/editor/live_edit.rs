@@ -1519,6 +1519,11 @@ mod tests {
         editor.pending = None;
         editor.advance_edit_buffer(last_edit + DEBOUNCE);
         complete(editor, last_edit + DEBOUNCE);
+        assert!(
+            crate::editor::tabs::FamilyTab::pending_changes(editor)
+                .iter()
+                .any(|item| item.contains("Debounced edit"))
+        );
         assert_eq!(
             device.calls.lock().unwrap()[1],
             Call::Difference {

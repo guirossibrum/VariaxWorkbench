@@ -48,12 +48,30 @@ pub(super) enum CloseRelease {
     Checked(Result<(), String>),
 }
 
+pub(super) type PendingChanges = Vec<String>;
+
+pub(super) struct PendingTab {
+    pub id: TabId,
+    pub title: String,
+    pub items: PendingChanges,
+}
+
+type ApplyDiscard = Box<dyn FnOnce(&mut dyn FamilyTab)>;
+
+pub(super) struct DeferredDiscard {
+    pub tab: TabId,
+    pub item: egui::Id,
+    pub apply: ApplyDiscard,
+}
+
 pub(super) struct EditorServices<'a> {
     pub dialogs: &'a mut dyn FileDialogs,
     pub picker: &'a mut Picker<PickerAction>,
     #[allow(dead_code)] // Editor-lane migration, see docs/non-blocking-pickers.md.
     pub tab: TabId,
     pub close: CloseResult,
+    pub close_discards: Option<&'a mut Vec<DeferredDiscard>>,
+    pub close_saving: Option<variax_workbench::session_log::Disposition>,
     pub operation: Option<variax_workbench::session_log::Operation>,
     #[cfg(test)]
     pub prompt_buttons: &'a mut std::collections::HashMap<&'static str, egui::Rect>,
@@ -96,6 +114,45 @@ impl EditorServices<'_> {
             ctx.request_repaint();
         }
         started
+    }
+
+    pub fn discard_approved(&self, item: egui::Id) -> bool {
+        self.close_discards.as_ref().is_some_and(|discards| {
+            discards
+                .iter()
+                .any(|decision| decision.tab == self.tab && decision.item == item)
+        })
+    }
+
+    pub fn defer_discard<E: FamilyTab>(
+        &mut self,
+        item: egui::Id,
+        apply: impl FnOnce(&mut E) + 'static,
+    ) {
+        let discards = self
+            .close_discards
+            .as_mut()
+            .expect("discard belongs to a close prompt");
+        discards.push(DeferredDiscard {
+            tab: self.tab,
+            item,
+            apply: Box::new(move |editor| {
+                let editor = (editor as &mut dyn std::any::Any)
+                    .downcast_mut::<E>()
+                    .expect("discard belongs to its editor");
+                apply(editor);
+            }),
+        });
+    }
+
+    pub fn reconsider_discard(&mut self, item: egui::Id) {
+        if let Some(discards) = &mut self.close_discards {
+            discards.retain(|decision| decision.tab != self.tab || decision.item != item);
+        }
+    }
+
+    pub fn close_save(&mut self, outcome: variax_workbench::session_log::Disposition) {
+        self.close_saving = Some(outcome);
     }
 
     pub fn finish_close_if(&mut self, ready: bool) {
@@ -168,8 +225,13 @@ pub(super) const PODXT_SYNC_RESOURCE: &str = "the PODxt Live connection";
 
 pub(super) trait FamilyTab: std::any::Any {
     fn show(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>);
-    fn dirty(&self) -> bool;
-    fn close_prompt(&mut self, ctx: &egui::Context, services: &mut EditorServices<'_>);
+    /// Describe edits that would be lost if this tab closed now.
+    fn pending_changes(&self) -> PendingChanges;
+    fn dirty(&self) -> bool {
+        !self.pending_changes().is_empty()
+    }
+    /// Supply resolution controls inside the common unsaved-changes window.
+    fn close_prompt(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>);
     /// Stop background work after the user has approved closing.
     fn begin_close(&mut self) {}
     /// Poll checked release before removing the editor or closing the viewport.

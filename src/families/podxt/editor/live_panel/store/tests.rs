@@ -243,6 +243,70 @@ fn store_holds_the_rig_lock_and_cancellation_ends_before_the_first_write() {
 }
 
 #[test]
+fn pending_live_tone_clears_only_after_a_checked_store() {
+    use crate::editor::FamilyTab;
+
+    for (acknowledge, release, pending_after) in [
+        (false, Ok(()), true),
+        (true, Err("scripted release failure"), true),
+        (true, Ok(()), false),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let (plan, raw, slot) = fixture(root.path());
+        let tone = EditBuffer::parse(raw).unwrap();
+        let mut before = tone.clone();
+        before.raw[39 + usize::from(podxt::Control::Drive.cc())] ^= 1;
+        let ctx = egui::Context::default();
+        let (mut app, _) = connected_fixture(&ctx);
+        let live = &mut app.podxt_mut().live;
+        let device = live.device.clone().unwrap();
+        let buffer = |tone| podxt::EditorBuffer {
+            channel: slot,
+            tone,
+            packs: podxt::Packs(0),
+        };
+        live.editor
+            .publish_test_edit(&device, buffer(before), buffer(tone.clone()));
+        assert_eq!(
+            app.podxt().pending_changes(),
+            ["1 unsaved PODxt channel drafts (working-buffer edits)"]
+        );
+
+        let live = &mut app.podxt_mut().live;
+        let requests = live.device_requests;
+        let store = &mut live.store;
+        store.prepared = Some((StoreStage::Sync, plan));
+        store.typed = "STORE PODXT 17A".into();
+        store.scripts.push_back(scripted_store_with_close(
+            slot,
+            tone.clone(),
+            tone,
+            acknowledge,
+            release,
+        ));
+        store.start(
+            &device,
+            &live.editor.reply_pending,
+            &ctx,
+            CommandLog {
+                operation: TraceOperation::begin(Endpoint::Podxt),
+                action: PodxtAction::StoreSyncSlot,
+                input: None,
+            },
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while live.store.busy() {
+            live.poll(&ctx);
+            assert!(Instant::now() < deadline, "scripted Store worker timed out");
+            std::thread::yield_now();
+        }
+        let requests_after_store = live.device_requests;
+        assert_eq!(requests, requests_after_store);
+        assert_eq!(!app.podxt().pending_changes().is_empty(), pending_after);
+    }
+}
+
+#[test]
 fn verified_store_survives_failed_owned_close_in_status_and_log() {
     assert_failed_owned_close(
         true,
