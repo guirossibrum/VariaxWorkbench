@@ -106,6 +106,16 @@ pub enum ConnectionReason {
     StaleAttempt,
     UserCancelled,
     ApplicationQuit,
+    ConfirmedScan,
+    PassiveNotice,
+    TimedCheck,
+    Rearmed,
+    RawInputFallback,
+    ForegroundYield,
+    LeaseLost,
+    NoOffer,
+    SpawnRefused,
+    QuitDeadline,
 }
 
 #[derive(Clone, Copy, Serialize)]

@@ -1038,7 +1038,7 @@ impl Operation {
             return;
         }
         let severity = match observation.outcome {
-            Outcome::Failed => Severity::Error,
+            Outcome::Failed | Outcome::Quarantined => Severity::Error,
             Outcome::Timeout | Outcome::Incomplete | Outcome::OrphanQuiet | Outcome::Rejected => {
                 Severity::Warn
             }

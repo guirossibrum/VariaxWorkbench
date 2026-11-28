@@ -3,7 +3,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use line6_devices::session::{
-    self, Observation, Outcome, ReplyKind, RequestKind, RouteClass, Stage,
+    self, Boundary, Observation, Outcome, ReplyKind, RequestKind, RouteClass, Stage,
 };
 use serde::ser::{SerializeStruct, Serializer};
 
@@ -120,9 +120,39 @@ fn stage_name(stage: Stage) -> &'static str {
         Stage::Cleanup => "Cleanup",
         Stage::Open => "Open",
         Stage::Release => "Release",
+        Stage::Boundary(_) => "Boundary",
         Stage::Podxt(_) => "Podxt",
         Stage::Variax(_) => "Variax",
     }
+}
+
+fn boundary_name(boundary: Boundary) -> &'static str {
+    label!(
+        boundary,
+        Boundary,
+        ForegroundAdmission,
+        PassiveAdmission,
+        FollowAdmission,
+        InheritedAdmission,
+        ActiveIntentWait,
+        RigWait,
+        DownloadWait,
+        FollowHandoff,
+        RecoveryOpen,
+        UsbDriverCheck,
+        UsbDriverDetach,
+        UsbClaim,
+        UsbAlternate,
+        UsbInterfaceRelease,
+        UsbDriverAttach,
+        UsbDriverRetry,
+        RawInputRead,
+        InterruptSubmit,
+        InterruptRearm,
+        InterruptCancel,
+        InterruptDrain,
+        InterruptQuarantine
+    )
 }
 
 fn request_name(kind: RequestKind) -> &'static str {
@@ -185,7 +215,11 @@ fn outcome_name(outcome: Outcome) -> &'static str {
         Rejected,
         Blocked,
         Failed,
-        Succeeded
+        Succeeded,
+        Cancelled,
+        Busy,
+        Yielded,
+        Quarantined
     )
 }
 
@@ -201,7 +235,14 @@ pub(super) fn serialize_observation<S: Serializer>(
         Stage::Podxt(facts) => Some(podxt::Facts(facts)),
         _ => None,
     };
-    let fields = 8 + usize::from(variax.is_some()) + usize::from(podxt.is_some());
+    let boundary = match observation.stage {
+        Stage::Boundary(boundary) => Some(boundary_name(boundary)),
+        _ => None,
+    };
+    let fields = 8
+        + usize::from(variax.is_some())
+        + usize::from(podxt.is_some())
+        + usize::from(boundary.is_some());
     let mut record = serializer.serialize_struct("TransportObservation", fields)?;
     record.serialize_field("stage", stage_name(observation.stage))?;
     // The legacy gate operation ID is a closed, fieldless enum.
@@ -215,6 +256,9 @@ pub(super) fn serialize_observation<S: Serializer>(
     record.serialize_field("request_kind", &observation.request_kind.map(request_name))?;
     record.serialize_field("reply_kind", &observation.reply_kind.map(reply_name))?;
     record.serialize_field("sequence", &observation.sequence)?;
+    if let Some(name) = boundary {
+        record.serialize_field("boundary", name)?;
+    }
     if let Some(facts) = variax {
         record.serialize_field("variax", &facts)?;
     }
@@ -222,4 +266,109 @@ pub(super) fn serialize_observation<S: Serializer>(
         record.serialize_field("podxt", &facts)?;
     }
     record.end()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session_log::{ConnectionReason, Endpoint, SessionLog, Severity};
+
+    #[test]
+    fn transport_boundary_records_keep_closed_names_and_quarantine_severity() {
+        let directory = tempfile::tempdir().unwrap();
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(directory.path().into()), Severity::Trace);
+        let operation = Operation::with_log(&log, Endpoint::Workbench);
+        let cases = [
+            (
+                Boundary::ForegroundAdmission,
+                Outcome::Busy,
+                "ForegroundAdmission",
+                "Busy",
+                "TRACE",
+            ),
+            (
+                Boundary::FollowHandoff,
+                Outcome::Yielded,
+                "FollowHandoff",
+                "Yielded",
+                "TRACE",
+            ),
+            (
+                Boundary::InterruptCancel,
+                Outcome::Cancelled,
+                "InterruptCancel",
+                "Cancelled",
+                "TRACE",
+            ),
+            (
+                Boundary::InterruptQuarantine,
+                Outcome::Quarantined,
+                "InterruptQuarantine",
+                "Quarantined",
+                "ERROR",
+            ),
+        ];
+        for (boundary, outcome, _, _, _) in cases {
+            operation.transport(Observation {
+                stage: Stage::Boundary(boundary),
+                request: None,
+                outcome,
+                duration: None,
+                route: RouteClass::LinuxUsbInterrupt,
+                request_kind: None,
+                reply_kind: None,
+                sequence: None,
+            });
+        }
+        operation.transport(Observation {
+            stage: Stage::Release,
+            request: None,
+            outcome: Outcome::Succeeded,
+            duration: None,
+            route: RouteClass::LinuxUsbInterrupt,
+            request_kind: None,
+            reply_kind: None,
+            sequence: None,
+        });
+
+        drop(guard);
+        let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+        let rows: Vec<serde_json::Value> = text
+            .lines()
+            .map(|row| serde_json::from_str(row).unwrap())
+            .filter(|row: &serde_json::Value| row["category"] == "transport")
+            .collect();
+        assert_eq!(rows.len(), cases.len() + 1);
+        for (row, (_, _, boundary, outcome, severity)) in rows.iter().zip(cases) {
+            assert_eq!(row["severity"], severity);
+            assert_eq!(row["observation"]["stage"], "Boundary");
+            assert_eq!(row["observation"]["boundary"], boundary);
+            assert_eq!(row["observation"]["outcome"], outcome);
+        }
+        let release = &rows.last().unwrap()["observation"];
+        assert_eq!(release["stage"], "Release");
+        assert!(release.get("boundary").is_none());
+    }
+
+    #[test]
+    fn transport_connection_reasons_serialize_as_closed_snake_case_labels() {
+        use ConnectionReason::*;
+
+        let reasons = [
+            (ConfirmedScan, "confirmed_scan"),
+            (PassiveNotice, "passive_notice"),
+            (TimedCheck, "timed_check"),
+            (Rearmed, "rearmed"),
+            (RawInputFallback, "raw_input_fallback"),
+            (ForegroundYield, "foreground_yield"),
+            (LeaseLost, "lease_lost"),
+            (NoOffer, "no_offer"),
+            (SpawnRefused, "spawn_refused"),
+            (QuitDeadline, "quit_deadline"),
+        ];
+        for (reason, label) in reasons {
+            assert_eq!(serde_json::to_value(reason).unwrap(), label);
+        }
+    }
 }
