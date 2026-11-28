@@ -1,4 +1,6 @@
-use super::diagnostics::{self, Command, Disposition, EditorAction, Endpoint, Operation};
+use super::diagnostics::{
+    self, Command, Disposition, EditorAction, Endpoint, Operation, RecallFallback,
+};
 use super::{EditorDocument, FamilyTab, VariaxEditor, egui, live_attachment::Attachment};
 use crate::editor::{
     detection::DeviceKey,
@@ -94,7 +96,7 @@ enum ListenProgress {
 struct WorkerProgress {
     snapshot: Snapshot,
     state: ListenProgress,
-    slot_program: Option<(Preset, Instant)>,
+    slot_program: Result<(Preset, Instant), RecallFallback>,
 }
 
 /// A selector event from the listener handing the rig to foreground work.
@@ -118,7 +120,7 @@ impl ObservedSlot {
             progress: Arc::new(Mutex::new(WorkerProgress {
                 snapshot: Snapshot::default(),
                 state: ListenProgress::Listening,
-                slot_program: Some((preset, changed)),
+                slot_program: Ok((preset, changed)),
             })),
         }
     }
@@ -128,13 +130,18 @@ impl ObservedSlot {
         self.continuous.store(false, Ordering::Release);
     }
 
-    pub(super) fn still_valid(&self) -> bool {
-        self.continuous.load(Ordering::Acquire)
-            && !self.stop.load(Ordering::Relaxed)
-            && self
-                .progress
-                .lock()
-                .is_ok_and(|progress| progress.slot_program == Some((self.preset, self.changed)))
+    pub(super) fn validate(&self) -> Result<(), RecallFallback> {
+        let progress = self
+            .progress
+            .lock()
+            .map_err(|_| RecallFallback::ListenerGap)?;
+        if !self.continuous.load(Ordering::Acquire) || self.stop.load(Ordering::Relaxed) {
+            return Err(RecallFallback::ListenerGap);
+        }
+        if progress.slot_program? != (self.preset, self.changed) {
+            return Err(RecallFallback::StaleProof);
+        }
+        Ok(())
     }
 }
 
@@ -206,13 +213,13 @@ impl Follow {
     }
 
     #[cfg(test)]
-    pub(super) fn listen_for_test_slot(&mut self, ctx: &egui::Context) {
+    pub(super) fn listen_for_test_slot<const SLOT: u8>(&mut self, ctx: &egui::Context) {
         self.start(
             |_, stop, _, ready, publish| {
                 ready();
                 publish(
-                    FollowUpdate::ProgramChange(Preset::new(0, 0).unwrap()),
-                    Instant::now(),
+                    FollowUpdate::ProgramChange(Preset::new(0, SLOT).unwrap()),
+                    Instant::now() - Duration::from_secs(2),
                 );
                 while !stop.load(Ordering::Relaxed) {
                     std::thread::sleep(Duration::from_millis(1));
@@ -225,7 +232,7 @@ impl Follow {
         let deadline = Instant::now() + Duration::from_secs(2);
         while self
             .observed_slot(self.attachment.as_ref().unwrap())
-            .is_none()
+            .is_err()
         {
             assert!(Instant::now() < deadline);
             std::thread::yield_now();
@@ -326,12 +333,25 @@ impl Follow {
         self.wants_follow()
     }
 
-    pub(super) fn observed_slot(&self, attachment: &Attachment) -> Option<ObservedSlot> {
-        let worker = self.worker.as_ref()?;
-        if &worker.attachment != attachment || worker.thread.is_finished() || self.disconnected() {
-            return None;
+    pub(super) fn observed_slot(
+        &self,
+        attachment: &Attachment,
+    ) -> Result<ObservedSlot, RecallFallback> {
+        if self.attachment.as_ref() != Some(attachment) {
+            return Err(RecallFallback::StaleProof);
         }
-        let (preset, changed) = worker.progress.lock().ok()?.slot_program?;
+        let worker = self.worker.as_ref().ok_or(RecallFallback::ListenerGap)?;
+        if &worker.attachment != attachment {
+            return Err(RecallFallback::StaleProof);
+        }
+        if worker.thread.is_finished() || self.disconnected() {
+            return Err(RecallFallback::ListenerGap);
+        }
+        let (preset, changed) = worker
+            .progress
+            .lock()
+            .map_err(|_| RecallFallback::ListenerGap)?
+            .slot_program?;
         let observed = ObservedSlot {
             preset,
             changed,
@@ -339,7 +359,8 @@ impl Follow {
             continuous: worker.continuous.clone(),
             progress: worker.progress.clone(),
         };
-        observed.still_valid().then_some(observed)
+        observed.validate()?;
+        Ok(observed)
     }
 
     pub(super) fn take_device_event(&mut self) -> Option<DeviceEvent> {
@@ -456,7 +477,7 @@ impl Follow {
         let progress = Arc::new(Mutex::new(WorkerProgress {
             snapshot: self.snapshot,
             state: ListenProgress::Starting,
-            slot_program: None,
+            slot_program: Err(RecallFallback::StaleProof),
         }));
         let worker_stop = stop.clone();
         let worker_continuous = continuous.clone();
@@ -533,7 +554,7 @@ impl Follow {
                     std::thread::park_timeout(RIG_RETRY);
                 };
                 let detached = worker_progress.lock().is_ok_and(|mut state| {
-                    state.slot_program = None;
+                    state.slot_program = Err(RecallFallback::ListenerGap);
                     state.snapshot.notice == Some(ConnectionNotice::Disconnected)
                 });
                 let disposition = match &result {
@@ -1113,19 +1134,20 @@ fn callbacks(
     let ready_ctx = ctx.clone();
     let ready = move || {
         trace.connection(route, ConnectionStage::Follow, ConnectionOutcome::Verified);
-        continuous.store(true, Ordering::Release);
         if let Ok(mut state) = ready_progress.lock() {
+            state.slot_program = Err(RecallFallback::StaleProof);
             state.state = ListenProgress::Listening;
+            continuous.store(true, Ordering::Release);
         }
         ready_ctx.request_repaint();
     };
     let publish = move |update, at| {
         if let Ok(mut state) = progress.lock() {
             state.slot_program = match update {
-                FollowUpdate::ProgramChange(preset) => Some((preset, at)),
+                FollowUpdate::ProgramChange(preset) => Ok((preset, at)),
                 FollowUpdate::Connected
                 | FollowUpdate::Disconnected
-                | FollowUpdate::MidiQueueOverflow => None,
+                | FollowUpdate::MidiQueueOverflow => Err(RecallFallback::ListenerGap),
                 _ => state.slot_program,
             };
             state.snapshot.receive(update, at);
@@ -2320,7 +2342,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(2);
         let attachment = follow.attachment.clone().unwrap();
         let observation = loop {
-            if let Some(observation) = follow.observed_slot(&attachment) {
+            if let Ok(observation) = follow.observed_slot(&attachment) {
                 break observation;
             }
             assert!(Instant::now() < deadline);
@@ -2336,8 +2358,11 @@ mod tests {
         assert_eq!(follow.snapshot.volume, Some(64));
         assert!(follow.snapshot.program.is_some());
         assert_eq!(follow.consumed_program, follow.snapshot.program);
-        assert!(!observation.still_valid());
-        assert!(follow.observed_slot(&attachment).is_none());
+        assert_eq!(observation.validate(), Err(RecallFallback::ListenerGap));
+        assert!(matches!(
+            follow.observed_slot(&attachment),
+            Err(RecallFallback::ListenerGap)
+        ));
     }
 
     #[test]

@@ -278,7 +278,7 @@ fn explicit_recall_checks_clean_start_then_reads_the_target_and_never_retries_se
     };
 
     for (before, after, error) in [
-        (image(3), None, Some("Starting guitar buffer")),
+        (image(3), None, None),
         (
             start,
             Some(image(4)),
@@ -296,7 +296,14 @@ fn explicit_recall_checks_clean_start_then_reads_the_target_and_never_retries_se
         let result = recall_on(&mut session, &request, &AtomicBool::new(false));
         match error {
             Some(expected) => assert!(result.unwrap_err().contains(expected)),
-            None => assert_eq!(result.unwrap(), target),
+            None if after.is_none() => assert!(matches!(
+                result.unwrap(),
+                RecallOutcome::Local(RecallFallback::StaleProof)
+            )),
+            None => assert!(matches!(
+                result.unwrap(),
+                RecallOutcome::Verified(actual) if *actual == target
+            )),
         }
         assert!(wire.expected.is_empty());
         assert!(wire.inbox.is_empty());
@@ -311,7 +318,10 @@ fn explicit_recall_checks_clean_start_then_reads_the_target_and_never_retries_se
     let mut wire = Wire::default();
     let mut log = Quiet;
     let mut session = Session::new(&mut wire, &LibraryOnly, &mut log);
-    assert!(recall_on(&mut session, &request, &AtomicBool::new(false)).is_err());
+    assert!(matches!(
+        recall_on(&mut session, &request, &AtomicBool::new(false)).unwrap(),
+        RecallOutcome::Local(RecallFallback::ListenerGap)
+    ));
     assert!(wire.expected.is_empty());
     assert!(wire.inbox.is_empty());
 }
@@ -547,7 +557,7 @@ impl super::super::live_edit::EditBufferDevice for CheckedWireDevice {
         _: &super::super::live_attachment::Attachment,
         _: &Recall,
         _: &AtomicBool,
-    ) -> Result<Option<Image>, String> {
+    ) -> Result<RecallOutcome, String> {
         panic!("the fixture does not admit saved recall")
     }
 
@@ -607,4 +617,74 @@ pub(in crate::editor::variax_panel) fn checked_sync_wire(
         },
     );
     report
+}
+
+pub(in crate::editor::variax_panel) struct RecallWireDevice {
+    wire: std::sync::Mutex<Wire>,
+    calls: std::sync::atomic::AtomicUsize,
+    gap_on_handoff: bool,
+}
+
+impl RecallWireDevice {
+    pub(in crate::editor::variax_panel) fn new(
+        starting: Option<&Image>,
+        destination: Option<(&Image, u8)>,
+        gap_on_handoff: bool,
+    ) -> Self {
+        let mut wire = Wire::for_recording();
+        if let Some(starting) = starting {
+            wire.read_buffer(starting);
+        }
+        if let Some((image, program)) = destination {
+            wire.read_selected(image, Some(program));
+        }
+        Self {
+            wire: std::sync::Mutex::new(wire),
+            calls: std::sync::atomic::AtomicUsize::new(0),
+            gap_on_handoff,
+        }
+    }
+
+    pub(in crate::editor::variax_panel) fn assert_complete(&self, calls: usize) {
+        let wire = self.wire.lock().unwrap();
+        assert!(wire.expected.is_empty() && wire.inbox.is_empty());
+        assert_eq!(self.calls.load(Ordering::Relaxed), calls);
+    }
+}
+
+impl super::super::live_edit::EditBufferDevice for RecallWireDevice {
+    fn send(
+        &self,
+        _: &super::super::live_attachment::Attachment,
+        _: &PresetFile,
+        _: Option<&Previous>,
+        _: &AtomicBool,
+    ) -> Result<Image, String> {
+        panic!("saved recall must never upload a working buffer")
+    }
+
+    fn recall(
+        &self,
+        _: &super::super::live_attachment::Attachment,
+        request: &Recall,
+        cancel: &AtomicBool,
+    ) -> Result<RecallOutcome, String> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        if self.gap_on_handoff {
+            request.current.interrupt();
+        }
+        recall_on(
+            &mut Session::new(&mut *self.wire.lock().unwrap(), &LibraryOnly, &mut Quiet),
+            request,
+            cancel,
+        )
+    }
+
+    fn get(
+        &self,
+        _: &super::super::live_attachment::Attachment,
+        _: &AtomicBool,
+    ) -> Result<(PresetFile, Image), String> {
+        panic!("saved recall must use its own checked starting read")
+    }
 }
