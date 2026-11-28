@@ -386,6 +386,8 @@ pub enum PodxtAction {
     RevertFileEdits,
     ConfirmFileRevert,
     CancelFileRevert,
+    CaptureSwapBuffer,
+    SwapToneSettings,
     UndoFileEdit,
     RedoFileEdit,
     SaveCopyAndOpen,

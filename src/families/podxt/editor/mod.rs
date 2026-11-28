@@ -1117,7 +1117,7 @@ impl PodxtEditor {
                     if self.pod_button(ui, "save-pod", "Save copy…") {
                         self.save_copy(ui.ctx(), services);
                     }
-                    if self.pod_button_enabled(ui, "revert-pod", "Revert", self.pod_can_revert()) {
+                    if self.pod_button_enabled(ui, "revert-pod", self.pod_revert_label(), self.pod_can_revert()) {
                         self.pod_revert_confirm = true;
                     }
                     if let Some((bank, preset, count, folder_editable)) = membership_selection {
@@ -2569,6 +2569,14 @@ impl PodxtEditor {
         self.pod_dirty() || self.pod_has_staged_choice()
     }
 
+    fn pod_revert_label(&self) -> &'static str {
+        if self.pod_bundle.is_some() {
+            "Restore imported library…"
+        } else {
+            "Restore file tone…"
+        }
+    }
+
     fn pod_revert_scope(&self) -> String {
         let stored = if self
             .pod_bundle
@@ -2580,14 +2588,14 @@ impl PodxtEditor {
                 .as_ref()
                 .map(pod_preset::PodBundleLibrary::bank_count)
                 .unwrap_or(0);
-            format!("Revert restores all {banks} loaded banks to the imported copy.")
+            format!("Restore all {banks} loaded banks to the imported copy.")
         } else if self.pod_library.any_dirty() {
             format!(
-                "Revert restores {} unsaved tone(s). Other tones stay as they are.",
+                "Restore {} tone(s) to their original file settings.",
                 self.pod_library.dirty_count()
             )
         } else {
-            "No stored edits to revert.".to_owned()
+            "There are no applied file edits to restore.".to_owned()
         };
         let staged = if self.pod_has_staged_choice() {
             " Staged model choices that are not applied yet are dropped."

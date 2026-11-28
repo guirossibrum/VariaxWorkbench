@@ -659,7 +659,7 @@ impl Locker {
                     self.sync_log = Some(log);
                 }
                 if let Some(log) = ui
-                    .add_enabled(idle, egui::Button::new("Revert selected"))
+                    .add_enabled(idle, egui::Button::new("Discard staged slot"))
                     .podxt_command(PodxtAction::RevertSelectedSlot)
                 {
                     self.staged.remove(&slot.address());
@@ -669,7 +669,7 @@ impl Locker {
             if let Some(log) = ui
                 .add_enabled(
                     idle && !self.syncing(),
-                    egui::Button::new("Revert all staged"),
+                    egui::Button::new("Discard all staged slots"),
                 )
                 .podxt_command(PodxtAction::RevertStagedSlots)
             {

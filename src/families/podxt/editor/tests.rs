@@ -1123,7 +1123,7 @@ fn named_amp_effects_tone(letter: u8) -> Vec<u8> {
     tone
 }
 
-fn fixed_pod_banks(banks: &[Vec<Vec<u8>>]) -> Vec<u8> {
+pub(super) fn fixed_pod_banks(banks: &[Vec<Vec<u8>>]) -> Vec<u8> {
     fn chunk(id: &[u8; 4], data: &[u8]) -> Vec<u8> {
         let mut output = id.to_vec();
         output.extend_from_slice(&(data.len() as u32).to_be_bytes());
@@ -1348,7 +1348,11 @@ fn pod_tab_navigates_banks_channels_and_preserves_block_edits() {
     );
 
     recording_frame(&context, &mut app, vec![]);
-    assert!(app.podxt().pod_visible.contains("Revert restores"));
+    assert!(
+        app.podxt()
+            .pod_visible
+            .contains("Restore all 2 loaded banks to the imported copy.")
+    );
     click_pod(&context, &mut app, "revert-pod");
     click_pod(&context, &mut app, "revert-pod-cancel");
     assert_eq!(

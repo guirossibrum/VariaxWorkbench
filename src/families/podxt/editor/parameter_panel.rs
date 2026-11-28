@@ -1,12 +1,18 @@
 use super::*;
-use std::collections::{BTreeMap, BTreeSet};
-use variax_workbench::pod_preset::{PodControl, PodMetadata, PodModelChange, PodTone};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+use variax_workbench::pod_preset::{
+    PodControl, PodMetadata, PodModelChange, PodTone, PodToneSettings,
+};
 
 #[derive(Default)]
 pub(super) struct ParameterPanel {
     pub(super) packs: u8,
     pub(super) keep_amp_settings: bool,
     histories: BTreeMap<usize, ToneHistory>,
+    pub(super) swap_buffer: Option<Arc<SwapSettings>>,
     pub(super) unknown: BTreeMap<usize, BTreeSet<u32>>,
     metadata: Option<MetadataDraft>,
     pub(super) slider: Option<(usize, u32, f64)>,
@@ -20,6 +26,36 @@ struct ToneHistory {
 
 struct Revision {
     bytes: Vec<u8>,
+    unknown: BTreeSet<u32>,
+    swap: Option<SwapTransition>,
+}
+
+#[derive(Clone)]
+struct SwapTransition {
+    before: Arc<SwapSettings>,
+    after: Arc<SwapSettings>,
+}
+
+impl SwapTransition {
+    fn restore(&self, buffer: &mut Option<Arc<SwapSettings>>, redo: bool) {
+        let (expected, restore) = if redo {
+            (&self.before, &self.after)
+        } else {
+            (&self.after, &self.before)
+        };
+        // A newer swap at another position owns the shared buffer.
+        if buffer
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, expected))
+        {
+            *buffer = Some(Arc::clone(restore));
+        }
+    }
+}
+
+#[derive(PartialEq, Eq)]
+pub(super) struct SwapSettings {
+    settings: PodToneSettings,
     unknown: BTreeSet<u32>,
 }
 
@@ -110,17 +146,82 @@ impl PodxtEditor {
         if candidate.as_bytes() == tone.as_bytes() && unknown == prior_unknown {
             return Ok(());
         }
+        self.commit_table_edit(index, candidate, unknown, None)?;
+        self.pod_message = "Tone edited offline.".into();
+        Ok(())
+    }
+
+    fn commit_table_edit(
+        &mut self,
+        index: usize,
+        candidate: PodTone,
+        unknown: BTreeSet<u32>,
+        swap: Option<SwapTransition>,
+    ) -> Result<(), pod_preset::ToneError> {
         let revision = Revision {
-            bytes: tone.as_bytes().to_vec(),
-            unknown: prior_unknown,
+            bytes: self
+                .pod_library
+                .tone(index)
+                .ok_or_else(|| pod_preset::ToneError::format("Select a PODxt tone"))?
+                .as_bytes()
+                .to_vec(),
+            unknown: self
+                .parameter_panel
+                .unknown
+                .get(&index)
+                .cloned()
+                .unwrap_or_default(),
+            swap,
         };
         self.replace_pod_tone(index, candidate.into_bytes())?;
         self.parameter_panel.unknown.insert(index, unknown);
         let history = self.parameter_panel.histories.entry(index).or_default();
         history.push(false, revision);
         history.redo.clear();
-        self.pod_message = "Tone edited offline.".into();
         Ok(())
+    }
+
+    pub(super) fn swap_tone_settings(&mut self) -> Disposition {
+        let Some(index) = self.pod_selected else {
+            return Disposition::Blocked;
+        };
+        let Some(tone) = self.pod_library.tone(index) else {
+            return Disposition::Blocked;
+        };
+        let panel = &self.parameter_panel;
+        let outgoing = SwapSettings {
+            settings: tone.settings(),
+            unknown: panel.unknown.get(&index).cloned().unwrap_or_default(),
+        };
+        let Some(incoming) = &panel.swap_buffer else {
+            self.parameter_panel.swap_buffer = Some(Arc::new(outgoing));
+            self.pod_message = "Captured settings in the Swap Buffer.".into();
+            return Disposition::Applied;
+        };
+        if incoming.as_ref() == &outgoing {
+            self.pod_message = "This tone already matches the Swap Buffer.".into();
+            return Disposition::NoOp;
+        }
+        let result = tone.with_settings(&incoming.settings);
+        let unknown = incoming.unknown.clone();
+        let outgoing = Arc::new(outgoing);
+        let swap = SwapTransition {
+            before: Arc::clone(incoming),
+            after: Arc::clone(&outgoing),
+        };
+        match result
+            .and_then(|candidate| self.commit_table_edit(index, candidate, unknown, Some(swap)))
+        {
+            Ok(()) => {
+                self.parameter_panel.swap_buffer = Some(outgoing);
+                self.pod_message = "Swapped tone settings locally.".into();
+                Disposition::Applied
+            }
+            Err(error) => {
+                self.pod_message = error.detail();
+                Disposition::Failed
+            }
+        }
     }
 
     pub(super) fn table_history(&mut self, redo: bool) -> Disposition {
@@ -141,9 +242,13 @@ impl PodxtEditor {
         let inverse = Revision {
             bytes: current.as_bytes().to_vec(),
             unknown: panel.unknown.get(&index).cloned().unwrap_or_default(),
+            swap: revision.swap.clone(),
         };
         match self.replace_pod_tone(index, revision.bytes.clone()) {
             Ok(()) => {
+                if let Some(swap) = revision.swap {
+                    swap.restore(&mut self.parameter_panel.swap_buffer, redo);
+                }
                 self.parameter_panel.unknown.insert(index, revision.unknown);
                 self.parameter_panel
                     .histories

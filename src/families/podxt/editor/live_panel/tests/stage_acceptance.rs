@@ -627,6 +627,7 @@ fn offline_startup_imports_full_backup_and_browses_only_channels_in_stage() {
         "{visible}"
     );
     click_text(&ctx, &mut app, "File actions");
+    rendered(&ctx, &mut app, &["Restore file tone…"]);
     click_text(&ctx, &mut app, "Use library backup…");
     rendered(
         &ctx,
@@ -2134,6 +2135,161 @@ fn normal_live_drive_drag_and_amp_switch_log_one_coalesced_checked_batch() {
             row["podxt_control"],
             serde_json::json!({"id": control.name(), "cc": control.cc()})
         );
+    }
+}
+
+#[test]
+fn local_swap_buffer_frames_preserve_tone_metadata_and_position_history() {
+    use super::super::super::{sample_amp_effects_tone, tests::fixed_pod_banks};
+    use pod_preset::{PodMetadata, PodTone};
+
+    let ctx = egui::Context::default();
+    let playing = valid_dump("Playing tone untouched");
+    let (mut app, _, steps, _) = recall_fixture(&ctx, &playing, &playing);
+    rendered(&ctx, &mut app, &["Restore playing snapshot"]);
+    assert!(visible_text(&render_stage(&ctx, &mut app, vec![]), "Swap Buffer").is_none());
+    let requests = app.podxt().live.device_requests;
+
+    let tone = |name, tag, drive| {
+        let mut tone = PodTone::parse(sample_amp_effects_tone(b"L6PA")).unwrap();
+        tone.rename(name).unwrap();
+        tone.set_amp_drive_fraction(drive).unwrap();
+        tone.set_metadata(PodMetadata::Song, tag).unwrap();
+        tone
+    };
+    let a = tone("Private first tone", "Private first tag", 0.25);
+    let b = tone("Private second tone", "Private second tag", 0.75);
+    let editor = app.podxt_mut();
+    editor
+        .load_pod_bundle_bytes(fixed_pod_banks(&[vec![
+            a.as_bytes().to_vec(),
+            b.as_bytes().to_vec(),
+        ]]))
+        .unwrap();
+    editor.show_file_stage();
+
+    click_text(&ctx, &mut app, "File actions");
+    rendered(&ctx, &mut app, &["Restore imported library…"]);
+    render_stage(&ctx, &mut app, vec![key_event(egui::Key::Escape, true)]);
+    render_stage(&ctx, &mut app, vec![key_event(egui::Key::Escape, false)]);
+
+    let log = EditorLog::attach(&ctx, &mut app);
+    let button = "Swap Buffer";
+    click_text(&ctx, &mut app, button);
+    assert_eq!(
+        app.podxt().pod_message,
+        "Captured settings in the Swap Buffer."
+    );
+    let captured = app.podxt().parameter_panel.swap_buffer.clone().unwrap();
+    assert!(!app.podxt().pod_dirty());
+    assert!(!app.podxt().parameter_panel.can_history(Some(0), false));
+    click_text(&ctx, &mut app, button);
+    assert!(!app.podxt().parameter_panel.can_history(Some(0), false));
+
+    render_stage(&ctx, &mut app, vec![]);
+    let pos = app.podxt().pod_rows[&1].center();
+    click_position(&ctx, &mut app, pos);
+    assert_eq!(app.podxt().pod_selected, Some(1));
+    render_stage(&ctx, &mut app, vec![]);
+    let swap_button = app.podxt().pod_buttons["swap-pod-settings"];
+    assert!((0..60).any(|_| {
+        render_stage(&ctx, &mut app, vec![key_event(egui::Key::Tab, true)]);
+        render_stage(&ctx, &mut app, vec![key_event(egui::Key::Tab, false)]);
+        ctx.memory(|m| m.focused())
+            .and_then(|id| ctx.read_response(id))
+            .is_some_and(|response| response.rect == swap_button)
+    }));
+    render_stage(&ctx, &mut app, vec![key_event(egui::Key::Enter, true)]);
+    render_stage(&ctx, &mut app, vec![key_event(egui::Key::Enter, false)]);
+    assert_eq!(app.podxt().pod_message, "Swapped tone settings locally.");
+    let swapped = app.podxt().parameter_panel.swap_buffer.clone().unwrap();
+
+    let assert_tone = |app: &Workbench, index, expected: &PodTone, drive| {
+        let tone = app.podxt().pod_library.tone(index).unwrap();
+        assert_eq!(tone.name(), expected.name());
+        assert_eq!(
+            tone.metadata(PodMetadata::Song),
+            expected.metadata(PodMetadata::Song)
+        );
+        assert_eq!(tone.amp_drive_fraction().unwrap(), drive);
+    };
+    assert_tone(&app, 0, &a, 0.25);
+    assert_tone(&app, 1, &b, 0.25);
+    assert!(app.podxt().pod_library.is_dirty(1));
+    assert!(app.podxt().parameter_panel.can_history(Some(1), false));
+    assert!(!app.podxt().parameter_panel.can_history(Some(0), false));
+
+    click_text(&ctx, &mut app, "Undo");
+    assert_eq!(app.podxt().pod_library.tone(1), Some(&b));
+    let buffer = |app: &Workbench| app.podxt().parameter_panel.swap_buffer.clone().unwrap();
+    assert!(Arc::ptr_eq(&buffer(&app), &captured));
+    assert!(!app.podxt().pod_dirty());
+    assert!(!app.podxt().parameter_panel.can_history(Some(1), false));
+    assert!(app.podxt().parameter_panel.can_history(Some(1), true));
+    render_stage(
+        &ctx,
+        &mut app,
+        vec![
+            egui::Event::PointerMoved(Pos2::new(900.0, 300.0)),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: Vec2::new(0.0, 1000.0),
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    click_text(&ctx, &mut app, "Redo");
+    assert!(Arc::ptr_eq(&buffer(&app), &swapped));
+    assert_tone(&app, 1, &b, 0.25);
+    assert!(!app.podxt().parameter_panel.can_history(Some(1), true));
+
+    render_stage(&ctx, &mut app, vec![]);
+    let pos = app.podxt().pod_rows[&0].center();
+    click_position(&ctx, &mut app, pos);
+    assert_eq!(app.podxt().pod_selected, Some(0));
+    click_text(&ctx, &mut app, button);
+    assert_tone(&app, 0, &a, 0.75);
+    assert_tone(&app, 1, &b, 0.25);
+
+    assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&playing));
+    assert_eq!(app.podxt().live.device_requests, requests);
+    assert!(steps.lock().unwrap().is_empty());
+
+    let rows = log.read(&["Private first", "Private second", "Playing tone untouched"]);
+    assert!(!rows.iter().any(|row| row["category"] == "transport"));
+    let events: Vec<_> = rows
+        .iter()
+        .filter(|row| {
+            matches!(
+                row["podxt_action"].as_str(),
+                Some(
+                    "capture_swap_buffer"
+                        | "swap_tone_settings"
+                        | "undo_file_edit"
+                        | "redo_file_edit"
+                )
+            )
+        })
+        .collect();
+    let expected = [
+        ("capture_swap_buffer", "pointer", "applied"),
+        ("swap_tone_settings", "pointer", "no_op"),
+        ("swap_tone_settings", "keyboard", "applied"),
+        ("undo_file_edit", "pointer", "applied"),
+        ("redo_file_edit", "pointer", "applied"),
+        ("swap_tone_settings", "pointer", "applied"),
+    ];
+    assert_eq!(events.len(), expected.len() * 2);
+    for (pair, (action, input, result)) in events.as_chunks::<2>().0.iter().zip(expected) {
+        assert_eq!(pair[0]["operation"], pair[1]["operation"]);
+        for row in pair {
+            assert_eq!(row["control"], "podxt_command");
+            assert_eq!(row["podxt_action"], action);
+            assert_eq!(row["action"]["kind"], "podxt_command");
+            assert_eq!(row["action"]["input"], input);
+        }
+        assert_eq!(pair[0]["disposition"], "accepted");
+        assert_eq!(pair[1]["disposition"], result);
     }
 }
 

@@ -646,7 +646,7 @@ impl PodxtEditor {
             if self.pod_revert_confirm {
                 ui.label(self.pod_revert_scope());
                 ui.horizontal(|ui| {
-                    if let Some(log) = self.pod_button_response(ui, "revert-pod-confirm", "Discard edits", true)
+                    if let Some(log) = self.pod_button_response(ui, "revert-pod-confirm", "Restore", true)
                         .podxt_command(PodxtAction::ConfirmFileRevert)
                     {
                         self.record_discarded_text(&log.operation, log.input.unwrap_or(PodxtCommandInput::Other), true);
@@ -732,13 +732,15 @@ impl PodxtEditor {
                     );
                     ui.close();
                 }
-                if self.pod_button_enabled(ui, "revert-pod", "Revert edits…", self.pod_can_revert())
+                if self
+                    .pod_button_response(
+                        ui,
+                        "revert-pod",
+                        self.pod_revert_label(),
+                        self.pod_can_revert(),
+                    )
+                    .podxt_clicked(PodxtAction::RevertFileEdits)
                 {
-                    diagnostics::record(
-                        ui.ctx(),
-                        PodxtAction::RevertFileEdits,
-                        Disposition::Accepted,
-                    );
                     self.pod_revert_confirm = true;
                     ui.close();
                 }
@@ -746,6 +748,31 @@ impl PodxtEditor {
             .response
             .podxt_clicked(PodxtAction::FileActions);
             let file_actions = !self.stage_is_current();
+            if file_actions {
+                let (action, help) = if self.parameter_panel.swap_buffer.is_some() {
+                    (
+                        PodxtAction::SwapToneSettings,
+                        "Exchange this tone's settings with the local buffer.",
+                    )
+                } else {
+                    (
+                        PodxtAction::CaptureSwapBuffer,
+                        "Capture this tone's settings for the next swap.",
+                    )
+                };
+                if let Some(log) = self
+                    .pod_button_response(
+                        ui,
+                        "swap-pod-settings",
+                        "Swap Buffer",
+                        self.pod_selected.is_some(),
+                    )
+                    .on_hover_text(help)
+                    .podxt_command(action)
+                {
+                    log.finish(self.swap_tone_settings());
+                }
+            }
             if let Some(log) = self
                 .pod_button_response(
                     ui,

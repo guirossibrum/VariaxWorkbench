@@ -112,11 +112,19 @@ pub struct PodTone {
     pub(super) models: Vec<ModelSlot>,
     /// Parsed MINF body ranges parallel to `models`; never extend into padding.
     pub(super) model_minfo_ranges: Vec<std::ops::Range<usize>>,
+    patch_children: std::ops::Range<usize>,
     /// Complete MODL chunk spans parallel to `models`, including their padding.
     pub(super) model_chunk_ranges: Vec<std::ops::Range<usize>>,
     pub(super) parameter_value_offsets: Vec<Vec<Option<usize>>>,
     /// Semantic ids decoded from the first word when an opaque PARM is at least four bytes.
     pub(super) opaque_parameter_id_hints: Vec<Vec<Option<u32>>>,
+}
+
+/// Model data held in the local editor's Swap Buffer.
+#[derive(PartialEq, Eq)]
+pub struct PodToneSettings {
+    container: ContainerKind,
+    model_chunks: Vec<Vec<u8>>,
 }
 
 impl ParameterValue {
@@ -279,10 +287,55 @@ impl PodTone {
             container,
             models,
             model_minfo_ranges,
+            patch_children: patch.data.start + 4..patch.data.end,
             model_chunk_ranges,
             parameter_value_offsets,
             opaque_parameter_id_hints,
         })
+    }
+
+    pub fn settings(&self) -> PodToneSettings {
+        PodToneSettings {
+            container: self.container,
+            model_chunks: self
+                .model_chunk_ranges
+                .iter()
+                .map(|range| self.bytes[range.clone()].to_vec())
+                .collect(),
+        }
+    }
+
+    /// Replace model data while preserving the destination's name, tags and
+    /// other chunks, including opaque data between model chunks.
+    pub fn with_settings(&self, settings: &PodToneSettings) -> Result<Self, ToneError> {
+        if self.container != settings.container {
+            return Err(ToneError::format(
+                "Swap Buffer settings belong to a different tone or setup type.",
+            ));
+        }
+        let mut models = settings.model_chunks.iter();
+        let mut children = Vec::new();
+        let mut start = self.patch_children.start;
+        for range in &self.model_chunk_ranges {
+            children.extend_from_slice(&self.bytes[start..range.start]);
+            if let Some(model) = models.next() {
+                children.extend_from_slice(model);
+            }
+            start = range.end;
+        }
+        for model in models {
+            children.extend_from_slice(model);
+        }
+        children.extend_from_slice(&self.bytes[start..self.patch_children.end]);
+
+        let mut bytes = self.bytes.clone();
+        iff_edit::splice_iff(
+            &mut bytes,
+            self.patch_children.clone(),
+            children,
+            &[4, self.patch_children.start - 8],
+        )?;
+        Self::parse(bytes)
     }
 
     pub fn as_bytes(&self) -> &[u8] {

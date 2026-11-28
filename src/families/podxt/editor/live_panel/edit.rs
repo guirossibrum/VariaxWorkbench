@@ -2329,7 +2329,7 @@ impl LiveEditor {
         if ui
             .add_enabled(
                 idle && device.is_some_and(|device| self.can_request_undo(device)),
-                egui::Button::new("Undo live edits"),
+                egui::Button::new("Restore playing snapshot"),
             )
             .clicked()
             && let Some(device) = device

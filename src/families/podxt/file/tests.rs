@@ -48,6 +48,59 @@ pub(crate) fn fixture(
     chunk(b"FORM", &data)
 }
 
+#[test]
+fn swap_settings_replaces_only_models_and_preserves_opaque_iff_data() {
+    use iff_edit::splice_iff;
+
+    let tone_bytes = |kind, version, slots: &[_]| fixture(kind, PODXT_LIVE_TONE_ID, version, slots);
+    let incoming = PodTone::parse(tone_bytes(
+        ContainerKind::L6pa,
+        123,
+        &[(1, 31), (2, 32), (3, 33)],
+    ))
+    .unwrap();
+    let mut destination = tone_bytes(ContainerKind::L6pa, 321, &[(1, 11), (2, 12)]);
+    let parsed = PodTone::parse(destination.clone()).unwrap();
+    let children = preset::chunks(&destination, 12..destination.len()).unwrap();
+    let patch = children
+        .iter()
+        .find(|chunk| preset::container(&destination, chunk, b"PATC"))
+        .unwrap();
+    let start = parsed.model_chunk_ranges[1].start;
+    let opaque = [b'H', b'I', b'N', b'T', 0, 0, 0, 1, 0x98, 0xa5];
+    splice_iff(
+        &mut destination,
+        start..start,
+        opaque.to_vec(),
+        &[4, patch.data.start - 4],
+    )
+    .unwrap();
+    let mut destination = PodTone::parse(destination).unwrap();
+    destination
+        .set_metadata(PodMetadata::Notes, "Keep this tag")
+        .unwrap();
+
+    let swapped = destination.with_settings(&incoming.settings()).unwrap();
+    assert!(swapped.settings() == incoming.settings());
+    assert_eq!(swapped.name(), destination.name());
+    assert_eq!(swapped.device_version(), 321);
+    assert_eq!(
+        swapped.metadata(PodMetadata::Notes).unwrap().as_deref(),
+        Some("Keep this tag")
+    );
+    assert_eq!(
+        &swapped.as_bytes()[swapped.model_chunk_ranges[0].end..swapped.model_chunk_ranges[1].start],
+        &opaque
+    );
+    assert_eq!(
+        swapped.with_settings(&destination.settings()).unwrap(),
+        destination
+    );
+
+    let setup = PodTone::parse(tone_bytes(ContainerKind::L6as, 321, &[(1, 11)])).unwrap();
+    assert!(setup.with_settings(&incoming.settings()).is_err());
+}
+
 #[cfg(test)]
 #[derive(Clone, Copy)]
 struct BuiltModel<'a> {
