@@ -214,3 +214,57 @@ fn session_start_and_read_failures_still_attempt_both_cleanup_writes() {
         session.link.assert_finished();
     }
 }
+
+#[test]
+fn cancelling_a_slot_wait_records_the_reason_and_keeps_cleanup_order() {
+    use crate::session::{Stage, with_observer};
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    let checks = Cell::new(0);
+    let records = Rc::new(RefCell::new(Vec::new()));
+    let observer = {
+        let records = records.clone();
+        Rc::new(move |record| records.borrow_mut().push(record))
+    };
+    let mut log = Quiet;
+    let mut session = Session::new(script(Vec::new()), &AllowAll, &mut log);
+    let error = with_observer(observer, || {
+        read_slots(
+            &mut session,
+            &[FLASH, CURRENT],
+            || {
+                checks.set(checks.get() + 1);
+                checks.get() == 4
+            },
+            |_| panic!("no complete slot reply was received"),
+        )
+    })
+    .unwrap_err();
+    assert!(error.contains("cancelled"));
+    session.link.assert_finished();
+
+    let records = records.borrow();
+    let cancellation = records
+        .iter()
+        .position(|record| {
+            record.stage
+                == Stage::Variax(
+                    Trace::SlotRead
+                        .event()
+                        .reply(Reply::Slot)
+                        .reason(Reason::Cancelled),
+                )
+                && record.outcome == Outcome::Failed
+        })
+        .expect("typed cancel while waiting");
+    let cleanup = &records[cancellation + 1..];
+    let cleanup_steps: Vec<_> = cleanup
+        .iter()
+        .filter_map(|row| match row.stage {
+            Stage::Variax(event) => Some(event.operation),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cleanup_steps, [Trace::SessionOff, Trace::BridgeOff]);
+}

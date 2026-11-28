@@ -348,20 +348,32 @@ fn cancellation_between_spans_preserves_the_in_flight_reply_and_cleans_up() {
         &mut log,
     );
     let mut captured = 0;
-    let error = read_spans(
-        &mut session,
-        &[span(64), span(128)],
-        || {
-            checks.set(checks.get() + 1);
-            checks.get() == 3
-        },
-        |_| {
-            captured += 1;
-            Ok(())
-        },
-    )
+    let records = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let observer = {
+        let records = records.clone();
+        std::rc::Rc::new(move |record| records.borrow_mut().push(record))
+    };
+    let error = crate::session::with_observer(observer, || {
+        read_spans(
+            &mut session,
+            &[span(64), span(128)],
+            || {
+                checks.set(checks.get() + 1);
+                checks.get() == 3
+            },
+            |_| {
+                captured += 1;
+                Ok(())
+            },
+        )
+    })
     .unwrap_err();
     assert!(error.contains("cancelled"));
     assert_eq!(captured, 1);
     session.link.assert_finished();
+    assert!(records.borrow().iter().any(|record| {
+        record.stage
+            == crate::session::Stage::Variax(Trace::BufferSpan.event().reason(Reason::Cancelled))
+            && record.outcome == Outcome::Failed
+    }));
 }

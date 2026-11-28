@@ -1,7 +1,7 @@
 //! Variax 600 firmware 3.10 slot-read protocol from the #181 static trace.
 //! The caller supplies the gated session and an already-open bridge link.
 
-use super::diagnostic::{Operation as Trace, Reason, Reply};
+use super::diagnostic::{Observation, Operation as Trace, Reason, Reply};
 use super::{HEADER, SESSION_SETTLE, VariaxRequest, bridge_message, is_reply};
 use crate::{
     gate::Operation,
@@ -171,18 +171,19 @@ pub fn read_slots<L: Link>(
     if indices.is_empty() {
         return Ok(());
     }
-    check_stopping(&mut stopping)?;
+    let operation = Trace::SlotRead.event();
+    check_stopping(session, operation, &mut stopping)?;
     let result = session.send(Control::Bridge(true)).and_then(|()| {
-        check_stopping(&mut stopping)?;
+        check_stopping(session, operation, &mut stopping)?;
         let result = session.send(Control::Session(true)).and_then(|()| {
             session.link.pause(SESSION_SETTLE);
             for &index in indices {
-                check_stopping(&mut stopping)?;
+                check_stopping(session, operation, &mut stopping)?;
                 let reply = read_slot(session, index, &mut stopping)
                     .map_err(|error| format!("Index 0x{:02X}: {error}", index.0))?;
                 received(reply)?;
             }
-            check_stopping(&mut stopping)
+            check_stopping(session, operation, &mut stopping)
         });
         let off = session.send(Control::Session(false));
         let off = Trace::SessionOff
@@ -197,8 +198,15 @@ pub fn read_slots<L: Link>(
     with_cleanup(result, off, "PODxt release")
 }
 
-fn check_stopping(stopping: &mut impl FnMut() -> bool) -> Result<(), String> {
+fn check_stopping(
+    session: &mut Session<impl Link>,
+    event: Observation,
+    stopping: &mut impl FnMut() -> bool,
+) -> Result<(), String> {
     if stopping() {
+        event
+            .reason(Reason::Cancelled)
+            .record(session, Outcome::Failed);
         return Err("Variax slot read cancelled or log unavailable.".into());
     }
     Ok(())
@@ -228,7 +236,7 @@ fn read_slot<L: Link>(
     let deadline = session.link.elapsed() + REPLY_WINDOW;
     let orphans = session.assembler.orphans;
     loop {
-        check_stopping(stopping)?;
+        check_stopping(session, event, stopping)?;
         let remaining = deadline.saturating_sub(session.link.elapsed());
         if remaining.is_zero() {
             event
