@@ -823,11 +823,16 @@ impl PodxtEditor {
                 {
                     ui.label("Unsynchronized");
                 }
-                if ui
+                if let Some(log) = ui
                     .button("Edit a file copy")
-                    .podxt_clicked(PodxtAction::EditPlayingCopy)
+                    .podxt_command(PodxtAction::EditPlayingCopy)
                 {
-                    self.open_stage_copy(tone.clone(), StageSource::File);
+                    self.request_stage_document_logged(
+                        tone.as_bytes().to_vec(),
+                        StageSource::File,
+                        None,
+                        Some(log),
+                    );
                 }
             });
         } else {
@@ -1036,9 +1041,9 @@ impl PodxtEditor {
                     }
                     response.context_menu(|ui| {
                         if let Some(dump) = dump
-                            && ui.button("Open as file copy").podxt_clicked(PodxtAction::OpenChannelCopy)
+                            && let Some(log) = ui.button("Open as file copy").podxt_command(PodxtAction::OpenChannelCopy)
                         {
-                            file_copy = Some((*slot, dump));
+                            file_copy = Some((*slot, dump, log));
                             ui.close();
                         }
                     });
@@ -1056,32 +1061,32 @@ impl PodxtEditor {
                 self.stage.view_current = true;
                 return;
             }
-            if selected.is_some() {
-                let disposition = if !current || historical {
-                    Disposition::Accepted
+            let copy = file_copy.or_else(|| {
+                let (slot, dump, _) = selected?;
+                let log = diagnostics::CommandLog::begin(ui.ctx(), PodxtAction::ViewChannelCopy);
+                if let Some(dump) = dump.filter(|_| !current || historical) {
+                    log.record(Disposition::Accepted);
+                    Some((slot, dump, log))
                 } else {
-                    Disposition::Blocked
-                };
-                diagnostics::record(ui.ctx(), PodxtAction::ViewChannelCopy, disposition);
-            }
-            if let Some((slot, dump)) = file_copy.or_else(|| {
-                selected
-                    .and_then(|(slot, dump, _)| (!current || historical).then_some((slot, dump?)))
-            }) {
-                if let Some(tone) = decode_tone(dump, bank) {
-                    self.open_stage_copy(
-                        tone,
-                        if on_device {
-                            StageSource::DeviceCopy(slot)
-                        } else if historical {
-                            StageSource::HistoricalCopy(slot)
-                        } else {
-                            StageSource::Backup(Some(slot))
-                        },
-                    );
+                    log.record(Disposition::Blocked);
+                    self.pod_message =
+                        "Edit mode. Right-click a channel to open a file copy.".into();
+                    None
                 }
-            } else if selected.is_some() {
-                self.pod_message = "Edit mode. Right-click a channel to open a file copy.".into();
+            });
+            if let Some((slot, dump, log)) = copy {
+                if let Some(tone) = decode_tone(dump, bank) {
+                    let source = if on_device {
+                        StageSource::DeviceCopy(slot)
+                    } else if historical {
+                        StageSource::HistoricalCopy(slot)
+                    } else {
+                        StageSource::Backup(Some(slot))
+                    };
+                    self.request_stage_document_logged(tone.into_bytes(), source, None, Some(log));
+                } else {
+                    log.result(false);
+                }
             }
         });
     }
