@@ -122,9 +122,12 @@ pub fn store_tone_observing_wait<L: Link>(
 }
 
 fn wait_for_store<L: Link>(session: &mut Session<L>) -> Result<(), String> {
+    use crate::session::{Outcome, ReplyKind, Stage};
     const OK: [u8; 7] = [0xf0, 0, 1, 0x0c, 3, 0x50, 0xf7];
     const FAILURE: [u8; 7] = [0xf0, 0, 1, 0x0c, 3, 0x51, 0xf7];
-    let deadline = session.link.elapsed() + STORE_WAIT;
+    let started = session.link.elapsed();
+    session.observe_stage(Stage::WaitForReply, Outcome::Started);
+    let deadline = started + STORE_WAIT;
     while let Some(left) = deadline
         .checked_sub(session.link.elapsed())
         .filter(|left| !left.is_zero())
@@ -144,15 +147,34 @@ fn wait_for_store<L: Link>(session: &mut Session<L>) -> Result<(), String> {
                     _ => None,
                 };
                 if next.is_some() && receipt.is_some() {
+                    session.observe_reply(
+                        Outcome::Rejected,
+                        Some(ReplyKind::PodxtStoreAck),
+                        Some(session.link.elapsed().saturating_sub(started)),
+                    );
                     return Err("Ambiguous PODxt store replies.".into());
                 }
                 receipt = receipt.or(next);
             }
         }
         if let Some(result) = receipt {
+            session.observe_reply(
+                if result.is_ok() {
+                    Outcome::Reply
+                } else {
+                    Outcome::Rejected
+                },
+                Some(ReplyKind::PodxtStoreAck),
+                Some(session.link.elapsed().saturating_sub(started)),
+            );
             return result;
         }
     }
+    session.observe_reply(
+        Outcome::Timeout,
+        None,
+        Some(session.link.elapsed().saturating_sub(started)),
+    );
     Err("No PODxt store reply (03 50/03 51) within 7 seconds.".into())
 }
 

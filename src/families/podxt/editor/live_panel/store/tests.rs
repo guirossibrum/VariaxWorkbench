@@ -88,6 +88,9 @@ fn store_holds_the_rig_lock_and_cancellation_ends_before_the_first_write() {
     let control = StoreControl::default();
     let mut store = vec![0xf0, 0, 1, 0x0c, 3, 0x71, 0x0a, 0x01, 0x40];
     store.extend_from_slice(&raw[7..]);
+    use variax_workbench::session_log::{Endpoint, SessionLog, Severity};
+    let (sink, guard) = SessionLog::open(Some(root.path().join("logs")), Severity::Trace);
+    let operation = variax_workbench::session_log::Operation::with_log(&sink, Endpoint::Podxt);
     let result = store_transaction(
         plan,
         &control,
@@ -118,12 +121,42 @@ fn store_holds_the_rig_lock_and_cancellation_ends_before_the_first_write() {
                 ]),
             })
         },
+        Some(operation),
     )
     .unwrap();
     assert!(
         matches!(result, StoreResult::Verified { slot: actual, tone } if actual == slot && tone.raw == raw)
     );
     assert!(!held.get());
+    drop(guard);
+    let log = std::fs::read_to_string(sink.status().path.unwrap()).unwrap();
+    assert!(!log.contains(root.path().to_str().unwrap()));
+    let rows: Vec<serde_json::Value> = log
+        .lines()
+        .map(|row| serde_json::from_str(row).unwrap())
+        .collect();
+    let ack = rows
+        .iter()
+        .position(|row| {
+            row["observation"]["stage"] == "WaitForReply"
+                && row["observation"]["request"] == "PodxtStoreRestore"
+                && row["observation"]["reply_kind"] == "PodxtStoreAck"
+                && row["observation"]["outcome"] == "Reply"
+        })
+        .unwrap();
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row["observation"]["outcome"] == "Sent")
+            .count(),
+        5
+    );
+    assert!(
+        rows[ack + 1..]
+            .iter()
+            .any(|row| row["operation"] == rows[ack]["operation"]
+                && row["observation"]["request"] == "PodxtLibraryRead"
+                && row["observation"]["outcome"] == "Reply")
+    );
 }
 
 #[test]
@@ -157,6 +190,7 @@ pub(in crate::editor::podxt_panel::live_panel) fn assert_store_blocked(pending: 
         pending,
         || panic!("quarantined store must not acquire the rig lock"),
         |_: &(), _| panic!("quarantined store must not open MIDI"),
+        None,
     );
     assert_eq!(result.unwrap_err(), PENDING_REPLY);
 }

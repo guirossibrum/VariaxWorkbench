@@ -12,10 +12,10 @@ const INITIAL_SIZE: [f32; 2] = [840.0, 560.0];
 const MIN_SIZE: [f32; 2] = [620.0, 340.0];
 
 pub(super) enum Document {
-    File(PathBuf, Vec<u8>),
-    Backup(Location, PodTone),
+    File(PathBuf, Vec<u8>, diagnostics::CommandLog),
+    Backup(Location, PodTone, diagnostics::CommandLog),
     #[cfg(feature = "usb")]
-    Device(Location, PodTone),
+    Device(Location, PodTone, diagnostics::CommandLog),
 }
 
 #[derive(Default)]
@@ -210,12 +210,15 @@ impl LockerWindow {
             .and_then(|slot| backup?.entries.iter().find(|entry| entry.location == slot))
         {
             ui.label(format!("Backup slot: {}", entry.location.slot_name()));
-            if ui
+            if let Some(log) = ui
                 .button("Open backup copy in editor")
-                .podxt_clicked(PodxtAction::OpenBackupCopy)
-                && let Some(tone) = stage::decode_tone(&entry.tone, entry.location.kind())
+                .podxt_command(PodxtAction::OpenBackupCopy)
             {
-                document = Some(Document::Backup(entry.location, tone));
+                if let Some(tone) = stage::decode_tone(&entry.tone, entry.location.kind()) {
+                    document = Some(Document::Backup(entry.location, tone, log));
+                } else {
+                    log.result(false);
+                }
             }
         }
         document
@@ -229,7 +232,7 @@ pub(super) fn list_height(ui: &egui::Ui) -> f32 {
 pub(super) fn read_library_button(ui: &mut egui::Ui, enabled: bool) -> bool {
     ui.add_enabled(enabled, egui::Button::new("Read full library"))
         .on_hover_text("Get bundle reads all 299 stored tones and setups from PODxt Live.")
-        .podxt_clicked(PodxtAction::ReadLibrary)
+        .clicked()
 }
 
 pub(super) fn bank_group(
@@ -344,16 +347,17 @@ impl FileBrowser {
         let mut open_document = None;
         ui.strong("Files");
         if ui.button("Choose folder…").clicked() {
-            diagnostics::pick(
+            diagnostics::pick_logged(
                 services,
                 ui.ctx(),
                 PodxtAction::ChooseFileFolder,
                 PickRequest::Folder,
-                |editor, path, _| {
+                |editor, path, _, log| {
                     let locker = &mut editor.locker.files;
                     locker.directory = Some(path);
                     locker.file = None;
                     let result = locker.refresh_files();
+                    log.result(result.is_ok());
                     locker.remember(result, "");
                 },
             );
@@ -399,6 +403,11 @@ impl FileBrowser {
                     let Drag::Device(slot) = drag.as_ref() else {
                         return false;
                     };
+                    let log = diagnostics::CommandLog::begin(
+                        ui.ctx(),
+                        PodxtAction::SaveDroppedDeviceCopy,
+                    );
+                    log.record(Disposition::Accepted);
                     let result = (|| {
                         let dir = self.directory.as_ref().ok_or("Choose a folder first.")?;
                         let destination = dir.join(write_file_name(*slot));
@@ -412,6 +421,7 @@ impl FileBrowser {
                             destination.display()
                         ))
                     })();
+                    log.result(result.is_ok());
                     self.status = result.unwrap_or_else(|error| error);
                     true
                 })
@@ -422,20 +432,24 @@ impl FileBrowser {
             if let Some(path) = &self.file {
                 let open = ui
                     .button("Open in editor")
-                    .podxt_clicked(PodxtAction::OpenLockerFile);
+                    .podxt_command(PodxtAction::OpenLockerFile);
                 let copy = ui
                     .button("Copy file tone")
-                    .podxt_clicked(PodxtAction::CopyLockerFileTone);
-                if open {
+                    .podxt_command(PodxtAction::CopyLockerFileTone);
+                if let Some(log) = open {
                     match read_file(path) {
-                        Ok(bytes) => open_document = Some(Document::File(path.clone(), bytes)),
-                        Err(error) => self.status = error,
+                        Ok(bytes) => open_document = Some(Document::File(path.clone(), bytes, log)),
+                        Err(error) => {
+                            log.result(false);
+                            self.status = error;
+                        }
                     }
                 }
-                if copy {
-                    match read_file(path)
-                        .and_then(|bytes| PodTone::parse(bytes).map_err(|error| error.detail()))
-                    {
+                if let Some(log) = copy {
+                    let result = read_file(path)
+                        .and_then(|bytes| PodTone::parse(bytes).map_err(|error| error.detail()));
+                    log.result(result.is_ok());
+                    match result {
                         Ok(tone) => self.clipboard = Some(tone),
                         Err(error) => self.status = error,
                     }
@@ -450,17 +464,18 @@ impl FileBrowser {
                     ContainerKind::L6fs => "FX Setup copy.l6t",
                 };
                 let tone = tone.clone();
-                diagnostics::pick(
+                diagnostics::pick_logged(
                     services,
                     ui.ctx(),
                     PodxtAction::SaveLockerClipboard,
                     PickRequest::SaveTone { name: name.into() },
-                    move |editor, path, _| {
+                    move |editor, path, _, log| {
                         let locker = &mut editor.locker.files;
                         let result = tone
                             .save_copy(&path)
                             .map_err(|error| error.detail())
                             .and_then(|()| locker.refresh_files());
+                        log.result(result.is_ok());
                         locker.remember(result, "Saved tone copy.");
                     },
                 );

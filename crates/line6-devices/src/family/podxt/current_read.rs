@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     midi::{Event, hex},
-    session::POLL,
+    session::{Outcome, POLL, ReplyKind, Stage},
 };
 use std::time::Duration;
 
@@ -55,8 +55,11 @@ pub fn read_verified_current_tone<L: Link>(
         // A failed transport write may still have reached the device.
         *outstanding = true;
         session.send(PodxtRequest::EditBuffer)?;
-        let end = (session.link.elapsed() + WINDOW).min(deadline.unwrap_or(Duration::MAX));
+        let started = session.link.elapsed();
+        session.observe_stage(Stage::WaitForReply, Outcome::Started);
+        let end = (started + WINDOW).min(deadline.unwrap_or(Duration::MAX));
         let mut reason = "No 168-byte edit-buffer dump arrived.".to_owned();
+        let mut incomplete = false;
         let mut reply = None;
         while let Some(left) = remaining(session, end) {
             check_stop()?;
@@ -79,6 +82,7 @@ pub fn read_verified_current_tone<L: Link>(
                             && (frame.len() == TONE_HEADER.len() + 1
                                 || frame[6] == PODXT_LIVE_MEMBER as u8)
                         {
+                            incomplete = true;
                             reason = format!(
                                 "Incomplete PODxt tone reply has {} bytes, expected {EDIT_BUFFER_LEN}.",
                                 frame.len()
@@ -100,8 +104,20 @@ pub fn read_verified_current_tone<L: Link>(
                     }
                 }
             }
+            if issue.is_err() {
+                session.observe_reply(
+                    Outcome::Rejected,
+                    None,
+                    Some(session.link.elapsed().saturating_sub(started)),
+                );
+            }
             issue?;
             if changed && (attempt > 1 || reply.is_some()) {
+                session.observe_reply(
+                    Outcome::Rejected,
+                    None,
+                    Some(session.link.elapsed().saturating_sub(started)),
+                );
                 return Err("The PODxt tone changed while waiting. The reply is ambiguous.".into());
             }
             if attempt == 1 && reply.is_some() && session.assembler.partial_sysex().is_some() {
@@ -118,10 +134,32 @@ pub fn read_verified_current_tone<L: Link>(
                 if session.assembler.partial_sysex().is_some() {
                     return Err("An unfinished SysEx followed the PODxt tone reply.".into());
                 }
+                session.observe_reply(
+                    Outcome::Reply,
+                    Some(ReplyKind::PodxtTone),
+                    Some(session.link.elapsed().saturating_sub(started)),
+                );
                 *outstanding = false;
                 return Ok(tone);
             }
         }
+        let (outcome, kind) = if incomplete || reply.is_some() {
+            (Outcome::Incomplete, Some(ReplyKind::PodxtTone))
+        } else if let Some(frame) = session.assembler.partial_sysex() {
+            (
+                Outcome::Incomplete,
+                frame
+                    .starts_with(TONE_HEADER)
+                    .then_some(ReplyKind::PodxtTone),
+            )
+        } else {
+            (Outcome::Timeout, None)
+        };
+        session.observe_reply(
+            outcome,
+            kind,
+            Some(session.link.elapsed().saturating_sub(started)),
+        );
         if reply.is_some() {
             return Err("An unfinished SysEx followed the PODxt tone reply.".into());
         }
@@ -152,6 +190,7 @@ pub fn read_verified_current_tone<L: Link>(
         {
             session.assembler.discard_partial_sysex();
         }
+        session.observe_stage(Stage::Retry, Outcome::Started);
         session.note(format!(
             "Retrying PODxt EditBuffer (attempt {}/{ATTEMPTS}): {reason}",
             attempt + 1

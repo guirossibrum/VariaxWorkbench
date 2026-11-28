@@ -130,6 +130,7 @@ fn shell_passes_verified_attachment_and_disconnect_cancels_the_worker() {
         ..Snapshot::default()
     };
     app.podxt_mut().live.worker = Some(Worker {
+        log: None,
         acquired: None,
         command: ReadCommand::Follow,
         device: device.clone(),
@@ -232,6 +233,50 @@ impl Link for FakeLink<'_> {
     }
 }
 
+pub(super) struct TunerScript(pub VecDeque<(PodxtRequest, Vec<u8>)>);
+
+impl TunerScript {
+    pub(super) fn run(
+        self,
+        stop: &AtomicBool,
+        reply_pending: &AtomicBool,
+        log: variax_workbench::session_log::Operation,
+        mut publish: impl FnMut(ReadUpdate),
+    ) -> Result<(), String> {
+        let held = Cell::new(false);
+        let time = Cell::new(Duration::ZERO);
+        let writes = Cell::new(0);
+        let expected = self.0.len();
+        let result = transaction(
+            ReadCommand::Tuner,
+            stop,
+            reply_pending,
+            || {
+                assert!(!held.replace(true));
+                Ok(FakeLock(&held))
+            },
+            |_, run| {
+                run(&mut FakeLink {
+                    held: &held,
+                    script: self.0,
+                    reply: None,
+                    time: &time,
+                    writes: &writes,
+                })
+            },
+            |update| {
+                assert!(matches!(update, ReadUpdate::Tuner(_)));
+                publish(update);
+                stop.store(true, Ordering::Release);
+            },
+            Some(log),
+        );
+        assert_eq!(writes.get(), expected);
+        assert!(!held.get());
+        result
+    }
+}
+
 impl Drop for FakeLink<'_> {
     fn drop(&mut self) {
         if !std::thread::panicking() {
@@ -276,6 +321,7 @@ fn transaction_locks_before_open_through_reply_and_port_close() {
                 matches!(update, ReadUpdate::Current(tone) if tone.name() == "Offline fixture")
             );
         },
+        None,
     )
     .unwrap();
     assert_eq!(writes.get(), 2);
@@ -288,6 +334,7 @@ fn transaction_locks_before_open_through_reply_and_port_close() {
         || Err::<(), _>("Rig busy".into()),
         |_, _| panic!("lock refusal must prevent opening the link"),
         |_| panic!("lock refusal must prevent updates"),
+        None,
     );
     assert_eq!(busy, Err("Rig busy".into()));
 }

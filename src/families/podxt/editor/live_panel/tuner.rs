@@ -39,8 +39,20 @@ enum State {
 
 #[derive(Default)]
 pub(super) struct Tuner {
+    log: Option<CommandLog>,
     popup: TunerPopup,
     state: State,
+}
+
+/// Only ordinary cancellation is quiet. An error that also reports failed
+/// cleanup needs to survive a Stop request.
+pub(super) fn read_cancelled(result: &Result<(), String>) -> bool {
+    result.as_ref().is_err_and(|error| {
+        matches!(
+            error.as_str(),
+            "PODxt read cancelled." | "PODxt Live operation cancelled."
+        )
+    })
 }
 
 impl Tuner {
@@ -55,7 +67,8 @@ impl Tuner {
         !matches!(self.state, State::Hidden)
     }
 
-    pub(super) fn started(&mut self, result: Result<(), String>) {
+    pub(super) fn started(&mut self, result: Result<(), String>, log: Option<CommandLog>) {
+        self.log = log;
         self.state = match result {
             Ok(()) => State::Running { detached: false },
             Err(error) => State::Error(error),
@@ -72,18 +85,9 @@ impl Tuner {
         let State::Running { detached } = self.state else {
             return;
         };
+        let cancelled = stop_requested && read_cancelled(&result);
         self.state = match result {
-            // Combined errors from the tuner-off or route release must survive
-            // cancellation and detachment. Only exact cancellation is normal.
-            Err(error)
-                if !stop_requested
-                    || !matches!(
-                        error.as_str(),
-                        "PODxt read cancelled." | "PODxt Live operation cancelled."
-                    ) =>
-            {
-                State::Error(error)
-            }
+            Err(error) if !cancelled => State::Error(error),
             _ if detached => State::Disconnected,
             _ => State::Stopped,
         };
@@ -124,13 +128,17 @@ impl Tuner {
         let action = self.popup.show(ctx, state);
         match action {
             Some(TunerAction::Stop) => {
-                diagnostics::record(ctx, PodxtAction::StopTuner, Disposition::Cancelled);
                 let worker = worker.expect("tuner stop requires an active worker");
-                worker.request_stop();
+                worker.cancel_action(PodxtAction::StopTuner);
                 ctx.request_repaint();
             }
             Some(TunerAction::Dismiss) => {
-                diagnostics::record(ctx, PodxtAction::DismissTuner, Disposition::Accepted);
+                if let Some(log) = self.log.take() {
+                    log.operation
+                        .podxt_action(PodxtAction::DismissTuner, Disposition::Accepted);
+                } else {
+                    diagnostics::record(ctx, PodxtAction::DismissTuner, Disposition::Accepted);
+                }
                 self.state = State::Hidden;
                 self.popup.restore_focus(focus_target);
                 ctx.request_repaint();

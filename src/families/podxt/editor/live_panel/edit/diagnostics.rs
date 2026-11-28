@@ -1,6 +1,7 @@
 use super::*;
 use variax_workbench::session_log::{
-    Control as LogControl, PodxtChannel, PodxtDraftOrigin, UiAction,
+    Control as LogControl, PodxtChannel, PodxtDraftOrigin, PodxtEditScope, PodxtEditValue,
+    PodxtGesture, UiAction,
 };
 
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
@@ -128,10 +129,19 @@ pub(super) struct ControlChange {
     pub(super) control: LiveControl,
     pub(super) old: u16,
     pub(super) new: u16,
+    pub(super) gesture: Option<PodxtGesture>,
 }
 
 impl ControlChange {
     fn action(self) -> UiAction {
+        if let Some(gesture) = self.gesture {
+            return UiAction::PodxtEdit {
+                scope: PodxtEditScope::Staged,
+                gesture,
+                old: Some(PodxtEditValue::Controller(self.old)),
+                new: PodxtEditValue::Controller(self.new),
+            };
+        }
         match self.control {
             LiveControl::Basic(control) if control.is_switch() => UiAction::Switch {
                 old: control.is_on(self.old as u8),

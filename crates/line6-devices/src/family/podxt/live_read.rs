@@ -3,10 +3,13 @@
 //! the identity of the open port before sending a domain request.
 
 use super::current_read::TONE_HEADER;
-use super::procedures::{StoredRead, read_stored_tone_observing, resend_identity};
+use super::procedures::{
+    StoredRead, missing_identity_reply, observe_optional_reply, read_stored_tone_observing,
+    resend_identity,
+};
 use super::*;
 use crate::midi::Event;
-use crate::session::POLL;
+use crate::session::{Outcome, POLL, ReplyKind, Stage};
 use std::collections::VecDeque;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,6 +197,7 @@ pub fn listen_channel_recall<L: Link>(
     let tone = request_tone(None, |request, window| {
         check_cancel(&cancelled)?;
         session.send(request)?;
+        observe_optional_reply(session, ReplyKind::PodxtTone, |session| {
         let end = session.link.elapsed() + window;
         while let Some(left) = remaining(session, end) {
             check_cancel(&cancelled)?;
@@ -221,6 +225,7 @@ pub fn listen_channel_recall<L: Link>(
         }
         check_cancel(&cancelled)?;
         Ok(None)
+        })
     })?
     .ok_or("No 168-byte edit-buffer dump arrived.")?;
     Ok(Some(tone))
@@ -346,12 +351,16 @@ impl<L: Link> Reader<'_, '_, L> {
         }
         self.check_cancel()?;
         self.session.send(PodxtRequest::Identity)?;
-        let mut last_packet = self.session.link.elapsed();
+        let mut started = self.session.link.elapsed();
+        self.session
+            .observe_stage(Stage::WaitForReply, Outcome::Started);
+        let mut last_packet = started;
         let mut end = last_packet + IDENTITY_WINDOW;
         let initial_orphans = self.session.assembler.orphans;
         let mut resent = false;
         let mut identity = None;
         let mut stale_tone = false;
+        let mut incomplete_identity = false;
         while let Some(left) = self.remaining(end) {
             self.check_cancel()?;
             let now = self.session.link.elapsed();
@@ -360,9 +369,18 @@ impl<L: Link> Reader<'_, '_, L> {
                 && self.session.assembler.orphans > initial_orphans
                 && now - last_packet >= IDENTITY_ORPHAN_QUIET
             {
+                self.session.observe_reply(
+                    Outcome::OrphanQuiet,
+                    None,
+                    Some(now.saturating_sub(started)),
+                );
                 resend_identity(self.session)?;
                 resent = true;
-                end = self.session.link.elapsed() + IDENTITY_WINDOW;
+                incomplete_identity = false;
+                started = self.session.link.elapsed();
+                self.session
+                    .observe_stage(Stage::WaitForReply, Outcome::Started);
+                end = started + IDENTITY_WINDOW;
                 continue;
             }
             let Some(events) = self.session.poll(left.min(POLL))? else {
@@ -372,24 +390,53 @@ impl<L: Link> Reader<'_, '_, L> {
             for event in events {
                 if let Event::Sysex(frame) = event {
                     stale_tone |= frame.starts_with(TONE_HEADER) || frame == STORED_READ_END;
-                    if let Some(reply) = Identity::parse(&frame)
-                        && identity.replace(reply).is_some()
-                    {
-                        return Err("More than one MIDI identity answered.".into());
+                    match Identity::parse(&frame) {
+                        Some(reply) => {
+                            if identity.replace(reply).is_some() {
+                                self.session.observe_reply(
+                                    Outcome::Rejected,
+                                    Some(ReplyKind::Identity),
+                                    None,
+                                );
+                                return Err("More than one MIDI identity answered.".into());
+                            }
+                        }
+                        None if frame.starts_with(&[0xf0, 0x7e])
+                            && matches!(frame.get(3..5), Some([0x06, 0x02])) =>
+                        {
+                            incomplete_identity = true;
+                        }
+                        None => {}
                     }
                 }
             }
         }
         self.check_cancel()?;
+        let elapsed = Some(self.session.link.elapsed().saturating_sub(started));
         let missing = "The open MIDI port did not verify as PODxt Live 3.01.";
-        let identity = identity.ok_or(missing)?;
+        let Some(identity) = identity else {
+            let (outcome, kind) = missing_identity_reply(self.session, incomplete_identity);
+            self.session.observe_reply(outcome, kind, elapsed);
+            return Err(missing.into());
+        };
         if stale_tone {
+            self.session
+                .observe_reply(Outcome::Rejected, Some(ReplyKind::Identity), elapsed);
             *self.outstanding = true;
             return Err(
                 "An unsolicited PODxt tone reply arrived during identity verification.".into(),
             );
         }
-        check_live_identity(&identity).map_err(|error| if tuner { error } else { missing.into() })
+        let identity = check_live_identity(&identity)
+            .map_err(|error| if tuner { error } else { missing.into() });
+        let outcome = if identity.is_ok() {
+            Outcome::Reply
+        } else {
+            Outcome::Rejected
+        };
+        self.session
+            .observe_reply(outcome, Some(ReplyKind::Identity), elapsed);
+        identity
     }
 
     fn remaining(&self, end: Duration) -> Option<Duration> {
@@ -404,24 +451,31 @@ impl<L: Link> Reader<'_, '_, L> {
     ) -> Result<Option<Vec<u8>>, String> {
         self.check_cancel()?;
         self.session.send(request)?;
-        let end = self.session.link.elapsed() + window;
-        while let Some(left) = self.remaining(end) {
-            self.check_cancel()?;
-            let mut answer = None;
-            for event in self.session.poll(left.min(POLL))?.into_iter().flatten() {
-                if let Event::Sysex(frame) = event
-                    && answer.is_none()
-                    && matches(&frame)
-                {
-                    answer = Some(frame);
+        let cancelled = self.cancelled;
+        let kind = match request {
+            PodxtRequest::QueryGlobal(_) => ReplyKind::PodxtGlobal,
+            _ => ReplyKind::PodxtSysEx,
+        };
+        observe_optional_reply(self.session, kind, |session| {
+            let end = session.link.elapsed() + window;
+            while let Some(left) = remaining(session, end) {
+                check_cancel(cancelled)?;
+                let mut answer = None;
+                for event in session.poll(left.min(POLL))?.into_iter().flatten() {
+                    if let Event::Sysex(frame) = event
+                        && answer.is_none()
+                        && matches(&frame)
+                    {
+                        answer = Some(frame);
+                    }
+                }
+                check_cancel(cancelled)?;
+                if answer.is_some() {
+                    return Ok(answer);
                 }
             }
-            self.check_cancel()?;
-            if answer.is_some() {
-                return Ok(answer);
-            }
-        }
-        Ok(None)
+            Ok(None)
+        })
     }
 
     fn current(&mut self, deadline: Option<Duration>) -> Result<(), String> {
@@ -454,31 +508,34 @@ impl<L: Link> Reader<'_, '_, L> {
             // Its prior request history is unknown, so use one request only.
             check_cancel(cancelled)?;
             self.session.send(PodxtRequest::EditBuffer)?;
-            let end = self.session.link.elapsed() + WINDOW;
-            let mut reply = None;
-            while let Some(left) = remaining(self.session, end) {
-                check_cancel(cancelled)?;
-                let events = self.session.poll(left.min(POLL))?;
-                check_cancel(cancelled)?;
-                let now = self.session.link.elapsed();
-                for event in events.into_iter().flatten() {
-                    match event {
-                        Event::Sysex(frame) if reply.is_none() && is_edit_buffer(&frame) => {
-                            reply = Some(frame);
-                        }
-                        event if reply.is_some() => after_reply.push((event, now)),
-                        event => {
-                            updates.incoming(&event, now);
+            observe_optional_reply(self.session, ReplyKind::PodxtTone, |session| {
+                let end = session.link.elapsed() + WINDOW;
+                let mut reply = None;
+                while let Some(left) = remaining(session, end) {
+                    check_cancel(cancelled)?;
+                    let events = session.poll(left.min(POLL))?;
+                    check_cancel(cancelled)?;
+                    let now = session.link.elapsed();
+                    for event in events.into_iter().flatten() {
+                        match event {
+                            Event::Sysex(frame) if reply.is_none() && is_edit_buffer(&frame) => {
+                                reply = Some(frame);
+                            }
+                            event if reply.is_some() => after_reply.push((event, now)),
+                            event => {
+                                updates.incoming(&event, now);
+                            }
                         }
                     }
+                    if reply.is_some() {
+                        break;
+                    }
                 }
-                if reply.is_some() {
-                    break;
-                }
-            }
-            reply
-                .ok_or_else(|| "No 168-byte edit-buffer dump arrived.".to_owned())
-                .and_then(EditBuffer::parse)
+                reply.map(EditBuffer::parse).transpose()
+            })
+            .and_then(|reply| {
+                reply.ok_or_else(|| "No 168-byte edit-buffer dump arrived.".to_owned())
+            })
         };
         let result = tone.map(|tone| (updates.publish)(ReadUpdate::Current(tone)));
         for (event, now) in after_reply {

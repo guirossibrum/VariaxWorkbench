@@ -1,4 +1,5 @@
 use super::*;
+use diagnostics::{CommandLog, PodxtGesture};
 use tabs::{SyncAdmission, SyncUpdate};
 #[cfg(all(not(target_os = "linux"), not(test), feature = "usb"))]
 use variax_workbench::hardware_gates::Gate;
@@ -45,7 +46,7 @@ pub(super) struct LivePanel {
     reveal_playing: bool,
     live_since: Option<Instant>,
     linux_program_seen: Option<Instant>,
-    linux_follow_due: Option<(Instant, Location)>,
+    linux_follow_due: Option<(Instant, Location, CommandLog)>,
     linux_follow_read: bool,
     store: store::StorePanel,
     locker: locker::Locker,
@@ -63,6 +64,8 @@ pub(super) struct LivePanel {
     // Count intent before admission so the test transport cannot mask it.
     #[cfg(test)]
     device_requests: usize,
+    #[cfg(test)]
+    test_tuner: Option<tests::TunerScript>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -78,6 +81,7 @@ enum Startup {
 
 struct Worker {
     command: ReadCommand,
+    log: Option<CommandLog>,
     device: detection::DeviceKey,
     stop: Arc<AtomicBool>,
     snapshot: Arc<Mutex<Snapshot>>,
@@ -90,6 +94,13 @@ impl Worker {
         let _ = self
             .stop
             .compare_exchange(false, true, Ordering::Release, Ordering::Relaxed);
+    }
+
+    fn cancel_action(&self, action: PodxtAction) {
+        if let Some(log) = &self.log {
+            log.operation.podxt_action(action, Disposition::Cancelled);
+        }
+        self.request_stop();
     }
 
     fn library_progress(&self) -> Option<usize> {
@@ -274,6 +285,7 @@ fn transaction<'a, G>(
     lock: impl FnOnce() -> Result<G, String>,
     with_link: impl FnOnce(&G, RunOnLink<'a, ()>) -> Result<(), String>,
     publish: impl FnMut(ReadUpdate) + 'a,
+    log: Option<variax_workbench::session_log::Operation>,
 ) -> Result<(), String> {
     let operation = || {
         let cancelled = || stop.load(Ordering::Acquire);
@@ -283,7 +295,7 @@ fn transaction<'a, G>(
             lock,
             with_link,
             ReadPolicy(command),
-            None,
+            log,
             move |session| {
                 track_reply(reply_pending, |outstanding| {
                     podxt::read_live_tracking_reply(
@@ -354,16 +366,17 @@ fn open_platform(
 fn with_platform_link<T>(
     device: &detection::DeviceKey,
     rig: &line6_devices::device_lock::DeviceLock,
+    release_log: Option<&variax_workbench::session_log::Operation>,
     run: RunOnLink<'_, T>,
 ) -> Result<T, String> {
     #[cfg(target_os = "linux")]
     {
-        let _ = rig;
+        let _ = (rig, release_log);
         run(&mut open_platform(device)?)
     }
     #[cfg(target_os = "macos")]
     {
-        with_verified_platform_link(device, rig, None, run)
+        with_verified_platform_link(device, rig, release_log, run)
     }
 }
 
@@ -380,12 +393,11 @@ fn with_verified_platform_link<T>(
         .ok_or("The verified PODxt Live USB attachment is no longer available.")?;
     #[cfg(target_os = "linux")]
     {
-        let _ = release_log;
         let source = variax_workbench::device_probe::LinuxSysfs::new();
         if source.usb_device_address(path) != Some(address) {
             return Err("The PODxt Live USB attachment changed.".into());
         }
-        with_platform_link(device, rig, run)
+        with_platform_link(device, rig, release_log, run)
     }
     #[cfg(target_os = "macos")]
     {
@@ -411,30 +423,34 @@ fn platform_read(
     stop: &AtomicBool,
     reply_pending: &AtomicBool,
     acquired: Option<&AtomicBool>,
+    operation: &variax_workbench::session_log::Operation,
     publish: impl FnMut(ReadUpdate),
 ) -> Result<(), String> {
-    transaction(
-        command,
-        stop,
-        reply_pending,
-        || {
-            use line6_devices::device_lock::DeviceLock;
-            match acquired {
-                Some(acquired) => {
-                    DeviceLock::acquire_for_download(|| stop.load(Ordering::Acquire), acquired)
+    operation.observe_device(|| {
+        transaction(
+            command,
+            stop,
+            reply_pending,
+            || {
+                use line6_devices::device_lock::DeviceLock;
+                match acquired {
+                    Some(acquired) => {
+                        DeviceLock::acquire_for_download(|| stop.load(Ordering::Acquire), acquired)
+                    }
+                    None => DeviceLock::acquire().map_err(|error| error.to_string()),
                 }
-                None => DeviceLock::acquire().map_err(|error| error.to_string()),
-            }
-        },
-        |rig, run| {
-            if acquired.is_some() {
-                with_verified_platform_link(device, rig, None, run)
-            } else {
-                with_platform_link(device, rig, run)
-            }
-        },
-        publish,
-    )
+            },
+            |rig, run| {
+                if acquired.is_some() {
+                    with_verified_platform_link(device, rig, Some(operation), run)
+                } else {
+                    with_platform_link(device, rig, Some(operation), run)
+                }
+            },
+            publish,
+            Some(operation.clone()),
+        )
+    })
 }
 
 #[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
@@ -444,6 +460,7 @@ fn platform_read(
     _stop: &AtomicBool,
     _reply_pending: &AtomicBool,
     _acquired: Option<&AtomicBool>,
+    _operation: &variax_workbench::session_log::Operation,
     _publish: impl FnMut(ReadUpdate),
 ) -> Result<(), String> {
     Err("PODxt Live reads are unavailable in this build.".into())
@@ -502,8 +519,11 @@ impl LivePanel {
                     .is_none_or(|seen| program.observed_at > seen)
             {
                 self.linux_program_seen = Some(program.observed_at);
+                self.cancel_pending_follow();
+                let log = self.editor.command_log(PodxtAction::FollowPlayingTone);
+                log.record(Disposition::Queued);
                 self.linux_follow_due =
-                    Some((program.observed_at + follow::CHANNEL_SETTLE, target));
+                    Some((program.observed_at + follow::CHANNEL_SETTLE, target, log));
                 if self.editor.observe_program(target) {
                     self.message =
                         Some("The playing channel changed. Select the channel again.".into());
@@ -600,7 +620,7 @@ impl LivePanel {
     pub(super) fn cancel(&mut self) {
         self.startup = None;
         self.resume_live = false;
-        self.linux_follow_due = None;
+        self.cancel_pending_follow();
         self.linux_follow_read = false;
         self.follow.pause();
         self.editor.cancel();
@@ -611,7 +631,8 @@ impl LivePanel {
     }
 
     fn start(&mut self, command: ReadCommand, ctx: &egui::Context) {
-        if let Err(error) = self.start_read(command, ctx, false) {
+        if let Err(error) = self.start_read(command, ctx, false, diagnostics::read_action(command))
+        {
             self.message = Some(error);
         }
     }
@@ -631,28 +652,32 @@ impl LivePanel {
         command: ReadCommand,
         ctx: &egui::Context,
         managed: bool,
+        action: PodxtAction,
     ) -> Result<(), String> {
-        self.start_read_traced(command, ctx, managed, None)
+        let log = CommandLog::begin(ctx, action);
+        self.queue_read(command, ctx, managed, &log)
     }
 
-    fn start_read_traced(
+    fn queue_read(
         &mut self,
         command: ReadCommand,
         ctx: &egui::Context,
         managed: bool,
-        trace: Option<TraceOperation>,
+        log: &CommandLog,
     ) -> Result<(), String> {
         #[cfg(test)]
         {
             self.device_requests += 1;
         }
-        let device = self
-            .device
-            .clone()
-            .ok_or("The PODxt Live connection changed.")?;
+        let device = self.device.clone().ok_or_else(|| {
+            log.record(Disposition::Blocked);
+            "The PODxt Live connection changed."
+        })?;
         if self.busy() || !self.device_ready() || !self.admitted(command) {
+            log.record(Disposition::Blocked);
             return Err("PODxt Live is unavailable for this read.".into());
         }
+        log.record(Disposition::Accepted);
         self.follow.pause();
         let mut previous = self.snapshot.clone();
         previous.warning = None;
@@ -675,6 +700,11 @@ impl LivePanel {
         let reply_pending = Arc::clone(&self.editor.reply_pending);
         let acquired = managed.then(|| Arc::new(AtomicBool::new(false)));
         let worker_acquired = acquired.clone();
+        let operation = log.operation.clone();
+        #[cfg(test)]
+        let test_tuner = (command == ReadCommand::Tuner)
+            .then(|| self.test_tuner.take())
+            .flatten();
         let thread = std::thread::Builder::new()
             .name("podxt-read".into())
             .spawn(move || {
@@ -711,7 +741,7 @@ impl LivePanel {
                     let ordered = ingress.ordered.submit_retained(
                         &endpoint.attachment,
                         ReadPolicy(command),
-                        trace.clone(),
+                        Some(operation.clone()),
                         wait,
                         || worker_stop.load(Ordering::Acquire),
                         move |session, listener| {
@@ -753,26 +783,28 @@ impl LivePanel {
                         return result;
                     }
                 }
-                let direct = || {
-                    platform_read(
-                        &endpoint,
-                        command,
-                        &worker_stop,
-                        &reply_pending,
-                        worker_acquired.as_deref(),
-                        publish(),
-                    )
-                };
-                if let Some(trace) = trace {
-                    trace.observe_device(direct)
-                } else {
-                    direct()
+                #[cfg(test)]
+                if let Some(script) = test_tuner {
+                    return script.run(&worker_stop, &reply_pending, operation, publish());
                 }
+                platform_read(
+                    &endpoint,
+                    command,
+                    &worker_stop,
+                    &reply_pending,
+                    worker_acquired.as_deref(),
+                    &operation,
+                    publish(),
+                )
             });
-        let thread = thread.map_err(|error| format!("Could not start PODxt read: {error}"))?;
+        let thread = thread.map_err(|error| {
+            log.finish(Disposition::Failed);
+            format!("Could not start PODxt read: {error}")
+        })?;
         self.message = None;
         self.worker = Some(Worker {
             command,
+            log: Some(log.clone()),
             device,
             thread: Some(thread),
             snapshot,
@@ -786,6 +818,8 @@ impl LivePanel {
         let available = platform_available();
         #[cfg(all(test, target_os = "linux"))]
         let available = available || self.test_ordered_bank && requires_library(command);
+        #[cfg(test)]
+        let available = available || command == ReadCommand::Tuner && self.test_tuner.is_some();
         available
             && !hardware_gates::is_locked(Gate::OsDiscovery)
             && !hardware_gates::is_locked(Gate::CurrentSettingsRead)
@@ -836,7 +870,11 @@ impl LivePanel {
     ) -> Result<(), String> {
         self.startup = None;
         self.sync_result = None;
-        self.start_read_traced(ReadCommand::ToneBank, ctx, true, Some(trace.clone()))
+        let log = CommandLog {
+            operation: trace.clone(),
+            action: PodxtAction::RefreshToneBank,
+        };
+        self.queue_read(ReadCommand::ToneBank, ctx, true, &log)
     }
 
     pub(super) fn connection_sync_update(&mut self) -> Option<SyncUpdate> {
@@ -858,7 +896,7 @@ impl LivePanel {
         if let Some(worker) = &self.worker
             && worker.acquired.is_some()
         {
-            worker.stop.store(true, Ordering::Release);
+            worker.cancel_action(PodxtAction::CancelLibraryRead);
         }
     }
 
@@ -890,6 +928,12 @@ impl LivePanel {
         std::mem::take(&mut self.reveal_playing)
     }
 
+    fn cancel_pending_follow(&mut self) {
+        if let Some((_, _, log)) = self.linux_follow_due.take() {
+            log.finish(Disposition::Cancelled);
+        }
+    }
+
     fn poll_follow(&mut self, ctx: &egui::Context) {
         let eligible = self.live_editing
             && !self.editor.awaiting_recall_confirmation()
@@ -902,12 +946,15 @@ impl LivePanel {
             && !hardware_gates::is_locked(Gate::CurrentSettingsRead);
         if !eligible {
             self.follow.pause();
-        } else if let Some((due, target)) = self.linux_follow_due {
+        } else if let Some((due, _, _)) = &self.linux_follow_due {
             let remaining = due.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                self.linux_follow_due = None;
+                let (_, target, log) = self
+                    .linux_follow_due
+                    .take()
+                    .expect("settled program notice");
                 self.linux_follow_read = true;
-                self.refresh_current_after_program(Some(target), ctx, None);
+                self.refresh_current_after_program(Some((target, log)), ctx, None);
             } else {
                 ctx.request_repaint_after(remaining);
             }
@@ -929,6 +976,7 @@ impl LivePanel {
                         update.program_target,
                         device,
                         ctx,
+                        update.log.as_ref(),
                     );
                 }
                 self.update_playing(update.buffer);
@@ -1001,11 +1049,22 @@ impl LivePanel {
             .join()
             .unwrap_or_else(|_| Err("PODxt reader stopped unexpectedly.".into()));
         if command == ReadCommand::Tuner {
+            if let Some(log) = &worker.log {
+                if stopped && tuner::read_cancelled(&result) {
+                    log.finish(Disposition::Cancelled);
+                } else {
+                    log.result(result.is_ok());
+                }
+            }
             self.tuner.finished(stopped, result);
             ctx.request_repaint();
         } else if !same_device {
+            if let Some(log) = &worker.log {
+                log.finish(Disposition::Cancelled);
+            }
             return;
         } else if requires_library(command) {
+            let cancelled = stopped && (result.is_ok() || tuner::read_cancelled(&result));
             let result = if stopped {
                 result.and(Err("PODxt Live read cancelled.".into()))
             } else {
@@ -1033,6 +1092,13 @@ impl LivePanel {
                 self.snapshot.recall_bank = captured.recall_bank.take();
                 Ok(())
             });
+            if let Some(log) = &worker.log {
+                if cancelled {
+                    log.finish(Disposition::Cancelled);
+                } else {
+                    log.result(result.is_ok());
+                }
+            }
             if worker.acquired.is_some() {
                 self.sync_result = Some(result.clone());
             }
@@ -1041,6 +1107,9 @@ impl LivePanel {
                 Err(error) => error,
             });
         } else {
+            if let Some(log) = &worker.log {
+                log.result(result.is_ok());
+            }
             self.message = Some(match result {
                 Ok(()) => format!("{} complete.", title(command)),
                 Err(error) => error,
@@ -1164,12 +1233,12 @@ impl LivePanel {
     }
 
     pub(super) fn refresh_current(&mut self, ctx: &egui::Context) {
-        self.refresh_current_after_program(None, ctx, None);
+        self.refresh_current_after_program(None, ctx, Some(PodxtAction::ReadStartupTone));
     }
 
     fn refresh_current_after_program(
         &mut self,
-        target: Option<Location>,
+        program: Option<(Location, CommandLog)>,
         ctx: &egui::Context,
         command: Option<PodxtAction>,
     ) {
@@ -1181,11 +1250,15 @@ impl LivePanel {
             && let Some(device) = &self.device
         {
             self.follow.pause();
-            if let Some(target) = target {
-                self.editor.get_after_program(target, device, ctx);
+            if let Some((target, log)) = program {
+                self.editor.get_after_program(target, device, ctx, log);
             } else {
                 self.editor.get(device, ctx, command);
             }
+        } else if let Some((_, log)) = program {
+            log.record(Disposition::Blocked);
+        } else if let Some(action) = command {
+            diagnostics::record(ctx, action, Disposition::Blocked);
         }
     }
 
@@ -1193,12 +1266,11 @@ impl LivePanel {
         &mut self,
         target: podxt::LiveTarget,
         ctx: &egui::Context,
-    ) -> Option<(u16, u16)> {
+        gesture: PodxtGesture,
+    ) {
         if self.device_ready() && self.worker.is_none() && !self.store.busy() {
             self.editor
-                .queue_stage_target(target, self.snapshot.tone.as_ref(), ctx)
-        } else {
-            None
+                .queue_stage_target(target, self.snapshot.tone.as_ref(), ctx, gesture);
         }
     }
 
@@ -1262,7 +1334,7 @@ impl LivePanel {
         self.resume_live = false;
         self.live_editing = false;
         self.live_since = None;
-        self.linux_follow_due = None;
+        self.cancel_pending_follow();
         self.linux_follow_read = false;
         self.editor.set_live(false);
         self.follow.reset();
@@ -1398,12 +1470,12 @@ impl LivePanel {
             if self.tuner.is_open() {
                 diagnostics::record(ui.ctx(), PodxtAction::OpenTuner, Disposition::Blocked);
             } else {
-                diagnostics::record(ui.ctx(), PodxtAction::OpenTuner, Disposition::Accepted);
-                let result = self.start_read(ReadCommand::Tuner, ui.ctx(), false);
+                let log = CommandLog::begin(ui.ctx(), PodxtAction::OpenTuner);
+                let result = self.queue_read(ReadCommand::Tuner, ui.ctx(), false, &log);
                 if result.is_ok() {
                     self.snapshot.tuner_mode = false;
                 }
-                self.tuner.started(result);
+                self.tuner.started(result, Some(log));
                 ui.ctx().request_repaint();
             }
         }
@@ -1440,11 +1512,8 @@ impl LivePanel {
         {
             let total = library_total(worker.command);
             ui.weak(format!("Reading library · {count}/{total}"));
-            if ui
-                .button("Cancel library read")
-                .podxt_cancelled(PodxtAction::CancelLibraryRead)
-            {
-                worker.stop.store(true, Ordering::Release);
+            if ui.button("Cancel library read").clicked() {
+                worker.cancel_action(PodxtAction::CancelLibraryRead);
             }
         }
         self.editor.status(ui);
@@ -1543,12 +1612,12 @@ impl LivePanel {
                 )
                 .clicked()
             {
-                diagnostics::pick(
+                diagnostics::pick_logged(
                     services,
                     ui.ctx(),
                     PodxtAction::VerifyCurrentStoreBackup,
                     PickRequest::Folder,
-                    move |editor, path, _| {
+                    move |editor, path, _, log| {
                         let live = &mut editor.live;
                         if live.panel == Some(StagePanel::Store)
                             && !live.locker.syncing()
@@ -1556,8 +1625,13 @@ impl LivePanel {
                             && !live.editor.has_pending()
                             && live.snapshot.channel == Some(slot)
                         {
-                            live.store
-                                .prepare_current(&path, slot, live.snapshot.tone.as_ref());
+                            log.result(live.store.prepare_current(
+                                &path,
+                                slot,
+                                live.snapshot.tone.as_ref(),
+                            ));
+                        } else {
+                            log.record(Disposition::Blocked);
                         }
                     },
                 );
@@ -1626,6 +1700,13 @@ impl LivePanel {
                     )
                     .clicked()
                 {
+                    worker.cancel_action(match worker.command {
+                        ReadCommand::Tuner => PodxtAction::StopTuner,
+                        ReadCommand::Library | ReadCommand::ToneBank => {
+                            PodxtAction::CancelLibraryRead
+                        }
+                        _ => PodxtAction::CancelDiagnosticRead,
+                    });
                     self.cancel();
                 }
             }

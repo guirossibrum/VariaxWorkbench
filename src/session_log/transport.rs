@@ -52,6 +52,20 @@ fn idle_poll(observation: &Observation) -> bool {
         && observation.sequence.is_none()
 }
 
+/// Long PODxt addressed sweeps retain each request, received packet and
+/// logical reply. Omit routine empty polls and successful continuity samples
+/// so other operations can log their own results during a sweep.
+pub(super) fn routine_podxt_addressed_poll(observation: &Observation) -> bool {
+    use line6_devices::gate::Operation::PodxtLibraryRead;
+
+    observation.request == Some(PodxtLibraryRead)
+        && matches!(
+            (observation.stage, observation.outcome),
+            (Stage::Poll, Outcome::Started | Outcome::NoPacket)
+                | (Stage::Continuity, Outcome::Started | Outcome::Succeeded)
+        )
+}
+
 /// Exhaustive over the unit variants. A producer cannot add payload data
 /// here by extending a Debug implementation.
 macro_rules! label {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::session::{Outcome, ReplyKind, Stage};
 
 /// A same-attachment recall candidate. The caller provides exact addressed
 /// bytes, uninterrupted observation through this transaction, and a route
@@ -101,7 +102,9 @@ fn probe<L: Link>(
     check_observed_stop(session, cancelled)?;
     *outstanding = true;
     session.send(PodxtRequest::QueryGlobal(global))?;
-    let deadline = session.link.elapsed() + GLOBAL_WINDOW;
+    let started = session.link.elapsed();
+    session.observe_stage(Stage::WaitForReply, Outcome::Started);
+    let deadline = started + GLOBAL_WINDOW;
     let orphans = session.assembler.orphans;
     let mut quiet = true;
     while session.link.elapsed() < deadline {
@@ -118,6 +121,11 @@ fn probe<L: Link>(
             {
                 if value.replace(decoded).is_some() {
                     session.receive_gap();
+                    session.observe_reply(
+                        Outcome::Rejected,
+                        Some(ReplyKind::PodxtGlobal),
+                        Some(session.link.elapsed().saturating_sub(started)),
+                    );
                     return Err("Ambiguous PODxt global reply.".into());
                 }
             } else {
@@ -128,13 +136,32 @@ fn probe<L: Link>(
         if let Some(value) = value {
             if session.assembler.partial_sysex().is_some() {
                 session.receive_gap();
+                session.observe_reply(
+                    Outcome::Incomplete,
+                    Some(ReplyKind::PodxtGlobal),
+                    Some(session.link.elapsed().saturating_sub(started)),
+                );
                 return Err("Incomplete MIDI data after the PODxt global reply.".into());
             }
+            session.observe_reply(
+                if quiet {
+                    Outcome::Reply
+                } else {
+                    Outcome::Rejected
+                },
+                Some(ReplyKind::PodxtGlobal),
+                Some(session.link.elapsed().saturating_sub(started)),
+            );
             *outstanding = false;
             return Ok(quiet.then_some(value));
         }
     }
     session.receive_gap();
+    session.observe_reply(
+        Outcome::Timeout,
+        None,
+        Some(session.link.elapsed().saturating_sub(started)),
+    );
     Err("No valid PODxt global reply. Reconnect before using device actions.".into())
 }
 

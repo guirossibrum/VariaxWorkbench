@@ -1044,12 +1044,22 @@ impl UndoFixture {
     }
 
     fn queue_undo_while_controls_run(&mut self) {
-        self.editor.queue_stage_target(drive(45), None, &self.ctx);
+        self.editor.queue_stage_target(
+            drive(45),
+            None,
+            &self.ctx,
+            PodxtGesture::Dial(super::super::super::diagnostics::PodxtInput::Other),
+        );
         self.editor.poll(Some(&self.device), true, &self.ctx);
         self.readback_done
             .recv_timeout(Duration::from_secs(5))
             .unwrap();
-        self.editor.queue_stage_target(drive(60), None, &self.ctx);
+        self.editor.queue_stage_target(
+            drive(60),
+            None,
+            &self.ctx,
+            PodxtGesture::Dial(super::super::super::diagnostics::PodxtInput::Other),
+        );
         assert!(self.editor.can_request_undo(&self.device));
         self.editor.request_undo(&self.device, &self.ctx);
         assert!(!self.editor.has_pending());
@@ -1061,7 +1071,12 @@ impl UndoFixture {
         );
         assert!(!self.editor.can_request_undo(&self.device));
         self.editor.request_undo(&self.device, &self.ctx);
-        self.editor.queue_stage_target(drive(70), None, &self.ctx);
+        self.editor.queue_stage_target(
+            drive(70),
+            None,
+            &self.ctx,
+            PodxtGesture::Dial(super::super::super::diagnostics::PodxtInput::Other),
+        );
         assert!(
             !self.editor.has_pending(),
             "controls cannot queue behind Undo"
@@ -1100,7 +1115,12 @@ impl UndoFixture {
 fn undo_discards_unsent_live_targets_without_sending_or_applying_staged_edits() {
     let mut fixture = UndoFixture::new(ControlResult::Verified);
     let editor = &mut fixture.editor;
-    editor.queue_stage_target(drive(60), None, &fixture.ctx);
+    editor.queue_stage_target(
+        drive(60),
+        None,
+        &fixture.ctx,
+        PodxtGesture::Dial(super::super::super::diagnostics::PodxtInput::Other),
+    );
     editor.request_undo(&fixture.device, &fixture.ctx);
     assert!(!editor.has_pending());
     assert!(!editor.busy());
@@ -1111,7 +1131,12 @@ fn undo_discards_unsent_live_targets_without_sending_or_applying_staged_edits() 
     );
 
     editor.set_live(false);
-    editor.queue_stage_target(drive(60), None, &fixture.ctx);
+    editor.queue_stage_target(
+        drive(60),
+        None,
+        &fixture.ctx,
+        PodxtGesture::Dial(super::super::super::diagnostics::PodxtInput::Other),
+    );
     assert!(!editor.can_request_undo(&fixture.device));
     editor.request_undo(&fixture.device, &fixture.ctx);
     assert_eq!(editor.pending.targets, [drive(60)]);

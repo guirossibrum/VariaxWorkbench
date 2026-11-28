@@ -305,7 +305,7 @@ impl Fixture {
                     );
                     // The script whitelists each request, including every write.
                     // A store or any extra upload fails the test.
-                    release()?;
+                    checked_edit_release(job.operation(), release)?;
                     result
                 },
             );
@@ -410,7 +410,11 @@ impl Fixture {
 #[test]
 fn dispatcher_replays_a_retained_draft_for_app_and_footswitch_selection() {
     for physical in [false, true] {
+        use variax_workbench::session_log::{SessionLog, Severity};
         let mut f = Fixture::new();
+        let log_dir = tempfile::tempdir().unwrap();
+        let (sink, guard) = SessionLog::open(Some(log_dir.path().join("log")), Severity::Trace);
+        f.panel.editor.use_session_log(sink.clone());
         f.panel.editor.accept_follow(f.draft.clone());
         f.panel.accept_editor_read(f.draft.clone(), &f.ctx);
         if physical {
@@ -457,6 +461,34 @@ fn dispatcher_replays_a_retained_draft_for_app_and_footswitch_selection() {
         );
         f.assert_retained();
         f.assert_idle();
+
+        drop(guard);
+        let log = std::fs::read_to_string(sink.status().path.unwrap()).unwrap();
+        assert!(!log.contains("Saved A") && !log.contains("Saved B"));
+        let rows: Vec<serde_json::Value> = log
+            .lines()
+            .map(|row| serde_json::from_str(row).unwrap())
+            .collect();
+        let replay = rows
+            .iter()
+            .position(|row| {
+                row["podxt_action"] == "replay_session_draft" && row["disposition"] == "accepted"
+            })
+            .unwrap();
+        let id = &rows[replay]["operation"];
+        let dispatch = &rows[replay..];
+        assert!(dispatch.iter().any(|row| row["operation"] == *id
+            && row["observation"]["request"] == "PodxtEditBufferWrite"
+            && row["observation"]["outcome"] == "Sent"));
+        assert!(dispatch.iter().any(|row| row["operation"] == *id
+            && row["podxt_action"] == "replay_session_draft"
+            && row["disposition"] == "applied"));
+        assert!(rows[..replay].iter().any(|row| row["operation"] == *id
+            && if physical {
+                row["podxt_action"] == "follow_playing_tone" && row["disposition"] == "applied"
+            } else {
+                row["reason"] == "requested" && row["target"] == f.a.channel.index()
+            }));
     }
 }
 

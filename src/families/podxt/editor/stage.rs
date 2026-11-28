@@ -208,6 +208,7 @@ pub(super) struct Stage {
     source: StageSource,
     pub(super) path: Option<PathBuf>,
     pending_document: Option<StageDocument>,
+    pending_document_log: Option<diagnostics::CommandLog>,
     #[cfg(feature = "usb")]
     pub(super) view_current: bool,
     #[cfg(feature = "usb")]
@@ -321,35 +322,53 @@ impl PodxtEditor {
             diagnostics::record(ctx, PodxtAction::OpenToneFile, Disposition::Blocked);
             return;
         }
-        diagnostics::pick(
+        diagnostics::pick_logged(
             services,
             ctx,
             PodxtAction::OpenToneFile,
             PickRequest::OpenTone,
-            |editor, path, _| match tabs::open_candidate(&path, pod_preset::BUNDLE_BYTES_CEILING) {
-                Ok(bytes) => editor.request_stage_document(bytes, StageSource::File, Some(path)),
-                Err(error) => editor.pod_message = error,
+            |editor, path, _, log| match tabs::open_candidate(
+                &path,
+                pod_preset::BUNDLE_BYTES_CEILING,
+            ) {
+                Ok(bytes) => editor.request_stage_document_logged(
+                    bytes,
+                    StageSource::File,
+                    Some(path),
+                    Some(log.clone()),
+                ),
+                Err(error) => {
+                    log.result(false);
+                    editor.pod_message = error;
+                }
             },
         );
     }
 
+    #[cfg(test)]
     pub(super) fn open_stage_document(&mut self, bytes: Vec<u8>) {
         self.request_stage_document(bytes, StageSource::File, None);
     }
 
+    pub(super) fn open_created_document(&mut self, bytes: Vec<u8>, log: diagnostics::CommandLog) {
+        self.request_stage_document_logged(bytes, StageSource::File, None, Some(log));
+    }
+
     pub(super) fn open_locker_document(&mut self, document: locker::Document) {
-        match document {
-            locker::Document::File(path, bytes) => {
-                self.request_stage_document(bytes, StageSource::File, Some(path));
-            }
-            locker::Document::Backup(slot, tone) => {
-                self.open_stage_copy(tone, StageSource::Backup(Some(slot)));
-            }
+        let (source, bytes, path, log) = match document {
+            locker::Document::File(path, bytes, log) => (StageSource::File, bytes, Some(path), log),
+            locker::Document::Backup(slot, tone, log) => (
+                StageSource::Backup(Some(slot)),
+                tone.into_bytes(),
+                None,
+                log,
+            ),
             #[cfg(feature = "usb")]
-            locker::Document::Device(slot, tone) => {
-                self.open_stage_copy(tone, StageSource::DeviceCopy(slot));
+            locker::Document::Device(slot, tone, log) => {
+                (StageSource::DeviceCopy(slot), tone.into_bytes(), None, log)
             }
-        }
+        };
+        self.request_stage_document_logged(bytes, source, path, Some(log));
     }
 
     fn request_stage_document(
@@ -358,17 +377,40 @@ impl PodxtEditor {
         source: StageSource,
         path: Option<PathBuf>,
     ) {
+        self.request_stage_document_logged(bytes, source, path, None);
+    }
+
+    fn request_stage_document_logged(
+        &mut self,
+        bytes: Vec<u8>,
+        source: StageSource,
+        path: Option<PathBuf>,
+        log: Option<diagnostics::CommandLog>,
+    ) {
         let document = match StageDocument::parse(bytes, source, path) {
             Ok(document) => document,
             Err(error) => {
+                if let Some(log) = log {
+                    log.result(false);
+                }
                 self.pod_message = error.detail();
                 return;
             }
         };
         if self.pod_dirty() || self.pod_has_staged_edit() {
+            if let Some(previous) = self.stage.pending_document_log.take() {
+                previous.finish(Disposition::Cancelled);
+            }
+            if let Some(log) = &log {
+                log.record(Disposition::Queued);
+            }
             self.stage.pending_document = Some(document);
+            self.stage.pending_document_log = log;
         } else {
             self.adopt_stage_document(document);
+            if let Some(log) = log {
+                log.result(true);
+            }
         }
     }
 
@@ -404,6 +446,26 @@ impl PodxtEditor {
             .map_or_else(String::new, |path| format!("Opened {}", path.display()));
     }
 
+    fn record_document_choice(
+        &self,
+        ctx: &egui::Context,
+        action: PodxtAction,
+        disposition: Disposition,
+    ) {
+        if let Some(log) = &self.stage.pending_document_log {
+            log.operation.podxt_action(action, disposition);
+        } else {
+            diagnostics::record(ctx, action, disposition);
+        }
+    }
+
+    fn finish_document_prompt(&mut self, action: PodxtAction, disposition: Disposition) {
+        if let Some(log) = self.stage.pending_document_log.take() {
+            log.operation.podxt_action(action, disposition);
+            log.finish(disposition);
+        }
+    }
+
     pub(super) fn stage_has_pending_document(&self) -> bool {
         self.stage.pending_document.is_some()
     }
@@ -433,16 +495,39 @@ impl PodxtEditor {
                         && let Some(document) = self.stage.pending_document.take()
                     {
                         self.adopt_stage_document(document);
+                        self.finish_document_prompt(
+                            PodxtAction::SaveCopyAndOpen,
+                            Disposition::Applied,
+                        );
                     }
-                    if ui
-                        .button("Discard and open")
-                        .podxt_clicked(PodxtAction::DiscardAndOpen)
+                    if ui.button("Discard and open").clicked()
                         && let Some(document) = self.stage.pending_document.take()
                     {
+                        self.record_document_choice(
+                            ctx,
+                            PodxtAction::DiscardAndOpen,
+                            Disposition::Accepted,
+                        );
                         self.adopt_stage_document(document);
+                        self.finish_document_prompt(
+                            PodxtAction::DiscardAndOpen,
+                            Disposition::Applied,
+                        );
                     }
-                    if ui.button("Cancel").podxt_cancelled(PodxtAction::CancelOpen) {
+                    if ui.button("Cancel").clicked() {
                         self.stage.pending_document = None;
+                        if self.stage.pending_document_log.is_some() {
+                            self.finish_document_prompt(
+                                PodxtAction::CancelOpen,
+                                Disposition::Cancelled,
+                            );
+                        } else {
+                            diagnostics::record(
+                                ctx,
+                                PodxtAction::CancelOpen,
+                                Disposition::Cancelled,
+                            );
+                        }
                     }
                 });
             });
@@ -552,35 +637,40 @@ impl PodxtEditor {
                     ui.close();
                 }
                 if ui.button("Use library backup…").clicked() {
-                    diagnostics::pick(
+                    diagnostics::pick_logged(
                         services,
                         ui.ctx(),
                         PodxtAction::ImportLibraryBackup,
                         PickRequest::Folder,
-                        |editor, path, _| match pod_preset::load_complete_podxt_backup(&path) {
+                        |editor, path, _, log| match pod_preset::load_complete_podxt_backup(&path) {
                             Ok(backup) => {
                                 editor.stage.backup = Some(backup);
                                 if let Some(preferences) = &editor.stage.preferences
                                     && let Err(error) =
                                         pod_preset::remember_podxt_backup(preferences, &path)
                                 {
+                                    log.result(false);
                                     editor.pod_message = error;
                                     return;
                                 }
+                                log.result(true);
                                 if !editor.pod_dirty() {
                                     #[cfg(feature = "usb")]
                                     editor.live.enter_edit();
                                     editor.open_fallback_tone();
                                 }
                             }
-                            Err(error) => editor.pod_message = error,
+                            Err(error) => {
+                                log.result(false);
+                                editor.pod_message = error;
+                            }
                         },
                     );
                     ui.close();
                 }
                 self.show_new_documents(ui, services);
-                if let Some(sample) = self.practice_tone_menu(ui) {
-                    self.open_stage_document(sample.bytes());
+                if let Some((sample, log)) = self.practice_tone_menu(ui) {
+                    self.open_created_document(sample.bytes(), log);
                     ui.close();
                 }
                 let save_copy = ui
@@ -617,8 +707,9 @@ impl PodxtEditor {
                 "Undo",
                 file_actions && self.parameter_panel.can_history(self.pod_selected, false),
             ) {
-                diagnostics::record(ui.ctx(), PodxtAction::UndoFileEdit, Disposition::Accepted);
-                self.table_history(false);
+                let log = diagnostics::CommandLog::begin(ui.ctx(), PodxtAction::UndoFileEdit);
+                log.record(Disposition::Accepted);
+                log.finish(self.table_history(false));
             }
             if self.pod_button_enabled(
                 ui,
@@ -626,8 +717,9 @@ impl PodxtEditor {
                 "Redo",
                 file_actions && self.parameter_panel.can_history(self.pod_selected, true),
             ) {
-                diagnostics::record(ui.ctx(), PodxtAction::RedoFileEdit, Disposition::Accepted);
-                self.table_history(true);
+                let log = diagnostics::CommandLog::begin(ui.ctx(), PodxtAction::RedoFileEdit);
+                log.record(Disposition::Accepted);
+                log.finish(self.table_history(true));
             }
             let tone_locker = self.locker.toolbar(ui);
             #[cfg(not(feature = "usb"))]
@@ -765,8 +857,9 @@ impl PodxtEditor {
                 if (response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)))
                     || (name_changed && ui.button("Apply name").clicked())
                 {
-                    diagnostics::record(ui.ctx(), PodxtAction::ApplyName, Disposition::Accepted);
-                    self.apply_pod_name();
+                    let log = diagnostics::CommandLog::begin(ui.ctx(), PodxtAction::ApplyName);
+                    log.record(Disposition::Accepted);
+                    log.finish(self.apply_pod_name());
                 }
                 ui.vertical(|ui| {
                     ui.push_id((self.pod_document_generation, index), |ui| {
@@ -1381,19 +1474,22 @@ impl PodxtEditor {
                 });
             }
         });
-        if chrome::toolbar_button(
+        if let Some(log) = chrome::toolbar_button(
             ui,
             "Reset EQ",
             index != CURRENT_STAGE && tone.podxt_eq_reset_context().is_ok(),
             "The stored EQ is unavailable.",
         )
-        .podxt_clicked(PodxtAction::ResetEq)
-            && let Err(error) = self.table_edit(index, |tone| {
+        .podxt_command(PodxtAction::ResetEq)
+        {
+            let result = self.table_edit(index, |tone| {
                 tone.reset_podxt_eq()?;
                 Ok(PodModelChange::default())
-            })
-        {
-            self.pod_message = error.detail();
+            });
+            log.result(result.is_ok());
+            if let Err(error) = result {
+                self.pod_message = error.detail();
+            }
         }
     }
 
@@ -1407,15 +1503,15 @@ impl PodxtEditor {
     ) {
         if index == CURRENT_STAGE {
             #[cfg(feature = "usb")]
-            if let Some(target) = row.live_target(bits)
-                && let Some(change) = self.live.queue_stage_target(target, ui.ctx())
-            {
-                diagnostics::staged_value(ui.ctx(), target.control(), change, gesture);
+            if let Some(target) = row.live_target(bits) {
+                self.live.queue_stage_target(target, ui.ctx(), gesture);
             }
             return;
         }
         if let Some(disposition) = self.edit_stage_value(index, row, bits) {
             diagnostics::file_value(ui.ctx(), row, bits, gesture, disposition);
+        } else if matches!(gesture, PodxtGesture::Tap(_)) {
+            diagnostics::record(ui.ctx(), PodxtAction::TapTempo, Disposition::Accepted);
         }
     }
 
@@ -1692,7 +1788,7 @@ impl PodxtEditor {
                 }
                 let tap =
                     chrome::toolbar_button(ui, "Tap", enabled, "").on_hover_text("Set tone tempo");
-                if tap.podxt_clicked(PodxtAction::TapTempo) {
+                if tap.clicked() {
                     let now = Instant::now();
                     let prior = self.stage.tap.replace((scope, now));
                     if let Some((_, prior)) = prior.filter(|(previous, _)| *previous == scope)
@@ -1707,6 +1803,8 @@ impl PodxtEditor {
                             bits,
                             PodxtGesture::Tap(input),
                         );
+                    } else {
+                        diagnostics::record(ui.ctx(), PodxtAction::TapTempo, Disposition::Accepted);
                     }
                 }
             });

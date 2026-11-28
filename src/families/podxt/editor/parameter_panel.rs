@@ -117,9 +117,9 @@ impl PodxtEditor {
         Ok(())
     }
 
-    pub(super) fn table_history(&mut self, redo: bool) {
+    pub(super) fn table_history(&mut self, redo: bool) -> Disposition {
         let Some(index) = self.pod_selected else {
-            return;
+            return Disposition::Blocked;
         };
         let panel = &mut self.parameter_panel;
         let Some(revision) = panel
@@ -127,10 +127,10 @@ impl PodxtEditor {
             .get_mut(&index)
             .and_then(|history| history.stack(redo).pop())
         else {
-            return;
+            return Disposition::Blocked;
         };
         let Some(current) = self.pod_library.tone(index) else {
-            return;
+            return Disposition::Blocked;
         };
         let inverse = Revision {
             bytes: current.as_bytes().to_vec(),
@@ -151,6 +151,7 @@ impl PodxtEditor {
                     "Tone edit undone."
                 }
                 .into();
+                Disposition::Applied
             }
             Err(error) => {
                 self.parameter_panel
@@ -159,6 +160,7 @@ impl PodxtEditor {
                     .or_default()
                     .push(redo, revision);
                 self.pod_message = error.detail();
+                Disposition::Failed
             }
         }
     }
@@ -204,18 +206,21 @@ impl PodxtEditor {
                 });
             }
             if self.pod_button(ui, "apply-metadata", "Apply metadata") {
-                diagnostics::record(ui.ctx(), PodxtAction::ApplyMetadata, Disposition::Accepted);
+                let log = diagnostics::CommandLog::begin(ui.ctx(), PodxtAction::ApplyMetadata);
+                log.record(Disposition::Accepted);
                 let draft = self
                     .parameter_panel
                     .metadata
                     .take()
                     .expect("visible metadata draft");
-                if let Err(error) = self.table_edit(index, |tone| {
+                let outcome = self.table_edit(index, |tone| {
                     for (key, value) in &draft.values {
                         tone.set_metadata(*key, value)?;
                     }
                     Ok(PodModelChange::default())
-                }) {
+                });
+                log.result(outcome.is_ok());
+                if let Err(error) = outcome {
                     self.parameter_panel.metadata = Some(draft);
                     self.pod_message = error.detail();
                 }

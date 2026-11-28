@@ -51,6 +51,7 @@ pub(super) struct StorePanel {
 }
 
 struct StoreWorker {
+    log: CommandLog,
     device: detection::DeviceKey,
     control: Arc<StoreControl>,
     thread: Option<std::thread::JoinHandle<Result<StoreResult, String>>>,
@@ -84,6 +85,7 @@ fn store_transaction<'a, G>(
     reply_pending: &AtomicBool,
     lock: impl FnOnce() -> Result<G, String>,
     with_link: impl FnOnce(&G, RunOnLink<'a, StoreResult>) -> Result<StoreResult, String>,
+    log: Option<variax_workbench::session_log::Operation>,
 ) -> Result<StoreResult, String> {
     hardware_gates::run_if_unlocked(Gate::StoreRestore, || {
         hardware_gates::run_if_unlocked(Gate::FullBackupRead, || {
@@ -93,7 +95,7 @@ fn store_transaction<'a, G>(
                 lock,
                 with_link,
                 StorePolicy,
-                None,
+                log,
                 move |session| podxt::store_tone(session, confirmation, control),
             )
         })
@@ -107,17 +109,21 @@ fn platform_store(
     confirmation: ConfirmedStore,
     control: &StoreControl,
     reply_pending: &AtomicBool,
+    log: &variax_workbench::session_log::Operation,
 ) -> Result<StoreResult, String> {
     if !stage.approved() {
         return Err("This PODxt store stage awaits separate owner approval.".into());
     }
-    store_transaction(
-        confirmation,
-        control,
-        reply_pending,
-        || line6_devices::device_lock::DeviceLock::acquire().map_err(|error| error.to_string()),
-        |rig, run| with_platform_link(device, rig, run),
-    )
+    log.observe_device(|| {
+        store_transaction(
+            confirmation,
+            control,
+            reply_pending,
+            || line6_devices::device_lock::DeviceLock::acquire().map_err(|error| error.to_string()),
+            |rig, run| with_platform_link(device, rig, Some(log), run),
+            Some(log.clone()),
+        )
+    })
 }
 
 #[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
@@ -127,6 +133,7 @@ fn platform_store(
     _confirmation: ConfirmedStore,
     _control: &StoreControl,
     _reply_pending: &AtomicBool,
+    _log: &variax_workbench::session_log::Operation,
 ) -> Result<StoreResult, String> {
     Err("PODxt store is unavailable in this build.".into())
 }
@@ -178,7 +185,7 @@ impl StorePanel {
         directory: &std::path::Path,
         slot: Location,
         tone: Option<&EditBuffer>,
-    ) {
+    ) -> bool {
         self.clear_preparation();
         let result = tone
             .ok_or("Refresh the current tone before storing.".to_owned())
@@ -194,6 +201,7 @@ impl StorePanel {
             }
             Err(error) => Some(error),
         };
+        self.prepared.is_some()
     }
 
     pub(super) fn detach(&mut self) {
@@ -206,7 +214,10 @@ impl StorePanel {
         device: &detection::DeviceKey,
         reply_pending: &Arc<AtomicBool>,
         ctx: &egui::Context,
+        action: PodxtAction,
     ) {
+        let log = CommandLog::begin(ctx, action);
+        log.record(Disposition::Accepted);
         if self.busy()
             || reply_pending.load(Ordering::Acquire)
             || !self
@@ -214,6 +225,7 @@ impl StorePanel {
                 .as_ref()
                 .is_some_and(|(stage, _)| admitted(*stage))
         {
+            log.record(Disposition::Blocked);
             return;
         }
         let Some((stage, prepared)) = self.prepared.take() else {
@@ -224,6 +236,7 @@ impl StorePanel {
         let confirmation = match confirmation {
             Ok(confirmation) => confirmation,
             Err(error) => {
+                log.result(false);
                 self.status = Some(error);
                 return;
             }
@@ -234,6 +247,7 @@ impl StorePanel {
         let thread_control = Arc::clone(&control);
         let reply_pending = Arc::clone(reply_pending);
         let repaint = ctx.clone();
+        let operation = log.operation.clone();
         let thread = std::thread::Builder::new()
             .name("podxt-store".into())
             .spawn(move || {
@@ -243,6 +257,7 @@ impl StorePanel {
                     confirmation,
                     &thread_control,
                     &reply_pending,
+                    &operation,
                 );
                 repaint.request_repaint();
                 result
@@ -251,12 +266,14 @@ impl StorePanel {
             Ok(thread) => {
                 self.status = None;
                 self.worker = Some(StoreWorker {
+                    log,
                     device,
                     control,
                     thread: Some(thread),
                 });
             }
             Err(error) => {
+                log.result(false);
                 self.status = Some(format!("Could not start store. No store was sent. {error}"))
             }
         }
@@ -292,6 +309,10 @@ impl StorePanel {
             }
             Err(_) => "The store worker stopped before dispatch.".into(),
         });
+        let cancelled = worker.control.cancelled()
+            && matches!(&result, Ok(Err(error)) if matches!(
+                error.as_str(), "PODxt Live operation cancelled." | "The PODxt store was cancelled or already dispatched."
+            ));
         let outcome = match result {
             Ok(Ok(StoreResult::Verified { slot, tone })) => Ok(podxt::StoredTone {
                 location: slot,
@@ -299,6 +320,11 @@ impl StorePanel {
             }),
             _ => Err(()),
         };
+        if cancelled {
+            worker.log.finish(Disposition::Cancelled);
+        } else {
+            worker.log.result(outcome.is_ok());
+        }
         Some((worker.device.clone(), outcome))
     }
 
@@ -354,6 +380,20 @@ impl StorePanel {
                                     );
                                 }
                             });
+                        if self.bank != old_bank {
+                            diagnostics::record(
+                                ui.ctx(),
+                                PodxtAction::SelectStoreBank,
+                                Disposition::Applied,
+                            );
+                        }
+                        if self.index != selected.index() {
+                            diagnostics::record(
+                                ui.ctx(),
+                                PodxtAction::SelectStoreSlot,
+                                Disposition::Applied,
+                            );
+                        }
                         if self.index != selected.index() || self.bank != old_bank {
                             self.clear_preparation();
                             self.status = None;
@@ -361,19 +401,19 @@ impl StorePanel {
                         if ui.button("Verify library backup").clicked() {
                             let destination =
                                 Location::new(kind, self.index).expect("valid selection");
-                            services.request_picker::<PodxtEditor>(
+                            diagnostics::pick_logged(
+                                services,
                                 ui.ctx(),
+                                PodxtAction::VerifyOriginalStoreBackup,
                                 PickRequest::Folder,
-                                move |editor, folder, _| {
-                                    let Some(folder) = folder else {
-                                        return;
-                                    };
+                                move |editor, folder, _, log| {
                                     let live = &mut editor.live;
                                     let store = &mut live.store;
                                     if live.locker.syncing()
                                         || BankKind::ALL[store.bank] != destination.kind()
                                         || store.index != destination.index()
                                     {
+                                        log.record(Disposition::Blocked);
                                         return;
                                     }
                                     store.clear_preparation();
@@ -383,13 +423,17 @@ impl StorePanel {
                                         StoreSource::OriginalSlot,
                                     ) {
                                         Ok(prepared) => {
+                                            log.result(true);
                                             store.status = None;
                                             store.prepared = Some((
                                                 StoreStage::original(destination.kind()),
                                                 prepared,
                                             ));
                                         }
-                                        Err(error) => store.status = Some(error),
+                                        Err(error) => {
+                                            log.result(false);
+                                            store.status = Some(error);
+                                        }
                                     }
                                 },
                             );
@@ -410,15 +454,15 @@ impl StorePanel {
                                 StoreView::Sync => "Store selected slot",
                             }),
                         );
-                        let clicked = match view {
-                            StoreView::Original => button.clicked(),
-                            StoreView::Current => {
-                                button.podxt_clicked(PodxtAction::StoreCurrentTone)
-                            }
-                            StoreView::Sync => button.podxt_clicked(PodxtAction::StoreSyncSlot),
-                        };
-                        if clicked && let Some(device) = device {
-                            self.start(device, reply_pending, ui.ctx());
+                        if button.clicked()
+                            && let Some(device) = device
+                        {
+                            let action = match view {
+                                StoreView::Original => PodxtAction::StoreOriginalSlot,
+                                StoreView::Current => PodxtAction::StoreCurrentTone,
+                                StoreView::Sync => PodxtAction::StoreSyncSlot,
+                            };
+                            self.start(device, reply_pending, ui.ctx(), action);
                         }
                     }
                 });
@@ -430,13 +474,16 @@ impl StorePanel {
                             !worker.control.cancelled(),
                             egui::Button::new("Cancel before store"),
                         );
-                        let clicked = if view == StoreView::Original {
-                            button.clicked()
-                        } else {
-                            button.podxt_cancelled(PodxtAction::CancelStore)
-                        };
-                        if clicked {
-                            worker.control.cancel();
+                        if button.clicked() {
+                            let disposition = if worker.control.cancel() {
+                                Disposition::Cancelled
+                            } else {
+                                Disposition::Blocked
+                            };
+                            worker
+                                .log
+                                .operation
+                                .podxt_action(PodxtAction::CancelStore, disposition);
                         }
                     }
                 }
