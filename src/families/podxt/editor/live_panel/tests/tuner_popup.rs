@@ -8,7 +8,7 @@ struct FakeTuner {
 }
 
 impl FakeTuner {
-    fn start(app: &mut Workbench) -> Self {
+    fn start(app: &mut Workbench, now: Instant) -> Self {
         let live = &mut app.podxt_mut().live;
         assert!(live.worker.is_none());
         let snapshot = Arc::new(Mutex::new(Snapshot::default()));
@@ -28,6 +28,7 @@ impl FakeTuner {
             })),
         });
         live.tuner.started(Ok(()), None);
+        live.tuner.presentation_time = Some(now);
         Self {
             snapshot,
             stop,
@@ -135,7 +136,8 @@ fn tuner_pairs_use_receipt_time_and_escape_waits_for_worker_release() {
     let (mut app, _) = connected_fixture(&ctx);
     let requests = app.podxt().live.device_requests;
     let playing = app.podxt().live.snapshot.tone.clone();
-    let fake = FakeTuner::start(&mut app);
+    let now = Instant::now();
+    let fake = FakeTuner::start(&mut app, now);
     let visible = stage_frame(&ctx, &mut app);
     assert!(visible.contains("Starting tuner…"), "{visible}");
     assert!(app.podxt().busy());
@@ -144,17 +146,17 @@ fn tuner_pairs_use_receipt_time_and_escape_waits_for_worker_release() {
         SyncAdmission::Ready(_)
     ));
 
-    fake.publish(Some(1), Some(0xfffc), Instant::now());
+    fake.publish(Some(1), Some(0xfffc), now);
     let visible = stage_frame(&ctx, &mut app);
     assert!(visible.contains("−4 cents"), "{visible}");
     assert!(visible.contains("◀ Flat"), "{visible}");
-    fake.publish(Some(u16::MAX - 2), Some(12), Instant::now());
+    fake.publish(Some(u16::MAX - 2), Some(12), now);
     let visible = stage_frame(&ctx, &mut app);
     assert!(visible.contains("No signal"), "{visible}");
     assert!(!visible.contains("+12 cents"), "{visible}");
-    fake.publish(None, Some(12), Instant::now());
+    fake.publish(None, Some(12), now);
     assert!(stage_frame(&ctx, &mut app).contains("Waiting for reading"));
-    fake.publish(Some(1), Some(12), Instant::now() - Duration::from_secs(2));
+    fake.publish(Some(1), Some(12), now - Duration::from_secs(2));
     let visible = stage_frame(&ctx, &mut app);
     assert!(visible.contains("Waiting for reading"), "{visible}");
     assert!(!visible.contains("+12 cents"), "{visible}");
@@ -162,7 +164,7 @@ fn tuner_pairs_use_receipt_time_and_escape_waits_for_worker_release() {
     escape(&ctx, &mut app);
     assert!(fake.stop.load(Ordering::Acquire));
     assert!(app.podxt().busy());
-    fake.publish(Some(1), Some(33), Instant::now());
+    fake.publish(Some(1), Some(33), now);
     escape(&ctx, &mut app);
     let visible = stage_frame(&ctx, &mut app);
     assert!(visible.contains("Stopping tuner…"), "{visible}");
@@ -194,7 +196,8 @@ fn tuner_close_requests_stop_and_cleanup_error_survives_attachment_loss() {
     let ctx = egui::Context::default();
     let (mut app, presence) = connected_fixture(&ctx);
     let requests = app.podxt().live.device_requests;
-    let fake = FakeTuner::start(&mut app);
+    let now = Instant::now();
+    let fake = FakeTuner::start(&mut app, now);
     stage_frame(&ctx, &mut app);
     click(&ctx, &mut app, popup_close(&ctx));
     assert!(
@@ -205,7 +208,7 @@ fn tuner_close_requests_stop_and_cleanup_error_survives_attachment_loss() {
 
     presence.attached.set(false);
     app.next_detection = Instant::now();
-    fake.publish(Some(1), Some(21), Instant::now());
+    fake.publish(Some(1), Some(21), now);
     let visible = stage_frame(&ctx, &mut app);
     assert!(visible.contains("Stopping tuner…"), "{visible}");
     assert!(!visible.contains("+21 cents"), "{visible}");
@@ -232,9 +235,11 @@ fn tuner_close_requests_stop_and_cleanup_error_survives_attachment_loss() {
 fn tuner_disconnect_cancels_old_worker_and_new_run_has_no_old_reading() {
     let ctx = egui::Context::default();
     let (mut app, presence) = connected_fixture(&ctx);
-    let fake = FakeTuner::start(&mut app);
-    fake.publish(Some(1), Some(17), Instant::now());
-    assert!(stage_frame(&ctx, &mut app).contains("+17 cents"));
+    let now = Instant::now();
+    let fake = FakeTuner::start(&mut app, now);
+    fake.publish(Some(1), Some(17), now);
+    let visible = stage_frame(&ctx, &mut app);
+    assert!(visible.contains("+17 cents"), "{visible}");
 
     presence.attached.set(false);
     app.next_detection = Instant::now();
@@ -248,7 +253,8 @@ fn tuner_disconnect_cancels_old_worker_and_new_run_has_no_old_reading() {
     presence.attached.set(true);
     app.next_detection = Instant::now();
     stage_frame(&ctx, &mut app);
-    let next = FakeTuner::start(&mut app);
+    // Keep the old sample fresh on this clock so expiry cannot mask carry-over.
+    let next = FakeTuner::start(&mut app, now);
     let visible = stage_frame(&ctx, &mut app);
     assert!(visible.contains("Starting tuner…"), "{visible}");
     assert!(!visible.contains("+17 cents"), "{visible}");

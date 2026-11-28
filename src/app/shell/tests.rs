@@ -548,7 +548,9 @@ fn shortcut_with_text_focus(ctx: &egui::Context, app: &mut Workbench, key: egui:
 fn variax_file_commands_keep_the_active_tab_and_use_save_as_destination_afterward() {
     let ctx = egui::Context::default();
     let mut app = empty_shell(&ctx);
-    let directory = tempfile::tempdir().unwrap();
+    // The fixture needs to allow in-place Save even if TMPDIR is inside
+    // backups or logs, where the editor correctly refuses replacement.
+    let directory = tempfile::tempdir_in(".").unwrap();
     let first = directory.path().join("first.vwm");
     let other = directory.path().join("next.vwm");
     let copy = directory.path().join("copy.vwm");
@@ -573,14 +575,14 @@ fn variax_file_commands_keep_the_active_tab_and_use_save_as_destination_afterwar
     assert!(app.has_prompt());
     prompt_frame(&ctx, &mut app, vec![]);
     click_prompt(&ctx, &mut app, "save");
-    assert!(!app.has_prompt());
-    assert_eq!(app.tabs.active, Some(id));
-    assert_eq!(app.tabs.entries.len(), 1);
-    assert!(app.tabs.entries[0].title().ends_with("next.vwm"));
     assert_eq!(
         EditorDocument::open(&first).unwrap().preset().name(),
         "Saved before open"
     );
+    assert!(!app.has_prompt());
+    assert_eq!(app.tabs.active, Some(id));
+    assert_eq!(app.tabs.entries.len(), 1);
+    assert!(app.tabs.entries[0].title().ends_with("next.vwm"));
     assert_eq!(fs::read(&other).unwrap(), GUITAR);
 
     guitar_editor(&mut app, id, "Saved as copy");

@@ -128,7 +128,11 @@ pub(in crate::editor) enum Outcome {
     },
 }
 
+#[cfg(not(test))]
 pub(super) type Identify = fn(&Job, &AtomicBool) -> Outcome;
+
+#[cfg(test)]
+pub(super) type Identify = Arc<dyn Fn(&Job, &AtomicBool) -> Outcome + Send + Sync>;
 
 #[derive(PartialEq, Eq)]
 enum Cancellation {

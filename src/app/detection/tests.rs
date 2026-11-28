@@ -41,15 +41,20 @@ impl PresenceSource for UsbFixture {
 
 #[test]
 fn cadence_does_not_overlap_an_active_worker_and_quit_waits_for_its_release() {
-    fn wait_for_quit(_: &Job, cancel: &AtomicBool) -> Outcome {
+    let (cancelled, observe_cancelled) = mpsc::channel();
+    let (release, allow_release) = mpsc::channel();
+    let allow_release = std::sync::Mutex::new(allow_release);
+    let wait_for_quit = move |_: &Job, cancel: &AtomicBool| {
         while !cancel.load(Ordering::Relaxed) {
             std::thread::yield_now();
         }
+        cancelled.send(()).unwrap();
+        allow_release.lock().unwrap().recv().unwrap();
         Outcome::Finished {
             pod_firmware: None,
             guitar: Guitar::Unavailable("Identification cancelled.".into()),
         }
-    }
+    };
 
     let mut usb = SyntheticSysfs::new();
     usb.add_device("1-1", 0x0e41, 0x4650, "PODxt Live", &[]);
@@ -58,7 +63,7 @@ fn cadence_does_not_overlap_an_active_worker_and_quit_waits_for_its_release() {
         Rc::new(Cell::new(InventoryState::Ready)),
         Some(30),
     )));
-    service.identify = Some(wait_for_quit);
+    service.identify = Some(Arc::new(wait_for_quit));
     let start = Instant::now();
     let profiles = super::super::registry::DEVICE_PROFILES;
     service
@@ -80,8 +85,12 @@ fn cadence_does_not_overlap_an_active_worker_and_quit_waits_for_its_release() {
     }
 
     assert!(service.cancel_for_quit());
-    let (job, outcome) = service.worker.take().unwrap().finish();
-    service.apply_outcome(job, outcome, start + MAC_DISCOVERY_INTERVAL * 20);
+    observe_cancelled
+        .recv_timeout(Duration::from_secs(5))
+        .expect("identity worker did not observe quit");
+    assert!(service.cancel_for_quit());
+    release.send(()).unwrap();
+    await_worker(&service);
     assert!(!service.cancel_for_quit());
     service
         .refresh_at(
@@ -150,13 +159,13 @@ fn refused_mac_pair_keeps_diagnostic_and_runs_standalone_identity() {
     assert_eq!(bridge.queued, Some(JobKind::DiscoverGuitar));
     assert!(!bridge.suspended);
 
-    service.identify = Some(|job, _| {
+    service.identify = Some(Arc::new(|job, _| {
         assert_eq!(job.kind, JobKind::DiscoverGuitar);
         Outcome::Finished {
             pod_firmware: None,
             guitar: Guitar::Verified("3.10"),
         }
-    });
+    }));
     let retry = start + Duration::from_secs(1);
     service.start_queued(retry);
     while !service.worker.as_ref().unwrap().finished() {
@@ -501,10 +510,10 @@ fn revoked_busy_discovery_waits_for_both_the_cadence_and_fresh_readiness() {
     service.refresh_at(Scan::Automatic, profiles, now).unwrap();
     assert!(service.worker.is_none());
 
-    service.identify = Some(|_, _| Outcome::Finished {
+    service.identify = Some(Arc::new(|_, _| Outcome::Finished {
         pod_firmware: None,
         guitar: Guitar::Verified("3.10"),
-    });
+    }));
     let due = now + MAC_DISCOVERY_INTERVAL;
     state.set(InventoryState::Ready);
     service
@@ -636,7 +645,7 @@ fn linux_listener_loss_preserves_manual_dispatch_and_busy_retry() {
             })
             .unwrap(),
         );
-        service.identify = Some(|_, _| Outcome::OtherProcessBusy);
+        service.identify = Some(Arc::new(|_, _| Outcome::OtherProcessBusy));
         let profiles = super::super::registry::DEVICE_PROFILES;
         assert!(service.queue_guitar_refresh(key, reattach));
         service.refresh_at(Scan::Automatic, profiles, now).unwrap();
@@ -666,10 +675,10 @@ fn linux_listener_loss_preserves_manual_dispatch_and_busy_retry() {
         // Accept further notices while the busy retry is queued.
         service.apply_linux_notices(key, vec![Notice::Connected, Notice::Disconnected]);
         assert!(service.bridge_mut(key).unwrap().waiting_for_other_process);
-        service.identify = Some(|_, _| Outcome::Finished {
+        service.identify = Some(Arc::new(|_, _| Outcome::Finished {
             pod_firmware: None,
             guitar: Guitar::Verified("3.10"),
-        });
+        }));
         service.refresh_at(Scan::Automatic, profiles, now).unwrap();
         assert_eq!(service.worker.as_ref().unwrap().job.kind, kind);
         await_worker(&service);

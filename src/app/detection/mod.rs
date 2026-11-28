@@ -2048,7 +2048,11 @@ impl DetectionService {
                 kind: JobKind::PollLinuxGuitar,
             })
         });
-        let Some(identify) = self.identify else {
+        #[cfg(test)]
+        let identify = self.identify.clone();
+        #[cfg(not(test))]
+        let identify = self.identify;
+        let Some(identify) = identify else {
             #[cfg(test)]
             if let Some(job) = queued
                 && let Some(outcome) = self
