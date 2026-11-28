@@ -1503,3 +1503,48 @@ fn in_place_save_and_history_emit_typed_outcomes() {
         ]
     );
 }
+
+#[test]
+fn a_picker_result_discarded_after_editor_removal_cancels_its_family_operation() {
+    let (ctx, mut app) = app();
+    let capture = diagnostics::TestCapture::open();
+    let trace = diagnostics::Operation::with_log(&capture.log, diagnostics::Endpoint::Variax);
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("PRIVATE-removed-editor.vwm");
+    let selection = path.clone();
+    let signal = std::rc::Rc::new(std::cell::Cell::new(false));
+    let ready = signal.clone();
+    app.dialogs = Box::new(FakeDialogs {
+        next_picker: Some(Box::pin(std::future::poll_fn(move |_| {
+            if ready.get() {
+                std::task::Poll::Ready(Some(selection.clone()))
+            } else {
+                std::task::Poll::Pending
+            }
+        }))),
+        ..Default::default()
+    });
+    VariaxEditor::with_operation(&trace, || {
+        app.test_action(|editor: &mut VariaxEditor, services| editor.save_copy(&ctx, services));
+    });
+    assert!(app.picker.is_open());
+    let editor_id = app.test_editor_id::<VariaxEditor>();
+    // Exercise the missing-editor path without going through normal Close,
+    // which already waits for the picker to settle.
+    app.tabs.close(editor_id);
+    assert!(app.tabs.index(editor_id).is_none());
+    signal.set(true);
+    app.poll_picker(&ctx);
+    assert!(!path.exists() && !app.picker.is_open());
+
+    let (text, records) = capture.finish();
+    assert!(!text.contains("PRIVATE-removed"));
+    let operation = serde_json::to_value(trace.id()).unwrap();
+    let terminal: Vec<_> = records
+        .iter()
+        .filter(|row| row["operation"] == operation && row["action"]["id"] == "picker_result")
+        .collect();
+    assert_eq!(terminal.len(), 1);
+    assert_eq!(terminal[0]["action"]["command"], "save_as");
+    assert_eq!(terminal[0]["disposition"], "cancelled");
+}

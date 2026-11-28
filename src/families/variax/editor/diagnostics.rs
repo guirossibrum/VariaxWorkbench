@@ -191,14 +191,16 @@ pub(super) fn request_picker_stage(
 ) -> bool {
     let trace = begin();
     let callback_trace = trace.clone();
+    let discard_trace = trace.clone();
     let event = EditorAction::PickerResult { command, stage };
-    let started = services.request_picker::<super::VariaxEditor>(
+    let started = services.request_picker_with_discard::<super::VariaxEditor>(
         ctx,
         request,
         move |editor, path, services| {
             let outcome = with_operation(&callback_trace, || complete(editor, path, services));
             callback_trace.variax_editor(event, outcome);
         },
+        move || discard_trace.variax_editor(event, Disposition::Cancelled),
     );
     trace.variax_editor(
         EditorAction::PickerAdmission { command, stage },
