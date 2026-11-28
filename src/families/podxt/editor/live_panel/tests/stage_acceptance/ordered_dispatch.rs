@@ -309,6 +309,15 @@ impl RetainedReceiver {
         script: Requests,
         acknowledge: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
     ) -> Self {
+        Self::start_with_idle(panel, script, acknowledge, || Ok(false))
+    }
+
+    fn start_with_idle(
+        panel: &LivePanel,
+        script: Requests,
+        acknowledge: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
+        idle: impl FnMut() -> Result<bool, String> + Send + 'static,
+    ) -> Self {
         let endpoint = panel.device.clone().unwrap();
         let ingress = Arc::clone(&panel.save_ingress);
         let pending = Arc::clone(&panel.editor.reply_pending);
@@ -324,7 +333,7 @@ impl RetainedReceiver {
             let time = Cell::new(Duration::ZERO);
             let writes = Cell::new(0);
             let expected = script.len();
-            detection::ordered::run_fixture(
+            detection::ordered::run_fixture_with_idle(
                 &endpoint.attachment,
                 &ingress,
                 &pending,
@@ -349,6 +358,7 @@ impl RetainedReceiver {
                     did_close.send(()).unwrap();
                     Ok(())
                 },
+                idle,
             );
         });
         listening.recv_timeout(WAIT).unwrap();
@@ -545,4 +555,170 @@ fn linux_sidebar_requires_resync_after_unconfirmed_selection_without_a_second_pr
     finish_action(&ctx, &mut app, &steps);
     assert_eq!(app.podxt().live.playing_channel(), Some(b));
     assert!(!app.podxt().live.playing_unverified());
+}
+
+#[test]
+fn paired_linux_startup_and_due_guitar_watch_preserve_clean_normal_sidebar_round_trip() {
+    let ctx = egui::Context::default();
+    ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-shell-variax-download"), true));
+    let mut app = startup_app(&ctx, None);
+    app.startup_connection = true;
+    let presence = Presence::default();
+    presence.attached.set(true);
+    presence.guitar_verified.set(true);
+    app.detection = Some(DetectionService::new(Box::new(presence.clone())));
+    render_stage(&ctx, &mut app, vec![]);
+
+    let (a, b) = recall_pair();
+    let saved_a = valid_dump("Saved 2A");
+    let saved_b = valid_dump("Saved 2B");
+    let steps = RecallSteps::default();
+    {
+        let editor = app.podxt_mut();
+        editor.table_view_in_test = true;
+        editor.live.test_ordered_bank = true;
+        editor.live.editor.use_scripted_actions(Arc::clone(&steps));
+    }
+    let mut startup = recall_source(a, &saved_a);
+    startup.extend([recall_packs(), recall_channel(a)]);
+    expect_action(&steps, None, startup, || Ok(()));
+    presence.identified.set(true);
+    app.next_detection = Instant::now();
+
+    let deadline = Instant::now() + WAIT;
+    fn guitar(app: &Workbench) -> Option<&crate::editor::tabs::TabEntry> {
+        app.tabs
+            .entries
+            .iter()
+            .find(|entry| entry.family.info().id == "variax")
+    }
+    loop {
+        render_stage(&ctx, &mut app, vec![]);
+        if guitar(&app).is_some_and(|entry| entry.has_session_library()) {
+            break;
+        }
+        assert!(
+            app.podxt().live.worker.is_none(),
+            "POD bank started before the guitar sweep"
+        );
+        assert!(
+            Instant::now() < deadline,
+            "initial guitar sweep did not complete"
+        );
+        std::thread::yield_now();
+    }
+
+    assert!(
+        guitar(&app)
+            .unwrap()
+            .device
+            .as_ref()
+            .unwrap()
+            .defer_variax_follow
+    );
+    let panel = &app.podxt().live;
+    let attachment = panel.device.clone().unwrap().attachment;
+    let watch = app
+        .detection
+        .as_ref()
+        .unwrap()
+        .linux_guitar_watch_for_test(&attachment);
+    let (checked, outcome) = mpsc::channel();
+    let mut script = startup_library(&saved_a, &saved_b);
+    script.extend(cached_recall::fast_requests(a, b));
+    script.extend(cached_recall::fast_requests(b, a));
+    let receiver = RetainedReceiver::start_with_idle(panel, script, None, move || {
+        let ran = watch.poll(Instant::now(), || detection::SimulatedOutcome::Finished {
+            pod_firmware: None,
+            guitar: detection::SimulatedGuitar::Verified("3.10"),
+        })?;
+        if ran {
+            checked.send(()).unwrap();
+        }
+        Ok(ran)
+    });
+
+    let deadline = Instant::now() + WAIT;
+    while app.podxt().live.snapshot.complete_tone_bank().is_none() || app.podxt().live.busy() {
+        assert!(
+            Instant::now() < deadline,
+            "the paired POD bank did not complete"
+        );
+        render_stage(&ctx, &mut app, vec![]);
+        std::thread::yield_now();
+    }
+    app.startup_connection = false;
+    app.connections.dismiss();
+    app.tabs.active = Some(app.test_editor_id::<crate::editor::PodxtEditor>());
+    let revision = app.podxt().live.save_ingress.revision();
+
+    click_text(&ctx, &mut app, "2B  Saved 2B");
+    finish_action(&ctx, &mut app, &steps);
+    assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&saved_b));
+    assert!(
+        !guitar(&app)
+            .unwrap()
+            .device
+            .as_ref()
+            .unwrap()
+            .defer_variax_follow
+    );
+
+    app.detection
+        .as_mut()
+        .unwrap()
+        .make_linux_guitar_poll_due(&attachment);
+    // The retained receiver handles the due deadline before the synthetic
+    // inventory frame consumes the posted outcome.
+    outcome.recv_timeout(WAIT).unwrap();
+    app.next_detection = Instant::now();
+    render_stage(&ctx, &mut app, vec![]);
+    assert!(guitar(&app).unwrap().has_session_library());
+    assert_eq!(app.podxt().live.save_ingress.revision(), revision);
+    assert!(!app.podxt().live.library_needs_verification());
+
+    click_text(&ctx, &mut app, "2A  Saved 2A");
+    finish_action(&ctx, &mut app, &steps);
+    assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&saved_a));
+    assert_eq!(app.podxt().live.playing_channel(), Some(a));
+    receiver.finish();
+}
+
+#[test]
+fn failed_idle_probe_closes_the_receiver_and_ends_cached_coverage() {
+    let ctx = egui::Context::default();
+    let (a, b) = recall_pair();
+    let saved_a = valid_dump("Saved 2A");
+    let saved_b = valid_dump("Saved 2B");
+    let changed_b = valid_dump("Checked after failed probe");
+    let (mut app, _, steps) = recall_startup(&ctx, &saved_a);
+    let fail = Arc::<AtomicBool>::default();
+    let fail_probe = Arc::clone(&fail);
+    let mut receiver = RetainedReceiver::start_with_idle(
+        &app.podxt().live,
+        startup_library(&saved_a, &saved_b),
+        None,
+        move || {
+            if fail_probe.load(Ordering::Acquire) {
+                Err("Fake idle probe lost its attachment proof.".into())
+            } else {
+                Ok(false)
+            }
+        },
+    );
+    download_startup_bank(&ctx, &mut app, &steps);
+    fail.store(true, Ordering::Release);
+    receiver.closed.recv_timeout(WAIT).unwrap();
+    receiver.thread.take().unwrap().join().unwrap();
+    assert!(app.podxt().live.library_needs_verification());
+
+    expect_action(
+        &steps,
+        Some(b),
+        recall_script(a, &saved_a, b, &changed_b),
+        || Ok(()),
+    );
+    click_text(&ctx, &mut app, "2B  Saved 2B");
+    finish_action(&ctx, &mut app, &steps);
+    assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&changed_b));
 }

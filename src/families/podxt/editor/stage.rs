@@ -827,8 +827,13 @@ impl PodxtEditor {
         let on_device = false;
 
         #[cfg(feature = "usb")]
+        let historical_addresses = self.live.has_historical_addresses();
+        #[cfg(not(feature = "usb"))]
+        let historical_addresses = false;
+
+        #[cfg(feature = "usb")]
         let historical = !on_device
-            && self.stage.backup.is_none()
+            && (historical_addresses || !self.live.connected() && self.stage.backup.is_none())
             && Location::all(&[bank]).any(|slot| self.live.historical_tone(slot).is_some());
         #[cfg(not(feature = "usb"))]
         let historical = false;
@@ -842,7 +847,7 @@ impl PodxtEditor {
                 .stage
                 .backup
                 .as_ref()
-                .filter(|_| !on_device)
+                .filter(|_| !on_device && !historical_addresses)
                 .and_then(|backup| {
                     backup
                         .entries
@@ -877,6 +882,8 @@ impl PodxtEditor {
             ui.set_max_width(185.0);
             ui.weak(if on_device {
                 "On PODxt Live"
+            } else if historical_addresses {
+                "Previous download · verify on selection"
             } else if self.stage.backup.is_some() {
                 "Library backup"
             } else if historical {
@@ -915,6 +922,8 @@ impl PodxtEditor {
                         "Session draft retained on this computer. Channel switches use the saved POD tone."
                     } else if unsaved {
                         "Unsaved file edits"
+                    } else if historical_addresses && current {
+                        "Select an address in Live to check and recall the saved POD tone."
                     } else if historical {
                         "Open a copy of the previous connection’s tone."
                     } else if on_device && current {
@@ -947,7 +956,7 @@ impl PodxtEditor {
             });
             #[cfg(feature = "usb")]
             if let Some((slot, _, draft)) = selected
-                && (on_device || draft)
+                && (on_device || historical_addresses || draft)
                 && self.live.live_editing
             {
                 self.live.recall(slot, ui.ctx());

@@ -92,11 +92,21 @@ uses the existing outgoing-draft and confirmation path. If verification
 fails after a Program Change, the app keeps the last verified snapshot,
 marks it for resync and requires a checked playing-tone read. It sends no
 second Program Change. An outstanding reply or a failed close requires
-reconnection. An independent Variax operation still takes the shared rig
-after checked close. If the guitar startup sweep or Follow takes the rig
-after the PODxt download, the sidebar uses the checked fallback until a
-covered download is available. A complete retained RAM library is still
-usable as a list of downloaded names in that case.
+reconnection. On a known, verified PODxt return, the prior RAM names
+remain available as channel addresses. Live selection checks the saved slot
+and playing tone on the new generation. The RAM list requires no automatic
+bank download and supplies no freshness evidence. An unknown replacement
+gets its own library.
+
+Paired Linux startup completes its guitar sweep before starting the PODxt
+bank. The exact ordered receiver runs the periodic VDI identity check under
+its existing rig lease without closing ALSA. After a healthy check it
+revalidates the attachment and samples the enabled loss counter. The
+combined script advances that deadline between ordinary sidebar selections
+and verifies the same receiver still covers both switches. Preset Follow
+waits during the startup handoff and contends passively afterward. An
+independent foreground operation can still take the shared rig after
+checked close. Any real release or loss ends coverage.
 
 Linux owner acceptance needs the physical 2A → 2B → 2A transition and a
 normal sidebar operation capture showing one Program Change per switch,

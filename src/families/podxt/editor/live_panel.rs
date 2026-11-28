@@ -51,6 +51,7 @@ pub(super) struct LivePanel {
     snapshot: Snapshot,
     historical_library: std::collections::BTreeMap<u16, EditBuffer>,
     historical_bank: Option<(detection::DeviceKey, usize)>,
+    historical_addresses: bool,
     show_values: bool,
     startup: Option<Startup>,
     sync_result: Option<Result<(), String>>,
@@ -551,6 +552,10 @@ impl LivePanel {
             self.snapshot.library_count = Some(*count);
             self.historical_bank = None;
         }
+        // A known return restores the address list only. Cached tone proof
+        // belongs to the earlier receiver and never crosses a generation.
+        self.historical_addresses = self.historical_bank.is_some()
+            && verified.is_some_and(|tab| tab.reuses_session_library());
         if self.editor.has_pending() {
             self.snapshot.tone = previous.tone;
             self.snapshot.channel = previous.channel;
@@ -1116,6 +1121,10 @@ impl LivePanel {
 
     pub(super) fn stored_tone(&self, slot: Location) -> Option<&EditBuffer> {
         self.snapshot.library.get(&slot.address())
+    }
+
+    pub(super) fn has_historical_addresses(&self) -> bool {
+        self.historical_addresses && self.snapshot.complete_tone_bank().is_none()
     }
 
     pub(super) fn historical_tone(&self, slot: Location) -> Option<&EditBuffer> {
