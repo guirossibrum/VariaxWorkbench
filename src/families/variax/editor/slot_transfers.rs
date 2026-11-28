@@ -1,5 +1,5 @@
 use super::diagnostics::{
-    self, Decision, Dialog, Disposition, EditorAction, Transfer, TransferBuffer,
+    self, Decision, Dialog, Disposition, EditorAction, Operation, Transfer, TransferBuffer,
 };
 use super::{EditorServices, VariaxEditor, egui};
 use variax_workbench::document::SlotBuffer;
@@ -10,6 +10,7 @@ pub(super) struct SlotTransfer {
     exchange: bool,
     destination: String,
     source: String,
+    trace: Operation,
 }
 
 impl VariaxEditor {
@@ -66,12 +67,13 @@ impl VariaxEditor {
                     SlotBuffer::BankClipboard => TransferBuffer::BankClipboard,
                     SlotBuffer::BankSwap => TransferBuffer::BankSwap,
                 };
+                let trace = diagnostics::begin();
                 let outcome = if paste {
-                    self.stage_slot_transfer(buffer, exchange)
+                    self.stage_slot_transfer(buffer, exchange, trace.clone())
                 } else {
                     self.copy_slot_buffer(buffer)
                 };
-                diagnostics::action(
+                trace.variax_editor(
                     EditorAction::Transfer {
                         action,
                         buffer: buffer_scope,
@@ -104,7 +106,12 @@ impl VariaxEditor {
         }
     }
 
-    fn stage_slot_transfer(&mut self, buffer: SlotBuffer, exchange: bool) -> Disposition {
+    fn stage_slot_transfer(
+        &mut self,
+        buffer: SlotBuffer,
+        exchange: bool,
+        trace: Operation,
+    ) -> Disposition {
         let Some(document) = &self.document else {
             return Disposition::Blocked;
         };
@@ -120,6 +127,7 @@ impl VariaxEditor {
                     exchange,
                     destination,
                     source: source.into(),
+                    trace,
                 });
                 Disposition::Accepted
             }
@@ -162,6 +170,11 @@ impl VariaxEditor {
                 "Paste",
             )
         };
+        let decision = |decision, input| EditorAction::Decision {
+            dialog: Dialog::SlotTransfer,
+            decision,
+            input,
+        };
         let modal = egui::Modal::new(egui::Id::new("variax-slot-transfer")).show(ctx, |ui| {
             ui.set_max_width(400.0);
             ui.heading(title);
@@ -179,18 +192,17 @@ impl VariaxEditor {
                         .insert("confirm-transfer", confirm.rect);
                 }
                 (
-                    diagnostics::decision(&cancel, Dialog::SlotTransfer, Decision::Cancel),
+                    variax_workbench::ui::interaction::button_input(&cancel),
                     variax_workbench::ui::interaction::button_input(&confirm),
                 )
             })
             .inner
         });
         let (cancel, confirm) = modal.inner;
-        if cancel {
-            return;
-        }
-        if let Some(input) = diagnostics::modal_dismissal(&modal) {
-            diagnostics::decision_input(Dialog::SlotTransfer, Decision::Cancel, input);
+        if let Some(input) = cancel.or_else(|| diagnostics::modal_dismissal(&modal)) {
+            transfer
+                .trace
+                .variax_editor(decision(Decision::Cancel, input), Disposition::Cancelled);
             return;
         }
         let Some(input) = confirm else {
@@ -202,22 +214,14 @@ impl VariaxEditor {
             .as_mut()
             .filter(|document| document.selection() == Some(transfer.selection))
         else {
-            diagnostics::decision_outcome(
-                Dialog::SlotTransfer,
-                Decision::Confirm,
-                input,
-                Disposition::Blocked,
-            );
+            transfer
+                .trace
+                .variax_editor(decision(Decision::Confirm, input), Disposition::Blocked);
             self.error = Some("The selected slot changed. Choose the transfer again.".into());
             return;
         };
         let result = document.paste_from_slot_buffer(transfer.buffer, transfer.exchange);
-        diagnostics::decision_outcome(
-            Dialog::SlotTransfer,
-            Decision::Confirm,
-            input,
-            diagnostics::applied_or_failed(result.is_ok()),
-        );
+        let outcome = diagnostics::applied_or_failed(result.is_ok());
         match result {
             Ok(()) => {
                 self.error = None;
@@ -231,6 +235,7 @@ impl VariaxEditor {
             }
             Err(error) => self.error = Some(error),
         }
+        self.record_preset_edit(&transfer.trace, decision(Decision::Confirm, input), outcome);
     }
 }
 
@@ -354,6 +359,8 @@ mod tests {
         let original = app.variax().document.as_ref().unwrap().as_bytes().to_vec();
         assert_eq!(dirty_markers(frame(&ctx, &mut app, vec![])), 0);
 
+        let capture = diagnostics::TestCapture::open();
+        let test_log = capture.activate();
         command(&ctx, &mut app, "Copy bank");
         assert!(!app.has_prompt());
         assert!(!app.variax().dirty());
@@ -420,5 +427,36 @@ mod tests {
             document.slot_buffer_label(SlotBuffer::BankSwap),
             Some("Custom 1 (bank 1)")
         );
+        drop(test_log);
+        let (text, records) = capture.finish();
+        assert!(!text.contains("Custom 1") && !text.contains("Custom 2"));
+        let actual: Vec<_> = records
+            .iter()
+            .filter(|row| row["action"]["id"] == "transfer")
+            .map(|row| {
+                (
+                    row["action"]["action"].as_str().unwrap(),
+                    row["action"]["buffer"].as_str().unwrap(),
+                    &row["operation"],
+                )
+            })
+            .collect();
+        assert_eq!(actual.len(), 5);
+        for ((verb, buffer, operation), (expected_verb, expected_buffer, terminal)) in
+            actual.into_iter().zip([
+                ("copy", "bank_clipboard", None),
+                ("paste", "bank_clipboard", Some("cancelled")),
+                ("paste", "bank_clipboard", Some("applied")),
+                ("copy", "bank_swap", None),
+                ("swap", "bank_swap", Some("applied")),
+            ])
+        {
+            assert_eq!((verb, buffer), (expected_verb, expected_buffer));
+            if let Some(disposition) = terminal {
+                assert!(records.iter().any(|row| &row["operation"] == operation
+                    && row["action"]["dialog"] == "slot_transfer"
+                    && row["disposition"] == disposition));
+            }
+        }
     }
 }

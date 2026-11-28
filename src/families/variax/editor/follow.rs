@@ -1639,6 +1639,8 @@ mod tests {
             }
         };
 
+        let capture = diagnostics::TestCapture::open();
+        let test_log = capture.activate();
         click(editor);
         poll_until(editor, &ctx, |follow| !follow.busy());
         assert!(!editor.follow.wants_follow());
@@ -1653,6 +1655,22 @@ mod tests {
         poll_until(editor, &ctx, |follow| !follow.busy());
         editor.observe_device(Some(&tab));
         poll_until(editor, &ctx, |follow| follow.snapshot.volume == Some(64));
+        drop(test_log);
+        let (_, records) = capture.finish();
+        let toggle: Vec<_> = records
+            .iter()
+            .filter(|row| row["action"]["id"] == "follow")
+            .collect();
+        assert_eq!(toggle.len(), 2);
+        for (row, (old, new, outcome)) in toggle
+            .into_iter()
+            .zip([(true, false, "cancelled"), (false, true, "accepted")])
+        {
+            assert_eq!(row["action"]["old"], old);
+            assert_eq!(row["action"]["new"], new);
+            assert_eq!(row["action"]["input"], "pointer");
+            assert_eq!(row["disposition"], outcome);
+        }
     }
 
     #[test]
