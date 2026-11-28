@@ -216,7 +216,13 @@ impl Workbench {
                     };
                 }
             }
-            PickerAction::ExportSessionLog => self.session_log_panel.export_to(ctx, path),
+            PickerAction::ExportSessionLog => {
+                if let Some(invocation) = &invocation {
+                    invocation.record(disposition);
+                }
+                self.session_log_panel.export_to(ctx, path, invocation);
+                return;
+            }
             PickerAction::Backup {
                 choice,
                 target,

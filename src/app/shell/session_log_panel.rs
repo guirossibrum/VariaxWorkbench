@@ -20,8 +20,15 @@ pub(crate) struct SessionLogPanel {
 }
 
 enum Job {
-    Export { path: PathBuf, result: Export },
-    OpenFolder(mpsc::Receiver<io::Result<()>>),
+    Export {
+        path: PathBuf,
+        result: Export,
+        invocation: Option<ShellInvocation>,
+    },
+    OpenFolder {
+        result: mpsc::Receiver<io::Result<()>>,
+        invocation: ShellInvocation,
+    },
 }
 
 impl Workbench {
@@ -141,7 +148,7 @@ impl SessionLogPanel {
                         ui.spinner();
                         ui.label(match job {
                             Job::Export { .. } => "Exporting session log…",
-                            Job::OpenFolder(_) => "Opening log folder…",
+                            Job::OpenFolder { .. } => "Opening log folder…",
                         });
                     });
                 }
@@ -151,29 +158,33 @@ impl SessionLogPanel {
             });
         if open_folder && let Some(folder) = folder {
             self.message = None;
-            let disposition = match open_folder_async(folder.to_path_buf()) {
-                Ok(result) => {
-                    self.job = Some(Job::OpenFolder(result));
-                    Disposition::Queued
-                }
-                Err(error) => {
-                    self.message = Some(format!("Could not open log folder: {error}"));
-                    Disposition::Failed
-                }
-            };
-            ShellInvocation::new(
+            let invocation = ShellInvocation::new(
                 self.log(),
                 session_log::Endpoint::Workbench,
                 ShellAction::OpenLogFolder,
                 ShellInput::Button,
-            )
-            .record(disposition);
+            );
+            match open_folder_async(folder.to_path_buf()) {
+                Ok(result) => {
+                    invocation.record(Disposition::Queued);
+                    self.job = Some(Job::OpenFolder { result, invocation });
+                }
+                Err(error) => {
+                    invocation.record(Disposition::Failed);
+                    self.message = Some(format!("Could not open log folder: {error}"));
+                }
+            }
             ctx.request_repaint();
         }
         self.open && export
     }
 
-    pub(super) fn export_to(&mut self, ctx: &egui::Context, path: Option<PathBuf>) {
+    pub(super) fn export_to(
+        &mut self,
+        ctx: &egui::Context,
+        path: Option<PathBuf>,
+        invocation: Option<ShellInvocation>,
+    ) {
         self.message = match path {
             None => Some("Session log export canceled.".into()),
             Some(path) => match self
@@ -183,10 +194,19 @@ impl SessionLogPanel {
                 .and_then(|log| log.export_current(path.clone()))
             {
                 Ok(result) => {
-                    self.job = Some(Job::Export { path, result });
+                    self.job = Some(Job::Export {
+                        path,
+                        result,
+                        invocation,
+                    });
                     None
                 }
-                Err(error) => Some(export_error(error)),
+                Err(error) => {
+                    if let Some(invocation) = invocation {
+                        invocation.record(Disposition::Failed);
+                    }
+                    Some(export_error(error))
+                }
             },
         };
         ctx.request_repaint();
@@ -195,7 +215,7 @@ impl SessionLogPanel {
     fn poll(&mut self, ctx: &egui::Context) {
         let Some(job) = &self.job else { return };
         let result = match job {
-            Job::Export { result, .. } | Job::OpenFolder(result) => result.try_recv(),
+            Job::Export { result, .. } | Job::OpenFolder { result, .. } => result.try_recv(),
         };
         let result = match result {
             Ok(result) => result,
@@ -205,13 +225,26 @@ impl SessionLogPanel {
             }
             Err(TryRecvError::Disconnected) => Err(io::Error::other("The worker stopped.")),
         };
+        let invocation = match job {
+            Job::Export { invocation, .. } => invocation.as_ref(),
+            Job::OpenFolder { invocation, .. } => Some(invocation),
+        };
+        if let Some(invocation) = invocation {
+            invocation.record(if result.is_ok() {
+                Disposition::Applied
+            } else {
+                Disposition::Failed
+            });
+        }
         self.message = match (job, result) {
             (Job::Export { path, .. }, Ok(())) => {
                 Some(format!("Session log exported to {}", path.display()))
             }
             (Job::Export { .. }, Err(error)) => Some(export_error(error)),
-            (Job::OpenFolder(_), Ok(())) => None,
-            (Job::OpenFolder(_), Err(error)) => Some(format!("Could not open log folder: {error}")),
+            (Job::OpenFolder { .. }, Ok(())) => None,
+            (Job::OpenFolder { .. }, Err(error)) => {
+                Some(format!("Could not open log folder: {error}"))
+            }
         };
         self.job = None;
     }

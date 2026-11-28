@@ -159,13 +159,20 @@ fn help_diagnostics_handles_cancel_collision_and_destination_failure() {
     let mut app = empty_shell(&ctx);
     let root = tempfile::tempdir().unwrap();
     let folder = root.path().join("logs");
-    let (log, guard) = SessionLog::open(Some(folder), Severity::Trace);
+    let (log, guard) = SessionLog::open(Some(folder.clone()), Severity::Trace);
     app.session_log_panel.use_log(log.clone());
     let existing = root.path().join("existing.jsonl");
     let missing = root.path().join("missing").join("export.jsonl");
+    let export = root.path().join("private-export.jsonl");
     fs::write(&existing, b"preserve contents").unwrap();
     app.dialogs = Box::new(FakeDialogs {
-        save: [None, Some(existing.clone()), Some(missing.clone())].into(),
+        save: [
+            None,
+            Some(existing.clone()),
+            Some(missing.clone()),
+            Some(export.clone()),
+        ]
+        .into(),
         ..Default::default()
     });
 
@@ -183,31 +190,70 @@ fn help_diagnostics_handles_cancel_collision_and_destination_failure() {
     wait_for_visible(&mut app, &ctx, "Could not export session log:");
     assert!(!missing.exists());
 
+    click(&mut app, &ctx, "Export session log…");
+    wait_for_visible(&mut app, &ctx, "Session log exported to ");
+    let snapshot = fs::read_to_string(export).unwrap();
+
     drop(guard);
     let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
     let records = shell_records(&text);
-    let ids: Vec<_> = records
-        .iter()
-        .map(|record| record["action"]["id"].as_str().unwrap())
-        .collect();
-    assert_eq!(
-        ids,
-        [
-            "help",
-            "diagnostics",
-            "export_session_log",
-            "export_session_log",
-            "export_session_log",
-            "export_session_log",
-            "export_session_log",
-            "export_session_log",
-        ]
-    );
-    assert_eq!(records[2]["disposition"], "queued");
-    assert_eq!(records[3]["disposition"], "cancelled");
-    assert_eq!(records[2]["operation"], records[3]["operation"]);
-    assert!(!text.contains("existing.jsonl"));
-    assert!(!text.contains("export.jsonl"));
+    assert_eq!(records[0]["action"]["id"], "help");
+    assert_eq!(records[1]["action"]["id"], "diagnostics");
+    assert_eq!(records.len(), 13);
+    for (records, expected) in [
+        (&records[2..4], &["queued", "cancelled"][..]),
+        (&records[4..7], &["queued", "accepted", "failed"][..]),
+        (&records[7..10], &["queued", "accepted", "failed"][..]),
+        (&records[10..13], &["queued", "accepted", "applied"][..]),
+    ] {
+        for (record, disposition) in records.iter().zip(expected) {
+            assert_eq!(record["action"]["id"], "export_session_log");
+            assert_eq!(record["operation"], records[0]["operation"]);
+            assert_eq!(record["disposition"], *disposition);
+        }
+    }
+    // The worker takes the snapshot before the UI observes its result.
+    assert_eq!(shell_records(&snapshot), records[..12]);
+    for private in ["existing.jsonl", "export.jsonl", "That file already exists"] {
+        assert!(!text.contains(private));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn help_diagnostics_folder_open_failure_is_correlated_without_logging_the_path() {
+    let ctx = egui::Context::default();
+    let mut app = empty_shell(&ctx);
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("private-log-folder");
+    let moved = root.path().join("moved");
+    let (log, guard) = SessionLog::open(Some(folder.clone()), Severity::Trace);
+    app.session_log_panel.use_log(log.clone());
+    open_from_help(&mut app, &ctx);
+    wait_for_visible(&mut app, &ctx, "Recording to the session log.");
+
+    let filename = log.status().path.unwrap().file_name().unwrap().to_owned();
+    fs::rename(&folder, &moved).unwrap();
+    fs::write(
+        &folder,
+        b"blocks folder open before launching a file manager",
+    )
+    .unwrap();
+    click(&mut app, &ctx, "Open log folder");
+    wait_for_visible(&mut app, &ctx, "Could not open log folder:");
+    frame(&mut app, &ctx, vec![]);
+
+    drop(guard);
+    let text = fs::read_to_string(moved.join(filename)).unwrap();
+    let records = shell_records(&text);
+    assert_eq!(records.len(), 4);
+    for (event, disposition) in records[2..].iter().zip(["queued", "failed"]) {
+        assert_eq!(event["action"]["id"], "open_log_folder");
+        assert_eq!(event["operation"], records[2]["operation"]);
+        assert_eq!(event["disposition"], disposition);
+    }
+    assert!(!text.contains("private-log-folder"));
+    assert!(!text.contains("not a directory"));
 }
 
 fn shortcut(app: &mut Workbench, ctx: &egui::Context, key: egui::Key, modifiers: egui::Modifiers) {
