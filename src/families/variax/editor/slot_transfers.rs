@@ -66,27 +66,27 @@ impl VariaxEditor {
                     SlotBuffer::BankClipboard => TransferBuffer::BankClipboard,
                     SlotBuffer::BankSwap => TransferBuffer::BankSwap,
                 };
+                let outcome = if paste {
+                    self.stage_slot_transfer(buffer, exchange)
+                } else {
+                    self.copy_slot_buffer(buffer)
+                };
                 diagnostics::action(
                     EditorAction::Transfer {
                         action,
                         buffer: buffer_scope,
                         input,
                     },
-                    Disposition::Accepted,
+                    outcome,
                 );
-                if paste {
-                    self.stage_slot_transfer(buffer, exchange);
-                } else {
-                    self.copy_slot_buffer(buffer);
-                }
                 ui.close();
             }
         }
     }
 
-    fn copy_slot_buffer(&mut self, buffer: SlotBuffer) {
+    fn copy_slot_buffer(&mut self, buffer: SlotBuffer) -> Disposition {
         let Some(document) = &mut self.document else {
-            return;
+            return Disposition::Blocked;
         };
         match document.copy_to_slot_buffer(buffer) {
             Ok(()) => {
@@ -95,17 +95,21 @@ impl VariaxEditor {
                     "Copied {}.",
                     document.slot_buffer_label(buffer).unwrap_or_default()
                 );
+                Disposition::Applied
             }
-            Err(error) => self.error = Some(error),
+            Err(error) => {
+                self.error = Some(error);
+                Disposition::Failed
+            }
         }
     }
 
-    fn stage_slot_transfer(&mut self, buffer: SlotBuffer, exchange: bool) {
+    fn stage_slot_transfer(&mut self, buffer: SlotBuffer, exchange: bool) -> Disposition {
         let Some(document) = &self.document else {
-            return;
+            return Disposition::Blocked;
         };
         let Some(selection) = document.selection() else {
-            return;
+            return Disposition::Blocked;
         };
         match document.slot_buffer_paste_labels(buffer) {
             Ok((destination, source)) => {
@@ -117,8 +121,12 @@ impl VariaxEditor {
                     destination,
                     source: source.into(),
                 });
+                Disposition::Accepted
             }
-            Err(error) => self.error = Some(error),
+            Err(error) => {
+                self.error = Some(error);
+                Disposition::Failed
+            }
         }
     }
 
@@ -172,7 +180,7 @@ impl VariaxEditor {
                 }
                 (
                     diagnostics::decision(&cancel, Dialog::SlotTransfer, Decision::Cancel),
-                    diagnostics::decision(&confirm, Dialog::SlotTransfer, Decision::Confirm),
+                    variax_workbench::ui::interaction::button_input(&confirm),
                 )
             })
             .inner
@@ -189,19 +197,32 @@ impl VariaxEditor {
             );
             return;
         }
-        if !confirm {
+        let Some(input) = confirm else {
             self.slot_transfer = Some(transfer);
             return;
-        }
+        };
         let Some(document) = self
             .document
             .as_mut()
             .filter(|document| document.selection() == Some(transfer.selection))
         else {
+            diagnostics::decision_outcome(
+                Dialog::SlotTransfer,
+                Decision::Confirm,
+                input,
+                Disposition::Blocked,
+            );
             self.error = Some("The selected slot changed. Choose the transfer again.".into());
             return;
         };
-        match document.paste_from_slot_buffer(transfer.buffer, transfer.exchange) {
+        let result = document.paste_from_slot_buffer(transfer.buffer, transfer.exchange);
+        diagnostics::decision_outcome(
+            Dialog::SlotTransfer,
+            Decision::Confirm,
+            input,
+            diagnostics::applied_or_failed(result.is_ok()),
+        );
+        match result {
             Ok(()) => {
                 self.error = None;
                 self.status = if transfer.exchange {

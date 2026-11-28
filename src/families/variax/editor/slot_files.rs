@@ -1,6 +1,4 @@
-use super::diagnostics::{
-    self, Command, Decision, Dialog, Disposition, EditorAction, Position, WidgetInput,
-};
+use super::diagnostics::{self, Command, Decision, Dialog, Disposition, EditorAction, Position};
 use super::{
     EditorDocument, EditorServices, FAMILY, PathBuf, PickRequest, PresetFile, ProductFamily,
     VariaxEditor, egui, tabs,
@@ -375,7 +373,7 @@ impl VariaxEditor {
                 }
                 (
                     diagnostics::decision(&cancel, Dialog::SlotReplacement, Decision::Cancel),
-                    diagnostics::decision(&confirm, Dialog::SlotReplacement, Decision::Confirm),
+                    variax_workbench::ui::interaction::button_input(&confirm),
                 )
             })
             .inner
@@ -388,24 +386,37 @@ impl VariaxEditor {
             diagnostics::decision_input(
                 Dialog::SlotReplacement,
                 Decision::Cancel,
-                WidgetInput::Other,
+                diagnostics::dismissal_input(ctx),
             );
             return;
         }
-        if !confirm {
+        let Some(input) = confirm else {
             self.slot_replacement = Some(replacement);
             return;
-        }
+        };
 
         let Some(document) = self
             .document
             .as_mut()
             .filter(|document| document.selection() == Some(replacement.selection))
         else {
+            diagnostics::decision_outcome(
+                Dialog::SlotReplacement,
+                Decision::Confirm,
+                input,
+                Disposition::Blocked,
+            );
             self.error = Some("The selected slot changed. Choose the replacement again.".into());
             return;
         };
-        match document.replace_slot_model(replacement.model) {
+        let result = document.replace_slot_model(replacement.model);
+        diagnostics::decision_outcome(
+            Dialog::SlotReplacement,
+            Decision::Confirm,
+            input,
+            diagnostics::applied_or_failed(result.is_ok()),
+        );
+        match result {
             Ok(()) => {
                 self.status = format!(
                     "Slot {} now contains “{}”. Not sent to guitar.",
