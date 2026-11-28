@@ -9,12 +9,14 @@ use super::chrome::{self, DialogButton, DialogEvent, Family, LinkState};
 use super::controls::{Selector, Switch};
 use super::editor_layout::{self, EditorRegions};
 use super::gallery::GalleryState;
+use super::interaction::{self, LogCapture, ValueChange, WidgetInput};
 use super::knob::{self, Knob};
 use super::theme::{
     self, AMBER, BG, DANGER, DIM, FOCUS, HD, INK, LINE, MUTED, OK, PANEL, PODXT, RAISED, TEXT,
     VARIAX,
 };
 use super::tuning_panel::{self, TuningEvent, TuningPanel, TuningRow, TwelveStringRow};
+use crate::session_log::Severity;
 
 fn texts(output: &egui::FullOutput) -> Vec<String> {
     fn walk(shape: &egui::Shape, labels: &mut Vec<String>) {
@@ -274,7 +276,15 @@ fn knob_drag_up_increases_and_shift_is_finer() {
                 ..Default::default()
             },
             |_, ui| {
-                let _ = Knob::percent("Drive", &mut value).show(ui);
+                let change = Knob::percent("Drive", &mut value).show(ui).change.unwrap();
+                assert_eq!(
+                    change,
+                    ValueChange {
+                        old: 50.0,
+                        new: value,
+                        input: WidgetInput::Pointer
+                    }
+                );
             },
         );
         value
@@ -344,7 +354,15 @@ fn enter_edits_a_knob_as_text_and_escape_cancels() {
         },
     );
     harness.run(vec![key(egui::Key::Enter)], Default::default(), |_, ui| {
-        let _ = Knob::percent("Drive", &mut value).show(ui);
+        let change = Knob::percent("Drive", &mut value).show(ui).change;
+        assert_eq!(
+            change,
+            Some(ValueChange {
+                old: 50.0,
+                new: 42.0,
+                input: WidgetInput::Keyboard
+            })
+        );
     });
     assert_eq!(value, 42.0);
 
@@ -362,7 +380,7 @@ fn enter_edits_a_knob_as_text_and_escape_cancels() {
         },
     );
     harness.run(vec![key(egui::Key::Enter)], Default::default(), |_, ui| {
-        let _ = Knob::percent("Drive", &mut value).show(ui);
+        assert_eq!(Knob::percent("Drive", &mut value).show(ui).change, None);
     });
     assert_eq!(value, 50.0);
 }
@@ -496,22 +514,25 @@ fn dialog_focuses_the_safe_button_escape_cancels_and_enter_confirms() {
     });
     assert!(focused);
     assert!(open);
-    let mut event = None;
+    let mut result = (None, None);
     harness.run(
         vec![key(egui::Key::Escape)],
         Default::default(),
         |ctx, _| {
-            event = chrome::dialog(
+            let output = chrome::dialog(
                 ctx,
                 &mut open,
                 "Detect devices",
                 "Scan cached USB information?",
                 &buttons,
-            )
-            .event;
+            );
+            result = (output.event, output.input);
         },
     );
-    assert_eq!(event, Some(DialogEvent::Dismissed));
+    assert_eq!(
+        result,
+        (Some(DialogEvent::Dismissed), Some(WidgetInput::Keyboard))
+    );
     assert!(!open);
 
     let mut harness = Harness::new();
@@ -534,18 +555,21 @@ fn dialog_focuses_the_safe_button_escape_cancels_and_enter_confirms() {
             &buttons,
         );
     });
-    let mut event = None;
+    let mut result = (None, None);
     harness.run(vec![key(egui::Key::Enter)], Default::default(), |ctx, _| {
-        event = chrome::dialog(
+        let output = chrome::dialog(
             ctx,
             &mut open,
             "Detect devices",
             "Scan cached USB information?",
             &buttons,
-        )
-        .event;
+        );
+        result = (output.event, output.input);
     });
-    assert_eq!(event, Some(DialogEvent::Pressed(1)));
+    assert_eq!(
+        result,
+        (Some(DialogEvent::Pressed(1)), Some(WidgetInput::Keyboard))
+    );
     assert!(!open);
 }
 
@@ -1103,6 +1127,7 @@ fn body_canvas_move_with_no_usable_travel_emits_no_edit() {
 
 #[test]
 fn body_canvas_drag_reports_move_rotate_and_clamp() {
+    let log = LogCapture::new(Severity::Trace);
     let body = missing_image("variax/spank-body.png", [426, 412]);
     let pickup = missing_image("variax/spank-pickup.png", [120, 120]);
     let views = [PickupView {
@@ -1113,6 +1138,7 @@ fn body_canvas_drag_reports_move_rotate_and_clamp() {
     }];
     let placement = PickupPlacement::default();
     let mut harness = Harness::new();
+    log.attach(&harness.ctx);
     let mut art = Rect::NOTHING;
     harness.run(vec![], Default::default(), |_, ui| {
         art = show_body(ui, &body, &pickup, &views, true, None).art_rect;
@@ -1171,6 +1197,7 @@ fn body_canvas_drag_reports_move_rotate_and_clamp() {
     let rotate_at = center + egui::vec2(0.0, sprite.y * 0.4);
     let rotate = |fine: bool, dy: f32| -> f32 {
         let mut harness = Harness::new();
+        log.attach(&harness.ctx);
         let up = rotate_at + egui::vec2(0.0, dy);
         harness.run(vec![], Default::default(), |_, ui| {
             let _ = show_body(ui, &body, &pickup, &views, true, None);
@@ -1238,6 +1265,7 @@ fn body_canvas_drag_reports_move_rotate_and_clamp() {
         selected: true,
     }];
     let mut harness = Harness::new();
+    log.attach(&harness.ctx);
     let mut art = Rect::NOTHING;
     harness.run(vec![], Default::default(), |_, ui| {
         art = show_body(ui, &body, &pickup, &capped, true, None).art_rect;
@@ -1270,10 +1298,41 @@ fn body_canvas_drag_reports_move_rotate_and_clamp() {
             );
         },
     );
+    let (raw, rows) = log.finish();
+    assert!(!raw.contains("spank"));
+    assert!(rows.iter().all(|row| row["endpoint"] == "variax"
+        && row["disposition"] == "accepted"
+        && row["action"]["input"] == "pointer"));
+    let actions: Vec<_> = rows.iter().map(|row| &row["action"]).collect();
+    let ids: Vec<_> = actions
+        .iter()
+        .map(|action| action["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "pickup_select",
+            "pickup_position",
+            "pickup_select",
+            "pickup_angle",
+            "pickup_select",
+            "pickup_angle",
+            "pickup_select",
+            "pickup_angle",
+            "pickup_select"
+        ]
+    );
+    assert_eq!(actions[1]["gesture"], "slider");
+    assert!((actions[1]["old"].as_f64().unwrap() - 1.8).abs() < 1e-5);
+    assert!((actions[1]["new"].as_f64().unwrap() - f64::from(inches)).abs() < 1e-5);
+    assert_eq!(actions[7]["gesture"], "dial");
+    assert_eq!(actions[7]["old"], 0.0);
+    assert_eq!(actions[7]["new"], 45.0);
 }
 
 #[test]
 fn body_canvas_clicks_select_toggle_and_can_be_inert() {
+    let log = LogCapture::new(Severity::Trace);
     let body = missing_image("variax/spank-body.png", [426, 412]);
     let pickup = missing_image("variax/spank-pickup.png", [120, 120]);
     let overlapping = [
@@ -1292,6 +1351,7 @@ fn body_canvas_clicks_select_toggle_and_can_be_inert() {
     ];
     let placement = PickupPlacement::default();
     let mut harness = Harness::new();
+    log.attach(&harness.ctx);
     let mut art = Rect::NOTHING;
     harness.run(vec![], Default::default(), |_, ui| {
         art = show_body(ui, &body, &pickup, &overlapping, true, None).art_rect;
@@ -1331,6 +1391,7 @@ fn body_canvas_clicks_select_toggle_and_can_be_inert() {
         selected: true,
     }];
     let mut harness = Harness::new();
+    log.attach(&harness.ctx);
     let mut art = Rect::NOTHING;
     harness.run(vec![], Default::default(), |_, ui| {
         art = show_body(ui, &body, &pickup, &one, true, None).art_rect;
@@ -1365,6 +1426,7 @@ fn body_canvas_clicks_select_toggle_and_can_be_inert() {
     });
 
     let mut harness = Harness::new();
+    log.attach(&harness.ctx);
     harness.run(vec![], Default::default(), |_, ui| {
         art = show_body(ui, &body, &pickup, &one, false, None).art_rect;
     });
@@ -1428,6 +1490,27 @@ fn body_canvas_clicks_select_toggle_and_can_be_inert() {
             }]
         );
     });
+    let (_, rows) = log.finish();
+    let actions: Vec<_> = rows.iter().map(|row| &row["action"]).collect();
+    let ids: Vec<_> = actions
+        .iter()
+        .map(|action| action["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "pickup_select",
+            "body_select",
+            "pickup_select",
+            "pickup_select",
+            "pickup_enable"
+        ]
+    );
+    assert_eq!(actions[0]["pickup"], "second");
+    assert_eq!(actions[4]["pickup"], "first");
+    assert_eq!(actions[4]["gesture"], "switch");
+    assert_eq!(actions[4]["old"], true);
+    assert_eq!(actions[4]["new"], false);
 }
 
 fn solid_bytes(alpha: u8) -> Vec<u8> {
@@ -1934,8 +2017,10 @@ fn body_wireframe_uses_the_file_size_and_workbench_paths() {
 
 #[test]
 fn tuning_panel_reports_neck_drags_and_the_table_controls() {
+    let log = LogCapture::new(Severity::Trace);
     let labels = std::array::from_fn(|_| "0 semitones".to_owned());
     let mut harness = Harness::new();
+    log.attach(&harness.ctx);
     let mut neck = Rect::NOTHING;
     let mut row_y = 0.0;
     let mut enable = Rect::NOTHING;
@@ -2050,6 +2135,7 @@ fn tuning_panel_reports_neck_drags_and_the_table_controls() {
     );
 
     let mut harness = Harness::new();
+    log.attach(&harness.ctx);
     let mut lock = Rect::NOTHING;
     harness.run(vec![], Default::default(), |_, ui| {
         let rows = open_rows(&labels);
@@ -2063,6 +2149,7 @@ fn tuning_panel_reports_neck_drags_and_the_table_controls() {
     assert_eq!(seen, vec![TuningEvent::Lock(true)]);
 
     let mut harness = Harness::new();
+    log.attach(&harness.ctx);
     let mut sharp = Rect::NOTHING;
     harness.run(vec![], Default::default(), |_, ui| {
         let rows = open_rows(&labels);
@@ -2076,6 +2163,7 @@ fn tuning_panel_reports_neck_drags_and_the_table_controls() {
     assert!(seen.is_empty());
 
     let mut harness = Harness::new();
+    log.attach(&harness.ctx);
     let mut neck = Rect::NOTHING;
     let mut row_y = 0.0;
     harness.run(vec![], Default::default(), |_, ui| {
@@ -2102,6 +2190,38 @@ fn tuning_panel_reports_neck_drags_and_the_table_controls() {
             assert!(show_tuning(ui, &rows, false, false, true).events.is_empty());
         },
     );
+    let (raw, rows) = log.finish();
+    assert!(!raw.contains("High E") && !raw.contains("0 semitones"));
+    assert!(rows.iter().all(|row| row["endpoint"] == "variax"
+        && row["disposition"] == "accepted"
+        && row["control"] == "shared_widget"
+        && row["action"]["input"] == "pointer"));
+    let actions: Vec<_> = rows.iter().map(|row| &row["action"]).collect();
+    let ids: Vec<_> = actions
+        .iter()
+        .map(|action| action["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "tuning_shift_lane",
+            "tuning_shift_lane",
+            "tuning_enable",
+            "tuning_presets",
+            "tuning_reset",
+            "tuning_flatten",
+            "tuning_sharpen",
+            "tuning_mix_lock"
+        ]
+    );
+    assert_eq!(actions[0]["gesture"], "slider");
+    assert_eq!(actions[0]["string"], "six");
+    assert_eq!(actions[0]["old"], 0);
+    assert_eq!(actions[0]["new"], 5);
+    assert_eq!(actions[2]["gesture"], "switch");
+    assert_eq!(actions[2]["old"], false);
+    assert_eq!(actions[2]["new"], true);
+    assert_eq!(actions[3]["gesture"], "button");
 }
 
 #[test]
@@ -2241,6 +2361,7 @@ fn tuning_shift_cells_accept_typed_semitones_and_validate_entry() {
 
 #[test]
 fn tuning_twelve_string_mode_shows_optional_values_and_reports_edits() {
+    let log = LogCapture::new(Severity::Trace);
     let labels = std::array::from_fn(|_| "0 semitones".to_owned());
     let rows = open_rows(&labels);
     let values = [TwelveStringRow {
@@ -2249,6 +2370,7 @@ fn tuning_twelve_string_mode_shows_optional_values_and_reports_edits() {
         detune: Some(3.25),
     }];
     let mut harness = Harness::new();
+    log.attach(&harness.ctx);
     let absent = harness.run(vec![], Default::default(), |_, ui| {
         let output = TuningPanel::new(&rows).show(ui);
         assert!(
@@ -2349,6 +2471,19 @@ fn tuning_twelve_string_mode_shows_optional_values_and_reports_edits() {
             cents: -7.25
         }
     );
+    let (raw, rows) = log.finish();
+    assert!(!raw.contains("75%") && !raw.contains("-7.25 cents"));
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(
+        rows.iter()
+            .all(|row| row["action"]["gesture"] == "dial" && row["action"]["input"] == "keyboard")
+    );
+    assert_eq!(rows[0]["action"]["id"], "tuning_mix");
+    assert_eq!(rows[0]["action"]["old"], 0.5);
+    assert_eq!(rows[0]["action"]["new"], 0.75);
+    assert_eq!(rows[1]["action"]["id"], "tuning_detune");
+    assert_eq!(rows[1]["action"]["old"], 3.25);
+    assert_eq!(rows[1]["action"]["new"], -7.25);
 }
 
 #[test]
@@ -2983,4 +3118,211 @@ fn bottom_band_keeps_pickup_hits_tuning_scroll_and_keyboard_focus_at_both_densit
             }
         }
     }
+}
+
+#[test]
+fn switch_and_slider_seams_report_the_acting_widget_without_emitting_owner_events() {
+    let mut harness = Harness::new();
+    let log = LogCapture::new(Severity::Trace);
+    log.attach(&harness.ctx);
+    let (mut on, mut value) = (false, 0_i32);
+    let (mut switch, mut slider) = (None, None);
+    harness.run(vec![], Modifiers::NONE, |_, ui| {
+        switch = Some(Switch::new(&mut on).show(ui));
+        slider = Some(interaction::slider(ui, &mut value, 0..=100));
+    });
+    let switch = switch.unwrap().response;
+    let slider = slider.unwrap().response;
+    switch.request_focus();
+    let slider_end = slider.rect.right_center() - egui::vec2(4.0, 0.0);
+    harness.run(
+        vec![
+            egui::Event::PointerMoved(slider_end),
+            pointer(slider_end, true),
+            key(egui::Key::Space),
+        ],
+        Modifiers::NONE,
+        |_, ui| {
+            let switch = Switch::new(&mut on).show(ui);
+            let slider = interaction::slider(ui, &mut value, 0..=100);
+            assert_eq!(
+                switch.change,
+                Some(ValueChange {
+                    old: false,
+                    new: true,
+                    input: WidgetInput::Keyboard
+                })
+            );
+            let change = slider.change.unwrap();
+            assert_eq!(change.old, 0);
+            assert!((95..=100).contains(&change.new));
+            assert_eq!(change.input, WidgetInput::Pointer);
+        },
+    );
+    harness.run(
+        vec![pointer(slider_end, false)],
+        Modifiers::NONE,
+        |_, ui| {
+            let switch = Switch::new(&mut on).show(ui);
+            let slider = interaction::slider(ui, &mut value, 0..=100);
+            assert_eq!(switch.change, None);
+            assert_eq!(slider.change, None);
+            slider.response.request_focus();
+        },
+    );
+    harness.run(vec![], Modifiers::NONE, |_, ui| {
+        Switch::new(&mut on).show(ui);
+        assert_eq!(interaction::slider(ui, &mut value, 0..=100).change, None);
+    });
+    let old = value;
+    harness.run(vec![key(egui::Key::ArrowLeft)], Modifiers::NONE, |_, ui| {
+        Switch::new(&mut on).show(ui);
+        let change = interaction::slider(ui, &mut value, 0..=100).change.unwrap();
+        assert_eq!(change.old, old);
+        assert!(change.new < old);
+        assert_eq!(change.input, WidgetInput::Keyboard);
+    });
+    assert!(log.finish().1.is_empty());
+}
+
+#[test]
+fn selector_seam_uses_the_chosen_item_and_only_reports_changed_options() {
+    let mut harness = Harness::new();
+    let mut selected = None;
+    let mut open_button = Rect::NOTHING;
+    let mut change = None;
+    harness.run(vec![], Modifiers::NONE, |_, ui| {
+        open_button = Selector::new(
+            egui::Id::new("selector-with-provenance"),
+            &mut selected,
+            &["First choice", "Second choice"],
+            "Choose",
+        )
+        .show(ui)
+        .response
+        .rect;
+    });
+    for expected in [
+        Some(ValueChange {
+            old: None,
+            new: Some(1),
+            input: WidgetInput::Pointer,
+        }),
+        None,
+    ] {
+        let mut draw = |ui: &mut egui::Ui| {
+            change = Selector::new(
+                egui::Id::new("selector-with-provenance"),
+                &mut selected,
+                &["First choice", "Second choice"],
+                "Choose",
+            )
+            .show(ui)
+            .change;
+        };
+        click_widget(&mut harness, open_button.center(), &mut draw);
+        let popup = harness.run(vec![], Modifiers::NONE, |_, ui| draw(ui));
+        let choice = label_center(&popup, "Second choice").unwrap();
+        click_widget(&mut harness, choice, &mut draw);
+        assert_eq!(change, expected);
+        assert_eq!(selected, Some(1));
+    }
+}
+
+#[test]
+fn tuning_keyboard_edit_redacts_invalid_old_value_and_repaint_and_cancel_are_silent() {
+    let mut harness = Harness::new();
+    let log = LogCapture::new(Severity::Trace);
+    log.attach(&harness.ctx);
+    let rows = [TuningRow {
+        id: 0,
+        name: "Private string label",
+        shift: 17,
+        shift_label: "Outside range (17)",
+        note: "Private note label",
+    }];
+    let mut cell = Rect::NOTHING;
+    harness.run(vec![], Modifiers::NONE, |_, ui| {
+        let output = TuningPanel::new(&rows).show(ui);
+        assert!(output.events.is_empty());
+        cell = output.rows[0].shift_cell;
+    });
+    let mut seen = Vec::new();
+    let mut draw = |ui: &mut egui::Ui| {
+        seen.extend(TuningPanel::new(&rows).show(ui).events);
+    };
+    type_tuning_value(&mut harness, cell.center(), "99 semitones", &mut draw);
+    click_widget(&mut harness, cell.center(), &mut draw);
+    harness.run(vec![], Modifiers::NONE, |_, ui| draw(ui));
+    harness.run(
+        vec![egui::Event::Text("-5".into())],
+        Modifiers::NONE,
+        |_, ui| draw(ui),
+    );
+    harness.run(vec![key(egui::Key::Escape)], Modifiers::NONE, |_, ui| {
+        draw(ui)
+    });
+    assert_eq!(
+        seen,
+        [TuningEvent::Shift {
+            id: 0,
+            semitones: 12
+        }]
+    );
+    let (raw, records) = log.finish();
+    assert!(!raw.contains("Private") && !raw.contains("99 semitones"));
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(
+        records[0]["action"],
+        serde_json::json!({
+            "kind": "shared_widget", "id": "tuning_shift_field",
+            "input": "keyboard", "gesture": "dial", "string": "one",
+            "old": null, "new": 12,
+        })
+    );
+}
+
+#[test]
+fn tuning_focus_loss_with_an_unrelated_enter_does_not_claim_keyboard_provenance() {
+    let mut harness = Harness::new();
+    let log = LogCapture::new(Severity::Trace);
+    log.attach(&harness.ctx);
+    let labels = std::array::from_fn(|_| "0 semitones".to_owned());
+    let rows = open_rows(&labels);
+    let mut field = Rect::NOTHING;
+    let mut outside = Rect::NOTHING;
+    let mut outside_clicks = 0;
+    harness.run(vec![], Modifiers::NONE, |_, ui| {
+        field = TuningPanel::new(&rows).show(ui).rows[0].shift_cell;
+        outside = ui.button("Other control").rect;
+    });
+    let (field, outside) = (field.center(), outside.center());
+    let mut draw = |ui: &mut egui::Ui| {
+        TuningPanel::new(&rows).show(ui);
+        outside_clicks += usize::from(ui.button("Other control").clicked());
+    };
+    click_widget(&mut harness, field, &mut draw);
+    harness.run(vec![], Modifiers::NONE, |_, ui| draw(ui));
+    harness.run(
+        vec![egui::Event::Text("-3".into())],
+        Modifiers::NONE,
+        |_, ui| draw(ui),
+    );
+    harness.run(
+        vec![
+            egui::Event::PointerMoved(outside),
+            pointer(outside, true),
+            key(egui::Key::Enter),
+        ],
+        Modifiers::NONE,
+        |_, ui| draw(ui),
+    );
+    harness.run(vec![pointer(outside, false)], Modifiers::NONE, |_, ui| {
+        draw(ui)
+    });
+    assert_eq!(outside_clicks, 1);
+    let (_, records) = log.finish();
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0]["action"]["input"], "other");
+    assert_eq!(records[0]["action"]["new"], -3);
 }

@@ -22,12 +22,51 @@ The worker discards events when the queue is full and records the drop count whe
 | Area | Recorded now | Coverage pending |
 | --- | --- | --- |
 | Buttons | HD500X Open HD Edit file plus the PODxt, Workbench and Device Check command inventories below | Other family editor controls and Rig Check |
-| Switches | HD500X effect enable offline and individually identified PODxt Live, staged and file stage switches | Other switches and toggles in the family editors and tools |
-| Dials and sliders | HD500X Effect slot slider and individually identified PODxt Live, staged and file stage dials and choices. Live batches correlate queued values, coalescing, dispatch and checked outcomes | Other editor dials and sliders |
+| Switches | Shared tuning Enable and Lock and pickup enable, HD500X effect enable offline and individually identified PODxt Live, staged and file stage switches | Other switches and toggles in the family editors and tools |
+| Dials and sliders | Shared tuning fields and neck slider, pickup position and angle, tuner display choice, HD500X Effect slot slider and individually identified PODxt Live, staged and file stage dials and choices. Live batches correlate queued values, coalescing, dispatch and checked outcomes | Other editor dials and sliders |
 | Device | Device Check consent and stage lifecycle. Separately, the Variax portion of step 3 on Linux and macOS logs logical sends, packet polls, identity reply or timeout, orphan-tail outcomes, and separate read and checked interface release outcomes | Correlation through the individual stage's transport, connection/open/verification stages, individual native USB transfers, reply subtypes and final metadata timeout classification, explicit retry reasons, other device operations and release sites, and Rig Check |
 | PODxt edit and recall | Live sidebar recall, consent and cancellation, current-tone toolbar read, Live entry, manual Apply and Undo. Correlation covers requests, outcomes and checked release in the existing editor worker | Native owner verification and transport correlation for draft replay, store, Follow, tuner and library operations |
 
 PODxt recall records zero-based Program Change indices. The addressed path records saved-slot evidence from the checked link. A mismatch can include a name-change flag, bounded CC numbers and values with their classification, and opaque offsets with XOR masks. The editor records device-buffer draft provenance after checked release and before attempting continuation. On the Linux retained route, recall records verified cached-slot evidence after channel and edited-state confirmation on the same receiver. The correlation contains one Program Change and four global queries. A successful retained selection keeps the descriptor open, so it has no checked-release record. Preset names and draft bytes stay in the editor. Live control values use the existing PODxt encoding and report the verified value after release. Repeated input for an identical pending value adds no queue event.
+
+### Shared widget action inventory
+
+Shared widget events use TRACE, `category: "ui"`, `control: "shared_widget"` and
+`action.kind: "shared_widget"`. The action carries the fixed `id`, the
+`gesture` and `input` from the acted-on widget. A pointer hit or captured drag
+identifies pointer input. A focused activation, an unambiguous numeric commit,
+or a consumed tuner navigation key identifies keyboard input. Ambiguous
+focus-loss commits use `other`. Strings use the editor's low-to-high index
+(`one` is index 0). Pickups are `first` and `second`.
+
+| Surface | Action IDs | Old and new values |
+| --- | --- | --- |
+| Alternate-tuning buttons | `tuning_presets`, `tuning_reset`, `tuning_flatten`, `tuning_sharpen` | Command only |
+| Alternate-tuning switches | `tuning_enable`, `tuning_mix_lock` | Booleans |
+| Alternate-tuning input | `tuning_shift_field`, `tuning_shift_lane`, `tuning_mix`, `tuning_detune` | A string plus semitones (−12 to 12), mix (0 to 1), or cents (−100 to 100) |
+| Body and pickup selection | `body_select`, `pickup_select` | Command and pickup when applicable |
+| Pickup enable and position | `pickup_enable`, `pickup_position`, `pickup_angle` | A pickup plus a boolean, inches (0.1 to 9.5), or degrees (−45 to 45) |
+| Tuner view | `tuner_view` | `digital` or `analog` |
+
+Tuning and body records describe accepted widget proposals. The family editor
+still applies its own edit and device admission rules. During a drag, each
+distinct proposal compares to the preceding one. An out-of-domain stored
+numeric value is serialized as null when the user proposes a valid replacement.
+A tuner choice is applied to the running view. Its record is failed if saving
+the view preference fails. Repaints, disabled controls, unchanged proposals,
+focus navigation without a value change, abandoned or invalid numeric entry,
+and drag bookkeeping add no records.
+
+For family-owned actions, `ui::interaction::button_input` classifies an
+activated response and `Switch::show`, `Selector::show`, `Knob::show`, and
+`ui::interaction::slider` expose old/new values and provenance. The selector
+reports the chosen item's input and finite option index. The chain block reports
+the LED's switch separately from its artwork response, and the shared dialog
+returns provenance for the selected button or dismissal. These seams return
+interaction data to the owner without creating a second log event. Shell-owned
+connection intents and editor-owned tuner Stop/Dismiss keep their command
+records. Connection retries, device stages and checked operation outcomes
+continue to use their own lifecycle records.
 
 ### Workbench shell action inventory
 

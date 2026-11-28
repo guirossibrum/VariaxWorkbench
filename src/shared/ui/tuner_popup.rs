@@ -9,6 +9,9 @@ use std::{
 
 use eframe::egui::{self, Key, Modifiers, RichText, Stroke, pos2, vec2};
 
+use crate::session_log::{Disposition, Endpoint, SharedWidget, TunerView};
+
+use super::interaction::{self, WidgetInput, button_input};
 use super::theme;
 
 const READING_LIFETIME: Duration = Duration::from_secs(1);
@@ -63,6 +66,15 @@ enum View {
     #[default]
     Digital,
     Analog,
+}
+
+impl From<View> for TunerView {
+    fn from(view: View) -> Self {
+        match view {
+            View::Digital => Self::Digital,
+            View::Analog => Self::Analog,
+        }
+    }
 }
 
 impl View {
@@ -161,6 +173,7 @@ impl TunerPopup {
         };
 
         let escape = !opening && self.keyboard(ctx, &mut view);
+        let mut view_input = WidgetInput::Keyboard;
         let bounds = ctx.content_rect().shrink(8.0);
         let compact = bounds.width() < 360.0 || bounds.height() < 300.0;
         let padding = if compact { 6 } else { 12 };
@@ -215,8 +228,11 @@ impl TunerPopup {
                 })
                 .inner;
             for (option, selector) in [View::Digital, View::Analog].into_iter().zip(&selectors) {
-                if selector.clicked() {
-                    view = option;
+                if let Some(input) = button_input(selector) {
+                    if view != option {
+                        view_input = input;
+                        view = option;
+                    }
                     selector.request_focus();
                 }
             }
@@ -266,11 +282,24 @@ impl TunerPopup {
         });
         if view != previous_view {
             ctx.data_mut(|data| data.insert_temp(view_id, view));
-            if let Some(path) = &self.preference_path
+            let disposition = if let Some(path) = &self.preference_path
                 && let Err(error) = view.save(path)
             {
                 eprintln!("Could not save tuner view preference: {error}");
-            }
+                Disposition::Failed
+            } else {
+                Disposition::Applied
+            };
+            interaction::record(
+                ctx,
+                Endpoint::Podxt,
+                SharedWidget::TunerView {
+                    old: previous_view.into(),
+                    new: view.into(),
+                },
+                view_input,
+                disposition,
+            );
             ctx.request_repaint();
         }
         if !open || escape { command } else { None }

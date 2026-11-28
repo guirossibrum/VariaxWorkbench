@@ -2,6 +2,7 @@
 
 use eframe::egui::{self, RichText, Sense, Widget};
 
+use super::interaction::{ValueChange, ValueOutput, button_input};
 use super::theme::{self, AMBER, DIM, LINE, MUTED, TEXT};
 
 /// LED plus the words On or Off. Colour is not the only signal.
@@ -23,13 +24,25 @@ impl<'a> Switch<'a> {
 
 impl Widget for Switch<'_> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
+        self.show(ui).response
+    }
+}
+
+impl Switch<'_> {
+    pub fn show(self, ui: &mut egui::Ui) -> ValueOutput<bool> {
         let enabled = self.enabled;
         let response = ui.add_enabled_ui(enabled, |ui| {
             let (rect, response) =
                 ui.allocate_exact_size(egui::vec2(72.0, theme::TARGET), Sense::click());
-            if response.clicked() {
-                *self.on = !*self.on;
-            }
+            let change = button_input(&response).map(|input| {
+                let old = *self.on;
+                *self.on = !old;
+                ValueChange {
+                    old,
+                    new: *self.on,
+                    input,
+                }
+            });
             let painter = ui.painter();
             let lamp = rect.left_center() + egui::vec2(12.0, 0.0);
             paint_led(painter, lamp, *self.on, enabled);
@@ -40,7 +53,7 @@ impl Widget for Switch<'_> {
                 egui::FontId::proportional(theme::BODY),
                 if enabled { TEXT } else { DIM },
             );
-            response
+            ValueOutput { response, change }
         });
         response.inner
     }
@@ -96,28 +109,52 @@ impl<'a> Selector<'a> {
 
 impl Widget for Selector<'_> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
+        self.show(ui).response
+    }
+}
+
+impl Selector<'_> {
+    pub fn show(self, ui: &mut egui::Ui) -> ValueOutput<Option<usize>> {
         let label = self
             .selected
             .and_then(|index| self.options.get(index).copied())
             .unwrap_or(self.empty);
         if !self.enabled {
-            return ui
+            let response = ui
                 .add_enabled(
                     false,
                     egui::Button::new(RichText::new(label).size(theme::BODY))
                         .min_size(egui::vec2(theme::TARGET, theme::TARGET)),
                 )
                 .on_disabled_hover_text(label);
+            return ValueOutput {
+                response,
+                change: None,
+            };
         }
+        let mut change = None;
         let combo = egui::ComboBox::from_id_salt(self.id)
             .selected_text(RichText::new(label).size(theme::BODY))
             .width(180.0)
             .show_ui(ui, |ui| {
                 for (index, option) in self.options.iter().enumerate() {
-                    ui.selectable_value(self.selected, Some(index), *option);
+                    let old = self.selected.filter(|&index| index < self.options.len());
+                    let response = ui.selectable_value(self.selected, Some(index), *option);
+                    if old != *self.selected
+                        && let Some(input) = button_input(&response)
+                    {
+                        change = Some(ValueChange {
+                            old,
+                            new: *self.selected,
+                            input,
+                        });
+                    }
                 }
             });
-        combo.response
+        ValueOutput {
+            response: combo.response,
+            change,
+        }
     }
 }
 

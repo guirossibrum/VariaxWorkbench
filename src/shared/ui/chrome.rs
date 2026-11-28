@@ -9,6 +9,7 @@ use eframe::egui::{self, Color32, Frame, Margin, RichText, Sense, Stroke, Vec2, 
 
 use super::assets::{self, UiImage};
 use super::controls::paint_led;
+use super::interaction::{ValueChange, WidgetInput, button_input};
 use super::theme::{
     AMBER, BAR, BG, BODY, COMPACT, DIM, FOCUS, FOCUS_RING, HD, LINE, MUTED, PODXT, RADIUS_CONTROL,
     RADIUS_PANEL, RAISED, SECTION, SPACE_16, STATUS, TARGET, TEXT, TITLE, VARIAX,
@@ -105,6 +106,8 @@ pub struct ChainBlock<'a> {
 pub struct ChainBlockOutput {
     pub response: egui::Response,
     pub toggled: bool,
+    /// The LED's action, independent of the artwork's selection response.
+    pub change: Option<ValueChange<bool>>,
 }
 
 impl<'a> ChainBlock<'a> {
@@ -142,7 +145,7 @@ impl<'a> ChainBlock<'a> {
             enabled,
         } = self;
         let slot = chain_slot(image.map(|image| image.pixels).unwrap_or([0, 0]));
-        let mut toggled = false;
+        let mut change = None;
         let laid_out = ui.vertical(|ui| {
             ui.set_min_width(slot.x);
             ui.horizontal(|ui| {
@@ -153,9 +156,14 @@ impl<'a> ChainBlock<'a> {
                 };
                 let (led_rect, led) = ui.allocate_exact_size(vec2(TARGET, TARGET), sense);
                 paint_led(ui.painter(), led_rect.center(), *on, enabled);
-                if enabled && led.clicked() {
-                    *on = !*on;
-                    toggled = true;
+                if enabled && let Some(input) = button_input(&led) {
+                    let old = *on;
+                    *on = !old;
+                    change = Some(ValueChange {
+                        old,
+                        new: *on,
+                        input,
+                    });
                 }
                 ui.label(
                     RichText::new(name)
@@ -193,7 +201,8 @@ impl<'a> ChainBlock<'a> {
         }
         ChainBlockOutput {
             response: laid_out.inner,
-            toggled,
+            toggled: change.is_some(),
+            change,
         }
     }
 }
@@ -340,6 +349,8 @@ pub enum DialogEvent {
 
 pub struct DialogOutput {
     pub event: Option<DialogEvent>,
+    /// Input at the chosen button, backdrop, or Escape dismissal.
+    pub input: Option<WidgetInput>,
     /// True when the safe button already holds keyboard focus this frame.
     pub safe_focused: bool,
 }
@@ -364,6 +375,7 @@ pub fn dialog(
         });
         return DialogOutput {
             event: None,
+            input: None,
             safe_focused: false,
         };
     }
@@ -401,18 +413,26 @@ pub fn dialog(
                 if response.has_focus() && focus_target {
                     safe_focused = true;
                 }
-                if response.clicked() {
-                    pressed = Some(index);
+                if let Some(input) = button_input(&response) {
+                    pressed = Some((DialogEvent::Pressed(index), input));
                 }
             }
         });
     });
-    let event = if modal.should_close() {
-        Some(DialogEvent::Dismissed)
+    let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
+    let interaction = if modal.should_close() {
+        let input = button_input(&modal.backdrop_response).unwrap_or_else(|| {
+            if escape && !modal.response.should_close() {
+                WidgetInput::Keyboard
+            } else {
+                WidgetInput::Other
+            }
+        });
+        Some((DialogEvent::Dismissed, input))
     } else {
-        pressed.map(DialogEvent::Pressed)
+        pressed
     };
-    if event.is_some() {
+    if interaction.is_some() {
         *open = false;
         ctx.data_mut(|data| {
             data.remove::<bool>(arm_id);
@@ -421,7 +441,8 @@ pub fn dialog(
         ctx.data_mut(|data| data.insert_temp(arm_id, false));
     }
     DialogOutput {
-        event,
+        event: interaction.map(|(event, _)| event),
+        input: interaction.map(|(_, input)| input),
         safe_focused,
     }
 }
