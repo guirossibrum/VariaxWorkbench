@@ -16,13 +16,15 @@
 use crate::firmware_notice::FirmwareNotice;
 use crate::midi::Identity;
 use crate::read_session::IDENTITY_REQUEST;
+use crate::session_log::{Endpoint, Operation};
+use line6_devices::session::{Observation, Outcome, ReplyKind, RequestKind, RouteClass, Stage};
 use std::collections::VecDeque;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
     mpsc,
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// PODxt Live bridge product, from the published 2026-11-14 identity shape.
 pub const BRIDGE_PRODUCT: u32 = 0x0003_000a;
@@ -397,6 +399,10 @@ impl ScriptedIdentity {
 }
 
 pub(crate) trait IdentityTransport {
+    fn route_class(&self) -> RouteClass {
+        RouteClass::Unspecified
+    }
+
     fn detach_if_active(&mut self) -> Result<(), IdentityFailure>;
     fn claim_interface(&mut self) -> Result<(), IdentityFailure>;
     fn set_alternate(&mut self) -> Result<(), IdentityFailure>;
@@ -597,6 +603,26 @@ fn cancelled(transport: &mut impl IdentityTransport, cancel: &AtomicBool) -> boo
     cancel.load(Ordering::Relaxed) || transport.take_scripted_cancel()
 }
 
+struct IdentityTrace {
+    operation: Operation,
+    route: RouteClass,
+}
+
+impl IdentityTrace {
+    fn record(&self, stage: Stage, outcome: Outcome, start: Instant, reply: Option<ReplyKind>) {
+        self.operation.transport(Observation {
+            stage,
+            request: Some(line6_devices::gate::Operation::VariaxIdentity),
+            outcome,
+            duration: Some(start.elapsed()),
+            route: self.route,
+            request_kind: Some(RequestKind::Identity),
+            reply_kind: reply,
+            sequence: Some(1),
+        });
+    }
+}
+
 /// Keep polling until the window ends. `None` from the transport means the
 /// three seconds are over, not "no bytes on this 100 ms poll". A second
 /// complete reply before that end is ambiguous, even when the first reply
@@ -605,13 +631,45 @@ fn read_window(
     transport: &mut impl IdentityTransport,
     cancel: &AtomicBool,
     exchange: &mut IdentityExchange,
+    trace: Option<&IdentityTrace>,
+) -> Result<(), IdentityFailure> {
+    let wait_start = trace.map(|_| Instant::now());
+    let result = read_window_inner(transport, cancel, exchange, trace);
+    if let Some((trace, start)) = trace.zip(wait_start) {
+        let (outcome, reply) = match &result {
+            Ok(()) => (Outcome::Reply, Some(ReplyKind::Identity)),
+            Err(IdentityFailure::TimedOut) => (Outcome::Timeout, None),
+            Err(IdentityFailure::ReadFailed) => (Outcome::Failed, None),
+            Err(_) => (Outcome::Rejected, None),
+        };
+        trace.record(Stage::WaitForReply, outcome, start, reply);
+    }
+    result
+}
+
+fn read_window_inner(
+    transport: &mut impl IdentityTransport,
+    cancel: &AtomicBool,
+    exchange: &mut IdentityExchange,
+    trace: Option<&IdentityTrace>,
 ) -> Result<(), IdentityFailure> {
     let mut first = None;
     loop {
         if cancel.load(Ordering::Relaxed) {
             return Err(IdentityFailure::Cancelled);
         }
-        match transport.poll_reply(cancel)? {
+        let start = trace.map(|_| Instant::now());
+        let reply = transport.poll_reply(cancel);
+        if let Some((trace, start)) = trace.zip(start)
+            && let Ok(Some(frame)) = &reply
+        {
+            let kind = match frame.as_slice() {
+                [0xf0, 0x7e, _, 6, 2, ..] => ReplyKind::Identity,
+                _ => ReplyKind::OtherSysEx,
+            };
+            trace.record(Stage::Poll, Outcome::Packet, start, Some(kind));
+        }
+        match reply? {
             Some(frame) if first.is_none() => first = Some(frame),
             Some(_) => {
                 if let Some(frame) = first.as_deref()
@@ -648,6 +706,7 @@ fn open_and_exchange(
     cancel: &AtomicBool,
     exchange: &mut IdentityExchange,
     retry_lost_packet: bool,
+    trace: Option<&IdentityTrace>,
 ) -> Result<(), IdentityFailure> {
     if cancelled(transport, cancel) {
         return Err(IdentityFailure::Cancelled);
@@ -664,16 +723,26 @@ fn open_and_exchange(
     if cancelled(transport, cancel) {
         return Err(IdentityFailure::Cancelled);
     }
-    transport.send_identity_request()?;
+    let start = trace.map(|_| Instant::now());
+    let sent = transport.send_identity_request();
+    if let Some((trace, start)) = trace.zip(start) {
+        let outcome = if sent.is_ok() {
+            Outcome::Sent
+        } else {
+            Outcome::Failed
+        };
+        trace.record(Stage::Send, outcome, start, None);
+    }
+    sent?;
     exchange.requests_sent = 1;
-    match read_window(transport, cancel, exchange) {
+    match read_window(transport, cancel, exchange, trace) {
         Err(IdentityFailure::TimedOut) if retry_lost_packet && transport.take_orphan_end() => {
             if cancelled(transport, cancel) {
                 return Err(IdentityFailure::Cancelled);
             }
             transport.send_identity_request()?;
             exchange.requests_sent += 1;
-            read_window(transport, cancel, exchange)
+            read_window(transport, cancel, exchange, None)
         }
         result => result,
     }
@@ -739,11 +808,43 @@ fn run_exchange(
         failure: None,
         cleanup_failure: None,
     };
-    if let Err(failure) = open_and_exchange(transport, cancel, &mut exchange, retry_lost_packet) {
+    let trace = if retry_lost_packet {
+        None
+    } else {
+        Operation::device_check_child(Endpoint::Variax).map(|operation| IdentityTrace {
+            operation,
+            route: transport.route_class(),
+        })
+    };
+    if let Err(failure) = open_and_exchange(
+        transport,
+        cancel,
+        &mut exchange,
+        retry_lost_packet,
+        trace.as_ref(),
+    ) {
         exchange.failure = Some(failure);
         exchange.pair = None;
     }
+    let release_start = trace.as_ref().map(|_| Instant::now());
     finish_cleanup(transport, &mut exchange);
+    if let Some((trace, start)) = trace.as_ref().zip(release_start) {
+        if exchange.release_attempted || exchange.reattach_attempted {
+            let success = exchange.cleanup_failure.is_none();
+            trace.operation.checked_release(success, start.elapsed());
+            trace.record(
+                Stage::Cleanup,
+                if success {
+                    Outcome::Succeeded
+                } else {
+                    Outcome::Failed
+                },
+                start,
+                None,
+            );
+        }
+        trace.operation.finished(exchange.failure.is_none());
+    }
     exchange
 }
 

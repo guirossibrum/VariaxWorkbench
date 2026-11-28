@@ -242,6 +242,11 @@ fn recording_quit_cancel_and_failed_save_retain_audio_until_success() {
 fn native_clock_quit_cancelled_save_retains_the_take_until_explicit_discard() {
     let (context, mut app) = app();
     context.style_mut(|style| style.animation_time = 0.0);
+    use variax_workbench::session_log::{SessionLog, Severity};
+    let directory = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(directory.path().into()), Severity::Trace);
+    app.session_log_panel.use_log(log.clone());
     prepare_quit_take(&mut app, ClockSelection::NativePodxt);
     app.dialogs = Box::new(FakeDialogs {
         save: [None].into(),
@@ -264,6 +269,30 @@ fn native_clock_quit_cancelled_save_retains_the_take_until_explicit_discard() {
     assert!(app.test_pending().is_none());
     assert!(app.permit_close);
     assert!(!app.recorder.device_opened());
+    drop(guard);
+    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let rows: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|row: &serde_json::Value| row["control"] == "recording")
+        .collect();
+    assert_eq!(rows.len(), 4, "{text}");
+    assert_eq!(
+        rows[0]["action"],
+        serde_json::json!({
+            "id": "save", "kind": "recording", "format": "aiff", "quit": true
+        })
+    );
+    assert_eq!(rows[0]["disposition"], "queued");
+    assert_eq!(rows[1]["disposition"], "cancelled");
+    assert_eq!(rows[0]["operation"], rows[1]["operation"]);
+    assert!(rows[0]["parent_operation"].is_u64());
+    assert_eq!(rows[0]["parent_operation"], rows[2]["parent_operation"]);
+    assert_ne!(rows[0]["parent_operation"], rows[3]["parent_operation"]);
+    assert_eq!(rows[2]["action"]["id"], "quit_keep");
+    assert_eq!(rows[2]["disposition"], "cancelled");
+    assert_eq!(rows[3]["action"]["id"], "quit_discard");
+    assert_eq!(rows[3]["disposition"], "applied");
 }
 
 #[test]
@@ -383,4 +412,188 @@ fn load_recording_wav_refuses_a_nonregular_path_without_opening_it() {
     const {
         assert!(!hardware_gates::is_locked(Gate::CurrentSettingsRead));
     }
+}
+
+#[test]
+fn recording_frames_log_choices_and_picker_outcomes_without_paths_or_audio() {
+    use variax_workbench::session_log::{SessionLog, Severity};
+
+    let (context, mut app) = app();
+    context.style_mut(|style| style.animation_time = 0.0);
+    let dir = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(dir.path().join("logs")), Severity::Trace);
+    app.session_log_panel.use_log(log.clone());
+    let saved = dir.path().join("PRIVATE-take.wav");
+    app.dialogs = Box::new(FakeDialogs {
+        save: [None, Some(saved.clone())].into(),
+        wav: [Some(saved.clone())].into(),
+        ..Default::default()
+    });
+    click_toolbar_tools(&context, &mut app);
+    click_recording(&context, &mut app, "open-recording");
+    for id in [
+        "start",
+        "route-clean",
+        "inspect-native-plan",
+        "check-external-plan",
+        "clock-44100",
+        "input-synthetic",
+        "start",
+        "feed",
+        "stop",
+        "save",
+    ] {
+        click_recording(&context, &mut app, id);
+    }
+    app.poll_picker(&context);
+    click_recording(&context, &mut app, "save");
+    app.poll_picker(&context);
+    assert!(saved.exists());
+    click_recording(&context, &mut app, "cancel");
+    click_recording(&context, &mut app, "load-wav");
+    app.poll_picker(&context);
+    assert_eq!(app.recording_capture_attempts, 0);
+    assert!(!app.recorder.device_opened());
+
+    drop(guard);
+    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let rows: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|row: &serde_json::Value| row["control"] == "recording")
+        .collect();
+    let actions: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            assert_eq!(row["severity"], "TRACE");
+            assert_eq!(row["action"]["kind"], "recording");
+            (
+                row["action"]["id"].as_str().unwrap(),
+                row["disposition"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        actions,
+        [
+            ("start", "blocked"),
+            ("select_route", "applied"),
+            (
+                "inspect_podxt",
+                if cfg!(target_os = "linux") {
+                    "applied"
+                } else {
+                    "failed"
+                }
+            ),
+            ("check_external", "blocked"),
+            ("select_clock", "applied"),
+            ("select_input", "applied"),
+            ("start", "applied"),
+            ("feed", "applied"),
+            ("stop", "applied"),
+            ("save", "queued"),
+            ("save", "cancelled"),
+            ("save", "queued"),
+            ("save", "applied"),
+            ("cancel", "applied"),
+            ("load_wav", "queued"),
+            ("load_wav", "applied"),
+        ],
+        "{text}"
+    );
+    for [queued, completed] in [[9, 10], [11, 12], [14, 15]] {
+        assert_eq!(rows[queued]["operation"], rows[completed]["operation"]);
+    }
+    assert_eq!(rows[9]["action"]["format"], "wav");
+    for private in ["PRIVATE-take", "Left peak", "audio_data", "transport"] {
+        assert!(!text.contains(private));
+    }
+}
+
+#[test]
+fn closing_recording_discards_a_pending_wav_result_once() {
+    use std::{cell::Cell, rc::Rc, task::Poll};
+    use variax_workbench::session_log::{SessionLog, Severity};
+
+    let (context, mut app) = app();
+    context.style_mut(|style| style.animation_time = 0.0);
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("PRIVATE-late-wav.wav");
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(directory.path().join("logs")), Severity::Trace);
+    app.session_log_panel.use_log(log.clone());
+    let ready = Rc::new(Cell::new(false));
+    let select = ready.clone();
+    app.dialogs = Box::new(FakeDialogs {
+        next_picker: Some(Box::pin(std::future::poll_fn(move |_| {
+            if select.get() {
+                Poll::Ready(Some(path.clone()))
+            } else {
+                Poll::Pending
+            }
+        }))),
+        ..Default::default()
+    });
+    click_toolbar_tools(&context, &mut app);
+    click_recording(&context, &mut app, "open-recording");
+    click_recording(&context, &mut app, "load-wav");
+    assert!(app.picker.is_open());
+    let output = context.run(
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200., 8000.))),
+            ..Default::default()
+        },
+        |ctx| app.render(ctx),
+    );
+    let window = context
+        .memory(|memory| memory.area_rect(egui::Id::new("Offline test recording")))
+        .unwrap();
+    let pos = output
+        .shapes
+        .iter()
+        .find_map(|clipped| {
+            let egui::Shape::LineSegment {
+                points: [first, second],
+                ..
+            } = &clipped.shape
+            else {
+                return None;
+            };
+            let center = first.lerp(*second, 0.5);
+            (center.x > window.right() - 40.
+                && center.x < window.right()
+                && center.y > window.top()
+                && center.y < window.top() + 30.
+                && (first.x - second.x).abs() > 2.
+                && (first.y - second.y).abs() > 2.)
+                .then_some(center)
+        })
+        .expect("recording window close icon");
+    super::super::tests::click_recording_frame(&context, &mut app, pos);
+    assert!(!app.recording_open);
+    assert!(app.picker.is_open());
+    ready.set(true);
+    recording_frame(&context, &mut app, vec![]);
+    assert!(!app.picker.is_open());
+    assert_eq!(app.recorder.phase(), recording::Phase::Idle);
+    assert_eq!(app.recording_capture_attempts, 0);
+
+    drop(guard);
+    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let rows: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|row: &serde_json::Value| row["control"] == "recording")
+        .collect();
+    assert_eq!(rows.len(), 3, "{text}");
+    assert_eq!(rows[0]["action"]["id"], "load_wav");
+    assert_eq!(rows[0]["disposition"], "queued");
+    assert_eq!(rows[1]["action"]["id"], "close");
+    assert_eq!(rows[1]["disposition"], "applied");
+    assert_eq!(rows[2]["action"]["id"], "load_wav");
+    assert_eq!(rows[2]["disposition"], "cancelled");
+    assert_eq!(rows[0]["operation"], rows[2]["operation"]);
+    assert!(!text.contains("PRIVATE-late-wav"));
 }

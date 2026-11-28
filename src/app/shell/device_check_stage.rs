@@ -90,6 +90,7 @@ impl Workbench {
             let (send, receive) = mpsc::channel::<ProbeSession<RigBackend>>();
             #[cfg(test)]
             let before_stage = self.device_check_before_stage.take();
+            let stage_operation = operation.clone();
             let task = thread::Builder::new()
                 .name("device-check".into())
                 .spawn(move || {
@@ -98,7 +99,7 @@ impl Workbench {
                     if let Some(before_stage) = before_stage {
                         before_stage();
                     }
-                    session.run_consented_stage();
+                    stage_operation.observe_device_check_stage(|| session.run_consented_stage());
                     session
                 });
             let Ok(task) = task else {
@@ -109,10 +110,10 @@ impl Workbench {
             let session = self.device_check.take().unwrap();
             let firmware_notice = session.firmware_notice();
             // The receiver does nothing before accepting this session.
-            send.send(session)
-                .unwrap_or_else(|_| unreachable!("new Device Check worker"));
             operation.device_check(intent, Disposition::Queued);
             operation.device_check_stage_started(stage);
+            send.send(session)
+                .unwrap_or_else(|_| unreachable!("new Device Check worker"));
             self.device_check_stage = Some(DeviceCheckStage {
                 task: Some(task),
                 stage,

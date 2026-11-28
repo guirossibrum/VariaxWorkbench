@@ -209,10 +209,15 @@ impl<A> Picker<A> {
 
     /// Drop the completion action while keeping the slot until the native picker closes.
     pub fn discard_if(&mut self, matches: impl FnOnce(&A) -> bool) {
-        if let Some(pending) = self.pending.as_mut()
-            && pending.action.as_ref().is_some_and(matches)
-        {
-            pending.action = None;
+        self.take_action_if(matches);
+    }
+
+    pub fn take_action_if(&mut self, matches: impl FnOnce(&A) -> bool) -> Option<A> {
+        let pending = self.pending.as_mut()?;
+        if pending.action.as_ref().is_some_and(matches) {
+            pending.action.take()
+        } else {
+            None
         }
     }
 

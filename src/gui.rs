@@ -190,10 +190,13 @@ enum PickerAction {
         restart: bool,
         operation: Operation,
     },
-    LoadRecording,
+    LoadRecording {
+        operation: Operation,
+    },
     SaveRecording {
         aiff: bool,
         quit: bool,
+        operation: Operation,
     },
     #[allow(dead_code)] // Editor-lane migration, see docs/non-blocking-pickers.md.
     Tab {
@@ -462,6 +465,9 @@ struct Workbench {
     shell_error: Option<String>,
     shell_status: String,
     close_request: Option<CloseRequest>,
+    close_invocation: Option<shell::ShellInvocation>,
+    queued_quit: Option<shell::ShellInvocation>,
+    close_release_failed: bool,
     waiting_for_hardware: bool,
     closing_tab: Option<TabId>,
     recording_close_pending: bool,
@@ -1996,7 +2002,7 @@ mod tests {
         click_recording_frame(context, app, app.recording_buttons["tools-menu"].center());
     }
 
-    fn click_recording_frame(context: &egui::Context, app: &mut Workbench, pos: Pos2) {
+    pub(super) fn click_recording_frame(context: &egui::Context, app: &mut Workbench, pos: Pos2) {
         recording_frame(
             context,
             app,
@@ -2072,6 +2078,84 @@ mod tests {
             })
             .collect();
         (text, records)
+    }
+
+    #[test]
+    fn device_check_stage_transport_follows_g2_and_g3_consent_without_extra_calls() {
+        for trace_enabled in [true, false] {
+            let (context, mut app) = scripted_device_check_app(device_probe::Scenario::Connected);
+            let dir = tempfile::tempdir().unwrap();
+            let log = trace_enabled.then(|| capture_device_check_log(&mut app, dir.path()));
+            for stage in [
+                Stage::UsbRecognition,
+                Stage::Identification,
+                Stage::SettingsRead,
+            ] {
+                assert_eq!(app.device_check().awaiting(), Some(stage));
+                click_device_check(&context, &mut app, "yes");
+                assert_eq!(app.device_check().status(stage), StageStatus::Passed);
+            }
+            assert_eq!(
+                app.device_check().backend().calls(),
+                device_probe::BackendCalls {
+                    os_reads: 1,
+                    identity_requests: 1,
+                    settings_reads: 1,
+                }
+            );
+
+            let Some((log, guard)) = log else { continue };
+            drop(guard);
+            let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+            let rows: Vec<serde_json::Value> = text
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            let stage = |name: &str| {
+                rows.iter()
+                    .find(|row| {
+                        row["category"] == "device_check_stage"
+                            && row["phase"] == "started"
+                            && row["stage"] == name
+                    })
+                    .unwrap()
+            };
+            let transports = |name: &str| {
+                rows.iter()
+                    .filter(|row| {
+                        row["category"] == "transport"
+                            && row["parent_operation"] == stage(name)["operation"]
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert!(transports("usb_recognition").is_empty());
+            let g2 = transports("identification");
+            let g3 = transports("settings_read");
+            for (transport, expected_kinds) in [
+                (&g2, &["Identity"][..]),
+                (
+                    &g3,
+                    &[
+                        "Identity",
+                        "VariaxSessionOn",
+                        "VariaxMetadataFirst",
+                        "VariaxMetadataSecond",
+                        "VariaxSessionOff",
+                    ][..],
+                ),
+            ] {
+                let sends: Vec<_> = transport
+                    .iter()
+                    .filter(|row| row["observation"]["outcome"] == "Sent")
+                    .map(|row| row["observation"]["request_kind"].as_str().unwrap())
+                    .collect();
+                assert_eq!(sends, expected_kinds, "{text}");
+            }
+            assert!(rows.iter().any(|row| row["category"] == "checked_release"
+                && row["parent_operation"] == stage("identification")["operation"]
+                && row["success"] == true));
+            assert!(!text.contains("3.10"));
+        }
     }
 
     fn assert_stage_events(

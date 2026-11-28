@@ -664,6 +664,14 @@ impl LivePanel {
         self.worker.is_some() || self.editor.shows_read_progress() || self.store.busy()
     }
 
+    pub(super) fn begin_close(&mut self) {
+        self.follow.pause();
+    }
+
+    pub(super) fn poll_close(&mut self) -> std::task::Poll<tabs::CloseRelease> {
+        self.follow.poll_close()
+    }
+
     pub(super) fn cancel(&mut self) {
         self.startup = None;
         self.resume_live = false;

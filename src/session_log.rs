@@ -5,6 +5,8 @@ mod connection;
 mod hd500x;
 mod podxt_ui;
 mod profile;
+mod recording;
+pub use recording::{RecordingAction, RecordingFormat};
 mod sink;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -76,6 +78,7 @@ pub enum Control {
     PodxtFileControl,
     PodxtCommand,
     ShellCommand,
+    Recording,
     DeviceCheck,
     SharedWidget,
     VariaxEditor,
@@ -85,6 +88,10 @@ pub enum Control {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum UiAction {
     Button,
+    Recording {
+        #[serde(flatten)]
+        action: RecordingAction,
+    },
     Hd500xEditor {
         input: WidgetInput,
         #[serde(flatten)]

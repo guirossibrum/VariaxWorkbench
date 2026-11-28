@@ -3837,7 +3837,8 @@ impl PodxtEditor {
         index: Option<usize>,
         action: PodxtAction,
     ) -> bool {
-        self.write_logged_pod_copy(services, index, diagnostics::CommandLog::begin(ctx, action))
+        let log = diagnostics::CommandLog::for_file_command(ctx, services, action);
+        self.write_logged_pod_copy(services, index, log)
     }
 
     fn write_logged_pod_copy(
@@ -4080,6 +4081,11 @@ impl FamilyTab for PodxtEditor {
     fn close_prompt(&mut self, ctx: &egui::Context, services: &mut EditorServices<'_>) {
         self.pod_quit_dialog(services, ctx);
     }
+    #[cfg(feature = "usb")]
+    fn poll_close(&mut self) -> std::task::Poll<tabs::CloseRelease> {
+        self.live.poll_close()
+    }
+
     fn status(&self) -> (&str, Option<&str>) {
         #[cfg(feature = "usb")]
         if self.stage_is_current() {
@@ -4089,7 +4095,10 @@ impl FamilyTab for PodxtEditor {
     }
     fn begin_close(&mut self) {
         #[cfg(feature = "usb")]
-        self.live.discard_private_text();
+        {
+            self.live.discard_private_text();
+            self.live.begin_close();
+        }
         if let Some(log) = self.stage.text_draft_log.take() {
             self.record_discarded_text(&log, diagnostics::PodxtCommandInput::Other, true);
         }

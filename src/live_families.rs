@@ -102,12 +102,11 @@ fn read_both_supported() -> Result<BothReads, String> {
 
 #[cfg(all(not(test), target_os = "linux"))]
 fn read_variax() -> Result<(PresetMetadata, String), String> {
-    let mut link = UsbInterfaceLink::open(VARIAX_VIA_PODXT_LIVE)?;
-    read_variax_checked(
-        &mut link,
-        UsbInterfaceLink::finish,
-        LogOperation::begin(Endpoint::Variax),
-    )
+    let operation = settings_operation(Endpoint::Variax);
+    operation.observe_device(|| {
+        let mut link = UsbInterfaceLink::open(VARIAX_VIA_PODXT_LIVE)?;
+        read_variax_checked(&mut link, UsbInterfaceLink::finish, operation.clone())
+    })
 }
 
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
@@ -158,7 +157,20 @@ fn read_podxt() -> Result<(String, Option<FirmwareNotice>), String> {
     use line6_devices::{
         family::podxt::transport::PODXT_LIVE_MIDI, transport::rawmidi::RawMidiLink,
     };
-    read_podxt_on(&mut RawMidiLink::open_spec(PODXT_LIVE_MIDI)?)
+    let operation = settings_operation(Endpoint::Podxt);
+    operation.observe_device(|| {
+        let mut link = RawMidiLink::open_spec(PODXT_LIVE_MIDI)?;
+        let result = read_podxt_on(&mut link);
+        // Preserve the legacy Linux result, which did not report close errors
+        // to Device Check. The checked close itself reports its observation.
+        let _ = link.finish();
+        result
+    })
+}
+
+#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+fn settings_operation(endpoint: Endpoint) -> LogOperation {
+    LogOperation::device_check_child(endpoint).unwrap_or_else(|| LogOperation::begin(endpoint))
 }
 
 #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
@@ -213,24 +225,30 @@ pub(crate) fn read_both_on(
             hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
                 read_both_live(
                     || {
-                        let mut link = UsbInterfaceLink::open_attachment_borrowed(
-                            VARIAX_VIA_PODXT_LIVE,
-                            path,
-                            address,
-                            rig,
-                        )?;
-                        read_variax_checked(
-                            &mut link,
-                            UsbInterfaceLink::finish,
-                            LogOperation::begin(Endpoint::Variax),
-                        )
+                        let operation = settings_operation(Endpoint::Variax);
+                        operation.observe_device(|| {
+                            let mut link = UsbInterfaceLink::open_attachment_borrowed(
+                                VARIAX_VIA_PODXT_LIVE,
+                                path,
+                                address,
+                                rig,
+                            )?;
+                            read_variax_checked(
+                                &mut link,
+                                UsbInterfaceLink::finish,
+                                operation.clone(),
+                            )
+                        })
                     },
                     || {
-                        let mut link = UsbInterfaceLink::open_attachment_borrowed(
-                            PODXT_MIDI, path, address, rig,
-                        )?;
-                        let result = read_podxt_on(&mut link);
-                        after_release(result, link.finish())
+                        let operation = settings_operation(Endpoint::Podxt);
+                        operation.observe_device(|| {
+                            let mut link = UsbInterfaceLink::open_attachment_borrowed(
+                                PODXT_MIDI, path, address, rig,
+                            )?;
+                            let result = read_podxt_on(&mut link);
+                            after_release(result, link.finish())
+                        })
                     },
                 )
             })

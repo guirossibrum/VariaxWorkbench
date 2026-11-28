@@ -1742,7 +1742,7 @@ impl FamilyTab for VariaxEditor {
         self.follow.begin_close();
     }
     #[cfg(feature = "usb")]
-    fn poll_close(&mut self) -> std::task::Poll<Option<String>> {
+    fn poll_close(&mut self) -> std::task::Poll<crate::editor::tabs::CloseRelease> {
         self.follow.poll_close()
     }
     fn status(&self) -> (&str, Option<&str>) {

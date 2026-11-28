@@ -3133,7 +3133,10 @@ impl HdEditor {
         command: Hd500xFileCommand,
         input: WidgetInput,
     ) -> bool {
-        let operation = self.log_operation();
+        let operation = services
+            .operation
+            .clone()
+            .unwrap_or_else(|| self.log_operation());
         let record =
             |phase, disposition| record_hd_file(&operation, input, command, phase, disposition);
         let Some((index, file)) =

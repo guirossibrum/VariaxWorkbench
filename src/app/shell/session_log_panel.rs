@@ -79,7 +79,7 @@ impl SessionLogPanel {
         }
     }
 
-    pub(super) fn log(&self) -> Option<&SessionLog> {
+    pub(in crate::editor) fn log(&self) -> Option<&SessionLog> {
         self.log.as_ref()
     }
 

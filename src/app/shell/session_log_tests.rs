@@ -372,12 +372,13 @@ fn in_editor_shortcuts_keep_the_tab_and_record_open_and_save_as_picker_cancellat
     let tab = app.tabs.active;
     app.dialogs = Box::new(FakeDialogs {
         open: [None].into(),
-        save: [None].into(),
+        save: [None, None].into(),
         ..Default::default()
     });
 
     frame(&mut app, &ctx, vec![]);
     shortcut(&mut app, &ctx, egui::Key::O, egui::Modifiers::COMMAND);
+    shortcut(&mut app, &ctx, egui::Key::S, egui::Modifiers::COMMAND);
     shortcut(
         &mut app,
         &ctx,
@@ -393,10 +394,10 @@ fn in_editor_shortcuts_keep_the_tab_and_record_open_and_save_as_picker_cancellat
     drop(guard);
     let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
     let records = shell_records(&text);
-    assert_eq!(records.len(), 4, "{text}");
+    assert_eq!(records.len(), 6, "{text}");
     let (pairs, remainder) = records.as_chunks::<2>();
     assert!(remainder.is_empty());
-    for (pair, id) in pairs.iter().zip(["open_in_editor", "save_as"]) {
+    for (pair, id) in pairs.iter().zip(["open_in_editor", "save", "save_as"]) {
         for (record, disposition) in pair.iter().zip(["queued", "cancelled"]) {
             assert_eq!(record["action"]["id"], id);
             assert_eq!(record["action"]["input"], "shortcut");
@@ -405,6 +406,262 @@ fn in_editor_shortcuts_keep_the_tab_and_record_open_and_save_as_picker_cancellat
         }
         assert_eq!(pair[0]["operation"], pair[1]["operation"]);
     }
+    let family: Vec<_> = text
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|row| {
+            row["control"] == "variax_editor"
+                && matches!(
+                    row["action"]["id"].as_str(),
+                    Some("picker_admission" | "picker_result")
+                )
+        })
+        .collect();
+    assert_eq!(family.len(), 6, "{text}");
+    let (family_pairs, remainder) = family.as_chunks::<2>();
+    assert!(remainder.is_empty());
+    for ((family, shell), command) in
+        family_pairs
+            .iter()
+            .zip(pairs)
+            .zip(["open_file", "save_as", "save_as"])
+    {
+        for ((family, shell), disposition) in
+            family.iter().zip(shell).zip(["accepted", "cancelled"])
+        {
+            assert_eq!(family["operation"], shell["operation"]);
+            assert_eq!(family["action"]["command"], command);
+            assert_eq!(family["disposition"], disposition);
+        }
+    }
     assert_ne!(records[0]["operation"], records[2]["operation"]);
     assert!(!text.contains("\"category\":\"transport\""));
+}
+
+#[test]
+fn discarded_editor_open_completes_the_family_operation_without_reading_the_path() {
+    let ctx = egui::Context::default();
+    let mut app = empty_shell(&ctx);
+    let root = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(root.path().join("logs")), Severity::Trace);
+    app.session_log_panel.use_log(log.clone());
+    app.new_tab(&super::super::podxt_panel::FAMILY);
+    let tab = app.tabs.active.unwrap();
+
+    let path = root.path().join("PRIVATE-tab-picker.l6t");
+    let ready = Rc::new(Cell::new(false));
+    let select = ready.clone();
+    app.dialogs = Box::new(FakeDialogs {
+        next_picker: Some(Box::pin(std::future::poll_fn(move |_| {
+            if select.get() {
+                Poll::Ready(Some(path.clone()))
+            } else {
+                Poll::Pending
+            }
+        }))),
+        ..Default::default()
+    });
+    frame(&mut app, &ctx, vec![]);
+    shortcut(&mut app, &ctx, egui::Key::O, egui::Modifiers::COMMAND);
+    assert!(app.picker.is_open());
+    app.tabs.close(tab);
+    ready.set(true);
+    frame(&mut app, &ctx, vec![]);
+    frame(&mut app, &ctx, vec![]);
+    assert!(!app.picker.is_open());
+    assert!(app.shell_error.is_none());
+    assert!(app.tabs.entries.is_empty());
+
+    drop(guard);
+    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let shell = shell_records(&text);
+    assert_eq!(shell.len(), 2, "{text}");
+    assert_eq!(shell[0]["action"]["id"], "open_in_editor");
+    assert_eq!(shell[0]["disposition"], "queued");
+    assert_eq!(shell[1]["disposition"], "cancelled");
+    let family: Vec<_> = text
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|row| row["control"] == "podxt_command")
+        .collect();
+    assert_eq!(family.len(), 2, "{text}");
+    assert_eq!(family[0]["disposition"], "queued");
+    assert_eq!(family[1]["disposition"], "cancelled");
+    for row in shell.iter().chain(&family) {
+        assert_eq!(row["operation"], shell[0]["operation"]);
+    }
+    assert!(!text.contains("PRIVATE-tab-picker"));
+}
+
+struct CheckedCloseFixture {
+    ready: Rc<Cell<bool>>,
+    failed: bool,
+}
+
+impl FamilyTab for CheckedCloseFixture {
+    fn show(&mut self, _: &mut egui::Ui, _: &mut EditorServices<'_>) {}
+    fn dirty(&self) -> bool {
+        false
+    }
+    fn close_prompt(&mut self, _: &egui::Context, _: &mut EditorServices<'_>) {}
+    fn poll_close(&mut self) -> Poll<tabs::CloseRelease> {
+        if !self.ready.get() {
+            return Poll::Pending;
+        }
+        Poll::Ready(tabs::CloseRelease::Checked(if self.failed {
+            Err("PRIVATE checked release error".into())
+        } else {
+            Ok(())
+        }))
+    }
+    fn status(&self) -> (&str, Option<&str>) {
+        ("", None)
+    }
+    fn save_copy(&mut self, _: &egui::Context, _: &mut EditorServices<'_>) {}
+}
+
+#[test]
+fn shell_close_tab_and_queued_quit_correlate_each_checked_family_release_once() {
+    let ctx = egui::Context::default();
+    let mut app = empty_shell(&ctx);
+    let root = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(root.path().join("logs")), Severity::Trace);
+    app.session_log_panel.use_log(log.clone());
+    let ready = Rc::new(Cell::new(false));
+    app.new_tab(registry::LEGACY_STARTUP);
+    let variax = app.tabs.active.unwrap();
+    app.tabs.entries[0].editor = Box::new(CheckedCloseFixture {
+        ready: ready.clone(),
+        failed: true,
+    });
+    app.new_tab(&super::super::podxt_panel::FAMILY);
+    app.tabs.entries[1].editor = Box::new(CheckedCloseFixture {
+        ready: Rc::new(Cell::new(true)),
+        failed: false,
+    });
+    frame(&mut app, &ctx, vec![]);
+    frame(&mut app, &ctx, vec![]);
+    let pos = ctx.data(|data| {
+        data.get_temp::<Rect>(egui::Id::new(("test-close-tab", variax)))
+            .unwrap()
+            .center()
+    });
+    let pointer = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    frame(
+        &mut app,
+        &ctx,
+        vec![egui::Event::PointerMoved(pos), pointer(true)],
+    );
+    frame(&mut app, &ctx, vec![pointer(false)]);
+    assert!(app.tabs.index(variax).is_some());
+    shortcut(&mut app, &ctx, egui::Key::Q, egui::Modifiers::CTRL);
+    assert!(!app.permit_close);
+    ready.set(true);
+    frame(&mut app, &ctx, vec![]);
+    frame(&mut app, &ctx, vec![]);
+    assert!(app.tabs.index(variax).is_none());
+    assert!(app.permit_close);
+
+    drop(guard);
+    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let shell = shell_records(&text);
+    let action = |id: &str| {
+        shell
+            .iter()
+            .filter(|row| row["action"]["id"] == id)
+            .collect::<Vec<_>>()
+    };
+    let close = action("close_tab");
+    let quit = action("quit");
+    for (pair, admission, terminal) in
+        [(&close, "accepted", "failed"), (&quit, "queued", "applied")]
+    {
+        assert_eq!(pair.len(), 2, "{text}");
+        assert_eq!(pair[0]["disposition"], admission);
+        assert_eq!(pair[1]["disposition"], terminal);
+        assert_eq!(pair[0]["operation"], pair[1]["operation"]);
+    }
+    let releases: Vec<_> = text
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|row| row["category"] == "checked_release")
+        .collect();
+    assert_eq!(releases.len(), 2, "{text}");
+    assert_eq!(releases[0]["parent_operation"], close[0]["operation"]);
+    assert_eq!(releases[0]["endpoint"], "variax");
+    assert_eq!(releases[0]["success"], false);
+    assert_eq!(releases[1]["parent_operation"], quit[0]["operation"]);
+    assert_eq!(releases[1]["endpoint"], "podxt");
+    assert_eq!(releases[1]["success"], true);
+    assert!(!text.contains("PRIVATE checked release error"));
+}
+
+#[test]
+fn deferred_variax_open_keeps_the_shell_operation_when_its_picker_is_discarded() {
+    let ctx = egui::Context::default();
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    let mut app = empty_shell(&ctx);
+    let root = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(root.path().join("logs")), Severity::Trace);
+    app.session_log_panel.use_log(log.clone());
+    app.new_tab(registry::LEGACY_STARTUP);
+    let tab = app.tabs.active.unwrap();
+    guitar_editor(&mut app, tab, "PRIVATE edit");
+    assert!(app.tabs.entries[0].editor.dirty());
+
+    let path = root.path().join("PRIVATE-deferred.vwm");
+    let ready = Rc::new(Cell::new(false));
+    let select = ready.clone();
+    app.dialogs = Box::new(FakeDialogs {
+        next_picker: Some(Box::pin(std::future::poll_fn(move |_| {
+            if select.get() {
+                Poll::Ready(Some(path.clone()))
+            } else {
+                Poll::Pending
+            }
+        }))),
+        ..Default::default()
+    });
+    frame(&mut app, &ctx, vec![]);
+    shortcut(&mut app, &ctx, egui::Key::O, egui::Modifiers::COMMAND);
+    assert!(!app.picker.is_open());
+    click_prompt(&ctx, &mut app, "discard");
+    assert!(app.picker.is_open());
+    app.tabs.close(tab);
+    frame(&mut app, &ctx, vec![]);
+    assert!(app.picker.is_open(), "the native picker keeps its slot");
+    ready.set(true);
+    frame(&mut app, &ctx, vec![]);
+    assert!(!app.picker.is_open());
+    assert!(app.tabs.entries.is_empty());
+
+    drop(guard);
+    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let shell = shell_records(&text);
+    assert_eq!(shell.len(), 1, "{text}");
+    assert_eq!(shell[0]["action"]["id"], "open_in_editor");
+    assert_eq!(shell[0]["disposition"], "accepted");
+    let family: Vec<_> = text
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|row| row["control"] == "variax_editor" && row["action"]["command"] == "open_file")
+        .collect();
+    assert_eq!(family.len(), 2, "{text}");
+    for (row, action, outcome) in [
+        (&family[0], "picker_admission", "accepted"),
+        (&family[1], "picker_result", "cancelled"),
+    ] {
+        assert_eq!(row["operation"], shell[0]["operation"]);
+        assert_eq!(row["action"]["id"], action);
+        assert_eq!(row["disposition"], outcome);
+    }
+    assert!(!text.contains("PRIVATE"));
 }

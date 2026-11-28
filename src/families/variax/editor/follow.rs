@@ -580,9 +580,10 @@ impl Follow {
         });
     }
 
-    pub(super) fn poll_close(&mut self) -> Poll<Option<String>> {
+    pub(super) fn poll_close(&mut self) -> Poll<crate::editor::tabs::CloseRelease> {
+        use crate::editor::tabs::CloseRelease;
         let Some(worker) = &self.worker else {
-            return Poll::Ready(None);
+            return Poll::Ready(CloseRelease::Idle);
         };
         if !worker.thread.is_finished() {
             if self
@@ -590,19 +591,19 @@ impl Follow {
                 .is_some_and(|deadline| Instant::now() >= deadline)
             {
                 self.worker.take();
-                return Poll::Ready(Some("Variax Follow cleanup is still pending. The USB worker retains the rig until it finishes.".into()));
+                return Poll::Ready(CloseRelease::Checked(Err("Variax Follow cleanup is still pending. The USB worker retains the rig until it finishes.".into())));
             }
             return Poll::Pending;
         }
         // Only collect the checked result. Observations from the departing
         // listener must never be applied to a document or a replacement rig.
         let (attachment, result) = self.worker.take().expect("finished Follow worker").finish();
-        Poll::Ready(result.err().map(|error| {
+        Poll::Ready(CloseRelease::Checked(result.map(|_| ()).map_err(|error| {
             format!(
                 "Variax Follow cleanup on USB {} (address {}): {error}",
                 attachment.path, attachment.address,
             )
-        }))
+        })))
     }
 
     fn listen(&mut self, ctx: &egui::Context) {

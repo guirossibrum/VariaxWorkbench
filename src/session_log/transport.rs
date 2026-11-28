@@ -1,6 +1,6 @@
 //! Serialize payload-free observations from the shared device crate.
 
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 use line6_devices::session::{
     self, Observation, Outcome, ReplyKind, RequestKind, RouteClass, Stage,
@@ -23,6 +23,28 @@ impl From<RouteClass> for ConnectionRoute {
             RouteClass::MacVariaxViaPodxtInterrupt => Self::MacVariaxViaPodxtInterrupt,
             RouteClass::WindowsWinMm => Self::WindowsWinMm,
         }
+    }
+}
+
+thread_local! {
+    static DEVICE_CHECK_STAGE: RefCell<Option<Operation>> = const { RefCell::new(None) };
+}
+
+impl Operation {
+    /// Forward the accepted stage to the legacy Device Check backends.
+    pub fn observe_device_check_stage<T>(&self, run: impl FnOnce() -> T) -> T {
+        struct Restore(Option<Operation>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                DEVICE_CHECK_STAGE.replace(self.0.take());
+            }
+        }
+        let _restore = Restore(DEVICE_CHECK_STAGE.replace(Some(self.clone())));
+        self.observe_device(run)
+    }
+
+    pub(crate) fn device_check_child(endpoint: super::Endpoint) -> Option<Self> {
+        DEVICE_CHECK_STAGE.with_borrow(|stage| stage.as_ref().map(|stage| stage.child(endpoint)))
     }
 }
 

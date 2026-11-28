@@ -71,7 +71,8 @@ pub const CAPTURE_PAUSE_DECLARED: bool = false;
 
 const NO_OUTBOUND: &[u8] = &[];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RecordRoute {
     /// Guide mode 1. Processed guitar on Record Send 1-2.
     SendProcessedGuitar,

@@ -50,6 +50,18 @@ impl CommandLog {
         }
     }
 
+    pub(super) fn for_file_command(
+        ctx: &egui::Context,
+        services: &EditorServices<'_>,
+        action: PodxtAction,
+    ) -> Self {
+        Self {
+            operation: services.operation.clone().unwrap_or_else(|| operation(ctx)),
+            action,
+            input: None,
+        }
+    }
+
     pub(super) fn with_input(mut self, input: PodxtCommandInput) -> Self {
         self.input = Some(input);
         self
@@ -129,13 +141,8 @@ pub(super) fn pick_logged(
     request: PickRequest,
     complete: impl FnOnce(&mut PodxtEditor, PathBuf, &mut EditorServices<'_>, &CommandLog) + 'static,
 ) {
-    pick_with_log(
-        services,
-        ctx,
-        CommandLog::begin(ctx, action),
-        request,
-        complete,
-    );
+    let log = CommandLog::for_file_command(ctx, services, action);
+    pick_with_log(services, ctx, log, request, complete);
 }
 
 pub(super) fn pick_with_log(
@@ -146,15 +153,20 @@ pub(super) fn pick_with_log(
     complete: impl FnOnce(&mut PodxtEditor, PathBuf, &mut EditorServices<'_>, &CommandLog) + 'static,
 ) {
     let pending = log.clone();
-    let started =
-        services.request_picker::<PodxtEditor>(ctx, request, move |editor, path, services| {
+    let discarded = log.clone();
+    let started = services.request_picker_with_discard::<PodxtEditor>(
+        ctx,
+        request,
+        move |editor, path, services| {
             if let Some(path) = path {
                 pending.record(Disposition::Accepted);
                 complete(editor, path, services, &pending);
             } else {
                 pending.record(Disposition::Cancelled);
             }
-        });
+        },
+        move || discarded.record(Disposition::Cancelled),
+    );
     log.record(if started {
         Disposition::Queued
     } else {

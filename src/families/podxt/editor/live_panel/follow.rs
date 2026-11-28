@@ -69,6 +69,33 @@ impl Follow {
         self.reconcile = false;
     }
 
+    pub(super) fn poll_close(&mut self) -> std::task::Poll<tabs::CloseRelease> {
+        use std::task::Poll;
+        use tabs::CloseRelease;
+
+        let Some(worker) = self.worker.as_ref() else {
+            return Poll::Ready(CloseRelease::Idle);
+        };
+        if !worker.thread.as_ref().expect("Follow worker").is_finished() {
+            return Poll::Pending;
+        }
+        let mut worker = self.worker.take().expect("finished Follow worker");
+        let result = worker
+            .thread
+            .take()
+            .expect("Follow worker")
+            .join()
+            .unwrap_or_else(|_| Err("PODxt Follow stopped unexpectedly.".into()));
+        if let Some(log) = &worker.log {
+            if result.is_ok() {
+                log.finish(Disposition::Cancelled);
+            } else {
+                log.result(false);
+            }
+        }
+        Poll::Ready(CloseRelease::Checked(result.map(|_| ())))
+    }
+
     pub(super) fn poll(
         &mut self,
         device: Option<&detection::DeviceKey>,

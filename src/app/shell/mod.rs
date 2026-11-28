@@ -20,7 +20,7 @@ pub(super) use detect::DetectConfirmation;
 pub(super) enum CloseRequest {
     Tab(TabId),
     Quit { approved: Vec<TabId> },
-    ReleaseTab { id: TabId, quit: bool },
+    ReleaseTab { id: TabId },
     ReleaseQuit,
 }
 
@@ -100,6 +100,9 @@ impl Workbench {
             shell_error: None,
             shell_status: String::new(),
             close_request: None,
+            close_invocation: None,
+            queued_quit: None,
+            close_release_failed: false,
             waiting_for_hardware: false,
             closing_tab: None,
             recording_close_pending: false,
@@ -195,6 +198,14 @@ impl Workbench {
     }
 
     pub(super) fn poll_picker(&mut self, ctx: &egui::Context) {
+        if let Some(PickerAction::Tab { discard, .. }) = self.picker.take_action_if(|action| {
+            matches!(action, PickerAction::Tab { id, .. } if self.tabs.index(*id).is_none())
+        }) {
+            discard();
+            if let Some(invocation) = self.shell_picker.take() {
+                invocation.record(Disposition::Cancelled);
+            }
+        }
         let Some((action, path)) = self.picker.poll(ctx) else {
             return;
         };
@@ -246,24 +257,17 @@ impl Workbench {
                 };
                 operation.device_check(DeviceCheckIntent::SaveReport { restart }, outcome);
             }
-            PickerAction::LoadRecording => self.load_recording_from(path),
-            PickerAction::SaveRecording { aiff, quit } => {
-                if self.save_recording_to(path, aiff) && quit {
+            PickerAction::LoadRecording { operation } => self.load_recording_from(path, operation),
+            PickerAction::SaveRecording {
+                aiff,
+                quit,
+                operation,
+            } => {
+                if self.save_recording_to(path, aiff, quit, operation) && quit {
                     self.continue_recording_close(ctx);
                 }
             }
-            PickerAction::Tab {
-                id,
-                complete,
-                discard,
-            } => {
-                if self.tabs.index(id).is_none() {
-                    discard();
-                    if let Some(invocation) = invocation {
-                        invocation.record(Disposition::Cancelled);
-                    }
-                    return;
-                }
+            PickerAction::Tab { id, complete, .. } => {
                 let result = self.with_tab(id, |entry, services| {
                     complete(entry.editor.as_mut(), path, services);
                 });
@@ -292,6 +296,7 @@ impl Workbench {
             picker: &mut self.picker,
             tab: id,
             close: CloseResult::Pending,
+            operation: None,
             #[cfg(test)]
             prompt_buttons: &mut self.pending_buttons,
         };
@@ -320,7 +325,9 @@ impl Workbench {
 
     fn close_blocks_active_editor(&self) -> bool {
         match self.close_request {
-            Some(CloseRequest::ReleaseTab { id, quit }) => quit || self.tabs.active == Some(id),
+            Some(CloseRequest::ReleaseTab { id }) => {
+                self.queued_quit.is_some() || self.tabs.active == Some(id)
+            }
             Some(_) => true,
             None => false,
         }
@@ -361,12 +368,17 @@ impl Workbench {
                     .tabs
                     .index(id)
                     .map(|index| self.tabs.entries[index].family.info().id);
-                self.shell_invocation(
-                    ShellAction::CancelClose,
-                    ShellInput::Dialog,
-                    family.unwrap_or_default(),
-                )
-                .record(Disposition::Cancelled);
+                let family = family.unwrap_or_default();
+                if let Some(invocation) = &self.close_invocation {
+                    invocation.operation.child(events::endpoint(family)).ui(
+                        variax_workbench::session_log::Control::ShellCommand,
+                        variax_workbench::session_log::UiAction::ShellCommand {
+                            id: ShellAction::CancelClose,
+                            input: ShellInput::Dialog,
+                        },
+                        Disposition::Cancelled,
+                    );
+                }
                 self.cancel_close();
             }
             Some(CloseResult::Ready) | None => {
@@ -384,6 +396,14 @@ impl Workbench {
     }
 
     pub(super) fn cancel_close(&mut self) {
+        self.finish_close(Disposition::Cancelled);
+    }
+
+    fn finish_close(&mut self, outcome: Disposition) {
+        if let Some(invocation) = self.close_invocation.take() {
+            invocation.record(outcome);
+        }
+        self.close_release_failed = false;
         self.closing_tab = None;
         self.close_request = None;
         self.recording_close_pending = false;
@@ -452,12 +472,13 @@ impl Workbench {
 
     fn begin_close_release(&mut self, tab: Option<TabId>, ctx: &egui::Context) {
         self.close_request = Some(match tab {
-            Some(id) => CloseRequest::ReleaseTab { id, quit: false },
+            Some(id) => CloseRequest::ReleaseTab { id },
             None => CloseRequest::ReleaseQuit,
         });
         for entry in &mut self.tabs.entries {
             if tab.is_none_or(|id| id == entry.id) {
                 entry.closing = true;
+                entry.close_started = Some(Instant::now());
                 entry.editor.begin_close();
             }
         }
@@ -468,30 +489,53 @@ impl Workbench {
         use std::task::Poll;
 
         let mut pending = false;
-        for entry in self.tabs.entries.iter_mut().filter(|entry| entry.closing) {
-            match entry.editor.poll_close() {
-                Poll::Pending => pending = true,
-                Poll::Ready(Some(warning)) => {
-                    eprintln!("{warning}");
-                    self.connections.report_diagnostic(warning);
+        for entry in &mut self.tabs.entries {
+            let Some(start) = entry.close_started else {
+                continue;
+            };
+            let Poll::Ready(release) = entry.editor.poll_close() else {
+                pending = true;
+                continue;
+            };
+            entry.close_started = None;
+            let outcome = match release {
+                tabs::CloseRelease::Idle => true,
+                tabs::CloseRelease::Checked(result) => {
+                    let success = result.is_ok();
+                    if let Some(invocation) = &self.close_invocation {
+                        invocation
+                            .operation
+                            .child(events::endpoint(entry.family.info().id))
+                            .checked_release(success, start.elapsed());
+                    }
+                    if let Err(warning) = result {
+                        eprintln!("{warning}");
+                        self.connections.report_diagnostic(warning);
+                    }
+                    success
                 }
-                Poll::Ready(None) => {}
-            }
+            };
+            self.close_release_failed |= !outcome;
         }
         if pending {
             ctx.request_repaint_after(Duration::from_millis(100));
             return;
         }
+        let outcome = if self.close_release_failed {
+            Disposition::Failed
+        } else {
+            Disposition::Applied
+        };
         match self.close_request {
-            Some(CloseRequest::ReleaseTab { id, quit }) => {
+            Some(CloseRequest::ReleaseTab { id }) => {
                 self.tabs.close(id);
-                self.cancel_close();
-                if quit {
-                    self.request_close(ctx);
+                self.finish_close(outcome);
+                if let Some(invocation) = self.queued_quit.take() {
+                    self.start_quit(ctx, invocation);
                 }
             }
             Some(CloseRequest::ReleaseQuit) => {
-                self.cancel_close();
+                self.finish_close(outcome);
                 for entry in &mut self.tabs.entries {
                     entry.closing = false;
                 }
@@ -503,6 +547,11 @@ impl Workbench {
     }
 
     pub(super) fn request_close(&mut self, ctx: &egui::Context) {
+        let invocation = self.shell_invocation(ShellAction::Quit, ShellInput::Window, "");
+        self.request_close_with(ctx, invocation);
+    }
+
+    fn request_close_with(&mut self, ctx: &egui::Context, invocation: ShellInvocation) {
         self.detect_confirmation = None;
         if self.permit_close {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -510,24 +559,56 @@ impl Workbench {
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         if self.picker.is_open() {
+            invocation.record(Disposition::Blocked);
             return;
         }
-        if let Some(CloseRequest::ReleaseTab { quit, .. }) = &mut self.close_request {
-            *quit = true;
+        if matches!(self.close_request, Some(CloseRequest::ReleaseTab { .. })) {
+            if self.queued_quit.is_none() {
+                invocation.record(Disposition::Queued);
+                self.queued_quit = Some(invocation);
+            } else {
+                invocation.record(Disposition::Blocked);
+            }
         } else if self.close_request.is_none() {
-            self.close_request = Some(CloseRequest::Quit {
-                approved: Vec::new(),
-            });
-            self.advance_close(ctx);
+            invocation.record(Disposition::Accepted);
+            self.start_quit(ctx, invocation);
+        } else {
+            invocation.record(Disposition::Blocked);
         }
     }
 
+    fn start_quit(&mut self, ctx: &egui::Context, invocation: ShellInvocation) {
+        self.close_invocation = Some(invocation);
+        self.close_request = Some(CloseRequest::Quit {
+            approved: Vec::new(),
+        });
+        self.advance_close(ctx);
+    }
+
     pub(super) fn close_tab(&mut self, id: TabId, ctx: &egui::Context) {
-        if self.close_request.is_some() || self.picker.is_open() {
+        let family = self
+            .tabs
+            .index(id)
+            .map(|index| self.tabs.entries[index].family.info().id);
+        let invocation = self.shell_invocation(
+            ShellAction::CloseTab,
+            ShellInput::Window,
+            family.unwrap_or_default(),
+        );
+        if family.is_none() || self.close_request.is_some() || self.picker.is_open() {
+            invocation.record(Disposition::Blocked);
             return;
         }
+        invocation.record(Disposition::Accepted);
+        self.close_invocation = Some(invocation);
         self.close_request = Some(CloseRequest::Tab(id));
         self.advance_close(ctx);
+    }
+
+    pub(super) fn close_operation(&self) -> Option<&Operation> {
+        self.close_invocation
+            .as_ref()
+            .map(|invocation| &invocation.operation)
     }
 
     pub(super) fn continue_recording_close(&mut self, ctx: &egui::Context) {
@@ -975,28 +1056,24 @@ impl Workbench {
             }
         }
         if variax_active {
-            let mut save_action = None;
-            self.with_active(|entry, services| {
-                let Some(editor) =
-                    (&mut *entry.editor as &mut dyn std::any::Any).downcast_mut::<VariaxEditor>()
-                else {
-                    return;
-                };
-                let enabled =
-                    !services.picker.is_open() && !editor.busy() && !editor.blocking_prompt();
-                let can_save = enabled && editor.has_document();
-                if toolbar_command(ui, "Save", can_save).clicked() {
-                    editor.save_file(ctx, services, false);
-                    save_action = Some(ShellAction::Save);
-                }
-                if toolbar_command(ui, "Save As…", can_save).clicked() {
-                    editor.save_copy(ctx, services);
-                    save_action = Some(ShellAction::SaveAs);
-                }
-            });
-            if let Some(action) = save_action {
-                let invocation = self.shell_invocation(action, ShellInput::Button, "variax");
-                self.observe_shell_picker(invocation);
+            let can_save = !self.picker.is_open()
+                && self
+                    .tabs
+                    .active
+                    .and_then(|id| self.tabs.index(id))
+                    .is_some_and(|index| {
+                        let editor = &*self.tabs.entries[index].editor;
+                        !editor.busy()
+                            && !editor.blocking_prompt()
+                            && (editor as &dyn std::any::Any)
+                                .downcast_ref::<VariaxEditor>()
+                                .is_some_and(VariaxEditor::has_document)
+                    });
+            if toolbar_command(ui, "Save", can_save).clicked() {
+                self.request_editor_save(ctx, ShellAction::Save, ShellInput::Button, true);
+            }
+            if toolbar_command(ui, "Save As…", can_save).clicked() {
+                self.request_editor_save(ctx, ShellAction::SaveAs, ShellInput::Button, true);
             }
         }
         if family.is_some()
@@ -1005,7 +1082,22 @@ impl Workbench {
             self.open_file_command(ctx, ShellInput::Button);
         }
         self.open_commands(ui, false);
-        let mut save_copy = None;
+        let save_copy_enabled = !self.picker.is_open()
+            && self
+                .tabs
+                .active
+                .and_then(|id| self.tabs.index(id))
+                .is_some_and(|index| {
+                    let editor = &*self.tabs.entries[index].editor;
+                    !editor.busy() && !editor.blocking_prompt()
+                });
+        if family.is_some()
+            && !variax_active
+            && family != Some("podxt")
+            && toolbar_command(ui, "Save copy…", save_copy_enabled).clicked()
+        {
+            self.request_editor_save(ctx, ShellAction::SaveCopy, ShellInput::Button, true);
+        }
         self.with_active(|entry, services| {
             let enabled = !services.picker.is_open()
                 && !entry.editor.busy()
@@ -1014,28 +1106,11 @@ impl Workbench {
                 entry.editor.actions(ui, services);
                 return;
             }
-            if !variax_active {
-                if family != Some("podxt") && toolbar_command(ui, "Save copy…", enabled).clicked()
-                {
-                    entry.editor.save_copy(ctx, services);
-                    save_copy = Some((entry.family.info().id, services.picker.is_open()));
-                }
-                // Keep the other family editors' actions together.
-                if ui.available_size_before_wrap().x < 340.0 {
-                    ui.end_row();
-                }
+            if !variax_active && ui.available_size_before_wrap().x < 340.0 {
+                ui.end_row();
             }
             ui.add_enabled_ui(enabled, |ui| entry.editor.actions(ui, services));
         });
-        if let Some((family, opened_picker)) = save_copy {
-            let invocation =
-                self.shell_invocation(ShellAction::SaveCopy, ShellInput::Button, family);
-            if opened_picker {
-                self.observe_shell_picker(invocation);
-            } else {
-                invocation.record(Disposition::Accepted);
-            }
-        }
     }
 
     fn tool_commands(&mut self, ui: &mut egui::Ui) -> bool {
@@ -1301,10 +1376,10 @@ impl Workbench {
     fn tab_strip(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let mut close = None;
         let log = self.session_log_panel.log();
-        let navigating_during_release = matches!(
-            self.close_request,
-            Some(CloseRequest::ReleaseTab { quit: false, .. })
-        ) && !self.has_other_prompt();
+        let navigating_during_release =
+            matches!(self.close_request, Some(CloseRequest::ReleaseTab { .. }))
+                && self.queued_quit.is_none()
+                && !self.has_other_prompt();
         ui.add_enabled_ui(!self.has_prompt() || navigating_during_release, |ui| {
             // Home stays in view while the document tabs scroll.
             ui.horizontal_top(|ui| {
@@ -1362,7 +1437,7 @@ impl Workbench {
                                         self.tabs.active = Some(tab_id);
                                     }
                                     if output.close.clicked() {
-                                        close = Some((tab_id, family_id));
+                                        close = Some(tab_id);
                                     }
                                 });
                             }
@@ -1370,13 +1445,7 @@ impl Workbench {
                     });
             });
         });
-        if let Some((id, family)) = close {
-            let disposition = if self.close_request.is_some() || self.picker.is_open() {
-                Disposition::Blocked
-            } else {
-                Disposition::Accepted
-            };
-            self.shell_button(ShellAction::CloseTab, family, disposition);
+        if let Some(id) = close {
             self.close_tab(id, ctx);
         }
     }

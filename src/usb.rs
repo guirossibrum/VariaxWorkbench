@@ -264,6 +264,14 @@ impl ControlTransport for Session {
 }
 
 impl IdentityTransport for Session {
+    fn route_class(&self) -> line6_devices::session::RouteClass {
+        if cfg!(target_os = "macos") {
+            line6_devices::session::RouteClass::MacVariaxViaPodxtUsb
+        } else {
+            line6_devices::session::RouteClass::LinuxVariaxViaPodxtUsb
+        }
+    }
+
     fn detach_if_active(&mut self) -> Result<(), IdentityFailure> {
         match self.handle.kernel_driver_active(USB.interface) {
             Ok(false) => Ok(()),
@@ -502,6 +510,10 @@ impl<L> MacIdentity<L> {
 
 #[cfg(any(test, target_os = "macos"))]
 impl<L: line6_devices::session::Link> IdentityTransport for MacIdentity<L> {
+    fn route_class(&self) -> line6_devices::session::RouteClass {
+        self.link.route_class()
+    }
+
     // The matched opener already checked both drivers, claimed interface 1
     // and selected its alternate setting.
     fn detach_if_active(&mut self) -> Result<(), IdentityFailure> {
@@ -619,7 +631,15 @@ pub fn read_identity(
             })
         })?;
         identity_on(
-            || Session::open_handle(None),
+            || {
+                use line6_devices::session::{RouteClass, Stage, observe_boundary};
+                let route = if cfg!(target_os = "macos") {
+                    RouteClass::MacVariaxViaPodxtUsb
+                } else {
+                    RouteClass::LinuxVariaxViaPodxtUsb
+                };
+                observe_boundary(route, Stage::Open, || Session::open_handle(None))
+            },
             cancel,
             identity_stage::run_identity_exchange,
         )

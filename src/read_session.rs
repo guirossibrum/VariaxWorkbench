@@ -67,13 +67,103 @@ fn receive(
     }
 }
 
+/// Attach observations only when the Device Check worker supplied a scope.
+struct ReadTrace(Option<crate::session_log::Operation>);
+
+impl ReadTrace {
+    fn record(
+        &self,
+        stage: line6_devices::session::Stage,
+        outcome: line6_devices::session::Outcome,
+        kind: line6_devices::session::RequestKind,
+        sequence: u64,
+        reply_kind: Option<line6_devices::session::ReplyKind>,
+    ) {
+        use line6_devices::{
+            gate::Operation,
+            session::{Observation, RequestKind, RouteClass},
+        };
+        if let Some(operation) = &self.0 {
+            operation.transport(Observation {
+                stage,
+                request: Some(if kind == RequestKind::Identity {
+                    Operation::VariaxIdentity
+                } else {
+                    Operation::VariaxRead
+                }),
+                outcome,
+                duration: None,
+                route: RouteClass::Unspecified,
+                request_kind: Some(kind),
+                reply_kind,
+                sequence: Some(sequence),
+            });
+        }
+    }
+
+    fn send(
+        &self,
+        transport: &mut impl ControlTransport,
+        bytes: &[u8],
+        kind: line6_devices::session::RequestKind,
+        sequence: u64,
+    ) -> Result<(), String> {
+        use line6_devices::session::{Outcome, Stage};
+        let result = transport.send(bytes);
+        self.record(
+            Stage::Send,
+            if result.is_ok() {
+                Outcome::Sent
+            } else {
+                Outcome::Failed
+            },
+            kind,
+            sequence,
+            None,
+        );
+        result
+    }
+
+    fn receive(
+        &self,
+        transport: &mut impl ControlTransport,
+        cancel: &AtomicBool,
+        kind: line6_devices::session::RequestKind,
+        sequence: u64,
+        predicate: impl Fn(&[u8]) -> bool,
+    ) -> Result<Vec<u8>, String> {
+        use line6_devices::session::{Outcome, ReplyKind, RequestKind, Stage};
+        let result = receive(transport, cancel, predicate);
+        let (outcome, reply) = match &result {
+            Ok(_) => (
+                Outcome::Reply,
+                Some(if kind == RequestKind::Identity {
+                    ReplyKind::Identity
+                } else {
+                    ReplyKind::VariaxSysEx
+                }),
+            ),
+            Err(error) if error == "guitar response timed out" => (Outcome::Timeout, None),
+            Err(_) => (Outcome::Failed, None),
+        };
+        self.record(Stage::WaitForReply, outcome, kind, sequence, reply);
+        result
+    }
+}
+
 pub fn read_current_on(
     transport: &mut impl ControlTransport,
     cancel: &AtomicBool,
 ) -> Result<CurrentPreset, String> {
+    use crate::session_log::{Endpoint, Operation};
+    use line6_devices::session::RequestKind;
+
+    let trace = ReadTrace(Operation::device_check_child(Endpoint::Variax));
     check_cancel(cancel)?;
-    transport.send(&IDENTITY_REQUEST)?;
-    let reply = receive(transport, cancel, |m| Identity::parse(m).is_ok())?;
+    trace.send(transport, &IDENTITY_REQUEST, RequestKind::Identity, 1)?;
+    let reply = trace.receive(transport, cancel, RequestKind::Identity, 1, |m| {
+        Identity::parse(m).is_ok()
+    })?;
     let identity = Identity::parse(&reply)?;
     if !matches!(identity.product_id(), 0x70000 | 0x70004) {
         return Err("the control interface did not identify a legacy electric Variax".into());
@@ -81,13 +171,19 @@ pub fn read_current_on(
     check_cancel(cancel)?;
     // Attempt cleanup even if enabling failed partway through a USB transfer.
     let operation = (|| {
-        transport.send(&midi_enable())?;
+        trace.send(transport, &midi_enable(), RequestKind::VariaxSessionOn, 2)?;
         transport.pause(Duration::from_millis(100));
         let mut replies = Vec::new();
-        for request in metadata_requests() {
+        for ((sequence, kind), request) in [
+            (3, RequestKind::VariaxMetadataFirst),
+            (4, RequestKind::VariaxMetadataSecond),
+        ]
+        .into_iter()
+        .zip(metadata_requests())
+        {
             check_cancel(cancel)?;
-            transport.send(&request)?;
-            replies.push(receive(transport, cancel, |m| {
+            trace.send(transport, &request, kind, sequence)?;
+            replies.push(trace.receive(transport, cancel, kind, sequence, |m| {
                 crate::decode_metadata_reply(m).is_ok()
             })?);
         }
@@ -107,7 +203,7 @@ pub fn read_current_on(
             replies,
         })
     })();
-    let cleanup = transport.send(&MIDI_DISABLE);
+    let cleanup = trace.send(transport, &MIDI_DISABLE, RequestKind::VariaxSessionOff, 5);
     match (operation, cleanup) {
         (Ok(value), Ok(())) => Ok(value),
         (Err(error), Ok(())) => Err(error),

@@ -42,12 +42,19 @@ pub(super) enum CloseResult {
     Ready,
 }
 
+pub(super) enum CloseRelease {
+    Idle,
+    #[cfg_attr(not(any(feature = "usb", test)), allow(dead_code))]
+    Checked(Result<(), String>),
+}
+
 pub(super) struct EditorServices<'a> {
     pub dialogs: &'a mut dyn FileDialogs,
     pub picker: &'a mut Picker<PickerAction>,
     #[allow(dead_code)] // Editor-lane migration, see docs/non-blocking-pickers.md.
     pub tab: TabId,
     pub close: CloseResult,
+    pub operation: Option<variax_workbench::session_log::Operation>,
     #[cfg(test)]
     pub prompt_buttons: &'a mut std::collections::HashMap<&'static str, egui::Rect>,
 }
@@ -166,8 +173,8 @@ pub(super) trait FamilyTab: std::any::Any {
     /// Stop background work after the user has approved closing.
     fn begin_close(&mut self) {}
     /// Poll checked release before removing the editor or closing the viewport.
-    fn poll_close(&mut self) -> Poll<Option<String>> {
-        Poll::Ready(None)
+    fn poll_close(&mut self) -> Poll<CloseRelease> {
+        Poll::Ready(CloseRelease::Idle)
     }
     fn status(&self) -> (&str, Option<&str>);
     fn source_path(&self) -> Option<&Path> {
@@ -326,6 +333,7 @@ pub(super) struct TabEntry {
     pub editor: Box<dyn FamilyTab>,
     session_library: Option<(DeviceKey, &'static str)>,
     pub closing: bool,
+    pub close_started: Option<std::time::Instant>,
 }
 
 impl TabEntry {
@@ -437,6 +445,7 @@ impl Tabs {
             editor,
             session_library: None,
             closing: false,
+            close_started: None,
         });
         Ok(id)
     }

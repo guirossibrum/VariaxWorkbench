@@ -1,11 +1,11 @@
 //! Observe shell invocations and the shared picker without affecting dispatch.
-use super::Workbench;
+use super::{FamilyTab, Workbench};
 use eframe::egui;
 use variax_workbench::session_log::{Control, Endpoint, Operation, SessionLog, UiAction};
 pub(super) use variax_workbench::session_log::{Disposition, ShellAction, ShellInput};
 
 pub(in crate::editor) struct ShellInvocation {
-    operation: Operation,
+    pub(super) operation: Operation,
     action: UiAction,
 }
 
@@ -100,6 +100,12 @@ impl Workbench {
 
     pub(super) fn request_editor_open(&mut self, ctx: &egui::Context, input: ShellInput) {
         let family = self.active_family().unwrap_or_default();
+        let invocation = self.shell_invocation(ShellAction::OpenInEditor, input, family);
+        let operation = self
+            .session_log_panel
+            .log()
+            .is_some()
+            .then(|| invocation.operation.clone());
         let mut handled = false;
         let mut admitted = false;
         self.with_active(|entry, services| {
@@ -107,10 +113,19 @@ impl Workbench {
                 && !entry.editor.busy()
                 && !entry.editor.blocking_prompt();
             let editor = &mut *entry.editor as &mut dyn std::any::Any;
+            if enabled {
+                services.operation = operation;
+            }
             if let Some(editor) = editor.downcast_mut::<super::VariaxEditor>() {
                 handled = true;
                 if enabled {
-                    editor.open_dialog(ctx, services);
+                    if let Some(trace) = services.operation.clone() {
+                        super::VariaxEditor::with_operation(&trace, || {
+                            editor.open_dialog(ctx, services)
+                        });
+                    } else {
+                        editor.open_dialog(ctx, services);
+                    }
                     admitted = true;
                 }
             } else if let Some(editor) = editor.downcast_mut::<super::podxt_panel::PodxtEditor>() {
@@ -122,7 +137,6 @@ impl Workbench {
             }
         });
         if handled {
-            let invocation = self.shell_invocation(ShellAction::OpenInEditor, input, family);
             if admitted {
                 self.observe_shell_picker(invocation);
             } else {
@@ -130,6 +144,58 @@ impl Workbench {
             }
         } else {
             self.open_file_command(ctx, input);
+        }
+    }
+
+    pub(super) fn request_editor_save(
+        &mut self,
+        ctx: &egui::Context,
+        action: ShellAction,
+        input: ShellInput,
+        enabled: bool,
+    ) {
+        let family = self.active_family().unwrap_or_default();
+        let invocation = self.shell_invocation(action, input, family);
+        let operation = self
+            .session_log_panel
+            .log()
+            .is_some()
+            .then(|| invocation.operation.clone());
+        let mut admitted = false;
+        if enabled {
+            self.with_active(|entry, services| {
+                if services.picker.is_open()
+                    || entry.editor.busy()
+                    || entry.editor.blocking_prompt()
+                {
+                    return;
+                }
+                services.operation = operation.clone();
+                if let Some(editor) = (&mut *entry.editor as &mut dyn std::any::Any)
+                    .downcast_mut::<super::VariaxEditor>()
+                {
+                    let mut save = || {
+                        if matches!(action, ShellAction::Save) {
+                            editor.save_file(ctx, services, false);
+                        } else {
+                            editor.save_copy(ctx, services);
+                        }
+                    };
+                    if let Some(trace) = operation {
+                        super::VariaxEditor::with_operation(&trace, save);
+                    } else {
+                        save();
+                    }
+                } else {
+                    entry.editor.save_copy(ctx, services);
+                }
+                admitted = true;
+            });
+        }
+        if admitted {
+            self.observe_shell_picker(invocation);
+        } else {
+            invocation.record(Disposition::Blocked);
         }
     }
 
@@ -198,28 +264,17 @@ impl Workbench {
         } else {
             ShellAction::Redo
         };
-        let mut saved = false;
-        let mut save_picker = false;
+        if save {
+            self.request_editor_save(ctx, save_action, ShellInput::Shortcut, editor_allowed);
+        }
         let mut history = false;
-        if editor_allowed {
+        if editor_allowed && (undo || redo) {
             self.with_active(|entry, services| {
                 if services.picker.is_open()
                     || entry.editor.busy()
                     || entry.editor.blocking_prompt()
                 {
                     return;
-                }
-                if save {
-                    if !save_as
-                        && let Some(editor) = (&mut *entry.editor as &mut dyn std::any::Any)
-                            .downcast_mut::<super::VariaxEditor>()
-                    {
-                        editor.save_file(ctx, services, false);
-                    } else {
-                        entry.editor.save_copy(ctx, services);
-                    }
-                    saved = true;
-                    save_picker = services.picker.is_open();
                 }
                 // The focused text edit owns its keyboard history.
                 if (undo || redo)
@@ -235,18 +290,6 @@ impl Workbench {
                     history = true;
                 }
             });
-        }
-        if save {
-            let invocation = self.shell_invocation(save_action, ShellInput::Shortcut, family);
-            if save_picker {
-                self.observe_shell_picker(invocation);
-            } else {
-                invocation.record(if saved {
-                    Disposition::Accepted
-                } else {
-                    Disposition::Blocked
-                });
-            }
         }
         if undo || redo {
             self.shell_invocation(history_action, ShellInput::Shortcut, family)
@@ -269,23 +312,8 @@ impl Workbench {
             }
         });
         if let Some(input) = input {
-            let disposition = if !self.permit_close
-                && (self.picker.is_open()
-                    || matches!(
-                        self.close_request,
-                        Some(
-                            super::CloseRequest::Quit { .. }
-                                | super::CloseRequest::ReleaseQuit
-                                | super::CloseRequest::Tab(_)
-                        )
-                    )) {
-                Disposition::Blocked
-            } else {
-                Disposition::Accepted
-            };
-            self.shell_invocation(ShellAction::Quit, input, "")
-                .record(disposition);
-            self.request_close(ctx);
+            let invocation = self.shell_invocation(ShellAction::Quit, input, "");
+            self.request_close_with(ctx, invocation);
         }
     }
 }
