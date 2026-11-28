@@ -242,6 +242,7 @@ fn the_channel_operator_runs_practice_mode_from_another_thread() {
             from_ui,
             stop: op_stop,
             repaint: None,
+            diagnostic: Default::default(),
         };
         let (run, _, rig) = run_practice(
             Faults {
@@ -946,6 +947,7 @@ fn stop_at_a_result_offers_the_guard_without_offering_another_step() {
             from_ui,
             stop: Arc::new(AtomicBool::new(false)),
             repaint: None,
+            diagnostic: Default::default(),
         };
         run_practice(
             Faults::default(),
@@ -979,6 +981,13 @@ fn backspace_reviews_previous_results_and_c_resumes_the_same_card() {
     let ctx = egui::Context::default();
     let pending = StepId(2, 2);
     let (mut wizard, replies) = wired(Prompt::Card(pending, Mode::Practice, None));
+    use crate::session_log::{Endpoint, Operation, SessionLog, Severity};
+    let folder = tempfile::tempdir().unwrap();
+    let (log, guard) = SessionLog::open(Some(folder.path().into()), Severity::Trace);
+    let operation = Operation::with_log(&log, Endpoint::RigCheck);
+    let operation_id = serde_json::json!(operation.id());
+    let _scope = diagnostics::enter(operation, diagnostics::Phase::Catalogue, Some(pending));
+    *wizard.diagnostic.lock().unwrap() = diagnostics::active();
     wizard.start_accepted = Some(catalogue::START_NOTICE);
     for id in [StepId(2, 1), StepId(1, 2)] {
         let mut record = StepRecord::new(id);
@@ -1006,6 +1015,21 @@ fn backspace_reviews_previous_results_and_c_resumes_the_same_card() {
     assert_eq!(wizard.progress.len(), 2);
     assert!(wizard.progress.iter().all(|record| record.outcome.passed()));
     assert!(replies.try_recv().is_err());
+    drop(guard);
+    let path = log.status().path.unwrap();
+    let events = std::fs::read_to_string(path).unwrap();
+    let decisions: Vec<serde_json::Value> = events
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|row: &serde_json::Value| row["event"] == "decision")
+        .collect();
+    assert_eq!(decisions.len(), 2);
+    assert!(decisions.iter().all(|row| {
+        row["prompt"] == "history"
+            && row["choice"] == "back"
+            && row["operation"] == operation_id
+            && row["severity"] == "TRACE"
+    }));
 }
 
 #[test]

@@ -6,6 +6,7 @@
 
 use super::approvals;
 use super::catalogue::StepId;
+use super::diagnostics::{self, Procedure};
 use super::practice::{PROGRAM_WORDS, Program};
 use super::record::Mode;
 use super::runner::{Ctx, Progress};
@@ -198,12 +199,13 @@ pub fn with_variax_progress<T>(
     let op = RefCell::new(&mut *ctx.op);
     let stopping = || op.borrow().stop_requested();
     let progress = |update| op.borrow_mut().progress(update);
-    let result = match ctx.port.variax(step) {
-        Ok(link) => {
+    let route = super::port::variax_route(ctx.port);
+    let result = match super::port::claim_variax(ctx.port, step) {
+        Ok(link) => diagnostics::device(Procedure::Variax, route, || {
             let mut session = Session::new(link, &policy, &mut lines);
             session.require_expected_sysex();
             body(&mut session, &stopping, &progress)
-        }
+        }),
         Err(error) => Err(error),
     };
     absorb(ctx, lines);

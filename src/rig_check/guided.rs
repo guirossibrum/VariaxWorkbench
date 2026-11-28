@@ -6,6 +6,7 @@
 //! walk back to the computer, but the next action waits for their OK. They
 //! can also choose Continue to check what arrived, or Stop the run.
 
+use super::diagnostics::{self, Procedure, Prompt, Status};
 use super::differences::{self, Severity};
 use super::podxt_reads::with_current_tone;
 use super::practice::{UserAction, preset_label};
@@ -110,7 +111,7 @@ pub(super) fn watch_variax<L: Link>(
     mut accepts: impl FnMut(FollowUpdate) -> bool,
 ) -> Result<bool, String> {
     let seen = Cell::new(false);
-    variax::follow_action(
+    let result = variax::follow_action(
         session,
         || stopping() || seen.get() || action.done(),
         |update| {
@@ -125,8 +126,19 @@ pub(super) fn watch_variax<L: Link>(
             action.clock.observe(description);
             seen.set(accepts(update));
         },
-    )?;
-    if stopping() {
+    );
+    let status = if result.is_err() {
+        Status::Failed
+    } else if stopping() {
+        Status::Stopped
+    } else if seen.get() {
+        Status::Passed
+    } else {
+        Status::NotObserved
+    };
+    diagnostics::fact(Procedure::Follow, status);
+    result?;
+    if matches!(status, Status::Stopped) {
         return Err(format!("{STOPPED}Stopped by you."));
     }
     Ok(seen.get())
@@ -143,7 +155,9 @@ pub(super) fn begin_action(
     if ctx.stopping() {
         return Err(format!("{STOPPED}Stopped by you."));
     }
-    match ctx.op.prepare_action(ctx.rec.id, see, hear) {
+    let decision = ctx.op.prepare_action(ctx.rec.id, see, hear);
+    diagnostics::decision(Prompt::GuidedReady, decision);
+    match decision {
         Decision::Run => {}
         Decision::Skip => return Err(format!("{SKIPPED}You skipped {what}.")),
         Decision::Stop => return Err(format!("{STOPPED}You stopped before {what}.")),
@@ -216,7 +230,9 @@ pub(super) fn wait_until_ready(ctx: &Ctx<'_>, action: &ActiveAction) -> Result<(
 pub(super) fn missed(ctx: &mut Ctx<'_>, what: &str, seen: &str) -> Result<(), String> {
     let observation = format!("Expected {what}. Saw {seen}.");
     ctx.rec.note(observation.clone());
-    match ctx.op.not_seen(ctx.rec.id, &observation) {
+    let retry = ctx.op.not_seen(ctx.rec.id, &observation);
+    diagnostics::decision(Prompt::GuidedRetry, retry);
+    match retry {
         Retry::TryAgain => {
             ctx.rec.note("You chose Try again.");
             Ok(())

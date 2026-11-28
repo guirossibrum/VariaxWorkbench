@@ -6,9 +6,10 @@
 use super::approvals;
 use super::catalogue::StepId;
 use super::computer::{FileSource, MemFs, RootFs, linux};
+use super::diagnostics::{self, Procedure, Route};
 use super::practice::{SimLink, SimRig, UserAction};
 use super::record::Mode;
-use line6_devices::session::Link;
+use line6_devices::session::{Link, RouteClass, Stage, observe_boundary};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -50,13 +51,57 @@ pub trait RigPort {
     }
 }
 
+pub(super) fn variax_route(port: &dyn RigPort) -> Route {
+    if port.direct_usb() {
+        Route::DirectUsb
+    } else if port.mode() == Mode::Practice || cfg!(feature = "usb") {
+        Route::RelayedUsb
+    } else {
+        Route::Unavailable
+    }
+}
+
+/// Keep logical RigPort boundaries visible for fake links as well as native
+/// links. Native transport observations supply their own more specific route.
+fn boundary<T>(
+    procedure: Procedure,
+    route: Route,
+    stage: Stage,
+    run: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    diagnostics::device(procedure, route, || {
+        observe_boundary(RouteClass::Unspecified, stage, run)
+    })
+}
+
+pub(super) fn claim_variax(port: &mut dyn RigPort, step: StepId) -> Result<&mut dyn Link, String> {
+    let route = variax_route(port);
+    if port.variax_claimed() {
+        return diagnostics::device(Procedure::ReuseClaim, route, || port.variax(step));
+    }
+    boundary(Procedure::Claim, route, Stage::Open, || port.variax(step))
+}
+
+pub(super) fn checked_variax_release(port: &mut dyn RigPort) -> Result<Vec<String>, String> {
+    let route = variax_route(port);
+    boundary(Procedure::Release, route, Stage::Release, || {
+        port.release_variax()
+    })
+}
+
+pub(super) fn checked_direct_release(port: &mut dyn RigPort) -> Result<Vec<String>, String> {
+    boundary(Procedure::Release, Route::DirectUsb, Stage::Release, || {
+        port.finish_direct_usb()
+    })
+}
+
 /// Finish the last claimed interface even if the return procedure failed.
 pub(super) fn finish_direct_usb(
     port: &mut dyn RigPort,
     rec: &mut super::record::StepRecord,
     result: Result<(), String>,
 ) -> Result<(), String> {
-    match port.finish_direct_usb() {
+    match checked_direct_release(port) {
         Ok(lines) => {
             for line in lines {
                 rec.show(format!("Rig: {line}"));
@@ -240,8 +285,16 @@ impl<L> DirectUsb<L> {
         open: impl FnOnce() -> Result<L, String>,
         finish: impl FnOnce(&mut L) -> Result<(), String>,
     ) -> Result<&mut L, String> {
-        if self.active() != Some(side) {
-            self.release(finish)?;
+        let active = self.active();
+        if active != Some(side) {
+            if active == Some(Interface::Variax) {
+                // Switching to the PODxt also gives the guitar interface back.
+                boundary(Procedure::Release, Route::DirectUsb, Stage::Release, || {
+                    self.release(finish)
+                })?;
+            } else {
+                self.release(finish)?;
+            }
             self.active = Some((side, open()?));
         }
         Ok(&mut self.active.as_mut().expect("link opened").1)

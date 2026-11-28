@@ -11,6 +11,7 @@
 //! requires manual verification before any automatic recovery.
 
 use super::catalogue::{self, RIG_GUARD};
+use super::diagnostics::{self, Phase, Prompt, Status};
 use super::practice::{Program, preset_label};
 use super::procedures::{
     CHECKSUM_WORD, firmware_checksum, neutral_program, variax_read_preset, with_variax_progress,
@@ -215,9 +216,14 @@ fn confirm_manual_recovery(
         "A previous Rig Check needs attention. {reason} Review {} and verify the channel, tone and guitar preset by hand. If any store was interrupted, verify the affected slot before proceeding. Continue only after that manual verification, or choose Quit.",
         report.display()
     );
-    if op.accept_start(&notice) {
+    let _recovery = diagnostics::stage(Phase::Recovery, None);
+    let accepted = op.accept_start(&notice);
+    diagnostics::yes_no(Prompt::Resume, accepted);
+    if accepted {
+        diagnostics::complete(Status::Passed);
         Ok(())
     } else {
+        diagnostics::complete(Status::Skipped);
         Err(format!(
             "The pending rig recovery was not confirmed. {reason}"
         ))
@@ -477,6 +483,7 @@ fn offer_restore_checked(
     state: &RigState,
     plan: Option<super::resume::Plan>,
 ) -> RunRecord {
+    let _recovery = diagnostics::stage(Phase::Recovery, Some(RIG_GUARD));
     let mode = port.mode();
     let mut run = RunRecord::new(mode, utc_now());
     run.start_notice_accepted = true;
@@ -489,8 +496,11 @@ fn offer_restore_checked(
     {
         Outcome::NotAuthorized(reason)
     } else {
-        match op.confirm(step, mode, Some(state.describe())) {
+        let choice = op.confirm(step, mode, Some(state.describe()));
+        diagnostics::decision(Prompt::Stage, choice);
+        match choice {
             Decision::Run => {
+                diagnostics::admit();
                 let mut data = RunData::default();
                 rec.started = Some(utc_now());
                 let result = {
@@ -511,7 +521,7 @@ fn offer_restore_checked(
                     if ctx.port.direct_usb() {
                         super::port::finish_direct_usb(ctx.port, ctx.rec, result)
                     } else if ctx.port.variax_claimed() {
-                        match ctx.port.release_variax() {
+                        match super::port::checked_variax_release(ctx.port) {
                             Ok(lines) => {
                                 for line in lines {
                                     ctx.rec.show(format!("Rig: {line}"));
@@ -540,9 +550,15 @@ fn offer_restore_checked(
                     Err(error) => Outcome::Failed(error),
                 }
             }
-            Decision::Skip | Decision::Stop => Outcome::SkippedByPerson,
+            Decision::Skip | Decision::Stop => {
+                if choice == Decision::Stop {
+                    diagnostics::cancel();
+                }
+                Outcome::SkippedByPerson
+            }
         }
     };
+    diagnostics::complete(Status::from(&outcome));
     rec.outcome = outcome;
     run.rig_state = rec
         .evidence

@@ -121,7 +121,30 @@ pub fn export_current(destination: PathBuf) -> io::Result<Export> {
         .export_current(destination)
 }
 
-/// Starts logging for a single GUI process. File creation is asynchronous.
+/// Resolve the shared platform-local data directory for the session logs.
+pub fn default_data_root() -> Option<PathBuf> {
+    platform_data_root(|key| {
+        std::env::var_os(key)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    })
+}
+
+fn platform_data_root(absolute: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
+    if let Some(override_path) = absolute("VARIAX_WORKBENCH_DATA_DIR") {
+        return Some(override_path);
+    }
+    #[cfg(target_os = "windows")]
+    return absolute("LOCALAPPDATA").map(|path| path.join("VariaxWorkbench"));
+    #[cfg(target_os = "macos")]
+    return absolute("HOME").map(|path| path.join("Library/Application Support/VariaxWorkbench"));
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    return absolute("XDG_DATA_HOME")
+        .map(|path| path.join("variax-workbench"))
+        .or_else(|| absolute("HOME").map(|home| home.join(".local/share/variax-workbench")));
+}
+
+/// Starts logging for a single application process. File creation is asynchronous.
 pub fn start(data_root: Option<PathBuf>) -> Option<SessionGuard> {
     if current().is_some() {
         return None;
@@ -152,6 +175,19 @@ impl SessionLog {
             log.set_unavailable();
         }
         (log, guard)
+    }
+
+    /// Run a scripted producer against the real bounded queue before its
+    /// writer starts. The producer can saturate the queue deterministically.
+    #[cfg(test)]
+    pub(crate) fn capture_with_paused_writer(folder: &Path, produce: impl FnOnce(&Self)) {
+        let (log, receiver) = Self::channel(Some(folder.into()), Severity::Trace);
+        produce(&log);
+        thread::scope(|scope| {
+            let writer = scope.spawn(|| log.run(folder, receiver));
+            log.0.sender.send(Message::Shutdown).unwrap();
+            writer.join().unwrap();
+        });
     }
 
     fn channel(folder: Option<PathBuf>, level: Severity) -> (Self, Receiver<Message>) {

@@ -181,7 +181,7 @@ fn options() -> Result<Options, String> {
 
 /// The wizard window. The runner works on its own thread.
 #[cfg(feature = "gui")]
-fn window(options: Options) {
+fn window(options: Options) -> std::process::ExitCode {
     use eframe::egui;
     use rig_check::gui::{App, ChannelOperator, Prompt};
     use rig_check::record::Mode;
@@ -283,11 +283,12 @@ fn window(options: Options) {
     );
     if let Err(error) = result {
         eprintln!("Cannot open the window: {error}. Use --text for the terminal version.");
-        std::process::exit(1);
+        return std::process::ExitCode::FAILURE;
     }
+    std::process::ExitCode::SUCCESS
 }
 
-fn main() {
+fn main() -> std::process::ExitCode {
     let options = match options() {
         Ok(options) => options,
         Err(usage) => {
@@ -295,6 +296,9 @@ fn main() {
             std::process::exit(2);
         }
     };
+    let _session = variax_workbench::session_log::start(
+        variax_workbench::session_log::default_data_root().map(|root| root.join("rig-check")),
+    );
     #[cfg(feature = "gui")]
     if !options.text {
         return window(options);
@@ -304,7 +308,7 @@ fn main() {
         Ok(sink) => sink,
         Err(error) => {
             eprintln!("Cannot create the report: {error}");
-            std::process::exit(1);
+            return std::process::ExitCode::FAILURE;
         }
     };
     let mut data = RunData {
@@ -362,6 +366,7 @@ fn main() {
             Err(error) => println!("Not saved: {error}"),
         }
     }
+    std::process::ExitCode::SUCCESS
 }
 
 #[cfg(test)]

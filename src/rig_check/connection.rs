@@ -107,13 +107,12 @@ pub fn open_and_release(ctx: &mut Ctx<'_>) -> Result<(), String> {
         ));
     }
     let step = ctx.step();
-    ctx.port
-        .variax(step)
+    super::port::claim_variax(ctx.port, step)
         .map(|_| ())
         .map_err(|error| classify_open_error(&error))?;
     ctx.rec
         .show("Guitar interface opened (interface 1 claimed). No message was sent.");
-    let released = ctx.port.release_variax();
+    let released = super::port::checked_variax_release(ctx.port);
     let lines = released.map_err(|error| {
         if error.to_ascii_lowercase().contains("driver") {
             format!("{NOT_RETURNED} ({error})")
