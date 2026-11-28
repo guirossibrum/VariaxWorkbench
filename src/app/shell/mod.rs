@@ -63,6 +63,10 @@ impl Workbench {
             device_check: Some(Self::new_device_check()),
             device_check_stage: None,
             #[cfg(test)]
+            device_check_backup_fixture: None,
+            #[cfg(test)]
+            device_check_tone_fixture: None,
+            #[cfg(test)]
             device_check_before_stage: None,
             device_check_focus: None,
             last_stage_yes_click: None,
@@ -213,7 +217,13 @@ impl Workbench {
                 }
             }
             PickerAction::ExportSessionLog => self.session_log_panel.export_to(ctx, path),
-            PickerAction::Backup(choice, target) => self.start_backup_in(choice, target, path),
+            PickerAction::Backup {
+                choice,
+                target,
+                invocation,
+            } => {
+                self.start_backup_in(choice, target, path, invocation);
+            }
             PickerAction::SaveReport { restart, operation } => {
                 let outcome = if let Some(path) = path {
                     if restart {

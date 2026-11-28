@@ -147,6 +147,40 @@ pub enum DeviceCheckIntent {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceCheckAuxAction {
+    VariaxBackup,
+    VariaxFullBackup,
+    PodxtBackup,
+    TryCurrentTone,
+    PlaySavedTone,
+}
+
+impl DeviceCheckAuxAction {
+    pub const fn endpoint(self) -> Endpoint {
+        match self {
+            Self::VariaxBackup | Self::VariaxFullBackup => Endpoint::Variax,
+            Self::PodxtBackup | Self::TryCurrentTone | Self::PlaySavedTone => Endpoint::Podxt,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(tag = "phase", rename_all = "snake_case")]
+pub enum DeviceCheckAuxEvent {
+    Consent {
+        #[serde(with = "DeviceCheckConsentName")]
+        choice: Consent,
+    },
+    PickerAdmission,
+    PickerResult,
+    WorkerAdmission,
+    WorkerStarted,
+    WorkerCompleted,
+    StopRequested,
+}
+
 #[derive(Clone, Copy, Serialize)]
 #[serde(tag = "phase", rename_all = "snake_case")]
 enum DeviceCheckStageEvent {
@@ -547,6 +581,12 @@ enum Event {
         podxt_action: Option<PodxtAction>,
         disposition: Disposition,
     },
+    DeviceCheckAux {
+        action: DeviceCheckAuxAction,
+        #[serde(flatten)]
+        lifecycle: DeviceCheckAuxEvent,
+        disposition: Disposition,
+    },
     DeviceCheckStage {
         #[serde(with = "DeviceCheckStageName")]
         stage: Stage,
@@ -679,6 +719,27 @@ impl Operation {
             Control::DeviceCheck,
             UiAction::DeviceCheck { intent },
             disposition,
+        );
+    }
+
+    pub fn device_check_aux(
+        &self,
+        action: DeviceCheckAuxAction,
+        lifecycle: DeviceCheckAuxEvent,
+        disposition: Disposition,
+    ) {
+        let severity = match (lifecycle, disposition) {
+            (_, Disposition::Failed) => Severity::Warn,
+            (DeviceCheckAuxEvent::WorkerCompleted, Disposition::Applied) => Severity::Info,
+            _ => Severity::Trace,
+        };
+        self.record(
+            severity,
+            Event::DeviceCheckAux {
+                action,
+                lifecycle,
+                disposition,
+            },
         );
     }
 

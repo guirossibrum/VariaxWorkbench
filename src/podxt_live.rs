@@ -1235,7 +1235,11 @@ pub fn with_workbench_link<T>(
         }
         let mut link = RawMidiLink::open_spec(PODXT_LIVE_MIDI)?;
         let path = link.device.clone();
-        run(&mut link, &path)
+        let result = run(&mut link, &path);
+        crate::live_families::after_release(
+            result,
+            link.finish().map_err(|error| error.to_string()),
+        )
     }
 }
 
@@ -1295,7 +1299,12 @@ fn try_live(link: &mut dyn Link, mut progress: impl FnMut(&str)) -> Result<Strin
     let mut session = Session::new(link, &policy, &mut log);
     progress("Reading the current tone, then changing it and putting it back.");
     let test = live_settings_test(&mut session, &device_check_targets())?;
-    Ok(test_summary(&test))
+    let summary = test_summary(&test);
+    if test.stuck() && test.undone() {
+        Ok(summary)
+    } else {
+        Err(summary)
+    }
 }
 
 #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
@@ -1311,7 +1320,12 @@ fn switch_live(
     };
     let mut session = Session::new(link, &policy, &mut log);
     let result = switch_channel(&mut session, location, None, false, &mut progress)?;
-    Ok(channel_summary(&result))
+    let summary = channel_summary(&result);
+    if result.switched() {
+        Ok(summary)
+    } else {
+        Err(summary)
+    }
 }
 
 #[cfg(test)]

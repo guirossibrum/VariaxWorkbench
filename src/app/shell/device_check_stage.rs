@@ -39,6 +39,29 @@ impl Workbench {
         )
     }
 
+    pub(in crate::editor) fn device_check_aux(
+        &self,
+        choice: impl Into<DeviceCheckAuxAction>,
+        consent: Consent,
+    ) -> DeviceCheckAux {
+        let action = choice.into();
+        let endpoint = action.endpoint();
+        let operation = self.session_log_panel.log().map_or_else(
+            || Operation::begin(endpoint),
+            |log| Operation::with_log(log, endpoint),
+        );
+        let invocation = DeviceCheckAux { action, operation };
+        invocation.record(
+            DeviceCheckAuxEvent::Consent { choice: consent },
+            if consent == Consent::Yes {
+                Disposition::Accepted
+            } else {
+                Disposition::Cancelled
+            },
+        );
+        invocation
+    }
+
     pub(in crate::editor) fn answer_device_check(&mut self, ctx: &egui::Context, consent: Consent) {
         let Some(stage) = self.device_check().awaiting() else {
             return;
@@ -118,7 +141,10 @@ impl Workbench {
                 );
                 true
             }
-            PickerAction::Backup(..) => true,
+            PickerAction::Backup { invocation, .. } => {
+                invocation.record(DeviceCheckAuxEvent::PickerResult, Disposition::Cancelled);
+                true
+            }
             _ => false,
         });
     }
