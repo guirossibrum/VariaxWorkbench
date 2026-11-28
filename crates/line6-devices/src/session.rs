@@ -314,6 +314,29 @@ impl<'a, L: Link> Session<'a, L> {
         }
     }
 
+    pub(crate) fn observe_podxt(
+        &mut self,
+        fact: crate::family::podxt::diagnostic::Observation,
+        outcome: Outcome,
+    ) {
+        use crate::family::podxt::diagnostic::Observation::{Retry, Verify};
+        if self.observing() {
+            // An attempt or a bank starts before its first send. Retry and
+            // verification refer to the preceding exchange.
+            let request = match fact {
+                Retry { .. } | Verify { .. } => self.last_request,
+                _ => None,
+            };
+            self.observe(Stage::Podxt(fact), request, outcome, None, None);
+        }
+    }
+
+    pub(crate) fn observe_reply_class(&mut self, outcome: Outcome, reply: ReplyKind) {
+        if self.observing() {
+            self.observe(Stage::Reply, self.last_request, outcome, None, Some(reply));
+        }
+    }
+
     /// Report the terminal outcome from a family-owned reply loop.
     pub fn observe_reply(
         &mut self,
@@ -493,6 +516,16 @@ impl<'a, L: Link> Session<'a, L> {
                 Err(_) => (Outcome::Failed, None),
             };
             self.observe(Stage::Poll, request, outcome, Some(start.elapsed()), reply);
+            // The PODxt's optional stored-read end can share a packet with
+            // the dump. Keep its class even when Poll reports Multiple.
+            if request.is_some_and(|request| request.kind == Some(RequestKind::PodxtStoredTone))
+                && let Ok(Some(events)) = &result
+                && events
+                    .iter()
+                    .any(|event| ReplyKind::classify(event) == ReplyKind::PodxtStoredReadEnd)
+            {
+                self.observe_reply_class(Outcome::Packet, ReplyKind::PodxtStoredReadEnd);
+            }
         }
         result
     }
@@ -644,7 +677,7 @@ impl<'a, L: Link> Session<'a, L> {
                         expected = Some(message);
                     }
                     Event::Sysex(message) if self.require_expected_sysex => {
-                        self.observe_stage(Stage::Reply, Outcome::Rejected);
+                        self.observe_reply_class(Outcome::Rejected, ReplyKind::sysex(&message));
                         return Err(format!("Unexpected SysEx reply: {}", hex(&message)));
                     }
                     Event::Sysex(message) => {
@@ -656,7 +689,7 @@ impl<'a, L: Link> Session<'a, L> {
                     Event::Short(message)
                         if self.require_expected_sysex && message[0] & 0xf0 == 0xc0 =>
                     {
-                        self.observe_stage(Stage::Reply, Outcome::Rejected);
+                        self.observe_reply_class(Outcome::Rejected, ReplyKind::ProgramChange);
                         return Err(format!("Unexpected program change: {}", hex(&message)));
                     }
                     Event::Short(_) => {}

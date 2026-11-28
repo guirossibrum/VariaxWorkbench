@@ -311,7 +311,15 @@ impl<L> DirectUsb<L> {
             return Ok(Vec::new());
         };
         let number = side.number();
-        if let Err(error) = finish(&mut link) {
+        let result = match side {
+            Interface::Podxt => diagnostics::podxt(Procedure::Release, Route::DirectUsb, || {
+                observe_boundary(RouteClass::Unspecified, Stage::Release, || {
+                    finish(&mut link)
+                })
+            }),
+            Interface::Variax => finish(&mut link),
+        };
+        if let Err(error) = result {
             let error = format!("PODxt Live interface {number} release failed: {error}");
             self.release_error = Some(error.clone());
             return Err(error);

@@ -4,6 +4,9 @@ use super::catalogue::{RIG_GUARD, StepId, is_variax_step};
 use super::record::{Mode, Outcome};
 use super::runner::{Answer, Decision, ResultDecision, Retry};
 use crate::session_log::{Endpoint, Operation, Severity};
+use line6_devices::session::{
+    Observation, Outcome as ExchangeOutcome, ReplyKind, RequestKind, Stage,
+};
 use serde::Serialize;
 use std::cell::RefCell;
 
@@ -35,6 +38,7 @@ pub(crate) enum Status {
     Unavailable,
     TimedOut,
     NotObserved,
+    SlotStateUnknown,
 }
 
 impl From<&Outcome> for Status {
@@ -136,6 +140,8 @@ pub(crate) enum Prompt {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Route {
     DirectUsb,
+    RawMidi,
+    Simulated,
     RelayedUsb,
     Unavailable,
 }
@@ -146,6 +152,7 @@ pub(crate) enum Procedure {
     Claim,
     ReuseClaim,
     Variax,
+    Podxt,
     Release,
     Follow,
     VdiDisconnect,
@@ -155,6 +162,17 @@ pub(crate) enum Procedure {
     SaveCommit,
     Restore,
     Sync,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PodxtCheck {
+    LiveIdentity,
+    SameIdentity,
+    LibraryPlayingTone,
+    ChannelAgainstLibrary,
+    Backup,
+    Store,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -181,6 +199,10 @@ pub(crate) enum Event {
     },
     VariaxOutcome {
         procedure: Procedure,
+        status: Status,
+    },
+    PodxtVerification {
+        check: PodxtCheck,
         status: Status,
     },
     Cancelled,
@@ -272,7 +294,8 @@ impl Status {
             | Self::Stopped
             | Self::PolicyRefused
             | Self::UnverifiedDevice
-            | Self::TimedOut => Severity::Warn,
+            | Self::TimedOut
+            | Self::SlotStateUnknown => Severity::Warn,
             _ => Severity::Debug,
         }
     }
@@ -323,25 +346,63 @@ pub(super) fn fact(procedure: Procedure, status: Status) {
     );
 }
 
+pub(super) fn podxt_verification(check: PodxtCheck, status: Status) {
+    record(
+        status.severity(),
+        Event::PodxtVerification { check, status },
+    );
+}
+
+pub(super) fn podxt<T>(procedure: Procedure, route: Route, run: impl FnOnce() -> T) -> T {
+    observe_device(Endpoint::Podxt, procedure, route, run)
+}
+
 pub(super) fn device<T>(procedure: Procedure, route: Route, run: impl FnOnce() -> T) -> T {
+    observe_device(Endpoint::Variax, procedure, route, run)
+}
+
+fn observe_device<T>(
+    endpoint: Endpoint,
+    procedure: Procedure,
+    route: Route,
+    run: impl FnOnce() -> T,
+) -> T {
     let Some(active) = active() else {
         return run();
     };
-    let endpoint = if matches!(procedure, Procedure::Release) && active.step == Some(RIG_GUARD) {
+    let endpoint = if endpoint == Endpoint::Variax
+        && matches!(procedure, Procedure::Release)
+        && active.step == Some(RIG_GUARD)
+    {
         Endpoint::RigCheck
     } else {
-        Endpoint::Variax
+        endpoint
     };
     let device = Active {
         operation: active.operation.child(endpoint),
         ..active
     };
     let severity = match procedure {
-        Procedure::Claim | Procedure::Release => Severity::Info,
+        Procedure::Claim | Procedure::Podxt | Procedure::Release => Severity::Info,
         _ => Severity::Trace,
     };
     device.record(severity, Event::Boundary { procedure, route });
-    device.operation.observe_device(run)
+    if endpoint == Endpoint::Podxt && device.step == Some(StepId(2, 5)) {
+        device
+            .operation
+            .observe_device_filtered(keep_library_observation, run)
+    } else {
+        device.operation.observe_device(run)
+    }
+}
+
+fn keep_library_observation(observation: &Observation) -> bool {
+    // A full sweep reads 299 slots. Keep each logical transaction and
+    // anomalous packet without filling the file with its routine fragments.
+    !(observation.request_kind == Some(RequestKind::PodxtStoredTone)
+        && observation.stage == Stage::Poll
+        && observation.outcome == ExchangeOutcome::Packet
+        && matches!(observation.reply_kind, None | Some(ReplyKind::PodxtTone)))
 }
 
 #[cfg(feature = "gui")]

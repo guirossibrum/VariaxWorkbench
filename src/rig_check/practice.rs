@@ -109,6 +109,12 @@ pub(super) enum TestPodxtDump {
     Interrupted { channel: u8, delay: Duration },
 }
 
+#[cfg(test)]
+pub(super) enum TestStoredEnd {
+    Coalesced,
+    Split,
+}
+
 pub struct SimRig {
     pub clock: Duration,
     pub podxt: PodxtModel,
@@ -121,9 +127,13 @@ pub struct SimRig {
     /// Every message written by the host, with its path name.
     pub written: Vec<(&'static str, Vec<u8>)>,
     #[cfg(test)]
+    pub(super) wire_writes: Vec<(Duration, Path, Vec<u8>)>,
+    #[cfg(test)]
     pub(super) next_podxt_dump: Option<TestPodxtDump>,
     #[cfg(test)]
     pub(super) drop_next_stored_tone: bool,
+    #[cfg(test)]
+    pub(super) next_stored_end: Option<TestStoredEnd>,
     #[cfg(test)]
     pub(super) variax_evidence_replay: Option<Vec<Vec<u8>>>,
     pub variax_claimed: bool,
@@ -318,8 +328,12 @@ impl SimRig {
             #[cfg(test)]
             drop_next_stored_tone: false,
             #[cfg(test)]
+            next_stored_end: None,
+            #[cfg(test)]
             variax_evidence_replay: None,
             written: Vec::new(),
+            #[cfg(test)]
+            wire_writes: Vec::new(),
             variax_claimed: false,
             driver_bound: true,
         }
@@ -462,6 +476,19 @@ impl SimRig {
                     }
                     let dump = Self::tone_dump(&self.podxt.stored[index]);
                     self.reply_podxt(&dump);
+                    #[cfg(test)]
+                    if let Some(marker) = self.next_stored_end.take() {
+                        let last = self.podxt_out.back_mut().expect("queued dump");
+                        let end = [0xf0, 0, 1, 0x0c, 3, 0x72, 0xf7];
+                        match marker {
+                            TestStoredEnd::Coalesced => last.packet.extend_from_slice(&end),
+                            TestStoredEnd::Split => {
+                                let at = last.at + PACKET_GAP;
+                                Self::queue(&mut self.podxt_out, at, &end[..4]);
+                                Self::queue(&mut self.podxt_out, at + PACKET_GAP, &end[4..]);
+                            }
+                        }
+                    }
                 }
             }
             [0xf0, 0, 1, 0x0c, 3, 0x0e, 0, 0xf7] => {
@@ -777,6 +804,11 @@ impl Link for SimLink {
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
         let mut rig = self.rig.borrow_mut();
         rig.clock += Duration::from_micros(200);
+        #[cfg(test)]
+        {
+            let at = rig.clock;
+            rig.wire_writes.push((at, self.path(), bytes.to_vec()));
+        }
         if self.podxt {
             rig.podxt_write(bytes);
         } else {

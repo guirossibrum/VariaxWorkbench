@@ -29,13 +29,21 @@ impl From<RouteClass> for ConnectionRoute {
 impl Operation {
     /// Observe calls made by this closure on the current worker thread.
     pub fn observe_device<T>(&self, run: impl FnOnce() -> T) -> T {
+        self.observe_device_filtered(|_| true, run)
+    }
+
+    pub(crate) fn observe_device_filtered<T>(
+        &self,
+        retain: impl Fn(&Observation) -> bool + 'static,
+        run: impl FnOnce() -> T,
+    ) -> T {
         if !self.sink.as_ref().is_some_and(super::SessionLog::accepting) {
             return run();
         }
         let operation = self.clone();
         session::with_observer(
             Rc::new(move |observation| {
-                if !idle_poll(&observation) {
+                if !idle_poll(&observation) && retain(&observation) {
                     operation.transport(observation);
                 }
             }),
@@ -76,6 +84,7 @@ macro_rules! label {
     };
 }
 
+mod podxt;
 mod variax;
 
 fn stage_name(stage: Stage) -> &'static str {
@@ -89,6 +98,7 @@ fn stage_name(stage: Stage) -> &'static str {
         Stage::Cleanup => "Cleanup",
         Stage::Open => "Open",
         Stage::Release => "Release",
+        Stage::Podxt(_) => "Podxt",
         Stage::Variax(_) => "Variax",
     }
 }
@@ -113,6 +123,8 @@ fn request_name(kind: RequestKind) -> &'static str {
         PodxtStoredTone,
         PodxtGlobal,
         PodxtPacks,
+        PodxtStoreTone,
+        PodxtStoreCommit,
         FamilyCommand
     )
 }
@@ -127,6 +139,7 @@ fn reply_name(kind: ReplyKind) -> &'static str {
         PodxtTone,
         PodxtGlobal,
         PodxtStoreAck,
+        PodxtStoredReadEnd,
         OtherSysEx,
         ProgramChange,
         Controller,
@@ -158,12 +171,16 @@ pub(super) fn serialize_observation<S: Serializer>(
     observation: &Observation,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
-    let family = match observation.stage {
+    let variax = match observation.stage {
         Stage::Variax(facts) => Some(variax::Facts(facts)),
         _ => None,
     };
-    let mut record =
-        serializer.serialize_struct("TransportObservation", 8 + usize::from(family.is_some()))?;
+    let podxt = match observation.stage {
+        Stage::Podxt(facts) => Some(podxt::Facts(facts)),
+        _ => None,
+    };
+    let fields = 8 + usize::from(variax.is_some()) + usize::from(podxt.is_some());
+    let mut record = serializer.serialize_struct("TransportObservation", fields)?;
     record.serialize_field("stage", stage_name(observation.stage))?;
     // The legacy gate operation ID is a closed, fieldless enum.
     record.serialize_field(
@@ -176,8 +193,11 @@ pub(super) fn serialize_observation<S: Serializer>(
     record.serialize_field("request_kind", &observation.request_kind.map(request_name))?;
     record.serialize_field("reply_kind", &observation.reply_kind.map(reply_name))?;
     record.serialize_field("sequence", &observation.sequence)?;
-    if let Some(facts) = family {
+    if let Some(facts) = variax {
         record.serialize_field("variax", &facts)?;
+    }
+    if let Some(facts) = podxt {
+        record.serialize_field("podxt", &facts)?;
     }
     record.end()
 }

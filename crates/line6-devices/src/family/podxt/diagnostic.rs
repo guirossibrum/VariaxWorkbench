@@ -1,0 +1,45 @@
+//! Bounded facts from existing PODxt exchanges and verification steps.
+
+use super::BankKind;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Read {
+    Identity,
+    CurrentTone,
+    StoredTone,
+    Global,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetryReason {
+    OrphanTail,
+    Timeout,
+    Incomplete,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verification {
+    Identity,
+    StorePreflight,
+    StoreReadback,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Observation {
+    Attempt {
+        read: Read,
+        number: u8,
+        limit: u8,
+    },
+    Retry {
+        read: Read,
+        reason: RetryReason,
+        next_attempt: u8,
+    },
+    Bank {
+        kind: BankKind,
+    },
+    Verify {
+        check: Verification,
+    },
+}

@@ -1,6 +1,7 @@
 //! Single-slot G7 store, matched to Line 6 Edit 3.06's host transcript.
 //! The caller must hold the rig lock and pass its own owner-approval gate.
 
+use super::diagnostic::{Observation as Fact, Verification};
 use super::*;
 use crate::midi::Event;
 use crate::session::POLL;
@@ -100,7 +101,9 @@ pub fn store_tone_observing_wait<L: Link>(
     control.check()?;
     identify_podxt_live(session)?;
     control.check()?;
-    confirmation.0.backup.verify_slot(session)?;
+    let preflight = confirmation.0.backup.verify_slot(session);
+    observe_verification(session, Verification::StorePreflight, &preflight);
+    preflight?;
     let candidate = confirmation.0.candidate;
     control.dispatch()?;
 
@@ -109,16 +112,34 @@ pub fn store_tone_observing_wait<L: Link>(
         session.send(StoreFrame::Commit)?;
         waiting(STORE_WAIT);
         wait_for_store(session)?;
-        let tone = read_stored(session, slot)?;
-        if TonePayload::from_dump(&tone)? != candidate {
-            return Err("The stored slot did not read back byte for byte.".into());
-        }
-        Ok(tone)
+        let readback = read_stored(session, slot).and_then(|tone| {
+            if TonePayload::from_dump(&tone)? != candidate {
+                return Err("The stored slot did not read back byte for byte.".into());
+            }
+            Ok(tone)
+        });
+        observe_verification(session, Verification::StoreReadback, &readback);
+        readback
     })();
     Ok(match outcome {
         Ok(tone) => StoreResult::Verified { slot, tone },
         Err(reason) => StoreResult::SlotStateUnknown { slot, reason },
     })
+}
+
+fn observe_verification<L: Link, T>(
+    session: &mut Session<L>,
+    check: Verification,
+    result: &Result<T, String>,
+) {
+    session.observe_podxt(
+        Fact::Verify { check },
+        if result.is_ok() {
+            Outcome::Succeeded
+        } else {
+            Outcome::Rejected
+        },
+    );
 }
 
 fn wait_for_store<L: Link>(session: &mut Session<L>) -> Result<(), String> {

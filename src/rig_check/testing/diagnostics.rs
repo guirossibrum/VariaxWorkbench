@@ -8,6 +8,9 @@ use crate::rig_check::runner::{Decision, NoReport, Runner};
 use crate::rig_check::steps::RunData;
 use crate::session_log::{SessionLog, Severity};
 use serde_json::Value;
+use std::{cell::RefCell, rc::Rc};
+
+mod podxt;
 
 const FIXED_TIME: &str = "2026-11-28 00:00:00 UTC";
 const PRIVATE_ANSWER: &str = "scripted";
@@ -39,17 +42,34 @@ fn read_records(folder: &std::path::Path) -> Vec<Value> {
 }
 
 fn compare(faults: Faults, script: impl Fn() -> Script, direct: bool) -> (Vec<Value>, String) {
+    compare_prepared(faults, |rig| {
+        let port: Box<dyn RigPort> = if direct {
+            Box::new(super::direct_usb::Port::with_rig(rig))
+        } else {
+            Box::new(PracticePort::new(rig))
+        };
+        (port, script())
+    })
+}
+
+fn compare_prepared(
+    faults: Faults,
+    prepare: impl Fn(Rc<RefCell<SimRig>>) -> (Box<dyn RigPort>, Script),
+) -> (Vec<Value>, String) {
+    compare_logged(Severity::Trace, faults, prepare)
+}
+
+fn compare_logged(
+    level: Severity,
+    faults: Faults,
+    prepare: impl Fn(Rc<RefCell<SimRig>>) -> (Box<dyn RigPort>, Script),
+) -> (Vec<Value>, String) {
     let folder = tempfile::tempdir().unwrap();
-    let (log, guard) = SessionLog::open(Some(folder.path().to_owned()), Severity::Trace);
+    let (log, guard) = SessionLog::open(Some(folder.path().to_owned()), level);
     let execute = |logging| {
         with_test_utc(FIXED_TIME, || {
             let rig = SimRig::shared(faults.clone());
-            let mut port: Box<dyn RigPort> = if direct {
-                Box::new(super::direct_usb::Port::with_rig(rig.clone()))
-            } else {
-                Box::new(PracticePort::new(rig.clone()))
-            };
-            let mut person = script();
+            let (mut port, mut person) = prepare(rig.clone());
             let mut sink = NoReport;
             let runner = Runner::new(port.as_mut(), &mut person, &mut sink, RunData::default());
             let (run, _) = if logging {
@@ -61,6 +81,7 @@ fn compare(faults: Faults, script: impl Fn() -> Script, direct: bool) -> (Vec<Va
             let rig = rig.borrow();
             (
                 rig.written.clone(),
+                rig.wire_writes.clone(),
                 rig.clock,
                 person.cards,
                 person.saves,
@@ -68,10 +89,18 @@ fn compare(faults: Faults, script: impl Fn() -> Script, direct: bool) -> (Vec<Va
             )
         })
     };
-    let (plain_io, plain_clock, plain_cards, plain_saves, plain_report) = execute(false);
-    let (observed_io, observed_clock, observed_cards, observed_saves, observed_report) =
-        execute(true);
+    let (plain_io, plain_writes, plain_clock, plain_cards, plain_saves, plain_report) =
+        execute(false);
+    let (
+        observed_io,
+        observed_writes,
+        observed_clock,
+        observed_cards,
+        observed_saves,
+        observed_report,
+    ) = execute(true);
     assert_eq!(observed_io, plain_io);
+    assert_eq!(observed_writes, plain_writes);
     assert_eq!(observed_clock, plain_clock);
     assert_eq!(observed_cards, plain_cards);
     assert_eq!(observed_saves, plain_saves);
@@ -109,6 +138,8 @@ fn identity_retry_cancel_and_release_preserve_the_transcript_clock_and_report() 
         },
         || {
             let mut person = Script::run_all();
+            // Keep the unrelated PODxt sweep from filling the TRACE queue.
+            person.overrides.push((StepId(2, 5), Decision::Skip));
             person.overrides.push((next, Decision::Stop));
             person
         },
@@ -176,7 +207,11 @@ fn direct_usb_silence_records_timeout_and_preserves_the_run() {
             variax_silent: true,
             ..Faults::default()
         },
-        Script::run_all,
+        || {
+            let mut person = Script::run_all();
+            person.overrides.push((StepId(2, 5), Decision::Skip));
+            person
+        },
         true,
     );
     let claim = event(&records, "boundary", guitar_id)
@@ -207,7 +242,7 @@ fn full_run_with_listening_and_saves_has_the_same_report_and_device_actions() {
         report.contains("Type STORE VARIAX"),
         "fixture must include a typed save answer"
     );
-    assert!(event(&records, "decision", StepId(3, 1)).any(|row| row["prompt"] == "stage"));
+    assert!(event(&records, "decision", StepId(2, 1)).any(|row| row["prompt"] == "stage"));
 }
 
 #[test]

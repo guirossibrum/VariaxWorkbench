@@ -8,6 +8,7 @@
 //! save is never repeated; a missing receipt follows the 2-minute procedure.
 
 use super::catalogue::{SaveNotice, StepId};
+use super::diagnostics::{self, Choice, PodxtCheck, Prompt, Status};
 use super::differences::{self, Severity};
 use super::procedures::with_podxt_progress;
 use super::record::sha256_hex;
@@ -36,7 +37,9 @@ pub fn save_own_bytes(ctx: &mut Ctx<'_>) -> Result<(), String> {
         .data
         .start_channel
         .ok_or("The starting channel is unknown (2.5).")?;
-    let prepared = podxt::prepare_tone_store(&dir, slot, StoreSource::OriginalSlot)?;
+    let prepared = podxt::prepare_tone_store(&dir, slot, StoreSource::OriginalSlot)
+        .inspect_err(|_| diagnostics::podxt_verification(PodxtCheck::Backup, Status::Failed))?;
+    diagnostics::podxt_verification(PodxtCheck::Backup, Status::Passed);
     let entry = podxt_entry_name(slot);
     let entry_bytes = std::fs::read(dir.join(&entry)).map_err(|e| format!("{entry}: {e}"))?;
     let notice = SaveNotice {
@@ -52,15 +55,22 @@ pub fn save_own_bytes(ctx: &mut Ctx<'_>) -> Result<(), String> {
     };
     let typed = match ctx.op.confirm_save(&notice) {
         Some(typed) => typed,
-        None => return Err(format!("{SKIPPED}You skipped the save. Nothing was saved.")),
+        None => {
+            diagnostics::decision(Prompt::Save, Choice::Skip);
+            return Err(format!("{SKIPPED}You skipped the save. Nothing was saved."));
+        }
     };
     ctx.rec.answers.push((
         format!("Type {} to save", notice.confirmation),
         typed.clone(),
     ));
     let confirmed = match prepared.confirm(&typed) {
-        Ok(confirmed) => confirmed,
+        Ok(confirmed) => {
+            diagnostics::decision(Prompt::Save, Choice::Accept);
+            confirmed
+        }
         Err(_) => {
+            diagnostics::decision(Prompt::Save, Choice::Mismatch);
             return Err(format!(
                 "{SKIPPED}The typed confirmation did not match. Nothing was saved."
             ));
@@ -127,11 +137,13 @@ pub fn save_own_bytes(ctx: &mut Ctx<'_>) -> Result<(), String> {
                 false,
             ) != 0
             {
+                diagnostics::podxt_verification(PodxtCheck::Store, Status::Failed);
                 return Err(format!(
                     "Channel {} read back differently from its backup entry.",
                     slot.label()
                 ));
             }
+            diagnostics::podxt_verification(PodxtCheck::Store, Status::Passed);
             ctx.rec.note(format!(
                 "Receipt 03 50 received. Channel {} reads back byte for byte as its backup (SHA-256 {}).",
                 slot.label(),
@@ -144,6 +156,7 @@ pub fn save_own_bytes(ctx: &mut Ctx<'_>) -> Result<(), String> {
             Ok(())
         }
         StoreResult::SlotStateUnknown { slot, reason } => {
+            diagnostics::podxt_verification(PodxtCheck::Store, Status::SlotStateUnknown);
             if reason.contains("stored slot did not read back")
                 && let Some(actual) = differences::last_podxt_dump(&ctx.rec.messages)
             {

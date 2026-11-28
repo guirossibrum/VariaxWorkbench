@@ -53,6 +53,7 @@ pub enum Stage {
     Cleanup,
     Open,
     Release,
+    Podxt(crate::family::podxt::diagnostic::Observation),
     Variax(crate::family::variax::diagnostic::Observation),
 }
 
@@ -90,6 +91,8 @@ pub enum RequestKind {
     PodxtStoredTone,
     PodxtGlobal,
     PodxtPacks,
+    PodxtStoreTone,
+    PodxtStoreCommit,
     FamilyCommand,
 }
 
@@ -103,6 +106,10 @@ impl RequestKind {
             (Operation::PodxtLibraryRead, _) => Self::PodxtStoredTone,
             (Operation::PodxtGlobalRead, _) => Self::PodxtGlobal,
             (Operation::PodxtPackQuery, _) => Self::PodxtPacks,
+            (Operation::PodxtStoreRestore, [0xf0, 0, 1, 0x0c, 3, 0x71, ..]) => Self::PodxtStoreTone,
+            (Operation::PodxtStoreRestore, [0xf0, 0, 1, 0x0c, 3, 0x72, 0xf7]) => {
+                Self::PodxtStoreCommit
+            }
             (_, [0xf0, 0, 1, 0x0c, 7, 0, 0x2a, 1, 0xf7]) => Self::VariaxSessionOn,
             (_, [0xf0, 0, 1, 0x0c, 7, 0, 0x2a, 0, 0xf7]) => Self::VariaxSessionOff,
             (_, [0xf0, 0, 1, 0x0c, 7, 0, 0x3c, _, _, _, _, _, _, 3, 5, 3, ..]) => {
@@ -129,6 +136,7 @@ pub enum ReplyKind {
     PodxtTone,
     PodxtGlobal,
     PodxtStoreAck,
+    PodxtStoredReadEnd,
     OtherSysEx,
     ProgramChange,
     Controller,
@@ -137,18 +145,20 @@ pub enum ReplyKind {
 }
 
 impl ReplyKind {
-    pub(super) fn sysex(bytes: &[u8]) -> Self {
+    pub(crate) fn sysex(bytes: &[u8]) -> Self {
         match bytes {
             [0xf0, 0x7e, _, 6, 2, ..] => Self::Identity,
             [0xf0, 0, 1, 0x0c, 7, ..] => Self::VariaxSysEx,
             [0xf0, 0, 1, 0x0c, 3, 0x74, ..] => Self::PodxtTone,
-            [0xf0, 0, 1, 0x0c, 3, 0x57, ..] => Self::PodxtGlobal,
+            [0xf0, 0, 1, 0x0c, 3, 0x56, ..] => Self::PodxtGlobal,
+            [0xf0, 0, 1, 0x0c, 3, 0x50 | 0x51, 0xf7] => Self::PodxtStoreAck,
+            [0xf0, 0, 1, 0x0c, 3, 0x72, 0xf7] => Self::PodxtStoredReadEnd,
             [0xf0, 0, 1, 0x0c, 3, ..] => Self::PodxtSysEx,
             _ => Self::OtherSysEx,
         }
     }
 
-    pub(super) fn classify(event: &Event) -> Self {
+    pub(crate) fn classify(event: &Event) -> Self {
         match event {
             Event::Sysex(bytes) => Self::sysex(bytes),
             Event::Short(bytes) => match bytes.first().map(|status| status & 0xf0) {

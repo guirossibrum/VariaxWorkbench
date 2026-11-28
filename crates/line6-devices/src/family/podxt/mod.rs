@@ -11,6 +11,7 @@
 pub mod backup;
 pub mod controls;
 mod current_read;
+pub mod diagnostic;
 pub mod recall_diagnostic;
 pub use current_read::{ToneReadEvent, read_verified_current_tone};
 pub mod firmware_read;
@@ -41,7 +42,8 @@ pub use procedures::{
     read_stored_tone_tracking_saves, restore_channel,
 };
 use procedures::{
-    identify_podxt, read_edit_buffer, remaining, request_tone, send_control, wait_tone,
+    identify_podxt, observe_attempt, read_edit_buffer, remaining, request_tone, send_control,
+    wait_tone,
 };
 pub use store::{StoreControl, StoreResult, store_tone, store_tone_observing_wait};
 pub use store_backup::{
@@ -53,7 +55,8 @@ pub use transfer::{TonePayload, WholeToneSource, send_whole_tone};
 use crate::gate::Operation;
 use crate::identity::{self, Identity};
 use crate::midi::ControllerTally;
-use crate::session::{Link, Path, Request, Session, Wait};
+use crate::session::{Link, Outcome, Path, Request, Session, Wait};
+use diagnostic::{Observation as Fact, Read};
 use std::time::Duration;
 
 pub const IDENTITY_FAMILY: u16 = 0x0003;
@@ -1164,6 +1167,7 @@ pub fn read_global<L: Link>(
     session: &mut Session<L>,
     global: Global,
 ) -> Result<Option<u16>, String> {
+    observe_attempt(session, Read::Global, 1, 1);
     session.send(PodxtRequest::QueryGlobal(global))?;
     let id = global.id();
     Ok(
@@ -1630,23 +1634,26 @@ pub fn read_library<L: Link>(
     let before = read_edit_buffer(session)?;
     let mut entries = Vec::new();
     let mut stopped = None;
-    for location in Location::all(kinds) {
-        match request_tone(Some(location), |request, window| {
-            wait_tone(session, request, window)
-        })? {
-            Some(tone) => {
-                let stored = StoredTone { location, tone };
-                progress(&stored);
-                entries.push(stored);
-                session.listen(STORED_GAP)?;
-            }
-            None => {
-                stopped = Some(format!(
-                    "{} {}: no 168-byte dump",
-                    location.kind().name(),
-                    location.label()
-                ));
-                break;
+    'banks: for &kind in kinds {
+        session.observe_podxt(Fact::Bank { kind }, Outcome::Started);
+        for location in Location::all(std::slice::from_ref(&kind)) {
+            match request_tone(Some(location), |request, window| {
+                wait_tone(session, request, window)
+            })? {
+                Some(tone) => {
+                    let stored = StoredTone { location, tone };
+                    progress(&stored);
+                    entries.push(stored);
+                    session.listen(STORED_GAP)?;
+                }
+                None => {
+                    stopped = Some(format!(
+                        "{} {}: no 168-byte dump",
+                        location.kind().name(),
+                        location.label()
+                    ));
+                    break 'banks;
+                }
             }
         }
     }

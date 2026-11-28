@@ -1,6 +1,7 @@
 //! Shared protocol operations over an already-open PODxt MIDI link.
 //! The caller owns the rig lock and supplies the session's gate policy.
 
+use super::diagnostic::{Observation as Fact, Read, RetryReason, Verification};
 use super::{
     BankKind, CC_GAP, CurrentTone, EditBuffer, IDENTITY_FAMILY, LiveControl, Location,
     PODXT_LIVE_MEMBER, PODXT_LIVE_VERSION, PodxtRequest, STORED_GAP, STORED_READ_END,
@@ -16,6 +17,22 @@ use std::time::Duration;
 pub(super) fn remaining<L: Link>(session: &Session<L>, end: Duration) -> Option<Duration> {
     end.checked_sub(session.link.elapsed())
         .filter(|duration| !duration.is_zero())
+}
+
+pub(super) fn observe_attempt<L: Link>(
+    session: &mut Session<L>,
+    read: Read,
+    number: u8,
+    limit: u8,
+) {
+    session.observe_podxt(
+        Fact::Attempt {
+            read,
+            number,
+            limit,
+        },
+        Outcome::Started,
+    );
 }
 
 /// Instrument a family-owned reply window without changing its poll loop.
@@ -51,7 +68,18 @@ pub(super) fn identify_podxt<L: Link>(
 /// Verify the attached PODxt Live and its firmware before any device write.
 pub fn identify_podxt_live<L: Link>(session: &mut Session<L>) -> Result<Vec<u8>, String> {
     let (reply, identity) = request_identity(session)?;
-    check_live_identity(&identity)?;
+    let verified = check_live_identity(&identity);
+    session.observe_podxt(
+        Fact::Verify {
+            check: Verification::Identity,
+        },
+        if verified.is_ok() {
+            Outcome::Succeeded
+        } else {
+            Outcome::Rejected
+        },
+    );
+    verified?;
     Ok(reply)
 }
 
@@ -95,6 +123,7 @@ fn exchange_identity<L: Link>(
     // Drain anything already queued. Sends nothing.
     session.listen_checked(Duration::from_millis(200), &check)?;
     check()?;
+    observe_attempt(session, Read::Identity, 1, 2);
     session.send(PodxtRequest::Identity)?;
     let answer = receive(session, true)?;
     if matches!(answer, Wait::OrphanQuiet) {
@@ -211,9 +240,18 @@ pub(super) fn missing_identity_reply<L: Link>(
 
 pub(super) fn resend_identity<L: Link>(session: &mut Session<L>) -> Result<(), String> {
     session.observe_stage(Stage::Retry, Outcome::Started);
+    session.observe_podxt(
+        Fact::Retry {
+            read: Read::Identity,
+            reason: RetryReason::OrphanTail,
+            next_attempt: 2,
+        },
+        Outcome::Started,
+    );
     session.note(
         "PODxt identity reply arrived without its start. Sending the identity request once more.",
     );
+    observe_attempt(session, Read::Identity, 2, 2);
     session.send(PodxtRequest::Identity)
 }
 
@@ -309,12 +347,21 @@ pub(super) fn read_stored_tone_observing<L: Link>(
         check_stop()?;
         if attempt > 1 {
             session.observe_stage(Stage::Retry, Outcome::Started);
+            session.observe_podxt(
+                Fact::Retry {
+                    read: Read::StoredTone,
+                    reason: RetryReason::Timeout,
+                    next_attempt: attempt,
+                },
+                Outcome::Started,
+            );
             session.note(format!(
                 "Retrying PODxt stored {} {} (attempt {attempt}/{max_attempts}).",
                 location.kind().name(),
                 location.label(),
             ));
         }
+        observe_attempt(session, Read::StoredTone, attempt, max_attempts);
         let tone = read_stored_attempt(
             session,
             location,
@@ -409,7 +456,10 @@ fn wait_for_stored<L: Link>(
                 {
                     match EditBuffer::parse(frame) {
                         Ok(reply) => tone = Some(reply),
-                        Err(error) => issue = Err(error),
+                        Err(error) => {
+                            session.observe_reply_class(Outcome::Incomplete, ReplyKind::PodxtTone);
+                            issue = Err(error);
+                        }
                     }
                     // A retried address can have more than one request in
                     // flight. Remain on that address through the full reply
@@ -428,9 +478,17 @@ fn wait_for_stored<L: Link>(
                     saw_marker = true;
                 }
                 Event::Sysex(frame) => {
+                    let kind = ReplyKind::sysex(&frame);
+                    let outcome = if kind == ReplyKind::PodxtTone && !is_edit_buffer(&frame) {
+                        Outcome::Incomplete
+                    } else {
+                        Outcome::Rejected
+                    };
+                    session.observe_reply_class(outcome, kind);
                     issue = Err(format!("Unexpected SysEx reply: {}", hex(&frame)));
                 }
                 Event::Short(message) if message[0] & 0xf0 == 0xc0 => {
+                    session.observe_reply_class(Outcome::Rejected, ReplyKind::ProgramChange);
                     issue = Err(format!("Unexpected program change: {}", hex(&message)));
                 }
                 Event::Short(_) => {}
@@ -474,6 +532,12 @@ pub(super) fn wait_tone<L: Link>(
     request: PodxtRequest,
     window: Duration,
 ) -> Result<Option<Vec<u8>>, String> {
+    let read = if matches!(request, PodxtRequest::Stored(_)) {
+        Read::StoredTone
+    } else {
+        Read::CurrentTone
+    };
+    observe_attempt(session, read, 1, 1);
     session.send(request)?;
     match session.wait_for(window, is_edit_buffer, false)? {
         Wait::Found(reply) => Ok(Some(reply)),

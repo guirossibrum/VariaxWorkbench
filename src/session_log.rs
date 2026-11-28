@@ -938,8 +938,9 @@ impl Operation {
     }
 
     pub fn transport(&self, observation: line6_devices::session::Observation) {
+        use line6_devices::family::podxt::diagnostic::Observation as PodxtFact;
         use line6_devices::family::variax::diagnostic::Operation as VariaxOperation;
-        use line6_devices::session::{Outcome, RequestKind, Stage};
+        use line6_devices::session::{Outcome, ReplyKind, RequestKind, Stage};
         if transport::routine_podxt_addressed_poll(&observation) {
             return;
         }
@@ -949,9 +950,24 @@ impl Operation {
                 Severity::Warn
             }
             Outcome::Sent
-                if self.endpoint == Endpoint::Variax
-                    && observation.stage == Stage::Send
-                    && observation.request_kind == Some(RequestKind::Identity) =>
+                if observation.stage == Stage::Send
+                    && matches!(
+                        (self.endpoint, observation.request_kind),
+                        (
+                            Endpoint::Variax | Endpoint::Podxt,
+                            Some(RequestKind::Identity)
+                        ) | (
+                            Endpoint::Podxt,
+                            Some(RequestKind::PodxtStoreTone | RequestKind::PodxtStoreCommit)
+                        )
+                    ) =>
+            {
+                Severity::Info
+            }
+            Outcome::Reply
+                if self.endpoint == Endpoint::Podxt
+                    && observation.stage == Stage::WaitForReply
+                    && observation.reply_kind == Some(ReplyKind::PodxtStoreAck) =>
             {
                 Severity::Info
             }
@@ -959,6 +975,7 @@ impl Operation {
                 if matches!(
                     observation.stage,
                     Stage::Retry
+                        | Stage::Podxt(PodxtFact::Retry { .. } | PodxtFact::Bank { .. })
                         | Stage::Variax(line6_devices::family::variax::diagnostic::Observation {
                             retry: true,
                             ..
@@ -972,6 +989,7 @@ impl Operation {
                     observation.stage,
                     Stage::Open
                         | Stage::Release
+                        | Stage::Podxt(PodxtFact::Verify { .. })
                         | Stage::Variax(line6_devices::family::variax::diagnostic::Observation {
                             operation: VariaxOperation::Preflight
                                 | VariaxOperation::LibrarySweep

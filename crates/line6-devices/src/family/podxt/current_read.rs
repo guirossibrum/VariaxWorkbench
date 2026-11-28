@@ -1,5 +1,7 @@
 //! Retry policy for an isolated, unaddressed PODxt Live edit-buffer read.
 
+use super::diagnostic::{Observation as Fact, Read, RetryReason};
+use super::procedures::observe_attempt;
 use super::{
     EDIT_BUFFER_LEN, EditBuffer, Link, PODXT_LIVE_MEMBER, PodxtRequest, Session, WINDOW, remaining,
 };
@@ -9,7 +11,7 @@ use crate::{
 };
 use std::time::Duration;
 
-const ATTEMPTS: usize = 3;
+const ATTEMPTS: u8 = 3;
 const DRAIN: Duration = Duration::from_millis(300);
 pub(super) const TONE_HEADER: &[u8] = &[0xf0, 0, 1, 0x0c, 3, 0x74];
 
@@ -54,6 +56,7 @@ pub fn read_verified_current_tone<L: Link>(
         }
         // A failed transport write may still have reached the device.
         *outstanding = true;
+        observe_attempt(session, Read::CurrentTone, attempt, ATTEMPTS);
         session.send(PodxtRequest::EditBuffer)?;
         let started = session.link.elapsed();
         session.observe_stage(Stage::WaitForReply, Outcome::Started);
@@ -66,7 +69,9 @@ pub fn read_verified_current_tone<L: Link>(
             let events = session.poll(left.min(POLL))?;
             check_stop()?;
             let mut issue = Ok(());
+            let mut rejected_kind = None;
             for event in events.into_iter().flatten() {
+                let kind = ReplyKind::classify(&event);
                 match event {
                     Event::Sysex(frame) if frame.starts_with(TONE_HEADER) => {
                         if reply.is_some() {
@@ -103,11 +108,14 @@ pub fn read_verified_current_tone<L: Link>(
                         }
                     }
                 }
+                if issue.is_err() && rejected_kind.is_none() {
+                    rejected_kind = Some(kind);
+                }
             }
-            if issue.is_err() {
+            if let Some(kind) = rejected_kind {
                 session.observe_reply(
                     Outcome::Rejected,
-                    None,
+                    Some(kind),
                     Some(session.link.elapsed().saturating_sub(started)),
                 );
             }
@@ -132,6 +140,11 @@ pub fn read_verified_current_tone<L: Link>(
                     observe_pending(session, &check_stop, end, true, &mut observe, &mut changed)?;
                 }
                 if session.assembler.partial_sysex().is_some() {
+                    session.observe_reply(
+                        Outcome::Incomplete,
+                        Some(ReplyKind::PodxtTone),
+                        Some(session.link.elapsed().saturating_sub(started)),
+                    );
                     return Err("An unfinished SysEx followed the PODxt tone reply.".into());
                 }
                 session.observe_reply(
@@ -191,6 +204,18 @@ pub fn read_verified_current_tone<L: Link>(
             session.assembler.discard_partial_sysex();
         }
         session.observe_stage(Stage::Retry, Outcome::Started);
+        session.observe_podxt(
+            Fact::Retry {
+                read: Read::CurrentTone,
+                reason: if outcome == Outcome::Timeout {
+                    RetryReason::Timeout
+                } else {
+                    RetryReason::Incomplete
+                },
+                next_attempt: attempt + 1,
+            },
+            Outcome::Started,
+        );
         session.note(format!(
             "Retrying PODxt EditBuffer (attempt {}/{ATTEMPTS}): {reason}",
             attempt + 1
@@ -237,6 +262,7 @@ fn observe_pending<L: Link>(
         for event in events.into_iter().flatten() {
             if matches!(&event, Event::Sysex(frame) if frame.starts_with(TONE_HEADER)) {
                 if guarding {
+                    session.observe_reply_class(Outcome::Rejected, ReplyKind::PodxtTone);
                     issue = Err(
                         "An extra PODxt tone reply arrived after the retry. The tone is ambiguous."
                             .into(),
@@ -245,6 +271,7 @@ fn observe_pending<L: Link>(
             } else if let Err(error) =
                 observe_event(&event, session.link.elapsed(), false, observe, changed)
             {
+                session.observe_reply_class(Outcome::Rejected, ReplyKind::classify(&event));
                 issue = Err(error);
             }
         }

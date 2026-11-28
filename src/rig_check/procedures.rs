@@ -6,7 +6,7 @@
 
 use super::approvals;
 use super::catalogue::StepId;
-use super::diagnostics::{self, Procedure};
+use super::diagnostics::{self, Procedure, Route};
 use super::practice::{PROGRAM_WORDS, Program};
 use super::record::Mode;
 use super::runner::{Ctx, Progress};
@@ -147,17 +147,26 @@ pub fn with_podxt_progress<T>(
     let stopping = || op.borrow().stop_requested();
     let progress = |update| op.borrow_mut().progress(update);
     let quarantine = &mut ctx.data.podxt_reply_quarantine;
-    let result = if let Some(PodxtReplyQuarantine::Unresolved(source)) = *quarantine {
-        Err(podxt_unresolved(source))
+    let route = if ctx.port.direct_usb() {
+        Route::DirectUsb
+    } else if ctx.mode == Mode::Practice {
+        Route::Simulated
+    } else if cfg!(target_os = "linux") {
+        Route::RawMidi
     } else {
-        ctx.port.podxt(step).and_then(|link| {
-            let mut session = Session::new(link, &policy, &mut lines);
-            if quarantine.is_some() {
-                clear_podxt_quarantine(&mut session, quarantine)?;
-            }
-            body(&mut session, &stopping, &progress)
-        })
+        Route::Unavailable
     };
+    let result = diagnostics::podxt(Procedure::Podxt, route, || {
+        if let Some(PodxtReplyQuarantine::Unresolved(source)) = *quarantine {
+            return Err(podxt_unresolved(source));
+        }
+        let link = ctx.port.podxt(step)?;
+        let mut session = Session::new(link, &policy, &mut lines);
+        if quarantine.is_some() {
+            clear_podxt_quarantine(&mut session, quarantine)?;
+        }
+        body(&mut session, &stopping, &progress)
+    });
     absorb(ctx, lines);
     result
 }

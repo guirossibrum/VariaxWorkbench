@@ -46,7 +46,7 @@ the records.
 | Buttons | The HD500X, PODxt, Workbench, Device Check and Rig Check decision inventories below | Other family editor controls and remaining Rig Check interactions |
 | Switches | Shared tuning Enable and Lock and pickup enable, HD500X effect enable offline and individually identified PODxt Live, staged and file stage switches | Other switches and toggles in the family editors and tools |
 | Dials and sliders | Shared tuning fields and neck slider, pickup position and angle, tuner display choice, HD500X slot, index and parameter sliders and individually identified PODxt Live, staged and file stage dials and choices. Live batches correlate queued values, coalescing, dispatch and checked outcomes | Other editor dials and sliders |
-| Device | Device Check consent and stage lifecycle, backup and tone consent, picker, workers and checked release, Variax step 3, and Workbench's automatic Linux/macOS detection and startup operations. Shared Session and checked native transport boundaries supply bounded exchange and cleanup events where the caller installs a trace | Individual USB transfers, optional WinMM candidate diagnostics, scripted PODxt Rig Check procedure coverage and owner-run native acceptance. Rig Check Variax coverage is listed below |
+| Device | Device Check consent and stage lifecycle, backup and tone consent, picker, workers and checked release, Variax step 3, and Workbench's automatic Linux/macOS detection and startup operations. Shared Session and checked native transport boundaries supply bounded exchange and cleanup events where the caller installs a trace | Individual USB transfers, optional WinMM candidate diagnostics, remaining Rig Check device operations and owner-run native acceptance. Rig Check coverage is listed below |
 | PODxt editor and family | Checked and covered-cache recall, current-tone reads, Live entry, Follow, staged Apply and Undo, draft replay, tuner, tone bank and full library, diagnostics reads, and Store. Editor operations correlate typed exchanges and the available route or checked release evidence | Native owner verification and packaged acceptance |
 
 PODxt recall records zero-based Program Change indices. The addressed path records saved-slot evidence from the checked link. A mismatch can include a name-change flag, bounded CC numbers and values with their classification, and opaque offsets with XOR masks. The editor records device-buffer draft provenance after checked release and before attempting continuation. On a retained Linux or macOS receiver, recall records verified cached-slot evidence after channel and edited-state confirmation on that receiver. The separate `retained_route` evidence records the decision to leave the receiver open. If a proposed cache becomes unusable before selection, `cache_unavailable` precedes checked addressed-slot evidence. The correlation contains one Program Change and four global queries. A successful retained selection keeps the descriptor open, so it has no checked-release record. Preset names and draft bytes stay in the editor. Live control values use the existing PODxt encoding and report the verified value after release. Repeated input for an identical pending value adds no queue event.
@@ -218,8 +218,9 @@ comparison and mockup generation exit without starting a session log.
 
 `rig_check` records identify practice or real mode, runner phase and catalogue
 step where applicable. A catalogue attempt has one operation ID. Checked port
-boundaries and observed Variax exchanges point to it using `parent_operation`.
-The port records the logical direct USB or relayed USB route. Native transport
+boundaries and observed PODxt and Variax exchanges point to it using
+`parent_operation`. The port records logical direct USB, relayed USB, raw
+MIDI or simulated routes. Native transport
 records can carry a more specific route. INFO and higher levels preserve
 stage admission and results, claim and checked release, retries, cancellation,
 and Variax preflight, sweep and preset return under TRACE queue pressure.
@@ -230,17 +231,28 @@ paths, raw transport data, and report-only comparisons and evidence.
 
 | Entry points | Recorded coverage |
 | --- | --- |
-| Runner, port and Variax session wrapper | Admission, refused or skipped stage outcomes, cancellation, claimed or reused link, and checked open/release. |
+| Runner, port and device session wrappers | Admission, refused or skipped stage outcomes, cancellation, claimed or reused link, and checked open/release. |
+| PODxt identity and reads | Identity and current tone, playing-channel query, Channel 1A, editor Get and the 299-entry sweep across tones, amp setups and FX setups. Steps use their existing attempt budgets. Retry facts carry the next attempt and the timeout, incomplete reply or orphan-tail reason. The separate one-bank step was retired in #277. |
+| PODxt store and checked release | Backup and slot preflight, confirmation choice, store and commit sends, acknowledgement or timeout, slot read-back and final verification. On direct USB, checked PODxt release is correlated to the stage that caused the interface change or cleanup. |
 | Variax identity, program, settings and library reads | Existing identity and startup checks, current and selected reads, family sweep, original-preset return and verification. |
 | Guided selector, knobs and VDI recovery | Follow categories, whether the expected change was seen, and disconnect and re-verification outcomes. |
 | Variax audition, live edit, save and Sync | Family upload and readback, save preflight and reopen, typed confirmation result, acknowledgement or silent timeout, restore and Sync. |
 | Firmware evidence, continuation, pending recovery and rig guard | Stage results, read-only revalidation and recovery, final checks and release. |
 
-Fake relayed and direct USB runs compare the outgoing sequence, simulated
-elapsed time, confirmation cards and rendered report with logging enabled and
-disabled. The report comparison fixes its wall-clock fields. The scripted
+PODxt transport events carry typed request and reply classes. The optional
+stored-read end marker has its own received class, including when a packet
+also finishes a dump. The library sweep keeps logical sends and replies and
+omits routine packet fragments to preserve space for later stages. Its bank
+boundaries, retry decisions, verification and checked release are retained
+at INFO or higher.
+
+Fake relayed and direct USB runs compare the outgoing sequence, each transport write and
+its simulated timestamp, total elapsed time, confirmation cards and rendered
+report with logging enabled and disabled. The report comparison fixes its wall-clock fields. The scripted
 failures exercise identity retry, timeout, cancellation and checked release,
 including release failure with the WARN filter. A scripted run holds the
 writer while TRACE saturates the queue, then verifies correlated milestones
-and per-severity drop counts. PODxt Rig Check procedure transport coverage,
-packaged acceptance and owner-run hardware verification are pending.
+and per-severity drop counts. PODxt fixtures exercise current-tone retry,
+both packet shapes of the optional end marker, rejected replies, cancellation,
+the bank sweep, verified and silent stores, and checked release success and
+failure. Packaged acceptance and owner-run hardware verification are pending.

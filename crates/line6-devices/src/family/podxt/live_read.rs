@@ -4,8 +4,8 @@
 
 use super::current_read::TONE_HEADER;
 use super::procedures::{
-    StoredRead, missing_identity_reply, observe_optional_reply, read_stored_tone_observing,
-    resend_identity,
+    StoredRead, missing_identity_reply, observe_attempt, observe_optional_reply,
+    read_stored_tone_observing, resend_identity,
 };
 use super::*;
 use crate::midi::Event;
@@ -350,6 +350,7 @@ impl<L: Link> Reader<'_, '_, L> {
             self.session.poll(POLL)?;
         }
         self.check_cancel()?;
+        observe_attempt(self.session, Read::Identity, 1, 2);
         self.session.send(PodxtRequest::Identity)?;
         let mut started = self.session.link.elapsed();
         self.session

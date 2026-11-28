@@ -2,6 +2,7 @@
 
 use super::catalogue::StepId;
 use super::computer::{self, UsbView};
+use super::diagnostics::{self, PodxtCheck, Status};
 use super::differences::{self, Severity};
 use super::evidence;
 use super::podxt_reads::with_current_tone;
@@ -405,9 +406,18 @@ fn podxt_identity(ctx: &mut Ctx<'_>) -> Result<(), String> {
         || identity.family != podxt::IDENTITY_FAMILY
         || identity.member != podxt::PODXT_LIVE_MEMBER
     {
+        diagnostics::podxt_verification(PodxtCheck::LiveIdentity, Status::Failed);
         return Err("The reply is not the identity of a PODxt Live.".into());
     }
     let verified = podxt::check_live_identity(&identity).is_ok();
+    diagnostics::podxt_verification(
+        PodxtCheck::LiveIdentity,
+        if verified {
+            Status::Passed
+        } else {
+            Status::UnverifiedDevice
+        },
+    );
     let model = podxt::member_name(identity.member);
     if let Some(root) = &ctx.data.evidence_dir {
         let folder = ctx.rec.evidence_folder("podxt-identity");
@@ -544,23 +554,25 @@ fn podxt_library(ctx: &mut Ctx<'_>) -> Result<(), String> {
     }
     let hash = ctx.rec.checksum("PODxt library (299 dumps)", &all);
     ctx.rec.note(format!("Library SHA-256 {hash}"));
-    match &library.after {
-        Ok(after)
-            if differences::tone(
-                ctx.rec,
-                "Current PODxt tone before and after backup",
-                &library.before.raw,
-                &after.raw,
-                Severity::Stop,
-                true,
-            ) == 0 =>
-        {
-            ctx.rec
-                .show("The playing tone is unchanged after the library read.")
-        }
-        Ok(_) => return Err("The playing tone changed during the library read.".into()),
-        Err(error) => return Err(format!("The closing current-tone read failed: {error}")),
+    let after = library.after.as_ref().map_err(|error| {
+        diagnostics::podxt_verification(PodxtCheck::LibraryPlayingTone, Status::NotObserved);
+        format!("The closing current-tone read failed: {error}")
+    })?;
+    let unchanged = differences::tone(
+        ctx.rec,
+        "Current PODxt tone before and after backup",
+        &library.before.raw,
+        &after.raw,
+        Severity::Stop,
+        true,
+    ) == 0;
+    if !unchanged {
+        diagnostics::podxt_verification(PodxtCheck::LibraryPlayingTone, Status::Failed);
+        return Err("The playing tone changed during the library read.".into());
     }
+    diagnostics::podxt_verification(PodxtCheck::LibraryPlayingTone, Status::Passed);
+    ctx.rec
+        .show("The playing tone is unchanged after the library read.");
     // The backup in the shared library's own format, so step 5.2 can verify
     // it with the same code as the editor. Practice mode without an evidence
     // folder uses a private temporary folder.

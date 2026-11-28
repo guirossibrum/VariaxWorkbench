@@ -3,7 +3,7 @@ use crate::rig_check::catalogue::StepId;
 use crate::rig_check::procedures::{Lines, PODXT_CHANNEL, StepPolicy};
 use crate::rig_check::record::Mode;
 use line6_devices::session::{Link, Path, Request, Session};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
@@ -92,10 +92,47 @@ fn retries_the_same_request_after_an_incomplete_reply() {
     short.truncate(40);
     short.push(0xf7);
     let good = frame(2);
-    let (result, link, log, outstanding) = exercise(
-        vec![vec![(ms(10), short)], vec![(ms(20), good.clone())]],
-        Duration::MAX,
+    let execute = || {
+        exercise(
+            vec![vec![(ms(10), short.clone())], vec![(ms(20), good.clone())]],
+            Duration::MAX,
+        )
+    };
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let captured = events.clone();
+    let (result, link, log, outstanding) = line6_devices::session::with_observer(
+        Rc::new(move |observation| captured.borrow_mut().push(observation)),
+        execute,
     );
+    let (plain, plain_link, plain_log, plain_outstanding) = execute();
+    assert_eq!(result, plain);
+    assert_eq!(link.writes, plain_link.writes);
+    assert_eq!(link.elapsed(), plain_link.elapsed());
+    assert_eq!(log, plain_log);
+    assert_eq!(outstanding, plain_outstanding);
+    use line6_devices::session::{Outcome, ReplyKind, Stage};
+    use podxt::diagnostic::{Observation, Read, RetryReason};
+    let events = events.borrow();
+    let incomplete = events
+        .iter()
+        .find(|event| {
+            event.stage == Stage::WaitForReply
+                && event.outcome == Outcome::Incomplete
+                && event.reply_kind == Some(ReplyKind::PodxtTone)
+        })
+        .unwrap();
+    let retry = events
+        .iter()
+        .find(|event| {
+            event.stage
+                == Stage::Podxt(Observation::Retry {
+                    read: Read::CurrentTone,
+                    reason: RetryReason::Incomplete,
+                    next_attempt: 2,
+                })
+        })
+        .unwrap();
+    assert_eq!(retry.sequence, incomplete.sequence);
     assert_eq!(result.unwrap().raw, good);
     assert_eq!(link.writes, vec![PodxtRequest::EditBuffer.bytes(); 2]);
     assert!(!outstanding);

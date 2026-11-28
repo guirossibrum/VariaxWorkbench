@@ -1,6 +1,7 @@
 //! Bounded PODxt current-tone reads for 2.2 and 7.4, and the independent
 //! comparison of 2.3's channel 1A with the library backup from 2.5.
 
+use super::diagnostics::{self, PodxtCheck, Status};
 use super::differences::{self, Severity};
 use super::procedures::{
     DynSession, PODXT_LIBRARY, PodxtReplyQuarantine, podxt_read_stored, with_podxt_progress,
@@ -42,8 +43,10 @@ pub(super) fn with_current_tone<T>(
         let (reply, _) = podxt::listen(session, Duration::ZERO)?;
         check_stop(stopping)?;
         if Identity::parse(&reply).as_ref() != Some(&expected) {
+            diagnostics::podxt_verification(PodxtCheck::SameIdentity, Status::Failed);
             return Err("PODxt Live identity changed since step 2.1. Start a new run.".into());
         }
+        diagnostics::podxt_verification(PodxtCheck::SameIdentity, Status::Passed);
         session.assembler = Default::default();
         let tone = read_current_tone(session, stopping, &mut outstanding)?;
         after_tone(session, tone)
@@ -149,10 +152,12 @@ pub fn compare_with_backup(ctx: &mut Ctx<'_>) -> Result<(), String> {
             .note("Channel 1A: the earlier read lost its reply (not a content difference)."),
         (Ok(_), None) => ctx.rec.note("Channel 1A: not in the backup."),
         (Ok(read), Some(backup)) if read.raw == backup.raw => {
+            diagnostics::podxt_verification(PodxtCheck::ChannelAgainstLibrary, Status::Passed);
             ctx.rec
                 .note("Channel 1A: the earlier read matches the backup byte for byte.");
         }
         (Ok(read), Some(backup)) => {
+            diagnostics::podxt_verification(PodxtCheck::ChannelAgainstLibrary, Status::Failed);
             differences::tone(
                 ctx.rec,
                 "Channel 1A stored reads",
