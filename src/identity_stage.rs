@@ -17,7 +17,11 @@ use crate::firmware_notice::FirmwareNotice;
 use crate::midi::Identity;
 use crate::read_session::IDENTITY_REQUEST;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+    mpsc,
+};
 use std::time::Duration;
 
 /// PODxt Live bridge product, from the published 2026-11-14 identity shape.
@@ -215,6 +219,12 @@ enum CancelPoint {
     Alternate,
 }
 
+#[derive(Clone, Debug)]
+struct ReleasePause {
+    entered: mpsc::Sender<()>,
+    resume: Arc<Mutex<mpsc::Receiver<()>>>,
+}
+
 /// In-memory stand-in for interface 1. Detach, claim, and the alternate
 /// setting are separate steps. Replies are delivered one poll at a time.
 /// A reply scheduled with [`ScriptedIdentity::arrive_after_first`] is not in
@@ -246,6 +256,7 @@ pub struct ScriptedIdentity {
     fail_claim: bool,
     fail_alternate: bool,
     fail_release: bool,
+    release_pause: Option<ReleasePause>,
     fail_reattach: bool,
     cancel_at: Option<CancelPoint>,
 }
@@ -276,6 +287,7 @@ impl ScriptedIdentity {
             fail_claim: false,
             fail_alternate: false,
             fail_release: false,
+            release_pause: None,
             fail_reattach: false,
             cancel_at: None,
         }
@@ -313,6 +325,20 @@ impl ScriptedIdentity {
 
     pub fn fail_alternate(mut self) -> Self {
         self.fail_alternate = true;
+        self
+    }
+
+    /// Let a fixture hold the in-memory interface at checked release. The
+    /// bounded wait also lets a failing frame test return and report its failure.
+    pub fn with_release_pause(
+        mut self,
+        entered: mpsc::Sender<()>,
+        resume: mpsc::Receiver<()>,
+    ) -> Self {
+        self.release_pause = Some(ReleasePause {
+            entered,
+            resume: Arc::new(Mutex::new(resume)),
+        });
         self
     }
 
@@ -479,7 +505,16 @@ impl IdentityTransport for ScriptedIdentity {
     fn release_interface(&mut self) -> Result<(), IdentityFailure> {
         self.bump();
         self.release_attempted = true;
-        if self.fail_release {
+        let resumed = self.release_pause.take().is_none_or(|pause| {
+            pause.entered.send(()).is_ok()
+                && pause
+                    .resume
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(5))
+                    .is_ok()
+        });
+        if self.fail_release || !resumed {
             self.release_failed = true;
             return Err(IdentityFailure::CleanupFailed);
         }

@@ -5,8 +5,10 @@ use variax_workbench::ui::{assets, chrome, connections, theme};
 
 mod connection_inventory;
 mod detect;
+mod device_check_stage;
 mod session_log_panel;
 pub(super) use connection_inventory::ConnectionInventory;
+pub(super) use device_check_stage::DeviceCheckStage;
 pub(super) use session_log_panel::SessionLogPanel;
 #[cfg(test)]
 mod detection_tests;
@@ -54,8 +56,12 @@ impl Workbench {
             tone_channel: "1A".into(),
             tone_rx: None,
             device_check_step_two_saved: false,
-            device_check: Self::new_device_check(),
+            device_check: Some(Self::new_device_check()),
+            device_check_stage: None,
+            #[cfg(test)]
+            device_check_before_stage: None,
             device_check_focus: None,
+            last_stage_yes_click: None,
             recorder: recording::Panel::new(),
             #[cfg(test)]
             pending_buttons: HashMap::new(),
@@ -220,7 +226,7 @@ impl Workbench {
                     } else {
                         self.note_sanitized_report_save(&path);
                     }
-                } else if restart && self.device_check.identification_timed_out() {
+                } else if restart && self.device_check().identification_timed_out() {
                     self.device_check_notice =
                         "Report save canceled. Device Check is still stopped at step 2.".into();
                 }
@@ -344,19 +350,17 @@ impl Workbench {
     }
 
     fn advance_close(&mut self, ctx: &egui::Context) {
-        let Some(request) = &self.close_request else {
-            return;
-        };
-        if matches!(request, CloseRequest::Quit { .. }) {
+        if matches!(self.close_request, Some(CloseRequest::Quit { .. })) {
             self.inventory_refresh.discard();
             self.cancel_full_backup();
             let identity_busy = self
                 .detection
                 .as_mut()
                 .is_some_and(DetectionService::cancel_for_quit);
+            let check_busy = self.close_running_device_check();
             let was_waiting = self.waiting_for_hardware;
             self.waiting_for_hardware =
-                identity_busy || self.backup_rx.is_some() || self.tone_rx.is_some();
+                identity_busy || self.backup_rx.is_some() || self.tone_rx.is_some() || check_busy;
             if self.waiting_for_hardware {
                 self.shell_status =
                     "Waiting for the device operation to finish before quitting.".into();
@@ -370,6 +374,9 @@ impl Workbench {
                 self.shell_status.clear();
             }
         }
+        let Some(request) = &self.close_request else {
+            return;
+        };
         let mut target = None;
         for entry in &mut self.tabs.entries {
             let consider = match request {

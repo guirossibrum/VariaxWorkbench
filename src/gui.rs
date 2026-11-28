@@ -318,8 +318,12 @@ struct Workbench {
     /// True only after the step 2 report from this session was saved. A later
     /// answer of step 2 clears it. Restarting for the G1 check requires it.
     device_check_step_two_saved: bool,
-    device_check: ProbeSession<RigBackend>,
+    device_check: Option<ProbeSession<RigBackend>>,
+    device_check_stage: Option<shell::DeviceCheckStage>,
+    #[cfg(test)]
+    device_check_before_stage: Option<Box<dyn FnOnce() + Send>>,
     device_check_focus: Option<Stage>,
+    last_stage_yes_click: Option<Pos2>,
     #[cfg(test)]
     pending_buttons: HashMap<&'static str, Rect>,
     #[cfg(test)]
@@ -463,11 +467,17 @@ impl Workbench {
         ProbeSession::new(RigBackend::ThisComputer(rig))
     }
 
+    fn device_check(&self) -> &ProbeSession<RigBackend> {
+        self.device_check
+            .as_ref()
+            .expect("the Device Check stage worker owns the session until it finishes")
+    }
+
     fn restart_device_check(&mut self) {
         #[cfg(not(test))]
         let probe = Self::new_device_check();
         #[cfg(test)]
-        let probe = ProbeSession::new(match self.device_check.backend() {
+        let probe = ProbeSession::new(match self.device_check().backend() {
             RigBackend::ThisComputer(rig) => {
                 RigBackend::ThisComputer(HostRig::new(rig.reader().clone()))
             }
@@ -475,8 +485,9 @@ impl Workbench {
                 RigBackend::Simulated(device_probe::SimulatedRig::new(rig.scenario()))
             }
         });
-        self.device_check = probe;
+        self.device_check = Some(probe);
         self.device_check_focus = None;
+        self.last_stage_yes_click = None;
         self.device_check_step_two_saved = false;
         self.device_check_notice.clear();
     }
@@ -484,9 +495,9 @@ impl Workbench {
     /// Saves the sanitized report only. A failure is shown as a fixed phrase
     /// and does not answer or rerun a stage.
     fn note_sanitized_report_save(&mut self, path: &Path) {
-        self.device_check_notice = match self.device_check.save_sanitized_report(path) {
+        self.device_check_notice = match self.device_check().save_sanitized_report(path) {
             Ok(()) => {
-                if self.device_check.identification_answered() {
+                if self.device_check().identification_answered() {
                     self.device_check_step_two_saved = true;
                 }
                 "Steps 1–2 report saved.".into()
@@ -532,7 +543,16 @@ impl Workbench {
         self.detection
             .iter()
             .flat_map(DetectionService::firmware_notices)
-            .chain(self.device_check.firmware_notice())
+            .chain(
+                self.device_check
+                    .as_ref()
+                    .and_then(ProbeSession::firmware_notice)
+                    .or_else(|| {
+                        self.device_check_stage
+                            .as_ref()
+                            .and_then(|job| job.firmware_notice)
+                    }),
+            )
     }
 
     fn firmware_unverified(&self, device: FirmwareDevice) -> bool {
@@ -743,6 +763,53 @@ impl Workbench {
         }
     }
 
+    fn device_check_yes_clicked(&mut self, yes: &egui::Response, repeated_key: bool) -> bool {
+        if !yes.clicked() {
+            return false;
+        }
+        if yes.clicked_by(egui::PointerButton::Primary) {
+            let pos = yes.interact_pointer_pos();
+            // egui counts successive clicks across widgets. Reject only a
+            // repeat of the previous Yes gesture at the same pointer spot.
+            if (yes.double_clicked() || yes.triple_clicked())
+                && pos
+                    .zip(self.last_stage_yes_click)
+                    .is_some_and(|(pos, last)| pos.distance(last) <= 6.0)
+            {
+                return false;
+            }
+            self.last_stage_yes_click = pos;
+        } else if repeated_key {
+            return false;
+        } else {
+            self.last_stage_yes_click = None;
+        }
+        true
+    }
+
+    fn device_check_frame(ctx: &egui::Context) -> egui::Window<'static> {
+        // Reserve the top-bar offset. egui accounts for the window title
+        // within these bounds, then the scroll area can shrink to its content.
+        let mut bounds = ctx.content_rect().shrink(8.0);
+        bounds.min.y = (bounds.min.y + 48.0).min(bounds.max.y);
+        // The title bar grows with the 32px target and the theme margin. Keep the
+        // frame margin at egui's 6 so this window still ends inside a short screen.
+        let frame = egui::Frame::new()
+            .fill(theme::RAISED)
+            .stroke(egui::Stroke::new(1.0_f32, theme::LINE))
+            .corner_radius(theme::RADIUS_PANEL)
+            .inner_margin(egui::Margin::same(6))
+            .shadow(ctx.style().visuals.window_shadow);
+        egui::Window::new("Device check")
+            .collapsible(false)
+            .resizable(false)
+            .frame(frame)
+            .default_width(640.0)
+            .min_height(bounds.height())
+            .constrain_to(bounds)
+            .anchor(egui::Align2::CENTER_TOP, egui::Vec2::ZERO)
+    }
+
     fn device_check_window(&mut self, ctx: &egui::Context) {
         self.poll_backup(ctx);
         self.poll_tone(ctx);
@@ -754,10 +821,14 @@ impl Workbench {
             self.device_check_buttons.retain(|id, _| *id == "open");
             self.device_check_button_ids.clear();
         }
+        if self.device_check_stage.is_some() {
+            self.device_check_running_window(ctx);
+            return;
+        }
         let pod_unverified = self.firmware_unverified(FirmwareDevice::Podxt);
         let variax_backup_blocked = self.backup_firmware_blocked(BackupChoice::Variax);
         let mut notices: Vec<_> = self.firmware_notices().collect();
-        let staged_notice = self.device_check.firmware_notice();
+        let staged_notice = self.device_check().firmware_notice();
         notices.retain(|notice| Some(*notice) != staged_notice);
         if self
             .backup_choice
@@ -774,12 +845,12 @@ impl Workbench {
         let mut verify_g1 = false;
         let mut save_report = false;
         let mut backup = None;
-        let timed_out = self.device_check.identification_timed_out();
+        let timed_out = self.device_check().identification_timed_out();
         let mut draw = |ui: &mut egui::Ui, app: &mut Self| {
             if app.has_prompt() || app.picker.is_open() {
                 ui.disable();
             }
-            if app.device_check.mode() == ProbeMode::ThisComputer
+            if app.device_check().mode() == ProbeMode::ThisComputer
                 && let Some(notice) = device_check_platform_notice()
             {
                 ui.label(notice);
@@ -819,9 +890,9 @@ impl Workbench {
             }
             ui.separator();
             for stage in Stage::LADDER {
-                let status = app.device_check.status(stage);
-                let waiting = app.device_check.awaiting() == Some(stage);
-                let unavailable = app.device_check.locked(stage);
+                let status = app.device_check().status(stage);
+                let waiting = app.device_check().awaiting() == Some(stage);
+                let unavailable = app.device_check().locked(stage);
                 let gate_locked = hardware_gates::is_locked(stage.gate());
                 let (mark, colour, state) = match status {
                     StageStatus::Passed => ("✔", theme::OK, status.label()),
@@ -862,7 +933,7 @@ impl Workbench {
                     ui.label(egui::RichText::new(state).size(theme::STATUS).color(colour));
                 });
                 if !(timed_out && stage == Stage::Identification)
-                    && let Some(detail) = app.device_check.detail(stage)
+                    && let Some(detail) = app.device_check().detail(stage)
                 {
                     ui.indent(("device-check-detail", stage.number()), |ui| {
                         ui.label(detail);
@@ -876,7 +947,7 @@ impl Workbench {
                 }
             });
             ui.separator();
-            if let Some(stage) = app.device_check.awaiting() {
+            if let Some(stage) = app.device_check().awaiting() {
                 ui.heading(format!("Step {}: {}", stage.number(), stage.title()));
                 ui.strong("What it does");
                 ui.label(stage.action());
@@ -884,34 +955,58 @@ impl Workbench {
                 ui.label(stage.risk());
                 visible.push_str(&format!("\n{}\n{}", stage.action(), stage.risk()));
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    let no = app.device_check_button(ui, "no", "No, stop");
-                    if ui.is_enabled()
-                        && (app.device_check_focus != Some(stage)
-                            || ui.memory(|memory| memory.focused().is_none()))
-                    {
-                        no.request_focus();
-                        if !ui.clip_rect().contains_rect(no.rect) {
-                            no.scroll_to_me_animation(None, egui::style::ScrollAnimation::none());
+                ui.push_id(stage.number(), |ui| {
+                    ui.horizontal(|ui| {
+                        let repeated_key = ui.input(|input| {
+                            input.events.iter().any(|event| {
+                                matches!(
+                                    event,
+                                    egui::Event::Key {
+                                        key: egui::Key::Enter | egui::Key::Space,
+                                        pressed: true,
+                                        repeat: true,
+                                        ..
+                                    }
+                                )
+                            })
+                        });
+                        let no = app.device_check_button(ui, "no", "No, stop");
+                        if ui.is_enabled()
+                            && (app.device_check_focus != Some(stage)
+                                || ui.memory(|memory| memory.focused().is_none()))
+                        {
+                            no.request_focus();
+                            if !ui.clip_rect().contains_rect(no.rect) {
+                                no.scroll_to_me_animation(
+                                    None,
+                                    egui::style::ScrollAnimation::none(),
+                                );
+                            }
+                            app.device_check_focus = Some(stage);
                         }
-                        app.device_check_focus = Some(stage);
-                    }
-                    if no.clicked() {
-                        answer = Some(Consent::No);
-                    }
-                    let yes = device_probe::consent_yes_label(ProbeMode::ThisComputer, stage);
-                    visible.push_str(yes);
-                    let enabled = stage != Stage::SettingsRead || !variax_backup_blocked;
-                    ui.add_enabled_ui(enabled, |ui| {
-                        if app.device_check_button(ui, "yes", yes).clicked() {
-                            answer = Some(Consent::Yes);
+                        if no.clicked()
+                            && (!repeated_key || no.clicked_by(egui::PointerButton::Primary))
+                        {
+                            answer = Some(Consent::No);
                         }
-                    });
+                        let yes = device_probe::consent_yes_label(ProbeMode::ThisComputer, stage);
+                        visible.push_str(yes);
+                        let enabled = (stage != Stage::SettingsRead || !variax_backup_blocked)
+                            && app.backup_rx.is_none()
+                            && app.tone_rx.is_none();
+                        ui.add_enabled_ui(enabled, |ui| {
+                            let yes = app.device_check_button(ui, "yes", yes);
+                            if answer.is_none() && app.device_check_yes_clicked(&yes, repeated_key)
+                            {
+                                answer = Some(Consent::Yes);
+                            }
+                        });
+                    })
                 });
             } else if !timed_out
-                && app.device_check.status(Stage::UsbRecognition) != StageStatus::NotRun
+                && app.device_check().status(Stage::UsbRecognition) != StageStatus::NotRun
             {
-                let outcome = match app.device_check.stopped() {
+                let outcome = match app.device_check().stopped() {
                     Some((stage, _)) => format!(
                         "Stopped at step {}. Nothing further runs; choose Start over to try again.",
                         stage.number()
@@ -1078,8 +1173,8 @@ impl Workbench {
                     });
                 }
             }
-            let report = app.device_check.report();
-            let sanitized = app.device_check.sanitized_report();
+            let report = app.device_check().report();
+            let sanitized = app.device_check().sanitized_report();
             ui.horizontal(|ui| {
                 if app
                     .device_check_button(ui, "copy", "Copy detailed report (#125)")
@@ -1100,7 +1195,7 @@ impl Workbench {
                 save_report = app
                     .device_check_button(ui, "save-report", "Save steps 1–2 report")
                     .clicked();
-                if app.device_check.identification_answered() {
+                if app.device_check().identification_answered() {
                     visible.push_str(device_probe::SAVE_THEN_CHECK_AGAIN);
                     verify_g1 = app
                         .device_check_button(ui, "verify-g1", device_probe::SAVE_THEN_CHECK_AGAIN)
@@ -1118,34 +1213,15 @@ impl Workbench {
             #[cfg(not(test))]
             let _ = visible;
         };
-        // Reserve the top-bar offset. egui accounts for the window title
-        // within these bounds, then the scroll area can shrink to its content.
-        let mut bounds = ctx.content_rect().shrink(8.0);
-        bounds.min.y = (bounds.min.y + 48.0).min(bounds.max.y);
-        // The title bar grows with the 32px target and the theme margin. Keep the
-        // frame margin at egui's 6 so this window still ends inside a short screen.
-        let frame = egui::Frame::new()
-            .fill(theme::RAISED)
-            .stroke(egui::Stroke::new(1.0_f32, theme::LINE))
-            .corner_radius(theme::RADIUS_PANEL)
-            .inner_margin(egui::Margin::same(6))
-            .shadow(ctx.style().visuals.window_shadow);
         let mut timeout_restart = false;
         let mut timeout_save = None;
-        egui::Window::new("Device check")
+        Self::device_check_frame(ctx)
             .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .frame(frame)
-            .default_width(640.0)
-            .min_height(bounds.height())
-            .constrain_to(bounds)
-            .anchor(egui::Align2::CENTER_TOP, egui::Vec2::ZERO)
             .show(ctx, |ui| {
                 if timed_out {
                     ui.add_enabled_ui(!self.has_prompt() && !self.picker.is_open(), |ui| {
                         ui.strong("Step 2 · Variax identity timed out");
-                        if let Some(detail) = self.device_check.detail(Stage::Identification) {
+                        if let Some(detail) = self.device_check().detail(Stage::Identification) {
                             ui.label(detail);
                         }
                         ui.horizontal_wrapped(|ui| {
@@ -1179,30 +1255,17 @@ impl Workbench {
             verify_g1 = retry;
             save_report = !retry;
         }
-        // Close wins over Yes and Start over in this frame.
-        // That only applies before the exchange starts. Once Yes has begun,
-        // `answer` runs the exchange here, on this thread, and nothing in this
-        // window can stop it.
+        // Close and Quit take precedence over consent in the same frame.
         if !open {
-            self.device_check.answer(Consent::Cancel);
-            self.device_check_open = false;
-            self.device_check_focus = None;
-            self.picker.discard_if(|action| {
-                matches!(
-                    action,
-                    PickerAction::SaveReport { .. } | PickerAction::Backup(..)
-                )
-            });
-        } else {
+            self.finish_device_check_close();
+        } else if !self.has_prompt() && !self.permit_close && !self.picker.is_open() {
             if let Some(consent) = answer {
-                let stage = self.device_check.awaiting();
-                self.device_check.answer(consent);
-                if stage == Some(Stage::Identification) {
-                    self.device_check_step_two_saved = false;
-                }
+                self.answer_device_check(ctx, consent);
+                return;
             }
             if let Some(choice) = backup {
                 self.start_backup(ctx, choice);
+                return;
             }
             if verify_g1 || save_report {
                 self.request_picker(
@@ -1214,7 +1277,8 @@ impl Workbench {
                     PickerAction::SaveReport { restart: verify_g1 },
                 );
             } else if restart {
-                if self.device_check.identification_answered() && !self.device_check_step_two_saved
+                if self.device_check().identification_answered()
+                    && !self.device_check_step_two_saved
                 {
                     self.device_check_notice = device_probe::SAVE_BEFORE_RESTART.into();
                 } else {
@@ -1227,7 +1291,7 @@ impl Workbench {
     /// Write the step 2 report, then start a fresh step 1. A failed or
     /// cancelled save leaves the current check in place.
     fn save_step_two_report_then_restart(&mut self, path: &Path) {
-        match self.device_check.save_sanitized_report(path) {
+        match self.device_check().save_sanitized_report(path) {
             Ok(()) => {
                 self.device_check_step_two_saved = true;
                 self.restart_device_check();
@@ -1756,6 +1820,19 @@ mod tests {
         recording_frame(context, app, vec![]);
         recording_frame(context, app, vec![]);
         click_recording_frame(context, app, app.device_check_buttons[id].center());
+        if id == "yes" {
+            finish_device_check_stage(context, app);
+        }
+    }
+
+    fn finish_device_check_stage(context: &egui::Context, app: &mut Workbench) {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while app.device_check_stage.is_some() {
+            assert!(Instant::now() < deadline, "Device Check did not finish");
+            recording_frame(context, app, vec![]);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        recording_frame(context, app, vec![]);
     }
 
     pub(super) fn click_toolbar_tools(context: &egui::Context, app: &mut Workbench) {
@@ -1801,9 +1878,9 @@ mod tests {
 
     fn scripted_device_check_app(scenario: device_probe::Scenario) -> (egui::Context, Workbench) {
         let (context, mut app) = device_check_app();
-        app.device_check = ProbeSession::new(RigBackend::Simulated(
+        app.device_check = Some(ProbeSession::new(RigBackend::Simulated(
             device_probe::SimulatedRig::new(scenario),
-        ));
+        )));
         app.device_check_focus = None;
         // Let the injected session draw its consent buttons and focus No
         // before sending the first keyboard event.
@@ -1813,9 +1890,9 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     fn inject_device_check_tree(app: &mut Workbench, tree: &tempfile::TempDir) {
-        app.device_check = ProbeSession::new(RigBackend::ThisComputer(HostRig::new(
+        app.device_check = Some(ProbeSession::new(RigBackend::ThisComputer(HostRig::new(
             LinuxSysfs::with_root(tree.path()),
-        )));
+        ))));
         app.device_check_focus = None;
     }
 
@@ -1824,7 +1901,7 @@ mod tests {
         let (context, mut app) = scripted_device_check_app(device_probe::Scenario::Connected);
         click_device_check(&context, &mut app, "yes");
         click_device_check(&context, &mut app, "yes");
-        let calls = app.device_check.backend().calls();
+        let calls = app.device_check().backend().calls();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("SECRET-USER-report.txt");
         app.note_sanitized_report_save(&path);
@@ -1836,19 +1913,19 @@ mod tests {
         );
         assert!(!app.device_check_visible.contains("SECRET"));
         assert!(!app.device_check_notice.contains("SECRET"));
-        assert_eq!(app.device_check.backend().calls(), calls);
+        assert_eq!(app.device_check().backend().calls(), calls);
     }
 
     #[test]
     fn device_check_window_opens_on_this_computer_and_declines_by_default() {
         let (context, mut app) = device_check_app();
-        assert_eq!(app.device_check.mode(), ProbeMode::ThisComputer);
+        assert_eq!(app.device_check().mode(), ProbeMode::ThisComputer);
         if let Some(notice) = device_check_platform_notice() {
             assert_eq!(app.device_check_visible, notice);
-            assert!(app.device_check.finished());
+            assert!(app.device_check().finished());
             assert!(!app.device_check_buttons.contains_key("yes"));
             assert!(!app.device_check_buttons.contains_key("no"));
-            assert_eq!(app.device_check.backend().calls(), Default::default());
+            assert_eq!(app.device_check().backend().calls(), Default::default());
             return;
         }
         assert!(
@@ -1865,10 +1942,10 @@ mod tests {
         for _ in 0..5 {
             recording_frame(&context, &mut app, vec![]);
         }
-        assert_eq!(app.device_check.backend().calls(), Default::default());
-        assert!(app.device_check.locked(Stage::ChangeCheck));
+        assert_eq!(app.device_check().backend().calls(), Default::default());
+        assert!(app.device_check().locked(Stage::ChangeCheck));
         if device_probe::live_stage_available(Stage::UsbRecognition) {
-            assert_eq!(app.device_check.awaiting(), Some(Stage::UsbRecognition));
+            assert_eq!(app.device_check().awaiting(), Some(Stage::UsbRecognition));
             assert!(
                 app.device_check_visible
                     .contains(Stage::UsbRecognition.action())
@@ -1879,32 +1956,38 @@ mod tests {
             );
             press_device_check_enter(&context, &mut app);
             assert_eq!(
-                app.device_check.status(Stage::UsbRecognition),
+                app.device_check().status(Stage::UsbRecognition),
                 StageStatus::Stopped
             );
             assert!(app.device_check_visible.contains("Stopped at step 1"));
         } else {
-            assert!(app.device_check.finished());
+            assert!(app.device_check().finished());
             assert!(!app.device_check_buttons.contains_key("yes"));
             assert!(!app.device_check_visible.contains("real device: open"));
         }
-        assert_eq!(app.device_check.backend().calls(), Default::default());
+        assert_eq!(app.device_check().backend().calls(), Default::default());
         assert!(app.variax().read_worker.is_none());
     }
 
+    fn device_check_key(key: egui::Key, pressed: bool, repeat: bool) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat,
+            modifiers: Default::default(),
+        }
+    }
+
     fn press_device_check_enter(context: &egui::Context, app: &mut Workbench) {
-        recording_frame(
-            context,
-            app,
-            vec![egui::Event::Key {
-                key: egui::Key::Enter,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers: Default::default(),
-            }],
-        );
-        recording_frame(context, app, vec![]);
+        for pressed in [true, false] {
+            recording_frame(
+                context,
+                app,
+                vec![device_check_key(egui::Key::Enter, pressed, false)],
+            );
+        }
+        finish_device_check_stage(context, app);
     }
 
     #[test]
@@ -1914,9 +1997,9 @@ mod tests {
             press_device_check_enter(&context, &mut app);
             assert_eq!(app.device_check_visible, notice);
             for stage in Stage::LADDER {
-                assert_eq!(app.device_check.status(stage), StageStatus::NotRun);
+                assert_eq!(app.device_check().status(stage), StageStatus::NotRun);
             }
-            assert_eq!(app.device_check.backend().calls(), Default::default());
+            assert_eq!(app.device_check().backend().calls(), Default::default());
         }
 
         for index in 0..3 {
@@ -1928,12 +2011,12 @@ mod tests {
                 press_device_check_enter(&context, &mut app);
             }
             let stage = Stage::LADDER[index];
-            assert_eq!(app.device_check.awaiting(), Some(stage));
-            let calls = app.device_check.backend().calls();
+            assert_eq!(app.device_check().awaiting(), Some(stage));
+            let calls = app.device_check().backend().calls();
             press_device_check_enter(&context, &mut app);
-            assert_eq!(app.device_check.status(stage), StageStatus::Stopped);
+            assert_eq!(app.device_check().status(stage), StageStatus::Stopped);
             assert!(app.device_check_visible.contains("You chose No"));
-            assert_eq!(app.device_check.backend().calls(), calls);
+            assert_eq!(app.device_check().backend().calls(), calls);
         }
     }
 
@@ -1989,22 +2072,22 @@ mod tests {
         assert!(expanded.height() > window.height());
         assert!(expanded.contains_rect(app.device_check_buttons["restart"]));
         assert!(expanded.contains_rect(app.device_check_buttons["save-report"]));
-        assert_eq!(app.device_check.backend().calls(), Default::default());
+        assert_eq!(app.device_check().backend().calls(), Default::default());
     }
 
     #[test]
     fn device_check_timeout_keeps_save_and_retry_visible_on_a_short_viewport() {
         let (context, mut app) = scripted_device_check_app(device_probe::Scenario::Connected);
-        app.device_check = ProbeSession::new(RigBackend::Simulated(
+        app.device_check = Some(ProbeSession::new(RigBackend::Simulated(
             device_probe::SimulatedRig::with_identity(
                 device_probe::Scenario::Connected,
                 variax_workbench::identity_stage::happy_script().silent(),
             ),
-        ));
+        )));
         click_device_check(&context, &mut app, "yes");
         click_device_check(&context, &mut app, "yes");
-        assert!(app.device_check.identification_timed_out());
-        let calls = app.device_check.backend().calls();
+        assert!(app.device_check().identification_timed_out());
+        let calls = app.device_check().backend().calls();
         assert_eq!(calls.identity_requests, 1);
 
         let dir = tempfile::tempdir().unwrap();
@@ -2051,16 +2134,16 @@ mod tests {
 
         click_retry(&mut app);
         assert!(app.device_check_notice.contains("Report save canceled"));
-        assert!(app.device_check.identification_timed_out());
-        assert_eq!(app.device_check.backend().calls(), calls);
+        assert!(app.device_check().identification_timed_out());
+        assert_eq!(app.device_check().backend().calls(), calls);
         assert!(!path.exists());
 
         click_retry(&mut app);
         let report = std::fs::read_to_string(path).unwrap();
         assert!(report.contains("stop=timed-out"), "{report}");
         assert!(report.contains("cleanup=ok"), "{report}");
-        assert_eq!(app.device_check.awaiting(), Some(Stage::UsbRecognition));
-        assert_eq!(app.device_check.backend().calls(), Default::default());
+        assert_eq!(app.device_check().awaiting(), Some(Stage::UsbRecognition));
+        assert_eq!(app.device_check().backend().calls(), Default::default());
         frame(&mut app, vec![]);
         assert!(viewport.contains_rect(app.device_check_buttons["no"]));
         assert_eq!(
@@ -2069,16 +2152,229 @@ mod tests {
         );
     }
 
+    fn dispatch_device_check_yes(context: &egui::Context, app: &mut Workbench) {
+        recording_frame(context, app, vec![]);
+        let yes = app.device_check_button_ids["yes"];
+        context.memory_mut(|memory| memory.request_focus(yes));
+        recording_frame(
+            context,
+            app,
+            vec![device_check_key(egui::Key::Enter, true, false)],
+        );
+        assert!(
+            app.device_check_stage.is_some(),
+            "Yes must schedule a worker"
+        );
+    }
+
+    fn delayed_identity(
+        fail_release: bool,
+    ) -> (egui::Context, Workbench, std::sync::mpsc::Sender<()>) {
+        use std::sync::mpsc;
+        use variax_workbench::identity_stage::happy_script;
+
+        let (context, mut app) = scripted_device_check_app(device_probe::Scenario::Connected);
+        let (at_release, reached_release) = mpsc::channel();
+        let (release, resume) = mpsc::channel();
+        let script = happy_script().with_release_pause(at_release, resume);
+        let script = if fail_release {
+            script.fail_release()
+        } else {
+            script
+        };
+        app.device_check = Some(ProbeSession::new(RigBackend::Simulated(
+            device_probe::SimulatedRig::with_identity(device_probe::Scenario::Connected, script),
+        )));
+        click_device_check(&context, &mut app, "yes");
+        assert_eq!(app.device_check().awaiting(), Some(Stage::Identification));
+        dispatch_device_check_yes(&context, &mut app);
+        reached_release
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap();
+        (context, app, release)
+    }
+
+    #[test]
+    fn device_check_yes_keeps_normal_frames_responsive_and_rejects_duplicate_input() {
+        let (context, mut app, release) = delayed_identity(false);
+        recording_frame(&context, &mut app, vec![]);
+        assert!(app.device_check_visible.contains("Step 2 is running"));
+        assert!(!app.device_check_buttons.contains_key("yes"));
+        assert!(!app.device_check_buttons.contains_key("restart"));
+        assert!(!app.device_check_buttons.contains_key("save-report"));
+        let frame = app.frame_count;
+        let output = context.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 8000.0))),
+                events: vec![
+                    device_check_key(egui::Key::Enter, true, true),
+                    device_check_key(egui::Key::Questionmark, true, false),
+                ],
+                ..Default::default()
+            },
+            |ctx| app.render(ctx),
+        );
+        assert!(app.frame_count > frame);
+        assert!(!output.shapes.is_empty());
+        assert!(
+            output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+                <= Duration::from_millis(25)
+        );
+        assert!(
+            app.help,
+            "Help input is handled while checked release is held"
+        );
+        assert!(app.device_check_stage.is_some());
+
+        release.send(()).unwrap();
+        finish_device_check_stage(&context, &mut app);
+        let check = app.device_check();
+        assert_eq!(check.status(Stage::Identification), StageStatus::Passed);
+        assert_eq!(check.awaiting(), Some(Stage::SettingsRead));
+        assert_eq!(check.backend().calls().identity_requests, 1);
+        assert!(check.sanitized_report().contains("cleanup=ok"));
+
+        // An Enter still held down across the result cannot answer the new question.
+        let next_yes = app.device_check_button_ids["yes"];
+        context.memory_mut(|memory| memory.request_focus(next_yes));
+        recording_frame(
+            &context,
+            &mut app,
+            vec![device_check_key(egui::Key::Enter, true, true)],
+        );
+        assert!(app.device_check_stage.is_none());
+        assert_eq!(app.device_check().awaiting(), Some(Stage::SettingsRead));
+        assert_eq!(app.device_check().backend().calls().settings_reads, 0);
+        recording_frame(
+            &context,
+            &mut app,
+            vec![device_check_key(egui::Key::Enter, false, false)],
+        );
+        let next_no = app.device_check_button_ids["no"];
+        context.memory_mut(|memory| memory.request_focus(next_no));
+        press_device_check_enter(&context, &mut app);
+        assert_eq!(
+            app.device_check().stopped(),
+            Some((Stage::SettingsRead, device_probe::StopReason::Declined))
+        );
+        assert_eq!(app.device_check().backend().calls().settings_reads, 0);
+    }
+
+    #[test]
+    fn device_check_restart_supersedes_a_held_step_one_result() {
+        use std::sync::mpsc;
+
+        let (context, mut app) = scripted_device_check_app(device_probe::Scenario::TwoPods);
+        let (release, held) = mpsc::channel();
+        app.device_check_before_stage = Some(Box::new(move || {
+            let _ = held.recv_timeout(Duration::from_secs(5));
+        }));
+        dispatch_device_check_yes(&context, &mut app);
+        click_device_check(&context, &mut app, "restart");
+        assert!(app.device_check_stage.is_some());
+        assert!(app.device_check_visible.contains("before starting over"));
+        release.send(()).unwrap();
+        finish_device_check_stage(&context, &mut app);
+        assert_eq!(app.device_check().awaiting(), Some(Stage::UsbRecognition));
+        assert_eq!(app.device_check().backend().calls(), Default::default());
+        assert!(!app.device_check_visible.contains("2 PODxt Live devices"));
+        assert_eq!(
+            context.memory(|memory| memory.focused()),
+            Some(app.device_check_button_ids["no"]),
+        );
+    }
+
+    #[test]
+    fn device_check_close_waits_for_checked_cleanup_and_withdraws_next_consent() {
+        let (context, mut app, release) = delayed_identity(false);
+        recording_frame(&context, &mut app, vec![]);
+        let window = context
+            .memory(|memory| memory.area_rect(egui::Id::new("Device check")))
+            .unwrap();
+        let close_at = Pos2::new(window.right() - 20.0, window.top() + 18.0);
+        click_recording_frame(&context, &mut app, close_at);
+        assert!(app.device_check_open);
+        assert!(app.device_check_stage.is_some());
+        assert!(app.device_check_visible.contains("before closing"));
+
+        release.send(()).unwrap();
+        finish_device_check_stage(&context, &mut app);
+        assert!(!app.device_check_open);
+        assert!(app.device_check().sanitized_report().contains("cleanup=ok"));
+        assert_eq!(
+            app.device_check().stopped(),
+            Some((Stage::SettingsRead, device_probe::StopReason::Cancelled))
+        );
+        click_device_check(&context, &mut app, "open");
+        assert!(app.device_check_open);
+        assert!(!app.device_check_buttons.contains_key("yes"));
+        assert_eq!(app.device_check().backend().calls().settings_reads, 0);
+    }
+
+    #[test]
+    fn device_check_quit_waits_and_keeps_worker_failure_from_checked_release() {
+        for native_close in [false, true] {
+            let (context, mut app, release) = delayed_identity(true);
+            let mut input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 8000.0))),
+                ..Default::default()
+            };
+            if native_close {
+                input
+                    .viewports
+                    .get_mut(&egui::ViewportId::ROOT)
+                    .unwrap()
+                    .events
+                    .push(egui::ViewportEvent::Close);
+            } else {
+                input.modifiers = egui::Modifiers::CTRL;
+                input.events.push(egui::Event::Key {
+                    key: egui::Key::Q,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: input.modifiers,
+                });
+            }
+            let output = context.run(input, |ctx| app.render(ctx));
+            let commands = &output.viewport_output[&egui::ViewportId::ROOT].commands;
+            assert!(commands.contains(&egui::ViewportCommand::CancelClose));
+            assert!(!commands.contains(&egui::ViewportCommand::Close));
+            assert!(app.waiting_for_hardware);
+            assert!(!app.permit_close);
+            assert!(app.device_check_stage.is_some());
+
+            release.send(()).unwrap();
+            finish_device_check_stage(&context, &mut app);
+            assert!(app.permit_close);
+            assert!(!app.device_check_open);
+            let check = app.device_check();
+            assert_eq!(
+                check.stopped(),
+                Some((Stage::Identification, device_probe::StopReason::Failed))
+            );
+            assert_eq!(check.backend().calls().identity_requests, 1);
+            assert_eq!(check.backend().calls().settings_reads, 0);
+            assert!(check.sanitized_report().contains("cleanup=failed"));
+            assert!(
+                check
+                    .detail(Stage::Identification)
+                    .unwrap()
+                    .contains("Release")
+            );
+        }
+    }
+
     #[test]
     fn device_check_decline_button_stops_without_running() {
         let (context, mut app) = scripted_device_check_app(device_probe::Scenario::Connected);
         click_device_check(&context, &mut app, "no");
         assert_eq!(
-            app.device_check.status(Stage::UsbRecognition),
+            app.device_check().status(Stage::UsbRecognition),
             StageStatus::Stopped
         );
-        assert!(app.device_check.finished());
-        assert_eq!(app.device_check.backend().calls(), Default::default());
+        assert!(app.device_check().finished());
+        assert_eq!(app.device_check().backend().calls(), Default::default());
         assert!(app.device_check_visible.contains("You chose No"));
     }
 
@@ -2087,18 +2383,18 @@ mod tests {
         let (context, mut app) = scripted_device_check_app(device_probe::Scenario::Connected);
         click_device_check(&context, &mut app, "yes");
         assert_eq!(
-            app.device_check.status(Stage::UsbRecognition),
+            app.device_check().status(Stage::UsbRecognition),
             StageStatus::Passed
         );
-        assert_eq!(app.device_check.awaiting(), Some(Stage::Identification));
+        assert_eq!(app.device_check().awaiting(), Some(Stage::Identification));
         for _ in 0..5 {
             recording_frame(&context, &mut app, vec![]);
         }
         assert_eq!(
-            app.device_check.status(Stage::Identification),
+            app.device_check().status(Stage::Identification),
             StageStatus::NotRun
         );
-        assert_eq!(app.device_check.backend().calls().identity_requests, 0);
+        assert_eq!(app.device_check().backend().calls().identity_requests, 0);
         let marker = if device_probe::live_stage_available(Stage::Identification) {
             "open"
         } else {
@@ -2112,11 +2408,11 @@ mod tests {
             click_device_check(&context, &mut app, "yes");
         }
         for stage in Stage::LADDER {
-            assert_eq!(app.device_check.status(stage), StageStatus::Passed);
+            assert_eq!(app.device_check().status(stage), StageStatus::Passed);
         }
-        assert!(app.device_check.finished());
+        assert!(app.device_check().finished());
         assert!(matches!(
-            app.device_check.backend(),
+            app.device_check().backend(),
             RigBackend::Simulated(_)
         ));
     }
@@ -2126,16 +2422,16 @@ mod tests {
         let (context, mut app) = scripted_device_check_app(device_probe::Scenario::TwoPods);
         click_device_check(&context, &mut app, "yes");
         assert_eq!(
-            app.device_check.status(Stage::UsbRecognition),
+            app.device_check().status(Stage::UsbRecognition),
             StageStatus::Stopped
         );
-        assert!(app.device_check.finished());
+        assert!(app.device_check().finished());
         assert!(app.device_check_visible.contains("2 PODxt Live devices"));
         assert!(!app.device_check_visible.contains("waiting for your answer"));
-        assert_eq!(app.device_check.backend().calls().identity_requests, 0);
+        assert_eq!(app.device_check().backend().calls().identity_requests, 0);
         click_device_check(&context, &mut app, "restart");
-        assert_eq!(app.device_check.awaiting(), Some(Stage::UsbRecognition));
-        assert_eq!(app.device_check.backend().calls(), Default::default());
+        assert_eq!(app.device_check().awaiting(), Some(Stage::UsbRecognition));
+        assert_eq!(app.device_check().backend().calls(), Default::default());
     }
 
     /// A temporary fake `/sys` + `/proc` tree with `units` PODxt Live devices.
@@ -2186,14 +2482,14 @@ mod tests {
         let (context, mut app) = device_check_app();
         inject_device_check_tree(&mut app, &tree);
         recording_frame(&context, &mut app, vec![]);
-        assert_eq!(app.device_check.mode(), ProbeMode::ThisComputer);
-        let RigBackend::ThisComputer(rig) = app.device_check.backend() else {
+        assert_eq!(app.device_check().mode(), ProbeMode::ThisComputer);
+        let RigBackend::ThisComputer(rig) = app.device_check().backend() else {
             panic!("expected This computer mode");
         };
         assert_eq!(rig.reader().root(), tree.path());
         // Opening the window reads nothing; step 1 waits at the default No.
-        assert_eq!(app.device_check.backend().calls(), Default::default());
-        assert_eq!(app.device_check.awaiting(), Some(Stage::UsbRecognition));
+        assert_eq!(app.device_check().backend().calls(), Default::default());
+        assert_eq!(app.device_check().awaiting(), Some(Stage::UsbRecognition));
         assert!(
             app.device_check_visible
                 .contains(&device_probe::availability_banner())
@@ -2236,33 +2532,33 @@ mod tests {
         );
         click_device_check(&context, &mut app, "yes");
         assert_eq!(
-            app.device_check.status(Stage::UsbRecognition),
+            app.device_check().status(Stage::UsbRecognition),
             StageStatus::Passed
         );
         // A usb build offers step 2. Answer No. Do not send the identity request.
         if device_probe::live_stage_available(Stage::Identification) {
-            assert_eq!(app.device_check.awaiting(), Some(Stage::Identification));
-            assert!(app.device_check.g1_expected_binding());
+            assert_eq!(app.device_check().awaiting(), Some(Stage::Identification));
+            assert!(app.device_check().g1_expected_binding());
             assert!(
                 app.device_check_visible
                     .contains(device_probe::STEP_TWO_YES)
             );
             click_device_check(&context, &mut app, "no");
             assert_eq!(
-                app.device_check.status(Stage::Identification),
+                app.device_check().status(Stage::Identification),
                 StageStatus::Stopped
             );
             assert!(app.device_check_visible.contains("Stopped at step 2"));
             assert!(device_probe::reports_panel_note().contains("steps 1–3"));
         } else {
-            assert_eq!(app.device_check.awaiting(), None);
+            assert_eq!(app.device_check().awaiting(), None);
             assert!(!app.device_check_buttons.contains_key("yes"));
             assert!(!app.device_check_buttons.contains_key("no"));
             assert_eq!(
-                app.device_check.status(Stage::Identification),
+                app.device_check().status(Stage::Identification),
                 StageStatus::NotRun
             );
-            assert!(app.device_check.locked(Stage::Identification));
+            assert!(app.device_check().locked(Stage::Identification));
             assert!(app.device_check_visible.contains("Step 1 finished"));
             assert!(
                 app.device_check_visible
@@ -2271,19 +2567,19 @@ mod tests {
             assert!(device_probe::reports_panel_note().contains("This build offers step 1."));
         }
         assert_eq!(
-            app.device_check.status(Stage::SettingsRead),
+            app.device_check().status(Stage::SettingsRead),
             StageStatus::NotRun
         );
         assert_eq!(
-            app.device_check.locked(Stage::SettingsRead),
+            app.device_check().locked(Stage::SettingsRead),
             !device_probe::live_stage_available(Stage::SettingsRead)
         );
         assert_eq!(
-            app.device_check.status(Stage::ChangeCheck),
+            app.device_check().status(Stage::ChangeCheck),
             StageStatus::NotRun
         );
-        assert!(app.device_check.locked(Stage::ChangeCheck));
-        let calls = app.device_check.backend().calls();
+        assert!(app.device_check().locked(Stage::ChangeCheck));
+        let calls = app.device_check().backend().calls();
         assert_eq!(
             (
                 calls.os_reads,
@@ -2297,7 +2593,7 @@ mod tests {
                 .contains(device_probe::reports_panel_note())
         );
         assert!(app.device_check_visible.contains("0e41:4650"));
-        let report = app.device_check.report();
+        let report = app.device_check().report();
         assert!(report.contains(&format!(
             "mode=this-computer {}",
             device_probe::open_gates().token()
@@ -2338,8 +2634,8 @@ mod tests {
         click_device_check(&context, &mut app, "backup-yes");
         assert!(app.device_check_notice.contains("nothing was sent"));
         assert!(app.backup_rx.is_none());
-        assert_eq!(app.device_check.backend().calls().identity_requests, 0);
-        assert_eq!(app.device_check.backend().calls().settings_reads, 0);
+        assert_eq!(app.device_check().backend().calls().identity_requests, 0);
+        assert_eq!(app.device_check().backend().calls().settings_reads, 0);
     }
 
     #[test]
@@ -2415,8 +2711,8 @@ mod tests {
         assert!(app.device_check_visible.contains("2C"));
         click_device_check(&context, &mut app, "tone-yes");
         assert!(app.device_check_notice.contains("nothing was sent"));
-        assert_eq!(app.device_check.backend().calls().identity_requests, 0);
-        assert_eq!(app.device_check.backend().calls().settings_reads, 0);
+        assert_eq!(app.device_check().backend().calls().identity_requests, 0);
+        assert_eq!(app.device_check().backend().calls().settings_reads, 0);
     }
 
     #[cfg(target_os = "linux")]
@@ -2428,25 +2724,25 @@ mod tests {
         recording_frame(&context, &mut app, vec![]);
         click_device_check(&context, &mut app, "no");
         assert_eq!(
-            app.device_check.status(Stage::UsbRecognition),
+            app.device_check().status(Stage::UsbRecognition),
             StageStatus::Stopped
         );
-        assert_eq!(app.device_check.backend().calls(), Default::default());
+        assert_eq!(app.device_check().backend().calls(), Default::default());
         let two = fake_host_tree(&["1-2", "1-3"]);
         inject_device_check_tree(&mut app, &two);
         click_device_check(&context, &mut app, "restart");
-        assert_eq!(app.device_check.mode(), ProbeMode::ThisComputer);
+        assert_eq!(app.device_check().mode(), ProbeMode::ThisComputer);
         click_device_check(&context, &mut app, "yes");
         assert_eq!(
-            app.device_check.status(Stage::UsbRecognition),
+            app.device_check().status(Stage::UsbRecognition),
             StageStatus::Stopped
         );
         assert!(app.device_check_visible.contains("2 PODxt Live devices"));
-        assert_eq!(app.device_check.backend().calls().identity_requests, 0);
+        assert_eq!(app.device_check().backend().calls().identity_requests, 0);
         click_device_check(&context, &mut app, "restart");
-        assert_eq!(app.device_check.mode(), ProbeMode::ThisComputer);
-        assert_eq!(app.device_check.awaiting(), Some(Stage::UsbRecognition));
-        assert_eq!(app.device_check.backend().calls(), Default::default());
+        assert_eq!(app.device_check().mode(), ProbeMode::ThisComputer);
+        assert_eq!(app.device_check().awaiting(), Some(Stage::UsbRecognition));
+        assert_eq!(app.device_check().backend().calls(), Default::default());
     }
 
     /// Enter on the focused Yes button is a real Yes. The close regression
@@ -2471,8 +2767,9 @@ mod tests {
                 modifiers: Default::default(),
             }],
         );
-        assert_eq!(app.device_check.backend().calls().os_reads, 1);
-        assert!(app.device_check.report().contains("decision=yes"));
+        finish_device_check_stage(&context, &mut app);
+        assert_eq!(app.device_check().backend().calls().os_reads, 1);
+        assert!(app.device_check().report().contains("decision=yes"));
     }
 
     /// Yes and Close in one frame go through `device_check_window`'s dispatch.
@@ -2484,9 +2781,9 @@ mod tests {
         let (context, mut app) = device_check_app();
         inject_device_check_tree(&mut app, &tree);
         recording_frame(&context, &mut app, vec![]);
-        assert_eq!(app.device_check.mode(), ProbeMode::ThisComputer);
-        assert_eq!(app.device_check.awaiting(), Some(Stage::UsbRecognition));
-        assert_eq!(app.device_check.backend().calls(), Default::default());
+        assert_eq!(app.device_check().mode(), ProbeMode::ThisComputer);
+        assert_eq!(app.device_check().awaiting(), Some(Stage::UsbRecognition));
+        assert_eq!(app.device_check().backend().calls(), Default::default());
         let yes_id = app.device_check_button_ids["yes"];
         context.memory_mut(|memory| memory.request_focus(yes_id));
         let window = context
@@ -2521,15 +2818,15 @@ mod tests {
         );
         assert!(!app.device_check_open, "closing the window must win");
         assert_eq!(
-            app.device_check.status(Stage::UsbRecognition),
+            app.device_check().status(Stage::UsbRecognition),
             StageStatus::Stopped
         );
-        assert_eq!(app.device_check.awaiting(), None);
-        let report = app.device_check.report();
+        assert_eq!(app.device_check().awaiting(), None);
+        let report = app.device_check().report();
         assert!(report.contains("decision=cancel"), "{report}");
         assert!(!report.contains("decision=yes"), "{report}");
         assert_eq!(
-            app.device_check.backend().calls(),
+            app.device_check().backend().calls(),
             Default::default(),
             "the injected reader must record zero calls"
         );
@@ -2540,8 +2837,8 @@ mod tests {
     fn consent_preflight_step_two_screen_saves_before_g1() {
         let (context, mut app) = scripted_device_check_app(device_probe::Scenario::Connected);
         click_device_check(&context, &mut app, "yes");
-        assert_eq!(app.device_check.awaiting(), Some(Stage::Identification));
-        assert!(app.device_check.g1_expected_binding());
+        assert_eq!(app.device_check().awaiting(), Some(Stage::Identification));
+        assert!(app.device_check().g1_expected_binding());
         assert!(
             app.device_check_visible
                 .contains(device_probe::STEP_TWO_YES),
@@ -2564,21 +2861,21 @@ mod tests {
         assert_eq!(device_probe::DEFAULT_CONSENT, device_probe::Consent::No);
         click_device_check(&context, &mut app, "yes");
         assert_eq!(
-            app.device_check.status(Stage::Identification),
+            app.device_check().status(Stage::Identification),
             StageStatus::Passed
         );
-        assert!(app.device_check.identification_answered());
+        assert!(app.device_check().identification_answered());
         assert!(
             app.device_check_visible
                 .contains(device_probe::SAVE_THEN_CHECK_AGAIN)
         );
-        let RigBackend::Simulated(rig) = app.device_check.backend() else {
+        let RigBackend::Simulated(rig) = app.device_check().backend() else {
             panic!("simulation");
         };
         assert_eq!(rig.identity_calls(), 8);
         click_device_check(&context, &mut app, "restart");
         assert_eq!(
-            app.device_check.status(Stage::Identification),
+            app.device_check().status(Stage::Identification),
             StageStatus::Passed
         );
         assert!(
@@ -2587,7 +2884,7 @@ mod tests {
             "{}",
             app.device_check_visible
         );
-        let RigBackend::Simulated(rig) = app.device_check.backend() else {
+        let RigBackend::Simulated(rig) = app.device_check().backend() else {
             panic!("simulation");
         };
         assert_eq!(rig.identity_calls(), 8);
@@ -2606,12 +2903,12 @@ mod tests {
         assert!(saved.contains("guitar=variax-600-3.10"), "{saved}");
         assert!(saved.contains("stage=2"), "{saved}");
         assert!(!saved.contains("SECRET"));
-        assert_eq!(app.device_check.awaiting(), Some(Stage::UsbRecognition));
-        assert!(!app.device_check.g1_expected_binding());
-        assert!(!app.device_check.identification_answered());
+        assert_eq!(app.device_check().awaiting(), Some(Stage::UsbRecognition));
+        assert!(!app.device_check().g1_expected_binding());
+        assert!(!app.device_check().identification_answered());
         assert!(app.device_check_visible.contains("Step 1 is ready again."));
-        assert_eq!(app.device_check.backend().calls(), Default::default());
-        let RigBackend::Simulated(rig) = app.device_check.backend() else {
+        assert_eq!(app.device_check().backend().calls(), Default::default());
+        let RigBackend::Simulated(rig) = app.device_check().backend() else {
             panic!("fresh simulation");
         };
         assert_eq!(rig.identity_calls(), 0);

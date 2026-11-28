@@ -1583,6 +1583,27 @@ impl<B: ProbeBackend> ProbeSession<B> {
         }
     }
 
+    /// Run an accepted stage on a background worker. If the backend unwinds,
+    /// keep the report and stop the ladder without reusing that backend.
+    pub fn run_consented_stage(&mut self) {
+        let Some(stage) = self.awaiting else {
+            return;
+        };
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.answer(Consent::Yes)))
+            .is_err()
+        {
+            let index = stage.index();
+            self.decisions[index] = Some(Consent::Yes);
+            self.awaiting = None;
+            self.statuses[index] = StageStatus::Stopped;
+            self.details[index] = Some(
+                "The Device Check worker ended unexpectedly. Cleanup could not be verified. Start over only after checking the connection."
+                    .into(),
+            );
+            self.stop = Some((stage, StopReason::Failed));
+        }
+    }
+
     fn run(&mut self, stage: Stage) -> Result<String, String> {
         match stage {
             Stage::UsbRecognition => {
