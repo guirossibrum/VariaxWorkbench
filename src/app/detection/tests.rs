@@ -208,7 +208,10 @@ fn in_flight_with_registry(
     bridge.running = Some(kind);
     if matches!(
         kind,
-        JobKind::DiscoverGuitar | JobKind::RefreshGuitar | JobKind::VerifyGuitarOnReturn
+        JobKind::DiscoverGuitar
+            | JobKind::RefreshGuitar
+            | JobKind::VerifyGuitarOnReturn
+            | JobKind::PollLinuxGuitar
     ) {
         bridge.pod = Some("3.01");
     }
@@ -886,4 +889,64 @@ fn linux_linked_follow_inputs_share_one_exclusive_rig_lease() {
     // A fresh physical movement can reach the same verified PODxt when
     // passive input owns the rig, even if Follow tries to acquire it.
     assert_eq!(listen_for_podxt(), Some(127));
+}
+
+#[test]
+fn revoked_linux_poll_discards_proof_and_latches_an_unchecked_release() {
+    let profiles = super::super::registry::DEVICE_PROFILES;
+    for cleanup_failed in [false, true] {
+        let (mut service, state, job, now) =
+            in_flight_with_registry(JobKind::PollLinuxGuitar, None);
+        service
+            .bridge_mut(&job.attachment)
+            .unwrap()
+            .next_linux_guitar_poll = Some(now);
+        let key = job.attachment.clone();
+        service.worker = Some(
+            Worker::start(job, move |_, _| Outcome::Finished {
+                pod_firmware: None,
+                guitar: if cleanup_failed {
+                    Guitar::CleanupFailed
+                } else {
+                    Guitar::Verified("3.10")
+                },
+            })
+            .unwrap(),
+        );
+        await_worker(&service);
+        state.set(InventoryState::InterfacesUnavailable);
+        service.refresh_at(Scan::Automatic, profiles, now).unwrap();
+        let bridge = service.bridge_mut(&key).unwrap();
+        assert!(bridge.guitar.is_none());
+        assert_eq!(bridge.suspended, cleanup_failed);
+        assert_eq!(
+            bridge.next_linux_guitar_poll,
+            (!cleanup_failed).then_some(now + LINUX_GUITAR_ABSENT_INTERVAL)
+        );
+        assert!(service.worker.is_none());
+    }
+}
+
+#[test]
+fn failed_linux_listener_release_disables_the_identity_fallback() {
+    let (mut service, _, mut job, now) = in_flight_with_registry(JobKind::PollLinuxGuitar, None);
+    let bridge = service.bridge_mut(&job.attachment).unwrap();
+    bridge.running = None;
+    bridge.next_linux_guitar_poll = Some(now);
+    job.kind = JobKind::Listen;
+    service.worker =
+        Some(Worker::start(job.clone(), |_, _| Outcome::ListenerCleanupFailed).unwrap());
+    await_worker(&service);
+    service
+        .refresh_at(
+            Scan::Automatic,
+            super::super::registry::DEVICE_PROFILES,
+            now,
+        )
+        .unwrap();
+    let bridge = service.bridge_mut(&job.attachment).unwrap();
+    assert!(bridge.suspended);
+    assert!(bridge.next_linux_guitar_poll.is_none());
+    assert!(bridge.guitar.is_none());
+    assert!(!service.queue_guitar_refresh(&job.attachment, false));
 }

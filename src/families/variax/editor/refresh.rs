@@ -635,11 +635,6 @@ impl VariaxEditor {
             }
         };
 
-        let snapshot_error = self.preferences_path.as_deref().and_then(|preferences| {
-            super::startup_library::save_download(preferences, &document, download.captured_at)
-                .err()
-                .map(|error| format!("Could not remember the downloaded Variax library: {error}"))
-        });
         let origin = download.origin();
         self.refresh.latest_download = Some(download);
         #[cfg(test)]
@@ -663,7 +658,7 @@ impl VariaxEditor {
             self.status =
                 "Read 60 guitar presets and 12 bank names. The download is ready to open.".into();
         }
-        self.error = snapshot_error;
+        self.error = None;
         Ok(())
     }
 
@@ -1292,7 +1287,7 @@ pub(super) mod tests {
         let edited = editor.document.as_ref().unwrap().as_bytes().to_vec();
         editor.observe_device(Some(&second));
         let historical = editor.library_label().unwrap();
-        assert!(historical.starts_with("Saved guitar download · "));
+        assert!(historical.starts_with("Earlier guitar download · "));
         assert!(historical.ends_with("Source guitar unverified for this connection"));
         assert_eq!(editor.document.as_ref().unwrap().as_bytes(), edited);
         assert!(editor.dirty());
@@ -1310,22 +1305,10 @@ pub(super) mod tests {
 
         let mut reopened = VariaxEditor::new(&defaults);
         reopened.load_initial_library(&defaults);
-        assert_eq!(reopened.document.as_ref().unwrap().as_bytes(), downloaded);
-        assert!(
-            reopened
-                .library_label()
-                .unwrap()
-                .starts_with("Saved guitar download · ")
-        );
-        assert!(
-            !reopened
-                .library_label()
-                .unwrap()
-                .contains("this connection")
-        );
+        assert!(!reopened.has_document());
+        assert!(reopened.library_label().is_none());
         reopened.observe_device(Some(&first));
-        assert_eq!(reopened.library_label(), Some(historical));
-        assert!(reopened.has_historical_guitar_library());
+        assert!(!reopened.has_historical_guitar_library());
         assert!(!reopened.sync_ready(super::super::device_sync::Action::ReadUnmodified));
 
         editor.request_refresh(complete_capture);
@@ -1435,15 +1418,10 @@ pub(super) mod tests {
 
         let mut reopened = VariaxEditor::new(&defaults);
         reopened.load_initial_library(&defaults);
-        assert_eq!(
-            reopened.document.as_ref().unwrap().as_bytes(),
-            document.as_bytes()
-        );
-        assert!(matches!(
-            reopened.library_origin,
-            Some(super::super::LibraryOrigin::Download(_))
-        ));
-        assert!(!reopened.dirty());
+        assert!(!reopened.has_document());
+        assert!(reopened.library_origin.is_none());
+        assert!(!reopened.has_session_library());
+        assert!(!directory.path().join("variax-library-snapshots").exists());
 
         let target = directory.path().join("Guitar.vwb");
         std::fs::write(&target, b"original").unwrap();
@@ -1537,14 +1515,14 @@ pub(super) mod tests {
         };
         let mut offline = VariaxEditor::new(&defaults);
         offline.load_initial_library(&defaults);
-        assert_eq!(offline.document.as_ref().unwrap().as_bytes(), bytes);
+        assert!(!offline.has_document());
         editor.open_download();
         assert_eq!(editor.document.as_ref().unwrap().as_bytes(), bytes);
         assert!(editor.has_current_guitar_library());
     }
 
     #[test]
-    fn a_snapshot_save_failure_keeps_the_successful_download_available() {
+    fn an_old_snapshot_path_is_untouched_by_a_successful_download() {
         let (ctx, mut app) = app();
         let directory = tempfile::tempdir().unwrap();
         let preferences = directory.path().join("editor-preferences.txt");
@@ -1556,13 +1534,7 @@ pub(super) mod tests {
         editor.request_refresh(complete_capture);
         wait_for_completion(editor, &ctx);
         assert!(editor.status.starts_with("Read 60 guitar presets"));
-        assert!(
-            editor
-                .error
-                .as_deref()
-                .unwrap()
-                .contains("Could not remember")
-        );
+        assert!(editor.error.is_none());
         assert_eq!(
             std::fs::read(directory.path().join("variax-library-snapshots")).unwrap(),
             b"keep",
@@ -1629,7 +1601,6 @@ pub(super) mod tests {
 
     #[test]
     fn queued_follow_disconnect_wins_over_refresh_completion_in_the_same_poll() {
-        use super::super::new_files::synthetic_backup;
         use crate::editor::tabs::DeviceEvent;
 
         let (ctx, mut app) = app();
@@ -1644,8 +1615,7 @@ pub(super) mod tests {
         let prior = editor.refresh.latest_download.as_ref().unwrap();
         let prior_time = prior.captured_at;
         let prior_bytes = prior.bundle.as_bytes().to_vec();
-        let before = synthetic_backup::snapshot(&snapshots);
-        assert_eq!(before.len(), 1);
+        assert!(!snapshots.exists());
 
         editor.change(|preset| preset.rename("Keep this edit"));
         let document = editor.document.as_ref().unwrap().as_bytes().to_vec();
@@ -1689,10 +1659,7 @@ pub(super) mod tests {
             Some(LibraryOrigin::AttachedDownload(time, key))
                 if *time == prior_time && *key == retained.attachment
         ));
-        assert!(
-            synthetic_backup::snapshot(&snapshots) == before,
-            "the library snapshot directory changed"
-        );
+        assert!(!snapshots.exists());
     }
 
     #[test]
