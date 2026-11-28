@@ -1135,15 +1135,9 @@ fn recall_fixture(
     recall_fixture_with_observer(ctx, playing, cached, false)
 }
 
-fn recall_fixture_with_observer(
-    ctx: &egui::Context,
-    playing: &EditBuffer,
-    cached: &EditBuffer,
-    observed: bool,
-) -> (Workbench, Presence, RecallSteps, EditBuffer) {
+fn recall_startup(ctx: &egui::Context, playing: &EditBuffer) -> (Workbench, Presence, RecallSteps) {
     let (mut app, presence) = connected_fixture(ctx);
-    let (a, b) = recall_pair();
-    let saved_b = valid_dump("Saved 2B");
+    let (a, _) = recall_pair();
     let panel = &mut app.podxt_mut().live;
     panel.snapshot = Snapshot::default();
     let steps = RecallSteps::default();
@@ -1160,6 +1154,19 @@ fn recall_fixture_with_observer(
     assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(playing));
     assert!(app.podxt().live.snapshot.library.is_empty());
     assert!(app.podxt().live.channel_draft(a).is_none());
+
+    (app, presence, steps)
+}
+
+fn recall_fixture_with_observer(
+    ctx: &egui::Context,
+    playing: &EditBuffer,
+    cached: &EditBuffer,
+    observed: bool,
+) -> (Workbench, Presence, RecallSteps, EditBuffer) {
+    let (mut app, presence, steps) = recall_startup(ctx, playing);
+    let (a, b) = recall_pair();
+    let saved_b = valid_dump("Saved 2B");
 
     // Take the startup Current -> ToneBank handoff using the real read
     // transaction and the managed worker completion path.

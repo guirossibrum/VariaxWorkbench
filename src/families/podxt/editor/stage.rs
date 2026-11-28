@@ -802,6 +802,9 @@ impl PodxtEditor {
         if can_show_current {
             if let Some(slot) = playing_channel {
                 ui.strong(format!("Playing · {}", slot.slot_name()));
+                if self.live.playing_unverified() {
+                    ui.weak("Last verified tone · resync required");
+                }
             }
             if !current
                 && ui
@@ -881,6 +884,10 @@ impl PodxtEditor {
             } else {
                 "PODxt tone channels not loaded"
             });
+            #[cfg(feature = "usb")]
+            if on_device && self.live.library_needs_verification() {
+                ui.weak("Downloaded names · verify on selection");
+            }
             let mut selected = None;
             let mut file_copy = None;
             egui::ScrollArea::vertical().id_salt("saved-tones").max_height(330.0).show(ui, |ui| {
