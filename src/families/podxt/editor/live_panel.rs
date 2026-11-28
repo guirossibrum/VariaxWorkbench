@@ -1064,10 +1064,16 @@ impl LivePanel {
         }
     }
 
-    pub(super) fn queue_stage_target(&mut self, target: podxt::LiveTarget, ctx: &egui::Context) {
+    pub(super) fn queue_stage_target(
+        &mut self,
+        target: podxt::LiveTarget,
+        ctx: &egui::Context,
+    ) -> Option<(u16, u16)> {
         if self.device_ready() && self.worker.is_none() && !self.store.busy() {
             self.editor
-                .queue_stage_target(target, self.snapshot.tone.as_ref(), ctx);
+                .queue_stage_target(target, self.snapshot.tone.as_ref(), ctx)
+        } else {
+            None
         }
     }
 

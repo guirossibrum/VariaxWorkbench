@@ -1,4 +1,5 @@
 use super::*;
+use diagnostics::{PodxtFileControl, PodxtGesture, PodxtInput};
 use line6_devices::backup::LoadedPodxt;
 use line6_devices::family::podxt::{BankKind, EditBuffer, Location, TonePayload};
 use pod_preset::{
@@ -1212,15 +1213,27 @@ impl PodxtEditor {
             {
                 self.stage.block = block;
             }
-            if interaction.toggle
+            if let Some(input) = interaction.toggle
                 && let Some(row) = enable
             {
-                self.edit_stage_value_with_ui(ui, index, row, u32::from(!on));
+                self.edit_stage_value_with_ui(
+                    ui,
+                    index,
+                    row,
+                    u32::from(!on),
+                    PodxtGesture::Switch(input),
+                );
             }
-            if interaction.reorder
+            if let Some(input) = interaction.reorder
                 && let Some(row) = route
             {
-                self.edit_stage_value_with_ui(ui, index, row, u32::from(is_pre(block)));
+                self.edit_stage_value_with_ui(
+                    ui,
+                    index,
+                    row,
+                    u32::from(is_pre(block)),
+                    PodxtGesture::Choice(input),
+                );
             }
         }
     }
@@ -1374,21 +1387,30 @@ impl PodxtEditor {
         index: usize,
         row: &PodControl<'_>,
         bits: u32,
+        gesture: PodxtGesture,
     ) {
         if index == CURRENT_STAGE {
             #[cfg(feature = "usb")]
-            if let Some(target) = row.live_target(bits) {
-                self.live.queue_stage_target(target, ui.ctx());
+            if let Some(target) = row.live_target(bits)
+                && let Some(change) = self.live.queue_stage_target(target, ui.ctx())
+            {
+                diagnostics::staged_value(ui.ctx(), target.control(), change, gesture);
             }
             return;
         }
-        let _ = ui;
-        self.edit_stage_value(index, row, bits);
+        if let Some(disposition) = self.edit_stage_value(index, row, bits) {
+            diagnostics::file_value(ui.ctx(), row, bits, gesture, disposition);
+        }
     }
 
-    fn edit_stage_value(&mut self, index: usize, row: &PodControl<'_>, bits: u32) {
+    fn edit_stage_value(
+        &mut self,
+        index: usize,
+        row: &PodControl<'_>,
+        bits: u32,
+    ) -> Option<Disposition> {
         if row.bits == Some(bits) {
-            return;
+            return None;
         }
         let key = row.parameter.key.as_str();
         let packs = self.parameter_panel.packs;
@@ -1404,9 +1426,13 @@ impl PodxtEditor {
                 })
             }
         });
-        if let Err(error) = result {
-            self.pod_message = error.detail();
-        }
+        Some(match result {
+            Ok(()) => Disposition::Applied,
+            Err(error) => {
+                self.pod_message = error.detail();
+                Disposition::Failed
+            }
+        })
     }
 
     fn stage_control_enabled(&self, index: usize, _row: &PodControl<'_>) -> bool {
@@ -1453,13 +1479,19 @@ impl PodxtEditor {
             .get(&index)
             .is_some_and(|rows| rows.contains(&selector));
         let enabled = self.stage_control_enabled(index, row);
-        let bits = ui
+        let edit = ui
             .push_id((index, selector), |ui| {
                 ui.vertical(|ui| {
                     let bits = if !row.choices.is_empty() {
                         ui.label(label);
                         ui.add_enabled_ui(enabled, |ui| stage_selector(ui, row))
                             .inner
+                            .map(|bits| {
+                                (
+                                    bits,
+                                    PodxtGesture::Choice(diagnostics::value_input(ui.ctx())),
+                                )
+                            })
                     } else if let (Some([min, max]), Some(format)) =
                         (row.display_range(), row.format)
                         && max > min
@@ -1492,6 +1524,7 @@ impl PodxtEditor {
                             self.parameter_panel.slider = None;
                         }
                         stage_drag_value(&output.response, output.changed, streaming, current, row)
+                            .map(|bits| (bits, dial_gesture(&output.response)))
                     } else {
                         ui.label(label);
                         None
@@ -1510,8 +1543,8 @@ impl PodxtEditor {
                 .inner
             })
             .inner;
-        if let Some(bits) = bits {
-            self.edit_stage_value_with_ui(ui, index, row, bits);
+        if let Some((bits, gesture)) = edit {
+            self.edit_stage_value_with_ui(ui, index, row, bits, gesture);
         }
     }
 
@@ -1627,7 +1660,13 @@ impl PodxtEditor {
                             bpm,
                             row,
                         ) {
-                            self.edit_stage_value_with_ui(ui, index, row, bits);
+                            self.edit_stage_value_with_ui(
+                                ui,
+                                index,
+                                row,
+                                bits,
+                                dial_gesture(&tempo),
+                            );
                         }
                     });
                 }
@@ -1640,7 +1679,14 @@ impl PodxtEditor {
                         && let Some(bits) =
                             row.bits_from_display(60.0 / now.duration_since(prior).as_secs_f64())
                     {
-                        self.edit_stage_value_with_ui(ui, index, row, bits);
+                        let input = diagnostics::click_input(&tap).unwrap_or(PodxtInput::Other);
+                        self.edit_stage_value_with_ui(
+                            ui,
+                            index,
+                            row,
+                            bits,
+                            PodxtGesture::Tap(input),
+                        );
                     }
                 }
             });
@@ -1684,7 +1730,8 @@ impl PodxtEditor {
             #[cfg(not(feature = "usb"))]
             let _ = response;
             if let Some(bits) = combo.inner.flatten() {
-                self.edit_stage_value_with_ui(ui, index, row, bits);
+                let gesture = PodxtGesture::Choice(diagnostics::value_input(ui.ctx()));
+                self.edit_stage_value_with_ui(ui, index, row, bits, gesture);
             }
         });
     }
@@ -1694,25 +1741,31 @@ impl PodxtEditor {
             if index != CURRENT_STAGE {
                 ui.horizontal_wrapped(|ui| {
                     let mut amp_defaults = !self.parameter_panel.keep_amp_settings;
-                    if ui
+                    let defaults = ui
                         .checkbox(&mut amp_defaults, "Load amp defaults")
                         .on_hover_text(
                             "Shared controls keep their settings until defaults are available.",
-                        )
-                        .changed()
-                    {
+                        );
+                    if defaults.changed() {
                         self.parameter_panel.keep_amp_settings = !amp_defaults;
+                        diagnostics::file_option(
+                            &defaults,
+                            PodxtFileControl::LoadAmpDefaults,
+                            amp_defaults,
+                        );
                     }
                     ui.menu_button("Model packs", |ui| {
-                        for (mask, name) in [
-                            (1, "Metal Shop"),
-                            (2, "Collector Classics"),
-                            (4, "FX Junkie"),
-                            (8, "Bass Expansion"),
+                        for (mask, name, control) in [
+                            (1, "Metal Shop", PodxtFileControl::MetalShop),
+                            (2, "Collector Classics", PodxtFileControl::CollectorClassics),
+                            (4, "FX Junkie", PodxtFileControl::FxJunkie),
+                            (8, "Bass Expansion", PodxtFileControl::BassExpansion),
                         ] {
                             let mut set = self.parameter_panel.packs & mask != 0;
-                            if ui.checkbox(&mut set, name).changed() {
+                            let response = ui.checkbox(&mut set, name);
+                            if response.changed() {
                                 self.parameter_panel.packs ^= mask;
+                                diagnostics::file_option(&response, control, set);
                             }
                         }
                     })
@@ -1745,6 +1798,15 @@ impl PodxtEditor {
 
 fn stage_drag_active(response: &egui::Response) -> bool {
     response.dragged() || response.drag_started()
+}
+
+fn dial_gesture(response: &egui::Response) -> PodxtGesture {
+    let input = if stage_drag_active(response) || response.drag_stopped() {
+        PodxtInput::Pointer
+    } else {
+        diagnostics::value_input(&response.ctx)
+    };
+    PodxtGesture::Dial(input)
 }
 
 fn stage_drag_value(
@@ -1807,8 +1869,8 @@ struct Tile<'a> {
 
 struct TileResponse {
     select: egui::Response,
-    toggle: bool,
-    reorder: bool,
+    toggle: Option<PodxtInput>,
+    reorder: Option<PodxtInput>,
 }
 
 impl Tile<'_> {
@@ -1844,9 +1906,9 @@ impl Tile<'_> {
                     format!("{} enabled", self.block.name()),
                 )
             });
-            switch.clicked()
+            diagnostics::click_input(&switch)
         } else {
-            false
+            None
         };
         let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect));
         let accent = self.block.color();
@@ -1930,7 +1992,7 @@ impl Tile<'_> {
             let start = caption_area.center() - galley.size() / 2.0;
             painter.galley(start, galley, theme::MUTED);
         }
-        let mut reorder = false;
+        let mut reorder = None;
         if let Some(placement) = self.placement {
             let badge = Rect::from_min_max(
                 rect.right_bottom() - egui::vec2(35.0, 24.0),
@@ -1957,7 +2019,7 @@ impl Tile<'_> {
                         theme::BAR
                     },
                 );
-                reorder = route.clicked();
+                reorder = diagnostics::click_input(&route);
             }
             painter.text(
                 badge.center(),

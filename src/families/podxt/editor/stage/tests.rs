@@ -58,7 +58,7 @@ fn routing_edit_moves_the_file_slot_and_can_be_undone() {
     let route = get(&rows, "DELAY_PREPOST").unwrap();
     assert_eq!(route.bits, Some(1));
 
-    editor.edit_stage_value(0, route, 0);
+    assert!(editor.edit_stage_value(0, route, 0).is_some());
     assert_eq!(
         editor
             .pod_library

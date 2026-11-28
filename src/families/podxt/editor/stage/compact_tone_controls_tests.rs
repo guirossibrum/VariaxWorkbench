@@ -613,3 +613,119 @@ fn podxt_artwork_keeps_glyphs_for_missing_slots_and_unmapped_imports() {
     assert!(!editor.stage.art.contains_key("pod-farm/vetta-wah.png"));
     assert_eq!(gui.tone(0).as_bytes(), bytes);
 }
+
+#[test]
+fn file_widgets_log_committed_values_and_skip_cancelled_edits() {
+    use serde_json::{Value, json};
+    use variax_workbench::session_log::{SessionLog, Severity};
+
+    let mut tone = linked_tone("Private tone sentinel");
+    tone.set_metadata(PodMetadata::Song, "Private song sentinel")
+        .unwrap();
+    let initial_drive = get(&tone.table_controls(0), "DRIVE").unwrap().bits.unwrap();
+    let mut gui = StageGui::new(VIEWPORTS[0], vec![tone]);
+    let dir = tempfile::tempdir().unwrap();
+    let (log, guard) = SessionLog::open(Some(dir.path().into()), Severity::Trace);
+    diagnostics::use_log(&gui.ctx, log.clone());
+
+    let start = gui.app.podxt().pod_buttons["stage-drive"].center();
+    let finish = start - egui::vec2(0.0, 24.0);
+    gui.frame(vec![Event::PointerMoved(start), pointer(start, true)]);
+    gui.frame(vec![Event::PointerMoved(finish)]);
+    assert_eq!(gui.bits(0, "DRIVE"), Some(initial_drive));
+    gui.frame(vec![pointer(finish, false)]);
+    let changed_drive = gui.bits(0, "DRIVE").unwrap();
+    assert_ne!(changed_drive, initial_drive);
+
+    gui.click("Undo");
+    assert_eq!(gui.bits(0, "DRIVE"), Some(initial_drive));
+    gui.click("120.0 BPM");
+    gui.frame(vec![Event::Text("149.5".into())]);
+    gui.key(Key::Enter);
+    assert_eq!(gui.bits(0, "TEMPO"), Some(149.5_f32.to_bits()));
+
+    gui.click("149.5 BPM");
+    gui.frame(vec![Event::Text("177.1".into())]);
+    gui.key(Key::Escape);
+    assert_eq!(gui.bits(0, "TEMPO"), Some(149.5_f32.to_bits()));
+    gui.click("1-Wah  2-Vol");
+    gui.key(Key::Escape);
+    assert_eq!(gui.bits(0, "PEDAL_ASSIGN"), Some(0));
+
+    let rows = gui.tone(0).table_controls(0);
+    let linked = linked_model_row(&rows).unwrap();
+    let old = choice(linked).unwrap();
+    let (model, new) = linked.choices.iter().find(|(id, _)| *id != 0).unwrap();
+    gui.click(old);
+    gui.click(new);
+    assert_eq!(gui.bits(0, "VARIAX_FAMILY_0_MODEL"), Some(*model));
+
+    let amp = gui.app.podxt().pod_buttons["pod-block-amp"].left_top() + egui::vec2(11.0, 15.0);
+    let old_amp = gui.bits(0, "AMP_ENABLE").unwrap() != 0;
+    gui.frame(vec![Event::PointerMoved(amp), pointer(amp, true)]);
+    gui.frame(vec![pointer(amp, false)]);
+    assert_eq!(gui.bits(0, "AMP_ENABLE"), Some(u32::from(!old_amp)));
+    for _ in 0..3 {
+        gui.frame(vec![]);
+    }
+
+    drop(guard);
+    let output = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    for private in ["Private tone sentinel", "Private song sentinel", new] {
+        assert!(!output.contains(private));
+    }
+    let rows: Vec<Value> = output
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert!(!rows.iter().any(|row| matches!(
+        row["category"].as_str(),
+        Some("transport" | "checked_release")
+    )));
+    let edits: Vec<_> = rows
+        .iter()
+        .filter(|row| row["action"]["kind"] == "podxt_edit")
+        .collect();
+    assert_eq!(edits.len(), 4, "{edits:#?}");
+    for edit in &edits {
+        assert_eq!(edit["disposition"], "applied");
+        assert_eq!(edit["action"]["scope"], "file");
+    }
+    assert_eq!(edits[0]["podxt_control"]["id"], "drive");
+    assert_eq!(
+        edits[0]["action"]["gesture"],
+        json!({"widget": "dial", "input": "pointer"})
+    );
+    for (side, bits) in [("old", initial_drive), ("new", changed_drive)] {
+        let value = &edits[0]["action"][side];
+        assert_eq!(value["encoding"], "float32");
+        assert_eq!((value["value"].as_f64().unwrap() as f32).to_bits(), bits);
+    }
+    assert_eq!(edits[1]["podxt_control"]["low_cc"], 90);
+    assert_eq!(
+        edits[1]["action"]["gesture"],
+        json!({"widget": "dial", "input": "keyboard"})
+    );
+    assert_eq!(edits[1]["action"]["old"]["value"], 120.0);
+    assert_eq!(edits[1]["action"]["new"]["value"], 149.5);
+    assert_eq!(edits[2]["podxt_file_control"], "variax_family0_model");
+    assert_eq!(
+        edits[2]["action"]["gesture"],
+        json!({"widget": "choice", "input": "pointer"})
+    );
+    assert_eq!(edits[2]["action"]["old"]["value"], 0);
+    assert_eq!(edits[2]["action"]["new"]["value"], *model);
+    assert_eq!(edits[3]["podxt_control"]["cc"], 111);
+    assert_eq!(
+        edits[3]["action"]["gesture"],
+        json!({"widget": "switch", "input": "pointer"})
+    );
+    assert_eq!(
+        edits[3]["action"]["old"],
+        json!({"encoding": "switch", "value": old_amp})
+    );
+    assert_eq!(
+        edits[3]["action"]["new"],
+        json!({"encoding": "switch", "value": !old_amp})
+    );
+}

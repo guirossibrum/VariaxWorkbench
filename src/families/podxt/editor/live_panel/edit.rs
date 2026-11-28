@@ -1986,23 +1986,47 @@ impl LiveEditor {
                 .is_none_or(|worker| worker.action == Action::Controls)
     }
 
+    /// Return the encoded change for a local staged edit. Live edits keep
+    /// their existing batch log and dispatch correlation.
     pub(super) fn queue_stage_target(
         &mut self,
         target: LiveTarget,
         shown: Option<&EditBuffer>,
         ctx: &egui::Context,
-    ) {
-        if self.stage_editable() {
-            self.clear_recall_confirmation();
-            if !self.stage_only && !self.pending.targets.contains(&target) {
-                self.log_stage_target(target, shown);
-            }
-            self.pending.set(target);
-            ctx.request_repaint();
+    ) -> Option<(u16, u16)> {
+        if !self.stage_editable() {
+            return None;
         }
+        self.clear_recall_confirmation();
+        let mut staged = None;
+        if !self.pending.targets.contains(&target)
+            && let Some(change) = self.stage_control_change(target, shown)
+        {
+            if self.stage_only {
+                if change.old != change.new {
+                    staged = Some((change.old, change.new));
+                }
+            } else {
+                if self.pending.log.is_none() {
+                    self.pending.log = Some(ControlBatch::new(self.log_operation()));
+                }
+                self.pending
+                    .log
+                    .as_mut()
+                    .expect("control log batch")
+                    .queue(change);
+            }
+        }
+        self.pending.set(target);
+        ctx.request_repaint();
+        staged
     }
 
-    fn log_stage_target(&mut self, target: LiveTarget, shown: Option<&EditBuffer>) {
+    fn stage_control_change(
+        &self,
+        target: LiveTarget,
+        shown: Option<&EditBuffer>,
+    ) -> Option<ControlChange> {
         let active = self.session.as_ref().expect("stage has a playing buffer");
         let control = target.control();
         let in_flight = self
@@ -2017,16 +2041,9 @@ impl LiveEditor {
         let new = match target {
             LiveTarget::Basic(_, Target::Value(value)) => u16::from(value.get()),
             LiveTarget::Additional(_, value) => value,
-            _ => return,
+            _ => return None,
         };
-        if self.pending.log.is_none() {
-            self.pending.log = Some(ControlBatch::new(self.log_operation()));
-        }
-        self.pending
-            .log
-            .as_mut()
-            .expect("control log batch")
-            .queue(ControlChange { control, old, new });
+        Some(ControlChange { control, old, new })
     }
 
     pub(super) fn stage_payload(&self, dump: &EditBuffer) -> Option<[u8; 160]> {
