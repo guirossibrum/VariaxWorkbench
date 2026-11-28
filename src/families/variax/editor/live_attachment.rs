@@ -28,12 +28,13 @@ impl Attachment {
         line6_devices::transport::usb::UsbInterfaceLink<
             &'rig line6_devices::device_lock::DeviceLock,
         >,
-        String,
+        OpenFailure,
     > {
         use line6_devices::transport::usb::UsbInterfaceLink;
         use variax_workbench::hardware_gates::{Gate, run_if_unlocked};
 
-        run_if_unlocked(Gate::OsDiscovery, || {
+        let mut allowed_claim = false;
+        let opened = run_if_unlocked(Gate::OsDiscovery, || {
             run_if_unlocked(Gate::IdentityRequest, || {
                 UsbInterfaceLink::open_variax_attachment_borrowed_checked(
                     &self.path,
@@ -41,16 +42,20 @@ impl Attachment {
                     rig,
                     || {
                         if cancelled() || !self.current_for_companion() {
-                            Err(
+                            return Err(
                                 "The verified Variax attachment changed before interface 1 claim."
                                     .into(),
-                            )
-                        } else {
-                            Ok(())
+                            );
                         }
+                        allowed_claim = true;
+                        Ok(())
                     },
                 )
             })
+        });
+        opened.map_err(|message| OpenFailure {
+            message,
+            cleanup_uncertain: allowed_claim,
         })
     }
 
@@ -73,3 +78,9 @@ impl PartialEq for Attachment {
 }
 
 impl Eq for Attachment {}
+
+#[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
+pub(super) struct OpenFailure {
+    pub(super) message: String,
+    pub(super) cleanup_uncertain: bool,
+}

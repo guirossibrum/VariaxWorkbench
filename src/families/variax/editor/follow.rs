@@ -1055,11 +1055,10 @@ fn follow_on_rig(
             if cancelled() {
                 return Ok(ListenEnd::Yielded);
             }
-            cleanup_uncertain.set(true);
-            let link = attachment
-                .open_checked(rig, cancelled)
-                .map_err(|error| format!("USB open (interface 1): {error}"))?;
-            cleanup_uncertain.set(false);
+            let link = attachment.open_checked(rig, cancelled).map_err(|error| {
+                cleanup_uncertain.set(error.cleanup_uncertain);
+                format!("USB open (interface 1): {}", error.message)
+            })?;
             let mut log = ListenerLog {
                 ready,
                 listening: false,

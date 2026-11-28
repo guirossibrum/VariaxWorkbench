@@ -884,7 +884,7 @@ fn read_library_on(
         Ok(Ok(link)) => read_sweep_exchange(rig, link, progress, cancelled, |mut link| {
             link.finish().err()
         }),
-        Ok(Err(error)) => (Err(error.into()), true),
+        Ok(Err(error)) => (Err(error.message.into()), error.cleanup_uncertain),
         Err(error) => (Err(error.into()), false),
     }
 }
