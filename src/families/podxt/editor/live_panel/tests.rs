@@ -26,6 +26,7 @@ pub(super) struct Presence {
     identified: Rc<Cell<bool>>,
     guitar_verified: Rc<Cell<bool>>,
     replacement_port: Rc<Cell<bool>>,
+    registry_id: Rc<Cell<Option<u64>>>,
     pub(super) notices: Rc<RefCell<Vec<detection::SimulatedNotice>>>,
 }
 
@@ -60,6 +61,10 @@ impl PresenceSource for Presence {
 
     fn usb_address(&self, _: &str) -> Option<u8> {
         Some(10)
+    }
+
+    fn usb_registry_id(&self, _: &str) -> Option<u64> {
+        self.registry_id.get()
     }
 
     fn simulated_notices(&self, _: &detection::AttachmentKey) -> Vec<detection::SimulatedNotice> {

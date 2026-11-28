@@ -1680,7 +1680,7 @@ impl DetectionService {
             return;
         }
         #[cfg(all(feature = "usb", any(test, target_os = "linux", target_os = "macos")))]
-        if self.only_linux_relay().is_some_and(|attachment| {
+        if self.only_relay().is_some_and(|attachment| {
             attachment
                 .bridge
                 .as_ref()
