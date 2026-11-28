@@ -7,6 +7,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
+from log_default import REPORT_PREFIX
 from release_manifest import OWNER_DMG, PROFILES, TARGET_MARKERS, record, sha256, verify
 from windows.package import APPS, GNU_BUILD_ORIGIN, GNU_TARGET, GNU_VERIFICATION, build_zip
 from windows.pe_fixture import executable
@@ -36,7 +37,7 @@ class ReleaseCommandTests(unittest.TestCase):
 
         packaging = self.repo / "packaging"
         packaging.mkdir()
-        for script in ("build-release.sh", "deliver-owner-dmg.sh", "release_manifest.py"):
+        for script in ("build-release.sh", "deliver-owner-dmg.sh", "release_manifest.py", "log_default.py"):
             shutil.copyfile(SCRIPTS / script, packaging / script)
         (packaging / "windows").mkdir()
         shutil.copyfile(SCRIPTS / "windows/package.py", packaging / "windows/package.py")
@@ -204,7 +205,7 @@ printf '%s\n' "$checksum"
             checksum = f"SHA-256: {digest}  {name}" if platform == "windows" else f"Package SHA-256 {digest}"
             (directory / f"{platform}-verification.txt").write_text("\n".join((
                 f"Commit {self.revision}", "Build number 1", PROFILES[platform],
-                *TARGET_MARKERS[platform], checksum,
+                *TARGET_MARKERS[platform], checksum, REPORT_PREFIX + "WARN",
             )), encoding="utf-8")
             (directory / "manifest.json").write_text(
                 json.dumps(record(directory, platform, self.revision, "1")), encoding="utf-8",
@@ -223,11 +224,14 @@ printf '%s\n' "$checksum"
         ):
             path = pair / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(b"private worker test fixture")
+            content = b"private worker test fixture"
+            if name == "linux/variax-workbench-gui":
+                content += b"Variax Workbench log default v1: TRACE\n"
+            path.write_bytes(content)
         for platform in ("linux", "macos"):
             lines = [
                 f"Commit {self.revision}", "Build number 1", "Profile owner-usb (gui,portable-math,usb)",
-                *TARGET_MARKERS[platform],
+                *TARGET_MARKERS[platform], REPORT_PREFIX + "TRACE",
             ]
             if platform == "macos":
                 lines.append(f"Package SHA-256 {sha256(pair / platform / DMG)}")
@@ -248,13 +252,16 @@ printf '%s\n' "$checksum"
         payload = self.root / "windows-payload"
         payload.mkdir()
         for name in APPS.values():
-            (payload / name).write_bytes(executable())
+            content = executable()
+            if name == APPS["Variax Workbench.exe"]:
+                content += b"Variax Workbench log default v1: TRACE\n"
+            (payload / name).write_bytes(content)
         instructions = payload / "How to open.txt"
         instructions.write_text("Synthetic fixture", encoding="utf-8")
         report = build_zip(self.gnu / "windows.zip", payload, instructions, "\n".join((
             f"Commit: {revision or self.revision}", f"Build number {build_number}",
             f"Release target: {target}", PROFILES["windows"],
-            f"Build origin: {GNU_BUILD_ORIGIN}", f"Verification: {GNU_VERIFICATION}",
+            f"Build origin: {GNU_BUILD_ORIGIN}", f"Verification: {GNU_VERIFICATION}", REPORT_PREFIX + "TRACE",
             "rustc 1.99.1 (aaaaaaaaa 2026-10-13)", f"commit-hash: {RUSTC_COMMIT}",
         )))
         (self.gnu / "windows-verification.txt").write_text(report, encoding="utf-8")

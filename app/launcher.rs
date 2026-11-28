@@ -17,12 +17,28 @@ pub(crate) const APP_VERSION: &str = if env!("CARGO_PKG_VERSION_MINOR").len() ==
     )
 };
 
+// Keep one discoverable marker in every thin Workbench executable. The
+// metadata command and static package check read these same compiled bytes.
+static LOG_DEFAULT: &str = match session_log::DEFAULT_LEVEL {
+    session_log::Severity::Trace => "Variax Workbench log default v1: TRACE\n",
+    session_log::Severity::Warn => "Variax Workbench log default v1: WARN\n",
+    _ => panic!("Unsupported package default log level"),
+};
+
 pub(crate) fn launch(arguments: impl IntoIterator<Item = String>) -> eframe::Result {
     let title = format!("Variax Workbench {APP_VERSION} (build {BUILD_NUMBER})");
     let arguments: Vec<_> = arguments
         .into_iter()
         .filter(|arg| !cfg!(target_os = "macos") || !arg.starts_with("-psn_"))
         .collect();
+    if arguments == ["--log-default-level"] {
+        let metadata = std::hint::black_box(LOG_DEFAULT);
+        print!(
+            "{}",
+            metadata.split_once(": ").expect("compiled log default").1
+        );
+        return Ok(());
+    }
     let metadata_only = arguments == ["--version"]
         || arguments
             .iter()

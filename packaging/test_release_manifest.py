@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from log_default import REPORT_PREFIX, verify_executable, verify_report
 from release_manifest import PROFILES, TARGET_MARKERS, record, sha256, verify
 
 REVISION = "a" * 40
@@ -25,7 +26,7 @@ class ReleaseManifestTests(unittest.TestCase):
             digest = sha256(worker / filename)
             native = f"SHA-256: {digest}  {filename}" if platform == "windows" else f"Package SHA-256 {digest}"
             lines = (prefix + REVISION, f"Build number {BUILD_NUMBER}", PROFILES[platform],
-                     *TARGET_MARKERS[platform], native)
+                     *TARGET_MARKERS[platform], native, REPORT_PREFIX + "WARN")
             (worker / f"{platform}-verification.txt").write_text("\n".join(lines), encoding="utf-8")
             manifest = record(worker, platform, REVISION, BUILD_NUMBER)
             (worker / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
@@ -35,6 +36,29 @@ class ReleaseManifestTests(unittest.TestCase):
         self.assertEqual(result["revision"], REVISION)
         self.assertEqual(result["build_number"], int(BUILD_NUMBER))
         self.assertEqual(set(result["platforms"]), set(NAMES))
+        for worker in result["platforms"].values():
+            self.assertEqual(worker["default_log_level"], "WARN")
+
+    def test_wrong_or_ambiguous_compiled_level_fails_both_profiles(self):
+        for expected, wrong in (("TRACE", "WARN"), ("WARN", "TRACE")):
+            marker = f"Variax Workbench log default v1: {expected}\n".encode()
+            report = REPORT_PREFIX + expected
+            with self.subTest(expected=expected):
+                self.assertEqual(verify_executable(b"PE" + marker, expected), expected)
+                self.assertEqual(verify_report([report], expected), expected)
+                for contents in (b"no marker", marker * 2, marker.replace(expected.encode(), wrong.encode())):
+                    with self.assertRaisesRegex(ValueError, "compiled Workbench log default"):
+                        verify_executable(contents, expected)
+                for lines in ([], [report, report], [REPORT_PREFIX + wrong]):
+                    with self.assertRaisesRegex(ValueError, "default log level"):
+                        verify_report(lines, expected)
+
+    def test_public_report_rejects_trace(self):
+        report = self.directory / "linux" / "linux-verification.txt"
+        report.write_text(report.read_text(encoding="utf-8").replace("level: WARN", "level: TRACE"),
+                          encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "log level of WARN"):
+            verify(self.directory, REVISION, BUILD_NUMBER)
 
     def test_mismatched_revision_is_rejected(self):
         report = self.directory / "macos" / "macos-verification.txt"

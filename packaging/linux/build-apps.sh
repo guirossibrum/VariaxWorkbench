@@ -11,8 +11,8 @@ output=$3
 [[ -z "$(git status --porcelain)" ]]
 features=gui,portable-math
 case "$profile" in
-    offline) export VARIAX_LOG_PROFILE=v1 ;;
-    owner-usb) features+=,usb; export VARIAX_LOG_PROFILE=owner ;;
+    offline) export VARIAX_LOG_PROFILE=v1; expected_level=WARN ;;
+    owner-usb) features+=,usb; export VARIAX_LOG_PROFILE=owner; expected_level=TRACE ;;
     *) exit 2 ;;
 esac
 export RUSTUP_TOOLCHAIN=1.99.1 CARGO_NET_OFFLINE=true
@@ -35,3 +35,5 @@ printf 'Commit %s\nProfile %s (%s)\n%s\nTarget %s\n' \
 if [[ -n "${VARIAX_BUILD_NUMBER:-}" ]]; then
     printf 'Build number %s\n' "$VARIAX_BUILD_NUMBER" >> "$output/verification.txt"
 fi
+python3 packaging/log_default.py "$expected_level" "$output/variax-workbench-gui" >> "$output/verification.txt"
+[[ "$("$output/variax-workbench-gui" --log-default-level)" == "$expected_level" ]]

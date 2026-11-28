@@ -5,7 +5,9 @@ import json
 import os
 from pathlib import Path
 import re
-from zipfile import BadZipFile
+from zipfile import BadZipFile, ZipFile
+
+from log_default import verify_executable, verify_report
 
 from windows.package import GNU_BUILD_ORIGIN, GNU_TARGET, GNU_VERIFICATION, compiler_commit, verify_zip
 
@@ -67,8 +69,10 @@ def record(directory, platform, revision, build_number=None, *, local_windows=Fa
     native_digests = re.findall(pattern, report, flags=re.MULTILINE)
     if native_digests != [package_digest]:
         raise ValueError(f"{platform}: package checksum differs from native verification")
+    level = verify_report(lines, "TRACE" if local_windows else "WARN")
     manifest = {
         "platform": platform,
+        "default_log_level": level,
         "revision": revision,
         "profile": "offline",
         "features": ["gui", "portable-math"],
@@ -93,6 +97,8 @@ def record(directory, platform, revision, build_number=None, *, local_windows=Fa
             if [line for line in lines if line.startswith(prefix)] != [prefix + expected]:
                 raise ValueError(f"windows: expected verification entry {prefix}{expected}")
         verified_report = verify_zip(package, detached)
+        with ZipFile(package) as archive:
+            verify_executable(archive.read("Variax Workbench.exe"), level)
         if report != verified_report:
             raise ValueError("windows: report differs from verified ZIP metadata and checksum")
         versions = [line for line in lines if line.startswith("rustc ")]
@@ -176,8 +182,12 @@ def verify_owner_delivery(directory, revision, build_number, run_id=None):
         for marker in TARGET_MARKERS[platform]:
             if lines.count(marker) != 1:
                 raise ValueError(f"{platform}: expected verification entry {marker}")
+        level = verify_report(lines, "TRACE")
+        if platform == "linux":
+            verify_executable((linux / "variax-workbench-gui").read_bytes(), level)
         platforms[platform] = {
             "platform": platform,
+            "default_log_level": level,
             "revision": revision,
             "build_number": int(build_number),
             "profile": "owner-usb",
