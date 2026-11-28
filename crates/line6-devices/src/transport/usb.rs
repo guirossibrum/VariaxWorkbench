@@ -110,12 +110,16 @@ impl UsbInterfaceLink {
         rig: &'rig DeviceLock,
         before_claim: impl FnOnce() -> Result<(), String>,
     ) -> Result<UsbInterfaceLink<&'rig DeviceLock>, String> {
+        use crate::session::{RouteClass, Stage, observe_boundary};
+
         let spec = VARIAX_VIA_PODXT_LIVE;
-        with_matching_attachment(rig, spec, path, address, |device| {
-            podxt::verify_descriptor(&device, spec)?;
-            let link = UsbInterfaceLink::open_handle(spec, &device, rig)?;
-            before_claim()?;
-            link.prepare_checked(UsbInterfaceLink::prepare)
+        observe_boundary(RouteClass::usb(spec.path), Stage::Open, || {
+            with_matching_attachment(rig, spec, path, address, |device| {
+                podxt::verify_descriptor(&device, spec)?;
+                let link = UsbInterfaceLink::open_handle(spec, &device, rig)?;
+                before_claim()?;
+                link.prepare_checked(UsbInterfaceLink::prepare)
+            })
         })
     }
 }
@@ -126,10 +130,14 @@ impl<Rig> UsbInterfaceLink<Rig> {
         device: &rusb::Device<rusb::GlobalContext>,
         rig: Rig,
     ) -> Result<Self, String> {
-        if cfg!(target_os = "macos") || podxt::targets_interface(spec) {
-            podxt::verify_descriptor(device, spec)?;
-        }
-        Self::open_handle(spec, device, rig)?.prepare_checked(Self::prepare)
+        use crate::session::{RouteClass, Stage, observe_boundary};
+
+        observe_boundary(RouteClass::usb(spec.path), Stage::Open, || {
+            if cfg!(target_os = "macos") || podxt::targets_interface(spec) {
+                podxt::verify_descriptor(device, spec)?;
+            }
+            Self::open_handle(spec, device, rig)?.prepare_checked(Self::prepare)
+        })
     }
 
     fn open_handle(
@@ -245,6 +253,12 @@ impl<Rig> UsbInterfaceLink<Rig> {
         if self.finished {
             return Ok(());
         }
+        use crate::session::{Stage, observe_boundary};
+
+        observe_boundary(self.route_class(), Stage::Release, || self.finish_checked())
+    }
+
+    fn finish_checked(&mut self) -> Result<(), String> {
         self.finished = true;
         let interface = self.spec.interface;
         let mut errors = Vec::new();
@@ -479,6 +493,10 @@ impl<Rig> Drop for UsbInterfaceLink<Rig> {
 }
 
 impl<Rig> Link for UsbInterfaceLink<Rig> {
+    fn route_class(&self) -> crate::session::RouteClass {
+        crate::session::RouteClass::usb(self.spec.path)
+    }
+
     fn path(&self) -> Path {
         self.spec.path
     }

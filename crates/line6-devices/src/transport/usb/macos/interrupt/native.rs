@@ -72,6 +72,10 @@ impl PodxtInterruptLink {
 }
 
 impl Link for PodxtInterruptLink {
+    fn route_class(&self) -> crate::session::RouteClass {
+        crate::session::RouteClass::MacPodxtInterrupt
+    }
+
     fn path(&self) -> Path {
         PODXT_MIDI.path
     }

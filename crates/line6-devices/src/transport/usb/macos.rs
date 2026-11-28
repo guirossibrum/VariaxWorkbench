@@ -149,12 +149,16 @@ pub fn open_ready_variax_before_claim<'rig>(
     before_claim: impl FnOnce() -> Result<(), String>,
 ) -> Result<UsbInterfaceLink<&'rig DeviceLock>, String> {
     let spec = VARIAX_VIA_PODXT_LIVE;
-    check_open(spec, true)?;
-    with_ready_device(registry_id, expected, |device| {
-        podxt::verify_descriptor(device, spec)?;
-        let link = UsbInterfaceLink::open_handle(spec, device, rig)?;
-        before_claim()?;
-        link.prepare_checked(UsbInterfaceLink::prepare)
+    use crate::session::{RouteClass, Stage, observe_boundary};
+
+    observe_boundary(RouteClass::MacVariaxViaPodxtUsb, Stage::Open, || {
+        check_open(spec, true)?;
+        with_ready_device(registry_id, expected, |device| {
+            podxt::verify_descriptor(device, spec)?;
+            let link = UsbInterfaceLink::open_handle(spec, device, rig)?;
+            before_claim()?;
+            link.prepare_checked(UsbInterfaceLink::prepare)
+        })
     })
 }
 

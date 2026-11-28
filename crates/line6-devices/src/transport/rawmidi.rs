@@ -61,12 +61,16 @@ impl RawMidiLink {
     }
 
     pub fn open_device(device: PathBuf, path: Path) -> Result<Self, String> {
-        let port = open_port(&device, 0).map_err(|e| format!("{}: {e}", device.display()))?;
-        Ok(Self {
-            port,
-            opened: Instant::now(),
-            path,
-            device,
+        use crate::session::{RouteClass, Stage, observe_boundary};
+
+        observe_boundary(RouteClass::raw_midi(path), Stage::Open, || {
+            let port = open_port(&device, 0).map_err(|e| format!("{}: {e}", device.display()))?;
+            Ok(Self {
+                port,
+                opened: Instant::now(),
+                path,
+                device,
+            })
         })
     }
 }
@@ -80,6 +84,10 @@ fn open_port(device: &std::path::Path, flags: i32) -> std::io::Result<File> {
 }
 
 impl Link for RawMidiLink {
+    fn route_class(&self) -> crate::session::RouteClass {
+        crate::session::RouteClass::raw_midi(self.path)
+    }
+
     fn path(&self) -> Path {
         self.path
     }

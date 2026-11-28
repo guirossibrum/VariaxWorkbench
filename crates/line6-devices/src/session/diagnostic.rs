@@ -1,0 +1,235 @@
+//! Payload-free diagnostics shared by protocol sessions and native links.
+
+use super::Path;
+use crate::gate::Operation;
+use crate::midi::Event;
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RouteClass {
+    Unspecified,
+    LinuxUsbInterrupt,
+    LinuxVariaxViaPodxtUsb,
+    LinuxPodxtRawMidi,
+    LinuxVariaxViaPodxtRawMidi,
+    MacUsbInterrupt,
+    MacVariaxViaPodxtUsb,
+    MacPodxtInterrupt,
+    MacVariaxViaPodxtInterrupt,
+    WindowsWinMm,
+}
+
+impl RouteClass {
+    #[cfg(feature = "usb")]
+    pub(crate) fn usb(path: Path) -> Self {
+        match (cfg!(target_os = "macos"), path == Path::VariaxViaPodxt) {
+            (true, true) => Self::MacVariaxViaPodxtUsb,
+            (true, false) => Self::MacUsbInterrupt,
+            (false, true) => Self::LinuxVariaxViaPodxtUsb,
+            (false, false) => Self::LinuxUsbInterrupt,
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn raw_midi(path: Path) -> Self {
+        if path == Path::VariaxViaPodxt {
+            Self::LinuxVariaxViaPodxtRawMidi
+        } else {
+            Self::LinuxPodxtRawMidi
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    Send,
+    WaitForReply,
+    Poll,
+    Reply,
+    Retry,
+    Continuity,
+    Cleanup,
+    Open,
+    Release,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Started,
+    Sent,
+    Reply,
+    Packet,
+    NoPacket,
+    Timeout,
+    Incomplete,
+    OrphanQuiet,
+    Rejected,
+    Blocked,
+    Failed,
+    Succeeded,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RequestKind {
+    Identity,
+    VariaxSessionOn,
+    VariaxSessionOff,
+    VariaxMetadataFirst,
+    VariaxMetadataSecond,
+    VariaxBridgeEnable,
+    VariaxBridgeDisable,
+    ProgramChange,
+    Controller,
+    VariaxBankName,
+    VariaxPresetSpan,
+    VariaxSlotRead,
+    PodxtTone,
+    PodxtStoredTone,
+    PodxtGlobal,
+    PodxtPacks,
+    FamilyCommand,
+}
+
+impl RequestKind {
+    pub(super) fn classify(operation: Operation, bytes: &[u8]) -> Self {
+        match (operation, bytes) {
+            (Operation::VariaxIdentity | Operation::PodxtIdentity, _) => Self::Identity,
+            (Operation::VariaxBankNameRead, _) => Self::VariaxBankName,
+            (Operation::VariaxSlotRead, [0xf0, 0, 1, 0x0c, 7, 0, 0x44, ..]) => Self::VariaxSlotRead,
+            (Operation::PodxtRead, _) => Self::PodxtTone,
+            (Operation::PodxtLibraryRead, _) => Self::PodxtStoredTone,
+            (Operation::PodxtGlobalRead, _) => Self::PodxtGlobal,
+            (Operation::PodxtPackQuery, _) => Self::PodxtPacks,
+            (_, [0xf0, 0, 1, 0x0c, 7, 0, 0x2a, 1, 0xf7]) => Self::VariaxSessionOn,
+            (_, [0xf0, 0, 1, 0x0c, 7, 0, 0x2a, 0, 0xf7]) => Self::VariaxSessionOff,
+            (_, [0xf0, 0, 1, 0x0c, 7, 0, 0x3c, _, _, _, _, _, _, 3, 5, 3, ..]) => {
+                Self::VariaxMetadataFirst
+            }
+            (_, [0xf0, 0, 1, 0x0c, 7, 0, 0x3c, _, _, _, _, _, _, 3, 7, 3, ..]) => {
+                Self::VariaxMetadataSecond
+            }
+            (_, [0xf0, 0, 1, 0x0c, 7, 0, 0x3c, ..]) => Self::VariaxPresetSpan,
+            (_, [0xf0, 0, 1, 0x0c, 3, 0x23, 1, 0xf7]) => Self::VariaxBridgeEnable,
+            (_, [0xf0, 0, 1, 0x0c, 3, 0x23, 0, 0xf7]) => Self::VariaxBridgeDisable,
+            (_, [status, _]) if status & 0xf0 == 0xc0 => Self::ProgramChange,
+            (_, [status, _, _]) if status & 0xf0 == 0xb0 => Self::Controller,
+            _ => Self::FamilyCommand,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplyKind {
+    Identity,
+    VariaxSysEx,
+    PodxtSysEx,
+    PodxtTone,
+    PodxtGlobal,
+    PodxtStoreAck,
+    OtherSysEx,
+    ProgramChange,
+    Controller,
+    OtherMidi,
+    Multiple,
+}
+
+impl ReplyKind {
+    pub(super) fn sysex(bytes: &[u8]) -> Self {
+        match bytes {
+            [0xf0, 0x7e, _, 6, 2, ..] => Self::Identity,
+            [0xf0, 0, 1, 0x0c, 7, ..] => Self::VariaxSysEx,
+            [0xf0, 0, 1, 0x0c, 3, 0x74, ..] => Self::PodxtTone,
+            [0xf0, 0, 1, 0x0c, 3, 0x57, ..] => Self::PodxtGlobal,
+            [0xf0, 0, 1, 0x0c, 3, ..] => Self::PodxtSysEx,
+            _ => Self::OtherSysEx,
+        }
+    }
+
+    pub(super) fn classify(event: &Event) -> Self {
+        match event {
+            Event::Sysex(bytes) => Self::sysex(bytes),
+            Event::Short(bytes) => match bytes.first().map(|status| status & 0xf0) {
+                Some(0xc0) => Self::ProgramChange,
+                Some(0xb0) => Self::Controller,
+                _ => Self::OtherMidi,
+            },
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Observation {
+    pub stage: Stage,
+    pub request: Option<Operation>,
+    pub outcome: Outcome,
+    pub duration: Option<Duration>,
+    pub route: RouteClass,
+    pub request_kind: Option<RequestKind>,
+    pub reply_kind: Option<ReplyKind>,
+    pub sequence: Option<u64>,
+}
+
+type Observer = Rc<dyn Fn(Observation)>;
+
+thread_local! {
+    static OBSERVER: RefCell<Option<Observer>> = const { RefCell::new(None) };
+}
+
+/// Install an observer for existing calls on this thread. Worker dispatchers
+/// install it inside execution. Nesting and unwinding restore the previous scope.
+pub fn with_observer<T>(observer: Observer, run: impl FnOnce() -> T) -> T {
+    struct Scope(Option<Observer>);
+    impl Drop for Scope {
+        fn drop(&mut self) {
+            OBSERVER.with(|slot| slot.replace(self.0.take()));
+        }
+    }
+    let _scope = Scope(OBSERVER.with(|slot| slot.replace(Some(observer))));
+    run()
+}
+
+pub(super) fn observing() -> bool {
+    OBSERVER.with(|slot| slot.borrow().is_some())
+}
+
+pub(super) fn emit(event: Observation) {
+    let observer = OBSERVER.with(|slot| slot.borrow().clone());
+    if let Some(observer) = observer {
+        observer(event);
+    }
+}
+
+/// Record an existing open or checked finish without inspecting its error
+/// text, repeating it or altering its result.
+pub fn observe_boundary<T, E>(
+    route: RouteClass,
+    stage: Stage,
+    run: impl FnOnce() -> Result<T, E>,
+) -> Result<T, E> {
+    if !observing() {
+        return run();
+    }
+    let mut event = Observation {
+        stage,
+        request: None,
+        outcome: Outcome::Started,
+        duration: None,
+        route,
+        request_kind: None,
+        reply_kind: None,
+        sequence: None,
+    };
+    emit(event);
+    let start = Instant::now();
+    let result = run();
+    event.duration = Some(start.elapsed());
+    event.outcome = if result.is_ok() {
+        Outcome::Succeeded
+    } else {
+        Outcome::Failed
+    };
+    emit(event);
+    result
+}

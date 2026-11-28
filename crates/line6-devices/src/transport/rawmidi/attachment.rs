@@ -6,6 +6,7 @@ mod native;
 mod tests;
 
 use super::{RawMidiLink, open_port, read_port};
+use crate::session::{RouteClass, Stage, observe_boundary};
 use crate::{
     device_lock::DeviceLock,
     family::podxt::transport::PODXT_LIVE_MIDI,
@@ -180,15 +181,17 @@ impl<'rig> ScopedRawMidiLink<'rig> {
         rig: &'rig DeviceLock,
         cancelled: impl FnMut() -> bool,
     ) -> Result<Self, RawMidiOpenError> {
-        Self::open_with(
-            selected,
-            rig,
-            cancelled,
-            || probe(&selected.usb_path, selected.address),
-            |node| open_port(node, libc::O_NOFOLLOW),
-            |port| NodeIdentity::from_metadata(&port.metadata()?),
-            native::close_once,
-        )
+        observe_boundary(RouteClass::LinuxPodxtRawMidi, Stage::Open, || {
+            Self::open_with(
+                selected,
+                rig,
+                cancelled,
+                || probe(&selected.usb_path, selected.address),
+                |node| open_port(node, libc::O_NOFOLLOW),
+                |port| NodeIdentity::from_metadata(&port.metadata()?),
+                native::close_once,
+            )
+        })
     }
 
     fn open_with(
@@ -217,7 +220,9 @@ impl<'rig> ScopedRawMidiLink<'rig> {
     /// Success reports Linux's close result. The capture still needs a
     /// complete sweep and its own playing-tone checks.
     pub fn finish(self) -> Result<(), RawMidiCloseError> {
-        self.finish_with(native::close_once)
+        observe_boundary(RouteClass::LinuxPodxtRawMidi, Stage::Release, || {
+            self.finish_with(native::close_once)
+        })
     }
 
     fn finish_with(
@@ -238,6 +243,10 @@ impl Drop for ScopedRawMidiLink<'_> {
 }
 
 impl Link for ScopedRawMidiLink<'_> {
+    fn route_class(&self) -> RouteClass {
+        RouteClass::LinuxPodxtRawMidi
+    }
+
     fn path(&self) -> Path {
         PODXT_LIVE_MIDI.path
     }
@@ -310,14 +319,16 @@ impl<'rig> ScopedRawMidiInput<'rig> {
         rig: &'rig DeviceLock,
         cancelled: impl FnMut() -> bool,
     ) -> Result<Self, RawMidiOpenError> {
-        let port = open_verified_port(
-            selected,
-            cancelled,
-            || probe(&selected.usb_path, selected.address),
-            open_read_only,
-            |port| NodeIdentity::from_metadata(&port.metadata()?),
-            native::close_once,
-        )?;
+        let port = observe_boundary(RouteClass::LinuxPodxtRawMidi, Stage::Open, || {
+            open_verified_port(
+                selected,
+                cancelled,
+                || probe(&selected.usb_path, selected.address),
+                open_read_only,
+                |port| NodeIdentity::from_metadata(&port.metadata()?),
+                native::close_once,
+            )
+        })?;
         Ok(Self {
             port: Some(port),
             device: selected.identity.device.clone(),
@@ -330,7 +341,9 @@ impl<'rig> ScopedRawMidiInput<'rig> {
     }
 
     pub fn finish(self) -> Result<(), RawMidiCloseError> {
-        self.finish_with(native::close_once)
+        observe_boundary(RouteClass::LinuxPodxtRawMidi, Stage::Release, || {
+            self.finish_with(native::close_once)
+        })
     }
 
     fn finish_with(

@@ -3,7 +3,29 @@
 use crate::gate::{GatePolicy, Operation};
 use crate::midi::{Assembler, ControllerTally, Event, ReceiveObserver, describe_short, hex};
 use std::fmt::Debug;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
+
+mod diagnostic;
+pub use diagnostic::{
+    Observation, Outcome, ReplyKind, RequestKind, RouteClass, Stage, observe_boundary,
+    with_observer,
+};
+
+static NEXT_EXCHANGE: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Clone, Copy)]
+struct Exchange {
+    operation: Operation,
+    kind: Option<RequestKind>,
+    sequence: u64,
+}
+
+#[derive(Clone, Copy)]
+struct TimedObservation {
+    start: Instant,
+    request: Option<Exchange>,
+}
 
 /// The path a link reaches. A request is only ever sent on its own path.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -44,6 +66,9 @@ pub enum Receive {
 /// Raw byte transport. Only [`Session::send`] calls `write`.
 pub trait Link {
     fn path(&self) -> Path;
+    fn route_class(&self) -> RouteClass {
+        RouteClass::Unspecified
+    }
     fn write(&mut self, bytes: &[u8]) -> Result<(), String>;
     /// One packet or chunk, or `None` when `wait` passes with nothing.
     fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String>;
@@ -65,6 +90,10 @@ pub trait Link {
 /// Lets a caller lend a link to a session and keep using it afterwards
 /// (for example to release a USB interface).
 impl<L: Link + ?Sized> Link for &mut L {
+    fn route_class(&self) -> RouteClass {
+        (**self).route_class()
+    }
+
     fn path(&self) -> Path {
         (**self).path()
     }
@@ -100,34 +129,6 @@ pub trait Log {
     fn observe(&mut self, _: Observation) {}
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Stage {
-    Send,
-    WaitForReply,
-    Poll,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Outcome {
-    Started,
-    Sent,
-    Reply,
-    Packet,
-    NoPacket,
-    Timeout,
-    OrphanQuiet,
-    Blocked,
-    Failed,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct Observation {
-    pub stage: Stage,
-    pub request: Option<Operation>,
-    pub outcome: Outcome,
-    pub duration: Option<Duration>,
-}
-
 /// Discards everything.
 pub struct Quiet;
 
@@ -158,7 +159,7 @@ pub struct Session<'a, L: Link> {
     pub log_packets: bool,
     pub packets_in: usize,
     require_expected_sysex: bool,
-    last_request: Option<Operation>,
+    last_request: Option<Exchange>,
     monitor_input: bool,
 }
 
@@ -221,6 +222,7 @@ impl<'a, L: Link> Session<'a, L> {
             let result = self.link.check_receive_continuity();
             if result.is_err() {
                 self.receive_gap();
+                self.observe_stage(Stage::Continuity, Outcome::Failed);
             }
             result?;
         }
@@ -252,8 +254,7 @@ impl<'a, L: Link> Session<'a, L> {
 
     /// The only way bytes reach a device.
     pub fn send<R: Request>(&mut self, request: R) -> Result<(), String> {
-        let started = self.begin_send(request)?;
-        let bytes = request.bytes();
+        let (started, bytes) = self.begin_send(request)?;
         self.note(format!("OUT {}", hex(&bytes)));
         let result = self.link.write(&bytes);
         self.end_send(started, result.is_ok());
@@ -265,54 +266,105 @@ impl<'a, L: Link> Session<'a, L> {
         Ok(())
     }
 
+    fn observing(&self) -> bool {
+        self.log.observing() || diagnostic::observing()
+    }
+
+    fn observe(
+        &mut self,
+        stage: Stage,
+        request: Option<Exchange>,
+        outcome: Outcome,
+        duration: Option<Duration>,
+        reply_kind: Option<ReplyKind>,
+    ) {
+        let observation = Observation {
+            stage,
+            request: request.map(|request| request.operation),
+            outcome,
+            duration,
+            route: self.link.route_class(),
+            request_kind: request.and_then(|request| request.kind),
+            reply_kind,
+            sequence: request.map(|request| request.sequence),
+        };
+        if self.log.observing() {
+            self.log.observe(observation);
+        } else {
+            diagnostic::emit(observation);
+        }
+    }
+
+    /// Add a bounded protocol decision to the current exchange.
+    pub fn observe_stage(&mut self, stage: Stage, outcome: Outcome) {
+        if self.observing() {
+            self.observe(stage, self.last_request, outcome, None, None);
+        }
+    }
+
+    /// Report the terminal outcome from a family-owned reply loop.
+    pub fn observe_reply(
+        &mut self,
+        outcome: Outcome,
+        reply: Option<ReplyKind>,
+        duration: Option<Duration>,
+    ) {
+        if self.observing() {
+            self.observe(
+                Stage::WaitForReply,
+                self.last_request,
+                outcome,
+                duration,
+                reply,
+            );
+        }
+    }
+
     fn begin_observation(
         &mut self,
         stage: Stage,
-        request: Option<Operation>,
-    ) -> Option<(Instant, Option<Operation>)> {
-        if !self.log.observing() {
+        request: Option<Exchange>,
+    ) -> Option<TimedObservation> {
+        if !self.observing() {
             return None;
         }
-        self.log.observe(Observation {
-            stage,
+        self.observe(stage, request, Outcome::Started, None, None);
+        Some(TimedObservation {
+            start: Instant::now(),
             request,
-            outcome: Outcome::Started,
-            duration: None,
-        });
-        Some((Instant::now(), request))
+        })
     }
 
-    fn end_observation(
-        &mut self,
-        start: Option<(Instant, Option<Operation>)>,
-        stage: Stage,
-        outcome: Outcome,
-    ) {
-        if let Some((start, request)) = start {
-            self.log.observe(Observation {
-                stage,
-                request,
-                outcome,
-                duration: Some(start.elapsed()),
-            });
+    fn end_observation(&mut self, start: Option<TimedObservation>, stage: Stage, outcome: Outcome) {
+        if let Some(TimedObservation { start, request }) = start {
+            self.observe(stage, request, outcome, Some(start.elapsed()), None);
         }
     }
 
     fn begin_send<R: Request>(
         &mut self,
         request: R,
-    ) -> Result<Option<(Instant, Option<Operation>)>, String> {
+    ) -> Result<(Option<TimedObservation>, Vec<u8>), String> {
         self.check_receive_continuity()?;
-        let started = self.begin_observation(Stage::Send, Some(request.operation()));
-        if let Err(error) = self.check_request(request) {
+        let allowed = self.check_request(request);
+        let bytes = allowed.is_ok().then(|| request.bytes());
+        let exchange = self.observing().then(|| Exchange {
+            operation: request.operation(),
+            kind: bytes
+                .as_deref()
+                .map(|bytes| RequestKind::classify(request.operation(), bytes)),
+            sequence: NEXT_EXCHANGE.fetch_add(1, Ordering::Relaxed),
+        });
+        let started = self.begin_observation(Stage::Send, exchange);
+        if let Err(error) = allowed {
             self.end_observation(started, Stage::Send, Outcome::Blocked);
             return Err(error);
         }
-        Ok(started)
+        Ok((started, bytes.expect("allowed request was encoded")))
     }
 
-    fn end_send(&mut self, start: Option<(Instant, Option<Operation>)>, success: bool) {
-        if success && let Some((_, request)) = start {
+    fn end_send(&mut self, start: Option<TimedObservation>, success: bool) {
+        if success && let Some(TimedObservation { request, .. }) = start {
             self.last_request = request;
         }
         self.end_observation(
@@ -349,8 +401,7 @@ impl<'a, L: Link> Session<'a, L> {
         separate_header_len: Option<usize>,
         mut check_stop: impl FnMut() -> Result<(), &'static str>,
     ) -> Result<(), String> {
-        let started = self.begin_send(request)?;
-        let bytes = request.bytes();
+        let (started, bytes) = self.begin_send(request)?;
         self.note(format!("OUT {}", hex(&bytes)));
         let (header_end, payload_end) =
             separate_header_len.map_or((0, bytes.len()), |len| (len, bytes.len() - 1));
@@ -374,6 +425,19 @@ impl<'a, L: Link> Session<'a, L> {
                     Ok(())
                 };
                 self.end_send(started, false);
+                if possibly_partial && let Some(observation) = started {
+                    self.observe(
+                        Stage::Cleanup,
+                        observation.request,
+                        if cleanup.is_ok() {
+                            Outcome::Succeeded
+                        } else {
+                            Outcome::Failed
+                        },
+                        None,
+                        None,
+                    );
+                }
                 if let Err(end) = cleanup {
                     return Err(format!("{error} SysEx termination also failed: {end}"));
                 }
@@ -403,15 +467,21 @@ impl<'a, L: Link> Session<'a, L> {
     ) -> Result<Option<Vec<Event>>, String> {
         let started = self.begin_observation(Stage::Poll, self.last_request);
         let result = self.poll_packet(wait, validate_packet);
-        self.end_observation(
-            started,
-            Stage::Poll,
-            match &result {
-                Ok(Some(_)) => Outcome::Packet,
-                Ok(None) => Outcome::NoPacket,
-                Err(_) => Outcome::Failed,
-            },
-        );
+        if let Some(TimedObservation { start, request }) = started {
+            let (outcome, reply) = match &result {
+                Ok(Some(events)) => (
+                    Outcome::Packet,
+                    match events.as_slice() {
+                        [] => None,
+                        [event] => Some(ReplyKind::classify(event)),
+                        _ => Some(ReplyKind::Multiple),
+                    },
+                ),
+                Ok(None) => (Outcome::NoPacket, None),
+                Err(_) => (Outcome::Failed, None),
+            };
+            self.observe(Stage::Poll, request, outcome, Some(start.elapsed()), reply);
+        }
         result
     }
 
@@ -499,16 +569,22 @@ impl<'a, L: Link> Session<'a, L> {
     ) -> Result<Wait, String> {
         let started = self.begin_observation(Stage::WaitForReply, self.last_request);
         let result = self.wait_for_reply(window, wanted, stop_on_orphan_quiet, check);
-        self.end_observation(
-            started,
-            Stage::WaitForReply,
-            match &result {
-                Ok(Wait::Found(_)) => Outcome::Reply,
-                Ok(Wait::Timeout) => Outcome::Timeout,
-                Ok(Wait::OrphanQuiet) => Outcome::OrphanQuiet,
-                Err(_) => Outcome::Failed,
-            },
-        );
+        if let Some(TimedObservation { start, request }) = started {
+            let (outcome, kind) = match &result {
+                Ok(Wait::Found(reply)) => (Outcome::Reply, Some(ReplyKind::sysex(reply))),
+                Ok(Wait::Timeout) if self.has_partial_sysex() => (Outcome::Incomplete, None),
+                Ok(Wait::Timeout) => (Outcome::Timeout, None),
+                Ok(Wait::OrphanQuiet) => (Outcome::OrphanQuiet, None),
+                Err(_) => (Outcome::Failed, None),
+            };
+            self.observe(
+                Stage::WaitForReply,
+                request,
+                outcome,
+                Some(start.elapsed()),
+                kind,
+            );
+        }
         result
     }
 
@@ -556,6 +632,7 @@ impl<'a, L: Link> Session<'a, L> {
                         expected = Some(message);
                     }
                     Event::Sysex(message) if self.require_expected_sysex => {
+                        self.observe_stage(Stage::Reply, Outcome::Rejected);
                         return Err(format!("Unexpected SysEx reply: {}", hex(&message)));
                     }
                     Event::Sysex(message) => {
@@ -567,6 +644,7 @@ impl<'a, L: Link> Session<'a, L> {
                     Event::Short(message)
                         if self.require_expected_sysex && message[0] & 0xf0 == 0xc0 =>
                     {
+                        self.observe_stage(Stage::Reply, Outcome::Rejected);
                         return Err(format!("Unexpected program change: {}", hex(&message)));
                     }
                     Event::Short(_) => {}
@@ -803,3 +881,6 @@ mod tests {
         assert!(s.link.writes.is_empty() && s.sent.is_empty());
     }
 }
+
+#[cfg(test)]
+mod diagnostic_tests;
