@@ -246,20 +246,38 @@ failure still releases the attempted directions. A result requires checked
 stop/reset, return of buffers, unprepare and close. An uncertain release
 quarantines the backend.
 
-The non-default `line6-devices/winmm-candidate` feature builds read-only
-Windows discovery using the pinned Win32 bindings already present in the
-application lockfile. It inventories the directional IDs, queries interface
-paths, walks their owning devnodes, and checks the independent present-unit
-inventory. The Windows package continues to expose offline device actions.
+The non-default `line6-devices/winmm-candidate` feature builds Windows
+discovery and a private long-message backend using the pinned Win32 bindings.
+Discovery inventories directional IDs, resolves interface paths and owning
+devnodes, and verifies an independent present-unit inventory. The backend
+registers ConfigMgr instance and interface callbacks before the first scan.
+Every observed notification advances the route epoch, including notifications
+for unrelated devices. Two matching inventory reads at the same epoch are
+required. The backend checks the epoch at open, submission, and during receive.
+[Microsoft ConfigMgr registration](https://learn.microsoft.com/en-us/windows/win32/api/cfgmgr32/nf-cfgmgr32-cm_register_notification)
 
-Before a live Windows identity test, review and obtain separate owner
-authorization for the exact native build and procedure. A future WinMM
-backend must supply continuous PnP invalidation, detect unstable scans and
-same-ID reattachments, own prepared long-message buffers and callback
-lifetimes, and prove bounded cancellation and checked release, including
-partial opens, unplug, buffer errors and another app holding a port.
-WinMM has no atomic verified pair open. On native x64 Windows, first verify
-that the pinned driver loads and publishes one directional pair whose paths
-lead to the same started unit, then verify the bounded PODxt identity and
-checked release with the owner. PODxt tone operations, guitar relay/private
-interface routing and audio require separate evidence and approval.
+The backend uses a fresh callback context per opened handle, four 256-byte
+input buffers and one six-byte output request. It never recycles headers
+within an exchange. Callbacks publish returns only for the expected handle
+and submitted header addresses. The backend checks for output completion
+before reset, waits for buffer returns before unprepare, and waits for the
+matching close callback after successful close. It retains allocations when
+ownership is uncertain. Portable tests exercise the callback bookkeeping
+and notification epochs; the x64 GNU no-run test links the native candidate.
+Shipping Windows device actions remain offline.
+
+The native backend has no callable entry point. WinMM's interface query
+takes a numeric directional ID, while `midiInGetID` and `midiOutGetID`
+recover numeric IDs from handles. This leaves a gap between enumeration and
+open if IDs are reused before a ConfigMgr callback is delivered. A callback
+observed after submission also does not date the first byte in its buffer.
+The software checks bound receive and drain polling. WinMM open, start,
+submit, stop, reset, unprepare and close are synchronous driver calls, so
+polling deadlines cannot interrupt a stalled call. The pinned x64 driver
+still needs native evidence for both port mappings, notification ordering
+through removal and same-ID reappearance, fresh reply ingress, and release
+and timing behavior on success, partial open, busy port and unplug.
+Any live identity or teardown exercise requires separate owner approval.
+PODxt tone operations, guitar relay/private interface routing and audio need
+separate evidence and approval.
+[Microsoft system-intercepted device messages](https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/system-intercepted-device-messages)

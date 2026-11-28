@@ -1,5 +1,7 @@
 //! Windows PODxt Live identity candidate. Production device actions do not use it.
 
+mod completion;
+mod epoch;
 mod pairing;
 pub use pairing::{Ancestor, Binding, Direction, InterfacePath, Inventory, Pair, Port, Unit};
 
@@ -161,7 +163,7 @@ impl<B: Backend> Route<B> {
     }
 
     /// Candidate contract for a single bounded identity request with checked
-    /// release. The native discovery candidate does not implement Backend.
+    /// release.
     pub fn probe_identity(
         &mut self,
         selected: &Selection,

@@ -474,6 +474,30 @@ fn cancellation_after_input_open_releases_only_attempted_direction() {
 }
 
 #[test]
+fn cancellation_at_the_final_check_never_submits() {
+    let mut route = Route::new(Fake::default());
+    let selected = route.observe().unwrap();
+    let checks = Cell::new(0);
+    let cancelled = || {
+        checks.set(checks.get() + 1);
+        checks.get() >= 6
+    };
+    assert_eq!(
+        route.probe_identity(&selected, &IdentityOnly, &cancelled),
+        Err(Refusal::Cancelled)
+    );
+    assert_eq!(
+        &route.backend.calls[..3],
+        [
+            Call::Open(Direction::Input, 2),
+            Call::Open(Direction::Output, 5),
+            Call::Start
+        ]
+    );
+    assert_eq!(&route.backend.calls[3..], &release_calls());
+}
+
+#[test]
 fn partial_acquisition_input_start_and_send_failure_are_released() {
     use Direction::*;
     for (failure, release_count) in [
