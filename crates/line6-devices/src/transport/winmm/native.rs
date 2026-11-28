@@ -1,5 +1,11 @@
-//! Read-only Windows discovery for the WinMM candidate. No MIDI handle opens.
+//! Windows discovery and private WinMM long-message candidate.
 #![allow(unsafe_code)]
+
+// The I/O candidate has no runtime entry point pending native evidence.
+#[allow(dead_code)]
+mod long;
+#[allow(dead_code)]
+mod topology;
 
 use super::pairing::{HARDWARE_ID, MAX_PATH_BYTES, is_whole_instance};
 use super::{Ancestor, Binding, Direction, InterfacePath, Inventory, Port, Unit};
@@ -30,8 +36,7 @@ const MAX_INVENTORY_UNITS: u32 = 128 * 1024;
 const MAX_ANCESTORS: usize = 64;
 
 /// Take one inventory reading. A scan alone cannot detect removal and return
-/// of an identical path. Production would need continuous PnP observation,
-/// checked WinMM ownership and approved owner verification before opening a pair.
+/// of an identical path.
 pub fn inventory() -> Result<Inventory, String> {
     let units = present_units()?;
     Ok(Inventory {
@@ -307,4 +312,27 @@ fn check(api: &str, result: u32) -> Result<(), String> {
         return Err(format!("{api} failed with CONFIGRET {result:#x}"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn candidate_linkage_without_opening_devices() {
+    use super::{Refusal, Route, Selection};
+    use crate::gate::GatePolicy;
+    use crate::identity::Identity;
+
+    fn candidate() -> Result<Route<long::LongBackend>, String> {
+        Ok(Route::new(long::LongBackend::new()?))
+    }
+
+    type Probe = fn(
+        &mut Route<long::LongBackend>,
+        &Selection,
+        &dyn GatePolicy,
+        &dyn Fn() -> bool,
+    ) -> Result<Identity, Refusal>;
+
+    // Force the candidate and the shared route to link. Never call either.
+    std::hint::black_box(candidate as fn() -> Result<_, _>);
+    std::hint::black_box(Route::<long::LongBackend>::probe_identity as Probe);
 }

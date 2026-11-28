@@ -22,7 +22,7 @@ macos-usb-inventory = { path = "../macos-usb-inventory", optional = true }
 rusb = { version = "=0.9.4", path = "../../third_party/usb/rusb-0.9.4", optional = true, features = ["vendored"] }
 
 [target.'cfg(windows)'.dependencies]
-# SDK bindings already pinned in the app lockfile. Only the discovery candidate uses them.
+# SDK bindings already pinned in the app lockfile. Only the WinMM candidate uses them.
 windows-sys = { version = "=0.61.2", optional = true, features = [
   "Win32_Devices_DeviceAndDriverInstallation",
   "Win32_Devices_Properties",
