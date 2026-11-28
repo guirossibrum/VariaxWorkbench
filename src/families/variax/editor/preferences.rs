@@ -1,3 +1,4 @@
+use super::diagnostics::{self, Command, Decision, Dialog, Disposition, WidgetInput};
 use super::{EditorDefaults, EditorServices, Path, PathBuf, PickRequest, VariaxEditor, egui};
 use serde::{Deserialize, Serialize};
 use std::{ffi::OsString, fs, io::Write};
@@ -156,7 +157,7 @@ impl VariaxEditor {
     }
 
     pub(super) fn preference_button(&mut self, ui: &mut egui::Ui) {
-        if ui.button("Preferences…").clicked() {
+        if diagnostics::button(&ui.button("Preferences…"), Command::Preferences) {
             match self.author_setting() {
                 Ok(value) => {
                     self.author_preference = Some(AuthorPreference {
@@ -180,18 +181,17 @@ impl VariaxEditor {
         };
         let response = egui::Modal::new(egui::Id::new("variax-preferences")).show(ctx, |ui| {
             ui.heading("Variax preferences");
-            if ui.button("Artwork folder…").clicked() {
+            if diagnostics::button(&ui.button("Artwork folder…"), Command::OpenArtworkFolder) {
                 self.artwork_dialog(ctx, services);
             }
-            if self.preferences_path.is_some() && ui.button("Choose factory firmware…").clicked()
+            if self.preferences_path.is_some() && diagnostics::button(&ui.button("Choose factory firmware…"), Command::OpenFactoryArchive)
             {
                 self.choose_factory_archive(ctx, services);
             }
-            if ui
+            let definitions = ui
                 .button("Body definitions folder…")
-                .on_hover_text("Override the bundled pickup positions with an extracted Workbench 1.75 coefeng/data/bodies folder.")
-                .clicked()
-            {
+                .on_hover_text("Override the bundled pickup positions with an extracted Workbench 1.75 coefeng/data/bodies folder.");
+            if diagnostics::button(&definitions, Command::OpenBodyDefinitions) {
                 services.request_picker::<Self>(ctx, PickRequest::Folder, |editor, path, _| {
                     if let Some(path) = path
                         && let Err(error) = editor.remember_body_definitions(&path)
@@ -209,22 +209,37 @@ impl VariaxEditor {
                 ui.colored_label(egui::Color32::LIGHT_RED, error);
             }
             ui.horizontal(|ui| {
-                let cancel = ui.button("Cancel").clicked();
-                let save = ui.button("Save").clicked();
+                use variax_workbench::ui::interaction::button_input;
+                let cancel = button_input(&ui.button("Cancel"));
+                let save = button_input(&ui.button("Save"));
                 (cancel, save)
             })
             .inner
         });
         let (cancel, save) = response.inner;
-        if save {
-            match self.save_default_author(draft.value.clone()) {
+        if let Some(input) = save {
+            let result = self.save_default_author(draft.value.clone());
+            diagnostics::decision_outcome(
+                Dialog::Preferences,
+                Decision::Save,
+                input,
+                if result.is_ok() {
+                    Disposition::Applied
+                } else {
+                    Disposition::Failed
+                },
+            );
+            match result {
                 Ok(()) => {
                     self.error = None;
                     return;
                 }
                 Err(error) => draft.error = Some(error),
             }
-        } else if cancel || response.should_close() {
+        } else if let Some(input) =
+            cancel.or_else(|| response.should_close().then_some(WidgetInput::Other))
+        {
+            diagnostics::decision_input(Dialog::Preferences, Decision::Cancel, input);
             return;
         }
         self.author_preference = Some(draft);

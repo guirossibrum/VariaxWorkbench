@@ -1,3 +1,4 @@
+use super::diagnostics::{self, Decision, Dialog, Disposition, EditorAction, WidgetInput};
 use super::{Path, PathBuf, PresetFile, TUNING, VariaxEditor, egui};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, io};
@@ -275,15 +276,29 @@ impl VariaxEditor {
                             )
                         })
                         .inner;
-                    if cancel {
+                    if let Some(input) = cancel {
+                        diagnostics::decision_input(Dialog::TuningPresets, Decision::Cancel, input);
                         dialog.error = None;
                         Prompt::Browse
-                    } else if save || enter {
+                    } else if let Some(input) =
+                        save.or_else(|| enter.then_some(WidgetInput::Keyboard))
+                    {
                         let result = self
                             .document
                             .as_ref()
                             .ok_or_else(|| "No Variax model is open.".to_owned())
                             .and_then(|document| dialog.begin_save(&value, document.preset()));
+                        let outcome = if result.is_ok() {
+                            Disposition::Accepted
+                        } else {
+                            Disposition::Failed
+                        };
+                        diagnostics::decision_outcome(
+                            Dialog::TuningPresets,
+                            Decision::Save,
+                            input,
+                            outcome,
+                        );
                         match result {
                             Ok(prompt) => prompt,
                             Err(error) => {
@@ -316,10 +331,27 @@ impl VariaxEditor {
                             )
                         })
                         .inner;
-                    if confirm {
+                    if let Some(input) = confirm {
+                        let decision = if replacement.is_some() {
+                            Decision::Save
+                        } else {
+                            Decision::Delete
+                        };
                         dialog.change_saved(name, replacement);
+                        let outcome = if dialog.error.is_none() {
+                            Disposition::Applied
+                        } else {
+                            Disposition::Failed
+                        };
+                        diagnostics::decision_outcome(
+                            Dialog::TuningPresets,
+                            decision,
+                            input,
+                            outcome,
+                        );
                         Prompt::Browse
-                    } else if cancel {
+                    } else if let Some(input) = cancel {
+                        diagnostics::decision_input(Dialog::TuningPresets, Decision::Cancel, input);
                         Prompt::Browse
                     } else {
                         Prompt::Confirm { name, replacement }
@@ -328,13 +360,24 @@ impl VariaxEditor {
             };
             true
         });
-        if modal.inner && !modal.should_close() {
-            self.tuning_dialog = Some(dialog);
+        if modal.inner {
+            if modal.should_close() {
+                diagnostics::decision_input(
+                    Dialog::TuningPresets,
+                    Decision::Cancel,
+                    WidgetInput::Other,
+                );
+            } else {
+                self.tuning_dialog = Some(dialog);
+            }
         }
     }
 
     fn browse_tunings(&mut self, ui: &mut egui::Ui, dialog: &mut TuningDialog) -> bool {
-        let mut load = false;
+        let mut load = None;
+        let mut old_selection = None;
+        let mut selected_intent = None;
+        let previous = dialog.selected.clone();
         #[cfg(test)]
         self.tuning_preset_rows.clear();
         egui::ScrollArea::vertical()
@@ -344,14 +387,20 @@ impl VariaxEditor {
                 spacing.item_spacing.y = 2.0;
                 spacing.button_padding.y = 2.0;
                 spacing.interact_size.y = 22.0;
-                for (name, twelve_string) in TUNINGS.iter().map(|(name, _)| (*name, false)).chain(
-                    dialog.library.iter().flat_map(|library| {
+                for (index, (name, twelve_string)) in TUNINGS
+                    .iter()
+                    .map(|(name, _)| (*name, false))
+                    .chain(dialog.library.iter().flat_map(|library| {
                         library
                             .presets
                             .iter()
                             .map(|(name, tuning)| (name.as_str(), tuning.twelve_string.is_some()))
-                    }),
-                ) {
+                    }))
+                    .enumerate()
+                {
+                    if previous.as_deref() == Some(name) {
+                        old_selection = Some(index);
+                    }
                     let label = if twelve_string {
                         format!("{name} (12 string)")
                     } else {
@@ -361,12 +410,31 @@ impl VariaxEditor {
                         ui.selectable_label(dialog.selected.as_deref() == Some(name), label);
                     #[cfg(test)]
                     self.tuning_preset_rows.insert(name.into(), response.rect);
-                    if response.clicked() {
+                    if let Some(input) = variax_workbench::ui::interaction::button_input(&response)
+                    {
                         dialog.selected = Some(name.into());
+                        if response.double_clicked() {
+                            load = Some(input);
+                        } else {
+                            selected_intent = Some((index, input));
+                        }
                     }
-                    load |= response.double_clicked();
                 }
             });
+        if let Some((new, input)) = selected_intent {
+            diagnostics::action(
+                EditorAction::TuningSelection {
+                    old: old_selection,
+                    new,
+                    input,
+                },
+                if old_selection == Some(new) {
+                    Disposition::NoOp
+                } else {
+                    Disposition::Applied
+                },
+            );
+        }
         let selected = dialog.selected.as_deref();
         let saved_tuning = selected.and_then(|name| dialog.saved()?.get(name).copied());
         let builtin = selected.and_then(|name| {
@@ -376,19 +444,27 @@ impl VariaxEditor {
                 .map(|(_, shifts)| *shifts)
         });
         ui.separator();
-        if self.tuning_button(
-            ui,
-            "Load Selected Tuning",
-            saved_tuning.is_some() || builtin.is_some(),
-        ) || load
+        if let Some(input) = self
+            .tuning_button(
+                ui,
+                "Load Selected Tuning",
+                saved_tuning.is_some() || builtin.is_some(),
+            )
+            .or(load)
         {
-            if let Some(tuning) = saved_tuning {
-                self.change(|preset| tuning.apply(preset));
+            let outcome = if let Some(tuning) = saved_tuning {
+                self.apply_change(|preset| tuning.apply(preset))
             } else if let Some(shifts) = builtin {
                 self.set_tuning(shifts, true);
-            }
+                Disposition::Applied
+            } else {
+                Disposition::Blocked
+            };
+            diagnostics::decision_outcome(Dialog::TuningPresets, Decision::Load, input, outcome);
         }
-        if self.tuning_button(ui, "Save Current Tuning", dialog.library.is_some()) {
+        if let Some(input) = self.tuning_button(ui, "Save Current Tuning", dialog.library.is_some())
+        {
+            diagnostics::decision_input(Dialog::TuningPresets, Decision::Add, input);
             dialog.error = None;
             dialog.prompt = Prompt::Name {
                 value: selected
@@ -398,23 +474,35 @@ impl VariaxEditor {
                 focus: true,
             };
         }
-        if self.tuning_button(ui, "Delete Selected Tuning", saved_tuning.is_some())
+        if let Some(input) =
+            self.tuning_button(ui, "Delete Selected Tuning", saved_tuning.is_some())
             && let Some(name) = selected
         {
+            diagnostics::decision_input(Dialog::TuningPresets, Decision::Delete, input);
             dialog.error = None;
             dialog.prompt = Prompt::Confirm {
                 name: name.into(),
                 replacement: None,
             };
         }
-        !self.tuning_button(ui, "Done", true)
+        if let Some(input) = self.tuning_button(ui, "Done", true) {
+            diagnostics::decision_input(Dialog::TuningPresets, Decision::Acknowledge, input);
+            false
+        } else {
+            true
+        }
     }
 
-    fn tuning_button(&mut self, ui: &mut egui::Ui, label: &'static str, enabled: bool) -> bool {
+    fn tuning_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        label: &'static str,
+        enabled: bool,
+    ) -> Option<WidgetInput> {
         let response = ui.add_enabled(enabled, egui::Button::new(label));
         #[cfg(test)]
         self.tuning_widgets.insert(label, response.rect);
-        response.clicked()
+        variax_workbench::ui::interaction::button_input(&response)
     }
 }
 

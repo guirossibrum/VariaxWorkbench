@@ -3,6 +3,10 @@ use serde::Deserialize;
 
 mod body_scene;
 mod connection;
+mod diagnostics;
+use diagnostics::{
+    Command, Decision, Dialog, Disposition, EditorAction, Inspector, NumericGesture,
+};
 #[cfg(feature = "usb")]
 mod device_sync;
 mod factory_selector;
@@ -73,6 +77,16 @@ pub(super) enum Tab {
     Body,
     Pickups,
     Controls,
+}
+
+impl From<Tab> for Inspector {
+    fn from(tab: Tab) -> Self {
+        match tab {
+            Tab::Body => Self::Body,
+            Tab::Pickups => Self::Pickups,
+            Tab::Controls => Self::Controls,
+        }
+    }
 }
 
 fn load_catalog() -> Vec<ModelArt> {
@@ -155,6 +169,7 @@ pub(super) struct VariaxEditor {
     pub(super) status: String,
     pub(super) tab: Tab,
     drag_origin: Option<u32>,
+    parameter_gesture: Option<(u32, u32, f32)>,
     /// Which pickup is painted last. Pickup 1 starts in front, matching the
     /// original panel's first child. This is view state, not a file field.
     pickup_front: u32,
@@ -264,6 +279,7 @@ impl VariaxEditor {
             status: "Edit preset files offline. Your guitar is unchanged.".into(),
             tab: Tab::Body,
             drag_origin: None,
+            parameter_gesture: None,
             pickup_front: PICKUP1,
             name_draft: None,
             author_draft: None,
@@ -660,14 +676,61 @@ impl VariaxEditor {
         }
     }
 
-    pub(super) fn change(&mut self, change: impl FnOnce(&mut PresetFile) -> Result<(), String>) {
-        if self.is_reading() || self.pending.is_some() {
-            return;
-        }
-        if let Some(document) = &mut self.document
-            && let Err(error) = document.apply(change)
+    fn observe_device_state(
+        &mut self,
+        device: Option<&crate::editor::tabs::DeviceTab>,
+        trace: Option<&diagnostics::Operation>,
+    ) {
+        #[cfg(not(feature = "usb"))]
+        let _ = trace;
+        self.connection_status = device.map(connection::status);
+        self.firmware_notice =
+            device.and_then(crate::editor::tabs::DeviceTab::guitar_firmware_notice);
+        #[cfg(feature = "usb")]
         {
-            self.error = Some(error);
+            // The shell supplies the tab kind after opening the editor.
+            if std::mem::take(&mut self.startup_fallback) && device.is_some() {
+                #[cfg(test)]
+                if self
+                    .library_origin
+                    .as_ref()
+                    .is_some_and(LibraryOrigin::is_guitar_library)
+                {
+                    self.refresh.require_explicit_download();
+                }
+                self.library_origin = None;
+                self.document = None;
+            }
+            self.refresh.observe(device, trace);
+            self.follow.observe(device, trace);
+            let attachment = device.and_then(live_attachment::Attachment::verified);
+            self.live_edit.observe(attachment.clone());
+            #[cfg(all(feature = "usb", any(target_os = "linux", test)))]
+            self.string_volume.observe(attachment.clone());
+            self.device_sync.observe(attachment);
+        }
+    }
+
+    pub(super) fn change(&mut self, change: impl FnOnce(&mut PresetFile) -> Result<(), String>) {
+        self.apply_change(change);
+    }
+
+    fn apply_change(
+        &mut self,
+        change: impl FnOnce(&mut PresetFile) -> Result<(), String>,
+    ) -> Disposition {
+        if self.is_reading() || self.pending.is_some() {
+            return Disposition::Blocked;
+        }
+        let Some(document) = &mut self.document else {
+            return Disposition::Blocked;
+        };
+        match document.apply(change) {
+            Ok(()) => Disposition::Applied,
+            Err(error) => {
+                self.error = Some(error);
+                Disposition::Failed
+            }
         }
     }
 
@@ -713,14 +776,24 @@ impl VariaxEditor {
             if !value.is_finite() {
                 ui.horizontal(|ui| {
                     ui.label(format!("{label}: {value} (stored)"));
-                    if ui
-                        .add_enabled(
-                            self.can_edit(slot, Some(id)),
-                            egui::Button::new("Reset to minimum"),
-                        )
-                        .clicked()
-                    {
-                        self.change(|p| p.set_parameter(slot, id, 1, min.to_bits()));
+                    let reset = ui.add_enabled(
+                        self.can_edit(slot, Some(id)),
+                        egui::Button::new("Reset to minimum"),
+                    );
+                    if let Some(input) = variax_workbench::ui::interaction::button_input(&reset) {
+                        let outcome =
+                            self.apply_change(|p| p.set_parameter(slot, id, 1, min.to_bits()));
+                        diagnostics::action(
+                            EditorAction::ParameterNumber {
+                                slot,
+                                parameter: id,
+                                old: None,
+                                new: min,
+                                gesture: NumericGesture::Reset,
+                                input,
+                            },
+                            outcome,
+                        );
                     }
                 });
                 return;
@@ -742,9 +815,38 @@ impl VariaxEditor {
                 && let Some(document) = &mut self.document
             {
                 document.begin_gesture();
+                self.parameter_gesture = Some((slot, id, stored));
             }
-            if value.to_bits() != stored.to_bits() {
-                self.change(|p| p.set_parameter(slot, id, 1, value.to_bits()));
+            let outcome = if value.to_bits() != stored.to_bits() {
+                self.apply_change(|p| p.set_parameter(slot, id, 1, value.to_bits()))
+            } else {
+                Disposition::NoOp
+            };
+            let initial = self
+                .parameter_gesture
+                .filter(|&(model, parameter, _)| (model, parameter) == (slot, id));
+            let finish = response.drag_stopped() && initial.is_some();
+            if finish {
+                self.parameter_gesture = None;
+            }
+            if initial.is_none() && stored.to_bits() != value.to_bits() || finish {
+                let old = initial.map_or(stored, |(_, _, old)| old);
+                let new = self.float(slot, id).unwrap_or(stored);
+                diagnostics::action(
+                    EditorAction::ParameterNumber {
+                        slot,
+                        parameter: id,
+                        old: Some(old),
+                        new,
+                        gesture: NumericGesture::Slider,
+                        input: diagnostics::input(&response),
+                    },
+                    if finish && new.to_bits() != old.to_bits() {
+                        Disposition::Applied
+                    } else {
+                        outcome
+                    },
+                );
             }
             if response.drag_stopped()
                 && let Some(document) = &mut self.document
@@ -756,14 +858,23 @@ impl VariaxEditor {
     fn boolean_control(&mut self, ui: &mut egui::Ui, slot: u32, id: u32, label: &str) {
         if let Some(value) = self.integer(slot, id) {
             let mut checked = value != 0;
-            if ui
-                .add_enabled(
-                    self.can_edit(slot, Some(id)),
-                    egui::Checkbox::new(&mut checked, label),
-                )
-                .changed()
-            {
-                self.change(|p| p.set_parameter(slot, id, 0, u32::from(checked)));
+            let response = ui.add_enabled(
+                self.can_edit(slot, Some(id)),
+                egui::Checkbox::new(&mut checked, label),
+            );
+            if response.changed() {
+                let outcome =
+                    self.apply_change(|p| p.set_parameter(slot, id, 0, u32::from(checked)));
+                diagnostics::action(
+                    EditorAction::ParameterSwitch {
+                        slot,
+                        parameter: id,
+                        old: value != 0,
+                        new: checked,
+                        input: diagnostics::input(&response),
+                    },
+                    outcome,
+                );
             }
         }
     }
@@ -773,6 +884,7 @@ impl VariaxEditor {
             return;
         };
         let original = value;
+        let mut input = None;
         ui.vertical(|ui| {
             ui.label("Taper");
             egui::ComboBox::from_id_salt("volume-taper")
@@ -783,27 +895,67 @@ impl VariaxEditor {
                     _ => "Unknown (stored)",
                 })
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut value, 0, "Linear");
-                    ui.selectable_value(&mut value, 1, "Audio");
+                    for (candidate, label) in [(0, "Linear"), (1, "Audio")] {
+                        let response = ui.selectable_value(&mut value, candidate, label);
+                        if let Some(selected) =
+                            variax_workbench::ui::interaction::button_input(&response)
+                        {
+                            input = Some(selected);
+                        }
+                    }
                 });
         });
-        if value != original {
-            self.change(|p| p.set_parameter(WIRING, 0x200001, 0, value as u32));
+        if let Some(input) = input {
+            let outcome = if value == original {
+                Disposition::NoOp
+            } else {
+                self.apply_change(|p| p.set_parameter(WIRING, 0x200001, 0, value as u32))
+            };
+            diagnostics::action(
+                EditorAction::ParameterInteger {
+                    slot: WIRING,
+                    parameter: 0x200001,
+                    old: original,
+                    new: value,
+                    input,
+                },
+                outcome,
+            );
         }
     }
     fn enabled_control(&mut self, ui: &mut egui::Ui, slot: u32, label: &str) {
         if let Some(model) = self.document.as_ref().and_then(|d| d.preset().model(slot)) {
-            let mut enabled = model.enabled;
+            let old = model.enabled;
+            let mut enabled = old;
             let response = ui.add_enabled(
                 self.can_edit(slot, None),
                 egui::Checkbox::new(&mut enabled, label),
             );
             if response.changed() {
-                if matches!(slot, PICKUP1 | PICKUP2) {
+                let outcome = if matches!(slot, PICKUP1 | PICKUP2) {
                     self.set_pickup_enabled(slot, enabled);
+                    if self
+                        .document
+                        .as_ref()
+                        .and_then(|d| d.preset().model(slot))
+                        .is_some_and(|m| m.enabled == enabled)
+                    {
+                        Disposition::Applied
+                    } else {
+                        Disposition::Failed
+                    }
                 } else {
-                    self.change(|p| p.set_enabled(slot, enabled));
-                }
+                    self.apply_change(|p| p.set_enabled(slot, enabled))
+                };
+                diagnostics::action(
+                    EditorAction::ModelEnabled {
+                        slot,
+                        old,
+                        new: enabled,
+                        input: diagnostics::input(&response),
+                    },
+                    outcome,
+                );
             }
             #[cfg(test)]
             if matches!(slot, PICKUP1 | PICKUP2) {
@@ -849,21 +1001,43 @@ impl VariaxEditor {
             return;
         };
         let previous = id;
+        let mut input = None;
         egui::ComboBox::from_id_salt(("model", slot))
             .selected_text(self.model_name(slot))
             .width(ui.available_width())
             .truncate()
             .show_ui(ui, |ui| {
                 for model in self.catalog.iter().filter(|a| a.kind == kind) {
-                    ui.selectable_value(&mut id, model.id, &model.name);
+                    let response = ui.selectable_value(&mut id, model.id, &model.name);
+                    if let Some(selected) =
+                        variax_workbench::ui::interaction::button_input(&response)
+                    {
+                        input = Some(selected);
+                    }
                 }
             });
-        if id != previous {
-            if matches!(slot, PICKUP1 | PICKUP2) {
+        if let Some(input) = input {
+            let outcome = if id == previous {
+                Disposition::NoOp
+            } else if matches!(slot, PICKUP1 | PICKUP2) {
                 self.select_pickup_model(slot, id);
+                if self.model_id(slot) == Some(id) {
+                    Disposition::Applied
+                } else {
+                    Disposition::Failed
+                }
             } else {
-                self.change(|p| p.select_model(slot, id));
-            }
+                self.apply_change(|p| p.select_model(slot, id))
+            };
+            diagnostics::action(
+                EditorAction::Model {
+                    slot,
+                    old: previous,
+                    new: id,
+                    input,
+                },
+                outcome,
+            );
         }
     }
 
@@ -880,16 +1054,27 @@ impl VariaxEditor {
         });
     }
 
+    #[cfg(test)]
     pub(super) fn set_auto_select_controls(&mut self, enabled: bool) {
+        self.set_auto_select_controls_recorded(enabled);
+    }
+
+    fn set_auto_select_controls_recorded(&mut self, enabled: bool) -> Disposition {
         self.auto_select_controls = enabled;
+        let mut outcome = Disposition::Applied;
         if let Some(path) = self.preferences_path.clone()
             && let Err(error) = save_auto_select(&path, enabled)
         {
             self.error = Some(error);
+            outcome = Disposition::Failed;
         }
         if enabled {
-            self.change(|preset| preset.apply_pickup_control_values());
+            let edit = self.apply_change(|preset| preset.apply_pickup_control_values());
+            if edit == Disposition::Failed {
+                outcome = edit;
+            }
         }
+        outcome
     }
 
     pub(super) fn texture(&mut self, ctx: &egui::Context, relative: &str) -> Option<TextureHandle> {
@@ -947,8 +1132,24 @@ impl VariaxEditor {
                     ] {
                         let button = egui::Button::selectable(self.tab == tab, title)
                             .min_size(egui::vec2(0.0, variax_workbench::ui::theme::TARGET));
-                        if ui.add_enabled(can_edit, button).clicked() {
+                        let response = ui.add_enabled(can_edit, button);
+                        if let Some(input) =
+                            variax_workbench::ui::interaction::button_input(&response)
+                        {
+                            let old = self.tab;
                             self.tab = tab;
+                            diagnostics::action(
+                                EditorAction::Inspector {
+                                    old: old.into(),
+                                    new: tab.into(),
+                                    input,
+                                },
+                                if old == tab {
+                                    Disposition::NoOp
+                                } else {
+                                    Disposition::Applied
+                                },
+                            );
                         }
                     }
                     ui.add_enabled_ui(available, |ui| self.preference_button(ui));
@@ -1026,8 +1227,23 @@ impl VariaxEditor {
         ui.horizontal_wrapped(|ui| {
             ui.strong(title);
             self.enabled_control(ui, slot, "Enabled");
-            if self.front_control(ui, slot).clicked() {
+            if let Some(input) =
+                variax_workbench::ui::interaction::button_input(&self.front_control(ui, slot))
+            {
+                let old = self.pickup_front;
                 self.pickup_front = slot;
+                diagnostics::action(
+                    EditorAction::FrontPickup {
+                        old,
+                        new: slot,
+                        input,
+                    },
+                    if old == slot {
+                        Disposition::NoOp
+                    } else {
+                        Disposition::Applied
+                    },
+                );
             }
         });
         self.model_control(ui, slot, "pickup");
@@ -1073,17 +1289,23 @@ impl VariaxEditor {
                     #[cfg(feature = "usb")]
                     self.download_button(ui);
                     ui.add_enabled_ui(!self.is_reading() && self.pending.is_none(), |ui| {
-                        if ui.button("Open file…").clicked() {
+                        if diagnostics::button(&ui.button("Open file…"), Command::OpenFile) {
                             self.open_dialog(ui.ctx(), services);
                         }
                         if self.preferences_path.is_some()
-                            && ui.button("Open library backup…").clicked()
+                            && diagnostics::button(
+                                &ui.button("Open library backup…"),
+                                Command::OpenLibraryBackup,
+                            )
                         {
                             self.choose_library_backup(ui.ctx(), services);
                         }
                         if self.connection_status.is_none()
                             && self.preferences_path.is_some()
-                            && ui.button("Choose factory firmware…").clicked()
+                            && diagnostics::button(
+                                &ui.button("Choose factory firmware…"),
+                                Command::OpenFactoryArchive,
+                            )
                         {
                             self.choose_factory_archive(ui.ctx(), services);
                         }
@@ -1241,27 +1463,27 @@ impl VariaxEditor {
                         });
                         #[cfg(test)]
                         services.prompt_buttons.insert("save", response.rect);
-                        if response.clicked() {
+                        if diagnostics::decision(&response, Dialog::UnsavedChanges, Decision::Save) {
                             save = true;
                         }
                         if save_open {
                             let save_as = ui.button("Save As…");
                             #[cfg(test)]
                             services.prompt_buttons.insert("save-as", save_as.rect);
-                            if save_as.clicked() {
+                            if diagnostics::decision(&save_as, Dialog::UnsavedChanges, Decision::SaveAs) {
                                 self.save_dialog(ctx, services, true);
                             }
                         }
                         let response = ui.button("Keep editing");
                         #[cfg(test)]
                         services.prompt_buttons.insert("cancel", response.rect);
-                        if response.clicked() {
+                        if diagnostics::decision(&response, Dialog::UnsavedChanges, Decision::Cancel) {
                             cancel = true;
                         }
                         let response = ui.button("Discard changes");
                         #[cfg(test)]
                         services.prompt_buttons.insert("discard", response.rect);
-                        if response.clicked() {
+                        if diagnostics::decision(&response, Dialog::UnsavedChanges, Decision::Discard) {
                             discard = true;
                         }
                     });
@@ -1382,32 +1604,14 @@ impl FamilyTab for VariaxEditor {
         VariaxEditor::redo(self);
     }
     fn observe_device(&mut self, device: Option<&crate::editor::tabs::DeviceTab>) {
-        self.connection_status = device.map(connection::status);
-        self.firmware_notice =
-            device.and_then(crate::editor::tabs::DeviceTab::guitar_firmware_notice);
-        #[cfg(feature = "usb")]
-        {
-            // The shell supplies the tab kind after opening the editor.
-            if std::mem::take(&mut self.startup_fallback) && device.is_some() {
-                #[cfg(test)]
-                if self
-                    .library_origin
-                    .as_ref()
-                    .is_some_and(LibraryOrigin::is_guitar_library)
-                {
-                    self.refresh.require_explicit_download();
-                }
-                self.library_origin = None;
-                self.document = None;
-            }
-            self.refresh.observe(device);
-            self.follow.observe(device);
-            let attachment = device.and_then(live_attachment::Attachment::verified);
-            self.live_edit.observe(attachment.clone());
-            #[cfg(all(feature = "usb", any(target_os = "linux", test)))]
-            self.string_volume.observe(attachment.clone());
-            self.device_sync.observe(attachment);
-        }
+        self.observe_device_state(device, None);
+    }
+    fn observe_device_with_operation(
+        &mut self,
+        device: Option<&crate::editor::tabs::DeviceTab>,
+        trace: &diagnostics::Operation,
+    ) {
+        self.observe_device_state(device, Some(trace));
     }
     fn poll(&mut self, ctx: &egui::Context) {
         #[cfg(feature = "usb")]
@@ -1452,8 +1656,12 @@ impl FamilyTab for VariaxEditor {
         self.connection_sync_admission(consent)
     }
     #[cfg(feature = "usb")]
-    fn start_connection_sync(&mut self, _ctx: &egui::Context) -> Result<(), String> {
-        self.start_connection_sync()
+    fn start_connection_sync(
+        &mut self,
+        _ctx: &egui::Context,
+        trace: &diagnostics::Operation,
+    ) -> Result<(), String> {
+        self.start_connection_sync(trace)
     }
     #[cfg(feature = "usb")]
     fn connection_sync_update(&mut self) -> Option<crate::editor::tabs::SyncUpdate> {

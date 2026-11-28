@@ -1,3 +1,4 @@
+use super::diagnostics::{self, Command, Disposition, EditorAction, WidgetInput};
 use super::tuning_presets::PITCH;
 use super::{
     BODY, EditorDocument, EditorServices, ModelArt, PICKUP1, PICKUP2, PickRequest, PresetFile,
@@ -18,16 +19,27 @@ impl VariaxEditor {
         {
             self.html_export_button = Some(button.rect);
         }
-        if button.clicked()
+        let clicked = variax_workbench::ui::interaction::button_input(&button);
+        if let Some(input) = clicked
             && let Some(document) = &self.document
         {
+            let command = Command::ExportHtml;
+            let trace = diagnostics::action(
+                EditorAction::Command { command, input },
+                Disposition::Accepted,
+            );
             let html = render_model_list(document, &self.catalog);
             let request = PickRequest::SaveWorkbenchFile {
                 name: "Variax Model List.html".into(),
                 extension: "html".into(),
             };
             services.request_picker::<Self>(ui.ctx(), request, move |editor, path, _| {
+                let completion = EditorAction::Command {
+                    command,
+                    input: WidgetInput::Other,
+                };
                 let Some(path) = path else {
+                    trace.variax_editor(completion, Disposition::Cancelled);
                     return;
                 };
                 let path = if path
@@ -38,7 +50,16 @@ impl VariaxEditor {
                 } else {
                     super::slot_files::with_file_extension(path, "html")
                 };
-                match save_new(&path, html.as_bytes()) {
+                let result = save_new(&path, html.as_bytes());
+                trace.variax_editor(
+                    completion,
+                    if result.is_ok() {
+                        Disposition::Applied
+                    } else {
+                        Disposition::Failed
+                    },
+                );
+                match result {
                     Ok(()) => {
                         editor.error = None;
                         editor.status = format!("Exported model list to {}", path.display());
@@ -47,7 +68,7 @@ impl VariaxEditor {
                 }
             });
         }
-        button.clicked()
+        clicked.is_some()
     }
 }
 

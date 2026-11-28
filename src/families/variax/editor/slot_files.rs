@@ -1,3 +1,6 @@
+use super::diagnostics::{
+    self, Command, Decision, Dialog, Disposition, EditorAction, Position, WidgetInput,
+};
 use super::{
     EditorDocument, EditorServices, FAMILY, PathBuf, PickRequest, PresetFile, ProductFamily,
     VariaxEditor, egui, tabs,
@@ -53,11 +56,11 @@ impl VariaxEditor {
                                 self.slot_file_buttons.insert("save-model", save.rect);
                                 self.slot_file_buttons.insert("replace-slot", replace.rect);
                             }
-                            if save.clicked() {
+                            if diagnostics::button(&save, Command::SaveSlot) {
                                 self.save_slot_model(ui.ctx(), services);
                                 ui.close();
                             }
-                            if replace.clicked() {
+                            if diagnostics::button(&replace, Command::ReplaceSlot) {
                                 self.choose_slot_replacement(ui.ctx(), services);
                                 ui.close();
                             }
@@ -74,8 +77,19 @@ impl VariaxEditor {
                                 );
                                 #[cfg(test)]
                                 self.slot_file_buttons.insert("revert-model", revert.rect);
-                                if revert.clicked() {
-                                    self.confirm_position_action(action, position);
+                                if let Some(input) =
+                                    variax_workbench::ui::interaction::button_input(&revert)
+                                {
+                                    let trace = diagnostics::action(
+                                        EditorAction::SlotCommand {
+                                            command: Command::RevertSlot,
+                                            position: position.into(),
+                                            previous: Some(position.into()),
+                                            input,
+                                        },
+                                        Disposition::Accepted,
+                                    );
+                                    self.confirm_position_action(action, position, trace);
                                     ui.close();
                                 }
                             }
@@ -135,10 +149,10 @@ impl VariaxEditor {
                 self.slot_file_buttons.insert("place-file", place.rect);
                 self.slot_file_buttons.insert("return-library", back.rect);
             }
-            if place.clicked() {
+            if diagnostics::button(&place, Command::PlaceModel) {
                 self.place_open_file();
             }
-            if back.clicked() {
+            if diagnostics::button(&back, Command::ReturnToLibrary) {
                 if self.dirty() {
                     self.pending =
                         Some(super::GuitarPending::Open(super::OpenDestination::Library));
@@ -155,6 +169,8 @@ impl VariaxEditor {
         };
         let library = &mut library.document;
         let mut selection = library.selection();
+        let old = selection;
+        let mut input = None;
         let label = selection.and_then(|(bank, slot)| {
             Some(format!(
                 "{} · Slot {}",
@@ -170,18 +186,39 @@ impl VariaxEditor {
                     for (slot, preset) in entry.presets().iter().enumerate() {
                         let position = Some((bank, slot));
                         let label = format!("{} · {} {}", entry.name, slot + 1, preset.name());
-                        if ui.selectable_label(selection == position, label).clicked() {
+                        let response = ui.selectable_label(selection == position, label);
+                        if let Some(selected) =
+                            variax_workbench::ui::interaction::button_input(&response)
+                        {
                             selection = position;
+                            input = Some(selected);
                             ui.close();
                         }
                     }
                 }
             });
         if let Some((bank, slot)) = selection
-            && selection != library.selection()
-            && let Err(error) = library.select(bank, slot)
+            && let Some(input) = input
         {
-            self.error = Some(error);
+            let outcome = if selection == old {
+                Disposition::NoOp
+            } else {
+                match library.select(bank, slot) {
+                    Ok(()) => Disposition::Applied,
+                    Err(error) => {
+                        self.error = Some(error);
+                        Disposition::Failed
+                    }
+                }
+            };
+            diagnostics::action(
+                EditorAction::Selection {
+                    old: old.map(Position::from),
+                    new: (bank, slot).into(),
+                    input,
+                },
+                outcome,
+            );
         }
     }
 
@@ -317,12 +354,23 @@ impl VariaxEditor {
                     services.prompt_buttons.insert("cancel-slot", cancel.rect);
                     services.prompt_buttons.insert("confirm-slot", confirm.rect);
                 }
-                (cancel.clicked(), confirm.clicked())
+                (
+                    diagnostics::decision(&cancel, Dialog::SlotReplacement, Decision::Cancel),
+                    diagnostics::decision(&confirm, Dialog::SlotReplacement, Decision::Confirm),
+                )
             })
             .inner
         });
         let (cancel, confirm) = prompt.inner;
-        if cancel || prompt.should_close() {
+        if cancel {
+            return;
+        }
+        if prompt.should_close() {
+            diagnostics::decision_input(
+                Dialog::SlotReplacement,
+                Decision::Cancel,
+                WidgetInput::Other,
+            );
             return;
         }
         if !confirm {

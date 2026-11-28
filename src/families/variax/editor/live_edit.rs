@@ -1,4 +1,5 @@
 //! Workbench editor-side scheduling. The device adapter is supplied by #245.
+use super::diagnostics::{self, Command, Disposition, EditorAction};
 use super::{
     FamilyTab, PresetFile, TUNING, VariaxEditor, egui, follow::ObservedSlot,
     live_attachment::Attachment,
@@ -430,14 +431,21 @@ impl VariaxEditor {
         let can_enable = self.edit_buffer_available()
             && self.has_edit_buffer_model()
             && self.live_edit.ready(Action::Automatic);
-        if ui
+        let toggle = ui
             .add_enabled(
                 enabled || can_enable,
                 egui::Checkbox::new(&mut enabled, "Live editing"),
             )
-            .on_disabled_hover_text("Live editing awaits its first owner test.")
-            .changed()
-        {
+            .on_disabled_hover_text("Live editing awaits its first owner test.");
+        if toggle.changed() {
+            diagnostics::action(
+                EditorAction::LiveEditing {
+                    old: !enabled,
+                    new: enabled,
+                    input: diagnostics::input(&toggle),
+                },
+                Disposition::Applied,
+            );
             if enabled {
                 self.live_edit.enabled = true;
             } else {
@@ -448,24 +456,21 @@ impl VariaxEditor {
 
     pub(super) fn edit_buffer_actions(&mut self, ui: &mut egui::Ui) {
         let idle = self.edit_buffer_available() && !self.live_edit.busy();
-        if ui
-            .add_enabled(
-                idle && self.has_edit_buffer_model() && self.live_edit.ready(Action::Send),
-                egui::Button::new("Send Edit Buffer"),
-            )
-            .clicked()
-        {
+        let send = ui.add_enabled(
+            idle && self.has_edit_buffer_model() && self.live_edit.ready(Action::Send),
+            egui::Button::new("Send Edit Buffer"),
+        );
+        if diagnostics::button(&send, Command::SendEditBuffer) {
             self.start_edit_buffer(Action::Send, self.live_model());
             ui.close();
         }
-        if ui
+        let read = ui
             .add_enabled(
                 idle && self.live_edit.ready(Action::Get),
                 egui::Button::new("Read current model from guitar…"),
             )
-            .on_hover_text("Read the guitar’s working buffer (Get Edit Buffer in Workbench 1.75). Opens an editable model. Use Save As to write a file.")
-            .clicked()
-        {
+            .on_hover_text("Read the guitar’s working buffer (Get Edit Buffer in Workbench 1.75). Opens an editable model. Use Save As to write a file.");
+        if diagnostics::button(&read, Command::GetEditBuffer) {
             if self.dirty() {
                 self.pending = Some(super::GuitarPending::Open(
                     super::OpenDestination::EditBuffer,

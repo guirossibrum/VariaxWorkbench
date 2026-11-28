@@ -1,3 +1,4 @@
+use super::diagnostics::{self, Command, Decision, Dialog, Disposition, WidgetInput};
 use super::{
     EditorDocument, EditorServices, Path, PathBuf, PickRequest, PresetFile, VariaxEditor, egui,
 };
@@ -80,7 +81,12 @@ impl VariaxEditor {
                 let response = ui.button(label);
                 #[cfg(test)]
                 self.new_file_buttons.insert(label, response.rect);
-                if response.clicked() {
+                let command = match kind {
+                    FileKind::Model => Command::NewModel,
+                    FileKind::Bundle => Command::NewLibrary,
+                    FileKind::Collection => Command::NewCollection,
+                };
+                if diagnostics::button(&response, command) {
                     ui.close();
                     Self::choose_new_file(kind, ui.ctx(), services);
                 }
@@ -92,7 +98,7 @@ impl VariaxEditor {
                 let response = ui.button(label);
                 #[cfg(test)]
                 self.new_file_buttons.insert(label, response.rect);
-                if response.clicked() {
+                if diagnostics::button(&response, Command::OpenLibraryBackup) {
                     ui.close();
                     self.choose_backup_file(ui.ctx(), services);
                 }
@@ -101,8 +107,7 @@ impl VariaxEditor {
         #[cfg(test)]
         self.new_file_buttons
             .insert("New Variax file", menu.response.rect);
-        #[cfg(not(test))]
-        let _ = menu;
+        diagnostics::button(&menu.response, Command::OpenNewFileMenu);
     }
 
     fn choose_new_file(
@@ -159,15 +164,23 @@ impl VariaxEditor {
                         .prompt_buttons
                         .insert("cancel-new-model-collision", cancel.rect);
                 }
-                (retry.clicked(), cancel.clicked())
+                (
+                    diagnostics::decision(&retry, Dialog::NewModelCollision, Decision::Retry),
+                    diagnostics::decision(&cancel, Dialog::NewModelCollision, Decision::Cancel),
+                )
             })
             .inner
         });
         let (retry, cancel) = modal.inner;
-        if cancel
-            || modal.should_close()
-            || retry && Self::choose_new_file(FileKind::Model, ctx, services)
-        {
+        let dismissed = !cancel && modal.should_close();
+        if dismissed {
+            diagnostics::decision_input(
+                Dialog::NewModelCollision,
+                Decision::Cancel,
+                WidgetInput::Other,
+            );
+        }
+        if cancel || dismissed || retry && Self::choose_new_file(FileKind::Model, ctx, services) {
             self.new_model_collision = None;
         }
     }
@@ -276,7 +289,7 @@ impl VariaxEditor {
         let response = ui.add_enabled(available, egui::Button::new(label));
         #[cfg(test)]
         self.new_file_buttons.insert(label, response.rect);
-        if response.clicked() {
+        if diagnostics::button(&response, Command::RenameBank) {
             self.bank_rename = Some(BankRename {
                 bank,
                 name: current.name.clone(),
@@ -324,24 +337,46 @@ impl VariaxEditor {
                         .prompt_buttons
                         .insert("confirm-bank-rename", rename.rect);
                 }
-                (cancel.clicked(), rename.clicked() || enter)
+                use variax_workbench::ui::interaction::button_input;
+                (
+                    button_input(&cancel),
+                    button_input(&rename).or_else(|| enter.then_some(WidgetInput::Keyboard)),
+                )
             })
             .inner
         });
         let (cancel, rename) = modal.inner;
-        if cancel || modal.should_close() {
+        if let Some(input) = cancel.or_else(|| modal.should_close().then_some(WidgetInput::Other)) {
+            diagnostics::decision_input(Dialog::BankRename, Decision::Cancel, input);
             return;
         }
-        if rename {
+        if let Some(input) = rename {
             let Some(document) = self.document.as_mut().filter(|document| {
                 document
                     .selected_bank()
                     .is_some_and(|(bank, _)| bank == draft.bank)
             }) else {
+                diagnostics::decision_outcome(
+                    Dialog::BankRename,
+                    Decision::Confirm,
+                    input,
+                    Disposition::Blocked,
+                );
                 self.error = Some("The selected bank or folder changed.".into());
                 return;
             };
-            match document.rename_selected_bank(&draft.name) {
+            let result = document.rename_selected_bank(&draft.name);
+            diagnostics::decision_outcome(
+                Dialog::BankRename,
+                Decision::Confirm,
+                input,
+                if result.is_ok() {
+                    Disposition::Applied
+                } else {
+                    Disposition::Failed
+                },
+            );
+            match result {
                 Ok(()) => {
                     self.status = "Updated the bank or folder name.".into();
                     self.error = None;
@@ -379,7 +414,7 @@ impl VariaxEditor {
             #[cfg(test)]
             self.new_file_buttons
                 .insert("Add default model", response.rect);
-            if response.clicked() {
+            if diagnostics::button(&response, Command::AddDefaultModel) {
                 self.append_default_model();
             }
         });

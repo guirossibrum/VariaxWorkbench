@@ -1,3 +1,4 @@
+use super::diagnostics::{self, Command, Decision, Dialog, WidgetInput};
 use super::{BODY, EditorDocument, ModelArt, PICKUP1, PICKUP2, VariaxEditor, egui};
 use line6_devices::family::variax::{BANKS, PRESETS_PER_BANK};
 use std::path::{Path, PathBuf};
@@ -155,8 +156,15 @@ impl VariaxEditor {
             });
             show_positions(ui, positions);
         });
-        if trigger.clicked() || dismiss_with_escape {
+        if diagnostics::button(&trigger, Command::FactoryReference) || dismiss_with_escape {
             trigger.request_focus();
+        }
+        if dismiss_with_escape {
+            diagnostics::decision_input(
+                Dialog::FactoryReference,
+                Decision::Cancel,
+                WidgetInput::Keyboard,
+            );
         }
         if !egui::Popup::is_id_open(ui.ctx(), popup_id) {
             // Check the fingerprint again every time the reference is opened.

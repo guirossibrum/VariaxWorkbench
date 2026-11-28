@@ -5,7 +5,7 @@ use line6_devices::{
     device_lock::DeviceLock,
     family::variax::follow_reporting_preflight,
     gate::{GatePolicy, Operation},
-    session::{Link, Path, Session},
+    session::{Link, Path, RouteClass, Session, Stage, observe_boundary},
 };
 
 pub(super) fn unavailable(
@@ -19,6 +19,7 @@ pub(super) fn unavailable(
 }
 
 struct Input<'a> {
+    route: RouteClass,
     dispatch: &'a Dispatch,
     identity: Option<Vec<u8>>,
     elapsed: Duration,
@@ -27,6 +28,10 @@ struct Input<'a> {
 impl Link for Input<'_> {
     fn path(&self) -> Path {
         Path::VariaxViaPodxt
+    }
+
+    fn route_class(&self) -> RouteClass {
+        self.route
     }
 
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
@@ -66,6 +71,7 @@ impl GatePolicy for ReadOnly {
 pub(super) fn follow(
     rig: &DeviceLock,
     dispatch: &Dispatch,
+    route: RouteClass,
     cancelled: &dyn Fn() -> bool,
     continuous: &AtomicBool,
     ready: &mut dyn FnMut(),
@@ -81,6 +87,7 @@ pub(super) fn follow(
     }
     let mut session = Session::new(
         Input {
+            route,
             dispatch,
             identity: Some(identity),
             elapsed: Duration::ZERO,
@@ -99,6 +106,7 @@ pub(super) fn follow(
         || cleanup_failed.set(true),
         |miss| identity_miss.set(Some(miss)),
     );
+    let _ = observe_boundary(route, Stage::Release, || Ok::<(), ()>(()));
     continuous.store(false, Ordering::Release);
     Completed {
         result: if let Some(reason) = identity_miss.get()

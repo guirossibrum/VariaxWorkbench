@@ -1,3 +1,6 @@
+use super::diagnostics::{
+    self, Command, Disposition, EditorAction, Position, TextField, WidgetInput,
+};
 #[cfg(test)]
 use super::tuning_presets::DETUNE;
 use super::tuning_presets::{MIX, PITCH, TUNINGS, TuningDialog, set_tuning_values};
@@ -7,7 +10,7 @@ use super::{
 };
 #[cfg(test)]
 use super::{EditorDocument, PICKUP1, PICKUP2, PresetFile, Tab, WIRING};
-use std::{collections::HashSet, path::Path, process::Command};
+use std::{collections::HashSet, path::Path, process::Command as ProcessCommand};
 #[cfg(test)]
 use variax_workbench::bundle::BundleFile;
 use variax_workbench::{
@@ -189,7 +192,10 @@ fn show_source_checkout(ui: &mut egui::Ui) {
         return;
     }
     let status_id = ui.id().with("source-checkout-status");
-    let refresh = ui.button("Refresh repository details").clicked();
+    let refresh = diagnostics::button(
+        &ui.button("Refresh repository details"),
+        Command::RefreshRepository,
+    );
     let status = ui
         .data(|data| data.get_temp::<Option<SourceCheckout>>(status_id))
         .filter(|_| !refresh)
@@ -239,7 +245,7 @@ struct SourceCheckout {
 impl SourceCheckout {
     fn read(checkout: &Path) -> Option<Self> {
         let git = || {
-            let mut command = Command::new("git");
+            let mut command = ProcessCommand::new("git");
             command.args(["--no-optional-locks", "-C"]).arg(checkout);
             command
         };
@@ -388,7 +394,9 @@ impl VariaxEditor {
             .is_some_and(super::LibraryOrigin::is_guitar_library);
         let example = cfg!(test) && document.source.as_os_str().is_empty();
         let suffix = if example { " (example)" } else { "" };
-        let mut next = document.selection();
+        let previous = document.selection();
+        let mut next = previous;
+        let mut selection_input = None;
         let mut import = false;
         let mut command = None;
         ui.horizontal_wrapped(|ui| {
@@ -409,7 +417,10 @@ impl VariaxEditor {
                                 .filter(|name| !names.insert(*name))
                                 .collect();
                             if self.preferences_path.is_some() {
-                                if ui.button("Open library backup…").clicked() {
+                                if diagnostics::button(
+                                    &ui.button("Open library backup…"),
+                                    Command::OpenLibraryBackup,
+                                ) {
                                     import = true;
                                     ui.close();
                                 }
@@ -433,7 +444,10 @@ impl VariaxEditor {
                                 );
                                 #[cfg(test)]
                                 self.bank_options.insert(index, response.rect);
-                                if response.clicked() {
+                                if let Some(input) =
+                                    variax_workbench::ui::interaction::button_input(&response)
+                                {
+                                    selection_input = Some(input);
                                     if index != bank_index {
                                         next = Some((index, selected.min(count - 1)));
                                     }
@@ -466,8 +480,13 @@ impl VariaxEditor {
                         );
                         #[cfg(test)]
                         self.bank_slots.insert(index, response.rect);
-                        if response.clicked() && !active {
-                            next = Some((bank_index, index));
+                        if let Some(input) =
+                            variax_workbench::ui::interaction::button_input(&response)
+                        {
+                            selection_input = Some(input);
+                            if !active {
+                                next = Some((bank_index, index));
+                            }
                         }
                         response.context_menu(|ui| {
                             use variax_workbench::document::SlotBuffer;
@@ -488,11 +507,20 @@ impl VariaxEditor {
                             ] {
                                 if label.is_empty() {
                                     ui.separator();
-                                } else if ui
-                                    .add_enabled(enabled, egui::Button::new(label))
-                                    .clicked()
+                                } else if let Some(input) =
+                                    variax_workbench::ui::interaction::button_input(
+                                        &ui.add_enabled(enabled, egui::Button::new(label)),
+                                    )
                                 {
-                                    command = Some(((bank_index, index), action));
+                                    let control = match label {
+                                        "Edit" => Command::EditSlot,
+                                        "Load" => Command::LoadSlot,
+                                        "Rename" => Command::RenameSlot,
+                                        "Copy" => Command::CopySlot,
+                                        "Paste" => Command::PasteSlot,
+                                        _ => unreachable!("known slot menu action"),
+                                    };
+                                    command = Some(((bank_index, index), action, control, input));
                                     ui.close();
                                 }
                             }
@@ -500,13 +528,24 @@ impl VariaxEditor {
                             {
                                 ui.separator();
                                 for (label, action, ready) in device_commands {
-                                    if ui
-                                        .add_enabled(available && ready, egui::Button::new(label))
-                                        .clicked()
+                                    if let Some(input) =
+                                        variax_workbench::ui::interaction::button_input(
+                                            &ui.add_enabled(
+                                                available && ready,
+                                                egui::Button::new(label),
+                                            ),
+                                        )
                                     {
+                                        let control = if action.writes() {
+                                            Command::WriteToDevice
+                                        } else {
+                                            Command::ReadUnmodified
+                                        };
                                         command = Some((
                                             (bank_index, index),
                                             SlotCommand::Device(action),
+                                            control,
+                                            input,
                                         ));
                                         ui.close();
                                     }
@@ -550,7 +589,7 @@ impl VariaxEditor {
             }
         });
 
-        if let Some((position, SlotCommand::Select | SlotCommand::Rename)) = &command {
+        if let Some((position, SlotCommand::Select | SlotCommand::Rename, _, _)) = &command {
             next = Some(*position);
         }
         let switched = if next != document.selection()
@@ -570,6 +609,23 @@ impl VariaxEditor {
         } else {
             None
         };
+        let selection_result = match &switched {
+            Some(Ok(_)) => Disposition::Applied,
+            Some(Err(_)) => Disposition::Failed,
+            None => Disposition::NoOp,
+        };
+        if let Some(input) = selection_input
+            && let Some(position) = next
+        {
+            diagnostics::action(
+                EditorAction::Selection {
+                    old: previous.map(Position::from),
+                    new: position.into(),
+                    input,
+                },
+                selection_result,
+            );
+        }
         match switched {
             Some(Ok(status)) => {
                 self.drag_origin = None;
@@ -577,7 +633,7 @@ impl VariaxEditor {
                 self.error = None;
                 self.status = status;
                 #[cfg(feature = "usb")]
-                if !matches!(command, Some((_, SlotCommand::Rename))) {
+                if !matches!(command, Some((_, SlotCommand::Rename, _, _))) {
                     self.live_select_explicit();
                 } else {
                     self.live_selection_followed();
@@ -586,12 +642,15 @@ impl VariaxEditor {
             Some(Err(error)) => self.error = Some(error),
             None => {}
         }
-        if let Some((position, command)) = command {
+        if let Some((position, command, control, input)) = command {
             use variax_workbench::document::SlotBuffer;
-            match command {
-                SlotCommand::Select => {}
+            let outcome = match command {
+                SlotCommand::Select => selection_result,
                 SlotCommand::Rename => {
-                    ui.memory_mut(|memory| memory.request_focus(egui::Id::new("variax-model-name")))
+                    ui.memory_mut(|memory| {
+                        memory.request_focus(egui::Id::new("variax-model-name"))
+                    });
+                    Disposition::Accepted
                 }
                 SlotCommand::Copy | SlotCommand::Paste => {
                     let document = self.document.as_mut().expect("open library");
@@ -620,13 +679,38 @@ impl VariaxEditor {
                                 }
                                 self.status = "Pasted model.".into();
                             }
+                            Disposition::Applied
                         }
-                        Err(error) => self.error = Some(error),
+                        Err(error) => {
+                            self.error = Some(error);
+                            Disposition::Failed
+                        }
                     }
                 }
                 #[cfg(feature = "usb")]
-                SlotCommand::Device(action) => self.confirm_position_action(action, position),
-            }
+                SlotCommand::Device(action) => {
+                    let trace = diagnostics::action(
+                        EditorAction::SlotCommand {
+                            command: control,
+                            position: position.into(),
+                            previous: previous.map(Position::from),
+                            input,
+                        },
+                        Disposition::Accepted,
+                    );
+                    self.confirm_position_action(action, position, trace);
+                    return import;
+                }
+            };
+            diagnostics::action(
+                EditorAction::SlotCommand {
+                    command: control,
+                    position: position.into(),
+                    previous: previous.map(Position::from),
+                    input,
+                },
+                outcome,
+            );
         }
         import
     }
@@ -698,16 +782,16 @@ impl VariaxEditor {
                         (ui.available_width() - trim_width(self) - 160.0).clamp(96.0, 240.0);
                     self.metadata_field(ui, editable, PresetText::Notes, notes_width);
                 });
-                if ui
-                    .add_enabled(can_undo, egui::Button::new("Undo"))
-                    .clicked()
-                {
+                if diagnostics::button(
+                    &ui.add_enabled(can_undo, egui::Button::new("Undo")),
+                    Command::Undo,
+                ) {
                     self.undo();
                 }
-                if ui
-                    .add_enabled(can_redo, egui::Button::new("Redo"))
-                    .clicked()
-                {
+                if diagnostics::button(
+                    &ui.add_enabled(can_redo, egui::Button::new("Redo")),
+                    Command::Redo,
+                ) {
                     self.redo();
                 }
                 if self.can_edit(SYSTEM, Some(OUTPUT_TRIM)) {
@@ -764,7 +848,14 @@ impl VariaxEditor {
         if field == PresetText::Author {
             self.limited_text(response, &stored, value, false);
         } else if response.changed() {
-            self.change(|preset| preset.set_metadata(field, &value));
+            let outcome = self.apply_change(|preset| preset.set_metadata(field, &value));
+            diagnostics::action(
+                EditorAction::TextEdited {
+                    field: TextField::Notes,
+                    input: WidgetInput::Keyboard,
+                },
+                outcome,
+            );
         }
     }
 
@@ -795,17 +886,27 @@ impl VariaxEditor {
     /// Keep an unfinished name or author on screen without writing the file.
     /// A finished 18-character keyboard name is one undo step.
     fn limited_text(&mut self, response: egui::Response, stored: &str, edited: String, name: bool) {
+        let field = if name {
+            TextField::ModelName
+        } else {
+            TextField::Author
+        };
+        let text_edit = EditorAction::TextEdited {
+            field,
+            input: WidgetInput::Keyboard,
+        };
         let limits = self
             .document
             .as_ref()
             .is_some_and(|document| document.preset().limits_legacy_name());
         if !limits {
             if response.changed() && edited != stored {
-                if name {
-                    self.change(|preset| preset.rename(&edited));
+                let outcome = if name {
+                    self.apply_change(|preset| preset.rename(&edited))
                 } else {
-                    self.change(|preset| preset.set_metadata(PresetText::Author, &edited));
-                }
+                    self.apply_change(|preset| preset.set_metadata(PresetText::Author, &edited))
+                };
+                diagnostics::action(text_edit, outcome);
             }
             return;
         }
@@ -821,19 +922,22 @@ impl VariaxEditor {
             return;
         }
         if self.is_reading() || self.pending.is_some() {
+            diagnostics::action(text_edit, Disposition::Blocked);
             return;
         }
         if !invalid {
             self.clear_one_draft(name);
             if edited != stored {
-                if name {
-                    self.change(|preset| preset.rename(&edited));
+                let outcome = if name {
+                    self.apply_change(|preset| preset.rename(&edited))
                 } else {
-                    self.change(|preset| preset.set_metadata(PresetText::Author, &edited));
-                }
+                    self.apply_change(|preset| preset.set_metadata(PresetText::Author, &edited))
+                };
+                diagnostics::action(text_edit, outcome);
             }
         } else if response.lost_focus() {
             self.clear_one_draft(name);
+            diagnostics::action(text_edit, Disposition::Cancelled);
         } else if name {
             self.name_draft = Some(edited);
         } else {
@@ -1042,7 +1146,7 @@ impl VariaxEditor {
             #[cfg(test)]
             self.tuning_widgets
                 .insert("Manage tuning presets…", manage.rect);
-            if manage.clicked() {
+            if diagnostics::button(&manage, Command::ManageTuningPresets) {
                 self.tuning_dialog = Some(TuningDialog::open(self.preferences_path.as_deref()));
                 ui.close();
             }
@@ -1051,8 +1155,28 @@ impl VariaxEditor {
                 let option = ui.button(name);
                 #[cfg(test)]
                 self.tuning_widgets.insert(name, option.rect);
-                if option.clicked() {
+                if let Some(input) = variax_workbench::ui::interaction::button_input(&option) {
+                    let old = std::array::from_fn(|idx| {
+                        self.integer(TUNING, PITCH + idx as u32).unwrap_or(0)
+                    });
                     self.set_tuning(offsets, true);
+                    let applied = std::array::from_fn(|idx| {
+                        self.integer(TUNING, PITCH + idx as u32).unwrap_or(0)
+                    });
+                    diagnostics::action(
+                        EditorAction::TuningShifts {
+                            old,
+                            new: offsets,
+                            input,
+                        },
+                        if applied != offsets {
+                            Disposition::Failed
+                        } else if old == offsets {
+                            Disposition::NoOp
+                        } else {
+                            Disposition::Applied
+                        },
+                    );
                     ui.close();
                 }
             }
