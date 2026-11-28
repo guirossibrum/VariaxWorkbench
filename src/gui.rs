@@ -199,6 +199,7 @@ enum PickerAction {
     Tab {
         id: TabId,
         complete: TabPickerResult,
+        discard: Box<dyn FnOnce()>,
     },
 }
 

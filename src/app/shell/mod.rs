@@ -252,7 +252,18 @@ impl Workbench {
                     self.continue_recording_close(ctx);
                 }
             }
-            PickerAction::Tab { id, complete } => {
+            PickerAction::Tab {
+                id,
+                complete,
+                discard,
+            } => {
+                if self.tabs.index(id).is_none() {
+                    discard();
+                    if let Some(invocation) = invocation {
+                        invocation.record(Disposition::Cancelled);
+                    }
+                    return;
+                }
                 let result = self.with_tab(id, |entry, services| {
                     complete(entry.editor.as_mut(), path, services);
                 });
