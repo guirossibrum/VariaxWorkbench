@@ -3186,6 +3186,44 @@ fn switch_and_slider_seams_report_the_acting_widget_without_emitting_owner_event
 }
 
 #[test]
+fn configured_slider_retains_the_native_numeric_editor() {
+    let mut harness = Harness::new();
+    let mut value = 12;
+    let mut draw = |events| {
+        let mut output = None;
+        let frame = harness.run(events, Modifiers::NONE, |_, ui| {
+            output = Some(interaction::configured_slider(
+                ui,
+                &mut value,
+                0..=100,
+                |slider| slider.text("Amount"),
+            ));
+        });
+        (output.unwrap(), frame)
+    };
+    let (initial, frame) = draw(vec![]);
+    assert!(initial.change.is_none());
+    assert!(label_center(&frame, "Amount").is_some());
+    let numeric = label_center(&frame, "12").expect("native numeric editor");
+    draw(vec![
+        egui::Event::PointerMoved(numeric),
+        pointer(numeric, true),
+    ]);
+    draw(vec![pointer(numeric, false)]);
+    draw(vec![]);
+    assert_eq!(
+        draw(vec![egui::Event::Text("37".into())]).0.change,
+        Some(ValueChange {
+            old: 12,
+            new: 37,
+            input: WidgetInput::Keyboard
+        })
+    );
+    assert!(draw(vec![key(egui::Key::Enter)]).0.change.is_none());
+    assert!(draw(vec![]).0.change.is_none());
+}
+
+#[test]
 fn selector_seam_uses_the_chosen_item_and_only_reports_changed_options() {
     let mut harness = Harness::new();
     let mut selected = None;

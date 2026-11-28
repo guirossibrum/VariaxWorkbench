@@ -46,18 +46,43 @@ pub fn slider<N: egui::emath::Numeric>(
     value: &mut N,
     range: std::ops::RangeInclusive<N>,
 ) -> ValueOutput<N> {
-    let old = *value;
-    let response = ui.add(
-        egui::Slider::new(value, range)
+    configured_slider(ui, value, range, |slider| {
+        slider
             .show_value(false)
-            .clamping(egui::SliderClamping::Edits),
-    );
-    let change = (response.changed() && old != *value).then(|| {
+            .clamping(egui::SliderClamping::Edits)
+    })
+}
+
+/// Observe a native slider while keeping the caller's label, clamping and
+/// numeric value editor. The response also covers changes made in that editor.
+pub fn configured_slider<N: egui::emath::Numeric>(
+    ui: &mut egui::Ui,
+    value: &mut N,
+    range: std::ops::RangeInclusive<N>,
+    configure: impl for<'a> FnOnce(egui::Slider<'a>) -> egui::Slider<'a>,
+) -> ValueOutput<N> {
+    let old = *value;
+    let (keyboard_edit, enter) = ui.input(|input| {
+        (
+            [
+                Key::ArrowLeft,
+                Key::ArrowRight,
+                Key::ArrowUp,
+                Key::ArrowDown,
+            ]
+            .into_iter()
+            .any(|key| input.key_pressed(key))
+                || input
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, egui::Event::Text(_) | egui::Event::Paste(_))),
+            input.key_pressed(Key::Enter) && !ambiguous_focus_change(input),
+        )
+    });
+    let response = ui.add(configure(egui::Slider::new(value, range)));
+    let change = (response.enabled() && response.changed() && old != *value).then(|| {
         let pointer = response.interact_pointer_pos().is_some();
-        let keyboard = response.has_focus()
-            && response.ctx.input(|input| {
-                input.key_pressed(Key::ArrowLeft) || input.key_pressed(Key::ArrowRight)
-            });
+        let keyboard = (response.has_focus() && keyboard_edit) || (response.lost_focus() && enter);
         let input = match (pointer, keyboard) {
             (true, false) => WidgetInput::Pointer,
             (false, true) => WidgetInput::Keyboard,
