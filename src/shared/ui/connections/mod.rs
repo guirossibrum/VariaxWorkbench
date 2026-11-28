@@ -470,11 +470,27 @@ impl Connections {
         })
     }
 
+    /// Leave the startup screen when an editor opens. Keep pending work and
+    /// diagnostics available through Show sync progress.
     pub fn continue_in_background(&mut self) {
+        let needs_progress = self.detection != Detection::Complete
+            || !self.diagnostics.is_empty()
+            || self.shown_rows().any(|row| {
+                row.presence_uncertain
+                    || !matches!(
+                        row.status,
+                        Status::Complete { .. } | Status::Skipped(_) | Status::Unsupported
+                    )
+            });
+        if needs_progress {
+            self.hidden = true;
+        } else {
+            self.dismiss();
+        }
         self.background = true;
     }
 
-    /// The popup still carries the startup session, even when hidden.
+    /// Startup connection handling continues after entering the workspace.
     pub fn startup_in_background(&self) -> bool {
         self.background
     }

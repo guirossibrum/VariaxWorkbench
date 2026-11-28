@@ -2052,6 +2052,7 @@ struct FakeSync {
     cancellations: usize,
     gain: u8,
     update: Option<tabs::SyncUpdate>,
+    complete_library: bool,
 }
 
 struct SyncEditor {
@@ -2103,8 +2104,16 @@ impl FamilyTab for SyncEditor {
         match state.update {
             Some(tabs::SyncUpdate::Reading(count)) => Some(tabs::SyncUpdate::Reading(count)),
             Some(tabs::SyncUpdate::WaitingForRig) => Some(tabs::SyncUpdate::WaitingForRig),
-            _ => state.update.take(),
+            _ => {
+                let update = state.update.take();
+                state.complete_library |= matches!(update, Some(tabs::SyncUpdate::Finished(Ok(()))));
+                update
+            }
         }
+    }
+
+    fn has_session_library(&self) -> bool {
+        self.state.borrow().complete_library
     }
 
     fn cancel_connection_sync(&mut self) {
@@ -2463,19 +2472,18 @@ fn completed_startup_card_opens_its_editor_and_keeps_background_sync_and_edits()
     frame(&ctx, &mut app, vec![]);
     assert_eq!(guitar.borrow().starts, 1);
     guitar.borrow_mut().update = Some(Reading(19));
-    click_sync_label(&ctx, &mut app, "PODxt Live Connected");
+    click_sync_label(&ctx, &mut app, "Open editor");
 
     assert!(!app.startup_connection);
     assert_eq!(app.tabs.active, Some(pod_tab));
+    assert!(app.connections.progress_hidden());
     frame(&ctx, &mut app, vec![]);
     let workspace = frame(&ctx, &mut app, vec![]);
     assert!(has_label(&workspace.shapes, "Home"));
-    assert!(has_label(&workspace.shapes, "Model Sync 19 of 60"));
+    assert!(!has_label(&workspace.shapes, "Device connections"));
+    assert!(has_label(&workspace.shapes, "Show sync progress"));
     assert_eq!(guitar.borrow().cancellations, 0);
 
-    click_sync_label(&ctx, &mut app, "Hide progress");
-    let hidden = frame(&ctx, &mut app, vec![]);
-    assert!(!has_label(&hidden.shapes, "Device connections"));
     click_sync_label(&ctx, &mut app, "Increase test gain");
     assert_eq!(pod.borrow().gain, 1);
     assert_eq!(guitar.borrow().starts, 1);
@@ -2501,10 +2509,9 @@ fn completed_startup_card_opens_its_editor_and_keeps_background_sync_and_edits()
     drop(guard);
     let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
     let records = shell_records(&text);
-    assert_eq!(records.len(), 3, "{text}");
+    assert_eq!(records.len(), 2, "{text}");
     for (record, (id, endpoint)) in records.iter().zip([
         ("open_connected_editor", "podxt"),
-        ("hide_sync_progress", "workbench"),
         ("show_sync_progress", "workbench"),
     ]) {
         assert_eq!(record["action"]["id"], id);
@@ -2512,6 +2519,81 @@ fn completed_startup_card_opens_its_editor_and_keeps_background_sync_and_edits()
         assert_eq!(record["disposition"], "applied");
         assert_eq!(record["endpoint"], endpoint);
     }
+}
+
+#[test]
+fn opening_the_recovered_startup_editor_dismisses_finished_progress() {
+    use tabs::SyncUpdate::Finished;
+    let StartupRig {
+        ctx,
+        mut app,
+        source,
+        pod,
+        guitar,
+    } = startup_rig_with_fake_downloads();
+    pod.borrow_mut().update = Some(Finished(Ok(())));
+    frame(&ctx, &mut app, vec![]);
+    frame(&ctx, &mut app, vec![]);
+    assert_eq!(guitar.borrow().starts, 1);
+    guitar.borrow_mut().update = Some(Finished(Ok(())));
+    frame(&ctx, &mut app, vec![]);
+
+    let relay = app.detection.as_ref().unwrap().attachment_key("8-2.1");
+    source.notice(&relay, SimulatedNotice::Disconnected);
+    tick(&ctx, &mut app);
+    source.notice(&relay, SimulatedNotice::Connected);
+    source.guitar(relay);
+    tick(&ctx, &mut app);
+    let recovered = frame(&ctx, &mut app, vec![]);
+    assert!(app.startup_connection);
+    assert!(has_label(&recovered.shapes, "Device connections"));
+    assert!(has_label(&recovered.shapes, "Reconnected after disconnect"));
+    assert!(has_label(&recovered.shapes, "Session library reused"));
+
+    let guitar_tab = entries(&app)
+        .into_iter()
+        .find(|(family, ..)| *family == "variax")
+        .unwrap()
+        .1;
+    click_sync_label(&ctx, &mut app, "Open editor");
+    assert!(!app.startup_connection);
+    assert_eq!(app.tabs.active, Some(guitar_tab));
+    assert!(!app.connections.progress_hidden());
+    let editor = frame(&ctx, &mut app, vec![]);
+    assert!(!has_label(&editor.shapes, "Device connections"));
+    assert!(!has_label(&editor.shapes, "Show sync progress"));
+    for read in [&pod, &guitar] {
+        assert_eq!(read.borrow().starts, 1);
+        assert_eq!(read.borrow().cancellations, 0);
+    }
+}
+
+#[test]
+fn opening_a_completed_startup_editor_keeps_another_failure_inspectable() {
+    use tabs::SyncUpdate::Finished;
+    let StartupRig {
+        ctx,
+        mut app,
+        pod,
+        guitar,
+        ..
+    } = startup_rig_with_fake_downloads();
+    pod.borrow_mut().update = Some(Finished(Ok(())));
+    frame(&ctx, &mut app, vec![]);
+    frame(&ctx, &mut app, vec![]);
+    assert_eq!(guitar.borrow().starts, 1);
+    guitar.borrow_mut().update = Some(Finished(Err("Injected checked read failure".into())));
+    frame(&ctx, &mut app, vec![]);
+
+    click_sync_label(&ctx, &mut app, "Open editor");
+    let editor = frame(&ctx, &mut app, vec![]);
+    assert!(!has_label(&editor.shapes, "Device connections"));
+    assert!(has_label(&editor.shapes, "Show sync progress"));
+    click_sync_label(&ctx, &mut app, "Show sync progress");
+    let reopened = frame(&ctx, &mut app, vec![]);
+    assert!(has_label(&reopened.shapes, "Injected checked read failure"));
+    assert_eq!(guitar.borrow().starts, 1);
+    assert_eq!(guitar.borrow().cancellations, 0);
 }
 
 #[test]
@@ -2603,6 +2685,10 @@ fn startup_completion_leaves_keyboard_focus_on_cancel_and_opens_via_tab_and_ente
     );
     assert!(!app.startup_connection);
     assert_eq!(app.tabs.active, Some(entries(&app)[0].1));
+    assert!(app.connections.progress_hidden());
+    let editor = frame(&ctx, &mut app, vec![]);
+    assert!(!has_label(&editor.shapes, "Device connections"));
+    assert!(has_label(&editor.shapes, "Show sync progress"));
     assert_eq!(guitar.borrow().cancellations, 0);
 }
 
