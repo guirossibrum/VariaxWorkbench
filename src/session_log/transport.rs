@@ -62,20 +62,21 @@ macro_rules! label {
     };
 }
 
+mod variax;
+
 fn stage_name(stage: Stage) -> &'static str {
-    label!(
-        stage,
-        Stage,
-        Send,
-        WaitForReply,
-        Poll,
-        Reply,
-        Retry,
-        Continuity,
-        Cleanup,
-        Open,
-        Release
-    )
+    match stage {
+        Stage::Send => "Send",
+        Stage::WaitForReply => "WaitForReply",
+        Stage::Poll => "Poll",
+        Stage::Reply => "Reply",
+        Stage::Retry => "Retry",
+        Stage::Continuity => "Continuity",
+        Stage::Cleanup => "Cleanup",
+        Stage::Open => "Open",
+        Stage::Release => "Release",
+        Stage::Variax(_) => "Variax",
+    }
 }
 
 fn request_name(kind: RequestKind) -> &'static str {
@@ -143,7 +144,12 @@ pub(super) fn serialize_observation<S: Serializer>(
     observation: &Observation,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
-    let mut record = serializer.serialize_struct("TransportObservation", 8)?;
+    let family = match observation.stage {
+        Stage::Variax(facts) => Some(variax::Facts(facts)),
+        _ => None,
+    };
+    let mut record =
+        serializer.serialize_struct("TransportObservation", 8 + usize::from(family.is_some()))?;
     record.serialize_field("stage", stage_name(observation.stage))?;
     // The legacy gate operation ID is a closed, fieldless enum.
     record.serialize_field(
@@ -156,5 +162,8 @@ pub(super) fn serialize_observation<S: Serializer>(
     record.serialize_field("request_kind", &observation.request_kind.map(request_name))?;
     record.serialize_field("reply_kind", &observation.reply_kind.map(reply_name))?;
     record.serialize_field("sequence", &observation.sequence)?;
+    if let Some(facts) = family {
+        record.serialize_field("variax", &facts)?;
+    }
     record.end()
 }

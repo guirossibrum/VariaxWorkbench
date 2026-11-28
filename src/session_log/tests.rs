@@ -604,3 +604,80 @@ fn variax_editor_records_typed_input_and_disposition_without_text() {
     assert_eq!(rows[1]["operation"], json!(operation.id()));
     assert_eq!(rows[1]["disposition"], "no_op");
 }
+
+#[test]
+fn variax_transport_serializes_bounded_family_facts_and_keeps_checked_route() {
+    use line6_devices::{
+        family::variax::diagnostic::{
+            LibraryCounts, Observation as Facts, Operation as Kind, Reason, Reply,
+        },
+        session::{Observation, Outcome, RouteClass, Stage},
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    let (log, guard) = SessionLog::open(Some(directory.path().into()), Severity::Trace);
+    let operation = Operation::with_log(&log, Endpoint::Variax);
+    let transport = |facts, outcome| Observation {
+        stage: Stage::Variax(facts),
+        request: None,
+        outcome,
+        duration: None,
+        route: RouteClass::LinuxVariaxViaPodxtUsb,
+        request_kind: None,
+        reply_kind: None,
+        sequence: None,
+    };
+    operation.transport(transport(
+        Facts {
+            retry: true,
+            operation: Kind::MetadataSecond,
+            reply: Some(Reply::Span),
+            reason: Some(Reason::MalformedReply),
+            ordinal: Some(3),
+            preset: Some(59),
+            counts: None,
+        },
+        Outcome::Started,
+    ));
+    operation.transport(transport(
+        Facts {
+            retry: false,
+            operation: Kind::LibrarySweep,
+            reply: None,
+            reason: Some(Reason::ReadFailed),
+            ordinal: None,
+            preset: None,
+            counts: Some(LibraryCounts {
+                presets: 7,
+                bank_names: 2,
+            }),
+        },
+        Outcome::Failed,
+    ));
+    drop(guard);
+    let rows: Vec<Value> = fs::read_to_string(log.status().path.unwrap())
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|row| row["category"] == "transport")
+        .collect();
+    assert_eq!(rows.len(), 2);
+    for row in &rows {
+        assert_eq!(row["operation"], json!(operation.id()));
+        assert_eq!(row["observation"]["stage"], "Variax");
+        assert_eq!(row["observation"]["route"], "linux_variax_via_podxt_usb");
+        assert_eq!(row["observation"]["sequence"], Value::Null);
+    }
+    assert_eq!(
+        rows[0]["observation"]["variax"],
+        json!({
+            "operation":"MetadataSecond", "retry":true, "reply":"Span",
+            "reason":"MalformedReply", "ordinal":3, "preset":59, "counts":null
+        }),
+    );
+    assert_eq!(
+        rows[1]["observation"]["variax"]["counts"],
+        json!({"presets":7, "bank_names":2}),
+    );
+    assert_eq!(rows[1]["severity"], "ERROR");
+}
