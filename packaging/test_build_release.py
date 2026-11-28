@@ -365,6 +365,15 @@ printf '%s\n' "$checksum"
         self.assert_failed_without_delivery(result, "dispatch", "watch", "download", "private")
         self.assertIn("SHA256SUMS does not match", result.stderr)
 
+    def test_owner_pair_refuses_public_binary_even_with_owner_report_and_valid_checksums(self):
+        workbench = self.private_pair / "linux/variax-workbench-gui"
+        binary = workbench.read_bytes()
+        workbench.write_bytes(binary.replace(b"log default v1: TRACE", b"log default v1: WARN"))
+        self.write_pair_checksums()
+        result = self.run_release()
+        self.assert_failed_without_delivery(result, "dispatch", "watch", "download", "private")
+        self.assertIn("compiled Workbench log default of TRACE", result.stderr)
+
     def test_failed_hosted_run_skips_artifact_fetch_and_private_build(self):
         self.env["TEST_FAILURE"] = "hosted"
         self.assert_failed_without_delivery(self.run_release(), "dispatch", "watch")
@@ -413,6 +422,7 @@ printf '%s\n' "$checksum"
         self.assertNotIn("hosted_artifact_run_id", manifest)
         self.assertEqual((manifest["revision"], manifest["build_number"]), (self.revision, 1))
         self.assertEqual(set(manifest["platforms"]), {"linux", "macos", "windows"})
+        self.assertEqual({item["default_log_level"] for item in manifest["platforms"].values()}, {"TRACE"})
         windows = manifest["platforms"]["windows"]
         self.assertEqual(windows["targets"], [GNU_TARGET])
         self.assertEqual(windows["build_origin"], GNU_BUILD_ORIGIN)
