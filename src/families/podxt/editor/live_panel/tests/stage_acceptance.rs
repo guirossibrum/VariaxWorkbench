@@ -974,7 +974,7 @@ fn home_reopen_checks_the_current_tone_before_checked_recall() {
 }
 
 #[test]
-fn same_port_replacement_keeps_failed_and_cancelled_downloads_as_historical() {
+fn unconfirmed_return_keeps_failed_and_cancelled_downloads_out_of_the_live_sidebar() {
     let ctx = egui::Context::default();
     let (mut app, presence) = current_fixture(&ctx);
     let tab = app.tabs.active.unwrap();
@@ -1029,9 +1029,11 @@ fn same_port_replacement_keeps_failed_and_cancelled_downloads_as_historical() {
         panel.live_editing = true;
         let visible = stage_frame(&ctx, &mut app);
         assert!(
-            visible.contains("Previous PODxt library · offline"),
+            visible.contains("PODxt tone channels not loaded"),
             "{visible}"
         );
+        assert!(!visible.contains("Saved Channel"), "{visible}");
+        assert!(!app.podxt().live.has_historical_addresses());
         assert!(!visible.contains("On PODxt Live"), "{visible}");
         assert!(!app.podxt().live.has_library_bank(BankKind::Tones));
         assert!(app.podxt().live.stored_tone(slot).is_none());
@@ -1042,15 +1044,83 @@ fn same_port_replacement_keeps_failed_and_cancelled_downloads_as_historical() {
         );
     }
 
+    let frame = render_stage(&ctx, &mut app, vec![]);
+    assert!(visible_text(&frame, "1A  Saved Channel").is_none());
+    assert!(app.podxt().stage_is_current());
+}
+
+#[test]
+fn known_podxt_return_reuses_addresses_and_checks_new_generation_by_sidebar() {
+    let ctx = egui::Context::default();
+    let (source, target) = recall_pair();
+    let saved_a = valid_dump("Saved 2A");
+    let (mut app, presence, steps, previous_b) = recall_fixture(&ctx, &saved_a, &saved_a);
+    let original = app.podxt().live.device.clone().unwrap();
+    let id = app.tabs.active.unwrap();
+    let index = app.tabs.index(id).unwrap();
+    assert_eq!(app.podxt().live.stored_tone(target), Some(&previous_b));
+    app.tabs.entries[index].remember_connection_library();
+    #[cfg(target_os = "linux")]
+    {
+        app.podxt_mut().live.test_ordered_bank = true;
+    }
+
+    presence.attached.set(false);
+    app.next_detection = Instant::now();
+    render_stage(&ctx, &mut app, vec![]);
     let requests = app.podxt().live.device_requests;
-    click_text(&ctx, &mut app, "1A  Saved Channel");
-    assert_eq!(app.podxt().live.device_requests, requests);
-    assert!(!app.podxt().stage_is_current());
-    let preview = stage_frame(&ctx, &mut app);
-    assert!(
-        preview.contains("Previous PODxt library copy · file only"),
-        "{preview}"
-    );
+    let mut get = recall_source(source, &saved_a);
+    get.extend([recall_packs(), recall_channel(source)]);
+    expect_action(&steps, None, get, || Ok(()));
+    presence.attached.set(true);
+    app.next_detection = Instant::now();
+    render_stage(&ctx, &mut app, vec![]);
+    finish_action(&ctx, &mut app, &steps);
+
+    let panel = &app.podxt().live;
+    assert_ne!(panel.device.as_ref(), Some(&original));
+    assert_eq!(app.tabs.active, Some(id));
+    assert_eq!(panel.device_requests, requests + 1, "no reconnect download");
+    assert!(panel.has_historical_addresses());
+    assert!(panel.snapshot.recall_bank.is_none());
+    assert!(panel.stored_tone(target).is_none());
+    rendered(&ctx, &mut app, &["Previous download"]);
+    let actual_b = valid_dump("Different saved 2B");
+    let mut checked = recall_source(source, &saved_a);
+    checked.push((PodxtRequest::Stored(source), saved_a.raw.clone()));
+    recall_destination(&mut checked, source, &saved_a, target, &actual_b, &actual_b);
+    expect_action(&steps, Some(target), checked, || Ok(()));
+    click_text(&ctx, &mut app, "2B  Saved 2B");
+    finish_action(&ctx, &mut app, &steps);
+    assert_eq!(app.podxt().live.playing_channel(), Some(target));
+    assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&actual_b));
+    assert!(app.podxt().stage_is_current());
+    assert_eq!(app.podxt().live.device_requests, requests + 2);
+
+    // A verified device on an unknown route opens its own tab. The original
+    // RAM names stay on the offline tab and are not offered by the new one.
+    presence.attached.set(false);
+    app.next_detection = Instant::now();
+    render_stage(&ctx, &mut app, vec![]);
+    presence.replacement_port.set(true);
+    presence.attached.set(true);
+    app.next_detection = Instant::now();
+    render_stage(&ctx, &mut app, vec![]);
+    let unknown = app
+        .tabs
+        .entries
+        .iter()
+        .find(|entry| {
+            entry
+                .device
+                .as_ref()
+                .is_some_and(|tab| tab.device.key.attachment.path == "8-3")
+        })
+        .expect("verified replacement gets its own tab")
+        .id;
+    app.tabs.active = Some(unknown);
+    let visible = stage_frame(&ctx, &mut app);
+    assert!(!visible.contains("Saved 2B"), "{visible}");
 }
 
 type RecallSteps = Arc<Mutex<VecDeque<super::super::edit::tests::ScriptedAction>>>;
