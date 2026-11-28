@@ -1,7 +1,7 @@
 # Rig Check: the device connection on Windows and macOS
 
 [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262) · research
-report only, no code. Evidence labels: **Static fact** (a decompiled line or
+transport research and Windows candidate checkpoint. Evidence labels: **Static fact** (a decompiled line or
 an existing repository finding), **Inference**, **Unknown**.
 
 Sources. The decompiled Workbench 1.75 Java trees under
@@ -211,7 +211,7 @@ relay over the POD stream and the private guitar interface 1 need separate
 evidence. The Windows package remains offline for device actions.
 [Windows package](../windows-package.md) · [Endpoint-mapping review](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7224144417)
 
-### Proposed synthetic fixtures (eight cases, all unrun)
+### Synthetic fixture plan
 
 Use injected API results. Admission selects a pair for a later proof.
 Every refusal yields zero MIDI opens and zero sends.
@@ -226,3 +226,40 @@ Every refusal yields zero MIDI opens and zero sends.
 | Service rows alone map both directions through a UMP endpoint to A. Repeat with incomplete rows, a renamed port, changed indices and a legacy mapper offset. | Report service ancestry where supported and flag disagreement or incomplete publication. Refuse without independent qualifying WinMM paths. |
 | The service API is absent, in Legacy mode, or has no PODxt row in Hybrid mode. Valid WinMM paths map to A. | Admit using WinMM. |
 | A rescan changes a path, instance ID, readiness or index. Include unplug and replug with the same label. | Refuse the stale selection. |
+
+### Windows candidate checkpoint
+
+The `line6-devices` WinMM contract is exercised with injected inventories and
+a fake exchange backend. It requires independent WinMM paths to a single
+present, started PODxt Live with the pinned driver. An unresolved port can
+hide a competing binding, so it prevents selection. Windows MIDI Services
+rows are optional diagnostic evidence outside this contract.
+
+Each selection belongs to one observed attachment generation. A new scan
+checks the unit and both directional mappings before each open, before the
+one identity send, and after release. Matching IDs after an unplug and replug
+need a new generation even if the full USB instance ID and paths recur.
+The fake backend supplies that change signal. The receiver requires a complete
+Line 6 PODxt Live identity, assembles split long-data buffers, and rejects
+a retired receive window, receive gaps, a different device, and incomplete frames. Cancellation or
+failure still releases the attempted directions. A result requires checked
+stop/reset, return of buffers, unprepare and close. An uncertain release
+quarantines the backend.
+
+The non-default `line6-devices/winmm-candidate` feature builds read-only
+Windows discovery using the pinned Win32 bindings already present in the
+application lockfile. It inventories the directional IDs, queries interface
+paths, walks their owning devnodes, and checks the independent present-unit
+inventory. The Windows package continues to expose offline device actions.
+
+Before a live Windows identity test, review and obtain separate owner
+authorization for the exact native build and procedure. A future WinMM
+backend must supply continuous PnP invalidation, detect unstable scans and
+same-ID reattachments, own prepared long-message buffers and callback
+lifetimes, and prove bounded cancellation and checked release, including
+partial opens, unplug, buffer errors and another app holding a port.
+WinMM has no atomic verified pair open. On native x64 Windows, first verify
+that the pinned driver loads and publishes one directional pair whose paths
+lead to the same started unit, then verify the bounded PODxt identity and
+checked release with the owner. PODxt tone operations, guitar relay/private
+interface routing and audio require separate evidence and approval.

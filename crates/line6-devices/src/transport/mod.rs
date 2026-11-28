@@ -5,6 +5,8 @@
 pub mod rawmidi;
 #[cfg(feature = "usb")]
 pub mod usb;
+#[cfg(any(test, all(target_os = "windows", feature = "winmm-candidate")))]
+pub mod winmm;
 
 use crate::session::Path;
 use std::time::Duration;
