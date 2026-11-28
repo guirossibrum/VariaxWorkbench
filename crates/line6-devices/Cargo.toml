@@ -10,6 +10,8 @@ description = "Per-product-family Line 6 device protocols, decoders and gated tr
 # MIDI link need no native library.
 usb = ["dep:rusb", "dep:macos-usb-inventory"]
 
+winmm-candidate = ["dep:windows-sys"]
+
 [dependencies]
 rusb = { version = "=0.9.4", path = "../../third_party/usb/rusb-0.9.4", optional = true }
 # Backup manifests. Pure Rust, already used by the main crate (same major version).
@@ -18,6 +20,16 @@ sha2 = "0.10"
 [target.'cfg(target_os = "macos")'.dependencies]
 macos-usb-inventory = { path = "../macos-usb-inventory", optional = true }
 rusb = { version = "=0.9.4", path = "../../third_party/usb/rusb-0.9.4", optional = true, features = ["vendored"] }
+
+[target.'cfg(windows)'.dependencies]
+# SDK bindings already pinned in the app lockfile. Only the discovery candidate uses them.
+windows-sys = { version = "=0.61.2", optional = true, features = [
+  "Win32_Devices_DeviceAndDriverInstallation",
+  "Win32_Devices_Properties",
+  "Win32_Foundation",
+  "Win32_Media_Audio",
+  "Win32_Media_Multimedia",
+] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
