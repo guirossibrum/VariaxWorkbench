@@ -177,6 +177,110 @@ fn backup_precedes_sliders_and_cancel_restores_exact_ram_through_the_fake_link()
 }
 
 #[test]
+fn slider_frames_log_each_value_and_keep_preview_coalescing() {
+    use variax_workbench::session_log::{Endpoint, Operation, SessionLog, Severity};
+
+    let root = tempfile::tempdir().unwrap();
+    let (mut worker, traffic) = fake_worker(root.path(), false);
+    until(&mut worker, |worker| worker.draft.is_some());
+    let original_value = worker.draft.as_ref().unwrap().values[0];
+    let (log, guard) = SessionLog::open(Some(root.path().join("data")), Severity::Trace);
+    let trace = Operation::with_log(&log, Endpoint::Variax);
+    let ctx = egui::Context::default();
+    let mut app = crate::editor::Workbench::with_context(&ctx, None, PathBuf::new(), None);
+    let setup = &mut app.variax_mut().string_volume;
+    setup.trace = Some(trace.clone());
+    setup.worker = Some(worker);
+    let frame = |app: &mut crate::editor::Workbench, events| {
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 600.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| app.variax_mut().string_volume_dialog(ctx),
+        );
+        app.variax()
+            .string_volume
+            .worker
+            .as_ref()
+            .unwrap()
+            .draft
+            .as_ref()
+            .unwrap()
+            .values[0]
+    };
+    frame(&mut app, vec![]);
+    frame(&mut app, vec![]);
+    let slider = app.variax().string_volume.string_level_slider.unwrap();
+    let pos = |fraction| egui::pos2(slider.center().x, egui::lerp(slider.y_range(), fraction));
+    let pointer = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let start = pos(0.2);
+    let end = pos(0.8);
+    let mut values = vec![
+        original_value,
+        frame(
+            &mut app,
+            vec![egui::Event::PointerMoved(start), pointer(start, true)],
+        ),
+        frame(&mut app, vec![egui::Event::PointerMoved(pos(0.4))]),
+        frame(&mut app, vec![egui::Event::PointerMoved(end)]),
+        frame(&mut app, vec![pointer(end, false)]),
+        frame(&mut app, vec![]),
+    ];
+    values.dedup();
+    assert!(values.len() >= 3, "slider values: {values:?}");
+    assert_eq!(
+        traffic.try_iter().collect::<Vec<_>>(),
+        [Traffic::ReadRam(original())]
+    );
+    let mut worker = app.variax_mut().string_volume.worker.take().unwrap();
+    let newest = original()
+        .with_workbench_levels(worker.draft.as_ref().unwrap().values)
+        .unwrap();
+    until(&mut worker, |worker| {
+        let draft = worker.draft.as_ref().unwrap();
+        !draft.awaiting_ram && draft.values == draft.requested
+    });
+    worker.cancel();
+    finish(&mut worker).unwrap();
+    assert_eq!(
+        traffic.try_iter().collect::<Vec<_>>(),
+        [
+            Traffic::SetRam(newest),
+            Traffic::ReadRam(newest),
+            Traffic::SetRam(original()),
+            Traffic::ReadRam(original()),
+        ],
+    );
+    drop(guard);
+    let json = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    assert!(!json.contains(root.path().to_str().unwrap()));
+    let rows: Vec<_> = json
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|row| row["action"]["id"] == "string_level")
+        .collect();
+    assert_eq!(rows.len(), values.len() - 1);
+    for (row, pair) in rows.iter().zip(values.windows(2)) {
+        assert_eq!(row["operation"], serde_json::to_value(trace.id()).unwrap());
+        assert_eq!(row["action"]["string"], 0);
+        assert_eq!(row["action"]["old"], f64::from(pair[0]));
+        assert_eq!(row["action"]["new"], f64::from(pair[1]));
+        assert_eq!(row["action"]["input"], "pointer");
+        assert_eq!(row["disposition"], "queued");
+    }
+}
+
+#[test]
 fn confirmed_ok_publishes_ram_evidence_before_sending_one_request() {
     let root = tempfile::tempdir().unwrap();
     let (mut worker, traffic) = fake_worker(root.path(), true);

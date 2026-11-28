@@ -169,7 +169,7 @@ pub(super) struct VariaxEditor {
     pub(super) status: String,
     pub(super) tab: Tab,
     drag_origin: Option<u32>,
-    parameter_gesture: Option<(u32, u32, f32)>,
+    parameter_gesture: Option<(u32, u32, diagnostics::Operation)>,
     /// Which pickup is painted last. Pickup 1 starts in front, matching the
     /// original panel's first child. This is view state, not a file field.
     pickup_front: u32,
@@ -395,6 +395,7 @@ impl VariaxEditor {
         self.parked_library = None;
         self.library_origin = None;
         self.drag_origin = None;
+        self.parameter_gesture = None;
         self.clear_text_drafts();
         self.error = None;
     }
@@ -862,42 +863,17 @@ impl VariaxEditor {
             && let Some(document) = &mut self.document
         {
             document.begin_gesture();
-            self.parameter_gesture = Some((slot, parameter, old));
+            self.parameter_gesture = Some((slot, parameter, diagnostics::begin()));
         }
-        let changed = new.to_bits() != old.to_bits();
-        let outcome = if changed {
-            self.apply_change(change)
-        } else {
-            Disposition::NoOp
-        };
-        let initial = self
-            .parameter_gesture
-            .filter(|&(model, control, _)| (model, control) == (slot, parameter));
-        if response.drag_stopped() {
-            if let Some((_, _, initial)) = initial {
-                self.parameter_gesture = None;
-                let value = self.float(slot, parameter).unwrap_or(old);
-                diagnostics::action(
-                    EditorAction::ParameterNumber {
-                        slot,
-                        parameter,
-                        old: Some(initial),
-                        new: value,
-                        gesture,
-                        input: diagnostics::input(response),
-                    },
-                    if value.to_bits() == initial.to_bits() {
-                        outcome
-                    } else {
-                        Disposition::Applied
-                    },
-                );
-            }
-            if let Some(document) = &mut self.document {
-                document.end_gesture();
-            }
-        } else if changed && initial.is_none() {
-            diagnostics::action(
+        if new.to_bits() != old.to_bits() {
+            let outcome = self.apply_change(change);
+            let trace = self
+                .parameter_gesture
+                .as_ref()
+                .filter(|(model, control, _)| (*model, *control) == (slot, parameter))
+                .map(|(_, _, trace)| trace.clone())
+                .unwrap_or_else(diagnostics::begin);
+            trace.variax_editor(
                 EditorAction::ParameterNumber {
                     slot,
                     parameter,
@@ -908,6 +884,18 @@ impl VariaxEditor {
                 },
                 outcome,
             );
+        }
+        if response.drag_stopped() {
+            if self
+                .parameter_gesture
+                .as_ref()
+                .is_some_and(|(model, control, _)| (*model, *control) == (slot, parameter))
+            {
+                self.parameter_gesture = None;
+            }
+            if let Some(document) = &mut self.document {
+                document.end_gesture();
+            }
         }
     }
 

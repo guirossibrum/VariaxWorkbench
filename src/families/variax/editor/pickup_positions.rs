@@ -228,11 +228,7 @@ impl VariaxEditor {
                 input,
                 outcome,
             );
-        } else if let Some(input) = cancel.or_else(|| {
-            response
-                .should_close()
-                .then(|| diagnostics::dismissal_input(ctx))
-        }) {
+        } else if let Some(input) = cancel.or_else(|| diagnostics::modal_dismissal(&response)) {
             diagnostics::decision_input(Dialog::PickupPositions, Decision::Cancel, input);
         } else {
             self.pickup_position_dialog = Some(dialog);

@@ -1,6 +1,6 @@
 pub(super) use variax_workbench::session_log::{
-    Command, Decision, Dialog, Disposition, EditorAction, Endpoint, Inspector, NumericGesture,
-    Operation, Position, TextField, Transfer, TransferBuffer, WidgetInput,
+    Command, Decision, Dialog, Disposition, EditorAction, Endpoint, HelpLink, Inspector,
+    NumericGesture, Operation, Position, TextField, Transfer, TransferBuffer, WidgetInput,
 };
 
 use super::egui;
@@ -99,16 +99,15 @@ pub(super) fn decision_outcome(
     );
 }
 
-pub(super) fn dismissal_input(ctx: &egui::Context) -> WidgetInput {
-    ctx.input(|input| {
-        if input.key_pressed(egui::Key::Escape) {
-            WidgetInput::Keyboard
-        } else if input.pointer.any_released() {
-            WidgetInput::Pointer
-        } else {
-            WidgetInput::Other
-        }
-    })
+pub(super) fn modal_dismissal(modal: &egui::ModalResponse<impl Sized>) -> Option<WidgetInput> {
+    if modal.backdrop_response.clicked() {
+        return Some(button_input(&modal.backdrop_response).unwrap_or(WidgetInput::Other));
+    }
+    if modal.response.should_close() {
+        return Some(WidgetInput::Other);
+    }
+    // With neither response requesting close, egui only closes on Escape.
+    modal.should_close().then_some(WidgetInput::Keyboard)
 }
 
 pub(super) struct NumberEdit {

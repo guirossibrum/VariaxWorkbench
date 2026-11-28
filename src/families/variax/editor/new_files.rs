@@ -182,15 +182,16 @@ impl VariaxEditor {
             .inner
         });
         let (retry, cancel) = modal.inner;
-        let dismissed = !cancel && modal.should_close();
-        if dismissed {
-            diagnostics::decision_input(
-                Dialog::NewModelCollision,
-                Decision::Cancel,
-                WidgetInput::Other,
-            );
+        let dismissed = (!cancel)
+            .then(|| diagnostics::modal_dismissal(&modal))
+            .flatten();
+        if let Some(input) = dismissed {
+            diagnostics::decision_input(Dialog::NewModelCollision, Decision::Cancel, input);
         }
-        if cancel || dismissed || retry && Self::choose_new_file(FileKind::Model, ctx, services) {
+        if cancel
+            || dismissed.is_some()
+            || retry && Self::choose_new_file(FileKind::Model, ctx, services)
+        {
             self.new_model_collision = None;
         }
     }
@@ -374,11 +375,7 @@ impl VariaxEditor {
             .inner
         });
         let (cancel, rename) = modal.inner;
-        if let Some(input) = cancel.or_else(|| {
-            modal
-                .should_close()
-                .then(|| diagnostics::dismissal_input(ctx))
-        }) {
+        if let Some(input) = cancel.or_else(|| diagnostics::modal_dismissal(&modal)) {
             diagnostics::decision_input(Dialog::BankRename, Decision::Cancel, input);
             return;
         }

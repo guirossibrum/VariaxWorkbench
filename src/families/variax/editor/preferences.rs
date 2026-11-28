@@ -239,11 +239,7 @@ impl VariaxEditor {
                 }
                 Err(error) => draft.error = Some(error),
             }
-        } else if let Some(input) = cancel.or_else(|| {
-            response
-                .should_close()
-                .then(|| diagnostics::dismissal_input(ctx))
-        }) {
+        } else if let Some(input) = cancel.or_else(|| diagnostics::modal_dismissal(&response)) {
             diagnostics::decision_input(Dialog::Preferences, Decision::Cancel, input);
             return;
         }

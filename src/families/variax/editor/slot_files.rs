@@ -382,12 +382,8 @@ impl VariaxEditor {
         if cancel {
             return;
         }
-        if prompt.should_close() {
-            diagnostics::decision_input(
-                Dialog::SlotReplacement,
-                Decision::Cancel,
-                diagnostics::dismissal_input(ctx),
-            );
+        if let Some(input) = diagnostics::modal_dismissal(&prompt) {
+            diagnostics::decision_input(Dialog::SlotReplacement, Decision::Cancel, input);
             return;
         }
         let Some(input) = confirm else {

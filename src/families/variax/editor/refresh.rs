@@ -537,7 +537,7 @@ impl VariaxEditor {
             .map(|input| (Some(true), input))
             .or_else(|| download.map(|input| (Some(false), input)))
             .or_else(|| cancel.map(|input| (None, input)))
-            .or_else(|| dialog.should_close().then_some((None, WidgetInput::Other)));
+            .or_else(|| diagnostics::modal_dismissal(&dialog).map(|input| (None, input)));
         if let Some((replace, input)) = decision {
             self.confirm_refresh(replace, input);
         }
@@ -1495,6 +1495,92 @@ pub(super) mod tests {
         let document = editor.document.as_ref().unwrap();
         assert_eq!(document.banks().unwrap().len(), 12);
         assert_eq!(document.selection(), Some((3, 2)));
+    }
+
+    #[test]
+    fn download_confirmation_dismissal_keeps_request_id_and_input_without_starting_read() {
+        use variax_workbench::session_log::{SessionLog, Severity};
+
+        let (ctx, mut app) = app();
+        let folder = tempfile::tempdir().unwrap();
+        let (log, guard) = SessionLog::open(Some(folder.path().to_owned()), Severity::Trace);
+        let editor = app.variax_mut();
+        editor.change(|preset| preset.rename("Private edit"));
+        attach_macos(editor, 984);
+        assert!(FamilyTab::dirty(editor));
+        let before = editor.document.as_ref().unwrap().as_bytes().to_vec();
+        let read = |_: &Attachment, _: &AtomicBool, _: &AtomicUsize| -> ReadResult {
+            panic!("a dismissed download must not start")
+        };
+        let pointer = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let modal_frame = |editor: &mut VariaxEditor, events| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1024.0, 768.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| editor.refresh_confirmation(ctx),
+            );
+        };
+        diagnostics::with_log(&log, || {
+            for input in ["keyboard", "pointer"] {
+                let pos = download_frame(editor, &ctx, read, vec![]).rect.center();
+                download_frame(editor, &ctx, read, vec![egui::Event::PointerMoved(pos)]);
+                download_frame(editor, &ctx, read, vec![pointer(pos, true)]);
+                download_frame(editor, &ctx, read, vec![pointer(pos, false)]);
+                assert!(editor.refresh.confirming());
+                modal_frame(editor, vec![]);
+                modal_frame(editor, vec![]);
+                if input == "keyboard" {
+                    modal_frame(
+                        editor,
+                        vec![egui::Event::Key {
+                            key: egui::Key::Escape,
+                            physical_key: None,
+                            pressed: true,
+                            repeat: false,
+                            modifiers: egui::Modifiers::NONE,
+                        }],
+                    );
+                } else {
+                    let backdrop = egui::pos2(8.0, 650.0);
+                    modal_frame(
+                        editor,
+                        vec![egui::Event::PointerMoved(backdrop), pointer(backdrop, true)],
+                    );
+                    modal_frame(editor, vec![pointer(backdrop, false)]);
+                }
+                assert!(!editor.refresh.confirming());
+                assert!(!editor.refresh.busy());
+                assert_eq!(editor.document.as_ref().unwrap().as_bytes(), before);
+            }
+        });
+        drop(guard);
+        let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+        assert!(!text.contains("Private edit"));
+        let rows: Vec<_> = text
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|row| row["control"] == "variax_editor")
+            .collect();
+        assert_eq!(rows.len(), 4);
+        for (pair, input) in rows.as_chunks::<2>().0.iter().zip(["keyboard", "pointer"]) {
+            assert_eq!(pair[0]["action"]["command"], "download");
+            assert_eq!(pair[1]["action"]["dialog"], "download");
+            assert_eq!(pair[1]["action"]["decision"], "cancel");
+            assert_eq!(pair[1]["action"]["input"], input);
+            assert_eq!(pair[1]["disposition"], "cancelled");
+            assert_eq!(pair[0]["operation"], pair[1]["operation"]);
+        }
     }
 
     #[test]

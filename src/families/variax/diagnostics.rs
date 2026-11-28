@@ -144,6 +144,22 @@ pub enum TransferBuffer {
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HelpLink {
+    G1Procedure,
+    G1Test,
+    PhaseTwoReview,
+    PhaseThreeReview,
+    CompletePresets,
+    CustomTunings,
+    OfflineResults,
+    CalculationReference,
+    ProjectBoard,
+    Issues,
+    PullRequests,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
 #[serde(tag = "id", rename_all = "snake_case")]
 pub enum EditorAction {
     Command {
@@ -152,6 +168,10 @@ pub enum EditorAction {
     },
     PickerResult {
         command: Command,
+    },
+    HelpLink {
+        link: HelpLink,
+        input: WidgetInput,
     },
     Decision {
         dialog: Dialog,

@@ -361,12 +361,8 @@ impl VariaxEditor {
             true
         });
         if modal.inner {
-            if modal.should_close() {
-                diagnostics::decision_input(
-                    Dialog::TuningPresets,
-                    Decision::Cancel,
-                    WidgetInput::Other,
-                );
+            if let Some(input) = diagnostics::modal_dismissal(&modal) {
+                diagnostics::decision_input(Dialog::TuningPresets, Decision::Cancel, input);
             } else {
                 self.tuning_dialog = Some(dialog);
             }

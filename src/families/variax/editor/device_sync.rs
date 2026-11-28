@@ -322,13 +322,9 @@ impl VariaxEditor {
                 None
             }))
         });
-        if modal.should_close() {
+        if let Some(input) = diagnostics::modal_dismissal(&modal) {
             if modal.inner.is_none() {
-                record(
-                    Decision::Cancel,
-                    diagnostics::dismissal_input(ctx),
-                    Disposition::Cancelled,
-                );
+                record(Decision::Cancel, input, Disposition::Cancelled);
             }
         } else {
             self.device_sync.prompt = modal.inner.unwrap_or(Some(prompt));

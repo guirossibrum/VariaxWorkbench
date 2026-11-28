@@ -1,5 +1,5 @@
 use super::diagnostics::{
-    self, Command, Disposition, EditorAction, Position, TextField, WidgetInput,
+    self, Command, Disposition, EditorAction, HelpLink, Position, TextField, WidgetInput,
 };
 #[cfg(test)]
 use super::tuning_presets::DETUNE;
@@ -95,25 +95,29 @@ pub(in crate::editor) fn milestones(ui: &mut egui::Ui) {
          reads the stored tones and does not change the current tone on purpose. Backup files \
          are ordinary files you can move or delete. Step 4 stays off. No is still the default.",
     );
-    for (label, url) in [
+    for (link, label, url) in [
         (
+            HelpLink::G1Procedure,
             "G1 procedure and authorization record (#131)",
             "https://github.com/guirossibrum/VariaxWorkbench/issues/131",
         ),
         (
+            HelpLink::G1Test,
             "Your G1 test (#125)",
             "https://github.com/guirossibrum/VariaxWorkbench/issues/125",
         ),
         (
+            HelpLink::PhaseTwoReview,
             "Phase 2 exit review (#149)",
             "https://github.com/guirossibrum/VariaxWorkbench/issues/149",
         ),
         (
+            HelpLink::PhaseThreeReview,
             "Phase 3 exit review (#150)",
             "https://github.com/guirossibrum/VariaxWorkbench/issues/150",
         ),
     ] {
-        ui.hyperlink_to(label, url);
+        help_link(ui, link, label, url);
     }
     ui.separator();
     ui.heading("Later phases · before sound checks and device writes");
@@ -121,29 +125,33 @@ pub(in crate::editor) fn milestones(ui: &mut egui::Ui) {
         "These do not block USB recognition, identification or settings reads (delivery reset, \
          2026-11-20).",
     );
-    for (label, url, status) in [
+    for (link, label, url, status) in [
         (
+            HelpLink::CompletePresets,
             "Compare complete presets with original Workbench (#6)",
             "https://github.com/guirossibrum/VariaxWorkbench/issues/6",
             "Open. Broader matching across models, wiring and tuning is pending.",
         ),
         (
+            HelpLink::CustomTunings,
             "Expand tests for custom tunings, bends and sustain (#33)",
             "https://github.com/guirossibrum/VariaxWorkbench/issues/33",
             "Open. Audio checks need reference recordings tracked in #128.",
         ),
         (
+            HelpLink::OfflineResults,
             "Review the offline results and remaining gaps (#22)",
             "https://github.com/guirossibrum/VariaxWorkbench/issues/22",
             "Open. The write review waits for validation and backups.",
         ),
         (
+            HelpLink::CalculationReference,
             "Check the original Workbench calculation reference (#5)",
             "https://github.com/guirossibrum/VariaxWorkbench/issues/5",
             "Open. A rounding difference is documented. Further research follows the first rig milestone.",
         ),
     ] {
-        ui.hyperlink_to(label, url);
+        help_link(ui, link, label, url);
         ui.label(status);
         ui.add_space(4.0);
     }
@@ -167,19 +175,37 @@ pub(in crate::editor) fn milestones(ui: &mut egui::Ui) {
          priorities, assignments, and issue status.",
     );
     ui.horizontal(|ui| {
-        ui.hyperlink_to(
+        help_link(
+            ui,
+            HelpLink::ProjectBoard,
             "Project board",
             "https://github.com/users/guirossibrum/projects/17",
         );
-        ui.hyperlink_to(
+        help_link(
+            ui,
+            HelpLink::Issues,
             "All issues",
             "https://github.com/guirossibrum/VariaxWorkbench/issues",
         );
-        ui.hyperlink_to(
+        help_link(
+            ui,
+            HelpLink::PullRequests,
             "Pull requests",
             "https://github.com/guirossibrum/VariaxWorkbench/pulls",
         );
     });
+}
+
+fn help_link(ui: &mut egui::Ui, link: HelpLink, label: &str, url: &str) {
+    let response = ui.hyperlink_to(label, url);
+    if let Some(input) = variax_workbench::ui::interaction::button_input(&response)
+        .or_else(|| response.middle_clicked().then_some(WidgetInput::Pointer))
+    {
+        diagnostics::action(
+            EditorAction::HelpLink { link, input },
+            Disposition::Accepted,
+        );
+    }
 }
 
 fn show_source_checkout(ui: &mut egui::Ui) {
@@ -192,7 +218,10 @@ fn show_source_checkout(ui: &mut egui::Ui) {
         return;
     }
     let status_id = ui.id().with("source-checkout-status");
-    let refresh = ui.button("Refresh repository details").clicked();
+    let refresh = diagnostics::button(
+        &ui.button("Refresh repository details"),
+        Command::RefreshRepository,
+    );
     let status = ui
         .data(|data| data.get_temp::<Option<SourceCheckout>>(status_id))
         .filter(|_| !refresh)

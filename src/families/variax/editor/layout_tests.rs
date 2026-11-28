@@ -1815,3 +1815,71 @@ fn factory_selector_stays_readable_and_preserves_the_current_library_on_laptops(
         }
     }
 }
+
+#[test]
+fn family_help_logs_link_and_repository_refresh_without_checkout_details() {
+    use variax_workbench::session_log::{SessionLog, Severity};
+
+    let ctx = egui::Context::default();
+    let folder = tempfile::tempdir().unwrap();
+    let (log, guard) = SessionLog::open(Some(folder.path().to_owned()), Severity::Trace);
+    let frame = |events| {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1000.0, 1500.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, super::guitar::milestones);
+            },
+        )
+    };
+    super::diagnostics::with_log(&log, || {
+        let initial = frame(vec![]);
+        for label in [
+            "G1 procedure and authorization record (#131)",
+            "Refresh repository details",
+        ] {
+            let pos = text_rect(&initial, label).unwrap().center();
+            frame(vec![egui::Event::PointerMoved(pos), pointer(pos, true)]);
+            let output = frame(vec![pointer(pos, false)]);
+            assert_eq!(
+                output
+                    .platform_output
+                    .commands
+                    .iter()
+                    .filter(|command| matches!(
+                        command,
+                        egui::OutputCommand::OpenUrl(url) if url.url.ends_with("/issues/131")
+                    ))
+                    .count(),
+                usize::from(label.starts_with("G1")),
+            );
+            frame(vec![]);
+        }
+    });
+    drop(guard);
+    let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    assert!(!text.contains(env!("CARGO_MANIFEST_DIR")));
+    assert!(!text.contains("/issues/131"));
+    assert!(!text.contains("Refresh repository details"));
+    let actions: Vec<_> = text
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|row| row["control"] == "variax_editor")
+        .collect();
+    let [link, refresh] = actions.as_slice() else {
+        panic!("unexpected Help actions: {actions:?}");
+    };
+    assert_eq!(link["action"]["id"], "help_link");
+    assert_eq!(link["action"]["link"], "g1_procedure");
+    assert_eq!(refresh["action"]["command"], "refresh_repository");
+    for row in actions {
+        assert_eq!(row["action"]["input"], "pointer");
+        assert_eq!(row["disposition"], "accepted");
+    }
+}

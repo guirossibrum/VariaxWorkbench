@@ -183,6 +183,7 @@ fn actual_pickup_slider_drag_is_one_undo_group() {
     let start = Pos2::new(rect.left() + 30., rect.center().y);
     let end = start + Vec2::new(90., 0.);
     let old = app.variax().float(PICKUP1, 0x200000).unwrap();
+    let mut values = vec![old];
     diagnostics::with_log(&log, || {
         frame(
             &context,
@@ -197,8 +198,10 @@ fn actual_pickup_slider_drag_is_one_undo_group() {
                 },
             ],
         );
+        values.push(app.variax().float(PICKUP1, 0x200000).unwrap());
         for pos in [start + Vec2::new(40., 0.), end] {
             frame(&context, &mut app, vec![egui::Event::PointerMoved(pos)]);
+            values.push(app.variax().float(PICKUP1, 0x200000).unwrap());
         }
         frame(
             &context,
@@ -220,16 +223,21 @@ fn actual_pickup_slider_drag_is_one_undo_group() {
         .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
         .filter(|record| record["action"]["id"] == "parameter_number")
         .collect();
-    let [drag] = records.as_slice() else {
-        panic!("drag records: {records:?}")
-    };
-    assert_eq!(drag["action"]["slot"], PICKUP1);
-    assert_eq!(drag["action"]["parameter"], 0x200000);
-    assert_eq!(drag["action"]["gesture"], "slider");
-    assert_eq!(drag["action"]["input"], "pointer");
-    assert_eq!(drag["action"]["old"].as_f64().unwrap() as f32, old);
-    assert_eq!(drag["action"]["new"].as_f64().unwrap() as f32, new);
-    assert_eq!(drag["disposition"], "applied");
+    values.dedup();
+    assert!(values.len() >= 3, "expected multiple changes: {values:?}");
+    assert_eq!(values.last(), Some(&new));
+    assert_eq!(records.len(), values.len() - 1);
+    for (record, values) in records.iter().zip(values.windows(2)) {
+        let [old, new] = values else { unreachable!() };
+        assert_eq!(record["operation"], records[0]["operation"]);
+        assert_eq!(record["action"]["slot"], PICKUP1);
+        assert_eq!(record["action"]["parameter"], 0x200000);
+        assert_eq!(record["action"]["gesture"], "slider");
+        assert_eq!(record["action"]["input"], "pointer");
+        assert_eq!(record["action"]["old"].as_f64().unwrap() as f32, *old);
+        assert_eq!(record["action"]["new"].as_f64().unwrap() as f32, *new);
+        assert_eq!(record["disposition"], "applied");
+    }
     let changed = app.variax().document.as_ref().unwrap().as_bytes().to_vec();
     assert_ne!(changed, before);
     app.variax_mut().undo();

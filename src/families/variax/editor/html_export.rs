@@ -1,4 +1,4 @@
-use super::diagnostics::{self, Command, Disposition, EditorAction, WidgetInput};
+use super::diagnostics::{self, Command, Disposition, EditorAction};
 use super::tuning_presets::PITCH;
 use super::{
     BODY, EditorDocument, EditorServices, ModelArt, PICKUP1, PICKUP2, PickRequest, PresetFile,
@@ -33,40 +33,36 @@ impl VariaxEditor {
                 name: "Variax Model List.html".into(),
                 extension: "html".into(),
             };
-            services.request_picker::<Self>(ui.ctx(), request, move |editor, path, _| {
-                let completion = EditorAction::Command {
-                    command,
-                    input: WidgetInput::Other,
-                };
-                let Some(path) = path else {
-                    trace.variax_editor(completion, Disposition::Cancelled);
-                    return;
-                };
-                let path = if path
-                    .extension()
-                    .is_some_and(|extension| extension.eq_ignore_ascii_case("htm"))
-                {
-                    path
-                } else {
-                    super::slot_files::with_file_extension(path, "html")
-                };
-                let result = save_new(&path, html.as_bytes());
-                trace.variax_editor(
-                    completion,
-                    if result.is_ok() {
-                        Disposition::Applied
+            let completion = EditorAction::PickerResult { command };
+            let callback_trace = trace.clone();
+            let started =
+                services.request_picker::<Self>(ui.ctx(), request, move |editor, path, _| {
+                    let Some(path) = path else {
+                        callback_trace.variax_editor(completion, Disposition::Cancelled);
+                        return;
+                    };
+                    let path = if path
+                        .extension()
+                        .is_some_and(|extension| extension.eq_ignore_ascii_case("htm"))
+                    {
+                        path
                     } else {
-                        Disposition::Failed
-                    },
-                );
-                match result {
-                    Ok(()) => {
-                        editor.error = None;
-                        editor.status = format!("Exported model list to {}", path.display());
+                        super::slot_files::with_file_extension(path, "html")
+                    };
+                    let result = save_new(&path, html.as_bytes());
+                    callback_trace
+                        .variax_editor(completion, diagnostics::applied_or_failed(result.is_ok()));
+                    match result {
+                        Ok(()) => {
+                            editor.error = None;
+                            editor.status = format!("Exported model list to {}", path.display());
+                        }
+                        Err(error) => editor.error = Some(error),
                     }
-                    Err(error) => editor.error = Some(error),
-                }
-            });
+                });
+            if !started {
+                trace.variax_editor(completion, Disposition::Blocked);
+            }
         }
         clicked.is_some()
     }
@@ -276,14 +272,42 @@ mod tests {
             save: [None, Some(collision.clone()), Some(output.clone())].into(),
             ..Default::default()
         });
-        export(&ctx, &mut app);
-        assert!(app.variax().error.is_none());
-        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
-        export(&ctx, &mut app);
-        assert!(app.variax().error.is_some());
-        assert_eq!(fs::read(collision).unwrap(), b"Keep this");
-        export(&ctx, &mut app);
-        assert!(app.variax().error.is_none());
+        use variax_workbench::session_log::{SessionLog, Severity};
+        let log_folder = tempfile::tempdir().unwrap();
+        let (log, guard) = SessionLog::open(Some(log_folder.path().to_owned()), Severity::Trace);
+        diagnostics::with_log(&log, || {
+            export(&ctx, &mut app);
+            assert!(app.variax().error.is_none());
+            assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+            export(&ctx, &mut app);
+            assert!(app.variax().error.is_some());
+            assert_eq!(fs::read(&collision).unwrap(), b"Keep this");
+            export(&ctx, &mut app);
+            assert!(app.variax().error.is_none());
+        });
+        drop(guard);
+        let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+        assert!(!text.contains("Edited <model>"));
+        assert!(!text.contains("Existing.HTM"));
+        assert!(!text.contains(directory.path().to_str().unwrap()));
+        let rows: Vec<_> = text
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|row| row["action"]["command"] == "export_html")
+            .collect();
+        assert_eq!(rows.len(), 6);
+        for (pair, outcome) in
+            rows.as_chunks::<2>()
+                .0
+                .iter()
+                .zip(["cancelled", "failed", "applied"])
+        {
+            assert_eq!(pair[0]["action"]["id"], "command");
+            assert_eq!(pair[0]["action"]["input"], "pointer");
+            assert_eq!(pair[1]["action"]["id"], "picker_result");
+            assert_eq!(pair[1]["disposition"], outcome);
+            assert_eq!(pair[0]["operation"], pair[1]["operation"]);
+        }
 
         let html = fs::read_to_string(output.with_extension("html")).unwrap();
         for label in [

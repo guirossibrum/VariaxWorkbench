@@ -298,10 +298,11 @@ impl Drop for Worker {
 
 #[derive(Default)]
 pub(super) struct Setup {
+    #[cfg(test)]
+    pub(super) string_level_slider: Option<egui::Rect>,
     attachment: Option<Attachment>,
     waiting_for_follow: bool,
     trace: Option<Operation>,
-    slider_gesture: Option<(u8, f32)>,
     worker: Option<Worker>,
 }
 
@@ -323,7 +324,6 @@ impl Setup {
     }
 
     fn complete(&mut self, outcome: Disposition) {
-        self.slider_gesture = None;
         if let Some(trace) = self.trace.take() {
             trace.variax_editor(
                 EditorAction::Command {
@@ -512,21 +512,17 @@ impl VariaxEditor {
                                 .step_by(0.001)
                                 .show_value(false),
                         );
-                        let string = index as u8;
-                        if response.drag_started() {
-                            self.string_volume.slider_gesture = Some((string, old));
-                        }
-                        let initial = self.string_volume.slider_gesture
-                            .filter(|&(changed, _)| changed == string).map(|(_, before)| before);
-                        if response.drag_stopped() {
-                            self.string_volume.slider_gesture = None;
-                        }
-                        if initial.is_none() && old != *value || response.drag_stopped() {
-                            let old = initial.unwrap_or(old);
+                        if old != *value {
                             trace.variax_editor(EditorAction::StringLevel {
-                                string, old: f64::from(old), new: f64::from(*value),
+                                string: index as u8,
+                                old: f64::from(old),
+                                new: f64::from(*value),
                                 input: diagnostics::input(&response),
-                            }, if old == *value { Disposition::NoOp } else { Disposition::Queued });
+                            }, Disposition::Queued);
+                        }
+                        #[cfg(test)]
+                        if index == 0 {
+                            self.string_volume.string_level_slider = Some(response.rect);
                         }
                         ui.label(format!("{value:.2}"));
                     });
@@ -550,11 +546,7 @@ impl VariaxEditor {
             })
             .inner
         });
-        if let Some(input) = modal.inner.or_else(|| {
-            modal
-                .should_close()
-                .then(|| diagnostics::dismissal_input(ctx))
-        }) {
+        if let Some(input) = modal.inner.or_else(|| diagnostics::modal_dismissal(&modal)) {
             let cancelling = self
                 .string_volume
                 .worker
