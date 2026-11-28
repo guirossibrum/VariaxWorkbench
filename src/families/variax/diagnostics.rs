@@ -1,0 +1,196 @@
+//! Typed editor facts; user-entered text and device identifiers are excluded.
+
+use serde::Serialize;
+
+use crate::session_log::WidgetInput;
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Command {
+    Preferences,
+    OpenArtworkFolder,
+    OpenFactoryArchive,
+    OpenLibraryBackup,
+    OpenFile,
+    OpenDownloadedLibrary,
+    Save,
+    SaveAs,
+    SaveSlot,
+    ReplaceSlot,
+    RevertSlot,
+    Undo,
+    Redo,
+    RenameSlot,
+    CopySlot,
+    PasteSlot,
+    EditSlot,
+    LoadSlot,
+    NewModel,
+    NewLibrary,
+    RenameBank,
+    FactoryReference,
+    RefreshRepository,
+    ManageTuningPresets,
+    ResetTwelveString,
+    PickupPositions,
+    StringVolume,
+    Sync,
+    SendEditBuffer,
+    GetEditBuffer,
+    Download,
+    CopyFollowError,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Dialog {
+    UnsavedChanges,
+    Preferences,
+    BankRename,
+    NewModelCollision,
+    SlotReplacement,
+    SlotTransfer,
+    PickupPositions,
+    TuningPresets,
+    Download,
+    Sync,
+    StringVolume,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Decision {
+    Save,
+    SaveAs,
+    Discard,
+    Cancel,
+    Confirm,
+    KeepDocument,
+    ReplaceDocument,
+    Retry,
+    ReadUnmodified,
+    Write,
+    Acknowledge,
+    Add,
+    Delete,
+    Load,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextField {
+    ModelName,
+    Author,
+    Notes,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Inspector {
+    Body,
+    Pickups,
+    Controls,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub struct Position {
+    pub bank: usize,
+    pub slot: usize,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NumericGesture {
+    Choice,
+    Slider,
+    Reset,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(tag = "id", rename_all = "snake_case")]
+pub enum EditorAction {
+    Command {
+        command: Command,
+        input: WidgetInput,
+    },
+    Decision {
+        dialog: Dialog,
+        decision: Decision,
+        input: WidgetInput,
+    },
+    Follow {
+        old: bool,
+        new: bool,
+        input: WidgetInput,
+    },
+    LiveEditing {
+        old: bool,
+        new: bool,
+        input: WidgetInput,
+    },
+    AutoSelectControls {
+        old: bool,
+        new: bool,
+        input: WidgetInput,
+    },
+    Inspector {
+        old: Inspector,
+        new: Inspector,
+        input: WidgetInput,
+    },
+    FrontPickup {
+        old: u32,
+        new: u32,
+        input: WidgetInput,
+    },
+    Model {
+        slot: u32,
+        old: u32,
+        new: u32,
+        input: WidgetInput,
+    },
+    ModelEnabled {
+        slot: u32,
+        old: bool,
+        new: bool,
+        input: WidgetInput,
+    },
+    ParameterSwitch {
+        slot: u32,
+        parameter: u32,
+        old: bool,
+        new: bool,
+        input: WidgetInput,
+    },
+    ParameterInteger {
+        slot: u32,
+        parameter: u32,
+        old: i32,
+        new: i32,
+        input: WidgetInput,
+    },
+    ParameterNumber {
+        slot: u32,
+        parameter: u32,
+        old: Option<f32>,
+        new: f32,
+        gesture: NumericGesture,
+        input: WidgetInput,
+    },
+    Selection {
+        old: Option<Position>,
+        new: Position,
+        input: WidgetInput,
+    },
+    TextEdited {
+        field: TextField,
+        input: WidgetInput,
+    },
+}
+
+impl From<(usize, usize)> for Position {
+    fn from((bank, slot): (usize, usize)) -> Self {
+        Self { bank, slot }
+    }
+}
