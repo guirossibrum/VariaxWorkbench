@@ -1,6 +1,6 @@
 # Workbench session log
 
-Workbench writes one local JSON Lines file per desktop session under the configured application data folder. Each line carries the schema version, Unix timestamp in milliseconds, application version, build, revision, severity, endpoint and event category. Related events share a process-local operation ID. Package builds use the pinned source revision. Local builds record the Git checkout's commit when available.
+Workbench writes one local JSON Lines file per desktop session under the configured application data folder. Each line carries the schema version, Unix timestamp in milliseconds, application version, build, revision, severity, platform, endpoint and event category. Every line also carries an opaque session ID. Related events share a process-local operation ID. A distinct child phase names its immediate parent operation. When a connection outcome has typed causal evidence from a different operation, it names that operation separately. A Variax reuse outcome can reference a completed live fetch only within the same log session. Package builds use the pinned source revision. Local builds record the Git checkout's commit when available.
 
 | Platform | Log folder |
 | --- | --- |
@@ -16,6 +16,10 @@ In Workbench, open **Help → Diagnostics** to see the current file, log folder,
 Development and local owner builds record TRACE, DEBUG, INFO, WARN, ERROR and CRITICAL, including optimized owner builds. The public package profile records WARN, ERROR and CRITICAL. Local owner delivery selects TRACE on Linux and macOS USB and on Windows GNU offline. A combined delivery that reuses a hosted Windows distribution package inherits that package's WARN level.
 
 The worker discards events when the queue is full and records the drop count when it can write again. Each file is capped at 4 MiB. Its final 64 KiB are reserved for WARN and above when ordinary records reach the limit. Workbench keeps eight recent sessions and protects files that active writers still hold open. More than eight concurrent processes can temporarily exceed the history count. An export is an explicit, non-overwriting copy to a user-selected destination. Records contain typed facts such as device family, action, disposition, duration and bounded control comparisons. The schema excludes free-form device errors, paths, preset names, serial numbers and raw preset or transport data. Workbench does not upload logs.
+
+## Connection events
+
+The shared schema defines a closed route, stage, outcome and optional reason for automatic connection operations. A retry event includes the one-based outer attempt and delay in milliseconds. Request ordinals belong to the exchange records. A recoverable identity miss can be recorded separately from a confirmed detach or a failed checked release. Producers for the full automatic Variax lifecycle and native transports are tracked separately from this schema.
 
 ## Coverage
 

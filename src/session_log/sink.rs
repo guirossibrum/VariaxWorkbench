@@ -1,4 +1,4 @@
-use super::{DEFAULT_LEVEL, Endpoint, Event, Record, Severity, unix_ms};
+use super::{DEFAULT_LEVEL, Endpoint, Event, OperationId, Record, Severity, unix_ms};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -15,6 +15,7 @@ const FAILURE_RESERVE: usize = 64 * 1024;
 const RETAINED_SESSIONS: usize = 8;
 const LOG_PREFIX: &str = "workbench-session-";
 const LOG_SUFFIX: &str = ".jsonl";
+const SESSION_ID_LEN: usize = 24;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SinkState {
@@ -134,6 +135,10 @@ impl SessionLog {
         self.0.status.lock().unwrap().clone()
     }
 
+    pub(super) fn same_session(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     pub(crate) fn accepting(&self) -> bool {
         self.0.accepting.load(Ordering::Relaxed)
     }
@@ -161,6 +166,7 @@ impl SessionLog {
             Severity::Critical,
             Endpoint::Workbench,
             None,
+            None,
             Event::GuiStartupFailed,
         );
     }
@@ -169,7 +175,8 @@ impl SessionLog {
         &self,
         severity: Severity,
         endpoint: Endpoint,
-        operation: Option<u64>,
+        operation: Option<OperationId>,
+        parent_operation: Option<OperationId>,
         event: Event,
     ) {
         if severity < self.0.level || !self.accepting() {
@@ -180,6 +187,7 @@ impl SessionLog {
             severity,
             endpoint,
             operation,
+            parent_operation,
             event,
         };
         if let Err(TrySendError::Full(_)) = self.0.sender.try_send(Message::Record(record)) {
@@ -264,6 +272,7 @@ fn system_record(severity: Severity, event: Event) -> Record {
         severity,
         endpoint: Endpoint::Workbench,
         operation: None,
+        parent_operation: None,
         event,
     }
 }
@@ -271,6 +280,7 @@ fn system_record(severity: Severity, event: Event) -> Record {
 struct Writer {
     file: File,
     path: PathBuf,
+    session_id: String,
     buffer: Vec<u8>,
     bytes: usize,
     limited: bool,
@@ -279,15 +289,26 @@ struct Writer {
 impl Writer {
     fn create(folder: &Path) -> io::Result<Self> {
         fs::create_dir_all(folder)?;
+        let prefix = format!("{LOG_PREFIX}{:020}-", unix_ms());
         let file = tempfile::Builder::new()
-            .prefix(&format!("{LOG_PREFIX}{:020}-", unix_ms()))
+            .prefix(&prefix)
             .suffix(LOG_SUFFIX)
+            .rand_bytes(SESSION_ID_LEN)
             .tempfile_in(folder)?;
+        let session_id = file
+            .path()
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix(&prefix))
+            .and_then(|name| name.strip_suffix(LOG_SUFFIX))
+            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?
+            .to_owned();
         file.as_file().try_lock()?;
         let (file, path) = file.keep().map_err(|error| error.error)?;
         Ok(Self {
             file,
             path,
+            session_id,
             buffer: Vec::with_capacity(512),
             bytes: 0,
             limited: false,
@@ -318,8 +339,10 @@ impl Writer {
 
     fn encode(&mut self, record: Record) -> io::Result<()> {
         #[derive(Serialize)]
-        struct Entry {
+        struct Entry<'a> {
             schema: u8,
+            session_id: &'a str,
+            platform: &'static str,
             version: &'static str,
             build: &'static str,
             revision: &'static str,
@@ -333,6 +356,8 @@ impl Writer {
             &mut self.buffer,
             &Entry {
                 schema: 1,
+                session_id: &self.session_id,
+                platform: std::env::consts::OS,
                 version: env!("CARGO_PKG_VERSION"),
                 build: if !build.is_empty()
                     && build.len() <= 16
@@ -394,7 +419,7 @@ fn prune(folder: &Path, current: &Path) {
             let (stamp, id) = stamp_and_id.split_once('-')?;
             (stamp.len() == 20
                 && stamp.bytes().all(|byte| byte.is_ascii_digit())
-                && id.len() == 6
+                && matches!(id.len(), 6 | SESSION_ID_LEN)
                 && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
                 && entry.file_type().ok()?.is_file())
             .then(|| entry.path())

@@ -1,5 +1,5 @@
 use super::*;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
@@ -48,7 +48,7 @@ fn filtering_and_atomic_export_keep_structured_failure_and_preserve_existing_fil
         .collect();
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0]["severity"], "ERROR");
-    assert_eq!(rows[0]["operation"], op.id);
+    assert_eq!(rows[0]["operation"], json!(op.id()));
     assert_eq!(rows[1]["severity"], "CRITICAL");
     assert_eq!(rows[1]["category"], "gui_startup_failed");
     for row in rows {
@@ -128,8 +128,9 @@ fn recall_facts_accept_only_bounded_control_differences() {
         .collect();
     assert_eq!(rows.len(), 5);
     assert!(
-        rows.iter()
-            .all(|row| row["operation"] == op.id && row["source"] == 4 && row["target"] == 7)
+        rows.iter().all(|row| row["operation"] == json!(op.id())
+            && row["source"] == 4
+            && row["target"] == 7)
     );
     assert_eq!(
         rows[1]["difference"],
@@ -269,7 +270,7 @@ fn dial_queue_fixture_coalesces_then_sends_and_verifies_under_one_operation() {
     let rows: Vec<serde_json::Value> = text
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
-        .filter(|row: &serde_json::Value| row["operation"] == operation.id)
+        .filter(|row: &serde_json::Value| row["operation"] == json!(operation.id()))
         .collect();
     assert_eq!(rows[2]["disposition"], "coalesced");
     assert_eq!(rows[2]["action"]["new"], 20);
@@ -327,4 +328,140 @@ fn podxt_control_identifiers_are_unique_and_include_split_value_metadata() {
         tempo["action"],
         serde_json::json!({"kind": "dial", "old": 1200, "new": 1234})
     );
+}
+
+#[test]
+fn connection_events_link_retry_cause_and_complete_fetch_within_one_session() {
+    use std::num::NonZeroU32;
+
+    let folder = tempfile::tempdir().unwrap();
+    let private_dir = folder.path().join("PRIVATE-DATA-LOCATION");
+    let (log, guard) = SessionLog::open(Some(private_dir.clone()), Severity::Trace);
+    let (other_log, other_guard) = SessionLog::open(Some(private_dir), Severity::Trace);
+    let root = Operation::with_log(&log, Endpoint::Workbench);
+    let route = ConnectionRoute::LinuxVariaxViaPodxtUsb;
+    root.connection(route, ConnectionStage::Startup, ConnectionOutcome::Started);
+    let preflight = root.child(Endpoint::Variax);
+    let preflight_cause = ConnectionReason::IdentityIncompleteSecondReply;
+    preflight.connection_reason(
+        route,
+        ConnectionStage::Preflight,
+        ConnectionOutcome::Incomplete,
+        preflight_cause,
+    );
+    let retry = root.child(Endpoint::Variax);
+    retry.connection_retry(
+        route,
+        ConnectionStage::Preflight,
+        preflight_cause,
+        NonZeroU32::new(2).unwrap(),
+        Duration::from_millis(750),
+    );
+    let failure = retry.child(Endpoint::Variax);
+    failure.connection_caused_by(
+        route,
+        ConnectionStage::Preflight,
+        ConnectionOutcome::Failed,
+        preflight_cause,
+        &preflight,
+    );
+    let fetch = root.child(Endpoint::Variax);
+    let source = fetch.complete_variax_fetch(route);
+    let reconnect = root.child(Endpoint::Variax);
+    reconnect.variax_library_reused(route, &source);
+    fetch.variax_library_reused(route, &source);
+    let new_session = Operation::with_log(&other_log, Endpoint::Variax);
+    new_session.connection(route, ConnectionStage::Startup, ConnectionOutcome::Started);
+    new_session.variax_library_reused(route, &source);
+
+    drop(guard);
+    drop(other_guard);
+    let read = |sink: &SessionLog| {
+        let text = fs::read_to_string(sink.status().path.unwrap()).unwrap();
+        assert!(!text.contains("PRIVATE-DATA-LOCATION"));
+        text.lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let records = read(&log);
+    let other_records = read(&other_log);
+    let session_id = records[0]["session_id"].as_str().unwrap();
+    assert_eq!(session_id.len(), 24);
+    assert!(
+        session_id
+            .bytes()
+            .all(|value| value.is_ascii_alphanumeric())
+    );
+    assert_ne!(other_records[0]["session_id"], session_id);
+    for record in &records {
+        assert_eq!(record["session_id"], session_id);
+        assert_eq!(record["platform"], std::env::consts::OS);
+    }
+    let connections: Vec<_> = records
+        .iter()
+        .filter(|row| row["category"] == "connection")
+        .collect();
+    assert_eq!(connections.len(), 6);
+    assert_eq!(
+        other_records
+            .iter()
+            .filter(|row| row["category"] == "connection")
+            .count(),
+        1,
+    );
+    assert_eq!(connections[0]["operation"], json!(root.id()));
+    assert!(connections[0].get("parent_operation").is_none());
+    assert_eq!(connections[1]["operation"], json!(preflight.id()));
+    assert_eq!(connections[1]["parent_operation"], json!(root.id()));
+    assert_eq!(connections[1]["severity"], "WARN");
+    assert_eq!(connections[1]["route"], "linux_variax_via_podxt_usb");
+    assert_eq!(connections[1]["reason"], "identity_incomplete_second_reply");
+    assert_eq!(
+        connections[2]["retry"],
+        json!({"attempt": 2, "delay_ms": 750})
+    );
+    assert_eq!(connections[3]["parent_operation"], json!(retry.id()));
+    assert_eq!(connections[3]["caused_by"], json!(preflight.id()));
+    assert_eq!(connections[3]["severity"], "ERROR");
+    assert_eq!(connections[4]["outcome"], "fresh_library");
+    assert_eq!(connections[5]["outcome"], "session_library_reused");
+    assert_eq!(connections[5]["caused_by"], json!(fetch.id()));
+}
+
+#[test]
+fn distinct_processes_get_distinct_session_ids_in_the_same_folder() {
+    use std::process::Command;
+
+    const CHILD_DIR: &str = "VWB_SESSION_LOG_TEST_CHILD_DIRECTORY";
+    if let Some(directory) = std::env::var_os(CHILD_DIR) {
+        let (log, guard) = SessionLog::open(Some(directory.into()), Severity::Trace);
+        Operation::with_log(&log, Endpoint::Workbench).finished(true);
+        drop(guard);
+        assert_eq!(log.status().state, SinkState::Closed);
+        return;
+    }
+
+    let folder = tempfile::tempdir().unwrap();
+    for _ in 0..2 {
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "session_log::tests::distinct_processes_get_distinct_session_ids_in_the_same_folder",
+            ])
+            .env(CHILD_DIR, folder.path())
+            .output()
+            .unwrap();
+        assert!(child.status.success(), "{:?}", child);
+    }
+
+    let sessions: Vec<_> = fs::read_dir(folder.path())
+        .unwrap()
+        .map(|entry| {
+            let log = fs::read_to_string(entry.unwrap().path()).unwrap();
+            let first: Value = serde_json::from_str(log.lines().next().unwrap()).unwrap();
+            first["session_id"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    assert_eq!(sessions.len(), 2);
+    assert_ne!(sessions[0], sessions[1]);
 }

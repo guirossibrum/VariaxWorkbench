@@ -1,6 +1,7 @@
 //! Local Workbench session diagnostics. Producers submit typed, redacted facts.
 //! The file worker owns serialization, writes, retention and explicit exports.
 
+mod connection;
 mod profile;
 mod sink;
 #[cfg(test)]
@@ -15,6 +16,9 @@ use serde::Serialize;
 
 use crate::device_probe::{Consent, Stage, StageStatus};
 
+pub use connection::{
+    CompletedVariaxFetch, ConnectionOutcome, ConnectionReason, ConnectionRoute, ConnectionStage,
+};
 pub use profile::{DEFAULT_LEVEL, Severity};
 pub use sink::{
     Export, LogStatus, SessionGuard, SessionLog, SinkState, current, export_current, start, status,
@@ -44,6 +48,7 @@ pub enum Disposition {
     Cancelled,
     Applied,
     Failed,
+    NoOp,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -537,6 +542,17 @@ enum Event {
         #[serde(skip_serializing_if = "Option::is_none")]
         draft_origin: Option<PodxtDraftOrigin>,
     },
+    Connection {
+        route: ConnectionRoute,
+        stage: ConnectionStage,
+        outcome: ConnectionOutcome,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<ConnectionReason>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        retry: Option<connection::Retry>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        caused_by: Option<OperationId>,
+    },
     Transport {
         #[serde(serialize_with = "serialize_observation")]
         observation: line6_devices::session::Observation,
@@ -574,7 +590,9 @@ struct Record {
     unix_ms: u64,
     severity: Severity,
     endpoint: Endpoint,
-    operation: Option<u64>,
+    operation: Option<OperationId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent_operation: Option<OperationId>,
     #[serde(flatten)]
     event: Event,
 }
@@ -591,6 +609,11 @@ fn unix_ms() -> u64 {
     )
 }
 
+/// A producer operation identifier. Pair with the log's session ID across files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(transparent)]
+pub struct OperationId(u64);
+
 static NEXT_OPERATION: AtomicU64 = AtomicU64::new(1);
 
 /// Carry this handle through queues, confirmations and worker results to keep
@@ -598,30 +621,40 @@ static NEXT_OPERATION: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone)]
 pub struct Operation {
     sink: Option<SessionLog>,
-    id: u64,
+    id: OperationId,
+    parent: Option<OperationId>,
     endpoint: Endpoint,
 }
 
 impl Operation {
     pub fn begin(endpoint: Endpoint) -> Self {
-        Self::new(current().cloned(), endpoint)
+        Self::new(current().cloned(), endpoint, None)
     }
 
     pub fn with_log(log: &SessionLog, endpoint: Endpoint) -> Self {
-        Self::new(Some(log.clone()), endpoint)
+        Self::new(Some(log.clone()), endpoint, None)
     }
 
-    fn new(sink: Option<SessionLog>, endpoint: Endpoint) -> Self {
+    pub const fn id(&self) -> OperationId {
+        self.id
+    }
+
+    pub fn child(&self, endpoint: Endpoint) -> Self {
+        Self::new(self.sink.clone(), endpoint, Some(self.id))
+    }
+
+    fn new(sink: Option<SessionLog>, endpoint: Endpoint, parent: Option<OperationId>) -> Self {
         Self {
             sink,
-            id: NEXT_OPERATION.fetch_add(1, Ordering::Relaxed),
+            id: OperationId(NEXT_OPERATION.fetch_add(1, Ordering::Relaxed)),
+            parent,
             endpoint,
         }
     }
 
     fn record(&self, severity: Severity, event: Event) {
         if let Some(sink) = &self.sink {
-            sink.record(severity, self.endpoint, Some(self.id), event);
+            sink.record(severity, self.endpoint, Some(self.id), self.parent, event);
         }
     }
 
