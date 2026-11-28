@@ -385,6 +385,11 @@ impl<'a, L: Link> Session<'a, L> {
         Ok(())
     }
 
+    /// Whether a split SysEx message is still awaiting its terminal byte.
+    pub fn has_partial_sysex(&self) -> bool {
+        self.assembler.partial_sysex().is_some()
+    }
+
     /// Reads at most one packet, logs it, and returns the events it completed.
     /// `None` means nothing arrived within `wait`.
     pub fn poll(&mut self, wait: Duration) -> Result<Option<Vec<Event>>, String> {

@@ -241,7 +241,7 @@ impl Refresh {
         let thread = std::thread::Builder::new()
             .name("variax-refresh".into())
             .spawn(move || {
-                #[cfg(any(test, target_os = "linux"))]
+                #[cfg(any(test, target_os = "linux", target_os = "macos"))]
                 if let Some(result) = read_on_companion(
                     &attachment,
                     &worker_stop,
@@ -281,7 +281,15 @@ impl Refresh {
 impl Drop for Refresh {
     fn drop(&mut self) {
         self.cancel();
-        if let Some(worker) = self.worker.take() {
+        if let Some(worker) = self.worker.take()
+            && (worker
+                .attempt
+                .attachment
+                .attachment
+                .usb_registry_id()
+                .is_none()
+                || worker.thread.is_finished())
+        {
             let _ = worker.thread.join();
         }
     }
@@ -786,7 +794,7 @@ fn combine_releases(bridge: Option<String>, usb: Option<String>) -> Option<Strin
     }
 }
 
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 fn read_on_companion(
     attachment: &Attachment,
     stop: &Arc<AtomicBool>,
@@ -794,7 +802,20 @@ fn read_on_companion(
     acquired: &Option<Arc<AtomicBool>>,
 ) -> Option<ReadResult> {
     use crate::editor::detection::variax_companion::{Completed, Operation};
+    use std::time::Instant;
     let companion = attachment.companion.as_ref()?;
+    if attachment.key.attachment.usb_registry_id().is_some() {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !companion.owns(&attachment.key.attachment) {
+            if stop.load(Ordering::Acquire) {
+                return Some(Err("Guitar download cancelled.".into()));
+            }
+            if Instant::now() >= deadline {
+                return Some(Err("The paired Variax USB worker is unavailable.".into()));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
     #[cfg(not(test))]
     let request = attachment.clone();
     let progress = Arc::clone(progress);
@@ -840,6 +861,9 @@ fn read_on_companion(
         Ok(None) if companion.owns(&attachment.key.attachment) => {
             Some(Err("The shared Variax interface is busy.".into()))
         }
+        Ok(None) if attachment.key.attachment.usb_registry_id().is_some() => Some(Err(
+            "The paired Variax USB worker stopped before opening.".into(),
+        )),
         Ok(None) => None,
         Err(error) => Some(Err(error.into())),
     }

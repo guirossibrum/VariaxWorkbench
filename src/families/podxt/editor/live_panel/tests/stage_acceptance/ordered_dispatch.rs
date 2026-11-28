@@ -248,6 +248,7 @@ struct RetainedWire<'a> {
     overrun: Arc<AtomicBool>,
     wire_writes: Arc<std::sync::atomic::AtomicUsize>,
     acknowledge: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
+    mac_interrupt_ingress: bool,
 }
 
 impl Link for RetainedWire<'_> {
@@ -281,8 +282,21 @@ impl Link for RetainedWire<'_> {
         self.link.read(wait)
     }
 
+    fn receive(&mut self, wait: Duration) -> Result<line6_devices::session::Receive, String> {
+        use line6_devices::session::Receive;
+        if self.mac_interrupt_ingress && self.overrun.load(Ordering::Acquire) {
+            let (_, slot) = recall_pair();
+            return Ok(Receive::Gap {
+                prefix: vec![0xf0, 0, 1, 0x0c, 3, 0x24, 1, slot.index() as u8, 0xf7],
+                reason: "Scripted terminal Mac USB interrupt gap.".into(),
+            });
+        }
+        self.read(wait)
+            .map(|packet| packet.map_or(Receive::Deadline, Receive::Packet))
+    }
+
     fn check_receive_continuity(&mut self) -> Result<(), String> {
-        if self.overrun.load(Ordering::Acquire) {
+        if !self.mac_interrupt_ingress && self.overrun.load(Ordering::Acquire) {
             Err("Scripted ALSA receive overrun.".into())
         } else {
             Ok(())
@@ -342,6 +356,7 @@ impl RetainedReceiver {
         fixture: ReceiverFixture,
     ) -> Self {
         let endpoint = panel.device.clone().unwrap();
+        let mac_interrupt_ingress = endpoint.attachment.usb_registry_id().is_some();
         let ingress = Arc::clone(&panel.save_ingress);
         let pending = Arc::clone(&panel.editor.reply_pending);
         let yield_now = Arc::<AtomicBool>::default();
@@ -371,6 +386,7 @@ impl RetainedReceiver {
                 overrun: continuity,
                 wire_writes: worker_writes,
                 acknowledge,
+                mac_interrupt_ingress,
             };
             let finish = |wire| {
                 assert_eq!(writes.get(), expected);
@@ -783,13 +799,27 @@ fn failed_idle_probe_closes_the_receiver_and_ends_cached_coverage() {
 
 #[test]
 fn late_guitar_sweep_and_preset_follow_keep_the_shared_sidebar_bank() {
+    paired_late_guitar(
+        "late_guitar_sweep_and_preset_follow_keep_the_shared_sidebar_bank",
+        None,
+    );
+}
+
+#[test]
+fn macos_late_guitar_sweep_follow_ram_return_and_cached_sidebar() {
+    paired_late_guitar(
+        "macos_late_guitar_sweep_follow_ram_return_and_cached_sidebar",
+        Some(984),
+    );
+}
+
+fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
     const CHILD: &str = "VARIAX_TEST_SHARED_EDITOR_RIG";
     if std::env::var_os(CHILD).is_none() {
         let runtime = tempfile::tempdir().unwrap();
         let (_, module) = module_path!().split_once("::").unwrap();
         let executable = std::env::args_os().next().unwrap();
-        let exact =
-            format!("{module}::late_guitar_sweep_and_preset_follow_keep_the_shared_sidebar_bank");
+        let exact = format!("{module}::{test}");
         let output = std::process::Command::new(executable)
             .args(["--exact", &exact, "--nocapture"])
             .env(CHILD, runtime.path())
@@ -831,6 +861,7 @@ fn late_guitar_sweep_and_preset_follow_keep_the_shared_sidebar_bank() {
         app.startup_connection = true;
         let presence = Presence::default();
         presence.attached.set(true);
+        presence.registry_id.set(registry_id);
         app.detection = Some(DetectionService::new(Box::new(presence.clone())));
         render_stage(&ctx, &mut app, vec![]);
 

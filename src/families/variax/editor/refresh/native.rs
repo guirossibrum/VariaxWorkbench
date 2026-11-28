@@ -50,25 +50,5 @@ pub(super) fn open<'rig>(
     attachment: &Attachment,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<UsbInterfaceLink<&'rig DeviceLock>, OpenFailure> {
-    #[cfg(target_os = "linux")]
-    return attachment.open_checked(rig, cancelled);
-    #[cfg(target_os = "macos")]
-    {
-        if cancelled() {
-            return Err(OpenFailure {
-                message: "Guitar refresh cancelled before opening the attachment.".into(),
-                cleanup_uncertain: false,
-            });
-        }
-        let coordinates = (attachment.path.as_str(), attachment.address);
-        let registry = macos_registry_id(attachment).map_err(|message| OpenFailure {
-            message: message.into(),
-            cleanup_uncertain: false,
-        })?;
-        variax_workbench::usb::open_macos_variax_bridge_borrowed(rig, registry, coordinates)
-            .map_err(|message| OpenFailure {
-                message,
-                cleanup_uncertain: true,
-            })
-    }
+    attachment.open_checked(rig, cancelled)
 }

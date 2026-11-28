@@ -83,11 +83,19 @@ pub(in crate::editor) enum Outcome {
     )]
     OtherProcessBusy,
     #[cfg_attr(
-        not(any(test, all(feature = "usb", target_os = "linux"))),
+        not(any(
+            test,
+            all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+        )),
         allow(dead_code)
     )]
     Notices(Vec<Notice>),
     ListenerCleanupFailed,
+    #[cfg_attr(
+        not(any(test, all(feature = "usb", target_os = "macos"))),
+        allow(dead_code)
+    )]
+    MacListenerUnavailable(String),
     #[cfg_attr(
         not(any(
             test,
@@ -210,6 +218,9 @@ pub(super) fn platform() -> Option<Identify> {
 
 #[cfg(all(feature = "usb", any(test, target_os = "macos")))]
 mod macos;
+
+#[cfg(all(feature = "usb", target_os = "macos", not(test)))]
+pub(super) use macos::identify_borrowed;
 
 #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
 pub(super) use live::{identify_borrowed, listen};
