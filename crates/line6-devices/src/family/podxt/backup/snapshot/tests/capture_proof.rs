@@ -4,11 +4,16 @@ use crate::{
     family::podxt::PodxtRequest,
     gate::{GatePolicy, Operation},
     session::{
-        Link, Path as DevicePath, Quiet,
+        Link, Outcome, Path as DevicePath, Quiet, RouteClass, Stage,
         testing::{Fake, packets},
+        with_observer,
     },
 };
-use std::{cell::Cell, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
 
 #[derive(Default)]
 struct Trace {
@@ -65,6 +70,10 @@ impl<'a> ScopedFake<'a> {
 impl Link for ScopedFake<'_> {
     fn path(&self) -> DevicePath {
         self.fake.path()
+    }
+
+    fn route_class(&self) -> RouteClass {
+        RouteClass::MacPodxtInterrupt
     }
 
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
@@ -214,25 +223,41 @@ fn complete_capture_finalizes_its_link_under_lock_and_binds_one_manifest() {
     let trace = Trace::default();
     let verified = Cell::new(false);
     let mut slots = Vec::new();
-    let finalized = capture_fresh_usb(
-        || {
-            assert_eq!(trace.opens.get(), 0);
-            verified.set(true);
-            Ok(())
-        },
-        || {
-            assert!(verified.get());
-            Ok(ScopedFake::open(&trace, script(&library), false))
-        },
-        ScopedFake::finish,
-        &ReadsOnly,
-        &mut Quiet,
-        |entry| {
-            assert!(trace.held.get());
-            slots.push(entry.location);
-        },
-    )
+    let observations = Rc::new(RefCell::new(Vec::new()));
+    let sink = Rc::clone(&observations);
+    let finalized = with_observer(Rc::new(move |event| sink.borrow_mut().push(event)), || {
+        capture_fresh_usb(
+            || {
+                assert_eq!(trace.opens.get(), 0);
+                verified.set(true);
+                Ok(())
+            },
+            || {
+                assert!(verified.get());
+                Ok(ScopedFake::open(&trace, script(&library), false))
+            },
+            ScopedFake::finish,
+            &ReadsOnly,
+            &mut Quiet,
+            |entry| {
+                assert!(trace.held.get());
+                slots.push(entry.location);
+            },
+        )
+    })
     .unwrap();
+    let events = observations.borrow();
+    assert!(
+        events
+            .iter()
+            .all(|event| event.route == RouteClass::MacPodxtInterrupt)
+    );
+    assert!(events.iter().any(|event| event.stage == Stage::Send));
+    assert!(
+        events
+            .iter()
+            .any(|event| { event.stage == Stage::WaitForReply && event.outcome == Outcome::Reply })
+    );
     assert_eq!(slots, Location::all(&BankKind::ALL).collect::<Vec<_>>());
     assert_eq!(trace.writes.get(), 302);
     assert_eq!(trace.finalized.get(), 1);

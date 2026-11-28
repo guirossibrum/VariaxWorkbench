@@ -654,6 +654,80 @@ fn offline_startup_imports_full_backup_and_browses_only_channels_in_stage() {
 }
 
 #[test]
+fn offline_channel_copy_correlates_cancel_and_discard_without_device_requests() {
+    let ctx = egui::Context::default();
+    let directory = tempfile::tempdir().unwrap();
+    let backup = complete_backup(directory.path(), "Private Playing", "Private Saved");
+    let mut app = startup_app(&ctx, None);
+    app.new_tab(&super::super::super::FAMILY);
+    app.podxt_mut().table_view_in_test = true;
+    app.dialogs = Box::new(FakeDialogs {
+        folder: [Some(backup)].into(),
+        ..Default::default()
+    });
+    let log = EditorLog::attach(&ctx, &mut app);
+    click_text(&ctx, &mut app, "File actions");
+    click_text(&ctx, &mut app, "Use library backup…");
+
+    let editor = app.podxt_mut();
+    editor.pod_name = "Private Edited".into();
+    editor.apply_pod_name();
+    assert!(editor.dirty());
+
+    click_text(&ctx, &mut app, "1A  Private Saved");
+    assert!(app.podxt().stage_has_pending_document());
+    stage_frame(&ctx, &mut app);
+    click_text(&ctx, &mut app, "Cancel");
+    assert!(app.podxt().dirty());
+
+    click_text(&ctx, &mut app, "1A  Private Saved");
+    assert!(app.podxt().stage_has_pending_document());
+    stage_frame(&ctx, &mut app);
+    click_text(&ctx, &mut app, "Discard and open");
+    assert!(!app.podxt().stage_has_pending_document());
+    assert!(!app.podxt().dirty());
+    assert_eq!(app.podxt().pod_name, "Private Saved");
+    assert_eq!(app.podxt().live.device_requests, 0);
+    stage_frame(&ctx, &mut app);
+
+    let rows = log.read(&["Private Playing", "Private Saved", "Private Edited"]);
+    let opens: Vec<_> = rows
+        .iter()
+        .filter(|row| {
+            row["podxt_action"] == "view_channel_copy" && row["disposition"] == "accepted"
+        })
+        .collect();
+    assert_eq!(opens.len(), 2);
+    assert_ne!(opens[0]["operation"], opens[1]["operation"]);
+    let records = |open: &LogRow| {
+        rows.iter()
+            .filter(|row| row["operation"] == open["operation"])
+            .filter_map(|row| Some((row["podxt_action"].as_str()?, row["disposition"].as_str()?)))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        records(opens[0]),
+        [
+            ("view_channel_copy", "accepted"),
+            ("view_channel_copy", "queued"),
+            ("cancel_open", "cancelled"),
+            ("view_channel_copy", "cancelled"),
+        ]
+    );
+    assert_eq!(
+        records(opens[1]),
+        [
+            ("view_channel_copy", "accepted"),
+            ("view_channel_copy", "queued"),
+            ("discard_and_open", "accepted"),
+            ("discard_and_open", "applied"),
+            ("view_channel_copy", "applied"),
+        ]
+    );
+    assert!(!rows.iter().any(|row| row["category"] == "transport"));
+}
+
+#[test]
 fn follow_renders_tuner_and_fx_updates_without_replacing_an_edited_file_preview() {
     let ctx = egui::Context::default();
     let (mut app, _) = connected_fixture(&ctx);
@@ -2096,6 +2170,7 @@ fn normal_editor_buttons_log_picker_cancellation_and_one_checked_read() {
         [
             ("enter_edit", "accepted"),
             ("edit_playing_copy", "accepted"),
+            ("edit_playing_copy", "applied"),
             ("file_actions", "accepted"),
             ("import_library_backup", "queued"),
             ("import_library_backup", "cancelled"),

@@ -2,7 +2,7 @@ use super::provenance::{CaptureLink, FinalizedCapture, capture_library, sealed};
 use crate::{
     family::podxt::StoredTone,
     gate::{GatePolicy, Operation},
-    session::{Link, Log, Path},
+    session::{Link, Log, Path, RouteClass},
 };
 use std::time::Duration;
 
@@ -57,6 +57,10 @@ struct FreshCapture<'a, L, F> {
 impl<L: Link, F> Link for FreshCapture<'_, L, F> {
     fn path(&self) -> Path {
         self.link.path()
+    }
+
+    fn route_class(&self) -> RouteClass {
+        self.link.route_class()
     }
 
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
