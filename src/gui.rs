@@ -1177,6 +1177,8 @@ impl Workbench {
                                 .clicked()
                             {
                                 app.backup_choice = Some(BackupChoice::Variax);
+                                app.device_check_aux_invocation(BackupChoice::Variax)
+                                    .record(DeviceCheckAuxEvent::OpenConsent, Disposition::Applied);
                             }
                         }
                         if backup_offered(BackupChoice::Podxt) && !pod_unverified {
@@ -1186,6 +1188,8 @@ impl Workbench {
                                 .clicked()
                             {
                                 app.backup_choice = Some(BackupChoice::Podxt);
+                                app.device_check_aux_invocation(BackupChoice::Podxt)
+                                    .record(DeviceCheckAuxEvent::OpenConsent, Disposition::Applied);
                             }
                         }
                     });
@@ -1198,6 +1202,8 @@ impl Workbench {
                             .clicked()
                         {
                             app.backup_choice = Some(BackupChoice::VariaxFull);
+                            app.device_check_aux_invocation(BackupChoice::VariaxFull)
+                                .record(DeviceCheckAuxEvent::OpenConsent, Disposition::Applied);
                         }
                         visible.push_str(BACKUP_VARIAX_FULL);
                     }
@@ -1238,6 +1244,8 @@ impl Workbench {
                     ui.horizontal(|ui| {
                         if app.device_check_button(ui, "tone-try", TONE_TRY).clicked() {
                             app.tone_choice = Some(ToneChoice::Try);
+                            app.device_check_aux_invocation(ToneChoice::Try)
+                                .record(DeviceCheckAuxEvent::OpenConsent, Disposition::Applied);
                         }
                     });
                     ui.horizontal(|ui| {
@@ -1251,13 +1259,19 @@ impl Workbench {
                             .device_check_button(ui, "tone-channel", TONE_CHANNEL)
                             .clicked()
                         {
-                            match parse_tone_channel(&app.tone_channel) {
+                            let disposition = match parse_tone_channel(&app.tone_channel) {
                                 Ok(label) => {
                                     app.tone_channel = label;
                                     app.tone_choice = Some(ToneChoice::Channel);
+                                    Disposition::Applied
                                 }
-                                Err(error) => app.device_check_notice = error,
-                            }
+                                Err(error) => {
+                                    app.device_check_notice = error;
+                                    Disposition::Blocked
+                                }
+                            };
+                            app.device_check_aux_invocation(ToneChoice::Channel)
+                                .record(DeviceCheckAuxEvent::OpenConsent, disposition);
                         }
                     });
                     visible.push_str(TONE_TRY);
@@ -3044,6 +3058,53 @@ mod tests {
         );
         assert!(app.backup_rx.is_none());
         assert!(!app.picker.is_open());
+    }
+
+    #[cfg(all(target_os = "linux", feature = "usb"))]
+    #[test]
+    fn device_check_aux_buttons_log_prompt_admission_without_device_traffic_or_channel_text() {
+        let tree = fake_host_tree(&["1-2"]);
+        let (context, mut app) = device_check_app();
+        inject_device_check_tree(&mut app, &tree);
+        let calls = app.device_check().backend().calls();
+        let (log, guard) = capture_device_check_log(&mut app, &tree.path().join("logs"));
+
+        click_device_check(&context, &mut app, "backup-variax");
+        click_device_check(&context, &mut app, "backup-no");
+        click_device_check(&context, &mut app, "backup-podxt");
+        click_device_check(&context, &mut app, "backup-no");
+        click_device_check(&context, &mut app, "tone-try");
+        click_device_check(&context, &mut app, "tone-no");
+        app.tone_channel = "private-invalid-channel".into();
+        click_device_check(&context, &mut app, "tone-channel");
+        app.tone_channel = "24C".into();
+        click_device_check(&context, &mut app, "tone-channel");
+        for _ in 0..3 {
+            recording_frame(&context, &mut app, vec![]);
+        }
+        assert_eq!(app.device_check().backend().calls(), calls);
+        assert!(app.backup_rx.is_none() && app.tone_rx.is_none());
+
+        drop(guard);
+        let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+        let records: Vec<_> = text
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|e| e["category"] == "device_check_aux" && e["phase"] == "open_consent")
+            .collect();
+        assert_eq!(records.len(), 5, "{text}");
+        for (event, (action, disposition)) in records.iter().zip([
+            ("variax_backup", "applied"),
+            ("podxt_backup", "applied"),
+            ("try_current_tone", "applied"),
+            ("play_saved_tone", "blocked"),
+            ("play_saved_tone", "applied"),
+        ]) {
+            assert_eq!(event["action"], action);
+            assert_eq!(event["disposition"], disposition);
+        }
+        assert!(!text.contains("private-invalid-channel"));
+        assert!(!text.contains("24C"));
     }
 
     #[cfg(all(target_os = "linux", feature = "usb"))]

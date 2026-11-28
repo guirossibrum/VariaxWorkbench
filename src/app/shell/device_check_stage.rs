@@ -39,10 +39,9 @@ impl Workbench {
         )
     }
 
-    pub(in crate::editor) fn device_check_aux(
+    pub(in crate::editor) fn device_check_aux_invocation(
         &self,
         choice: impl Into<DeviceCheckAuxAction>,
-        consent: Consent,
     ) -> DeviceCheckAux {
         let action = choice.into();
         let endpoint = action.endpoint();
@@ -50,7 +49,15 @@ impl Workbench {
             || Operation::begin(endpoint),
             |log| Operation::with_log(log, endpoint),
         );
-        let invocation = DeviceCheckAux { action, operation };
+        DeviceCheckAux { action, operation }
+    }
+
+    pub(in crate::editor) fn device_check_aux(
+        &self,
+        choice: impl Into<DeviceCheckAuxAction>,
+        consent: Consent,
+    ) -> DeviceCheckAux {
+        let invocation = self.device_check_aux_invocation(choice);
         invocation.record(
             DeviceCheckAuxEvent::Consent { choice: consent },
             if consent == Consent::Yes {

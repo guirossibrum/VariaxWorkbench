@@ -172,6 +172,7 @@ impl DeviceCheckAuxAction {
 #[derive(Clone, Copy, Serialize)]
 #[serde(tag = "phase", rename_all = "snake_case")]
 pub enum DeviceCheckAuxEvent {
+    OpenConsent,
     Consent {
         #[serde(with = "DeviceCheckConsentName")]
         choice: Consent,

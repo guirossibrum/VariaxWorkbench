@@ -340,3 +340,131 @@ and per-severity drop counts. PODxt fixtures exercise current-tone retry,
 both packet shapes of the optional end marker, rejected replies, cancellation,
 the bank sweep, verified and silent stores, and checked release success and
 failure. Packaged acceptance and owner-run hardware verification are pending.
+
+## #333 Lane 6 audit
+
+Scope starts at the Workbench shell, the Device Check UI in `src/gui.rs`, the
+session-log schema and sink, and release packaging. Shared widget producers
+and the HD500X editor audit belong to Lane 2. The table follows the normal
+entry points. A cited behavior test proves routing or admission. A cited log
+test also checks JSONL. Disabled controls, focus movement, report text
+selection, Details/Reports expanders, and file-manager UI after handoff are
+presentation or platform interactions.
+
+| Workbench surface | Record and disposition | Offline evidence |
+| --- | --- | --- |
+| Main/start toolbar and Home Open, editor Open/Open in new tab, Ctrl/Cmd+O | `open_file` or `open_in_editor`, button or shortcut. Blocked by existing admission rules, queued on picker entry, cancelled on dismissal. A chosen file is accepted by the editor boundary or applied/failed by the shell's own file router. | JSONL: `home_open_and_shortcut_log_picker_admission_cancel_and_failure_without_private_data`, `in_editor_shortcuts_keep_the_tab_and_record_open_and_save_as_picker_cancellation`. Routing: `podxt_visible_open_and_shortcut_share_the_editor_and_new_tab_is_separate`. |
+| Save, Save As, Save copy, Ctrl/Cmd+S and Shift variant, Undo and Redo via Ctrl/Cmd+Z and Shift variant | `save`, `save_as`, `save_copy`, `undo`, `redo`. Buffer/file commands report admission or block, and a shell-routed save picker reports queued and its selected/cancelled response under the same operation. File results logged by the owning editor where instrumented. Text-entry focus retains its own history. | JSONL: `in_editor_shortcuts_keep_the_tab_and_record_open_and_save_as_picker_cancellation`. Routing: `variax_file_commands_keep_the_active_tab_and_use_save_as_destination_afterward`, `podxt_save_shortcuts_use_the_existing_copy_workflow`, `focused_text_undo_and_redo_leave_document_edits_alone`. |
+| Home and tab selection/close, native Workbench close, Ctrl+Q, dirty-tab local/close prompts | `home`, `select_tab`, `close_tab`, `quit`, `cancel_close`. The shell records selection, accepted or blocked close, and cancelled continuation. Each family owns the Save/Discard/Keep editing decisions and deferred family picker. The shell-level checked close result has a gap below. | Routing: `home_and_editor_tabs_keep_keyboard_focus_and_unsaved_edits_during_connection_updates`, `same_family_tabs_keep_separate_documents_and_dirty_close_resolves_one_tab`, `control_q_uses_the_existing_quit_prompt_and_plain_q_does_nothing`, `app_quit_checks_every_dirty_tab_and_keeps_all_tabs_when_cancelled`. |
+| Offline menu, family menu/card choices, connection Edit offline and family choices | `offline_menu`, `new_offline_tab`, `edit_offline`, `open_offline_editor`. Menu invocation is accepted. Editor creation reports applied, blocked, or failed. | Routing: `home_opens_exact_live_editors_and_keeps_offline_editors_separate`. The individual menu and connection-to-offline commands have call-site evidence. |
+| Home Open editor and Open connected editors, startup result Open editor | `open_connected_editor` and `open_connected_editors`. Selection is applied or blocked. Startup Open editor uses the invocation for route and progress disposition, including opening while other work remains. Keyboard focus can activate buttons. | `completed_startup_card_opens_its_editor_and_keeps_background_sync_and_edits`, `opening_the_recovered_startup_editor_dismisses_finished_progress`, `opening_a_completed_startup_editor_keeps_another_failure_inspectable`, `narrow_home_connected_actions_accept_tab_shift_tab_enter_and_space`. |
+| Show, Hide and Close sync progress, download/allow, skip, cancel, retry, editor read Cancel read | `show_sync_progress`, `hide_sync_progress`, `close_sync_progress`, `allow_download`, `skip_download`, `cancel_download`, `retry_download`, `cancel_editor_read`. Admitted commands report applied, queued, blocked or cancelled as appropriate. Window drag/resize and timed dismissal have no action. | JSONL: `logging_startup_skip_records_one_cancellation_without_an_extra_device_read`, `logging_progress_close_records_only_the_enabled_manual_click`. Routing: `queued_startup_cancel_can_retry_and_disconnected_completed_card_is_rejected`, `startup_completion_leaves_keyboard_focus_on_cancel_and_opens_via_tab_and_enter`, `cancelling_startup_guitar_identity_retry_stops_the_automatic_queue`. |
+| Manual Detect devices, retry guitar, scan/driver-recovery Yes or No, modal dismissal | `detect_devices`, `retry_guitar`, `confirm_detection`, `confirm_guitar_recovery`. Opening the prompt is accepted; confirmation queues or is blocked; No/backdrop/Escape cancels. The scan/identity trace is a discovery operation. | JSONL: `logging_manual_detect_cancel_does_not_schedule_a_scan_on_the_fake_source`. Routing: `detect_defaults_to_no_and_scans_for_hd500x_only_after_confirmation`, `unbound_driver_at_start_requires_consent_before_repair_and_identity`, `driver_repair_consent_does_not_carry_over_to_a_new_usb_address`. |
+| Tools menu, Device Check, Recording, Help button and `?`, Help close, Diagnostics and Diagnostics close | `tools_menu`, `open_device_check`, `open_recording`, `help`, `diagnostics`. Typed intent records identify admission or applied change. Main shell menu dismissal and generic window positioning are presentation. | `question_mark_opens_help_without_blocking_the_frame`, `help_diagnostics_handles_cancel_collision_and_destination_failure`, `device_check_window_opens_on_this_computer_and_declines_by_default`. |
+| Diagnostics Open log folder and Export session log, cancelled/discarded picker and async outcomes | `open_log_folder` and `export_session_log`. Each invocation retains its operation through async applied/failed. Export records queued and selected/cancelled first. Closing Diagnostics discards a pending picker. Export snapshots the source before its own applied record. | JSONL: `help_diagnostics_handles_cancel_collision_and_destination_failure`, `help_diagnostics_folder_open_failure_is_correlated_without_logging_the_path`. Behavior: `help_diagnostics_shows_the_session_and_exports_through_the_shared_picker`, `help_diagnostics_with_no_session_log_keeps_export_disabled`, `help_diagnostics_shows_an_unwritable_sink_and_folder_open_error`. |
+| Device Check stage Yes/No including focused Enter/Space, close while idle/running, Start over or timeout restart, Copy, Save, Save report and restart | `device_check` UI intents for `consent`, `close`, `restart`, `copy_report`, `save_report`. Consent/stage/queued close-or-restart use the stage operation. Report save and selected/cancelled/discarded/failed/applied outcomes use a dedicated operation with the restart flag. A repeat or disabled press that never dispatches is silent. | `device_check_yes_keeps_normal_frames_responsive_and_rejects_duplicate_input`, `device_check_close_waits_for_checked_cleanup_and_withdraws_next_consent`, `device_check_restart_supersedes_a_held_step_one_result`, `device_check_save_failure_is_shown_and_does_not_rerun`, `device_check_discarded_report_picker_is_logged_once_and_does_not_save`, `device_check_timeout_keeps_save_and_retry_visible_on_a_short_viewport`. |
+| Back up Variax, full Variax backup, PODxt backup, Try current tone, Play saved tone; Yes/No, folder result and Stop full backup | `device_check_aux` action with `open_consent` applied or blocked (invalid channel), then a separate explicit consent operation. Picker admission/result, stop request and worker child retain their existing typed correlation. Editing the channel textbox itself has no event. Its submitted action reports validation without echoing its contents. | JSONL: `device_check_aux_buttons_log_prompt_admission_without_device_traffic_or_channel_text`, `device_check_auxiliary_actions_correlate_consent_picker_wire_and_release`. Routing: `full_backup_refuses_a_guitar_replaced_while_the_folder_picker_is_open`, `device_check_cancelled_or_discarded_picker_never_starts_backup`. Full-backup prompt uses the same bounded opening code path and its own action ID. |
+| Device Check embedded PODxt tools and generic deferred tab picker | `device_check_panel` delegates reads and controls to the PODxt editor. `PickerAction::Tab` routes selection/cancellation to its original editor. Family-owned pickers keep their own result records. | Routing: `pending_picker_keeps_rendering_and_routes_an_editor_result_to_its_origin`. PODxt procedure evidence is in the PODxt inventory and Lane 4 audit. |
+| Recording window and Quit prompt | `open_recording` records entry. Route/clock/input choices, Inspect PODxt/Check external, Load WAV, Start/Feed/Stop/Cancel, Save WAV/AIFF, window close, Keep/Save/Discard on Quit and their picker results have no recording action records. These are offline controls and no live stream is available. | `src/tools/recording/panel.rs` and `PickerAction::{LoadRecording,SaveRecording}`. Gap owned by Gatekeeper to assign under #320. |
+
+| Device and lifecycle entry point | Operation scope, evidence and gaps |
+| --- | --- |
+| Automatic initial and periodic snapshots, manual confirmed snapshot, Variax retry/driver recovery, identity and presence notices | `detect.rs` forwards the launch/inventory scope to the discovery service. Typed inventory, verification, route, retry/cause and detach decisions distinguish successful snapshots, failed reads, incomplete identity, retained watches and recovery. Device exchanges that the discovery service observes use its child. Passive inventory does no transport round trip. See `logging_manual_detect_cancel_does_not_schedule_a_scan_on_the_fake_source`, `mac_discovery_retries_at_cadence_until_the_two_identities_verify`, `mac_discovery_defers_for_a_busy_rig_and_stops_on_failed_cleanup`, and #324. |
+| Automatic startup library, allowed/retried/cancelled downloads, connection observation sent to editors, and late attach/reuse | `connection_inventory.rs` supplies child traces for startup attempts and records typed admission, retry attempt/delay and reason. `mod.rs` supplies the connection observation scope to the editor. Family workers keep scoped route, logical exchanges, cancellation, checked return/release and result. Detach and verification loss have separate outcomes; reuse references an earlier fresh acquisition in the same log session. See the Build 591 regression and `startup_sync_queues_the_guitar_until_checked_release_while_independent_work_continues`. |
+| G1 cached device recognition, G2 identity, G3 settings, and simulated change check | `device_check_stage.rs` scopes stage start and final passed/stopped to the consent operation and waits for its completion before close/restart. The worker does not install a transport observer around `run_consented_stage`. In particular the legacy G2 exchange in `src/usb.rs` and `src/identity_stage.rs` has its own send/poll and driver-return code. A complete per-stage typed route, request/reply, retry/timeout and release trace needs changes in the stage and its backends. Follow-up under #320, shell and device/transport owners. `device_check_quit_waits_and_keeps_worker_failure_from_checked_release` verifies existing worker behavior. |
+| Device Check backups and tone checks, including read cancellation for full backup | `start_device_operation` calls `observe_device` in a child of consent. Available transport hooks carry request/reply, route, semantic timeout/retry and release. Open refusal before acquisition yields no release. Stop full backup uses the same worker ID. `device_check_auxiliary_actions_correlate_consent_picker_wire_and_release` compares exact bytes and simulated elapsed time with and without logging, including a failed checked release. |
+| User cancellation of existing editor reads, connection loss and staged close/quit/device handoff | Shell sends local admission/cancellation to the current editor. Its worker owns the active operation and checked release. `poll_close_release` displays an existing warning, but the shell has no typed terminal outcome correlated to `close_tab` or `quit`. Cross-family close plumbing is follow-up under #320, shell plus editor owners. |
+| Recorder, screenshot, file operations and Help/Diagnostics | Recorder uses offline inputs only. Screenshot, geometry save, command-line initial file selection and log folder/file jobs use no device. Launcher records a fatal GUI launch failure without its error text. `--log-default-level` and `--version` exit before log startup or discovery. |
+
+**Privacy review.** The shell emits fixed command, family/endpoint, input and
+disposition values. Parent/causal IDs and route classes do not carry attachment
+addresses. Stage, auxiliary, connection and transport serializers use closed
+values, bounded channel/control facts, and elapsed time where supported.
+Personal paths, channel text entry, log folder or export destination, device
+strings, serials, names, free-form error text, XML, raw packets and raw presets
+stay out of JSONL. Help and reports can display paths or details for the
+local user. Review also covered the separately rendered diagnostics, clipboard
+reports and exports, and the absence of an automatic upload path.
+
+Remaining Lane 6 gaps are tracked under #320/#333 with Gatekeeper ownership for
+assignment. They include Recording and its picker/quit paths, the Device Check
+staged worker transport gap, and cross-family checked close outcome
+correlation above. A redacted text-entry event would require a text-control
+policy and adds no channel evidence beyond the current valid/invalid action.
+Some shell commands above have routing or call-site evidence alone. The
+Gatekeeper can distinguish those from normal-frame assertions over the emitted
+record. Lane 2 owns the separate shared widget/HD500X audit.
+
+### #320 acceptance map
+
+“Offline verified” applies to named tests or fixtures. Native observations
+and the release/profile requirements have their own status.
+
+| #320 requirement from the issue and owner decisions | Evidence | Status |
+| --- | --- | --- |
+| Create a persistent local desktop session file under the platform-local data root, with platform/build/revision, timestamps and device family when applicable. Document the effective path. | This document's path table, `app/launcher.rs`, `src/session_log/sink.rs`, `filtering_and_atomic_export_keep_structured_failure_and_preserve_existing_file`, `distinct_processes_get_distinct_session_ids_in_the_same_folder`. Pinned builds use the same resolved SHA across artifacts. | Offline verified. Native default path and file creation pending on matching packages. |
+| Use six explicit levels and their defined meanings. Enable TRACE and above for development and owner test builds, WARN and above for public v1, including CRITICAL. Verify actual packages. | `src/session_log/profile.rs`, `profiles_include_named_owner_on_optimized_builds`, `filtering_and_atomic_export_keep_structured_failure_and_preserve_existing_file`, `trace_and_debug_flood_preserves_ordered_connection_records_and_reports_drops`, `gui_log_default_reports_the_compiled_level_without_creating_session_data`. #330 `3be44031`, `01e50d5f`, `96c30d9f` add compiled marker/CLI checks to `packaging/linux/build-apps.sh`, `packaging/macos/build.sh` (including both architectures), and `packaging/release_manifest.py`. The report and manifest tests reject a false report or wrong embedded profile. | Filtering and package verification logic verified offline. Actual owner TRACE and public WARN binaries for the acceptance revision require matching package evidence. |
+| Bound JSONL size, writer queue and retained sessions. Report sink problems and dropped events, and keep the app responsive with an unwritable data location. | `src/session_log/sink.rs`: `file_bound_reserves_space_for_severe_events`, `retention_preserves_an_active_session_and_unrelated_files`, `trace_and_debug_flood_preserves_ordered_connection_records_and_reports_drops`, `unavailable_log_folder_does_not_prevent_operation_events_from_returning`. #330 queue reservation integrated at `7938e2b0`. Native file failures appear as sink status in Diagnostics. | Offline verified, including protection of active sessions and explicit drop counts. Native degraded-path smoke pending. |
+| Show current file, folder, active minimum level and sink status from Help → Diagnostics. Open the folder and export an explicit, asynchronous non-overwriting copy. Handle absent or unavailable sink, cancelled picker, success, collision and failure. | #320 Diagnostics `0b02958f`, `session_log_panel.rs` and the `help_diagnostics_*` normal-frame cases above, including correlated completion with private paths excluded. | Offline verified for the listed cases. Default OS picker/file-manager integration and successful native folder open pending. |
+| Keep raw preset and transport data, identifying text, personal names, paths, serial numbers and free-form errors out of records. Keep useful bounded control differences for 2A and existing consent and actionable diagnostics in the UI. Keep the log local. | `src/session_log.rs`, `src/session_log/{widget,transport,connection}.rs`, `recall_facts_accept_only_bounded_control_differences`, `scoped_observer_keeps_requested_packets_and_release_without_idle_poll_noise`, the shell and auxiliary privacy tests above, and the Build 591 fixture's absence assertions. Export requires a picker. | Verified for the reviewed schema/producers and fake inputs. Native log spot-check pending. |
+| Log actual buttons, switches and every emitted dial value change and distinguish requests, queue/coalescing, cancellation, blocking and applied effects. Repaints produce no action records. | Shell and Device Check frames above. Shared UI #325 `b9ef3b66`; HD500X #328 `33843106`; PODxt #323 `1c6a9e35`; Variax #327 `c52bcf70`, `09445b77`. `dial_queue_fixture_coalesces_then_sends_and_verifies_under_one_operation` proves coalescing and checked dispatch; normal editor coverage includes the Drive drag and independent amp switch in the PODxt inventory. | Representative normal UI and scripted behavior verified offline. Full inventory remains open through the lane audits, including Recording and per-control test gaps above. |
+| Observe existing operations only. Correlate UI intent and typed operations with build/session/operation IDs, route, family/channel, request/reply/timeout, verification, retries and checked cleanup. Exercise failures offline and verify unchanged device sequences. | #324 `373a82ec` and transport observer `ae9f1f5e`; #326 Variax protocol observations `87b70c61`; #323 PODxt `b63b53f6`; #330 aux `379c4088`; #329 Rig Check `bd366643` and #331 PODxt Rig Check `d6d0b61a`. Use `device_check_auxiliary_actions_correlate_consent_picker_wire_and_release`, `scoped_observer_keeps_requested_packets_and_release_without_idle_poll_noise` and the paired fake sessions. Recorder has no live entry point. Rig Check reports retain their own locations. | Verified for supported scoped routes and tested failures. Device Check G1–G3 transport detail, shell close correlation and unresolved audit findings remain open. |
+| Record the structured reason and evidence for PODxt switch refusal and an unsynchronized 2A marker once #242 supplies the evidence. | `recall_facts_accept_only_bounded_control_differences`, `linux_sidebar_requires_resync_after_unconfirmed_selection_without_a_second_program`, and checked/cached recall logs described above. #242 has the exact normal-sidebar 2A → 2B → 2A test scope and separate Linux/macOS acceptance. | Instrumentation verified offline for known refusal and uncertainty. The owner's unexplained marker and native clean path remain pending under #242 and #322. |
+| Explain the Build 591 startup/reconnect path end to end and disambiguate same-process reuse from a cold restart. Account for Open editor progress dismissal and verify the fake path adds no traffic. | #330 `f0219f51`, `b1560526`, integrated at `96c30d9f`. `build_591_paired_shell_log_explains_recovery_in_two_processes` in `src/families/podxt/editor/live_panel/tests/stage_acceptance/ordered_dispatch/build_591_log.rs` exercises distinct cold sessions, incomplete identity and retry, route and exchange sequence, checked 60/12 sweep and preset return, release and publication, verification loss versus detach, Follow recheck/resume and linked RAM reuse. The opening/dismissal tests in the shell table verify both progress dispositions. | Reproduced and explained for the scripted path. Historical Build 591 lacked complete records. Capture the sequence or record its absence in current packaged owner runs. |
+| Accept matching packaged Linux and macOS builds with the owner before closing #320. | Checklist below and [release build procedure](release-build.md). | Pending Gatekeeper and owner. Keep #320 open. |
+
+### Gatekeeper checklist for the packaged Linux and macOS owner runs
+
+- [ ] Record the reviewed full SHA and build number after integrating the
+  audit fixes and required dependent work. Use the unified local
+  `--owner-delivery` command for the matching owner set. Retain the verified
+  manifest, package names, targets, profiles, verification reports and
+  checksums. Linux and macOS should be USB owner packages. Windows GNU
+  delivery is separate offline evidence. A hosted run or publication uses
+  its own approval.
+- [ ] For the exact Linux executable and mounted DMG Workbench executable, use
+  `--log-default-level` and require TRACE. Check both Mac slices with the
+  compiled marker check in the packaging script. Confirm a corresponding
+  public-profile build for the acceptance revision reports WARN using the
+  same artifact checks, including both macOS slices. Record artifact
+  provenance and checksums for each profile. Source and fixture tests alone
+  do not establish what the distributed executable contains.
+- [ ] Owner on each OS, launch the packaged desktop app with the rig
+  disconnected from the app for the desktop smoke portion. Open
+  Help → Diagnostics. Record platform and actual OS/architecture, build and
+  revision, expected minimum level, and sink status. Check the native data
+  location against the path table. Open the folder in the native file
+  manager. Open the export picker, cancel once, export to a new file and
+  attempt a collision. Verify the first file is preserved and the exported
+  JSONL is readable. Check normal use with a temporary `--data-dir` whose
+  `logs` entry is a regular file and confirm Diagnostics reports an
+  unavailable sink. Keep test locations and original logs private.
+- [ ] Owner on each USB platform, perform only the approved read/connection and
+  recall scenarios for #310, #320 and #242 (macOS #322). Use a normal startup
+  with PODxt still present and the Variax available, then exercise the
+  approved Variax verification loss/return scenario. Record visible progress,
+  whether Open editor dismisses it or puts other work in the background,
+  any changed channel/marker, and the approximate timeline. Where approved,
+  test the clean normal sidebar 2A → 2B → 2A interval after a complete PODxt
+  bank read. Correlate the stage with actual device channel and check the
+  retained path shows the expected selection and confirmation without tone
+  dumps or library reread. No additional device action is required solely
+  to create a log event.
+- [ ] After the first run, exit normally and launch the same package again.
+  Retain both JSONL files for each OS. Verify one session ID per file and
+  distinct session IDs across launches. Within a launch trace startup →
+  route/identity → typed replies or timeout → retries if they occur →
+  checked sweep/original preset return and release → verified publication.
+  Inspect verification loss versus actual detach, Follow wait/resume if it
+  applies, and any reuse linked by `caused_by` to the same-session fresh
+  result. A cold launch must obtain its own fresh library. Compare to the
+  Build 591 fixture and record a missing reproduction separately from a
+  missing record. Review release failure evidence if observed.
+- [ ] Check operation and parent IDs, severity, timestamps, bounded payloads,
+  and `queue_overflow` counts. Flag lost INFO/WARN/ERROR/CRITICAL records or
+  gaps that prevent explaining the timeline. Spot-check that paths,
+  device names or serials, tone names, free-form errors and raw payloads are
+  absent from the log. Export is a snapshot, so its completion appears in
+  the live source after the copy. Preserve owner logs and package evidence
+  locally under ignored `backups/`. Record the accepted revision, result for
+  each OS/profile and any remaining criteria on #320 before closure.
