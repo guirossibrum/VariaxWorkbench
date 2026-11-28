@@ -238,3 +238,311 @@ fn sidebar_recall_falls_back_to_owned_link_after_passive_yield() {
     assert_eq!(app.podxt().live.playing_channel(), Some(target));
     assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&saved));
 }
+
+type Requests = Vec<(PodxtRequest, Vec<u8>)>;
+
+struct RetainedWire<'a> {
+    link: FakeLink<'a>,
+    ready: Option<mpsc::Sender<()>>,
+    notifications: mpsc::Receiver<Vec<u8>>,
+    overrun: Arc<AtomicBool>,
+    acknowledge: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
+}
+
+impl Link for RetainedWire<'_> {
+    fn path(&self) -> line6_devices::session::Path {
+        self.link.path()
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+        // Hold the first post-selection Edited response while inspecting the UI.
+        if self.link.writes.get() == 129 + 5
+            && let Some((reached, resume)) = self.acknowledge.take()
+        {
+            reached.send(()).unwrap();
+            resume.recv_timeout(WAIT).unwrap();
+        }
+        self.link.write(bytes)
+    }
+
+    fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
+        if let Some(ready) = self.ready.take() {
+            ready.send(()).unwrap();
+        }
+        if wait == Duration::from_millis(20) && self.link.reply.is_none() {
+            std::thread::sleep(Duration::from_millis(1));
+            if let Ok(bytes) = self.notifications.try_recv() {
+                return Ok(Some(bytes));
+            }
+        }
+        self.link.read(wait)
+    }
+
+    fn check_receive_continuity(&mut self) -> Result<(), String> {
+        if self.overrun.load(Ordering::Acquire) {
+            Err("Scripted ALSA receive overrun.".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn elapsed(&self) -> Duration {
+        self.link.elapsed()
+    }
+
+    fn pause(&mut self, duration: Duration) {
+        self.link.pause(duration);
+    }
+}
+
+struct RetainedReceiver {
+    yield_now: Arc<AtomicBool>,
+    overrun: Arc<AtomicBool>,
+    incoming: mpsc::Sender<Vec<u8>>,
+    closed: mpsc::Receiver<()>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl RetainedReceiver {
+    fn start(
+        panel: &LivePanel,
+        script: Requests,
+        acknowledge: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
+    ) -> Self {
+        let endpoint = panel.device.clone().unwrap();
+        let ingress = Arc::clone(&panel.save_ingress);
+        let pending = Arc::clone(&panel.editor.reply_pending);
+        let yield_now = Arc::<AtomicBool>::default();
+        let stop = Arc::clone(&yield_now);
+        let overrun = Arc::<AtomicBool>::default();
+        let continuity = Arc::clone(&overrun);
+        let (ready, listening) = mpsc::channel();
+        let (incoming, notifications) = mpsc::channel();
+        let (did_close, closed) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            let held = Cell::new(true);
+            let time = Cell::new(Duration::ZERO);
+            let writes = Cell::new(0);
+            let expected = script.len();
+            detection::ordered::run_fixture(
+                &endpoint.attachment,
+                &ingress,
+                &pending,
+                RetainedWire {
+                    link: FakeLink {
+                        held: &held,
+                        script: script.into(),
+                        reply: None,
+                        time: &time,
+                        writes: &writes,
+                    },
+                    ready: Some(ready),
+                    notifications,
+                    overrun: continuity,
+                    acknowledge,
+                },
+                || stop.load(Ordering::Acquire),
+                |wire| {
+                    assert_eq!(writes.get(), expected);
+                    drop(wire);
+                    held.set(false);
+                    did_close.send(()).unwrap();
+                    Ok(())
+                },
+            );
+        });
+        listening.recv_timeout(WAIT).unwrap();
+        Self {
+            yield_now,
+            overrun,
+            incoming,
+            closed,
+            thread: Some(thread),
+        }
+    }
+
+    fn finish(mut self) {
+        self.yield_now.store(true, Ordering::Release);
+        self.closed.recv_timeout(WAIT).unwrap();
+        self.thread.take().unwrap().join().unwrap();
+    }
+}
+
+impl Drop for RetainedReceiver {
+    fn drop(&mut self) {
+        self.yield_now.store(true, Ordering::Release);
+    }
+}
+
+fn startup_library(a: &EditBuffer, b: &EditBuffer) -> Requests {
+    let (source, target) = recall_pair();
+    let default = valid_dump("Other saved tone");
+    std::iter::once((
+        PodxtRequest::Identity,
+        variax_workbench::identity_stage::bridge_reply(),
+    ))
+    .chain(Location::all(&[BankKind::Tones]).map(|slot| {
+        let tone = if slot == source {
+            a
+        } else if slot == target {
+            b
+        } else {
+            &default
+        };
+        (PodxtRequest::Stored(slot), tone.raw.clone())
+    }))
+    .collect()
+}
+
+fn download_startup_bank(ctx: &egui::Context, app: &mut Workbench, steps: &RecallSteps) {
+    let panel = &mut app.podxt_mut().live;
+    panel.test_ordered_bank = true;
+    assert_eq!(panel.next_startup(), Some(Startup::Tones));
+    panel.start_connection_sync(ctx).unwrap();
+    let deadline = Instant::now() + WAIT;
+    let panel = &mut app.podxt_mut().live;
+    while panel.busy() {
+        assert!(
+            Instant::now() < deadline,
+            "startup bank worker did not complete"
+        );
+        panel.poll(ctx);
+        std::thread::yield_now();
+    }
+    let update = panel.connection_sync_update();
+    assert!(
+        matches!(update, Some(SyncUpdate::Finished(Ok(())))),
+        "{:?}",
+        panel.message
+    );
+    assert!(steps.lock().unwrap().is_empty());
+    assert_eq!(panel.snapshot.library_count, Some(128));
+    assert!(!panel.library_needs_verification());
+}
+
+#[test]
+fn linux_sidebar_uses_one_receiver_from_startup_bank_through_clean_round_trip() {
+    let ctx = egui::Context::default();
+    let (a, b) = recall_pair();
+    let saved_a = valid_dump("Saved 2A");
+    let mut saved_b = valid_dump("Saved 2B");
+    saved_b.raw[39 + usize::from(Control::Drive.cc())] = 72;
+    let (mut app, _, steps) = recall_startup(&ctx, &saved_a);
+    let mut script = startup_library(&saved_a, &saved_b);
+    script.extend(cached_recall::fast_requests(a, b));
+    script.extend(cached_recall::fast_requests(b, a));
+    let (reached, wait) = mpsc::channel();
+    let (resume, acknowledge) = mpsc::channel();
+    let receiver = RetainedReceiver::start(&app.podxt().live, script, Some((reached, acknowledge)));
+    download_startup_bank(&ctx, &mut app, &steps);
+    let baseline = app.podxt().live.save_ingress.revision();
+
+    click_text(&ctx, &mut app, "2B  Saved 2B");
+    wait.recv_timeout(WAIT).unwrap();
+    let visible = rendered(
+        &ctx,
+        &mut app,
+        &["Playing · 2A", "Select channel…", "Cancel selection"],
+    );
+    assert!(!visible.contains("Reading model settings"), "{visible}");
+    assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&saved_a));
+    resume.send(()).unwrap();
+    finish_action(&ctx, &mut app, &steps);
+    assert_eq!(app.podxt().live.playing_channel(), Some(b));
+    assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&saved_b));
+
+    click_text(&ctx, &mut app, "2A  Saved 2A");
+    finish_action(&ctx, &mut app, &steps);
+    let panel = &app.podxt().live;
+    assert_eq!(panel.playing_channel(), Some(a));
+    assert_eq!(panel.snapshot.tone.as_ref(), Some(&saved_a));
+    assert_eq!(panel.save_ingress.revision(), baseline);
+    assert!(matches!(
+        receiver.closed.try_recv(),
+        Err(mpsc::TryRecvError::Empty)
+    ));
+    receiver.finish();
+    rendered(&ctx, &mut app, &["Last verified tone · resync required"]);
+}
+
+#[test]
+fn linux_sidebar_checks_the_addressed_tone_after_a_save_or_overrun() {
+    for save in [true, false] {
+        let ctx = egui::Context::default();
+        let (a, b) = recall_pair();
+        let saved_a = valid_dump("Saved 2A");
+        let saved_b = valid_dump("Saved 2B");
+        let changed_b = valid_dump("New hardware 2B");
+        let (mut app, _, steps) = recall_startup(&ctx, &saved_a);
+        let checked = recall_script(a, &saved_a, b, &changed_b);
+        let mut script = startup_library(&saved_a, &saved_b);
+        if save {
+            script.extend(checked.clone());
+        }
+        let receiver = RetainedReceiver::start(&app.podxt().live, script, None);
+        download_startup_bank(&ctx, &mut app, &steps);
+        if save {
+            receiver
+                .incoming
+                .send(vec![0xf0, 0, 1, 0x0c, 3, 0x24, 1, b.index() as u8, 0xf7])
+                .unwrap();
+        } else {
+            receiver.overrun.store(true, Ordering::Release);
+            receiver.closed.recv_timeout(WAIT).unwrap();
+            expect_action(&steps, Some(b), checked, || Ok(()));
+        }
+        let deadline = Instant::now() + WAIT;
+        while !app.podxt().live.library_needs_verification() {
+            assert!(Instant::now() < deadline, "the bank proof must expire");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        rendered(&ctx, &mut app, &["Downloaded names"]);
+        click_text(&ctx, &mut app, "2B  Saved 2B");
+        finish_action(&ctx, &mut app, &steps);
+        assert_eq!(app.podxt().live.playing_channel(), Some(b));
+        assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&changed_b));
+        if !save {
+            // The overrun already closed the old receiver.
+            let mut receiver = receiver;
+            receiver.thread.take().unwrap().join().unwrap();
+        } else {
+            receiver.finish();
+        }
+    }
+}
+
+#[test]
+fn linux_sidebar_requires_resync_after_unconfirmed_selection_without_a_second_program() {
+    let ctx = egui::Context::default();
+    let (a, b) = recall_pair();
+    let saved_a = valid_dump("Saved 2A");
+    let saved_b = valid_dump("Saved 2B");
+    let (mut app, _, steps) = recall_startup(&ctx, &saved_a);
+    let mut script = startup_library(&saved_a, &saved_b);
+    let mut failed = cached_recall::fast_requests(a, b);
+    failed.truncate(4);
+    failed.push(recall_channel(a));
+    script.extend(failed);
+    let receiver = RetainedReceiver::start(&app.podxt().live, script, None);
+    download_startup_bank(&ctx, &mut app, &steps);
+
+    click_text(&ctx, &mut app, "2B  Saved 2B");
+    finish_action(&ctx, &mut app, &steps);
+    receiver.finish();
+    let panel = &app.podxt().live;
+    assert_eq!(panel.playing_channel(), Some(a));
+    assert_eq!(panel.snapshot.tone.as_ref(), Some(&saved_a));
+    rendered(
+        &ctx,
+        &mut app,
+        &["Last verified tone · resync required", "Read playing tone"],
+    );
+
+    let mut actual = recall_source(b, &saved_b);
+    actual.extend([recall_packs(), recall_channel(b)]);
+    expect_action(&steps, None, actual, || Ok(()));
+    click_text(&ctx, &mut app, "Read playing tone");
+    finish_action(&ctx, &mut app, &steps);
+    assert_eq!(app.podxt().live.playing_channel(), Some(b));
+    assert!(!app.podxt().live.playing_unverified());
+}

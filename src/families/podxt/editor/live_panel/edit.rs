@@ -25,6 +25,7 @@ pub(super) struct LiveEditor {
     #[cfg(target_os = "linux")]
     pub(super) ordered_ingress: Option<Arc<detection::PodxtSaveIngress>>,
     session: Option<ActiveEdit>,
+    cached_playing: Option<(Location, Arc<recall_cache::Bank>)>,
     drafts: Drafts,
     worker: Option<EditWorker>,
     pending: Pending,
@@ -58,6 +59,7 @@ impl Default for LiveEditor {
             #[cfg(target_os = "linux")]
             ordered_ingress: None,
             session: None,
+            cached_playing: None,
             drafts: Drafts::default(),
             worker: None,
             pending: Pending::default(),
@@ -238,6 +240,15 @@ impl Action {
 enum EditOutcome {
     Buffer(EditorBuffer),
     Recall(EditorRecall),
+    #[cfg_attr(
+        not(any(test, target_os = "linux", target_os = "macos")),
+        allow(dead_code)
+    )]
+    CachedSelection {
+        source: Location,
+        buffer: EditorBuffer,
+        bank: Arc<recall_cache::Bank>,
+    },
 }
 
 #[derive(Clone)]
@@ -268,6 +279,7 @@ enum EditLog {
 
 struct EditWorker {
     action: Action,
+    cache_candidate: bool,
     device: Option<detection::DeviceKey>,
     stop: Arc<AtomicBool>,
     targets: Vec<LiveTarget>,
@@ -386,7 +398,7 @@ fn edit_transaction<'a, G>(
     lock: impl FnOnce() -> Result<G, String>,
     with_link: impl FnOnce(&G, RunOnLink<'a, EditOutcome>) -> Result<EditOutcome, String>,
 ) -> Result<EditOutcome, String> {
-    edit_on_session(job, stop, |run| {
+    edit_on_session(job, stop, cfg!(test), |run| {
         with_session(
             || stop.load(Ordering::Acquire),
             &job.reply_pending,
@@ -407,11 +419,17 @@ type RunEdit<'a> =
 fn edit_on_session<'a>(
     job: &'a Job,
     stop: &'a AtomicBool,
+    allow_cached: bool,
     with_session: impl FnOnce(RunEdit<'a>) -> Result<EditOutcome, String>,
 ) -> Result<EditOutcome, String> {
     let selected_from_cache = std::rc::Rc::new(std::cell::Cell::new(false));
-    let cached = match (&job.recall_authorization, &job.current, job.action) {
-        (Some(RecallAuthorization::Cached(bank)), Some(current), Action::Recall(target)) => {
+    let cached = match (
+        allow_cached,
+        &job.recall_authorization,
+        &job.current,
+        job.action,
+    ) {
+        (true, Some(RecallAuthorization::Cached(bank)), Some(current), Action::Recall(target)) => {
             Some((bank, current, target))
         }
         _ => None,
@@ -449,7 +467,11 @@ fn edit_on_session<'a>(
                         })?;
                         if let Some(buffer) = attempt {
                             selected_in_transaction.set(true);
-                            return Ok(EditOutcome::Recall(EditorRecall::Playing(buffer)));
+                            return Ok(EditOutcome::CachedSelection {
+                                source: current.channel,
+                                buffer,
+                                bank: Arc::clone(bank),
+                            });
                         }
                     }
                     let authorization = job.recall_authorization.as_ref();
@@ -590,41 +612,53 @@ fn ordered_edit(
     job: &Arc<Job>,
     stop: &Arc<AtomicBool>,
 ) -> Option<Result<EditOutcome, String>> {
-    // The shared transport only accepts the ordinary read/recall path.
-    // An editor write, cached recall or draft replay uses its existing link.
+    // The shared transport accepts reads and recall. Editor mutations and
+    // draft replay retain their existing owned path.
     if !LiveEditor::admitted_on(true, job.action.native_approval(), job.action)
         || !matches!(
             job.action,
             Action::Get | Action::Follow(_) | Action::Recall(_)
         )
-        || matches!(
-            job.recall_authorization,
-            Some(RecallAuthorization::Cached(_))
-        )
         || device.family_id != "podxt"
     {
         return None;
     }
+    let retain = matches!(
+        job.recall_authorization,
+        Some(RecallAuthorization::Cached(_))
+    );
+    let policy = EditPolicy(job.action);
+    let log = job.operation().cloned();
     let job = Arc::clone(job);
     let stop = Arc::clone(stop);
-    ingress.ordered.submit(
-        &device.attachment,
-        EditPolicy(job.action),
-        job.operation().cloned(),
-        move |session| {
-            edit_on_session(&job, &stop, |run| {
-                hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
-                    hardware_gates::run_if_unlocked(Gate::CurrentSettingsRead, || {
-                        check_session_admission(
-                            || stop.load(Ordering::Acquire),
-                            &job.reply_pending,
-                        )?;
-                        run(session)
-                    })
+    let run = move |session: &mut MidiSession<'_, &mut dyn Link>| {
+        edit_on_session(&job, &stop, retain, |run| {
+            hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
+                hardware_gates::run_if_unlocked(Gate::CurrentSettingsRead, || {
+                    check_session_admission(|| stop.load(Ordering::Acquire), &job.reply_pending)?;
+                    run(session)
                 })
             })
-        },
-    )
+        })
+    };
+    if retain {
+        ingress.ordered.submit_retained(
+            &device.attachment,
+            policy,
+            log,
+            Duration::ZERO,
+            || false,
+            move |session, _| {
+                use detection::ordered::AfterExchange;
+                run(session).map(|result| match result {
+                    EditOutcome::CachedSelection { .. } => AfterExchange::Retain(result),
+                    _ => AfterExchange::Release(result),
+                })
+            },
+        )
+    } else {
+        ingress.ordered.submit(&device.attachment, policy, log, run)
+    }
 }
 
 #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
@@ -731,6 +765,7 @@ fn platform_edit(
         job.operation(),
     );
     let _ = (EditOutcome::Buffer, EditOutcome::Recall);
+
     Err("PODxt Live editing is unavailable in this build.".into())
 }
 
@@ -773,6 +808,7 @@ impl LiveEditor {
             worker.device = None;
         }
         self.session = None;
+        self.cached_playing = None;
         self.drafts.end_attachment();
         self.replay_backups.clear();
         self.attachment_session = Arc::new(());
@@ -987,7 +1023,15 @@ impl LiveEditor {
     }
 
     pub(super) fn recall_ready(&self) -> bool {
-        self.session.is_some() && !self.needs_get
+        self.session.is_some() && !self.playing_unverified()
+    }
+
+    pub(super) fn playing_unverified(&self) -> bool {
+        self.needs_get
+            || self
+                .cached_playing
+                .as_ref()
+                .is_some_and(|(slot, bank)| bank.slot(*slot).is_none())
     }
 
     pub(super) fn needs_refresh(&self) -> bool {
@@ -1166,6 +1210,7 @@ impl LiveEditor {
             self.expire_recall_confirmation();
             return;
         }
+        let cache_candidate = matches!(recall_authorization, Some(RecallAuthorization::Cached(_)));
         let job = Arc::new(Job {
             recall_log: recall_log.clone(),
             command_log: command_log.clone(),
@@ -1245,6 +1290,7 @@ impl LiveEditor {
                 self.message = None;
                 self.worker = Some(EditWorker {
                     action,
+                    cache_candidate,
                     device: Some(device.clone()),
                     stop,
                     targets,
@@ -1281,6 +1327,7 @@ impl LiveEditor {
     ) -> Option<&EditorBuffer> {
         match result {
             Ok(buffer) => {
+                self.cached_playing = None;
                 let active = self.session.get_or_insert_with(|| ActiveEdit {
                     original: buffer.clone(),
                     current: buffer.clone(),
@@ -1347,6 +1394,32 @@ impl LiveEditor {
                     self.drafts.record_edit(active, &buffer);
                 }
                 self.completed(action, Ok(buffer))
+            }
+            Ok(EditOutcome::CachedSelection {
+                source,
+                buffer,
+                bank,
+            }) => {
+                if stopped
+                    || !bank.observes_pair(source, buffer.channel)
+                    || self.reply_pending.load(Ordering::Acquire)
+                {
+                    bank.invalidate();
+                    return self.complete_job(
+                        action, device, stopped,
+                        Err("PODxt recall evidence changed before display. Read the playing tone again.".into()),
+                        recall_log,
+                    );
+                }
+                if let Some(log) = recall_log {
+                    log.sync(Some(source), Reason::Verified, Evidence::CachedSlot);
+                    log.button(Disposition::Applied);
+                    log.operation().finished(true);
+                }
+                let channel = buffer.channel;
+                self.completed(action, Ok(buffer));
+                self.cached_playing = Some((channel, bank));
+                self.session.as_ref().map(|active| &active.current)
             }
             Ok(EditOutcome::Recall(EditorRecall::ConfirmationRequired(confirmation))) => {
                 let playing = confirmation.playing().clone();
@@ -1458,7 +1531,7 @@ impl LiveEditor {
     ) -> Result<EditorBuffer, String> {
         let buffer = match result {
             Ok(EditOutcome::Buffer(buffer)) => buffer,
-            Ok(EditOutcome::Recall(_)) => {
+            Ok(EditOutcome::Recall(_) | EditOutcome::CachedSelection { .. }) => {
                 return Err("Draft retained. Unexpected replay result.".into());
             }
             Err(error) => return Err(format!("Draft retained. {error}")),
@@ -1537,7 +1610,13 @@ impl LiveEditor {
                     return None;
                 }
                 let selection = match (&worker.action, &result) {
-                    (Action::Recall(target), Ok(EditOutcome::Recall(EditorRecall::Playing(_))))
+                    (
+                        Action::Recall(target),
+                        Ok(
+                            EditOutcome::Recall(EditorRecall::Playing(_))
+                            | EditOutcome::CachedSelection { .. },
+                        ),
+                    )
                     | (Action::Follow(target), Ok(EditOutcome::Buffer(_)))
                         if !stopped =>
                     {
@@ -2195,6 +2274,25 @@ impl LiveEditor {
                 .podxt_clicked(PodxtAction::DiscardStagedEdits)
         {
             self.discard_staged();
+        }
+    }
+
+    pub(super) fn shows_read_progress(&self) -> bool {
+        self.worker.as_ref().is_some_and(|worker| {
+            !worker.cache_candidate && worker.action.progress_label().is_some()
+        })
+    }
+
+    pub(super) fn show_cached_selection_cancel(&self, ui: &mut egui::Ui) {
+        if let Some(worker) = self.worker.as_ref().filter(|worker| worker.cache_candidate)
+            && ui
+                .add_enabled(
+                    !worker.stop.load(Ordering::Acquire),
+                    egui::Button::new("Cancel selection"),
+                )
+                .podxt_cancelled(PodxtAction::CancelChannelSwitch)
+        {
+            worker.stop.store(true, Ordering::Release);
         }
     }
 

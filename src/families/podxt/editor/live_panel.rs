@@ -36,7 +36,10 @@ pub(super) struct LivePanel {
     editor: edit::LiveEditor,
     follow: follow::Follow,
     save_ingress: Arc<detection::PodxtSaveIngress>,
+    #[cfg(test)]
     recall_observer: Option<recall_cache::Observer>,
+    #[cfg(all(test, target_os = "linux"))]
+    test_ordered_bank: bool,
     resume_live: bool,
     reveal_playing: bool,
     live_since: Option<Instant>,
@@ -510,7 +513,10 @@ impl LivePanel {
         self.follow.reset();
         self.store.detach();
         self.locker.detach(&mut self.store);
-        self.recall_observer = None;
+        #[cfg(test)]
+        {
+            self.recall_observer = None;
+        }
         self.save_ingress =
             verified.map_or_else(Arc::default, |tab| Arc::clone(&tab.device.podxt_saves));
         #[cfg(target_os = "linux")]
@@ -555,6 +561,17 @@ impl LivePanel {
         self.device.is_some()
     }
 
+    pub(super) fn playing_unverified(&self) -> bool {
+        self.editor.playing_unverified()
+    }
+
+    pub(super) fn library_needs_verification(&self) -> bool {
+        self.snapshot
+            .recall_bank
+            .as_ref()
+            .is_none_or(|bank| bank.needs_verification())
+    }
+
     pub(super) fn playing_channel(&self) -> Option<Location> {
         self.snapshot.channel
     }
@@ -568,7 +585,7 @@ impl LivePanel {
     }
 
     pub(super) fn shows_operation_progress(&self) -> bool {
-        self.worker.is_some() || self.editor.progress_label().is_some() || self.store.busy()
+        self.worker.is_some() || self.editor.shows_read_progress() || self.store.busy()
     }
 
     pub(super) fn cancel(&mut self) {
@@ -590,6 +607,7 @@ impl LivePanel {
         }
     }
 
+    #[cfg(test)]
     fn begin_recall_bank(&self, command: ReadCommand) -> Option<recall_cache::BankRead> {
         if !requires_library(command) {
             return None;
@@ -613,7 +631,7 @@ impl LivePanel {
             .device
             .clone()
             .ok_or("The PODxt Live connection changed.")?;
-        if self.busy() || !self.device_ready() || !Self::admitted(command) {
+        if self.busy() || !self.device_ready() || !self.admitted(command) {
             return Err("PODxt Live is unavailable for this read.".into());
         }
         self.follow.pause();
@@ -627,7 +645,8 @@ impl LivePanel {
             previous.library_count = None;
             previous.library_save_baseline = self.save_ingress.revision();
         }
-        let bank_read = self.begin_recall_bank(command);
+        #[cfg(target_os = "linux")]
+        let ingress = Arc::clone(&self.save_ingress);
         let snapshot = Arc::new(Mutex::new(previous));
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = Arc::clone(&stop);
@@ -640,16 +659,14 @@ impl LivePanel {
         let thread = std::thread::Builder::new()
             .name("podxt-read".into())
             .spawn(move || {
-                let result = platform_read(
-                    &endpoint,
-                    command,
-                    &worker_stop,
-                    &reply_pending,
-                    worker_acquired.as_deref(),
-                    |update| {
+                let publish = || {
+                    let stop = Arc::clone(&worker_stop);
+                    let state = Arc::clone(&worker_snapshot);
+                    let repaint = repaint.clone();
+                    move |update| {
                         let received_at = Instant::now();
-                        if !worker_stop.load(Ordering::Acquire) {
-                            let mut snapshot = worker_snapshot.lock().expect("snapshot mutex");
+                        if !stop.load(Ordering::Acquire) {
+                            let mut snapshot = state.lock().expect("snapshot mutex");
                             if command == ReadCommand::Follow
                                 && let ReadUpdate::Stored(stored) = &update
                                 && !snapshot.library.contains_key(&stored.location.address())
@@ -659,13 +676,72 @@ impl LivePanel {
                             snapshot.apply(update, received_at);
                             repaint.request_repaint();
                         }
-                    },
-                );
-                if let Some(bank_read) = bank_read.filter(|_| result.is_ok()) {
-                    let mut snapshot = worker_snapshot.lock().expect("snapshot mutex");
-                    snapshot.recall_bank = bank_read.finish(&snapshot);
+                    }
+                };
+                #[cfg(target_os = "linux")]
+                if requires_library(command) {
+                    let bank_ingress = Arc::clone(&ingress);
+                    let stop = Arc::clone(&worker_stop);
+                    let pending = Arc::clone(&reply_pending);
+                    let captured = Arc::clone(&worker_snapshot);
+                    let acquired = worker_acquired.clone();
+                    let publish = publish();
+                    // The current-tone read may have just checked close.
+                    // Give discovery time to offer its next exact receiver.
+                    let wait = Duration::from_secs(2);
+                    let ordered = ingress.ordered.submit_retained(
+                        &endpoint.attachment,
+                        ReadPolicy(command),
+                        None,
+                        wait,
+                        || worker_stop.load(Ordering::Acquire),
+                        move |session, listener| {
+                            let cancelled = || stop.load(Ordering::Acquire);
+                            hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
+                                hardware_gates::run_if_unlocked(Gate::CurrentSettingsRead, || {
+                                    hardware_gates::run_if_unlocked(Gate::FullBackupRead, || {
+                                        check_session_admission(cancelled, &pending)?;
+                                        let bank =
+                                            recall_cache::BankRead::begin(&bank_ingress, listener);
+                                        if let Some(acquired) = acquired {
+                                            acquired.store(true, Ordering::Release);
+                                        }
+                                        track_reply(&pending, |outstanding| {
+                                            podxt::read_live_tracking_reply(
+                                                session,
+                                                command,
+                                                cancelled,
+                                                outstanding,
+                                                publish,
+                                            )
+                                        })?;
+                                        let mut captured = captured.lock().expect("snapshot mutex");
+                                        captured.recall_bank =
+                                            bank.and_then(|bank| bank.finish(&captured));
+                                        use detection::ordered::AfterExchange;
+                                        Ok(if captured.recall_bank.is_some() {
+                                            AfterExchange::Retain(())
+                                        } else {
+                                            AfterExchange::Release(())
+                                        })
+                                    })
+                                })
+                            })
+                        },
+                    );
+                    if let Some(result) = ordered {
+                        repaint.request_repaint();
+                        return result;
+                    }
                 }
-                result
+                platform_read(
+                    &endpoint,
+                    command,
+                    &worker_stop,
+                    &reply_pending,
+                    worker_acquired.as_deref(),
+                    publish(),
+                )
             });
         let thread = thread.map_err(|error| format!("Could not start PODxt read: {error}"))?;
         self.message = None;
@@ -680,8 +756,11 @@ impl LivePanel {
         Ok(())
     }
 
-    fn admitted(command: ReadCommand) -> bool {
-        platform_available()
+    fn admitted(&self, command: ReadCommand) -> bool {
+        let available = platform_available();
+        #[cfg(all(test, target_os = "linux"))]
+        let available = available || self.test_ordered_bank && requires_library(command);
+        available
             && !hardware_gates::is_locked(Gate::OsDiscovery)
             && !hardware_gates::is_locked(Gate::CurrentSettingsRead)
             && (!requires_library(command) || !hardware_gates::is_locked(Gate::FullBackupRead))
@@ -712,7 +791,7 @@ impl LivePanel {
         if self.snapshot.complete_tone_bank().is_some() {
             return SyncAdmission::Complete;
         }
-        if !Self::admitted(ReadCommand::ToneBank) {
+        if !self.admitted(ReadCommand::ToneBank) {
             return SyncAdmission::Unavailable(
                 "PODxt library download is unavailable in this build.",
             );
@@ -1128,6 +1207,7 @@ impl LivePanel {
             return;
         }
         let idle = !self.busy();
+        self.editor.show_cached_selection_cancel(ui);
         if let Some(device) = &self.device {
             self.editor.show_recall_confirmation(ui, device, idle);
         }
@@ -1186,7 +1266,7 @@ impl LivePanel {
                         && !self.live_editing
                         && !self.resume_live
                         && !staged
-                        && Self::admitted(ReadCommand::Current),
+                        && self.admitted(ReadCommand::Current),
                     egui::Button::new("Live"),
                 )
                 .on_disabled_hover_text(if staged {
@@ -1275,7 +1355,7 @@ impl LivePanel {
         if !self.visible() {
             return None;
         }
-        let available = self.device_ready() && !self.busy() && Self::admitted(ReadCommand::Tuner);
+        let available = self.device_ready() && !self.busy() && self.admitted(ReadCommand::Tuner);
         let response = ui.add_enabled(available, egui::Button::new("Tuner"));
         if response.clicked() {
             if self.tuner.is_open() {
@@ -1367,7 +1447,7 @@ impl LivePanel {
             locker::View {
                 snapshot: &self.snapshot,
                 idle: idle && self.panel != Some(StagePanel::Store),
-                can_get: idle && ready && Self::admitted(ReadCommand::Library),
+                can_get: idle && ready && self.admitted(ReadCommand::Library),
                 editor_tone,
             },
             &mut self.store,
@@ -1486,7 +1566,7 @@ impl LivePanel {
                 ReadCommand::Packs,
                 ReadCommand::Globals,
             ] {
-                let enabled = self.device_ready() && !self.busy() && Self::admitted(command);
+                let enabled = self.device_ready() && !self.busy() && self.admitted(command);
                 let response = ui.add_enabled(enabled, egui::Button::new(title(command)));
                 let response = if command == ReadCommand::Current {
                     response.on_hover_text("Update the diagnostic snapshot of the current tone.")

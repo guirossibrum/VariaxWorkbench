@@ -19,7 +19,7 @@ fn edited(value: u8) -> (PodxtRequest, Vec<u8>) {
     )
 }
 
-fn fast_requests(source: Location, target: Location) -> Requests {
+pub(super) fn fast_requests(source: Location, target: Location) -> Requests {
     vec![
         identity(),
         recall_channel(source),

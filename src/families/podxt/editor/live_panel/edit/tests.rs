@@ -861,6 +861,7 @@ fn automatic_edits_hide_progress_and_success_but_keep_errors_visible() {
         (Action::Send, Some("Send edit buffer")),
     ] {
         editor.worker = Some(EditWorker {
+            cache_candidate: false,
             recall_log: None,
             command_log: None,
             control_log: None,
@@ -1235,6 +1236,7 @@ fn undo_never_queues_behind_non_control_jobs() {
         Action::Recall(sample(20, 3).channel),
     ] {
         fixture.editor.worker = Some(EditWorker {
+            cache_candidate: false,
             recall_log: None,
             command_log: None,
             control_log: None,

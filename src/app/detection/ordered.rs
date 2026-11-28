@@ -1,5 +1,5 @@
-//! One exact Linux receiver can serve one pending foreground operation.
-//! The worker keeps the rig lease until it has checked descriptor release.
+//! One exact Linux receiver serializes passive MIDI and foreground work.
+//! The worker retains the same rig lease through checked descriptor release.
 use super::AttachmentKey;
 use super::notice::{self, Notice, PodxtProgram, SaveListener};
 use line6_devices::{
@@ -18,9 +18,22 @@ use std::{
 };
 
 type MidiSession<'a, 'link> = Session<'a, &'link mut dyn Link>;
-type Complete = Box<dyn FnOnce(Release)>;
-type Work = Box<dyn FnOnce(Option<MidiSession<'_, '_>>) -> Complete + Send>;
+type Complete = Box<dyn FnOnce(CompletionBoundary)>;
+type Run =
+    Box<dyn FnOnce(Option<(&mut MidiSession<'_, '_>, &SaveListener)>) -> (Complete, bool) + Send>;
+
+struct Work {
+    monitor_input: bool,
+    run: Run,
+}
+
 type Offer = (AttachmentKey, SyncSender<Work>);
+type WorkResult<T> = mpsc::Receiver<Option<Result<T, String>>>;
+
+pub(in crate::editor) enum AfterExchange<T> {
+    Retain(T),
+    Release(T),
+}
 
 #[derive(Debug, Default)]
 pub(in crate::editor) struct Dispatch {
@@ -38,43 +51,115 @@ impl Dispatch {
         log: Option<variax_workbench::session_log::Operation>,
         run: impl FnOnce(&mut MidiSession<'_, '_>) -> Result<T, String> + Send + 'static,
     ) -> Option<Result<T, String>> {
-        let mut offer = self.offer.lock().expect("ordered PODxt offer");
-        if offer.as_ref().is_none_or(|(key, _)| key != attachment) {
-            return None;
-        }
-        let (_, send) = offer.take().expect("matching PODxt offer");
-        let (result, receive) = mpsc::channel();
-        let work = Box::new(move |session: Option<MidiSession<'_, '_>>| -> Complete {
-            let outcome = session.map(|session| {
-                let mut quiet = Quiet;
-                let mut operation = log.clone();
-                let logger: &mut dyn line6_devices::session::Log =
-                    operation.as_mut().map_or(&mut quiet, |log| log);
-                run(&mut session.continue_with(&Foreground(policy), logger))
-            });
-            Box::new(move |release| {
-                if outcome.is_some()
-                    && let Some(log) = log
-                {
-                    log.checked_release(release.result.is_ok(), release.elapsed);
-                }
-                let outcome = match (outcome, release.result.and(release.continuity)) {
-                    (outcome, Ok(())) => outcome,
-                    (Some(Err(error)), Err(terminal)) => Some(Err(format!("{error} {terminal}"))),
-                    (_, Err(terminal)) => Some(Err(terminal)),
-                };
-                let _ = result.send(outcome);
-            })
+        let (work, receive) = Self::work(false, policy, log, |session, _| {
+            run(session).map(AfterExchange::Release)
         });
-        if send.try_send(work).is_err() {
-            return None;
+        self.send_and_receive(attachment, work, receive, Duration::ZERO, || false)
+    }
+
+    /// Retain the descriptor on a successful exchange. The listener passed
+    /// to the callback owns this session's exact save observation window.
+    pub(in crate::editor) fn submit_retained<T: Send + 'static>(
+        &self,
+        attachment: &AttachmentKey,
+        policy: impl GatePolicy + Send + 'static,
+        log: Option<variax_workbench::session_log::Operation>,
+        await_offer: Duration,
+        cancelled: impl Fn() -> bool,
+        run: impl FnOnce(&mut MidiSession<'_, '_>, &SaveListener) -> Result<AfterExchange<T>, String>
+        + Send
+        + 'static,
+    ) -> Option<Result<T, String>> {
+        let (work, receive) = Self::work(true, policy, log, run);
+        self.send_and_receive(attachment, work, receive, await_offer, cancelled)
+    }
+
+    fn work<T: Send + 'static>(
+        monitor_input: bool,
+        policy: impl GatePolicy + Send + 'static,
+        log: Option<variax_workbench::session_log::Operation>,
+        run: impl FnOnce(&mut MidiSession<'_, '_>, &SaveListener) -> Result<AfterExchange<T>, String>
+        + Send
+        + 'static,
+    ) -> (Work, WorkResult<T>) {
+        let (result, receive) = mpsc::channel();
+        let run = Box::new(
+            move |active: Option<(&mut MidiSession<'_, '_>, &SaveListener)>| {
+                let outcome = active.map(|(session, saves)| {
+                    let mut quiet = Quiet;
+                    let mut operation = log.clone();
+                    let logger: &mut dyn line6_devices::session::Log =
+                        operation.as_mut().map_or(&mut quiet, |log| log);
+                    session.exchange(&Foreground(policy), logger, |exchange| run(exchange, saves))
+                });
+                let retain = matches!(&outcome, Some(Ok(AfterExchange::Retain(_))));
+                let outcome = outcome.map(|result| {
+                    result.map(|after| match after {
+                        AfterExchange::Retain(value) | AfterExchange::Release(value) => value,
+                    })
+                });
+                let complete: Complete = Box::new(move |boundary| {
+                    let checked = match boundary {
+                        CompletionBoundary::Retained => Ok(()),
+                        CompletionBoundary::Released(release) => {
+                            if outcome.is_some()
+                                && let Some(log) = log
+                            {
+                                log.checked_release(release.result.is_ok(), release.elapsed);
+                            }
+                            release.result.and(release.continuity)
+                        }
+                    };
+                    let outcome = match (outcome, checked) {
+                        (outcome, Ok(())) => outcome,
+                        (Some(Err(error)), Err(terminal)) => {
+                            Some(Err(format!("{error} {terminal}")))
+                        }
+                        (_, Err(terminal)) => Some(Err(terminal)),
+                    };
+                    let _ = result.send(outcome);
+                });
+                (complete, retain)
+            },
+        );
+        (Work { monitor_input, run }, receive)
+    }
+
+    fn send_and_receive<T>(
+        &self,
+        attachment: &AttachmentKey,
+        work: Work,
+        receive: WorkResult<T>,
+        await_offer: Duration,
+        cancelled: impl Fn() -> bool,
+    ) -> Option<Result<T, String>> {
+        let deadline = Instant::now() + await_offer;
+        loop {
+            if cancelled() {
+                return None;
+            }
+            {
+                let mut offer = self.offer.lock().expect("ordered PODxt offer");
+                if offer.as_ref().is_some_and(|(key, _)| key == attachment) {
+                    let (_, send) = offer.take().expect("matching PODxt offer");
+                    send.try_send(work).ok()?;
+                    break;
+                }
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(20));
         }
-        drop(offer);
         receive.recv().unwrap_or_else(|_| {
             Some(Err(
-                "The shared PODxt receiver stopped before checking release.".into(),
+                "The shared PODxt receiver stopped before validating the operation.".into(),
             ))
         })
+    }
+
+    fn advertise(&self, attachment: &AttachmentKey, send: &SyncSender<Work>) {
+        *self.offer.lock().expect("ordered PODxt offer") = Some((attachment.clone(), send.clone()));
     }
 
     pub(super) fn clear(&self) {
@@ -114,7 +199,7 @@ impl GatePolicy for Passive {
     }
 }
 
-// Keep the capability limited to playing-tone reads and ordinary recall,
+// Limit the descriptor to PODxt reads and channel recall,
 // even if another caller supplies a policy with more operations open.
 struct Foreground<P>(P);
 
@@ -177,6 +262,11 @@ impl ReceiveObserver for Observe<'_> {
     }
 }
 
+enum CompletionBoundary {
+    Retained,
+    Released(Release),
+}
+
 struct Release {
     result: Result<(), String>,
     elapsed: Duration,
@@ -191,15 +281,33 @@ pub(super) struct Receiver<'a> {
 }
 
 impl Receiver<'_> {
-    /// Consume the shared descriptor once so success is private until checked
-    /// release, including when the passive lease yields to Variax.
+    /// Own the descriptor across retained exchanges, then close it before
+    /// handing the rig back. Ordinary work is acknowledged after checked close.
     pub(super) fn run<L: Link>(
+        self,
+        link: L,
+        cancelled: impl Fn() -> bool,
+        yield_requested: impl Fn() -> bool,
+        revalidate: impl Fn() -> Result<(), String>,
+        finish: impl FnOnce(L) -> Result<(), String>,
+    ) -> Vec<Notice> {
+        self.run_with_idle(link, cancelled, yield_requested, revalidate, finish, || {
+            Ok(false)
+        })
+    }
+
+    /// A checked idle job may use the existing rig lease while this exact
+    /// descriptor stays open. The caller decides when it is due and reports
+    /// whether it ran. Revalidate the attachment and sample any enabled input
+    /// loss counter before accepting more work through the retained observer.
+    pub(super) fn run_with_idle<L: Link>(
         self,
         mut link: L,
         cancelled: impl Fn() -> bool,
         yield_requested: impl Fn() -> bool,
         revalidate: impl Fn() -> Result<(), String>,
         finish: impl FnOnce(L) -> Result<(), String>,
+        mut idle: impl FnMut() -> Result<bool, String>,
     ) -> Vec<Notice> {
         let stopping = || cancelled() || yield_requested();
         let _withdraw = Withdraw(self.dispatch);
@@ -214,14 +322,9 @@ impl Receiver<'_> {
             .with_receive_observer(&observe);
         session.log_packets = false;
         let (send, receive) = mpsc::sync_channel(1);
+        if !stopping() && self.saves.covers_stream() && !self.pending_reply.load(Ordering::Acquire)
         {
-            let mut offer = self.dispatch.offer.lock().expect("ordered PODxt offer");
-            if !stopping()
-                && self.saves.covers_stream()
-                && !self.pending_reply.load(Ordering::Acquire)
-            {
-                *offer = Some((self.attachment.clone(), send));
-            }
+            self.dispatch.advertise(self.attachment, &send);
         }
 
         let (complete, continuity) = loop {
@@ -236,20 +339,34 @@ impl Receiver<'_> {
                     || stopping()
                     || !self.saves.covers_stream()
                     || self.pending_reply.load(Ordering::Acquire)
+                    || work.monitor_input && session.monitor_receive_continuity().is_err()
                 {
                     session.receive_gap();
-                    break (Some(work(None)), admission);
+                    break (Some((work.run)(None).0), admission);
                 }
                 observe.passive.set(false);
-                let complete = work(Some(session));
-                // A Variax request waits for the current transaction. A
-                // revoked attachment cannot publish an otherwise good result.
+                let (complete, retain) = (work.run)(Some((&mut session, self.saves)));
+                // A revoked attachment cannot publish an otherwise good result.
                 let continuity = if cancelled() || !self.saves.is_current() {
                     Err("The shared PODxt attachment was revoked.".into())
                 } else {
                     revalidate()
                 };
-                break (Some(complete), continuity);
+                if !retain || continuity.is_err() {
+                    break (Some(complete), continuity);
+                }
+                if stopping()
+                    || !self.saves.covers_stream()
+                    || !observe.presence.borrow().is_empty()
+                    || self.pending_reply.load(Ordering::Acquire)
+                    || session.monitor_receive_continuity().is_err()
+                {
+                    break (Some(complete), Err("PODxt receive coverage ended before confirmation. Read the playing tone again.".into()));
+                }
+                observe.passive.set(true);
+                self.dispatch.advertise(self.attachment, &send);
+                complete(CompletionBoundary::Retained);
+                continue;
             }
             match session.poll(Duration::from_millis(20)) {
                 Ok(Some(events)) => {
@@ -269,11 +386,24 @@ impl Receiver<'_> {
                     break (None, Ok(()));
                 }
             }
+            if !stopping() && self.saves.covers_stream() {
+                let checked = idle().and_then(|ran| {
+                    if ran {
+                        session.check_receive_continuity()?;
+                        revalidate()?;
+                    }
+                    Ok(())
+                });
+                if let Err(error) = checked {
+                    session.receive_gap();
+                    break (None, Err(error));
+                }
+            }
         };
         self.dispatch.withdraw();
         // A submission can race the last passive read. Reject it only after
         // releasing the rig descriptor, so fallback cannot overtake cleanup.
-        let complete = complete.or_else(|| receive.try_recv().ok().map(|work| work(None)));
+        let complete = complete.or_else(|| receive.try_recv().ok().map(|work| (work.run)(None).0));
         self.release(
             link,
             finish,
@@ -299,11 +429,11 @@ impl Receiver<'_> {
         }
         let released = result.is_ok() && continuity.is_ok();
         if let Some(complete) = complete {
-            complete(Release {
+            complete(CompletionBoundary::Released(Release {
                 result,
                 elapsed: started.elapsed(),
                 continuity,
-            });
+            }));
         }
         if released { notices } else { Vec::new() }
     }
@@ -323,6 +453,27 @@ pub(in crate::editor) fn run_fixture<L: Link>(
     yield_requested: impl Fn() -> bool,
     finish: impl FnOnce(L) -> Result<(), String>,
 ) {
+    run_fixture_with_idle(
+        attachment,
+        ingress,
+        pending_reply,
+        link,
+        yield_requested,
+        finish,
+        || Ok(false),
+    );
+}
+
+#[cfg(test)]
+pub(in crate::editor) fn run_fixture_with_idle<L: Link>(
+    attachment: &AttachmentKey,
+    ingress: &std::sync::Arc<super::PodxtSaveIngress>,
+    pending_reply: &AtomicBool,
+    link: L,
+    yield_requested: impl Fn() -> bool,
+    finish: impl FnOnce(L) -> Result<(), String>,
+    idle: impl FnMut() -> Result<bool, String>,
+) {
     let saves = ingress.begin();
     Receiver {
         attachment,
@@ -330,7 +481,7 @@ pub(in crate::editor) fn run_fixture<L: Link>(
         saves: &saves,
         pending_reply,
     }
-    .run(link, || false, yield_requested, || Ok(()), finish);
+    .run_with_idle(link, || false, yield_requested, || Ok(()), finish, idle);
 }
 
 #[cfg(test)]

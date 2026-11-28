@@ -63,49 +63,56 @@ requires independent evidence. The synchronized destination path in
 Change on the tone bank. PODxt Live uses offset 0. Unsynchronized in-memory
 copies follow a separate edit-buffer path in the original application.
 
-Workbench's scripted path starts with a checked addressed download of all 128
-tones, while a simulated observer covers the same attachment. The proof binds
-each addressed dump to the corresponding save epoch and uninterrupted
-observation window. Each accepted sidebar selection sends exactly six
-requests in order. It sends identity, global 17, global 28, Program Change,
-global 17, and global 28.
-The reply waits are bounded. The existing 400 ms channel-load interval is
-used to receive MIDI before probing the destination. The app publishes the
-cached bytes after validated channel and clean replies and checked release.
-Observed relevant saves, coverage gaps, replacement, and a changed source
-take the addressed checked path before any switch. After a Program Change,
-failed validation requires a checked refresh, and failed checked release
-requires reconnecting. Exact outgoing edits and preexisting session drafts
-use the existing draft workflow.
+On Linux, the startup reader can download 128 addressed tones through the
+exact-generation PODxt Live 3.01 ALSA receiver. It binds the bytes for each
+slot to that receiver's save window. The same descriptor, MIDI assembler,
+observer and rig lease remain in use between selections. The adapter checks
+ALSA input overrun counts before sends and after reads. A positive count or
+a failed status check prevents using the retained observation. The stream
+also ends on framing loss, detach, an attachment change or a handoff which
+closes the descriptor. A reopened endpoint needs a new covered download to
+provide the same proof.
 
-Native enablement requires independent evidence for each route.
+When both slots are proved and the last known playing model matches the
+saved source, the request sequence is identity, global 17, global 28,
+Program Change, global 17, global 28. The existing bounded 400 ms load
+interval receives MIDI before the destination probes. Preset settings for
+the stage come from the downloaded destination. The app confirms channel,
+edited state, generation and coverage before publishing the selection.
+The stage shows “Select channel…” during confirmation. The Linux sidebar
+script takes the managed startup download path and clicks 2B, then 2A.
+It checks all 129 startup requests and the subsequent two groups of six,
+with zero addressed tone, edit-buffer or bank dumps and zero stores in
+the switch interval.
 
-- **Linux ALSA raw MIDI.** `src/app/detection/identity.rs::listen` opens a
-  read-only descriptor per detection batch and closes it at the end. It yields
-  the passive rig lock for foreground work, including Variax traffic. The PODxt
-  library reader uses `with_verified_platform_link`; Linux checks USB path
-  and address there and uses a separate ordinary raw MIDI link. Recall uses
-  `RawMidiAttachment::select_podxt_live`, a borrowed `ScopedRawMidiLink`,
-  and its checked `finish`. The patch boundary is the passive reader,
-  addressed bank reader and checked recall adapter. A shared ordered receiver
-  must preserve save observation across those ownership changes or prove
-  replay/catch-up for the exact USB generation. The addressed reader must
-  collect its slot proof while covered and report checked close. Merely
-  reopening the same ALSA endpoint leaves the gap.
-- **macOS direct USB MIDI, interface 0.** The macOS receive audit below
-  traces the exact opener, the checked fallback and the transfer contract
-  needed to share the receiver.
+A save affecting either slot or a gap makes the relevant bytes ineligible.
+The sidebar identifies downloaded names that need verification and uses the
+existing addressed recall and checked close. A dirty or changing source
+uses the existing outgoing-draft and confirmation path. If verification
+fails after a Program Change, the app keeps the last verified snapshot,
+marks it for resync and requires a checked playing-tone read. It sends no
+second Program Change. An outstanding reply or a failed close requires
+reconnection. An independent Variax operation still takes the shared rig
+after checked close. If the guitar startup sweep or Follow takes the rig
+after the PODxt download, the sidebar uses the checked fallback until a
+covered download is available. A complete retained RAM library is still
+usable as a list of downloaded names in that case.
 
-For each platform, verify the actual global reply framing, global 17's
-independent post-switch index, and global 28's behavior for clean selection,
-physical and app edits, edits restored to their original values, saves, and
-concurrent changes. Verify delivery of addressed save notifications and the
-behavior of the receiver on loss, yield, and replacement. After a
-coverage gap, establish freshness with replay and catch-up or acquire
-new addressed proof under a covered link. The scripted tests establish
-the app protocol and fallback behavior. Native shortcut admission stays closed
-and the physical Linux and macOS runs remain pending.
+Linux owner acceptance needs the physical 2A → 2B → 2A transition and a
+normal sidebar operation capture showing one Program Change per switch,
+global 17 matching the hardware, reliable global 28 on clean and dirty
+buffers, and no dumps in the switch interval. It also needs evidence of
+save notification delivery on the same descriptor, ALSA loss reporting,
+and fallback when the rig is yielded or the attachment is replaced. The
+headless scripts exercise these decisions with synthetic MIDI. The kernel
+status ABI check covers the local x86-64 headers. Native operation remains
+unverified.
 
+macOS uses its checked fallback. Its interrupt-completion prerequisite is
+tracked separately below. It needs verified callback ownership, ordered
+receive or explicit gaps through handoff, and independent native evidence
+for channel and edited-state replies.
+[Owner acceptance](https://github.com/guirossibrum/VariaxWorkbench/issues/242#issuecomment-7242058846)
 
 ### macOS ordered receive audit
 
@@ -187,3 +194,75 @@ The actual sidebar transcript requests addressed data, confirms readback
 and waits for checked close before publishing. The tests model the
 completion race and the checked fallback offline. The rig timing and
 reliable global 17/28 replies still require physical evidence.
+
+
+### macOS interrupt completion prototype
+
+The [USB transport prototype](../crates/line6-devices/src/transport/usb/interrupt.rs)
+is compiled in the device tests. Its scripted backend receives the existing
+PODxt interface-0 endpoint and packet size. One ticket at a time owns the
+interrupt read. A scheduler deadline leaves that ticket and the MIDI
+assembler in place. Only a matching terminal completion retires the ticket.
+Successful short or empty packets use the actual count. Where a timeout or
+cancellation has a trustworthy count, the counted prefix is delivered before
+a gap. Cancellation, detachment, invalid counts, stale callbacks and backend
+failures end coverage. Once coverage is lost, a late callback can retire an
+outstanding read, but it cannot repair freshness. The tests use the existing
+PODxt status normalization and MIDI assembler to reconstruct a split save,
+and model discarding incomplete framing at a gap.
+
+The shortest native path is a private async adapter inside
+`transport/usb`, using the exact-generation `open_ready_attachment` link
+and its existing rig borrow. It can use `DeviceHandle::as_raw`,
+`DeviceHandle::context` and the vendored `rusb::ffi` bindings. Allocate one
+interrupt transfer and a stable buffer and callback record, then submit with
+a zero **transfer** timeout. Drive the existing libusb context with bounded
+**event** waits. Unrelated events can return early, so wait until this
+transfer publishes a completion or the scheduler's deadline is reached.
+Callback state must be synchronized because another event handler on the
+global context can dispatch it. Copy the status and signed `actual_length`
+from the terminal callback into the record and check the count against the
+buffer before use. The synchronous C API can return the count but cannot
+leave the same transfer in flight when a scheduler wait expires.
+[*Rust handle*](../third_party/usb/rusb-0.9.4/src/device_handle.rs),
+[*libusb bindings*](../third_party/usb/libusb1-sys-0.7.0/src/lib.rs),
+[*event and transfer handling*](../third_party/usb/libusb1-sys-0.7.0/libusb/libusb/io.c)
+
+Darwin interrupt submission uses `ReadPipeAsync`. Cancellation uses
+`AbortPipe` for the whole endpoint, so use one outstanding receive on that
+pipe. A queued cancel or a `NOT_FOUND` result leaves the transfer owned
+until its terminal callback has been accounted for. Darwin credits lengths
+for IOKit success, underrun and transaction timeout. A libusb timeout flag
+can replace the success status after bytes were credited. A zero
+`actual_length` on an aborted or timed-out status is insufficient evidence
+of continuity. Detach, stall, overflow and other errors make the buffer
+unsuitable for ordered ingress in this adapter.
+[*Darwin backend*](../third_party/usb/libusb1-sys-0.7.0/libusb/libusb/os/darwin_usb.c)
+
+Stop submissions before requesting cancel. Drive completion while retaining
+the transfer, callback record, claimed link and rig lock. Observe the
+terminal result and wait for callback access to end before freeing the
+transfer and invoking the existing checked `finish`. An event-pump error,
+cancellation error, or drain deadline without a terminal callback provides
+no evidence that the native resources can be released. The prototype
+rejects checked release in that state. Native ownership on abandonment
+still needs implementation and verification. The Linux fixture verifies
+that the existing rig lock stays held through terminal drain and checked
+release. Once the link is released, subsequent observation starts a new
+epoch.
+[*Checked release*](../crates/line6-devices/src/transport/usb.rs),
+[*Rig lock*](../crates/line6-devices/src/device_lock.rs)
+
+Run the scripted completion cases offline:
+
+```sh
+cargo test --offline --all-features --manifest-path crates/line6-devices/Cargo.toml \
+  transport::usb::interrupt::tests
+```
+
+The prototype uses synthetic completions and does not call libusb. This
+checkpoint verifies the Rust state machine on Linux and traces the pinned
+Darwin source. Building the USB-enabled Apple silicon target requires an
+Apple SDK. Native callback lifetime, timing, checked release and physical
+save continuity remain unverified. The product continues to use its
+existing Follow, read and recall routes with native cache admission closed.

@@ -53,7 +53,7 @@ struct SaveState {
     slots: BTreeMap<u16, u64>,
 }
 
-// These freshness proofs are exercised offline. Native cache admission remains closed.
+// These proofs bind addressed bytes to an uninterrupted listener window.
 #[cfg(feature = "usb")]
 #[allow(dead_code)]
 pub(in crate::editor) struct SavedSlotRefresh {
