@@ -1019,6 +1019,55 @@ fn revoked_linux_poll_discards_proof_and_latches_an_unchecked_release() {
 }
 
 #[test]
+fn failed_podxt_release_keeps_the_worker_route_and_suspends_detection() {
+    use variax_workbench::session_log::{SessionLog, Severity};
+
+    let folder = tempfile::tempdir().unwrap();
+    let (log, guard) = SessionLog::open(Some(folder.path().to_owned()), Severity::Trace);
+    let trace = TraceOperation::with_log(&log, Endpoint::Workbench);
+
+    for (kind, registry_id, outcome) in [
+        (JobKind::Initial, None, Outcome::PodIdentityReleaseFailed),
+        (
+            JobKind::Initial,
+            Some(30),
+            Outcome::PodIdentityReleaseFailed,
+        ),
+        (JobKind::Listen, Some(30), Outcome::ListenerCleanupFailed),
+    ] {
+        let (mut service, _, job, now) = in_flight_with_registry(kind, registry_id);
+        service.set_trace_root(&trace);
+        let worker_trace = service.trace_identity(&job);
+        service.worker =
+            Some(Worker::start_traced(job.clone(), worker_trace, move |_, _| outcome).unwrap());
+        await_worker(&service);
+        service.finish_worker(now);
+        let bridge = service.bridge_mut(&job.attachment).unwrap();
+        assert!(bridge.suspended);
+        assert!(bridge.pod.is_none());
+        assert!(bridge.queued.is_none());
+    }
+
+    drop(guard);
+    let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let records: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|event: &serde_json::Value| event["outcome"] == "cleanup_failed")
+        .collect();
+    assert_eq!(records.len(), 3, "{text}");
+    for (event, route) in records.iter().zip([
+        "linux_podxt_raw_midi",
+        "mac_usb_interrupt",
+        "mac_podxt_interrupt",
+    ]) {
+        assert_eq!(event["route"], route);
+        assert_eq!(event["endpoint"], "podxt");
+    }
+    assert!(!text.contains("1-1"));
+}
+
+#[test]
 fn failed_linux_listener_release_disables_the_identity_fallback() {
     let (mut service, _, mut job, now) = in_flight_with_registry(JobKind::PollLinuxGuitar, None);
     let bridge = service.bridge_mut(&job.attachment).unwrap();

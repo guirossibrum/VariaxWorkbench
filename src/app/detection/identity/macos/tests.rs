@@ -197,13 +197,7 @@ fn pod_startup_classifies_only_empty_receive_as_silence_after_release() {
         let outcome = rig.run(JobKind::Initial);
         match fail_finish {
             None => assert!(matches!(outcome, Outcome::MacPodSilent)),
-            Some(_) => assert!(matches!(
-                outcome,
-                Outcome::Finished {
-                    guitar: Guitar::CleanupFailed,
-                    ..
-                }
-            )),
+            Some(_) => assert!(matches!(outcome, Outcome::PodIdentityReleaseFailed)),
         }
         rig.assert_pod_only(&[200]);
     }
@@ -524,13 +518,17 @@ fn failed_release_prevents_the_next_open_or_a_verified_result() {
             fail_finish: Some(side),
             ..Default::default()
         };
-        assert!(matches!(
-            rig.run(JobKind::Initial),
-            Outcome::Finished {
-                guitar: Guitar::CleanupFailed,
-                ..
-            }
-        ));
+        let outcome = rig.run(JobKind::Initial);
+        match side {
+            Interface::Podxt => assert!(matches!(outcome, Outcome::PodIdentityReleaseFailed)),
+            Interface::Variax => assert!(matches!(
+                outcome,
+                Outcome::Finished {
+                    guitar: Guitar::CleanupFailed,
+                    ..
+                }
+            )),
+        }
         assert_eq!(
             rig.events
                 .borrow()

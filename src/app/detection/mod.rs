@@ -508,6 +508,16 @@ impl Bridge {
                 self.pod = None;
                 self.status = "PODxt Live interface 0 identity request sent. No reply in three seconds. USB release completed.".into();
             }
+            Outcome::PodIdentityReleaseFailed => {
+                self.running = None;
+                self.waiting_for_other_process = false;
+                self.pod = None;
+                self.guitar = None;
+                self.queued = None;
+                self.suspended = true;
+                self.status =
+                    "PODxt Live identity connection release could not be verified.".into();
+            }
             Outcome::UnverifiedPod(notice) => {
                 self.running = None;
                 self.waiting_for_other_process = false;
@@ -1543,7 +1553,10 @@ impl DetectionService {
                 },
             );
             if linux_guitar_watch::needs_cleanup(&outcome)
-                || matches!(outcome, Outcome::ListenerCleanupFailed)
+                || matches!(
+                    outcome,
+                    Outcome::ListenerCleanupFailed | Outcome::PodIdentityReleaseFailed
+                )
             {
                 diagnostics::record(&trace, &job, ConnectionOutcome::CleanupFailed);
             }
@@ -1661,7 +1674,7 @@ impl DetectionService {
                 bridge.queued = Some(job.kind);
                 self.next_mac_identity = Some(now + MAC_DISCOVERY_INTERVAL);
             }
-            Outcome::UnverifiedPod(_) => {
+            Outcome::UnverifiedPod(_) | Outcome::PodIdentityReleaseFailed => {
                 bridge.queued = None;
                 bridge.complete(&job, outcome, &mut self.generation);
             }

@@ -321,24 +321,45 @@ fn cancellation_keeps_independent_checked_close_error() {
     let rig = fixture.lock();
     let (port, peer) = pair();
     let opened = Cell::new(false);
-    let error = ScopedRawMidiLink::open_with(
-        &selection(),
-        &rig,
-        || opened.get(),
-        || Ok(identity()),
-        |_| {
-            opened.set(true);
-            Ok(port)
+    use crate::session::{Outcome, with_observer};
+    use std::{cell::RefCell, rc::Rc};
+
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let observed = events.clone();
+    let error = with_observer(
+        Rc::new(move |event| observed.borrow_mut().push(event)),
+        || {
+            ScopedRawMidiLink::open_with(
+                &selection(),
+                &rig,
+                || opened.get(),
+                || Ok(identity()),
+                |_| {
+                    opened.set(true);
+                    Ok(port)
+                },
+                |_| panic!("cancellation already requested"),
+                |port| {
+                    fixture.assert_locked();
+                    close_once(port)?;
+                    Err(io::Error::from_raw_os_error(libc::EIO))
+                },
+            )
+            .err()
+            .unwrap()
         },
-        |_| panic!("cancellation already requested"),
-        |port| {
-            fixture.assert_locked();
-            close_once(port)?;
-            Err(io::Error::from_raw_os_error(libc::EIO))
-        },
-    )
-    .err()
-    .unwrap();
+    );
+    let facts = events.borrow();
+    assert_eq!(facts.len(), 2);
+    assert_eq!(facts[0].outcome, Outcome::Started);
+    assert_eq!(facts[1].outcome, Outcome::Failed);
+    assert!(facts[1].duration.is_some());
+    assert!(facts.iter().all(|event| {
+        event.route == RouteClass::LinuxPodxtRawMidi
+            && event.stage == Stage::Release
+            && event.request.is_none()
+            && event.reply_kind.is_none()
+    }));
     assert!(matches!(error.failure, RawMidiOpenFailure::Cancelled));
     assert!(error.to_string().contains("checked close failed"));
     let cleanup = error.cleanup.unwrap();
