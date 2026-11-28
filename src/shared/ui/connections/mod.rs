@@ -5,7 +5,7 @@ use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
 mod view;
-pub use view::{Action, show, show_startup};
+pub use view::{Action, show, show_observing_close, show_startup};
 
 #[cfg(test)]
 mod tests;

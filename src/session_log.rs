@@ -119,6 +119,7 @@ pub enum ShellAction {
     RetryDownload,
     ShowSyncProgress,
     HideSyncProgress,
+    CloseSyncProgress,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]

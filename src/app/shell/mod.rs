@@ -1029,12 +1029,17 @@ impl Workbench {
 
     fn connection_window(&mut self, ctx: &egui::Context) {
         let was_hidden = self.connections.progress_hidden();
-        let action = connections::show(
+        let mut closed = false;
+        let action = connections::show_observing_close(
             ctx,
             &mut self.connections,
             Instant::now(),
             connection_artwork,
+            || closed = true,
         );
+        if closed {
+            self.shell_button(ShellAction::CloseSyncProgress, "", Disposition::Applied);
+        }
         // Only the Hide progress button can set this flag. Automatic
         // completion and dismissals clear it and produce no UI event.
         if !was_hidden && self.connections.progress_hidden() {

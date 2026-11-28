@@ -3146,3 +3146,78 @@ fn logging_manual_detect_cancel_does_not_schedule_a_scan_on_the_fake_source() {
         assert_eq!(record["endpoint"], "workbench");
     }
 }
+
+#[test]
+fn logging_progress_close_records_only_the_enabled_manual_click() {
+    use super::super::shell_tests::session_log::shell_records;
+    use connections::{Attachment, COMPLETE_PAUSE, Detection, Device, Verification};
+    use variax_workbench::session_log::{SessionLog, Severity};
+
+    let (ctx, mut app, source) = fixture();
+    let root = tempfile::tempdir().unwrap();
+    let (log, guard) = SessionLog::open(Some(root.path().join("logs")), Severity::Trace);
+    app.session_log_panel.use_log(log.clone());
+    app.next_detection = Instant::now() + Duration::from_secs(60);
+
+    assert!(app.connections.begin_detection());
+    app.connections
+        .report_diagnostic("Fixture diagnostic".into());
+    frame(&ctx, &mut app, vec![]);
+    click_sync_label(&ctx, &mut app, "Close");
+    assert!(has_label(
+        &frame(&ctx, &mut app, vec![]).shapes,
+        "Device connections"
+    ));
+
+    app.connections.detection(Detection::Complete);
+    click_sync_label(&ctx, &mut app, "Close");
+    assert!(!has_label(
+        &frame(&ctx, &mut app, vec![]).shapes,
+        "Device connections"
+    ));
+
+    let attachment = Attachment {
+        device: 1,
+        generation: 1,
+    };
+    app.connections.arrived(
+        attachment,
+        Device {
+            name: "Fixture device".into(),
+            artwork: None,
+            offline_editor: None,
+            upstream: None,
+        },
+    );
+    app.connections.verified(attachment, Verification::Verified);
+    let read = app
+        .connections
+        .started(attachment, 1.try_into().unwrap())
+        .unwrap();
+    app.connections.finished(read, Ok(()));
+    let completed = frame(&ctx, &mut app, vec![]);
+    assert!(has_label(&completed.shapes, "Model Sync Complete"));
+    std::thread::sleep(COMPLETE_PAUSE);
+
+    for _ in 0..3 {
+        assert!(!has_label(
+            &frame(&ctx, &mut app, vec![]).shapes,
+            "Device connections"
+        ));
+    }
+    assert_eq!(source.0.borrow().reads, 0);
+    assert!(source.0.borrow().completed.is_empty());
+
+    drop(guard);
+    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let records = shell_records(&text);
+    assert_eq!(records.len(), 1, "{text}");
+    let close = &records[0];
+    assert_eq!(close["category"], "ui");
+    assert_eq!(close["severity"], "TRACE");
+    assert_eq!(close["action"]["id"], "close_sync_progress");
+    assert_eq!(close["action"]["input"], "button");
+    assert_eq!(close["disposition"], "applied");
+    assert_eq!(close["endpoint"], "workbench");
+    assert!(!text.contains("\"category\":\"transport\""));
+}
