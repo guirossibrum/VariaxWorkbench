@@ -4,6 +4,7 @@ use super::super::detection::AttachmentKey;
 use super::super::detection::MAC_DISCOVERY_INTERVAL;
 use super::super::tabs::{Connection, DeviceEvent};
 use super::*;
+use variax_workbench::session_log::{ConnectionOutcome, ConnectionRoute, ConnectionStage};
 use variax_workbench::ui::{chrome, theme};
 
 #[cfg(target_os = "macos")]
@@ -34,6 +35,13 @@ impl Workbench {
             {
                 let reason = variax_workbench::offline_device_notice()
                     .unwrap_or(chrome::DETECTION_UNAVAILABLE);
+                self.inventory_refresh
+                    .startup(self.session_log_panel.log())
+                    .connection(
+                        ConnectionRoute::Unspecified,
+                        ConnectionStage::Startup,
+                        ConnectionOutcome::Unavailable,
+                    );
                 self.connections
                     .detection(connections::Detection::Unavailable(reason.into()));
             }
@@ -47,6 +55,7 @@ impl Workbench {
     }
 
     fn request_detection(&mut self, ctx: &egui::Context, scan: Scan) {
+        self.inventory_refresh.startup(self.session_log_panel.log());
         self.inventory_refresh.request(scan);
         self.connections.begin_detection();
         self.poll_inventory(ctx);
@@ -108,7 +117,7 @@ impl Workbench {
     pub(super) fn apply_device_event(&mut self, tab: TabId, event: DeviceEvent) {
         let (key, identity_miss) = match event {
             DeviceEvent::GuitarDisconnected(key) => (key, None),
-            DeviceEvent::FollowIdentityMiss(key, reason) => (key, Some(reason)),
+            DeviceEvent::FollowIdentityMiss(key, reason, trace) => (key, Some((reason, trace))),
             DeviceEvent::GuitarCleanupWarning {
                 attachment,
                 message,
@@ -133,12 +142,13 @@ impl Workbench {
             return;
         }
         if let Some(devices) = self.detection.as_mut().and_then(|service| {
-            if let Some(reason) = identity_miss {
+            if let Some((reason, trace)) = identity_miss {
                 service.report_guitar_identity_miss(
                     &key,
                     registry::DEVICE_PROFILES,
                     Instant::now(),
                     reason,
+                    &trace,
                 )
             } else {
                 service.report_guitar_disconnect(&key, registry::DEVICE_PROFILES)

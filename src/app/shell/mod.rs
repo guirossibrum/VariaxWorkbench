@@ -525,6 +525,10 @@ impl Workbench {
         }
         #[cfg(feature = "usb")]
         self.defer_paired_variax_follow();
+        let trace_root = self
+            .inventory_refresh
+            .startup(self.session_log_panel.log())
+            .clone();
         let mut device_events = Vec::new();
         for entry in &mut self.tabs.entries {
             if self.permit_close || entry.closing {
@@ -536,7 +540,19 @@ impl Workbench {
             {
                 device.reconnected_with_edits = false;
             }
-            entry.editor.observe_device(entry.device.as_ref());
+            if let Some(device) = &mut entry.device {
+                let trace = device
+                    .trace
+                    .get_or_insert_with(|| {
+                        trace_root.child(events::endpoint(device.device.key.family_id))
+                    })
+                    .clone();
+                entry
+                    .editor
+                    .observe_device_with_operation(Some(device), &trace);
+            } else {
+                entry.editor.observe_device(None);
+            }
             entry.editor.poll(ctx);
             while let Some(event) = entry.editor.take_device_event() {
                 device_events.push((entry.id, event));
@@ -1076,6 +1092,14 @@ impl Workbench {
         }
         match action {
             Action::OpenEditor(attachment) => {
+                use variax_workbench::session_log::{ConnectionOutcome, ConnectionStage};
+
+                let invocation = self.shell_invocation(
+                    ShellAction::OpenConnectedEditor,
+                    ShellInput::Button,
+                    self.connection_family(attachment),
+                );
+                let route = self.connection_route(attachment);
                 if self.startup_connection
                     && !self.has_prompt()
                     && !self.permit_close
@@ -1085,17 +1109,18 @@ impl Workbench {
                     self.startup_connection = false;
                     self.connections.continue_in_background();
                     ctx.request_repaint();
-                    self.shell_button(
-                        ShellAction::OpenConnectedEditor,
-                        self.active_family().unwrap_or_default(),
-                        Disposition::Applied,
+                    invocation.record(Disposition::Applied);
+                    invocation.connection(
+                        route,
+                        ConnectionStage::OpenEditor,
+                        if self.connections.progress_hidden() {
+                            ConnectionOutcome::Background
+                        } else {
+                            ConnectionOutcome::Dismissed
+                        },
                     );
                 } else {
-                    self.shell_button(
-                        ShellAction::OpenConnectedEditor,
-                        self.connection_family(attachment),
-                        Disposition::Blocked,
-                    );
+                    invocation.record(Disposition::Blocked);
                 }
             }
             Action::EnterWorkbench => {}

@@ -34,6 +34,15 @@ impl ShellInvocation {
         }
     }
 
+    pub(super) fn connection(
+        &self,
+        route: variax_workbench::session_log::ConnectionRoute,
+        stage: variax_workbench::session_log::ConnectionStage,
+        outcome: variax_workbench::session_log::ConnectionOutcome,
+    ) {
+        self.operation.connection(route, stage, outcome);
+    }
+
     pub(super) fn record(&self, disposition: Disposition) {
         self.operation
             .ui(Control::ShellCommand, self.action, disposition);

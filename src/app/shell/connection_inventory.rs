@@ -1,11 +1,15 @@
 //! Project current detector outcomes into the connection window.
-use super::super::detection::{DetectedDevice, DeviceKey, DeviceSupport};
-use super::events::{Disposition, ShellAction};
-use super::tabs::{Connection, PODXT_SYNC_RESOURCE, SyncAdmission, SyncUpdate};
+use super::super::detection::{DetectedDevice, DeviceKey, DeviceSupport, diagnostics};
+use super::events::{Disposition, ShellAction, endpoint};
+use super::tabs::{Connection, PODXT_SYNC_RESOURCE, SyncAdmission, SyncRetry, SyncUpdate};
 use super::{Workbench, card_icon, egui, registry};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    num::NonZeroU32,
     time::{Duration, Instant},
+};
+use variax_workbench::session_log::{
+    ConnectionOutcome, ConnectionReason, ConnectionRoute, ConnectionStage, Operation,
 };
 use variax_workbench::ui::connections::{
     Action, Attachment, Connections, Device, Read, Verification,
@@ -21,6 +25,8 @@ struct Row {
     startup: bool,
     auto_variax: bool,
     sync: Sync,
+    trace: Option<Operation>,
+    attempts: u32,
 }
 
 #[derive(Default)]
@@ -173,6 +179,8 @@ impl Workbench {
                         .is_some_and(|row| matches!(row.sync, Sync::Pending))
             })
             .collect();
+        let log = self.session_log_panel.log();
+        let trace_root = self.inventory_refresh.startup(log).clone();
         for row in self.connection_inventory.rows.values_mut() {
             let Some(key) = &row.current else {
                 continue;
@@ -186,6 +194,8 @@ impl Workbench {
                 if let Sync::Running(read) = row.sync {
                     self.connections
                         .finished(read, Err("The device tab was closed.".into()));
+                    row.record_sync(ConnectionOutcome::Cancelled);
+                    row.trace = None;
                     row.sync = Sync::Settled;
                 }
                 continue;
@@ -246,6 +256,14 @@ impl Workbench {
                 continue;
             }
             if reuse {
+                if key.family_id != "variax" {
+                    let endpoint = endpoint(key.family_id);
+                    trace_root.child(endpoint).connection(
+                        diagnostics::route(&key.attachment, endpoint),
+                        ConnectionStage::Sweep,
+                        ConnectionOutcome::SessionLibraryReused,
+                    );
+                }
                 self.connections.library_restored(row.attachment);
                 row.sync = Sync::Settled;
                 continue;
@@ -302,7 +320,11 @@ impl Workbench {
                 }
                 SyncAdmission::Ready(total) => {
                     if let Some(read) = self.connections.started(row.attachment, total) {
-                        match entry.editor.start_connection_sync(ctx) {
+                        let trace = trace_root.child(endpoint(key.family_id));
+                        row.attempts = row.attempts.saturating_add(1);
+                        row.trace = Some(trace.clone());
+                        row.record_sync(ConnectionOutcome::Started);
+                        match entry.editor.start_connection_sync(ctx, &trace) {
                             Ok(()) => {
                                 self.connections.waiting_for_rig(read, PODXT_SYNC_RESOURCE);
                                 row.sync = Sync::Running(read);
@@ -360,6 +382,8 @@ impl Workbench {
                     }
                     self.connections
                         .skip(row.attachment, "Startup download skipped");
+                    row.record_sync(ConnectionOutcome::Cancelled);
+                    row.trace = None;
                     row.sync = Sync::Skipped;
                 }
                 Sync::Settled | Sync::Skipped => {}
@@ -373,6 +397,17 @@ impl Workbench {
             .iter()
             .find(|(_, row)| row.attachment == attachment)
             .map_or("", |(key, _)| key.1)
+    }
+
+    pub(super) fn connection_route(&self, attachment: Attachment) -> ConnectionRoute {
+        self.connection_inventory
+            .rows
+            .values()
+            .find(|row| row.attachment == attachment)
+            .and_then(|row| row.current.as_ref())
+            .map_or(ConnectionRoute::Unspecified, |key| {
+                diagnostics::route(&key.attachment, endpoint(key.family_id))
+            })
     }
 
     pub(super) fn connection_sync_action(&mut self, action: Action, ctx: &egui::Context) {
@@ -448,6 +483,18 @@ impl Workbench {
 }
 
 impl Row {
+    fn record_sync(&self, outcome: ConnectionOutcome) {
+        if let Some(trace) = &self.trace
+            && let Some(key) = &self.current
+        {
+            trace.connection(
+                diagnostics::route(&key.attachment, endpoint(key.family_id)),
+                ConnectionStage::Sweep,
+                outcome,
+            );
+        }
+    }
+
     fn apply_update(
         &mut self,
         connections: &mut Connections,
@@ -459,15 +506,60 @@ impl Row {
             SyncUpdate::WaitingForRig => connections.waiting_for_rig(read, PODXT_SYNC_RESOURCE),
             SyncUpdate::Reading(count) => connections.progress(read, count),
             SyncUpdate::Retry(reason) if self.startup || self.auto_variax => {
+                let (outcome, reason_for_log) = match reason {
+                    SyncRetry::IdentitySilent => (
+                        ConnectionOutcome::Unverified,
+                        ConnectionReason::IdentitySilent,
+                    ),
+                    SyncRetry::IdentityIncompleteReply => (
+                        ConnectionOutcome::Incomplete,
+                        ConnectionReason::IdentityIncomplete,
+                    ),
+                    SyncRetry::IdentityIncompleteSecondReply => (
+                        ConnectionOutcome::Incomplete,
+                        ConnectionReason::IdentityIncompleteSecondReply,
+                    ),
+                    SyncRetry::RouteBusy => (ConnectionOutcome::Busy, ConnectionReason::RouteBusy),
+                    SyncRetry::VerificationInterrupted => (
+                        ConnectionOutcome::Unverified,
+                        ConnectionReason::VerificationLost,
+                    ),
+                };
+                if let (Some(trace), Some(key)) = (&self.trace, &self.current) {
+                    let route = diagnostics::route(&key.attachment, endpoint(key.family_id));
+                    trace.connection_reason(route, ConnectionStage::Sweep, outcome, reason_for_log);
+                    trace.connection_retry(
+                        route,
+                        ConnectionStage::Sweep,
+                        reason_for_log,
+                        NonZeroU32::new(self.attempts.saturating_add(1)).expect("positive attempt"),
+                        VARIAX_STARTUP_RETRY_DELAY,
+                    );
+                }
+                self.trace = None;
                 connections.retrying(read, reason.reason());
                 self.sync = Sync::RetryAt(Instant::now() + VARIAX_STARTUP_RETRY_DELAY);
                 ctx.request_repaint_after(VARIAX_STARTUP_RETRY_DELAY);
             }
             SyncUpdate::Retry(reason) => {
+                self.record_sync(ConnectionOutcome::Failed);
+                self.trace = None;
                 connections.finished(read, Err(reason.reason().into()));
                 self.sync = Sync::Settled;
             }
             SyncUpdate::Finished(result) => {
+                if self
+                    .current
+                    .as_ref()
+                    .is_some_and(|key| key.family_id != "variax")
+                {
+                    self.record_sync(if result.is_ok() {
+                        ConnectionOutcome::FreshLibrary
+                    } else {
+                        ConnectionOutcome::Failed
+                    });
+                }
+                self.trace = None;
                 connections.finished(read, result);
                 self.sync = Sync::Settled;
             }
@@ -506,6 +598,8 @@ impl ConnectionInventory {
                 .is_some_and(|key| !devices.contains_key(key))
             {
                 connections.disconnected(row.attachment);
+                row.record_sync(ConnectionOutcome::Cancelled);
+                row.trace = None;
                 row.current = None;
             }
         }
@@ -563,6 +657,8 @@ impl ConnectionInventory {
                 startup,
                 auto_variax,
                 sync: Sync::Pending,
+                trace: None,
+                attempts: 0,
             });
             if row.current.as_ref() != Some(&key) {
                 row.attachment.generation += 1;
@@ -578,6 +674,7 @@ impl ConnectionInventory {
                 row.current = Some(key);
                 row.startup = startup;
                 row.auto_variax = auto_variax;
+                row.attempts = 0;
                 row.sync = Sync::Pending;
             }
             let Some(verification) = verification else {

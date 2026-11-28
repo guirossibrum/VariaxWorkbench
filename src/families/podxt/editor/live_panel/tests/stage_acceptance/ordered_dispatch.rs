@@ -477,7 +477,14 @@ fn download_startup_bank(ctx: &egui::Context, app: &mut Workbench, steps: &Recal
     let panel = &mut app.podxt_mut().live;
     panel.test_ordered_bank = true;
     assert_eq!(panel.next_startup(), Some(Startup::Tones));
-    panel.start_connection_sync(ctx).unwrap();
+    panel
+        .start_connection_sync(
+            ctx,
+            &variax_workbench::session_log::Operation::begin(
+                variax_workbench::session_log::Endpoint::Podxt,
+            ),
+        )
+        .unwrap();
     let deadline = Instant::now() + WAIT;
     let panel = &mut app.podxt_mut().live;
     while panel.busy() {
@@ -859,6 +866,13 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
             "polled.conf"
         });
         let mut app = startup_app(&ctx, Some(preferences));
+        let trace = (announced && registry_id.is_none()).then(|| {
+            use variax_workbench::session_log::{SessionLog, Severity};
+
+            let (log, guard) = SessionLog::open(Some(runtime.join("trace")), Severity::Trace);
+            app.session_log_panel.use_log(log.clone());
+            (log, guard)
+        });
         app.startup_connection = true;
         let presence = Presence::default();
         presence.attached.set(true);
@@ -1208,5 +1222,135 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
             assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&changed));
         }
         receiver.thread.take().unwrap().join().unwrap();
+        if let Some((log, guard)) = trace {
+            drop(guard);
+            let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+            check_build_591_trace(&text);
+        }
     }
+}
+
+fn check_build_591_trace(text: &str) {
+    let events: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|record: &serde_json::Value| record["endpoint"] == "variax")
+        .collect();
+    let index = |stage, outcome| {
+        events
+            .iter()
+            .position(|event| event["stage"] == stage && event["outcome"] == outcome)
+            .expect("connection event missing")
+    };
+    let retries: Vec<_> = events
+        .iter()
+        .enumerate()
+        .filter(|(_, event)| event["stage"] == "sweep" && event["outcome"] == "retry_scheduled")
+        .collect();
+    assert_eq!(retries.len(), 2);
+    for (offset, &(retry_index, retry)) in retries.iter().enumerate() {
+        assert_eq!(retry["reason"], "identity_incomplete_second_reply");
+        assert_eq!(retry["route"], "linux_variax_via_podxt_usb");
+        assert_eq!(retry["retry"]["attempt"], offset + 2);
+        let sends: Vec<_> = events
+            .iter()
+            .filter(|event| {
+                event["operation"] == retry["operation"]
+                    && event["observation"]["stage"] == "Send"
+                    && event["observation"]["request_kind"] == "Identity"
+                    && event["observation"]["outcome"] == "Sent"
+            })
+            .collect();
+        assert_eq!(sends.len(), 2);
+        assert_ne!(
+            sends[0]["observation"]["sequence"],
+            sends[1]["observation"]["sequence"]
+        );
+
+        let observations = events[..retry_index]
+            .iter()
+            .filter(|event| event["operation"] == retry["operation"])
+            .map(|event| &event["observation"])
+            .collect::<Vec<_>>();
+        assert!(observations.iter().any(|event| {
+            event["variax"]["operation"] == "Preflight" && event["outcome"] == "Incomplete"
+        }));
+        assert!(
+            observations
+                .iter()
+                .any(|event| { event["stage"] == "Release" && event["outcome"] == "Succeeded" })
+        );
+    }
+
+    let fresh = index("sweep", "fresh_library");
+    let verified = events[fresh + 1..]
+        .iter()
+        .find(|event| {
+            event["stage"] == "publication"
+                && event["outcome"] == "verified"
+                && event["operation"] == events[fresh]["operation"]
+        })
+        .expect("checked result published");
+    assert_eq!(verified["session_id"], events[fresh]["session_id"]);
+    for stage in ["PresetReturn", "LibrarySweep"] {
+        assert!(events[..fresh].iter().any(|event| {
+            event["operation"] == events[fresh]["operation"]
+                && event["observation"]["variax"]["operation"] == stage
+                && event["observation"]["outcome"] == "Succeeded"
+        }));
+    }
+
+    let fetch_observations = events[..fresh]
+        .iter()
+        .filter(|event| event["operation"] == events[fresh]["operation"])
+        .map(|event| &event["observation"])
+        .collect::<Vec<_>>();
+    assert!(fetch_observations.iter().any(|event| {
+        event["variax"]["operation"] == "LibrarySweep"
+            && event["variax"]["counts"]["presets"] == 60
+            && event["variax"]["counts"]["bank_names"] == 12
+    }));
+    assert!(
+        fetch_observations
+            .iter()
+            .any(|event| { event["stage"] == "Release" && event["outcome"] == "Succeeded" })
+    );
+
+    let loss = index("follow", "incomplete");
+    let waiting = events[..loss]
+        .iter()
+        .rev()
+        .find(|event| {
+            event["stage"] == "follow"
+                && event["outcome"] == "waiting_for_verification"
+                && event["reason"] == "identity_incomplete"
+        })
+        .expect("Follow preserved its intent");
+    assert_eq!(waiting["operation"], events[loss]["operation"]);
+    assert!(events[..loss].iter().any(|event| {
+        event["operation"] == waiting["operation"]
+            && event["observation"]["variax"]["operation"] == "FollowSetup"
+            && event["observation"]["variax"]["reason"] == "Incomplete"
+    }));
+    let resumed = events[loss + 1..]
+        .iter()
+        .find(|event| event["stage"] == "follow" && event["outcome"] == "resumed")
+        .expect("Follow resumed after verification");
+    assert_ne!(resumed["operation"], waiting["operation"]);
+    assert_eq!(resumed["parent_operation"], waiting["parent_operation"]);
+
+    assert!(events[loss + 1..].iter().any(|event| {
+        event["parent_operation"] == waiting["operation"]
+            && event["stage"] == "verification"
+            && event["outcome"] == "verified"
+    }));
+
+    let detached = index("presence", "detached");
+    let reused = index("sweep", "session_library_reused");
+    assert!(fresh < loss && loss < detached && detached < reused);
+    assert_eq!(events[fresh]["operation"], events[reused]["caused_by"]);
+    assert_eq!(events[fresh]["session_id"], events[reused]["session_id"]);
+    assert!(!text.contains("Saved 2A"));
+    assert!(!text.contains("Saved 2B"));
+    assert!(!text.contains("8-2.1"));
 }

@@ -7,6 +7,9 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Instant;
+use variax_workbench::session_log::{
+    ConnectionOutcome, ConnectionRoute, ConnectionStage, Endpoint, Operation, SessionLog,
+};
 
 pub(super) struct Observation {
     pub usb: UsbDevice,
@@ -111,10 +114,11 @@ impl Source {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Request {
     serial: u64,
     scan: Scan,
+    trace: Operation,
 }
 
 struct Running {
@@ -127,11 +131,27 @@ pub(in crate::editor) struct InventoryRefresh {
     serial: u64,
     pending: Option<Request>,
     running: Option<Running>,
+    startup: Option<Operation>,
 }
 
 impl InventoryRefresh {
     pub fn busy(&self) -> bool {
         self.pending.is_some() || self.running.is_some()
+    }
+
+    pub fn startup(&mut self, log: Option<&SessionLog>) -> &Operation {
+        self.startup.get_or_insert_with(|| {
+            let operation = log.map_or_else(
+                || Operation::begin(Endpoint::Workbench),
+                |log| Operation::with_log(log, Endpoint::Workbench),
+            );
+            operation.connection(
+                ConnectionRoute::Unspecified,
+                ConnectionStage::Startup,
+                ConnectionOutcome::Started,
+            );
+            operation
+        })
     }
 
     pub fn request(&mut self, scan: Scan) {
@@ -143,11 +163,20 @@ impl InventoryRefresh {
             }) => Scan::Confirmed,
             _ => scan,
         };
+        let trace = self.startup(None).child(Endpoint::Workbench);
+        trace.connection(
+            ConnectionRoute::Unspecified,
+            ConnectionStage::Scan,
+            ConnectionOutcome::Started,
+        );
         self.serial += 1;
-        self.pending = Some(Request {
+        if let Some(previous) = self.pending.replace(Request {
             serial: self.serial,
             scan,
-        });
+            trace,
+        }) {
+            previous.record(ConnectionOutcome::Stale);
+        }
     }
 
     pub fn invalidate(&mut self) {
@@ -160,13 +189,17 @@ impl InventoryRefresh {
 
     fn current_request(&self) -> Option<Request> {
         self.pending
-            .or_else(|| self.running.as_ref().map(|running| running.request))
+            .as_ref()
+            .or_else(|| self.running.as_ref().map(|running| &running.request))
             .filter(|request| request.serial == self.serial)
+            .cloned()
     }
 
     pub fn discard(&mut self) {
         self.serial += 1;
-        self.pending = None;
+        if let Some(request) = self.pending.take() {
+            request.record(ConnectionOutcome::Cancelled);
+        }
     }
 
     pub fn poll(
@@ -174,6 +207,9 @@ impl InventoryRefresh {
         service: &mut DetectionService,
         profiles: &'static [DiscoveryProfile],
     ) -> Option<(Scan, Result<Vec<DetectedDevice>, MetadataError>)> {
+        if let Some(startup) = &self.startup {
+            service.set_trace_root(startup);
+        }
         if let Some(running) = &self.running {
             if !running.worker.is_finished() {
                 return None;
@@ -187,22 +223,42 @@ impl InventoryRefresh {
             if request.serial == self.serial {
                 let result =
                     service.apply_inventory(request.scan, profiles, Instant::now(), snapshot);
+                request.record_result(&result);
                 return Some((request.scan, result));
             }
+            request.record(ConnectionOutcome::Stale);
         }
         let request = self.pending.take()?;
         #[cfg(test)]
         if service.source.inline_fixture().is_some() {
-            return Some((request.scan, service.refresh(request.scan, profiles)));
+            let result = service.refresh(request.scan, profiles);
+            request.record_result(&result);
+            return Some((request.scan, result));
         }
         match service.source.start(profiles) {
             Ok(worker) => self.running = Some(Running { request, worker }),
             Err(error) => {
                 let result =
                     service.apply_inventory(request.scan, profiles, Instant::now(), Err(error));
+                request.record_result(&result);
                 return Some((request.scan, result));
             }
         }
         None
+    }
+}
+
+impl Request {
+    fn record(&self, outcome: ConnectionOutcome) {
+        self.trace
+            .connection(ConnectionRoute::Unspecified, ConnectionStage::Scan, outcome);
+    }
+
+    fn record_result(&self, result: &Result<Vec<DetectedDevice>, MetadataError>) {
+        self.record(match result {
+            Ok(devices) if devices.is_empty() => ConnectionOutcome::NoDevice,
+            Ok(_) => ConnectionOutcome::Observed,
+            Err(_) => ConnectionOutcome::Failed,
+        });
     }
 }

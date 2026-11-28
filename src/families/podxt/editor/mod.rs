@@ -4055,8 +4055,12 @@ impl FamilyTab for PodxtEditor {
         self.live.has_session_library()
     }
     #[cfg(feature = "usb")]
-    fn start_connection_sync(&mut self, ctx: &egui::Context) -> Result<(), String> {
-        self.live.start_connection_sync(ctx)
+    fn start_connection_sync(
+        &mut self,
+        ctx: &egui::Context,
+        trace: &variax_workbench::session_log::Operation,
+    ) -> Result<(), String> {
+        self.live.start_connection_sync(ctx, trace)
     }
     #[cfg(feature = "usb")]
     fn connection_sync_update(&mut self) -> Option<tabs::SyncUpdate> {

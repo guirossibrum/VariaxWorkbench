@@ -3,6 +3,7 @@ use tabs::{SyncAdmission, SyncUpdate};
 #[cfg(all(not(target_os = "linux"), not(test), feature = "usb"))]
 use variax_workbench::hardware_gates::Gate;
 use variax_workbench::session_log::Disposition;
+use variax_workbench::session_log::Operation as TraceOperation;
 
 mod edit;
 mod follow;
@@ -631,6 +632,16 @@ impl LivePanel {
         ctx: &egui::Context,
         managed: bool,
     ) -> Result<(), String> {
+        self.start_read_traced(command, ctx, managed, None)
+    }
+
+    fn start_read_traced(
+        &mut self,
+        command: ReadCommand,
+        ctx: &egui::Context,
+        managed: bool,
+        trace: Option<TraceOperation>,
+    ) -> Result<(), String> {
         #[cfg(test)]
         {
             self.device_requests += 1;
@@ -700,7 +711,7 @@ impl LivePanel {
                     let ordered = ingress.ordered.submit_retained(
                         &endpoint.attachment,
                         ReadPolicy(command),
-                        None,
+                        trace.clone(),
                         wait,
                         || worker_stop.load(Ordering::Acquire),
                         move |session, listener| {
@@ -742,14 +753,21 @@ impl LivePanel {
                         return result;
                     }
                 }
-                platform_read(
-                    &endpoint,
-                    command,
-                    &worker_stop,
-                    &reply_pending,
-                    worker_acquired.as_deref(),
-                    publish(),
-                )
+                let direct = || {
+                    platform_read(
+                        &endpoint,
+                        command,
+                        &worker_stop,
+                        &reply_pending,
+                        worker_acquired.as_deref(),
+                        publish(),
+                    )
+                };
+                if let Some(trace) = trace {
+                    trace.observe_device(direct)
+                } else {
+                    direct()
+                }
             });
         let thread = thread.map_err(|error| format!("Could not start PODxt read: {error}"))?;
         self.message = None;
@@ -811,10 +829,14 @@ impl LivePanel {
         )
     }
 
-    pub(super) fn start_connection_sync(&mut self, ctx: &egui::Context) -> Result<(), String> {
+    pub(super) fn start_connection_sync(
+        &mut self,
+        ctx: &egui::Context,
+        trace: &TraceOperation,
+    ) -> Result<(), String> {
         self.startup = None;
         self.sync_result = None;
-        self.start_read(ReadCommand::ToneBank, ctx, true)
+        self.start_read_traced(ReadCommand::ToneBank, ctx, true, Some(trace.clone()))
     }
 
     pub(super) fn connection_sync_update(&mut self) -> Option<SyncUpdate> {

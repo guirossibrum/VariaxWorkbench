@@ -2100,7 +2100,11 @@ impl FamilyTab for SyncEditor {
         }
     }
 
-    fn start_connection_sync(&mut self, _: &egui::Context) -> Result<(), String> {
+    fn start_connection_sync(
+        &mut self,
+        _: &egui::Context,
+        _: &variax_workbench::session_log::Operation,
+    ) -> Result<(), String> {
         let mut state = self.state.borrow_mut();
         state.starts += 1;
         state.update = Some(tabs::SyncUpdate::WaitingForRig);
@@ -2425,7 +2429,21 @@ struct StartupRig {
 
 // Exercise a guitar that appears while the PODxt is already reading.
 fn startup_rig_with_fake_downloads() -> StartupRig {
+    startup_rig_with_log(None)
+}
+
+fn connection_records(text: &str) -> Vec<serde_json::Value> {
+    text.lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|record| record["category"] == "connection")
+        .collect()
+}
+
+fn startup_rig_with_log(log: Option<variax_workbench::session_log::SessionLog>) -> StartupRig {
     let (ctx, mut app, source) = fixture();
+    if let Some(log) = log {
+        app.session_log_panel.use_log(log);
+    }
     app.startup_connection = true;
     source.usb(true, false);
     tick(&ctx, &mut app);
@@ -2528,18 +2546,28 @@ fn completed_startup_card_opens_its_editor_and_keeps_background_sync_and_edits()
         assert_eq!(record["disposition"], "applied");
         assert_eq!(record["endpoint"], endpoint);
     }
+    let lifecycle = connection_records(&text);
+    let opened = lifecycle
+        .iter()
+        .find(|record| record["stage"] == "open_editor")
+        .unwrap();
+    assert_eq!(opened["outcome"], "background");
+    assert_eq!(opened["operation"], records[0]["operation"]);
 }
 
 #[test]
 fn opening_the_recovered_startup_editor_dismisses_finished_progress() {
     use tabs::SyncUpdate::Finished;
+    use variax_workbench::session_log::{SessionLog, Severity};
+    let folder = tempfile::tempdir().unwrap();
+    let (log, guard) = SessionLog::open(Some(folder.path().to_owned()), Severity::Trace);
     let StartupRig {
         ctx,
         mut app,
         source,
         pod,
         guitar,
-    } = startup_rig_with_fake_downloads();
+    } = startup_rig_with_log(Some(log.clone()));
     pod.borrow_mut().update = Some(Finished(Ok(())));
     frame(&ctx, &mut app, vec![]);
     frame(&ctx, &mut app, vec![]);
@@ -2575,6 +2603,29 @@ fn opening_the_recovered_startup_editor_dismisses_finished_progress() {
         assert_eq!(read.borrow().starts, 1);
         assert_eq!(read.borrow().cancellations, 0);
     }
+
+    drop(guard);
+    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let records = connection_records(&text);
+    let detached = records
+        .iter()
+        .position(|record| {
+            record["stage"] == "presence"
+                && record["endpoint"] == "variax"
+                && record["outcome"] == "detached"
+        })
+        .unwrap();
+    let dismissed = records
+        .iter()
+        .position(|record| record["stage"] == "open_editor" && record["outcome"] == "dismissed")
+        .unwrap();
+    assert!(detached < dismissed);
+    let ui = super::super::shell_tests::session_log::shell_records(&text);
+    assert_eq!(
+        records[dismissed]["operation"],
+        ui.last().unwrap()["operation"]
+    );
+    assert!(!text.contains("8-2.1"));
 }
 
 #[test]
@@ -2704,13 +2755,16 @@ fn startup_completion_leaves_keyboard_focus_on_cancel_and_opens_via_tab_and_ente
 #[test]
 fn cancelling_startup_guitar_identity_retry_stops_the_automatic_queue() {
     use tabs::{SyncRetry, SyncUpdate};
+    use variax_workbench::session_log::{SessionLog, Severity};
+    let folder = tempfile::tempdir().unwrap();
+    let (log, guard) = SessionLog::open(Some(folder.path().to_owned()), Severity::Trace);
     let StartupRig {
         ctx,
         mut app,
         pod,
         guitar,
         ..
-    } = startup_rig_with_fake_downloads();
+    } = startup_rig_with_log(Some(log.clone()));
     pod.borrow_mut().update = Some(SyncUpdate::Finished(Ok(())));
     frame(&ctx, &mut app, vec![]);
     frame(&ctx, &mut app, vec![]);
@@ -2730,6 +2784,30 @@ fn cancelling_startup_guitar_identity_retry_stops_the_automatic_queue() {
     frame(&ctx, &mut app, vec![]);
     assert_eq!(guitar.borrow().starts, 1);
     assert!(!guitar.borrow().complete_library);
+    drop(guard);
+    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let records = connection_records(&text);
+    let launch = records
+        .iter()
+        .find(|record| record["stage"] == "startup")
+        .unwrap();
+    let sweep: Vec<_> = records
+        .iter()
+        .filter(|record| record["stage"] == "sweep" && record["endpoint"] == "variax")
+        .collect();
+    let [began, incomplete, retry] = sweep.as_slice() else {
+        panic!("unexpected sweep records: {sweep:?}");
+    };
+    assert_eq!(began["parent_operation"], launch["operation"]);
+    assert_eq!(began["outcome"], "started");
+    assert_eq!(began["route"], "linux_variax_via_podxt_usb");
+    assert_eq!(incomplete["outcome"], "incomplete");
+    assert_eq!(retry["outcome"], "retry_scheduled");
+    assert_eq!(retry["reason"], "identity_incomplete_second_reply");
+    assert_eq!(retry["retry"]["attempt"], 2);
+    assert_eq!(retry["retry"]["delay_ms"], 750);
+    assert_eq!(began["operation"], retry["operation"]);
+    assert!(!text.contains("8-2.1"));
 }
 
 #[test]
@@ -3111,6 +3189,26 @@ fn cold_processes_each_fetch_a_checked_library_with_the_same_saved_data() {
                 String::from_utf8_lossy(&output.stderr)
             );
         }
+        let mut sessions = std::collections::BTreeSet::new();
+        for file in std::fs::read_dir(data.path().join("logs")).unwrap() {
+            let path = file.unwrap().path();
+            if path.extension().and_then(|suffix| suffix.to_str()) != Some("jsonl") {
+                continue;
+            }
+            let text = fs::read_to_string(path).unwrap();
+            let records = connection_records(&text);
+            let fresh: Vec<_> = records
+                .iter()
+                .filter(|record| {
+                    record["endpoint"] == "variax" && record["outcome"] == "fresh_library"
+                })
+                .collect();
+            assert_eq!(fresh.len(), 1, "{text}");
+            assert!(sessions.insert(fresh[0]["session_id"].as_str().unwrap().to_owned()));
+            assert!(!text.contains("session_library_reused"));
+            assert!(!text.contains("saved.vwb"));
+        }
+        assert_eq!(sessions.len(), 2);
         assert_eq!(std::fs::read_dir(&old).unwrap().count(), 1);
         assert_eq!(
             std::fs::read(data.path().join("saved.vwb")).unwrap(),
@@ -3119,7 +3217,11 @@ fn cold_processes_each_fetch_a_checked_library_with_the_same_saved_data() {
         return;
     };
 
+    use variax_workbench::session_log::{SessionLog, Severity};
+
     let (ctx, mut app, source) = fixture();
+    let (log, guard) = SessionLog::open(Some(data.join("logs")), Severity::Trace);
+    app.session_log_panel.use_log(log);
     app.defaults.preferences = Some(data.join("editor-preferences.txt"));
     ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-shell-variax-checked-startup"), true));
     app.startup_connection = true;
@@ -3152,6 +3254,7 @@ fn cold_processes_each_fetch_a_checked_library_with_the_same_saved_data() {
             .source_path(),
         Some(data.join("saved.vwb").as_path()),
     );
+    drop(guard);
 }
 
 fn click_tab_close(ctx: &egui::Context, app: &mut Workbench, tab: TabId) {

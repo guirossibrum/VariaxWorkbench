@@ -90,7 +90,11 @@ pub(super) enum DeviceEvent {
     #[cfg_attr(not(any(feature = "usb", test)), allow(dead_code))]
     GuitarDisconnected(DeviceKey),
     #[cfg_attr(not(feature = "usb"), allow(dead_code))]
-    FollowIdentityMiss(DeviceKey, line6_devices::family::variax::FollowIdentityMiss),
+    FollowIdentityMiss(
+        DeviceKey,
+        line6_devices::family::variax::FollowIdentityMiss,
+        variax_workbench::session_log::Operation,
+    ),
     #[cfg_attr(not(any(feature = "usb", test)), allow(dead_code))]
     GuitarCleanupWarning {
         attachment: DeviceKey,
@@ -164,6 +168,13 @@ pub(super) trait FamilyTab: std::any::Any {
     /// Use `DeviceTab::verified_attachment` for attachment-scoped USB work
     /// and `DeviceTab::guitar_firmware_notice` for an unverified Variax reply.
     fn observe_device(&mut self, _device: Option<&DeviceTab>) {}
+    fn observe_device_with_operation(
+        &mut self,
+        device: Option<&DeviceTab>,
+        _trace: &variax_workbench::session_log::Operation,
+    ) {
+        self.observe_device(device);
+    }
     fn poll(&mut self, _ctx: &egui::Context) {}
     /// One-shot device observation keyed to the attachment that produced it.
     fn take_device_event(&mut self) -> Option<DeviceEvent> {
@@ -172,7 +183,11 @@ pub(super) trait FamilyTab: std::any::Any {
     fn connection_sync_admission(&self, _consent: bool) -> SyncAdmission {
         SyncAdmission::Unavailable("Library download is unavailable for this connection.")
     }
-    fn start_connection_sync(&mut self, _ctx: &egui::Context) -> Result<(), String> {
+    fn start_connection_sync(
+        &mut self,
+        _ctx: &egui::Context,
+        _trace: &variax_workbench::session_log::Operation,
+    ) -> Result<(), String> {
         Err("Library download is unavailable for this connection.".into())
     }
     fn connection_sync_update(&mut self) -> Option<SyncUpdate> {
@@ -218,6 +233,7 @@ pub(super) struct DeviceTab {
     disconnected_at: Option<u64>,
     pub reconnected_with_edits: bool,
     reused_session_library: bool,
+    pub(super) trace: Option<variax_workbench::session_log::Operation>,
     #[cfg(feature = "usb")]
     pub defer_variax_follow: bool,
 }
@@ -234,6 +250,7 @@ impl DeviceTab {
             disconnected_at: None,
             reconnected_with_edits,
             reused_session_library,
+            trace: None,
             #[cfg(feature = "usb")]
             defer_variax_follow: false,
         }
@@ -492,6 +509,7 @@ impl Tabs {
                 && device.connection == Connection::Present
             {
                 device.connection = Connection::Uncertain;
+                device.trace = None;
             }
         }
     }
@@ -517,6 +535,11 @@ impl Tabs {
                 continue;
             }
             if let Some(present) = remaining.remove(&device.device.key) {
+                if device.connection != Connection::Present
+                    || device.device.support != present.support
+                {
+                    device.trace = None;
+                }
                 device.device = present;
                 device.connection = Connection::Present;
                 if device.device.pod_warning.is_some()
@@ -533,6 +556,7 @@ impl Tabs {
                 // family keeps outside its applied dirty state.
                 self.disconnect_sequence += 1;
                 device.connection = Connection::Disconnected;
+                device.trace = None;
                 device.disconnected_at = Some(self.disconnect_sequence);
                 device.reconnected_with_edits = false;
                 device.reused_session_library = false;

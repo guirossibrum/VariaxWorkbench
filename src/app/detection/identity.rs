@@ -1,9 +1,10 @@
 //! One identity-only operation at a time. Results belong to the USB
 //! attachment generation that started the operation.
-use super::{AttachmentKey, notice::Notice};
+use super::{AttachmentKey, diagnostics, notice::Notice};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
+use variax_workbench::session_log::Operation as TraceOperation;
 use variax_workbench::{firmware_notice::FirmwareNotice, identity_stage::UnverifiedGuitarReply};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -137,24 +138,44 @@ enum Cancellation {
 
 pub(super) struct Worker {
     pub job: Job,
+    pub trace: TraceOperation,
     cancel: Arc<AtomicBool>,
     handle: JoinHandle<Outcome>,
     cancellation: Option<Cancellation>,
 }
 
 impl Worker {
+    #[cfg(test)]
     pub fn start(
         job: Job,
+        identify: impl FnOnce(&Job, &AtomicBool) -> Outcome + Send + 'static,
+    ) -> std::io::Result<Self> {
+        let trace = TraceOperation::begin(diagnostics::endpoint(&job));
+        Self::start_traced(job, trace, identify)
+    }
+
+    pub fn start_traced(
+        job: Job,
+        trace: TraceOperation,
         identify: impl FnOnce(&Job, &AtomicBool) -> Outcome + Send + 'static,
     ) -> std::io::Result<Self> {
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = Arc::clone(&cancel);
         let worker_job = job.clone();
+        let worker_trace = trace.clone();
         let handle = std::thread::Builder::new()
             .name("rig-identity".into())
-            .spawn(move || identify(&worker_job, &worker_cancel))?;
+            .spawn(move || {
+                diagnostics::record(
+                    &worker_trace,
+                    &worker_job,
+                    variax_workbench::session_log::ConnectionOutcome::Started,
+                );
+                worker_trace.observe_device(|| identify(&worker_job, &worker_cancel))
+            })?;
         Ok(Self {
             job,
+            trace,
             cancel,
             handle,
             cancellation: None,
