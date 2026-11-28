@@ -17,6 +17,7 @@ pub(crate) enum Phase {
     Catalogue,
     Resume,
     Revalidation,
+    SkipRecovery,
     Recovery,
     Cleanup,
 }
@@ -132,6 +133,7 @@ pub(crate) enum Prompt {
     CableConnected,
     Listen,
     History,
+    RecoverSkipped,
     Resume,
     Stop,
     ListeningNote,
@@ -213,6 +215,8 @@ pub(crate) enum Control {
     #[cfg(feature = "gui")]
     ReviewResult,
     ReturnToCurrentStep,
+    RunSkippedCheck,
+    OpenSkippedCheck,
     ReportDifference,
     SaveReport,
 }
@@ -306,6 +310,7 @@ impl Active {
             ..self.clone()
         };
         let severity = match control {
+            Control::RunSkippedCheck | Control::OpenSkippedCheck => Severity::Info,
             #[cfg(feature = "gui")]
             Control::Mode | Control::ResumeReport | Control::StartFresh => Severity::Info,
             #[cfg(feature = "gui")]

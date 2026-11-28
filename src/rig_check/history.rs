@@ -23,3 +23,12 @@ pub(super) fn back(
         .map(|record| Review::Result(record.id))
         .or_else(|| accepted_start.then_some(Review::Start))
 }
+
+/// Keep the original visit order when an attempt from review replaces a result.
+pub(super) fn record(records: &mut Vec<StepRecord>, record: StepRecord) {
+    if let Some(previous) = records.iter_mut().find(|previous| previous.id == record.id) {
+        *previous = record;
+    } else {
+        records.push(record);
+    }
+}

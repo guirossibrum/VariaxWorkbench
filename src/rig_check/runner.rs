@@ -17,6 +17,7 @@ use super::catalogue::{
 use super::diagnostics::{self as diagnostic, Choice, Phase, Prompt, Status};
 use super::port::RigPort;
 use super::record::{Mode, Outcome, RunRecord, SavePhase, StepRecord, utc_now};
+use super::skip_recovery::{self, RecoveryOffer};
 use super::steps::{self, RunData};
 use crate::session_log::{Endpoint, Operation};
 use std::time::Instant;
@@ -78,6 +79,12 @@ pub enum ResultDecision {
     Stop,
     Different(String),
     Repeat,
+}
+
+/// An explicit recovery request suspends the current prompt.
+pub enum PromptChoice<T> {
+    Answer(T),
+    RecoverSkipped(StepId),
 }
 
 pub const CONTROLS_NOTICE: &str = "Leave the guitar selector, the volume and tone knobs, and the PODxt footswitches and knobs alone until this finishes. Playing is fine.";
@@ -145,6 +152,16 @@ pub trait Operator {
     fn accept_start(&mut self, notice: &str) -> bool;
     /// Show the step card and wait for Run, Skip or Stop.
     fn confirm(&mut self, step: &Step, mode: Mode, note: Option<String>) -> Decision;
+    fn card_choice(
+        &mut self,
+        step: &Step,
+        mode: Mode,
+        note: Option<String>,
+    ) -> PromptChoice<Decision> {
+        PromptChoice::Answer(self.confirm(step, mode, note))
+    }
+    fn recovery_offers(&mut self, _offers: Vec<RecoveryOffer>) {}
+    fn recovery_refused(&mut self, _id: StepId, _reason: &str) {}
     /// The second notice before a save. Returns the typed confirmation, or
     /// `None` to skip.
     fn confirm_save(&mut self, notice: &SaveNotice) -> Option<String>;
@@ -168,6 +185,9 @@ pub trait Operator {
     fn progress(&mut self, progress: Progress);
     /// Publish any outcome. If the step ran, wait for the person to read it.
     fn finished(&mut self, record: &StepRecord) -> ResultDecision;
+    fn result_choice(&mut self, record: &StepRecord) -> PromptChoice<ResultDecision> {
+        PromptChoice::Answer(self.finished(record))
+    }
     /// The person asked to stop the running step.
     fn stop_requested(&self) -> bool;
     /// Display a reused result without pausing or offering Repeat.
@@ -326,7 +346,7 @@ impl<'a> Runner<'a> {
         self
     }
 
-    fn write_report(&mut self) {
+    fn write_report(&mut self) -> bool {
         let state = checkpoint_state(self.state_file.as_deref(), &self.run, &self.data);
         let result = persist_checkpoint(self.sink, &self.run, state);
         if let Err(error) = result {
@@ -334,7 +354,9 @@ impl<'a> Runner<'a> {
             self.op.progress(Progress::action(format!(
                 "Could not save the Rig Check checkpoint: {error}"
             )));
+            return false;
         }
+        true
     }
 
     /// Run the catalogue. Returns the record of the whole run.
@@ -627,18 +649,44 @@ impl<'a> Runner<'a> {
             return false;
         }
         let mut attempt_number = super::resume::next_attempt(&self.run, id);
+        let mut blocked_after_recovery: Option<Outcome> = None;
         loop {
-            let note = if matches!(id, StepId(4, 4) | StepId(5, 3)) {
+            let note = if let Some(outcome) = &blocked_after_recovery {
+                Some(outcome.reason().unwrap_or(outcome.label()).into())
+            } else if matches!(id, StepId(4, 4) | StepId(5, 3)) {
                 self.data
                     .exercise_program()
                     .and_then(|program| super::variax_live::trim_note(&program).ok())
             } else {
                 None
             };
-            let choice = self.op.confirm(step, self.run.mode, note);
-            diagnostic::operator_decision(self.op, Prompt::Stage, choice);
+            self.publish_recovery_offers(id);
+            let choice = self.op.card_choice(step, self.run.mode, note);
+            self.op.recovery_offers(Vec::new());
+            let choice = match choice {
+                PromptChoice::Answer(choice) => choice,
+                PromptChoice::RecoverSkipped(target) => {
+                    if self.recover_skip(target, id) {
+                        if id == RIG_GUARD && self.persistence_failed {
+                            self.release_without_midi(
+                                "The checkpoint could not be saved. USB release only.",
+                            );
+                        }
+                        return true;
+                    }
+                    // Still return to this card even if its prerequisite changed
+                    // while it was suspended. Only Run can advance to admission.
+                    blocked_after_recovery = self.precheck(step);
+                    continue;
+                }
+            };
+            let interrupted = self.op.take_prompt_interruption();
+            if !interrupted {
+                diagnostic::decision(Prompt::Stage, choice);
+            }
             match choice {
                 Decision::Skip => {
+                    self.run.step_mut(id).skipped_on_card = !interrupted;
                     self.finish(id, Outcome::SkippedByPerson, None, None);
                     return false;
                 }
@@ -654,6 +702,10 @@ impl<'a> Runner<'a> {
                     return id != RIG_GUARD;
                 }
                 Decision::Run => {
+                    if let Some(outcome) = self.precheck(step) {
+                        self.finish(id, outcome, None, None);
+                        return false;
+                    }
                     let started = utc_now();
                     let tracks_save = id == super::variax_save::OWN_BYTES_STEP;
                     self.run.current = Some(id);
@@ -674,97 +726,9 @@ impl<'a> Runner<'a> {
                         }
                         return true;
                     }
-                    diagnostic::admit();
-                    let clock = Instant::now();
                     let mut rec = std::mem::replace(self.run.step_mut(id), StepRecord::new(id));
                     rec.attempt = Some(attempt_number);
-                    let result = {
-                        // Step 5.1 never changes the starting snapshots. Capture their
-                        // state before lending RunData to the step.
-                        let state = tracks_save
-                            .then(|| {
-                                checkpoint_state(self.state_file.as_deref(), &self.run, &self.data)
-                            })
-                            .flatten();
-                        let mode = self.run.mode;
-                        let mut save_checkpoint = |rec: &StepRecord| {
-                            *self.run.step_mut(id) = rec.clone();
-                            let result =
-                                persist_save_checkpoint(self.sink, &self.run, state.clone());
-                            self.persistence_failed |= result.is_err();
-                            result.map_err(|error| {
-                                format!("Could not persist the Variax save send boundary: {error}")
-                            })
-                        };
-                        let mut ctx = Ctx {
-                            mode,
-                            port: &mut *self.port,
-                            op: &mut *self.op,
-                            data: &mut self.data,
-                            rec: &mut rec,
-                            save_checkpoint: if tracks_save {
-                                Some(&mut save_checkpoint)
-                            } else {
-                                None
-                            },
-                        };
-                        ctx.op.progress(Progress::action(step.title));
-                        let result = steps::execute(&mut ctx);
-                        if id == RIG_GUARD && ctx.port.direct_usb() {
-                            super::port::finish_direct_usb(ctx.port, ctx.rec, result)
-                        } else {
-                            result
-                        }
-                    };
-                    let stopped_now = self.op.stop_requested()
-                        || result
-                            .as_ref()
-                            .is_err_and(|reason| reason.starts_with(STOPPED));
-                    if stopped_now {
-                        diagnostic::cancel();
-                    }
-                    let outcome = match result {
-                        Ok(()) => Outcome::Passed,
-                        Err(reason) if reason.starts_with(NOT_APPLICABLE) => {
-                            Outcome::SkippedNotApplicable(
-                                reason.trim_start_matches(NOT_APPLICABLE).into(),
-                            )
-                        }
-                        Err(reason) if reason.starts_with(SKIPPED) => {
-                            rec.show(reason.trim_start_matches(SKIPPED));
-                            Outcome::SkippedByPerson
-                        }
-                        Err(error) if stopped_now => {
-                            Outcome::Stopped(error.trim_start_matches(STOPPED).into())
-                        }
-                        Err(error) => Outcome::Failed(error),
-                    };
-                    if id == RIG_GUARD {
-                        self.run.rig_state = rec
-                            .evidence
-                            .iter()
-                            .filter_map(|line| line.strip_prefix("Rig: "))
-                            .map(str::to_owned)
-                            .collect::<Vec<_>>()
-                            .join(" ");
-                    } else if tracks_save && self.port.direct_usb_release_failed() {
-                        // Persist the known cleanup failure with the step result,
-                        // including if the app closes before the final guard.
-                        self.run.rig_state =
-                            "USB cleanup failed during the Variax save preflight.".into();
-                    }
-                    self.run.current = None;
-                    super::hints::attach(&mut rec, &outcome);
-                    *self.run.step_mut(id) = rec;
-                    self.run.computer = self.data.computer.clone();
-                    self.run.devices = self.data.devices.clone();
-                    self.run.rig_description = self.data.rig_description();
-                    let decision = self.finish(
-                        id,
-                        outcome,
-                        Some(started),
-                        Some(clock.elapsed().as_millis()),
-                    );
+                    let (stopped_now, decision) = self.execute_attempt(step, rec, started);
                     if !stopped_now
                         && !self.persistence_failed
                         && !self.port.direct_usb_release_failed()
@@ -784,13 +748,106 @@ impl<'a> Runner<'a> {
                         diagnostic::cancel();
                     }
                     if (stopped_now || decision == ResultDecision::Stop) && id != RIG_GUARD {
-                        self.run.stopped_at = Some(id);
+                        self.run.stopped_at.get_or_insert(id);
                         return true;
                     }
                     return false;
                 }
             }
         }
+    }
+
+    // The caller checkpoints before entering the step's procedure.
+    fn execute_attempt(
+        &mut self,
+        step: &Step,
+        mut rec: StepRecord,
+        started: String,
+    ) -> (bool, ResultDecision) {
+        let id = step.id;
+        let tracks_save = id == super::variax_save::OWN_BYTES_STEP;
+        diagnostic::admit();
+        let clock = Instant::now();
+        let result = {
+            // Step 5.1 never changes the starting snapshots. Capture their
+            // state before lending RunData to the step.
+            let state = tracks_save
+                .then(|| checkpoint_state(self.state_file.as_deref(), &self.run, &self.data))
+                .flatten();
+            let mode = self.run.mode;
+            let mut save_checkpoint = |rec: &StepRecord| {
+                *self.run.step_mut(id) = rec.clone();
+                let result = persist_save_checkpoint(self.sink, &self.run, state.clone());
+                self.persistence_failed |= result.is_err();
+                result.map_err(|error| {
+                    format!("Could not persist the Variax save send boundary: {error}")
+                })
+            };
+            let mut ctx = Ctx {
+                mode,
+                port: &mut *self.port,
+                op: &mut *self.op,
+                data: &mut self.data,
+                rec: &mut rec,
+                save_checkpoint: if tracks_save {
+                    Some(&mut save_checkpoint)
+                } else {
+                    None
+                },
+            };
+            ctx.op.progress(Progress::action(step.title));
+            let result = steps::execute(&mut ctx);
+            if id == RIG_GUARD && ctx.port.direct_usb() {
+                super::port::finish_direct_usb(ctx.port, ctx.rec, result)
+            } else {
+                result
+            }
+        };
+        let stopped_now = self.op.stop_requested()
+            || result
+                .as_ref()
+                .is_err_and(|reason| reason.starts_with(STOPPED));
+        if stopped_now {
+            diagnostic::cancel();
+        }
+        let outcome = match result {
+            Ok(()) => Outcome::Passed,
+            Err(reason) if reason.starts_with(NOT_APPLICABLE) => {
+                Outcome::SkippedNotApplicable(reason.trim_start_matches(NOT_APPLICABLE).into())
+            }
+            Err(reason) if reason.starts_with(SKIPPED) => {
+                rec.show(reason.trim_start_matches(SKIPPED));
+                Outcome::SkippedByPerson
+            }
+            Err(error) if stopped_now => Outcome::Stopped(error.trim_start_matches(STOPPED).into()),
+            Err(error) => Outcome::Failed(error),
+        };
+        if id == RIG_GUARD {
+            self.run.rig_state = rec
+                .evidence
+                .iter()
+                .filter_map(|line| line.strip_prefix("Rig: "))
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+                .join(" ");
+        } else if tracks_save && self.port.direct_usb_release_failed() {
+            // Persist the known cleanup failure with the step result,
+            // including if the app closes before the final guard.
+            self.run.rig_state = "USB cleanup failed during the Variax save preflight.".into();
+        }
+        self.run.current = None;
+        super::hints::attach(&mut rec, &outcome);
+        *self.run.step_mut(id) = rec;
+        self.run.computer = self.data.computer.clone();
+        self.run.devices = self.data.devices.clone();
+        self.run.rig_description = self.data.rig_description();
+        let decision = self.finish(
+            id,
+            outcome,
+            Some(started),
+            Some(clock.elapsed().as_millis()),
+        );
+        (stopped_now, decision)
     }
 
     fn model_data_available(&self) -> bool {
@@ -892,10 +949,12 @@ impl<'a> Runner<'a> {
                 .copied()
                 .take_while(|&id| id != step.id)
                 .filter(|&id| {
-                    !matches!(
-                        self.run.step(id).outcome,
-                        Outcome::SkippedVerifiedFirmware(_) | Outcome::SkippedNotApplicable(_)
-                    )
+                    let record = self.run.step(id);
+                    record.recovered_skip
+                        || !matches!(
+                            record.outcome,
+                            Outcome::SkippedVerifiedFirmware(_) | Outcome::SkippedNotApplicable(_)
+                        )
                 })
         };
         if matches!(step.risk, Risk::Live | Risk::Save)
@@ -905,6 +964,11 @@ impl<'a> Runner<'a> {
             return Some(Outcome::SkippedNeeds(format!(
                 "read-only from here: step {id} failed"
             )));
+        }
+        if matches!(step.risk, Risk::Live | Risk::Save) && self.data.read_only {
+            return Some(Outcome::SkippedNeeds(
+                "The run is read-only after an earlier safety failure.".into(),
+            ));
         }
         if step.risk == Risk::Save
             && let Some(id) = earlier().find(|&id| !self.run.step(id).outcome.passed())
@@ -968,7 +1032,8 @@ impl<'a> Runner<'a> {
             rec.duration_ms = duration;
         }
         let rec = rec.clone();
-        self.write_report();
+        let written = self.write_report();
+        self.persistence_failed |= !written && rec.recovered_skip;
         let result = self.result_decision(&rec);
         match result {
             ResultDecision::Different(value) => {
@@ -981,7 +1046,8 @@ impl<'a> Runner<'a> {
                         "The device display differed from the expected result.".into(),
                     );
                     let rec = rec.clone();
-                    self.write_report();
+                    let written = self.write_report();
+                    self.persistence_failed |= !written && rec.recovered_skip;
                     diagnostic::result_changed(Status::Failed);
                     return self.result_decision(&rec);
                 }
@@ -992,11 +1058,310 @@ impl<'a> Runner<'a> {
     }
 
     fn result_decision(&mut self, rec: &StepRecord) -> ResultDecision {
-        let decision = self.op.finished(rec);
-        // Unstarted records are published without a user-facing result prompt.
-        if rec.started.is_some() {
-            diagnostic::operator_decision(self.op, Prompt::Result, Choice::from(&decision));
+        loop {
+            if rec.started.is_some() && !rec.recovered_skip {
+                self.publish_recovery_offers(rec.id);
+            }
+            let decision = self.op.result_choice(rec);
+            self.op.recovery_offers(Vec::new());
+            match decision {
+                PromptChoice::Answer(decision) => {
+                    if rec.started.is_some() {
+                        diagnostic::operator_decision(
+                            self.op,
+                            Prompt::Result,
+                            Choice::from(&decision),
+                        );
+                    }
+                    return decision;
+                }
+                PromptChoice::RecoverSkipped(target) => {
+                    if rec.recovered_skip {
+                        return ResultDecision::Continue;
+                    }
+                    if self.recover_skip(target, rec.id) {
+                        return ResultDecision::Stop;
+                    }
+                }
+            }
         }
-        decision
+    }
+
+    fn publish_recovery_offers(&mut self, current: StepId) {
+        let offers = self
+            .run
+            .steps
+            .iter()
+            .filter(|rec| rec.outcome == Outcome::SkippedByPerson)
+            .filter(|rec| skip_recovery::earlier_than(rec.id, current))
+            .map(|rec| RecoveryOffer {
+                id: rec.id,
+                refusal: self.skip_recovery_refusal(rec.id, current).err(),
+            })
+            .collect();
+        self.op.recovery_offers(offers);
+    }
+
+    fn skip_recovery_refusal(&self, id: StepId, current: StepId) -> Result<(), String> {
+        if self.op.stop_requested() {
+            return Err("The run is stopping.".into());
+        }
+        if self.persistence_failed || self.port.direct_usb_release_failed() {
+            return Err("The run could not save its checkpoint or release the rig safely.".into());
+        }
+        let step = skip_recovery::eligible(&self.run, &self.data, id, current)?;
+        if let Some(outcome) = self.precheck(step) {
+            return Err(outcome.reason().unwrap_or(outcome.label()).into());
+        }
+        Ok(())
+    }
+
+    fn recover_skip(&mut self, id: StepId, current: StepId) -> bool {
+        use crate::session_log::Disposition;
+        let _scope = diagnostic::stage(Phase::SkipRecovery, Some(id));
+        diagnostic::control(diagnostic::Control::RunSkippedCheck, Disposition::Accepted);
+        let mut rec = StepRecord::new(id);
+        rec.recovered_skip = true;
+        rec.note("Recovery requested for an earlier card Skip.");
+        if let Err(reason) = self.skip_recovery_refusal(id, current) {
+            self.refuse_skip_recovery(rec, &reason);
+            return self.persistence_failed;
+        }
+
+        // The ordinary report and companion checkpoint identify the in-flight
+        // step before even the read-only preflight can touch the rig.
+        self.run.current = Some(id);
+        let state = checkpoint_state(self.state_file.as_deref(), &self.run, &self.data);
+        if let Err(error) = persist_checkpoint(self.sink, &self.run, state) {
+            self.persistence_failed = true;
+            self.refuse_skip_recovery(rec, &format!("The checkpoint could not be saved: {error}"));
+            return true;
+        }
+        self.op.progress(Progress::action(
+            "Checking the current rig and prerequisites",
+        ));
+        if let Err(reason) = skip_recovery::verify(&mut Ctx {
+            mode: self.run.mode,
+            port: &mut *self.port,
+            op: &mut *self.op,
+            data: &mut self.data,
+            rec: &mut rec,
+            save_checkpoint: None,
+        }) {
+            // An interrupted or mismatched link must not authorize later writes.
+            self.data.read_only = true;
+            self.refuse_skip_recovery(rec, &reason);
+            if self.op.stop_requested() {
+                self.run.stopped_at = Some(id);
+                return true;
+            }
+            return self.persistence_failed || self.port.direct_usb_release_failed();
+        }
+        let step = catalogue::step(id).expect("eligible catalogue step");
+        rec.attempt = Some(super::resume::next_attempt(&self.run, id));
+        rec.show("You skipped this check earlier. This attempt ran from history.");
+        let original = std::mem::replace(self.run.step_mut(id), StepRecord::new(id));
+        let first_refusal = self
+            .run
+            .prior_attempts
+            .iter()
+            .position(|rec| rec.id == id && rec.recovered_skip)
+            .unwrap_or(self.run.prior_attempts.len());
+        self.run.prior_attempts.insert(first_refusal, original);
+        let (stopped, decision) = self.execute_attempt(step, rec, utc_now());
+        let outcome = &self.run.step(id).outcome;
+        self.data.read_only |= matches!(outcome, Outcome::Failed(_));
+        diagnostic::control(
+            diagnostic::Control::RunSkippedCheck,
+            match outcome {
+                Outcome::Passed => Disposition::Applied,
+                Outcome::Stopped(_) => Disposition::Cancelled,
+                _ => Disposition::Failed,
+            },
+        );
+        if stopped || decision == ResultDecision::Stop {
+            if !stopped {
+                diagnostic::cancel();
+            }
+            self.run.stopped_at = Some(id);
+            return true;
+        }
+        self.persistence_failed || self.port.direct_usb_release_failed()
+    }
+
+    fn refuse_skip_recovery(&mut self, mut rec: StepRecord, reason: &str) {
+        use crate::session_log::Disposition;
+        self.run.current = None;
+        rec.outcome = Outcome::NotAvailable(reason.into());
+        let id = rec.id;
+        self.run.prior_attempts.push(rec);
+        let written = self.write_report();
+        self.persistence_failed |= !written;
+        diagnostic::complete(Status::PolicyRefused);
+        diagnostic::control(diagnostic::Control::RunSkippedCheck, Disposition::Blocked);
+        self.op.recovery_refused(id, reason);
+    }
+}
+
+#[cfg(test)]
+mod skip_recovery_tests {
+    use super::*;
+    use crate::rig_check::{
+        computer::linux,
+        port::PracticePort,
+        practice::{Faults, SimRig},
+        testing::Script,
+    };
+
+    #[test]
+    fn recovery_recomputes_needs_but_preserves_earlier_blocked_visits() {
+        let rig = SimRig::shared(Faults::default());
+        let mut port = PracticePort::new(rig);
+        let mut person = Script::run_all();
+        let mut sink = NoReport;
+        let mut runner = Runner::new(&mut port, &mut person, &mut sink, RunData::default());
+        runner.data.usb = Some(linux::usb(&*runner.port.system(), ""));
+        let identity = StepId(2, 1);
+        let tone = StepId(2, 2);
+        let library = StepId(2, 5);
+        let store = StepId(5, 2);
+        let current = StepId(8, 1);
+        for &id in RUN_ORDER.iter().take_while(|&&id| id != current) {
+            runner.run.step_mut(id).outcome = Outcome::Passed;
+        }
+        runner.run.step_mut(identity).outcome = Outcome::SkippedByPerson;
+        runner.run.step_mut(identity).skipped_on_card = true;
+        runner.run.step_mut(tone).outcome = Outcome::SkippedNeeds("Needs 2.1.".into());
+        runner.run.step_mut(library).outcome = Outcome::SkippedNeeds("Needs 2.2.".into());
+
+        let check = |runner: &Runner<'_>, id| runner.precheck(catalogue::step(id).unwrap());
+        assert!(matches!(
+            check(&runner, tone),
+            Some(Outcome::SkippedNeeds(_))
+        ));
+        assert!(runner.skip_recovery_refusal(identity, current).is_ok());
+        assert!(!runner.recover_skip(identity, current));
+
+        assert!(runner.run.step(identity).outcome.passed());
+        assert!(check(&runner, tone).is_none());
+        assert!(matches!(
+            check(&runner, library),
+            Some(Outcome::SkippedNeeds(_))
+        ));
+        assert!(matches!(
+            check(&runner, store),
+            Some(Outcome::SkippedNeeds(_))
+        ));
+        assert_eq!(
+            runner.run.step(tone).outcome,
+            Outcome::SkippedNeeds("Needs 2.1.".into())
+        );
+        assert_eq!(
+            runner.run.step(library).outcome,
+            Outcome::SkippedNeeds("Needs 2.2.".into())
+        );
+        assert!(runner.run.step(current).started.is_none());
+        assert_eq!(
+            runner.run.prior_attempts[0].outcome,
+            Outcome::SkippedByPerson
+        );
+    }
+
+    #[test]
+    fn never_started_tuner_can_run_once_only_with_intact_safety_history() {
+        let rig = SimRig::shared(Faults::default());
+        let mut port = PracticePort::new(rig.clone());
+        let mut person = Script::run_all();
+        let mut sink = NoReport;
+        let mut runner = Runner::new(&mut port, &mut person, &mut sink, RunData::default());
+        runner.data.usb = Some(linux::usb(&*runner.port.system(), ""));
+        let tuner = StepId(4, 8);
+        runner.run.step_mut(StepId(1, 1)).outcome = Outcome::Passed;
+        assert!(!runner.step(StepId(2, 1)));
+        assert!(!runner.step(StepId(2, 2)));
+        runner.run.step_mut(StepId(2, 6)).outcome = Outcome::Passed;
+        let selected = runner.run.step_mut(tuner);
+        selected.outcome = Outcome::SkippedByPerson;
+        selected.skipped_on_card = true;
+        let later = StepId(8, 2);
+        runner.run.step_mut(later).outcome = Outcome::Failed("Injected failure".into());
+        assert!(
+            runner
+                .skip_recovery_refusal(tuner, RIG_GUARD)
+                .unwrap_err()
+                .contains("read-only")
+        );
+        runner.run.step_mut(later).outcome = Outcome::NotReached;
+        assert!(!runner.recover_skip(tuner, RIG_GUARD));
+        assert!(runner.run.step(tuner).outcome.passed());
+        let rig = rig.borrow();
+        let writes: Vec<_> = rig
+            .wire_writes
+            .iter()
+            .map(|(_, _, msg)| msg.as_slice())
+            .filter(|msg| msg.starts_with(&[0xb0, 69]))
+            .collect();
+        assert_eq!(writes, [&[0xb0, 69, 127][..], &[0xb0, 69, 0][..]]);
+        assert!(runner.skip_recovery_refusal(tuner, RIG_GUARD).is_err());
+    }
+
+    #[test]
+    fn recovery_refuses_started_attempts_automatic_skips_and_uncertain_store_history() {
+        let rig = SimRig::shared(Faults::default());
+        let mut port = PracticePort::new(rig.clone());
+        let mut person = Script::run_all();
+        let mut sink = NoReport;
+        let mut runner = Runner::new(&mut port, &mut person, &mut sink, RunData::default());
+        let current = RIG_GUARD;
+        let target = StepId(0, 3);
+        let live = StepId(4, 8);
+        let guided = StepId(7, 2);
+        let guard = |runner: &Runner<'_>, id| runner.skip_recovery_refusal(id, current);
+        for id in [target, live, guided, StepId(5, 1)] {
+            let selected = runner.run.step_mut(id);
+            selected.outcome = Outcome::SkippedByPerson;
+            selected.skipped_on_card = true;
+        }
+        runner.run.step_mut(guided).started = Some(utc_now());
+        let mut prior = StepRecord::new(live);
+        prior.started = Some(utc_now());
+        prior.outcome = Outcome::Passed;
+        runner.run.prior_attempts.push(prior);
+        assert!(
+            guard(&runner, guided)
+                .unwrap_err()
+                .contains("already started")
+        );
+        assert!(
+            guard(&runner, live)
+                .unwrap_err()
+                .contains("already started")
+        );
+        assert!(
+            guard(&runner, StepId(5, 1))
+                .unwrap_err()
+                .contains("writes a stored preset")
+        );
+        for outcome in [
+            Outcome::verified_firmware_skip("PODxt Live", "3.01"),
+            Outcome::SkippedNeeds("Needs 2.1".into()),
+            Outcome::Stopped("Stopped".into()),
+            Outcome::Failed("Read failed".into()),
+        ] {
+            runner.run.step_mut(target).outcome = outcome;
+            assert!(guard(&runner, target).is_err());
+        }
+        runner.run.step_mut(target).outcome = Outcome::SkippedByPerson;
+        assert!(guard(&runner, target).is_ok());
+        let mut save = StepRecord::new(StepId(5, 1));
+        save.save_phase = Some(SavePhase::SendPossible);
+        save.outcome = Outcome::Stopped("Confirmation lost".into());
+        runner.run.prior_attempts.push(save);
+        assert!(
+            guard(&runner, target)
+                .unwrap_err()
+                .contains("store outcome is unknown")
+        );
+        assert!(rig.borrow().wire_writes.is_empty());
     }
 }
