@@ -205,7 +205,12 @@ impl StepRecord {
 
     pub fn result_lines(&self) -> Vec<String> {
         let mut lines: Vec<String> = self.result.iter().map(|line| plain_result(line)).collect();
-        if let Some(reason) = self.outcome.reason() {
+        let unanswered_channel = super::hints::unanswered_podxt_channel(self.id, &self.outcome);
+        if let Some(channel) = unanswered_channel {
+            lines.push(format!(
+                "The PODxt Live did not reply when asked to read channel {channel}."
+            ));
+        } else if let Some(reason) = self.outcome.reason() {
             lines.push(plain_result(reason));
         }
         lines.extend(
@@ -214,6 +219,7 @@ impl StepRecord {
             }),
         );
         if matches!(self.outcome, Outcome::Failed(_))
+            && unanswered_channel.is_none()
             && !self
                 .comparisons
                 .iter()

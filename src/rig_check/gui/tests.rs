@@ -970,42 +970,72 @@ fn historical_bank_result_fits_four_channel_names_on_the_laptop() {
 }
 
 #[test]
-fn practice_addressed_read_timeout_shows_the_reason_and_repeat_on_the_laptop() {
+fn practice_channel_no_reply_explains_recovery_and_a_successful_repeat_clears_it() {
     use crate::rig_check::{port::PracticePort, practice::SimRig, run_on};
 
     let channel = StepId(2, 3);
-    let mut script = Script::run_all();
-    script.repeat_once = Some(channel);
-    let rig = SimRig::shared(Faults::default());
-    let fault = rig.clone();
-    let mut drop_reply = true;
-    script.on_card = Some(Box::new(move |step| {
-        if step == channel && std::mem::take(&mut drop_reply) {
-            fault.borrow_mut().drop_next_stored_tone = true;
-        }
-    }));
-    let (run, _) = run_on(
-        &mut PracticePort::new(rig),
-        &mut script,
-        &mut NoReport,
-        RunData::default(),
-    );
+    let hint = "Hint: Choose Repeat this step. A successful read clears this failure. If you continue now, later edits and saves stay blocked.";
+    for repeat in [false, true] {
+        let mut script = Script::run_all();
+        script.repeat_once = repeat.then_some(channel);
+        let rig = SimRig::shared(Faults::default());
+        rig.borrow_mut().drop_next_stored_tone = true;
+        let (run, _) = run_on(
+            &mut PracticePort::new(rig),
+            &mut script,
+            &mut NoReport,
+            RunData::default(),
+        );
 
-    let failure = run
-        .prior_attempts
-        .iter()
-        .find(|record| record.id == channel)
-        .unwrap();
-    assert_eq!(run.step(channel).attempt, Some(2));
-    assert!(run.step(channel).outcome.passed());
-    check_laptop_result(
-        failure,
-        &[
-            "FAILED",
-            "Lost reply: no 168-byte dump for channel 1A.",
-            "Repeat this step",
-        ],
-    );
+        let result = run.step(channel);
+        let failure = if repeat {
+            assert_eq!(result.attempt, Some(2));
+            assert!(result.outcome.passed() && result.hints.is_empty());
+            check_laptop_result(result, &["PASSED", "Channel 1A: Practice 1A"]);
+            assert!(run.step(StepId(4, 1)).outcome.passed());
+            assert!(run.step(StepId(5, 1)).outcome.passed());
+            &run.prior_attempts[0]
+        } else {
+            assert!(run.prior_attempts.is_empty());
+            assert!(run.step(StepId(2, 5)).outcome.passed());
+            for id in [StepId(4, 1), StepId(5, 1)] {
+                assert_eq!(
+                    run.step(id).outcome,
+                    Outcome::SkippedNeeds("read-only from here: step 2.3 failed".into())
+                );
+            }
+            result
+        };
+        assert_eq!(failure.id, channel);
+        assert_eq!(failure.attempt, Some(1));
+        check_laptop_result(
+            failure,
+            &[
+                "FAILED",
+                "The PODxt Live did not reply when asked to read channel 1A.",
+                hint,
+                "Repeat this step",
+            ],
+        );
+        let ctx = egui::Context::default();
+        let (mut wizard, replies) = wired(Prompt::Finished(Box::new(failure.clone())));
+        let text = frame(&ctx, &mut wizard, vec![]);
+        assert!(!text.iter().any(|line| line == "Stops the test"));
+        click_wizard(
+            &ctx,
+            &mut wizard,
+            if repeat {
+                "Repeat this step"
+            } else {
+                "Continue"
+            },
+        );
+        if repeat {
+            assert!(matches!(replies.try_recv(), Ok(Reply::Repeat)));
+        } else {
+            assert!(matches!(replies.try_recv(), Ok(Reply::Continue(true))));
+        }
+    }
 }
 
 fn check_laptop_result(record: &StepRecord, expected: &[&str]) {
@@ -1033,8 +1063,12 @@ fn check_laptop_result(record: &StepRecord, expected: &[&str]) {
     let output = ctx.run(input.clone(), |ctx| wizard.show(ctx));
     let bounds = label_bounds(&output);
     let catalogue_id = format!("Catalogue ID {id}");
+    let phase = match record.attempt {
+        Some(attempt) if attempt > 1 => format!("Result · attempt {attempt}"),
+        _ => "Result".into(),
+    };
     for value in [
-        "Result",
+        phase.as_str(),
         &catalogue_id,
         "Continue",
         "Stop",
