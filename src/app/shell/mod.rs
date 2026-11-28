@@ -519,6 +519,7 @@ impl Workbench {
         if !self.permit_close {
             self.tabs.poll_parked(ctx);
         }
+        self.defer_paired_variax_follow();
         let mut device_events = Vec::new();
         for entry in &mut self.tabs.entries {
             if self.permit_close || entry.closing {

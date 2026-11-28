@@ -160,6 +160,7 @@ pub(super) struct Follow {
     attachment: Option<Attachment>,
     worker: Option<Worker>,
     opted_out: bool,
+    deferred_for_podxt: bool,
     resume: Option<Instant>,
     paused_since: Option<Instant>,
     #[cfg(test)]
@@ -226,6 +227,11 @@ impl Follow {
     }
 
     pub(super) fn observe(&mut self, device: Option<&DeviceTab>) {
+        let deferred = device.is_some_and(|tab| tab.defer_variax_follow);
+        if deferred && !self.deferred_for_podxt {
+            self.stop();
+        }
+        self.deferred_for_podxt = deferred;
         let device_key = device.map(|device| device.device.key.clone());
         let attachment = device.and_then(Attachment::verified);
         if self.device_key != device_key || self.attachment != attachment {
@@ -770,6 +776,7 @@ impl VariaxEditor {
 
     fn follow_available(&self) -> bool {
         !self.device_sync.stopped_after_store()
+            && !self.follow.deferred_for_podxt
             && !self.is_reading()
             && !self.blocking_prompt()
             && !self.live_edit.busy()
@@ -911,7 +918,9 @@ fn read_updates(
         if stop.load(Ordering::Relaxed) {
             return Ok(ListenEnd::Stopped);
         }
-        let lease = match FollowDeviceLock::acquire() {
+        // Another passive receiver should not yield merely because preset
+        // Follow tried to acquire an already occupied rig.
+        let lease = match FollowDeviceLock::acquire_passive() {
             Ok(lease) => lease,
             Err(LockError::Busy | LockError::BusyHere) => return Ok(ListenEnd::Busy),
             Err(error) => return Err(format!("Rig lock: {error}")),

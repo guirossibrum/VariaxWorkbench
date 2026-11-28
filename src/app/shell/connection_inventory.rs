@@ -97,6 +97,34 @@ impl Workbench {
         }
     }
 
+    pub(super) fn defer_paired_variax_follow(&mut self) {
+        let startup_relay = self
+            .detection
+            .as_ref()
+            .and_then(|service| service.linux_paired_relay())
+            .and_then(|attachment| {
+                let row = self
+                    .connection_inventory
+                    .rows
+                    .get(&(attachment.path.clone(), "podxt"))?;
+                let key = row.current.as_ref()?;
+                (key.attachment == *attachment
+                    && row.startup
+                    && matches!(row.sync, Sync::Pending | Sync::Approved | Sync::Running(_)))
+                .then_some(key)
+            });
+        for entry in &mut self.tabs.entries {
+            if let Some(tab) = &mut entry.device {
+                tab.defer_variax_follow = tab
+                    .device
+                    .key
+                    .podxt_upstream()
+                    .as_ref()
+                    .is_some_and(|parent| startup_relay == Some(parent));
+            }
+        }
+    }
+
     pub(super) fn poll_connection_sync(&mut self, ctx: &egui::Context) {
         let allow_start = !self.has_prompt() && !self.permit_close;
         // A paired Linux startup finishes the Variax sweep before the PODxt

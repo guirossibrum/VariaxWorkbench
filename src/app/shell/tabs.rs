@@ -188,6 +188,7 @@ pub(super) struct DeviceTab {
     disconnected_at: Option<u64>,
     pub reconnected_with_edits: bool,
     reused_session_library: bool,
+    pub defer_variax_follow: bool,
 }
 
 impl DeviceTab {
@@ -202,6 +203,7 @@ impl DeviceTab {
             disconnected_at: None,
             reconnected_with_edits,
             reused_session_library,
+            defer_variax_follow: false,
         }
     }
 

@@ -63,8 +63,10 @@ attachment and its enabled input-loss monitor before more ordered work. A
 checked standalone exchange still applies when the ordered route is
 unavailable. Real release, revoked presence and input loss end recall
 coverage. On a paired Linux startup the guitar sweep finishes before the
-PODxt bank read establishes coverage. The ordinary identity window is
-three seconds. An orphan tail can permit the
+PODxt bank read establishes coverage. Variax preset Follow waits for the
+paired startup bank and acquires the rig without preempting the ordered
+receiver. The VDI watcher continues through that receiver. The ordinary
+identity window is three seconds. An orphan tail can permit the
 existing single resend. Background checking needs one ready, verified
 PODxt Live 3.01, supported USB access and the expected bound interface 1
 driver. An unbound driver still requires the existing manual recovery consent.
