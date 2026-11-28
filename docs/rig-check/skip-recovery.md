@@ -1,7 +1,7 @@
 # Rig Check recovery after an accidental Skip
 
-Design checkpoint for owner review. The Mac follow-up asks to recover an
-accidental Enter on a step card within the same run. [Owner decision](https://github.com/guirossibrum/VariaxWorkbench/issues/276#issuecomment-7198373640).
+The owner approved this workflow on 2026-11-28 after an accidental Enter
+skipped a check during a Mac run. [Owner decision](https://github.com/guirossibrum/VariaxWorkbench/issues/276#issuecomment-7198373640).
 
 ## Review and run
 
@@ -19,7 +19,8 @@ current step. Backspace works outside text entry. Tab can focus
 R and S are card shortcuts only. Consume the activation event when a
 screen changes so a keypress or held key cannot carry through to Run.
 Pressing Enter on the recovery card's default Skip preserves the skip
-and returns to the saved prompt.
+and returns to the saved prompt. Choose Run on the card with R, Space on
+the focused Run button, or a pointer.
 
 In the terminal, **[b] Back** and **[c] Return to current step** remain
 navigation. Blank Enter on review returns to the current step. Print
@@ -88,12 +89,11 @@ their existing treatment. A failed attempt, an independent missing
 prerequisite or a run-wide safety restriction continues to block the
 affected checks.
 
-The recovery returns to the exact saved prompt. Earlier visits where a
-downstream check was blocked stay in history, even if the reason would
-now evaluate differently. Such a check still has no pass evidence, so
-it cannot satisfy another dependency or the save rule. This checkpoint
-proposes keeping the original run order and avoiding a queue of
-intervening cards. The owner can review that choice with the screens.
+Continue returns directly to the saved prompt. Earlier visits where a
+downstream check was blocked stay in history. A blocked visit still has
+no pass evidence, so it cannot satisfy another dependency or the save rule.
+The runner reevaluates prerequisites at the restored card and before each
+subsequent admission.
 
 Keep the original user-skip record, later outcomes and their evidence.
 Record each accepted execution as a new attempt under the same catalogue
@@ -107,43 +107,43 @@ saved report. Checkpoint before execution and publish the updated report
 through the normal atomic report path. A checkpoint failure prevents
 execution. Previously exported report copies remain historical snapshots.
 
-## Practice acceptance checklist
+## Implemented recovery checks
 
-Run with generated fixtures and a simulated message log. These are
-acceptance cases for the implementation.
+| Check | Evidence required at explicit Run |
+| --- | --- |
+| Computer, inventory, engine, offline compatibility and audio inventory (0.1–0.3, 2.7, 8.1) | Ordinary catalogue prerequisites and build availability. |
+| Find the PODxt Live and first identity (1.1, 2.1) | Same unique USB attachment as 0.2. Step 2.1 obtains its identity through the ordinary route. |
+| Interface release, current tone, addressed channel, Variax identity and PODxt pedal (1.2, 2.2, 2.3, 3.1, 7.4) | Verified attachment and current PODxt Live identity. A recovered 2.3 also compares with the existing 2.5 backup when present. |
+| PODxt backup and editor Get (2.5, 2.6) | Verified attachment and PODxt identity, plus the 2.2 channel and tone. |
+| Variax settings, current program and knobs (3.2, 3.3, 7.2) | Verified attachment, PODxt relay, and Variax identity. |
+| PODxt tuner (4.8) | Original device order, verified attachment and PODxt identity, 2.2 channel and tone, and tuner verified off. |
 
-- [ ] Start 2.3 with 2.1 and 2.2 passed, press Enter to Skip, and reach
-  2.5. Back shows 2.3 and “Skipped by you”. Back and Return leave both the
-  message count and report unchanged. Back from the first card opens
-  the accepted notice for review.
-- [ ] Go Back again, choose **Run skipped check**, open its card, then
-  explicitly Run. Verify that only 2.3's normal preflight and stored
-  channel read occur and no edit or store occurs. Continue returns to
-  2.5 at Skip focus. No backup starts. Check that the report preserves
-  the skip and records the new attempt under 2.3, and that 2.5 can use its
-  evidence when the person later runs the backup.
-- [ ] In the wizard use Enter at each default (Return, Keep it skipped,
-  Skip). Verify no extra simulated messages or run attempts. Test Tab
-  and deliberate activation, Backspace outside text fields, Escape at
-  confirmation and a held Enter across transitions. In the terminal
-  check [b], [c], blank and invalid input, and the explicit command and
-  [r] path.
-- [ ] Invalidate a connection, a gate or approval, a Needs result, or
-  required backup or starting-state evidence. Check both refusal on
-  review and a change between confirmation and Run. Verify a specific
-  reason, zero step executions, and the original skip in the report.
-- [ ] Check refusal for a tested-firmware skip, a Needs skip, a skip
-  during a guided action, a failed or stopped check, a store skipped
-  before execution, and a live check that previously executed. Check a
-  never-started live check after a later failure and a run with an
-  uncertain store. No writes or replays occur.
-- [ ] Recover a sole prerequisite for pending checks, then repeat with
-  an independent unmet prerequisite and with a failing recovered read.
-  Verify transitive Needs and save eligibility against the report,
-  including expected firmware skips and any historically blocked step
-  with no pass evidence. Compare all later attempt records and message
-  logs across recovery to confirm none executed or replayed.
-- [ ] Inject checkpoint failure before execution and verify zero step
-  executions. Inspect the saved report after a successful and a failed
-  recovery for the original skip, later outcomes, attempt order and
-  intact evidence references.
+Snapshot checks require that no later device check has used the run's
+starting state. Checks that select a Variax preset or require a separate
+firmware notice, other live edits, and guided actions that may change
+connection state or require restoring an edit buffer remain unavailable
+from history. Those procedures need additional starting-position or
+return evidence for out-of-order admission. Stores and the final rig
+guard are excluded. An interrupted or mismatched recovery preflight
+makes later live edits and saves read-only.
+
+## Offline acceptance
+
+- The terminal Practice fixture skips 2.3, uses Back and Return and both
+  cancellation defaults, and compares the transport with ordinary Skip.
+- Explicit recovery at 2.5 sends identity verification and the addressed
+  1A read. The recovered result preserves the original Skip. Continue
+  restores card 2.5 or its pending result. A separately run backup
+  compares the stored-channel evidence.
+- An attachment change, firmware change or checkpoint error refuses
+  execution. The report captures the refusal and keeps the original Skip.
+  A failed recovered read is recorded as an executed failure.
+- Runner tests exercise updated Needs, historically blocked visits, the save
+  rule, automatic and in-action skips, past live attempts, and uncertain
+  stores. A Practice tuner check verifies a never-started live action runs
+  once and that a later failure vetoes it. Headless wizard frames check the
+  review and confirmation defaults,
+  Escape, held Enter, and explicit R.
+- Session-log fixtures verify correlated recovery admission and outcomes
+  at INFO. The saved report includes both records and private evidence.
+  Native owner acceptance remains pending.

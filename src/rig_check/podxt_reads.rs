@@ -131,7 +131,11 @@ pub fn one_channel(ctx: &mut Ctx<'_>) -> Result<(), String> {
     }
     let outcome = read.as_ref().map(|_| ()).map_err(Clone::clone);
     ctx.data.podxt_channel_read = Some(read);
-    outcome
+    outcome?;
+    if ctx.rec.recovered_skip && !ctx.data.podxt_library.is_empty() {
+        compare_with_backup(ctx)?;
+    }
+    Ok(())
 }
 
 /// Compare the independent 1A read with the backup. Keep missing replies

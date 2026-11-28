@@ -142,6 +142,8 @@ pub struct StepRecord {
     pub id: StepId,
     pub title: String,
     pub reused: bool,
+    pub(super) skipped_on_card: bool,
+    pub(super) recovered_skip: bool,
     pub outcome: Outcome,
     /// UTC start, `YYYY-MM-DD HH:MM:SS UTC`.
     pub started: Option<String>,
@@ -173,6 +175,8 @@ impl StepRecord {
             id,
             title: catalogue::step(id).map_or("?", |s| s.title).into(),
             reused: false,
+            skipped_on_card: false,
+            recovered_skip: false,
             outcome: Outcome::NotReached,
             started: None,
             attempt: None,
@@ -292,6 +296,9 @@ impl StepRecord {
     }
 
     pub fn can_repeat(&self) -> bool {
+        if self.recovered_skip {
+            return false;
+        }
         if self.reused || self.attempt.is_none() || self.started.is_none() {
             return false;
         }

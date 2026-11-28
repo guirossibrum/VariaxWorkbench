@@ -28,9 +28,11 @@ and the remaining review gaps.
 
 ## Recover an accidental Skip (#276)
 
-Owner review checkpoint. The [design and Practice checklist](skip-recovery.md)
-cover the wizard and terminal. The screens use synthetic Practice data and
-depict proposed behavior.
+Back opens recorded results. An eligible card Skip offers **Run skipped
+check**, followed by confirmation and the normal check card. **Continue**
+on the recovery result returns directly to the pending card or result.
+The [recovery design](skip-recovery.md) covers both front ends and the
+screens use synthetic Practice data.
 
 | Screen | Mockup |
 | --- | --- |
@@ -38,6 +40,7 @@ depict proposed behavior.
 | Confirm the recovery with Keep it skipped focused | [16-confirm-skipped.png](mockups/16-confirm-skipped.png) |
 | Review a skipped check whose prerequisites changed | [17-skipped-unavailable.png](mockups/17-skipped-unavailable.png) |
 | Return to the same pending backup card after the read | [18-return-after-skipped.png](mockups/18-return-after-skipped.png) |
+| Recovery result with the original Skip recorded | [19-recovered-result.png](mockups/19-recovered-result.png) |
 
 ## Laptop and Retina views
 
@@ -107,8 +110,9 @@ testing the app's matching writes.
 
 - Every step shows its card and waits. Focus starts on **Skip**, so Enter
   never runs a step by accident. Nothing advances into a new step by itself.
-- **Keyboard:** Tab moves between buttons, Enter or Space presses the
-  focused one. On a step card, R = Run, S = Skip, Q = Stop the run. The
+- **Keyboard:** Tab moves between buttons. Enter or Space presses the
+  focused control where applicable. Choose Run on a step card with R, Space
+  on the focused Run button, or a pointer. S skips and Q stops the run. The
   start notice focuses Quit; the save notice focuses Skip and its Save button
   is disabled until the typed confirmation matches.
 - After a step runs, the result screen shows its outcome and the values

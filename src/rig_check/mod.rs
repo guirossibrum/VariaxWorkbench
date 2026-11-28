@@ -40,6 +40,7 @@ pub mod redact;
 pub mod report;
 pub mod resume;
 pub mod runner;
+pub mod skip_recovery;
 pub mod steps;
 #[cfg(test)]
 pub(crate) mod testing;

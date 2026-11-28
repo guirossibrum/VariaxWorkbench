@@ -684,7 +684,7 @@ fn running_shows_latest_action_count_time_and_playing_notice() {
 #[test]
 fn mockups_render_headless() {
     let states = mockup_states();
-    assert_eq!(states.len(), 14);
+    assert_eq!(states.len(), 19);
     let (_, mut wizard) = mockup_states().into_iter().nth(2).unwrap();
     let image = raster::render(400, 300, |ctx| wizard.show(ctx));
     let mut colours = std::collections::BTreeSet::new();
@@ -1747,4 +1747,84 @@ fn report_save_records_outcome_and_preserves_the_first_copy() {
         assert_eq!(pair[0]["disposition"], "accepted");
         assert_eq!(pair[1]["disposition"], disposition);
     }
+}
+
+#[test]
+fn skip_recovery_controls_keep_safe_focus_and_require_explicit_run() {
+    let release = |key_code| match key(key_code) {
+        Event::Key {
+            key,
+            physical_key,
+            modifiers,
+            ..
+        } => Event::Key {
+            key,
+            physical_key,
+            modifiers,
+            pressed: false,
+            repeat: false,
+        },
+        _ => unreachable!(),
+    };
+    let ctx = egui::Context::default();
+    apply_theme(&ctx);
+    let id = StepId(2, 3);
+    let current = StepId(2, 5);
+    let (mut wizard, rx) = wired(Prompt::Card(current, Mode::Practice, None));
+    let mut skipped = StepRecord::new(id);
+    skipped.outcome = Outcome::SkippedByPerson;
+    wizard.progress.push(skipped);
+    wizard
+        .recovery_offers
+        .push(RecoveryOffer { id, refusal: None });
+
+    frame(&ctx, &mut wizard, vec![key(Key::Backspace)]);
+    assert_eq!(wizard.reviewing, Some(Review::Result(id)));
+    frame(&ctx, &mut wizard, vec![key(Key::Enter)]);
+    frame(&ctx, &mut wizard, vec![release(Key::Enter)]);
+    assert!(wizard.reviewing.is_none());
+    assert!(matches!(wizard.prompt, Some(Prompt::Card(step, ..)) if step == current));
+    assert!(rx.try_recv().is_err());
+
+    frame(&ctx, &mut wizard, vec![key(Key::Backspace)]);
+    click_wizard(&ctx, &mut wizard, "Run skipped check");
+    frame(&ctx, &mut wizard, Vec::new());
+    frame(&ctx, &mut wizard, vec![key(Key::Escape)]);
+    assert_eq!(wizard.reviewing, Some(Review::Result(id)));
+    assert!(wizard.recovery_screen.is_none());
+    assert!(rx.try_recv().is_err());
+
+    click_wizard(&ctx, &mut wizard, "Run skipped check");
+    frame(&ctx, &mut wizard, Vec::new());
+    frame(&ctx, &mut wizard, vec![key(Key::Enter)]);
+    assert!(wizard.recovery_screen.is_none());
+    assert!(rx.try_recv().is_err());
+
+    click_wizard(&ctx, &mut wizard, "Run skipped check");
+    click_wizard(&ctx, &mut wizard, "Open check card");
+    frame(&ctx, &mut wizard, Vec::new());
+    let mut held = key(Key::Enter);
+    if let Event::Key { repeat, .. } = &mut held {
+        *repeat = true;
+    }
+    frame(&ctx, &mut wizard, vec![held]);
+    assert!(matches!(wizard.recovery_screen, Some(RecoveryScreen::Card(step)) if step == id));
+    assert!(rx.try_recv().is_err());
+    frame(&ctx, &mut wizard, vec![release(Key::Enter)]);
+    frame(&ctx, &mut wizard, vec![key(Key::Enter)]);
+    assert!(wizard.recovery_screen.is_none());
+    assert!(wizard.reviewing.is_none());
+    assert!(matches!(wizard.prompt, Some(Prompt::Card(step, ..)) if step == current));
+    assert!(rx.try_recv().is_err());
+
+    frame(&ctx, &mut wizard, vec![key(Key::Backspace)]);
+    click_wizard(&ctx, &mut wizard, "Run skipped check");
+    click_wizard(&ctx, &mut wizard, "Open check card");
+    frame(&ctx, &mut wizard, vec![release(Key::Enter)]);
+    frame(&ctx, &mut wizard, vec![key(Key::Tab)]);
+    frame(&ctx, &mut wizard, vec![key(Key::Enter)]);
+    assert!(matches!(wizard.recovery_screen, Some(RecoveryScreen::Card(step)) if step == id));
+    assert!(rx.try_recv().is_err());
+    frame(&ctx, &mut wizard, vec![release(Key::Enter), key(Key::R)]);
+    assert!(matches!(rx.try_recv(), Ok(Reply::RecoverSkipped(step)) if step == id));
 }

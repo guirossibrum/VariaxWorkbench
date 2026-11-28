@@ -19,8 +19,10 @@ use super::history::{self, Review};
 use super::record::{Mode, Outcome, RunRecord, StepRecord, plain_result};
 use super::resume::{self, BlockedResume, Plan, ResumeCleanup, VERIFY_USB_CLEANUP};
 use super::runner::{
-    Answer, CONTROLS_NOTICE, Decision, Operator, Progress, Question, ResultDecision, Retry,
+    Answer, CONTROLS_NOTICE, Decision, Operator, Progress, PromptChoice, Question, ResultDecision,
+    Retry,
 };
+use super::skip_recovery::RecoveryOffer;
 use crate::session_log::Disposition;
 use crate::ui::chrome::section_panel;
 use crate::ui::theme::{
@@ -66,6 +68,8 @@ pub enum Prompt {
     Progress(Progress),
     Finished(Box<StepRecord>),
     Reused(Box<StepRecord>),
+    RecoveryOffers(Vec<RecoveryOffer>),
+    RecoveryRefused(StepId, String),
     Done {
         run: Box<RunRecord>,
         report: String,
@@ -98,6 +102,7 @@ pub enum Reply {
     Continue(bool),
     Different(String),
     Repeat,
+    RecoverSkipped(StepId),
 }
 
 #[derive(Default)]
@@ -188,11 +193,34 @@ impl Operator for ChannelOperator {
     }
 
     fn confirm(&mut self, step: &Step, mode: Mode, note: Option<String>) -> Decision {
+        match self.card_choice(step, mode, note) {
+            PromptChoice::Answer(decision) => decision,
+            PromptChoice::RecoverSkipped(_) => Decision::Skip,
+        }
+    }
+
+    fn card_choice(
+        &mut self,
+        step: &Step,
+        mode: Mode,
+        note: Option<String>,
+    ) -> PromptChoice<Decision> {
         self.stop.store(false, Ordering::Relaxed);
         match self.request(Prompt::Card(step.id, mode, note), DiagnosticPrompt::Stage) {
-            Some(Reply::Decision(decision)) => decision,
-            _ => Decision::Skip,
+            Some(Reply::RecoverSkipped(id)) => PromptChoice::RecoverSkipped(id),
+            Some(Reply::Decision(decision)) => PromptChoice::Answer(decision),
+            _ => PromptChoice::Answer(Decision::Skip),
         }
+    }
+
+    fn recovery_offers(&mut self, offers: Vec<RecoveryOffer>) {
+        if !offers.is_empty() {
+            self.send(Prompt::RecoveryOffers(offers));
+        }
+    }
+
+    fn recovery_refused(&mut self, id: StepId, reason: &str) {
+        self.send(Prompt::RecoveryRefused(id, reason.into()));
     }
 
     fn confirm_save(&mut self, notice: &SaveNotice) -> Option<String> {
@@ -273,17 +301,26 @@ impl Operator for ChannelOperator {
     }
 
     fn finished(&mut self, record: &StepRecord) -> ResultDecision {
+        match self.result_choice(record) {
+            PromptChoice::Answer(decision) => decision,
+            PromptChoice::RecoverSkipped(_) => ResultDecision::Continue,
+        }
+    }
+
+    fn result_choice(&mut self, record: &StepRecord) -> PromptChoice<ResultDecision> {
         let prompt = Prompt::Finished(Box::new(record.clone()));
         if !prompt.needs_reply() {
             self.send(prompt);
-            return ResultDecision::Continue;
+            return PromptChoice::Answer(ResultDecision::Continue);
         }
-        match self.request(prompt, DiagnosticPrompt::Result) {
+        let choice = match self.request(prompt, DiagnosticPrompt::Result) {
+            Some(Reply::RecoverSkipped(id)) => return PromptChoice::RecoverSkipped(id),
             Some(Reply::Continue(true)) => ResultDecision::Continue,
             Some(Reply::Different(value)) => ResultDecision::Different(value),
             Some(Reply::Repeat) => ResultDecision::Repeat,
             _ => ResultDecision::Stop,
-        }
+        };
+        PromptChoice::Answer(choice)
     }
 
     fn reused(&mut self, record: &StepRecord) {
@@ -295,6 +332,12 @@ impl Operator for ChannelOperator {
     }
 }
 
+#[derive(Clone, Copy)]
+enum RecoveryScreen {
+    Confirm(StepId),
+    Card(StepId),
+}
+
 /// The pending runner prompt and the optional read-only history view.
 pub struct Wizard {
     pub mode: Option<Mode>,
@@ -304,6 +347,9 @@ pub struct Wizard {
     pub running: Option<StepId>,
     pub progress: Vec<StepRecord>,
     reviewing: Option<Review>,
+    recovery_offers: Vec<RecoveryOffer>,
+    recovery_screen: Option<RecoveryScreen>,
+    recovery_refusal: Option<(StepId, String)>,
     start_accepted: Option<&'static str>,
     different_open: bool,
     activity: Option<(Progress, Instant)>,
@@ -333,6 +379,9 @@ impl Default for Wizard {
             running: None,
             progress: Vec::new(),
             reviewing: None,
+            recovery_offers: Vec::new(),
+            recovery_screen: None,
+            recovery_refusal: None,
             start_accepted: None,
             different_open: false,
             activity: None,
@@ -426,10 +475,13 @@ impl Wizard {
         {
             self.start_accepted = Some(notice);
         }
-        if let (Some(Prompt::Card(step, ..)), Reply::Decision(Decision::Run)) =
-            (&self.prompt, &reply)
-        {
-            self.running = Some(*step);
+        let starting = match (&self.prompt, &reply) {
+            (Some(Prompt::Card(step, ..)), Reply::Decision(Decision::Run))
+            | (_, Reply::RecoverSkipped(step)) => Some(*step),
+            _ => None,
+        };
+        if let Some(step) = starting {
+            self.running = Some(step);
             self.activity = None;
             self.slots = None;
             self.step_start = Some(Instant::now());
@@ -449,6 +501,8 @@ impl Wizard {
             self.guided_action = None;
         }
         self.prompt = None;
+        self.recovery_offers.clear();
+        self.recovery_refusal = None;
         self.typed.clear();
         self.different_open = false;
         self.note.clear();
@@ -466,6 +520,13 @@ impl Wizard {
         }
         for prompt in incoming {
             match prompt {
+                Prompt::RecoveryOffers(offers) => self.recovery_offers = offers,
+                Prompt::RecoveryRefused(id, reason) => {
+                    self.running = None;
+                    self.activity = None;
+                    self.step_start = None;
+                    self.recovery_refusal = Some((id, reason));
+                }
                 Prompt::WatchAction(advance, clock) => self.guided_action = Some((advance, clock)),
                 Prompt::Progress(progress) => {
                     if !progress.guided
@@ -490,16 +551,14 @@ impl Wizard {
                     self.slots = None;
                     self.guided_action = None;
                     self.instruction = None;
-                    self.progress.retain(|r| r.id != record.id);
                     if record.started.is_some() {
                         self.prompt = Some(Prompt::Finished(record.clone()));
                         self.focus_armed = true;
                     }
-                    self.progress.push(*record);
+                    history::record(&mut self.progress, *record);
                 }
                 Prompt::Reused(record) => {
-                    self.progress.retain(|previous| previous.id != record.id);
-                    self.progress.push(*record);
+                    history::record(&mut self.progress, *record);
                 }
                 Prompt::Instruct { step, see, hear } => self.instruction = Some((step, see, hear)),
                 other => {
@@ -669,11 +728,15 @@ impl Wizard {
     }
 
     fn can_review(&self) -> bool {
-        matches!(self.prompt, Some(Prompt::Card(..) | Prompt::Finished(_)))
-            || matches!(&self.prompt, Some(Prompt::Done { run, .. }) if run.blocked_resume.is_none())
+        self.recovery_screen.is_none()
+            && (matches!(self.prompt, Some(Prompt::Card(..) | Prompt::Finished(_)))
+                || matches!(&self.prompt, Some(Prompt::Done { run, .. }) if run.blocked_resume.is_none()))
     }
 
     fn back_target(&self) -> Option<Review> {
+        if self.recovery_screen.is_some() {
+            return None;
+        }
         let anchor = match self.reviewing {
             Some(Review::Start) => return None,
             Some(Review::Result(id)) => Some(id),
@@ -721,6 +784,48 @@ impl Wizard {
         });
     }
 
+    fn log_open_skipped(&self, id: StepId, disposition: Disposition) {
+        if let Some(log) = self.diagnostic.lock().unwrap().active.as_ref() {
+            log.control_value(Control::OpenSkippedCheck, disposition, None, None, Some(id));
+        }
+    }
+
+    fn pending_step(&self) -> Option<StepId> {
+        match &self.prompt {
+            Some(Prompt::Card(id, ..)) => Some(*id),
+            Some(Prompt::Finished(record)) => Some(record.id),
+            _ => None,
+        }
+    }
+
+    fn recovery_confirmation(&mut self, ui: &mut egui::Ui, id: StepId) {
+        let step = catalogue::step(id).expect("recovery offer names a catalogue step");
+        section_panel(ui, "Run skipped check?", |ui| {
+            ui.label(format!("Step {id} · {}", step.title));
+            if let Some(current) = self.pending_step() {
+                ui.label(format!(
+                    "After the result, Continue returns to step {current}."
+                ));
+            }
+        });
+        ui.add_space(SPACE_16);
+        ui.horizontal(|ui| {
+            let keep = button(ui, "Keep it skipped", true);
+            self.focus_once(&keep);
+            if keep.clicked()
+                || ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+            {
+                self.log_open_skipped(id, Disposition::Cancelled);
+                self.recovery_screen = None;
+                self.focus_armed = true;
+            } else if button(ui, "Open check card", true).clicked() {
+                self.log_open_skipped(id, Disposition::Applied);
+                self.recovery_screen = Some(RecoveryScreen::Card(id));
+                self.focus_armed = true;
+            }
+        });
+    }
+
     fn central(&mut self, ui: &mut egui::Ui) {
         if self.mode.is_none() {
             if let Some(launch) = &mut self.launch
@@ -760,6 +865,34 @@ impl Wizard {
                     self.choose_mode(Mode::Real);
                 }
             });
+            return;
+        }
+        if self.reviewing.is_some()
+            || matches!(&self.prompt, Some(Prompt::Finished(record)) if record.recovered_skip)
+        {
+            ui.input_mut(|input| {
+                input.events.retain(|event| {
+                    !matches!(
+                        event,
+                        egui::Event::Key {
+                            key: egui::Key::Enter | egui::Key::Space | egui::Key::R,
+                            pressed: true,
+                            repeat: true,
+                            ..
+                        }
+                    )
+                })
+            });
+        }
+        if let Some(screen) = self.recovery_screen {
+            match screen {
+                RecoveryScreen::Confirm(id) => {
+                    ui.push_id("skip-confirmation", |ui| self.recovery_confirmation(ui, id))
+                }
+                RecoveryScreen::Card(id) => ui.push_id("skip-card", |ui| {
+                    self.card(ui, id, self.mode.unwrap(), None)
+                }),
+            };
             return;
         }
         if !self.different_open
@@ -822,6 +955,9 @@ impl Wizard {
                 }
             });
             return;
+        }
+        if let Some((id, reason)) = &self.recovery_refusal {
+            ui.label(RichText::new(format!("Step {id} remains skipped. {reason}")).color(AMBER));
         }
         match self.prompt.clone() {
             None => self.waiting(ui),
@@ -981,7 +1117,9 @@ impl Wizard {
 
     fn result(&mut self, ui: &mut egui::Ui, record: &StepRecord, awaiting: bool) {
         let (_, colour) = outcome_tag(&record.outcome);
-        let phase = if let Some(attempt) = record.attempt.filter(|attempt| *attempt > 1) {
+        let phase = if record.recovered_skip {
+            "Recovered check result".into()
+        } else if let Some(attempt) = record.attempt.filter(|attempt| *attempt > 1) {
             format!("Result · attempt {attempt}")
         } else {
             "Result".into()
@@ -1064,7 +1202,26 @@ impl Wizard {
             if record.can_retry_save_preflight() {
                 ui.label("No upload or store was sent. If this is the current step, return to it to try again. After the run ends, reopen its report to retry step 5.1.");
             }
+            if let Some(current) = self.pending_step() {
+                ui.label(format!(
+                    "Reviewing step {} · current step {current}",
+                    record.id
+                ));
+            }
             self.review_navigation(ui);
+            if let Some(offer) = self
+                .recovery_offers
+                .iter()
+                .find(|offer| offer.id == record.id)
+            {
+                if let Some(reason) = &offer.refusal {
+                    ui.label(format!("Run skipped check unavailable. {reason}"));
+                } else if button(ui, "Run skipped check", true).clicked() {
+                    self.log_open_skipped(record.id, Disposition::Accepted);
+                    self.recovery_screen = Some(RecoveryScreen::Confirm(record.id));
+                    self.focus_armed = true;
+                }
+            }
         }
     }
 
@@ -1227,7 +1384,8 @@ impl Wizard {
 
     fn card(&mut self, ui: &mut egui::Ui, id: StepId, mode: Mode, note: Option<&str>) {
         let step = catalogue::step(id).expect("catalogue step");
-        self.step_heading(ui, id, None);
+        let recovery = matches!(self.recovery_screen, Some(RecoveryScreen::Card(_)));
+        self.step_heading(ui, id, recovery.then_some("Recover skipped check"));
         ui.label(
             RichText::new(step.title)
                 .size(TITLE + 6.0)
@@ -1298,22 +1456,53 @@ impl Wizard {
                 "Run  (R)"
             };
             let run = button(ui, label, true);
-            let stop = button(ui, "Stop the run  (Q)", true);
-            let back = button(ui, "Back", self.back_target().is_some());
-            let keys = ui.input(|i| {
+            let stop = !recovery && button(ui, "Stop the run  (Q)", true).clicked();
+            let back = !recovery && button(ui, "Back", self.back_target().is_some()).clicked();
+            let (run_key, skip_key, stop_key, enter) = ui.input(|i| {
+                let run_key = i.events.iter().any(|event| {
+                    matches!(
+                        event,
+                        egui::Event::Key {
+                            key: egui::Key::R,
+                            pressed: true,
+                            repeat: false,
+                            modifiers: egui::Modifiers::NONE,
+                            ..
+                        }
+                    )
+                });
                 (
-                    i.key_pressed(egui::Key::R),
+                    run_key,
                     i.key_pressed(egui::Key::S),
                     i.key_pressed(egui::Key::Q),
+                    i.key_pressed(egui::Key::Enter),
                 )
             });
-            if back.clicked() {
+            let run_clicked =
+                run.clicked_by(egui::PointerButton::Primary) || (run.clicked() && !enter);
+            let escape = recovery
+                && ui
+                    .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+            if back {
                 self.go_back();
-            } else if skip.clicked() || keys.1 {
-                self.reply(Reply::Decision(Decision::Skip));
-            } else if run.clicked() || keys.0 {
-                self.reply(Reply::Decision(Decision::Run));
-            } else if stop.clicked() || keys.2 {
+            } else if skip.clicked() || skip_key || escape {
+                if recovery {
+                    self.log_open_skipped(id, Disposition::Cancelled);
+                    self.recovery_screen = None;
+                    self.reviewing = None;
+                    self.focus_armed = true;
+                } else {
+                    self.reply(Reply::Decision(Decision::Skip));
+                }
+            } else if run_clicked || run_key {
+                if recovery {
+                    self.recovery_screen = None;
+                    self.reviewing = None;
+                    self.reply(Reply::RecoverSkipped(id));
+                } else {
+                    self.reply(Reply::Decision(Decision::Run));
+                }
+            } else if !recovery && (stop || stop_key) {
                 self.reply(Reply::Decision(Decision::Stop));
             }
         });
@@ -2057,7 +2246,61 @@ pub fn mockup_states() -> Vec<(&'static str, Wizard)> {
     start.go_back();
     states.push(("13-review-start", start));
     states.push(("14-display-difference", difference));
+    states.extend(skip_recovery_mockups());
     states
+}
+
+fn skip_recovery_mockups() -> [(&'static str, Wizard); 5] {
+    let skipped = StepId(2, 3);
+    let current = StepId(2, 5);
+    let make = || {
+        let mut wizard = practice_mockup_at(current, Prompt::Card(current, Mode::Practice, None));
+        let record = wizard
+            .progress
+            .iter_mut()
+            .find(|rec| rec.id == skipped)
+            .unwrap();
+        record.outcome = Outcome::SkippedByPerson;
+        wizard.recovery_offers = vec![RecoveryOffer {
+            id: skipped,
+            refusal: None,
+        }];
+        wizard.reviewing = Some(Review::Result(skipped));
+        wizard
+    };
+    let review = make();
+    let mut confirm = make();
+    confirm.recovery_screen = Some(RecoveryScreen::Confirm(skipped));
+    let mut unavailable = make();
+    unavailable.recovery_offers[0].refusal =
+        Some("Step 2.1 must identify a verified PODxt Live for recovery.".into());
+    let mut returned = make();
+    returned.reviewing = None;
+    returned.recovery_offers.clear();
+    let mut recovered = StepRecord::new(skipped);
+    recovered.recovered_skip = true;
+    recovered.started = Some("2026-11-28 22:05:00 UTC".into());
+    recovered.attempt = Some(1);
+    recovered.outcome = Outcome::Passed;
+    recovered.show("You skipped this check earlier. This attempt ran from history.");
+    recovered.show("Channel 1A: Practice 1A");
+    recovered.look_at(
+        "If the PODxt Live is already on this channel, does its display show the same name?",
+        "Practice 1A",
+    );
+    history::record(&mut returned.progress, recovered.clone());
+    let mut result = make();
+    result.reviewing = None;
+    result.recovery_offers.clear();
+    result.prompt = Some(Prompt::Finished(Box::new(recovered.clone())));
+    history::record(&mut result.progress, recovered);
+    [
+        ("15-review-skipped", review),
+        ("16-confirm-skipped", confirm),
+        ("17-skipped-unavailable", unavailable),
+        ("18-return-after-skipped", returned),
+        ("19-recovered-result", result),
+    ]
 }
 
 fn practice_mockup_at(id: StepId, prompt: Prompt) -> Wizard {

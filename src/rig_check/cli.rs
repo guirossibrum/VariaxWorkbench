@@ -5,7 +5,10 @@ use super::diagnostics::{self, Active, Choice, Control, Prompt, PromptInterrupti
 use super::history::{self, Review};
 use super::record::{Mode, StepRecord, plain_result};
 use super::resume::BlockedResume;
-use super::runner::{Answer, Decision, Operator, Progress, Question, ResultDecision, Retry};
+use super::runner::{
+    Answer, Decision, Operator, Progress, PromptChoice, Question, ResultDecision, Retry,
+};
+use super::skip_recovery::RecoveryOffer;
 use crate::session_log::Disposition;
 use std::cell::Cell;
 use std::io::{self, BufRead, Write};
@@ -16,6 +19,8 @@ pub struct Terminal<R, W> {
     input: R,
     output: W,
     results: Vec<StepRecord>,
+    mode: Mode,
+    recovery_offers: Vec<RecoveryOffer>,
     start_accepted: Option<&'static str>,
     keyboard: Option<Rc<Receiver<io::Result<String>>>>,
     prompt_interrupted: bool,
@@ -28,6 +33,8 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
             input,
             output,
             results: Vec::new(),
+            mode: Mode::Practice,
+            recovery_offers: Vec::new(),
             start_accepted: None,
             keyboard: None,
             prompt_interrupted: false,
@@ -145,7 +152,7 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
         }
     }
 
-    fn review(&mut self, mut view: Review) {
+    fn review(&mut self, mut view: Review, current: StepId, mode: Mode) -> Option<StepId> {
         loop {
             let previous = match view {
                 Review::Start => {
@@ -169,6 +176,24 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
             } else {
                 self.say("[c] Continue / Return to current step.   Enter = Return");
             }
+            let eligible = match view {
+                Review::Result(id) => self
+                    .recovery_offers
+                    .iter()
+                    .find(|offer| offer.id == id)
+                    .map(|offer| (id, offer.refusal.clone())),
+                Review::Start => None,
+            };
+            match &eligible {
+                Some((_, Some(reason))) => {
+                    self.say(&format!("Run skipped check unavailable. {reason}"))
+                }
+                Some((id, None)) => {
+                    self.say(&format!("Reviewing step {id} · current step {current}"));
+                    self.say("[run skipped] Run skipped check");
+                }
+                None => {}
+            }
             let Some(response) = self.response(Prompt::History) else {
                 break;
             };
@@ -183,8 +208,55 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
                     diagnostics::control(Control::ReturnToCurrentStep, Disposition::Applied);
                     break;
                 }
+                "run skipped" => {
+                    if let Some((id, None)) = eligible {
+                        Self::log_open_skipped(id, Disposition::Accepted);
+                        self.say(&format!(
+                            "Recover step {id}? After the result, Continue returns to step {current}."
+                        ));
+                        self.say("[o] Open check card   Enter = Keep it skipped");
+                        match self
+                            .line(Prompt::RecoverSkipped)
+                            .to_ascii_lowercase()
+                            .as_str()
+                        {
+                            "o" | "open check card" => {}
+                            _ => {
+                                Self::log_open_skipped(id, Disposition::Cancelled);
+                                continue;
+                            }
+                        }
+                        Self::log_open_skipped(id, Disposition::Applied);
+                        let step = super::catalogue::step(id)
+                            .expect("recovery offer names a catalogue step");
+                        self.say(&card_text(step, mode));
+                        let label = if super::catalogue::asks_for_action(id) {
+                            "Start"
+                        } else {
+                            "Run"
+                        };
+                        self.say(&format!("[r] {label}   Enter = Keep it skipped and return"));
+                        if matches!(
+                            self.line(Prompt::RecoverSkipped)
+                                .to_ascii_lowercase()
+                                .as_str(),
+                            "r" | "run" | "start"
+                        ) {
+                            return Some(id);
+                        }
+                        Self::log_open_skipped(id, Disposition::Cancelled);
+                        break;
+                    }
+                }
                 _ => {}
             }
+        }
+        None
+    }
+
+    fn log_open_skipped(id: StepId, disposition: Disposition) {
+        if let Some(log) = diagnostics::active() {
+            log.control_value(Control::OpenSkippedCheck, disposition, None, None, Some(id));
         }
     }
 
@@ -259,7 +331,28 @@ impl<R: BufRead, W: Write> Operator for Terminal<R, W> {
     }
 
     fn confirm(&mut self, step: &Step, mode: Mode, note: Option<String>) -> Decision {
+        match self.card_choice(step, mode, note) {
+            PromptChoice::Answer(decision) => decision,
+            PromptChoice::RecoverSkipped(_) => Decision::Skip,
+        }
+    }
+
+    fn recovery_offers(&mut self, offers: Vec<RecoveryOffer>) {
+        self.recovery_offers = offers;
+    }
+
+    fn recovery_refused(&mut self, id: StepId, reason: &str) {
+        self.say(&format!("Step {id} remains skipped. {reason}"));
+    }
+
+    fn card_choice(
+        &mut self,
+        step: &Step,
+        mode: Mode,
+        note: Option<String>,
+    ) -> PromptChoice<Decision> {
         self.stop.set(false);
+        self.mode = mode;
         let card = card_text(step, mode);
         let back = history::back(&self.results, None, self.start_accepted.is_some());
         loop {
@@ -277,15 +370,17 @@ impl<R: BufRead, W: Write> Operator for Terminal<R, W> {
                 "{label}[r] {start}   [s] Skip   [q] Stop the run.   Enter = Skip (do not run)"
             ));
             match self.line(Prompt::Stage).to_ascii_lowercase().as_str() {
-                "r" | "run" | "start" => return Decision::Run,
-                "q" | "stop" => return Decision::Stop,
+                "r" | "run" | "start" => return PromptChoice::Answer(Decision::Run),
+                "q" | "stop" => return PromptChoice::Answer(Decision::Stop),
                 "b" | "back" => {
                     if let Some(back) = back {
                         diagnostics::decision(Prompt::History, Choice::Back);
-                        self.review(back);
+                        if let Some(id) = self.review(back, step.id, mode) {
+                            return PromptChoice::RecoverSkipped(id);
+                        }
                     }
                 }
-                _ => return Decision::Skip,
+                _ => return PromptChoice::Answer(Decision::Skip),
             }
         }
     }
@@ -446,11 +541,17 @@ impl<R: BufRead, W: Write> Operator for Terminal<R, W> {
     }
 
     fn finished(&mut self, record: &StepRecord) -> ResultDecision {
+        match self.result_choice(record) {
+            PromptChoice::Answer(decision) => decision,
+            PromptChoice::RecoverSkipped(_) => ResultDecision::Continue,
+        }
+    }
+
+    fn result_choice(&mut self, record: &StepRecord) -> PromptChoice<ResultDecision> {
         self.show_result(record);
-        self.results.retain(|previous| previous.id != record.id);
-        self.results.push(record.clone());
+        history::record(&mut self.results, record.clone());
         if record.started.is_none() {
-            return ResultDecision::Continue;
+            return PromptChoice::Answer(ResultDecision::Continue);
         }
         let look = record.outcome.passed() && record.look.is_some();
         let back = history::back(
@@ -472,22 +573,24 @@ impl<R: BufRead, W: Write> Operator for Terminal<R, W> {
                 "{label}[c] Continue   {different}{repeat}[q] Stop.   Enter = Continue"
             ));
             let Some(response) = self.response(Prompt::Result) else {
-                return ResultDecision::Stop;
+                return PromptChoice::Answer(ResultDecision::Stop);
             };
             match response.to_ascii_lowercase().as_str() {
-                "" | "c" | "continue" => return ResultDecision::Continue,
-                "q" | "stop" => return ResultDecision::Stop,
+                "" | "c" | "continue" => return PromptChoice::Answer(ResultDecision::Continue),
+                "q" | "stop" => return PromptChoice::Answer(ResultDecision::Stop),
                 "r" | "repeat" | "try again" if record.can_repeat() => {
-                    return ResultDecision::Repeat;
+                    return PromptChoice::Answer(ResultDecision::Repeat);
                 }
                 "d" | "different" if look => {
                     diagnostics::control(Control::ReportDifference, Disposition::Accepted);
                     self.say("Type exactly what the device shows. Enter alone goes back.");
                     match self.prompt_response(Prompt::Result) {
-                        Some(text) if !text.is_empty() => return ResultDecision::Different(text),
+                        Some(text) if !text.is_empty() => {
+                            return PromptChoice::Answer(ResultDecision::Different(text));
+                        }
                         response => {
                             if response.is_none() {
-                                return ResultDecision::Stop;
+                                return PromptChoice::Answer(ResultDecision::Stop);
                             }
                             diagnostics::control(Control::ReportDifference, Disposition::Cancelled);
                         }
@@ -496,7 +599,9 @@ impl<R: BufRead, W: Write> Operator for Terminal<R, W> {
                 "b" | "back" => {
                     if let Some(back) = back {
                         diagnostics::decision(Prompt::History, Choice::Back);
-                        self.review(back);
+                        if let Some(id) = self.review(back, record.id, self.mode) {
+                            return PromptChoice::RecoverSkipped(id);
+                        }
                         self.show_result(record);
                     }
                 }

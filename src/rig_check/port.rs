@@ -5,7 +5,7 @@
 
 use super::approvals;
 use super::catalogue::StepId;
-use super::computer::{FileSource, MemFs, RootFs, linux};
+use super::computer::{FileSource, MemFs, RootFs, UsbView, linux};
 use super::diagnostics::{self, Procedure, Route};
 use super::practice::{SimLink, SimRig, UserAction};
 use super::record::Mode;
@@ -37,6 +37,10 @@ pub trait RigPort {
     fn direct_usb_inventory(&mut self) -> Result<super::computer::UsbView, String> {
         Err("No macOS USB inventory for this port.".into())
     }
+    /// Check the attachment recorded by 0.2 under the run's device ownership.
+    fn verify_recovery_attachment(&mut self, expected: &UsbView) -> Result<(), String> {
+        compare_recovery_attachment(self, expected)
+    }
     /// The computer's own files for steps 0.1, 0.2 and 8.1 (read-only).
     fn system(&self) -> Box<dyn FileSource + '_>;
     /// The libusb version this build links, if any.
@@ -48,6 +52,31 @@ pub trait RigPort {
     /// Practice only: the simulated rig.
     fn simulation(&self) -> Option<Rc<RefCell<SimRig>>> {
         None
+    }
+}
+
+fn compare_recovery_attachment(
+    port: &mut (impl RigPort + ?Sized),
+    expected: &UsbView,
+) -> Result<(), String> {
+    let current = if port.direct_usb() {
+        port.direct_usb_inventory()?
+    } else {
+        linux::usb(&*port.system(), "")
+    };
+    let prior = expected.podxt_lives();
+    let now = current.podxt_lives();
+    match (prior.as_slice(), now.as_slice()) {
+        ([prior], [now])
+            if prior.address.is_some()
+                && prior.port == now.port
+                && prior.bus == now.bus
+                && prior.address == now.address
+                && prior.serial == now.serial =>
+        {
+            Ok(())
+        }
+        _ => Err("The PODxt Live USB attachment changed since step 0.2. Start a new run.".into()),
     }
 }
 
@@ -356,7 +385,7 @@ pub struct RealPort<'rig> {
     mac_inventory: Option<Vec<macos_inventory::ObservedPodxt>>,
     #[cfg(all(feature = "usb", not(target_os = "macos")))]
     variax: Option<line6_devices::transport::usb::UsbInterfaceLink>,
-    #[cfg(all(feature = "usb", not(target_os = "macos")))]
+    #[cfg(any(target_os = "linux", all(feature = "usb", not(target_os = "macos"))))]
     lock: Option<line6_devices::device_lock::DeviceLock>,
 }
 
@@ -385,7 +414,7 @@ impl<'rig> RealPort<'rig> {
             mac_inventory: None,
             #[cfg(all(feature = "usb", not(target_os = "macos")))]
             variax: None,
-            #[cfg(all(feature = "usb", not(target_os = "macos")))]
+            #[cfg(any(target_os = "linux", all(feature = "usb", not(target_os = "macos"))))]
             lock: None,
         }
     }
@@ -539,6 +568,34 @@ impl RigPort for RealPort<'_> {
             );
         self.mac_inventory = Some(devices);
         Ok(view)
+    }
+
+    fn verify_recovery_attachment(&mut self, expected: &UsbView) -> Result<(), String> {
+        refuse_in_tests()?;
+        #[cfg(all(target_os = "macos", feature = "usb"))]
+        {
+            let _ = expected;
+            let baseline = self
+                .mac_inventory
+                .as_deref()
+                .ok_or("No USB attachment from step 0.2.")?;
+            let current = macos_inventory::inventory()?;
+            if macos::single_podxt(baseline)?.matches_generation(macos::single_podxt(&current)?) {
+                return Ok(());
+            }
+            Err("The PODxt Live USB attachment changed since step 0.2. Start a new run.".into())
+        }
+        #[cfg(not(all(target_os = "macos", feature = "usb")))]
+        {
+            #[cfg(target_os = "linux")]
+            if self.lock.is_none() {
+                self.lock = Some(
+                    line6_devices::device_lock::DeviceLock::acquire()
+                        .map_err(|error| error.to_string())?,
+                );
+            }
+            compare_recovery_attachment(self, expected)
+        }
     }
 
     fn system(&self) -> Box<dyn FileSource + '_> {

@@ -59,7 +59,8 @@ Earlier captures from floating windows using test presets with device discovery 
 - **Session diagnostics.** Open Help → Diagnostics to see the current session
   log and minimum level, open its folder, or export a copy. [Log locations](docs/session-log.md).
 - **Rig Check.** Rehearse the checks in Practice or run the guided checks on a
-  supported rig. Open a saved report at launch to continue a compatible run
+  supported rig. Recover eligible skipped checks from the current run's history.
+  Open a saved report at launch to continue a compatible run
   after verifying its starting state and backup evidence. On Mac, new reports
   and evidence go to `Documents/Rig Check` by default. Earlier reports in
   Application Support are available from the launch screen.

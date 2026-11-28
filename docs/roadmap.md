@@ -17,7 +17,7 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 
 - [ ] Owner Practice review of the Rig Check Step 2.3 result and recovery hint [#272](https://github.com/guirossibrum/VariaxWorkbench/issues/272).
 
-- [ ] Rig Check recovery of an accidental Skip within the same run. The [design, generated mockups, and Practice checklist](rig-check/skip-recovery.md) await owner review before implementation. [#276](https://github.com/guirossibrum/VariaxWorkbench/issues/276#issuecomment-7198373640).
+- [ ] Owner acceptance of Rig Check recovery of an accidental Skip within the same run. See the [implemented checks and Practice evidence](rig-check/skip-recovery.md). [#276](https://github.com/guirossibrum/VariaxWorkbench/issues/276#issuecomment-7198373640).
 
 - [ ] Owner verification of Workbench's bounded PODxt Live reads [#306](https://github.com/guirossibrum/VariaxWorkbench/issues/306). The editor's retry, optional marker and unsolicited-event behavior have offline coverage. Native behavior on the supported rig remains unverified.
 - [ ] Owner retest of [#242 Live channel recall](https://github.com/guirossibrum/VariaxWorkbench/issues/242#issuecomment-7230863720) after the Build 526 refusal. Verify ordinary recall, Keep playing tone, explicit discard and refresh after an unverified switch. The owner’s Line 6 Edit 3.06 source check identified a separate lifecycle for unsynchronized in-memory slot drafts. Live controls send to the active buffer, returning to an unsynchronized slot re-sends its draft, and quit prompts with the unsynchronized count. Device writes and Sync are explicit. The owner approved automatic draft replay. Native replay acceptance is tracked under #268 below.
