@@ -217,6 +217,7 @@ pub(super) use live::listen;
 #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
 mod live {
     use super::super::{
+        linux_guitar_watch::{LinuxGuitarWatch, needs_cleanup},
         notice::{PodxtSaveIngress, read_notices},
         ordered::Receiver,
     };
@@ -286,19 +287,13 @@ mod live {
         job: &Job,
         cancel: &AtomicBool,
         verified: Option<&(Arc<PodxtSaveIngress>, Arc<AtomicBool>)>,
-        poll_deadline: Option<Instant>,
+        watch: Option<&LinuxGuitarWatch>,
     ) -> Outcome {
         let mut cleanup_failed = false;
         let notices = run_if_unlocked(Gate::OsDiscovery, || {
             run_if_unlocked(Gate::IdentityRequest, || {
                 run_if_unlocked(Gate::DeviceCheckCurrentSettingsRead, || {
-                    Ok(listen_on(
-                        job,
-                        cancel,
-                        verified,
-                        poll_deadline,
-                        &mut cleanup_failed,
-                    ))
+                    Ok(listen_on(job, cancel, verified, watch, &mut cleanup_failed))
                 })
             })
         })
@@ -316,16 +311,12 @@ mod live {
         job: &Job,
         cancel: &AtomicBool,
         verified: Option<&(Arc<PodxtSaveIngress>, Arc<AtomicBool>)>,
-        poll_deadline: Option<Instant>,
+        watch: Option<&LinuxGuitarWatch>,
         cleanup_failed: &mut bool,
     ) -> Option<Vec<Notice>> {
         let rig = FollowDeviceLock::acquire_passive().ok()?;
         let (path, address) = job.attachment.usb_location()?;
-        let yield_requested = || {
-            rig.yield_requested()
-                || poll_deadline.is_some_and(|deadline| Instant::now() >= deadline)
-        };
-        let stopping = || cancel.load(Ordering::Relaxed) || yield_requested();
+        let stopping = || cancel.load(Ordering::Relaxed) || rig.yield_requested();
         if stopping() {
             return None;
         }
@@ -342,28 +333,61 @@ mod live {
             let saves = ingress.begin();
             match ScopedRawMidiLink::open_attachment_borrowed(&selected, rig.rig(), stopping) {
                 Ok(link) => {
-                    return Some(
-                        Receiver {
-                            attachment: &job.attachment,
-                            dispatch: &ingress.ordered,
-                            saves: &saves,
-                            pending_reply,
-                        }
-                        .run(
-                            link,
-                            || cancel.load(Ordering::Acquire),
-                            yield_requested,
-                            || selected.revalidate(rig.rig()),
-                            |link| {
-                                link.finish().map_err(|error| {
-                                    *cleanup_failed = true;
-                                    rig.cleanup_failed();
-                                    eprintln!("PODxt Variax presence: {error}");
-                                    error.to_string()
-                                })
-                            },
-                        ),
-                    );
+                    let receiver = Receiver {
+                        attachment: &job.attachment,
+                        dispatch: &ingress.ordered,
+                        saves: &saves,
+                        pending_reply,
+                    };
+                    let cancelled = || cancel.load(Ordering::Acquire);
+                    let revalidate = || selected.revalidate(rig.rig());
+                    let finish = |link: ScopedRawMidiLink<'_>| {
+                        link.finish().map_err(|error| {
+                            *cleanup_failed = true;
+                            rig.cleanup_failed();
+                            eprintln!("PODxt Variax presence: {error}");
+                            error.to_string()
+                        })
+                    };
+                    let notices =
+                        if let Some(watch) = watch.filter(|watch| watch.deadline().is_some()) {
+                            let probe = Job {
+                                attachment: job.attachment.clone(),
+                                kind: JobKind::PollLinuxGuitar,
+                            };
+                            receiver.run_with_idle(
+                                link,
+                                cancelled,
+                                || rig.yield_requested(),
+                                revalidate,
+                                finish,
+                                || {
+                                    watch.poll(Instant::now(), || {
+                                        if let Err(error) = revalidate() {
+                                            return unavailable(error);
+                                        }
+                                        let outcome = identify_on(rig.rig(), &probe, cancel);
+                                        if needs_cleanup(&outcome) {
+                                            rig.cleanup_failed();
+                                            return outcome;
+                                        }
+                                        match revalidate() {
+                                            Ok(()) => outcome,
+                                            Err(error) => unavailable(error),
+                                        }
+                                    })
+                                },
+                            )
+                        } else {
+                            receiver.run(
+                                link,
+                                cancelled,
+                                || rig.yield_requested(),
+                                revalidate,
+                                finish,
+                            )
+                        };
+                    return Some(notices);
                 }
                 Err(error) if error.cleanup.is_some() => {
                     pending_reply.store(true, Ordering::Release);
@@ -394,7 +418,12 @@ mod live {
         let saves = verified.map(|(ingress, _)| ingress.begin());
         let notices = read_notices(
             |wait| input.read(wait),
-            stopping,
+            || {
+                stopping()
+                    || watch
+                        .and_then(LinuxGuitarWatch::deadline)
+                        .is_some_and(|deadline| Instant::now() >= deadline)
+            },
             |message| eprintln!("PODxt Variax presence: {message}"),
             saves
                 .as_ref()

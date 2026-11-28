@@ -187,16 +187,28 @@ pub(super) struct DeviceTab {
     pub connection: Connection,
     disconnected_at: Option<u64>,
     pub reconnected_with_edits: bool,
+    reused_session_library: bool,
 }
 
 impl DeviceTab {
-    fn present(device: DetectedDevice, reconnected_with_edits: bool) -> Self {
+    fn present(
+        device: DetectedDevice,
+        reconnected_with_edits: bool,
+        reused_session_library: bool,
+    ) -> Self {
         Self {
             device,
             connection: Connection::Present,
             disconnected_at: None,
             reconnected_with_edits,
+            reused_session_library,
         }
+    }
+
+    /// The editor may reuse its RAM library as a source of channel choices.
+    /// Live operations still need fresh evidence for this attachment.
+    pub fn reuses_session_library(&self) -> bool {
+        self.reused_session_library && self.verified_attachment().is_some()
     }
 
     /// Linux bus/port path and current USB address for a verified live tab.
@@ -369,7 +381,8 @@ impl Tabs {
         }
         if let Some(mut entry) = self.parked.remove(&device.key) {
             self.dismissed.remove(&device.key);
-            entry.device = Some(DeviceTab::present(device, false));
+            let reuse = entry.reuses_library(&device);
+            entry.device = Some(DeviceTab::present(device, false, reuse));
             let id = entry.id;
             self.entries.push(entry);
             self.active = Some(id);
@@ -383,7 +396,7 @@ impl Tabs {
         let id = self.open(family, defaults, TabSource::New)?;
         self.dismissed.remove(&device.key);
         let entry = self.entries.last_mut().expect("the device tab just opened");
-        entry.device = Some(DeviceTab::present(device, false));
+        entry.device = Some(DeviceTab::present(device, false, false));
         Ok((id, true))
     }
 
@@ -466,6 +479,7 @@ impl Tabs {
                     )
                 {
                     entry.session_library = None;
+                    device.reused_session_library = false;
                 }
             } else {
                 // Keep the editor instance, including any uncommitted input the
@@ -474,6 +488,7 @@ impl Tabs {
                 device.connection = Connection::Disconnected;
                 device.disconnected_at = Some(self.disconnect_sequence);
                 device.reconnected_with_edits = false;
+                device.reused_session_library = false;
             }
         }
         for (key, device) in remaining {
@@ -492,7 +507,7 @@ impl Tabs {
                         .parked
                         .remove(&previous)
                         .expect("matched parked editor");
-                    entry.device = Some(DeviceTab::present(device, false));
+                    entry.device = Some(DeviceTab::present(device, false, true));
                     self.entries.push(entry);
                     continue;
                 }
@@ -531,7 +546,8 @@ impl Tabs {
                     _ => continue,
                 };
                 entry.observe_library_identity(&device);
-                entry.device = Some(DeviceTab::present(device, with_edits));
+                let reuse = entry.reuses_library(&device);
+                entry.device = Some(DeviceTab::present(device, with_edits, reuse));
                 continue;
             }
             let active = self.active;

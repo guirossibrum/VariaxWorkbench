@@ -57,10 +57,14 @@ current guitar proof while leaving the PODxt verified and the editor open.
 A return notice schedules one guitar-only identity exchange. In the absence
 of usable notices, Workbench schedules the same bounded read-only identity
 exchange three seconds after a clean silent result, and eight seconds after
-a verified result. The listener yields at the deadline after any accepted
-PODxt operation completes and checks release. The fallback tries the shared
-rig lease without preempting other work, and rearms after contention. The
-ordinary identity window is three seconds. An orphan tail can permit the
+a verified result. The ordered receiver runs a due check while idle under
+its existing rig lease, with the ALSA descriptor retained. It checks the
+attachment and its enabled input-loss monitor before more ordered work. A
+checked standalone exchange still applies when the ordered route is
+unavailable. Real release, revoked presence and input loss end recall
+coverage. On a paired Linux startup the guitar sweep finishes before the
+PODxt bank read establishes coverage. The ordinary identity window is
+three seconds. An orphan tail can permit the
 existing single resend. Background checking needs one ready, verified
 PODxt Live 3.01, supported USB access and the expected bound interface 1
 driver. An unbound driver still requires the existing manual recovery consent.

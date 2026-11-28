@@ -1,7 +1,9 @@
 //! Reconcile cached USB presence and attachment-scoped identity results.
 mod identity;
 mod inventory;
+mod linux_guitar_watch;
 pub(super) use inventory::InventoryRefresh;
+use linux_guitar_watch::LinuxGuitarWatch;
 mod notice;
 #[cfg(all(feature = "usb", target_os = "linux"))]
 pub(in crate::editor) mod ordered;
@@ -23,8 +25,9 @@ const LINUX_GUITAR_ABSENT_INTERVAL: Duration = Duration::from_secs(3);
 const LINUX_GUITAR_PRESENT_INTERVAL: Duration = Duration::from_secs(8);
 
 pub(super) const MAC_DISCOVERY_INTERVAL: Duration = Duration::from_millis(500);
+use std::sync::Arc;
 #[cfg(feature = "usb")]
-use std::sync::{Arc, atomic::AtomicBool};
+use std::sync::atomic::AtomicBool;
 use variax_workbench::device_probe::{MetadataError, UsbDevice};
 use variax_workbench::firmware_notice::FirmwareNotice;
 
@@ -346,7 +349,7 @@ struct Bridge {
     running_guitar_invalidated: bool,
     suspended: bool,
     driver_unbound: bool,
-    next_linux_guitar_poll: Option<Instant>,
+    linux_guitar_watch: Arc<LinuxGuitarWatch>,
 }
 
 impl Bridge {
@@ -371,7 +374,7 @@ impl Bridge {
             running_guitar_invalidated: false,
             suspended: false,
             driver_unbound: false,
-            next_linux_guitar_poll: None,
+            linux_guitar_watch: Arc::default(),
         }
     }
 
@@ -392,6 +395,44 @@ impl Bridge {
 
     fn can_retry_guitar(&self) -> bool {
         self.can_refresh() && !matches!(self.guitar, Some((_, GuitarIdentity::Verified(_))))
+    }
+
+    fn complete_linux_poll(
+        &mut self,
+        job: &Job,
+        outcome: Outcome,
+        generation: &mut u64,
+        now: Instant,
+    ) {
+        if !self.running_guitar_invalidated {
+            match &outcome {
+                Outcome::Finished {
+                    guitar: Guitar::Verified(_),
+                    ..
+                } => {
+                    self.linux_guitar_watch
+                        .schedule(Some(now + LINUX_GUITAR_PRESENT_INTERVAL));
+                }
+                Outcome::Finished {
+                    guitar: Guitar::Silent,
+                    ..
+                } => {
+                    self.linux_guitar_watch
+                        .schedule(Some(now + LINUX_GUITAR_ABSENT_INTERVAL));
+                }
+                Outcome::Deferred | Outcome::OtherProcessBusy
+                    if job.kind == JobKind::PollLinuxGuitar =>
+                {
+                    self.running = None;
+                    self.linux_guitar_watch
+                        .schedule(Some(now + LINUX_GUITAR_ABSENT_INTERVAL));
+                    return;
+                }
+                Outcome::Deferred | Outcome::OtherProcessBusy => {}
+                _ => self.linux_guitar_watch.schedule(None),
+            }
+        }
+        self.complete(job, outcome, generation);
     }
 
     fn complete(&mut self, job: &Job, outcome: Outcome, generation: &mut u64) {
@@ -553,6 +594,7 @@ impl Bridge {
         if self.last_notice.replace(notice) == Some(notice) {
             return;
         }
+        self.linux_guitar_watch.invalidate();
         match notice {
             Notice::Disconnected => {
                 self.guitar = None;
@@ -564,9 +606,8 @@ impl Bridge {
                 self.running_guitar_invalidated |= self.running.is_some();
                 if !self.suspended && !self.driver_unbound {
                     self.status = "disconnected".into();
-                    if let Some(deadline) = &mut self.next_linux_guitar_poll {
-                        *deadline = (*deadline).min(Instant::now() + LINUX_GUITAR_ABSENT_INTERVAL);
-                    }
+                    self.linux_guitar_watch
+                        .advance_deadline(Instant::now() + LINUX_GUITAR_ABSENT_INTERVAL);
                 }
             }
             Notice::Connected if !self.suspended && !self.driver_unbound => {
@@ -771,9 +812,12 @@ impl DetectionService {
         let listed = match snapshot {
             Ok(listed) => listed,
             Err(error) => {
-                #[cfg(feature = "usb")]
                 for attachment in self.attachments.values() {
+                    #[cfg(feature = "usb")]
                     attachment.podxt_saves.interrupt();
+                    if let Some(bridge) = &attachment.bridge {
+                        bridge.linux_guitar_watch.invalidate();
+                    }
                 }
                 if let Some(worker) = &mut self.worker
                     && worker.job.attachment.registry_id.is_some()
@@ -830,6 +874,7 @@ impl DetectionService {
             }
         }
         let waiting_for_other_process = self.finish_worker(now);
+        self.collect_linux_guitar_watch(now);
         if matches!(scan, Scan::Automatic) && !waiting_for_other_process {
             self.start_queued(now);
         }
@@ -865,6 +910,7 @@ impl DetectionService {
                     }
                     if let Some(bridge) = &mut existing.bridge {
                         if !open_candidate {
+                            bridge.linux_guitar_watch.invalidate();
                             // Withdraw the connection while readiness is uncertain.
                             // Ignore an in-flight result even if readiness returns
                             // before its worker has given the interface back.
@@ -941,11 +987,14 @@ impl DetectionService {
                     && (worker.job.attachment.registry_id.is_some()
                         || matches!(worker.job.kind, JobKind::Listen | JobKind::PollLinuxGuitar))
             {
-                #[cfg(feature = "usb")]
                 if let Some(attachment) = self.attachments.get(&worker.job.attachment.path)
                     && attachment.key == worker.job.attachment
                 {
+                    #[cfg(feature = "usb")]
                     attachment.podxt_saves.interrupt();
+                    if let Some(bridge) = &attachment.bridge {
+                        bridge.linux_guitar_watch.invalidate();
+                    }
                 }
                 worker.revoke_observation();
             } else if !same_attachment {
@@ -1050,6 +1099,7 @@ impl DetectionService {
         else {
             return false;
         };
+        bridge.linux_guitar_watch.invalidate();
         bridge.queued = Some(if reattach {
             JobKind::ReattachGuitarDriver
         } else {
@@ -1068,14 +1118,36 @@ impl DetectionService {
     }
 
     #[cfg(all(test, feature = "usb"))]
+    pub fn linux_guitar_watch_for_test(&self, key: &AttachmentKey) -> Arc<LinuxGuitarWatch> {
+        let attachment = &self.attachments[&key.path];
+        assert_eq!(&attachment.key, key);
+        Arc::clone(&attachment.bridge.as_ref().unwrap().linux_guitar_watch)
+    }
+
+    #[cfg(all(test, feature = "usb"))]
     pub fn make_linux_guitar_poll_due(&mut self, key: &AttachmentKey) {
-        let deadline = self
-            .bridge_mut(key)
-            .unwrap()
-            .next_linux_guitar_poll
-            .as_mut()
-            .unwrap();
-        *deadline = Instant::now();
+        self.linux_guitar_watch_for_test(key)
+            .schedule(Some(Instant::now()));
+    }
+
+    fn collect_linux_guitar_watch(&mut self, now: Instant) {
+        for attachment in self.attachments.values_mut() {
+            let Some(bridge) = &mut attachment.bridge else {
+                continue;
+            };
+            let Some(outcome) = bridge.linux_guitar_watch.take_completed() else {
+                continue;
+            };
+            let cleanup_failed = linux_guitar_watch::needs_cleanup(&outcome);
+            if !cleanup_failed && (!attachment.open_candidate || !bridge.can_refresh()) {
+                continue;
+            }
+            let job = Job {
+                attachment: attachment.key.clone(),
+                kind: JobKind::PollLinuxGuitar,
+            };
+            bridge.complete_linux_poll(&job, outcome, &mut self.generation, now);
+        }
     }
 
     fn apply_outcome(&mut self, job: Job, outcome: Outcome, now: Instant) {
@@ -1102,35 +1174,11 @@ impl DetectionService {
             } else {
                 None
             };
-            if job.attachment.registry_id.is_none() && !bridge.running_guitar_invalidated {
-                let delay = match &outcome {
-                    Outcome::Finished {
-                        guitar: Guitar::Verified(_),
-                        ..
-                    } => Some(LINUX_GUITAR_PRESENT_INTERVAL),
-                    Outcome::Finished {
-                        guitar: Guitar::Silent,
-                        ..
-                    } => Some(LINUX_GUITAR_ABSENT_INTERVAL),
-                    Outcome::Deferred | Outcome::OtherProcessBusy
-                        if job.kind == JobKind::PollLinuxGuitar =>
-                    {
-                        // Leave the last proof intact and yield to the other operation.
-                        bridge.running = None;
-                        bridge.next_linux_guitar_poll = Some(now + LINUX_GUITAR_ABSENT_INTERVAL);
-                        return;
-                    }
-                    Outcome::Deferred | Outcome::OtherProcessBusy => None,
-                    _ => {
-                        bridge.next_linux_guitar_poll = None;
-                        None
-                    }
-                };
-                if let Some(delay) = delay {
-                    bridge.next_linux_guitar_poll = Some(now + delay);
-                }
+            if job.attachment.registry_id.is_none() {
+                bridge.complete_linux_poll(&job, outcome, &mut self.generation, now);
+            } else {
+                bridge.complete(&job, outcome, &mut self.generation);
             }
-            bridge.complete(&job, outcome, &mut self.generation);
             if let Some(kind) = retry
                 && (kind == JobKind::Initial || bridge.pod.is_some())
             {
@@ -1158,7 +1206,8 @@ impl DetectionService {
             Outcome::ListenerCleanupFailed => {
                 if let Some(bridge) = self.bridge_mut(&job.attachment) {
                     // No automatic exchange may follow an unchecked listener release.
-                    bridge.next_linux_guitar_poll = None;
+                    bridge.linux_guitar_watch.take_completed();
+                    bridge.linux_guitar_watch.schedule(None);
                     bridge.queued = None;
                     bridge.suspended = true;
                     bridge.guitar = None;
@@ -1190,11 +1239,13 @@ impl DetectionService {
                         ..
                     }
                 ) {
-                    bridge.next_linux_guitar_poll = None;
+                    bridge.linux_guitar_watch.schedule(None);
                     bridge.queued = None;
                     bridge.complete(&job, outcome, &mut self.generation);
-                } else if let Some(deadline) = &mut bridge.next_linux_guitar_poll {
-                    *deadline = now + LINUX_GUITAR_ABSENT_INTERVAL;
+                } else if bridge.linux_guitar_watch.deadline().is_some() {
+                    bridge
+                        .linux_guitar_watch
+                        .schedule(Some(now + LINUX_GUITAR_ABSENT_INTERVAL));
                 }
             }
             return false;
@@ -1272,6 +1323,11 @@ impl DetectionService {
         if let Some(worker) = &mut self.worker {
             worker.cancel_for_quit();
         }
+        for attachment in self.attachments.values() {
+            if let Some(bridge) = &attachment.bridge {
+                bridge.linux_guitar_watch.invalidate();
+            }
+        }
         self.finish_worker(Instant::now());
         self.worker.is_some()
     }
@@ -1298,6 +1354,12 @@ impl DetectionService {
         .then_some(attachment)
     }
 
+    pub fn linux_paired_relay(&self) -> Option<&AttachmentKey> {
+        let attachment = self.only_linux_relay()?;
+        let bridge = attachment.bridge.as_ref()?;
+        (bridge.pod == Some("3.01")).then_some(&attachment.key)
+    }
+
     fn start_queued(&mut self, now: Instant) {
         if self.worker.is_some() {
             return;
@@ -1321,11 +1383,13 @@ impl DetectionService {
             let bridge = attachment.bridge.as_ref()?;
             bridge.can_refresh().then_some((attachment, bridge))
         });
-        let poll_deadline = passive.and_then(|(_, bridge)| {
+        let watch = passive.and_then(|(_, bridge)| {
             (bridge.pod == Some("3.01") && !bridge.driver_unbound)
-                .then_some(bridge.next_linux_guitar_poll)
-                .flatten()
+                .then_some(&bridge.linux_guitar_watch)
         });
+        let poll_deadline = watch.and_then(|watch| watch.deadline());
+        #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
+        let watch = watch.cloned();
         let queued = queued.or_else(|| {
             let (attachment, _) = passive?;
             (now >= poll_deadline?).then(|| Job {
@@ -1386,7 +1450,7 @@ impl DetectionService {
         match Worker::start(job.clone(), move |job, cancel| {
             #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
             if job.kind == JobKind::Listen {
-                return identity::listen(job, cancel, verified_listener.as_ref(), poll_deadline);
+                return identity::listen(job, cancel, verified_listener.as_ref(), watch.as_deref());
             }
             identify(job, cancel)
         }) {

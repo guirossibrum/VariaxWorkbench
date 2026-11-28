@@ -99,8 +99,9 @@ impl Workbench {
 
     pub(super) fn poll_connection_sync(&mut self, ctx: &egui::Context) {
         let allow_start = !self.has_prompt() && !self.permit_close;
-        // Keep the relay's startup read ahead of its guitar sweep. The
-        // workers still acquire the existing rig lock before opening a link.
+        // A paired Linux startup finishes the Variax sweep before the PODxt
+        // bank establishes ordered receive coverage. Late arrivals keep a
+        // bank already in progress ahead of their sweep.
         let relays_syncing: BTreeSet<_> = self
             .connection_inventory
             .rows
@@ -109,6 +110,32 @@ impl Workbench {
             .filter_map(|row| row.current.as_ref())
             .filter(|key| key.family_id == "podxt" && self.verified_connection_tab(key).is_some())
             .cloned()
+            .collect();
+        let linux_relay = self
+            .detection
+            .as_ref()
+            .and_then(|service| service.linux_paired_relay());
+        let sweep_first: BTreeSet<_> = self
+            .connection_inventory
+            .rows
+            .values()
+            .filter(|row| {
+                row.startup
+                    && row.auto_variax
+                    && matches!(row.sync, Sync::Pending | Sync::Running(_))
+            })
+            .filter_map(|row| row.current.as_ref())
+            .filter(|key| self.verified_connection_tab(key).is_some())
+            .filter_map(DeviceKey::podxt_upstream)
+            .filter(|parent| {
+                linux_relay == Some(&parent.attachment)
+                    && relays_syncing.contains(parent)
+                    && self
+                        .connection_inventory
+                        .rows
+                        .get(&row_key(parent))
+                        .is_some_and(|row| matches!(row.sync, Sync::Pending))
+            })
             .collect();
         for row in self.connection_inventory.rows.values_mut() {
             let Some(key) = &row.current else {
@@ -151,7 +178,7 @@ impl Workbench {
             if !verified {
                 continue;
             }
-            let reuse = entry.reuses_library(&device.device);
+            let reuse = device.reuses_session_library() || entry.reuses_library(&device.device);
             if !matches!(row.sync, Sync::Pending | Sync::Approved) {
                 if !reuse
                     && entry.editor.has_session_library()
@@ -172,13 +199,20 @@ impl Workbench {
             if !allow_start {
                 continue;
             }
-            if (row.startup || row.auto_variax)
-                && key
-                    .podxt_upstream()
-                    .is_some_and(|parent| relays_syncing.contains(&parent))
+            let waiting_for = if sweep_first.contains(key) {
+                Some("the Variax library download")
+            } else if (row.startup || row.auto_variax)
+                && key.podxt_upstream().is_some_and(|parent| {
+                    relays_syncing.contains(&parent) && !sweep_first.contains(&parent)
+                })
             {
+                Some(PODXT_SYNC_RESOURCE)
+            } else {
+                None
+            };
+            if let Some(resource) = waiting_for {
                 self.connections
-                    .waiting_for_resource(row.attachment, PODXT_SYNC_RESOURCE);
+                    .waiting_for_resource(row.attachment, resource);
                 ctx.request_repaint_after(std::time::Duration::from_millis(60));
                 continue;
             }

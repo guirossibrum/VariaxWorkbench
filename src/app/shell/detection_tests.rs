@@ -2361,26 +2361,34 @@ struct StartupRig {
     guitar: Rc<RefCell<FakeSync>>,
 }
 
+// Exercise a guitar that appears while the PODxt is already reading.
 fn startup_rig_with_fake_downloads() -> StartupRig {
     let (ctx, mut app, source) = fixture();
+    app.startup_connection = true;
     source.usb(true, false);
     tick(&ctx, &mut app);
-    source.guitar(app.detection.as_ref().unwrap().attachment_key("8-2.1"));
-    tick(&ctx, &mut app);
+    let relay = app.detection.as_ref().unwrap().attachment_key("8-2.1");
     let pod = Rc::new(RefCell::new(FakeSync::default()));
     let guitar = Rc::new(RefCell::new(FakeSync::default()));
-    for entry in &mut app.tabs.entries {
-        let is_guitar = entry.family.info().id == "variax";
-        entry.editor = Box::new(SyncEditor {
-            state: if is_guitar { &guitar } else { &pod }.clone(),
-            total: if is_guitar { 60 } else { 128 }.try_into().unwrap(),
-            consent: is_guitar,
-        });
-    }
-    app.startup_connection = true;
-    app.connection_inventory = Default::default();
-    app.connections = Default::default();
+    app.tabs.entries[0].editor = Box::new(SyncEditor {
+        state: pod.clone(),
+        total: 128.try_into().unwrap(),
+        consent: false,
+    });
+    source.finish(relay.clone(), SimulatedGuitar::Silent);
     tick(&ctx, &mut app);
+    assert_eq!(pod.borrow().starts, 1);
+
+    source.notice(&relay, SimulatedNotice::Connected);
+    source.guitar(relay);
+    app.next_detection = Instant::now();
+    app.poll_detection(&ctx);
+    app.tabs.entries[1].editor = Box::new(SyncEditor {
+        state: guitar.clone(),
+        total: 60.try_into().unwrap(),
+        consent: true,
+    });
+    frame(&ctx, &mut app, vec![]);
     StartupRig {
         ctx,
         app,
@@ -2999,7 +3007,7 @@ fn home_reopens_clean_complete_editors_without_a_read_and_preserves_dirty_close(
     }
     assert_eq!(pod.borrow().starts, 1);
     assert_eq!(guitar.borrow().starts, 1);
-    assert_eq!(source.0.borrow().completed.len(), 1);
+    assert_eq!(source.0.borrow().completed.len(), 2);
     let reopened = frame(&ctx, &mut app, vec![]);
     assert!(!has_label(&reopened.shapes, "Reconnected after disconnect"));
     assert!(!has_label(&reopened.shapes, "Download"));
@@ -3164,7 +3172,7 @@ fn readiness_and_metadata_uncertainty_preserve_both_completed_attachments() {
     }
     assert_eq!(pod.borrow().starts, 1);
     assert_eq!(guitar.borrow().starts, 1);
-    assert_eq!(source.0.borrow().completed.len(), 1);
+    assert_eq!(source.0.borrow().completed.len(), 2);
 }
 
 #[test]
@@ -3394,7 +3402,7 @@ fn logging_startup_skip_records_one_cancellation_without_an_extra_device_read() 
         &frame(&ctx, &mut app, vec![]).shapes,
         "Download skipped"
     ));
-    assert_eq!(source.0.borrow().completed.len(), 1);
+    assert_eq!(source.0.borrow().completed.len(), 2);
     assert_eq!(pod.borrow().starts, 1);
     assert_eq!(pod.borrow().cancellations, 0);
     assert_eq!(guitar.borrow().starts, 0);
@@ -3403,7 +3411,7 @@ fn logging_startup_skip_records_one_cancellation_without_an_extra_device_read() 
     for _ in 0..3 {
         frame(&ctx, &mut app, vec![]);
     }
-    assert_eq!(source.0.borrow().completed.len(), 1);
+    assert_eq!(source.0.borrow().completed.len(), 2);
     assert_eq!(pod.borrow().starts, 1);
     assert_eq!(guitar.borrow().starts, 0);
 
