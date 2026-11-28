@@ -208,7 +208,10 @@ fn in_flight_with_registry(
     bridge.running = Some(kind);
     if matches!(
         kind,
-        JobKind::DiscoverGuitar | JobKind::RefreshGuitar | JobKind::VerifyGuitarOnReturn
+        JobKind::DiscoverGuitar
+            | JobKind::RefreshGuitar
+            | JobKind::VerifyGuitarOnReturn
+            | JobKind::PollLinuxGuitar
     ) {
         bridge.pod = Some("3.01");
     }
@@ -886,4 +889,141 @@ fn linux_linked_follow_inputs_share_one_exclusive_rig_lease() {
     // A fresh physical movement can reach the same verified PODxt when
     // passive input owns the rig, even if Follow tries to acquire it.
     assert_eq!(listen_for_podxt(), Some(127));
+}
+
+#[test]
+fn revoked_linux_poll_discards_proof_and_latches_an_unchecked_release() {
+    let profiles = super::super::registry::DEVICE_PROFILES;
+    for cleanup_failed in [false, true] {
+        let (mut service, state, job, now) =
+            in_flight_with_registry(JobKind::PollLinuxGuitar, None);
+        service
+            .bridge_mut(&job.attachment)
+            .unwrap()
+            .linux_guitar_watch
+            .schedule(Some(now));
+        let key = job.attachment.clone();
+        service.worker = Some(
+            Worker::start(job, move |_, _| Outcome::Finished {
+                pod_firmware: None,
+                guitar: if cleanup_failed {
+                    Guitar::CleanupFailed
+                } else {
+                    Guitar::Verified("3.10")
+                },
+            })
+            .unwrap(),
+        );
+        await_worker(&service);
+        state.set(InventoryState::InterfacesUnavailable);
+        service.refresh_at(Scan::Automatic, profiles, now).unwrap();
+        let bridge = service.bridge_mut(&key).unwrap();
+        assert!(bridge.guitar.is_none());
+        assert_eq!(bridge.suspended, cleanup_failed);
+        assert_eq!(
+            bridge.linux_guitar_watch.deadline(),
+            (!cleanup_failed).then_some(now + LINUX_GUITAR_ABSENT_INTERVAL)
+        );
+        assert!(service.worker.is_none());
+    }
+}
+
+#[test]
+fn failed_linux_listener_release_disables_the_identity_fallback() {
+    let (mut service, _, mut job, now) = in_flight_with_registry(JobKind::PollLinuxGuitar, None);
+    let bridge = service.bridge_mut(&job.attachment).unwrap();
+    bridge.running = None;
+    bridge.linux_guitar_watch.schedule(Some(now));
+    job.kind = JobKind::Listen;
+    service.worker =
+        Some(Worker::start(job.clone(), |_, _| Outcome::ListenerCleanupFailed).unwrap());
+    await_worker(&service);
+    service
+        .refresh_at(
+            Scan::Automatic,
+            super::super::registry::DEVICE_PROFILES,
+            now,
+        )
+        .unwrap();
+    let bridge = service.bridge_mut(&job.attachment).unwrap();
+    assert!(bridge.suspended);
+    assert!(bridge.linux_guitar_watch.deadline().is_none());
+    assert!(bridge.guitar.is_none());
+    assert!(!service.queue_guitar_refresh(&job.attachment, false));
+}
+
+#[test]
+fn ordered_linux_watcher_rearms_after_the_frame_collects_a_checked_probe() {
+    let (mut service, _, job, now) = in_flight_with_registry(JobKind::PollLinuxGuitar, None);
+    let bridge = service.bridge_mut(&job.attachment).unwrap();
+    bridge.running = None;
+    let watch = Arc::clone(&bridge.linux_guitar_watch);
+    watch.schedule(Some(now + LINUX_GUITAR_ABSENT_INTERVAL));
+    assert!(
+        !watch
+            .poll(now, || panic!("the watcher deadline is in the future"))
+            .unwrap()
+    );
+
+    let due = now + LINUX_GUITAR_ABSENT_INTERVAL;
+    assert!(
+        watch
+            .poll(due, || Outcome::Finished {
+                pod_firmware: None,
+                guitar: Guitar::Verified("3.10"),
+            })
+            .unwrap()
+    );
+    assert!(
+        !watch
+            .poll(due, || panic!("the frame must collect the first result"))
+            .unwrap()
+    );
+
+    let devices = service
+        .refresh_at(
+            Scan::Automatic,
+            super::super::registry::DEVICE_PROFILES,
+            due,
+        )
+        .unwrap();
+    let guitar = devices
+        .iter()
+        .find(|device| device.key.family_id == "variax")
+        .unwrap();
+    assert_eq!(guitar.support, DeviceSupport::Verified("3.10"));
+    assert_eq!(guitar.key.attachment, job.attachment);
+    assert_eq!(watch.deadline(), Some(due + LINUX_GUITAR_PRESENT_INTERVAL));
+}
+
+#[test]
+fn ordered_linux_watcher_drops_revoked_proof_and_reports_unchecked_cleanup() {
+    for cleanup_failed in [false, true] {
+        let (mut service, _, job, now) = in_flight_with_registry(JobKind::PollLinuxGuitar, None);
+        let bridge = service.bridge_mut(&job.attachment).unwrap();
+        bridge.running = None;
+        let watch = Arc::clone(&bridge.linux_guitar_watch);
+        watch.schedule(Some(now));
+
+        assert!(
+            watch
+                .poll(now, || {
+                    watch.invalidate();
+                    Outcome::Finished {
+                        pod_firmware: None,
+                        guitar: if cleanup_failed {
+                            Guitar::CleanupFailed
+                        } else {
+                            Guitar::Verified("3.10")
+                        },
+                    }
+                })
+                .is_err()
+        );
+        service.collect_linux_guitar_watch(now);
+        let bridge = service.bridge_mut(&job.attachment).unwrap();
+        assert!(bridge.guitar.is_none());
+        assert_eq!(bridge.suspended, cleanup_failed);
+        assert_eq!(watch.deadline(), (!cleanup_failed).then_some(now));
+    }
 }

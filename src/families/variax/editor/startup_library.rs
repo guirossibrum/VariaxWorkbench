@@ -1,18 +1,20 @@
 use super::{
-    EditorDefaults, EditorDocument, EditorServices, FAMILY, FileFilter, GuitarPending,
-    OpenDestination, Path, PathBuf, PickRequest, ProductFamily, VariaxEditor, egui, tabs,
+    EditorDefaults, EditorDocument, EditorServices, FileFilter, GuitarPending, OpenDestination,
+    Path, PathBuf, PickRequest, VariaxEditor, egui, tabs,
 };
+#[cfg(test)]
+use super::{FAMILY, ProductFamily};
 use crate::editor::detection::DeviceKey;
-use line6_devices::{
-    backup::utc,
-    family::variax::{BANKS, PRESETS_PER_BANK},
-};
-#[cfg(feature = "usb")]
+use line6_devices::backup::utc;
+#[cfg(test)]
+use line6_devices::family::variax::BANKS;
+#[cfg(test)]
+use std::fs;
+#[cfg(all(feature = "usb", test))]
 use std::io::Write;
-use std::{
-    fs,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+#[cfg(test)]
+use std::time::Duration;
+use std::time::{SystemTime, UNIX_EPOCH};
 use variax_workbench::{
     bundle::{BackupBundle, BundleFile},
     factory_reference::FactoryReference,
@@ -26,6 +28,7 @@ use variax_workbench::{
 mod startup_cache;
 
 pub(super) enum LibraryOrigin {
+    #[cfg(test)]
     Download(SystemTime),
     // The detection key identifies a live attachment within this process.
     // Saving the bundle preserves its historical source and time only.
@@ -53,6 +56,7 @@ impl LibraryOrigin {
 
     fn label(&self, attachment: Option<&DeviceKey>) -> String {
         let (source, completed_at) = match self {
+            #[cfg(test)]
             Self::Download(time) => ("Saved guitar download", time),
             #[cfg(feature = "usb")]
             Self::AttachedDownload(time, _) if self.belongs_to(attachment) => {
@@ -60,7 +64,7 @@ impl LibraryOrigin {
                 return format!("Downloaded on this connection · {date}");
             }
             #[cfg(feature = "usb")]
-            Self::AttachedDownload(time, _) => ("Saved guitar download", time),
+            Self::AttachedDownload(time, _) => ("Earlier guitar download", time),
             Self::Backup(source, time) => (backup_source_label(*source), time),
             #[cfg(test)]
             Self::Cached(source, time, coverage) => {
@@ -107,28 +111,14 @@ fn library_date(completed_at: SystemTime) -> String {
         .map_or_else(|_| "before 1970 UTC".into(), |time| utc(time.as_secs()).1)
 }
 
+#[cfg(all(feature = "usb", test))]
 fn snapshots(preferences: &Path) -> PathBuf {
     preferences
         .with_file_name("variax-library-snapshots")
         .join("backups")
 }
 
-fn snapshot_time(path: &Path) -> Option<SystemTime> {
-    let stem = path
-        .file_name()?
-        .to_str()?
-        .strip_suffix(".vwb")?
-        .strip_prefix("download-")?;
-    let (seconds, remainder) = stem.split_once('-')?;
-    let (nanoseconds, _) = remainder.split_once('-')?;
-    let nanos = nanoseconds.parse::<u32>().ok()?;
-    if nanos >= 1_000_000_000 {
-        return None;
-    }
-    UNIX_EPOCH.checked_add(Duration::new(seconds.parse().ok()?, nanos))
-}
-
-#[cfg(feature = "usb")]
+#[cfg(all(feature = "usb", test))]
 pub(super) fn save_download(
     preferences: &Path,
     document: &EditorDocument,
@@ -161,54 +151,16 @@ pub(super) fn save_download(
     Ok(())
 }
 
-fn latest_download(preferences: &Path) -> Option<(BundleFile, SystemTime)> {
-    let mut candidates = fs::read_dir(snapshots(preferences))
-        .ok()?
-        .filter_map(Result::ok)
-        .filter_map(|entry| {
-            let path = entry.path();
-            Some((snapshot_time(&path)?, path))
-        })
-        .collect::<Vec<_>>();
-    candidates.sort_unstable_by(|a, b| b.cmp(a));
-    candidates.into_iter().find_map(|(time, path)| {
-        let bytes = tabs::open_candidate(&path, FAMILY.info().ceiling).ok()?;
-        let bundle = BundleFile::parse(bytes).ok()?;
-        (bundle.fixed
-            && bundle.banks().len() == BANKS.len()
-            && bundle.banks().iter().all(|bank| {
-                bank.presets().len() == usize::from(PRESETS_PER_BANK)
-                    && bank
-                        .presets()
-                        .iter()
-                        .all(|preset| preset.is_legacy_electric())
-            }))
-        .then_some((bundle, time))
-    })
-}
-
 fn latest_library(preferences: &Path) -> Result<Option<(BundleFile, LibraryOrigin)>, String> {
-    let download = latest_download(preferences);
-    let backup = LibraryPreferences::new(preferences).latest_variax_library();
-    if let Some(backup) = backup
-        && download
-            .as_ref()
-            .is_none_or(|(_, time)| backup.completed_at > *time)
-    {
-        match BackupBundle::load(backup.folder()) {
-            Ok(bundle) => {
-                return Ok(Some((
-                    bundle.into_bundle(),
-                    LibraryOrigin::Backup(backup.source, backup.completed_at),
-                )));
-            }
-            Err(error) if download.is_none() => {
-                return Err(format!("Could not load the saved Variax backup: {error}"));
-            }
-            Err(_) => {}
-        }
-    }
-    Ok(download.map(|(bundle, time)| (bundle, LibraryOrigin::Download(time))))
+    let Some(backup) = LibraryPreferences::new(preferences).latest_variax_library() else {
+        return Ok(None);
+    };
+    let bundle = BackupBundle::load(backup.folder())
+        .map_err(|error| format!("Could not load the saved Variax backup: {error}"))?;
+    Ok(Some((
+        bundle.into_bundle(),
+        LibraryOrigin::Backup(backup.source, backup.completed_at),
+    )))
 }
 
 pub(super) fn factory_bundle(path: &Path) -> Result<BundleFile, String> {
@@ -622,7 +574,7 @@ mod tests {
 
     #[cfg(feature = "usb")]
     #[test]
-    fn latest_complete_download_wins_and_old_atomic_snapshots_are_retained() {
+    fn prior_download_snapshots_are_retained_and_explicit_backups_remain_available() {
         use line6_devices::backup::verified_manifest_entries;
         use variax_workbench::variax_library::{BackupIdentity, CompletedVariaxBackup};
 
@@ -692,18 +644,15 @@ mod tests {
         fs::write(&archive, b"placeholder").unwrap();
         record_unchecked_archive(preferences, &archive);
         editor.load_startup_choices(preferences, |_| {
-            panic!("a complete download takes precedence")
+            panic!("the verified backup remains available")
         });
         assert!(
-            matches!(editor.library_origin, Some(LibraryOrigin::Download(time)) if time == newer)
+            matches!(editor.library_origin, Some(LibraryOrigin::Backup(BackupSource::DeviceCheck, time)) if time == backup_time)
         );
-        assert_eq!(
-            editor.document.as_ref().unwrap().preset().name(),
-            "Newer download"
-        );
+        assert_eq!(editor.document.as_ref().unwrap().preset().name(), "Twin");
         assert_eq!(
             editor.library_label().unwrap(),
-            "Saved guitar download · 1970-01-01 00:00:30 UTC"
+            "Device check backup · 1970-01-01 00:00:20 UTC"
         );
         assert_eq!(fs::read_dir(snapshots(preferences)).unwrap().count(), 3);
         assert_eq!(synthetic_backup::snapshot(&folder), before);

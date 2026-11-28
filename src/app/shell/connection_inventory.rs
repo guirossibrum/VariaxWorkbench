@@ -14,6 +14,7 @@ struct Row {
     attachment: Attachment,
     current: Option<DeviceKey>,
     startup: bool,
+    auto_variax: bool,
     sync: Sync,
 }
 
@@ -96,10 +97,40 @@ impl Workbench {
         }
     }
 
+    #[cfg(feature = "usb")]
+    pub(super) fn defer_paired_variax_follow(&mut self) {
+        let startup_relay = self
+            .detection
+            .as_ref()
+            .and_then(|service| service.linux_paired_relay())
+            .and_then(|attachment| {
+                let row = self
+                    .connection_inventory
+                    .rows
+                    .get(&(attachment.path.clone(), "podxt"))?;
+                let key = row.current.as_ref()?;
+                (key.attachment == *attachment
+                    && row.startup
+                    && matches!(row.sync, Sync::Pending | Sync::Approved | Sync::Running(_)))
+                .then_some(key)
+            });
+        for entry in &mut self.tabs.entries {
+            if let Some(tab) = &mut entry.device {
+                tab.defer_variax_follow = tab
+                    .device
+                    .key
+                    .podxt_upstream()
+                    .as_ref()
+                    .is_some_and(|parent| startup_relay == Some(parent));
+            }
+        }
+    }
+
     pub(super) fn poll_connection_sync(&mut self, ctx: &egui::Context) {
         let allow_start = !self.has_prompt() && !self.permit_close;
-        // Keep the relay's startup read ahead of its guitar sweep. The
-        // workers still acquire the existing rig lock before opening a link.
+        // A paired Linux startup finishes the Variax sweep before the PODxt
+        // bank establishes ordered receive coverage. Late arrivals keep a
+        // bank already in progress ahead of their sweep.
         let relays_syncing: BTreeSet<_> = self
             .connection_inventory
             .rows
@@ -108,6 +139,32 @@ impl Workbench {
             .filter_map(|row| row.current.as_ref())
             .filter(|key| key.family_id == "podxt" && self.verified_connection_tab(key).is_some())
             .cloned()
+            .collect();
+        let linux_relay = self
+            .detection
+            .as_ref()
+            .and_then(|service| service.linux_paired_relay());
+        let sweep_first: BTreeSet<_> = self
+            .connection_inventory
+            .rows
+            .values()
+            .filter(|row| {
+                row.startup
+                    && row.auto_variax
+                    && matches!(row.sync, Sync::Pending | Sync::Running(_))
+            })
+            .filter_map(|row| row.current.as_ref())
+            .filter(|key| self.verified_connection_tab(key).is_some())
+            .filter_map(DeviceKey::podxt_upstream)
+            .filter(|parent| {
+                linux_relay == Some(&parent.attachment)
+                    && relays_syncing.contains(parent)
+                    && self
+                        .connection_inventory
+                        .rows
+                        .get(&row_key(parent))
+                        .is_some_and(|row| matches!(row.sync, Sync::Pending))
+            })
             .collect();
         for row in self.connection_inventory.rows.values_mut() {
             let Some(key) = &row.current else {
@@ -142,41 +199,59 @@ impl Workbench {
                     SyncUpdate::Finished(Err("The download is no longer active.".into()))
                 });
                 if matches!(update, SyncUpdate::Finished(Ok(()))) {
-                    entry.connection_library_complete = true;
+                    entry.remember_connection_library();
                 }
                 row.apply_update(&mut self.connections, read, update);
                 continue;
             }
-            if !verified || !allow_start || !matches!(row.sync, Sync::Pending | Sync::Approved) {
+            if !verified {
                 continue;
             }
-            if row.startup
-                && key
-                    .podxt_upstream()
-                    .is_some_and(|parent| relays_syncing.contains(&parent))
-            {
-                self.connections
-                    .waiting_for_resource(row.attachment, PODXT_SYNC_RESOURCE);
-                ctx.request_repaint_after(std::time::Duration::from_millis(60));
+            let reuse = device.reuses_session_library() || entry.reuses_library(&device.device);
+            if !matches!(row.sync, Sync::Pending | Sync::Approved) {
+                if !reuse
+                    && entry.editor.has_session_library()
+                    && matches!(
+                        entry.editor.connection_sync_admission(true),
+                        SyncAdmission::Complete
+                    )
+                {
+                    entry.remember_connection_library();
+                }
                 continue;
             }
-            let admission = entry
-                .editor
-                .connection_sync_admission(row.startup || matches!(row.sync, Sync::Approved));
-            if entry.has_session_library()
-                && !matches!(admission, SyncAdmission::Busy | SyncAdmission::Complete)
-            {
-                self.connections.skip(
-                    row.attachment,
-                    "Session library kept locally. Use the editor’s download action to refresh it.",
-                );
+            if reuse {
+                self.connections.library_restored(row.attachment);
                 row.sync = Sync::Settled;
                 continue;
             }
+            if !allow_start {
+                continue;
+            }
+            let waiting_for = if sweep_first.contains(key) {
+                Some("the Variax library download")
+            } else if (row.startup || row.auto_variax)
+                && key.podxt_upstream().is_some_and(|parent| {
+                    relays_syncing.contains(&parent) && !sweep_first.contains(&parent)
+                })
+            {
+                Some(PODXT_SYNC_RESOURCE)
+            } else {
+                None
+            };
+            if let Some(resource) = waiting_for {
+                self.connections
+                    .waiting_for_resource(row.attachment, resource);
+                ctx.request_repaint_after(std::time::Duration::from_millis(60));
+                continue;
+            }
+            let admission = entry.editor.connection_sync_admission(
+                row.startup || row.auto_variax || matches!(row.sync, Sync::Approved),
+            );
             match admission {
                 SyncAdmission::Complete => {
                     self.connections.library_restored(row.attachment);
-                    entry.connection_library_complete = true;
+                    entry.remember_connection_library();
                     row.sync = Sync::Settled;
                 }
                 SyncAdmission::Busy => {
@@ -382,7 +457,7 @@ impl ConnectionInventory {
             .partition(|(key, _)| key.podxt_upstream().is_none());
         for (key, (name, verification)) in roots.into_iter().chain(linked) {
             let logical_row = row_key(&key);
-            let (upstream, automatic) = if let Some(parent) = key.podxt_upstream() {
+            let (upstream, startup, auto_variax) = if let Some(parent) = key.podxt_upstream() {
                 let Some(relay) = self
                     .rows
                     .get(&row_key(&parent))
@@ -390,15 +465,26 @@ impl ConnectionInventory {
                 else {
                     continue;
                 };
-                // The first guitar may verify after the user opens the
-                // completed relay's editor. A replacement guitar already
-                // has a row, and a new relay has its own startup decision.
+                // A new Linux VDI connection can verify after startup.
+                // Reusing a complete library is decided independently.
                 let first_startup_guitar = connections.startup_in_background()
                     && relay.startup
                     && !self.rows.contains_key(&logical_row);
-                (Some(relay.attachment), startup || first_startup_guitar)
+                let auto_variax = cfg!(any(target_os = "linux", test))
+                    && key.family_id == "variax"
+                    && parent.attachment.usb_registry_id().is_none()
+                    && parent.attachment.usb_location().is_some()
+                    && self
+                        .devices
+                        .get(&parent)
+                        .is_some_and(|device| device.support == DeviceSupport::Verified("3.01"));
+                (
+                    Some(relay.attachment),
+                    startup || first_startup_guitar,
+                    auto_variax,
+                )
             } else {
-                (None, startup)
+                (None, startup, false)
             };
 
             let next_device = self.rows.len() as u64;
@@ -408,7 +494,8 @@ impl ConnectionInventory {
                     generation: 0,
                 },
                 current: None,
-                startup: automatic,
+                startup,
+                auto_variax,
                 sync: Sync::Pending,
             });
             if row.current.as_ref() != Some(&key) {
@@ -423,7 +510,8 @@ impl ConnectionInventory {
                     },
                 );
                 row.current = Some(key);
-                row.startup = automatic;
+                row.startup = startup;
+                row.auto_variax = auto_variax;
                 row.sync = Sync::Pending;
             }
             let Some(verification) = verification else {

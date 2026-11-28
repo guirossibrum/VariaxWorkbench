@@ -160,6 +160,7 @@ pub(super) struct Follow {
     attachment: Option<Attachment>,
     worker: Option<Worker>,
     opted_out: bool,
+    deferred_for_podxt: bool,
     resume: Option<Instant>,
     paused_since: Option<Instant>,
     #[cfg(test)]
@@ -226,6 +227,11 @@ impl Follow {
     }
 
     pub(super) fn observe(&mut self, device: Option<&DeviceTab>) {
+        let deferred = device.is_some_and(|tab| tab.defer_variax_follow);
+        if deferred && !self.deferred_for_podxt {
+            self.stop();
+        }
+        self.deferred_for_podxt = deferred;
         let device_key = device.map(|device| device.device.key.clone());
         let attachment = device.and_then(Attachment::verified);
         if self.device_key != device_key || self.attachment != attachment {
@@ -294,7 +300,13 @@ impl Follow {
         }
         #[cfg(test)]
         {
-            self.test_source
+            self.test_source.or_else(|| {
+                let attachment = self.attachment.as_ref()?;
+                let companion = attachment.companion.as_ref()?;
+                companion
+                    .owns(&attachment.key.attachment)
+                    .then_some(paired_follow_fixture::unavailable)
+            })
         }
         #[cfg(all(not(target_os = "linux"), not(test)))]
         {
@@ -361,26 +373,6 @@ impl Follow {
         let thread = std::thread::Builder::new()
             .name("variax-follow".into())
             .spawn(move || {
-                let mut ready = || {
-                    worker_continuous.store(true, Ordering::Release);
-                    if let Ok(mut state) = worker_progress.lock() {
-                        state.state = ListenProgress::Listening;
-                    }
-                    worker_ctx.request_repaint();
-                };
-                let mut publish = |update, at| {
-                    if let Ok(mut state) = worker_progress.lock() {
-                        state.slot_program = match update {
-                            FollowUpdate::ProgramChange(preset) => Some((preset, at)),
-                            FollowUpdate::Connected
-                            | FollowUpdate::Disconnected
-                            | FollowUpdate::MidiQueueOverflow => None,
-                            _ => state.slot_program,
-                        };
-                        state.snapshot.receive(update, at);
-                    }
-                    worker_ctx.request_repaint();
-                };
                 let result = loop {
                     if worker_stop.load(Ordering::Relaxed) {
                         break Ok(ListenEnd::Stopped);
@@ -389,13 +381,37 @@ impl Follow {
                         std::thread::park_timeout(RIG_RETRY);
                         continue;
                     }
-                    let result = source(
-                        &worker_attachment,
-                        &worker_stop,
-                        &worker_continuous,
-                        &mut ready,
-                        &mut publish,
-                    );
+                    #[cfg(any(test, target_os = "linux"))]
+                    let shared = {
+                        let (ready, publish) = callbacks(
+                            worker_progress.clone(),
+                            worker_continuous.clone(),
+                            worker_ctx.clone(),
+                        );
+                        read_on_companion(
+                            &worker_attachment,
+                            &worker_stop,
+                            worker_continuous.clone(),
+                            ready,
+                            publish,
+                        )
+                    };
+                    #[cfg(not(any(test, target_os = "linux")))]
+                    let shared: Option<Result<ListenEnd, String>> = None;
+                    let result = shared.unwrap_or_else(|| {
+                        let (mut ready, mut publish) = callbacks(
+                            worker_progress.clone(),
+                            worker_continuous.clone(),
+                            worker_ctx.clone(),
+                        );
+                        source(
+                            &worker_attachment,
+                            &worker_stop,
+                            &worker_continuous,
+                            &mut ready,
+                            &mut publish,
+                        )
+                    });
                     worker_continuous.store(false, Ordering::Release);
                     if result != Ok(ListenEnd::Busy) {
                         break result;
@@ -466,6 +482,7 @@ impl Follow {
         });
         if let Some((snapshot, notice, state)) = update
             && self.attachment.as_ref() == Some(&worker.attachment)
+            && worker.attachment.current_for_companion()
         {
             match notice {
                 Some(ConnectionNotice::Disconnected) => {
@@ -770,6 +787,7 @@ impl VariaxEditor {
 
     fn follow_available(&self) -> bool {
         !self.device_sync.stopped_after_store()
+            && !self.follow.deferred_for_podxt
             && !self.is_reading()
             && !self.blocking_prompt()
             && !self.live_edit.busy()
@@ -877,6 +895,88 @@ fn report_session(
     }
 }
 
+fn callbacks(
+    progress: Arc<Mutex<WorkerProgress>>,
+    continuous: Arc<AtomicBool>,
+    ctx: egui::Context,
+) -> (
+    impl FnMut() + Send + 'static,
+    impl FnMut(FollowUpdate, Instant) + Send + 'static,
+) {
+    let ready_progress = progress.clone();
+    let ready_ctx = ctx.clone();
+    let ready = move || {
+        continuous.store(true, Ordering::Release);
+        if let Ok(mut state) = ready_progress.lock() {
+            state.state = ListenProgress::Listening;
+        }
+        ready_ctx.request_repaint();
+    };
+    let publish = move |update, at| {
+        if let Ok(mut state) = progress.lock() {
+            state.slot_program = match update {
+                FollowUpdate::ProgramChange(preset) => Some((preset, at)),
+                FollowUpdate::Connected
+                | FollowUpdate::Disconnected
+                | FollowUpdate::MidiQueueOverflow => None,
+                _ => state.slot_program,
+            };
+            state.snapshot.receive(update, at);
+        }
+        ctx.request_repaint();
+    };
+    (ready, publish)
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn read_on_companion(
+    attachment: &Attachment,
+    stop: &Arc<AtomicBool>,
+    continuous: Arc<AtomicBool>,
+    mut ready: impl FnMut() + Send + 'static,
+    mut publish: impl FnMut(FollowUpdate, Instant) + Send + 'static,
+) -> Option<Result<ListenEnd, String>> {
+    use crate::editor::detection::variax_companion::Operation;
+    let companion = attachment.companion.as_ref()?;
+    #[cfg(not(test))]
+    let request = attachment.clone();
+    #[cfg(test)]
+    let fixture = Arc::clone(companion);
+    let submitted = companion.submit(
+        &attachment.key.attachment,
+        Some(&attachment.key),
+        Operation::Follow,
+        Arc::clone(stop),
+        move |rig, _, cancelled| {
+            #[cfg(not(test))]
+            let result = follow_on_rig(
+                rig,
+                &request,
+                cancelled,
+                &continuous,
+                &mut ready,
+                &mut publish,
+            );
+            #[cfg(test)]
+            let result = paired_follow_fixture::follow(
+                rig,
+                &fixture,
+                cancelled,
+                &continuous,
+                &mut ready,
+                &mut publish,
+            );
+            result
+        },
+    );
+    match submitted {
+        Ok(Some(result)) => Some(result.recv().unwrap_or(Ok(ListenEnd::Yielded))),
+        Ok(None) if companion.owns(&attachment.key.attachment) => Some(Ok(ListenEnd::Busy)),
+        Ok(None) => None,
+        Err(error) => Some(Err(error)),
+    }
+}
+
 #[cfg(all(target_os = "linux", not(test)))]
 fn read_updates(
     attachment: &Attachment,
@@ -885,8 +985,50 @@ fn read_updates(
     ready: &mut dyn FnMut(),
     publish: &mut dyn FnMut(FollowUpdate, Instant),
 ) -> Result<ListenEnd, String> {
+    use line6_devices::device_lock::{FollowDeviceLock, LockError};
+    use std::cell::Cell;
+
+    let lease = match FollowDeviceLock::acquire_passive() {
+        Ok(lease) => lease,
+        Err(LockError::Busy | LockError::BusyHere) => return Ok(ListenEnd::Busy),
+        Err(error) => return Err(format!("Rig lock: {error}")),
+    };
+    let yielded = Cell::new(false);
+    let cancelled = || {
+        if !yielded.get() && lease.yield_requested() {
+            continuous.store(false, Ordering::Release);
+            yielded.set(true);
+        }
+        yielded.get() || stop.load(Ordering::Relaxed)
+    };
+    let completed = follow_on_rig(
+        lease.rig(),
+        attachment,
+        &cancelled,
+        continuous,
+        ready,
+        publish,
+    );
+    if completed.cleanup_failed && (yielded.get() || lease.yield_requested()) {
+        lease.cleanup_failed();
+    }
+    match completed.result {
+        Ok(_) if yielded.get() => Ok(ListenEnd::Yielded),
+        result => result,
+    }
+}
+
+#[cfg(all(target_os = "linux", not(test)))]
+fn follow_on_rig(
+    rig: &line6_devices::device_lock::DeviceLock,
+    attachment: &Attachment,
+    cancelled: &dyn Fn() -> bool,
+    continuous: &AtomicBool,
+    ready: &mut dyn FnMut(),
+    publish: &mut dyn FnMut(FollowUpdate, Instant),
+) -> crate::editor::detection::variax_companion::Completed<Result<ListenEnd, String>> {
+    use crate::editor::detection::variax_companion::Completed;
     use line6_devices::{
-        device_lock::{FollowDeviceLock, LockError},
         family::variax::follow_reporting_cleanup,
         gate::{GatePolicy, Operation},
         session::Session,
@@ -905,37 +1047,17 @@ fn read_updates(
         }
     }
 
-    run_if_unlocked(Gate::OsDiscovery, || Ok(()))?;
-    run_if_unlocked(Gate::IdentityRequest, || Ok(()))?;
-    run_if_unlocked(Gate::CurrentSettingsRead, || {
-        if stop.load(Ordering::Relaxed) {
-            return Ok(ListenEnd::Stopped);
-        }
-        let lease = match FollowDeviceLock::acquire() {
-            Ok(lease) => lease,
-            Err(LockError::Busy | LockError::BusyHere) => return Ok(ListenEnd::Busy),
-            Err(error) => return Err(format!("Rig lock: {error}")),
-        };
-        let yielded = Cell::new(false);
-        let cancelled = || {
-            if !yielded.get() && lease.yield_requested() {
-                // Release slot authority before closing the listener or handing over the lock.
-                continuous.store(false, Ordering::Release);
-                yielded.set(true);
+    let cleanup_uncertain = Cell::new(false);
+    let result = (|| {
+        run_if_unlocked(Gate::OsDiscovery, || Ok(()))?;
+        run_if_unlocked(Gate::IdentityRequest, || Ok(()))?;
+        run_if_unlocked(Gate::CurrentSettingsRead, || {
+            if cancelled() {
+                return Ok(ListenEnd::Yielded);
             }
-            yielded.get() || stop.load(Ordering::Relaxed)
-        };
-        if cancelled() {
-            return Ok(if yielded.get() {
-                ListenEnd::Yielded
-            } else {
-                ListenEnd::Stopped
-            });
-        }
-        let cleanup_uncertain = Cell::new(true);
-        let result = (|| {
+            cleanup_uncertain.set(true);
             let link = variax_workbench::usb::open_variax_bridge_borrowed(
-                lease.rig(),
+                rig,
                 (&attachment.path, attachment.address),
             )
             .map_err(|error| format!("USB open (interface 1): {error}"))?;
@@ -947,7 +1069,7 @@ fn read_updates(
             let mut session = Session::new(link, &Policy, &mut log);
             session.log_packets = false;
             let result = follow_reporting_cleanup(
-                lease.rig(),
+                rig,
                 &mut session,
                 cancelled,
                 |update| publish(update, Instant::now()),
@@ -973,21 +1095,23 @@ fn read_updates(
                 started_setup,
                 session_cleanup_failed,
                 release,
-            )
-        })();
-        continuous.store(false, Ordering::Release);
-        match result {
-            Ok(()) if yielded.get() => Ok(ListenEnd::Yielded),
-            Ok(()) => Ok(ListenEnd::Stopped),
-            Err(error) => {
-                if cleanup_uncertain.get() && (yielded.get() || lease.yield_requested()) {
-                    lease.cleanup_failed();
-                }
-                Err(error)
-            }
-        }
-    })
+            )?;
+            Ok(if cancelled() {
+                ListenEnd::Yielded
+            } else {
+                ListenEnd::Stopped
+            })
+        })
+    })();
+    continuous.store(false, Ordering::Release);
+    Completed {
+        result,
+        cleanup_failed: cleanup_uncertain.get(),
+    }
 }
+
+#[cfg(test)]
+mod paired_follow_fixture;
 
 #[cfg(test)]
 mod close_tests;

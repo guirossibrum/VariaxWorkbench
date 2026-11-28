@@ -255,7 +255,7 @@ fn device_row(
                                     | Status::Skipped(_)
                                     | Status::Waiting
                                     | Status::Reading { .. }
-                                    | Status::Complete
+                                    | Status::Complete { .. }
                                     | Status::Failed(_)
                             );
                         let title = if connected {
@@ -275,7 +275,7 @@ fn device_row(
             })
             .inner
     };
-    if !startup || row.presence_uncertain || row.status != Status::Complete {
+    if !startup || row.presence_uncertain || !matches!(row.status, Status::Complete { .. }) {
         return draw(ui);
     }
 
@@ -348,8 +348,12 @@ fn row_status(ui: &mut egui::Ui, row: &Row, startup: bool) -> Option<Action> {
             );
             return cancel(ui, row);
         }
-        Status::Complete => {
-            ui.label("Model Sync Complete");
+        Status::Complete { reused } => {
+            ui.label(if *reused {
+                "Session library reused"
+            } else {
+                "Model Sync Complete"
+            });
             return (startup && ui.add(action_button("Open editor")).clicked())
                 .then_some(Action::OpenEditor(row.attachment));
         }

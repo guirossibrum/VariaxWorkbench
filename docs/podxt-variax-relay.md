@@ -52,19 +52,36 @@ current until the result was collected. Active Variax Follow instead decodes
 notices from PODxt interface 1 and reports a loss against the current guitar
 key. Both host inputs terminate at the PODxt.
 
-**Linux notice handling.** A validated loss withdraws the current guitar
-when the notice is dispatched. The PODxt stays verified at its existing USB
-attachment and generation, and the editor retains its open document and
-edits. Automatic detection listens passively while the guitar is marked
-disconnected. The user can explicitly choose Refresh guitar if the return
-notice never arrives. A loss preserves an accepted manual Refresh or approved
-driver repair, including a queued retry after contention. A changed return
-queues one ordinary guitar-only identity operation under the shared active rig
-lock. Busy leaves that operation pending. The original Linux
-discovery exchange still permits its bounded lost-packet retry and requires
-checked release. A matching Follow loss also invalidates any in-flight guitar
-proof. On return, fresh proof gets a new linked guitar generation, so work tied
-to the withdrawn guitar cannot act on the reconnected tab.
+**Linux notice handling and fallback.** A validated loss withdraws
+current guitar proof while leaving the PODxt verified and the editor open.
+A return notice schedules one guitar-only identity exchange. In the absence
+of usable notices, Workbench schedules the same bounded read-only identity
+exchange three seconds after a clean silent result, and eight seconds after
+a verified result. The ordered receiver runs a due check while idle under
+its existing rig lease, with the ALSA descriptor retained. It checks the
+attachment and its enabled input-loss monitor before more ordered work. A
+checked standalone exchange still applies when the ordered route is
+unavailable. Real release, revoked presence and input loss end recall
+coverage. On a paired Linux startup the guitar sweep finishes before the
+PODxt bank read establishes coverage. Variax preset Follow waits for the
+paired startup bank and acquires the rig without preempting the ordered
+receiver. The VDI watcher continues through that receiver. The ordinary
+identity window is three seconds. An orphan tail can permit the
+existing single resend. Background checking needs one ready, verified
+PODxt Live 3.01, supported USB access and the expected bound interface 1
+driver. An unbound driver still requires the existing manual recovery consent.
+Failed cleanup blocks further automatic identity on that USB attachment.
+
+The Variax 600 reply carries model and firmware, with no per-unit serial.
+The supported PODxt detection path likewise verifies model and firmware.
+Workbench uses the same verified model on the same route to reuse a complete
+library held in the process. A different route or conflicting identity leaves
+the older library as local history. Each live operation still uses the exact
+current attachment key. With no usable notice, an unplug and replug between
+successful identity samples can be invisible, including a swap for an
+identical-model unit on the same route. Multiple candidate PODxt relays
+remain ambiguous for the native Linux VDI fallback. Active rig operations
+can delay observation until they release the shared lock.
 
 **Existing owner evidence.** The Build 507 owner run updated guitar status
 only after manual refresh. Native notice delivery in that run is unknown.

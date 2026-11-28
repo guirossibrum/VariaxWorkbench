@@ -10,6 +10,7 @@ use variax_workbench::{firmware_notice::FirmwareNotice, identity_stage::Unverifi
 pub(in crate::editor) enum JobKind {
     Initial,
     DiscoverGuitar,
+    PollLinuxGuitar,
     RefreshGuitar,
     VerifyGuitarOnReturn,
     ReattachGuitarDriver,
@@ -86,6 +87,7 @@ pub(in crate::editor) enum Outcome {
         allow(dead_code)
     )]
     Notices(Vec<Notice>),
+    ListenerCleanupFailed,
     #[cfg_attr(
         not(any(
             test,
@@ -103,7 +105,9 @@ pub(in crate::editor) enum Outcome {
         not(any(test, all(feature = "usb", target_os = "macos"))),
         allow(dead_code)
     )]
-    MacCancelled { pod_firmware: Option<&'static str> },
+    MacCancelled {
+        pod_firmware: Option<&'static str>,
+    },
     Finished {
         pod_firmware: Option<&'static str>,
         guitar: Guitar,
@@ -175,7 +179,7 @@ impl Worker {
         let outcome = self.handle.join().unwrap_or_else(|_| {
             if self.job.kind == JobKind::Listen {
                 eprintln!("PODxt Variax presence: listener stopped unexpectedly");
-                Outcome::Notices(Vec::new())
+                Outcome::ListenerCleanupFailed
             } else {
                 Outcome::Finished {
                     pod_firmware: None,
@@ -208,13 +212,16 @@ pub(super) fn platform() -> Option<Identify> {
 mod macos;
 
 #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
-pub(super) use live::listen;
+pub(super) use live::{identify_borrowed, listen};
 
 #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
 mod live {
     use super::super::{
+        linux_guitar_watch::{LinuxGuitarWatch, needs_cleanup},
         notice::{PodxtSaveIngress, read_notices},
         ordered::Receiver,
+        ordered_native,
+        variax_companion::Dispatch,
     };
     use super::*;
     use line6_devices::device_lock::{DeviceLock, FollowDeviceLock, LockError};
@@ -227,6 +234,7 @@ mod live {
     use line6_devices::{
         family::podxt::transport::PODXT_LIVE_MIDI, transport::rawmidi::RawMidiLink,
     };
+    use std::time::Instant;
     use variax_workbench::device_probe::{
         LinuxSysfs, Recognition, expected_driver_binding, recognise,
     };
@@ -239,6 +247,33 @@ mod live {
     pub(super) fn identify(job: &Job, cancel: &AtomicBool) -> Outcome {
         if is_locked(Gate::OsDiscovery) {
             return unavailable("USB discovery is closed.");
+        }
+        if job.kind == JobKind::PollLinuxGuitar {
+            // A periodic identity check never asks another passive session
+            // or an active editor operation to give up the rig.
+            return match FollowDeviceLock::acquire_passive() {
+                Ok(lease) => {
+                    if lease.yield_requested() {
+                        return Outcome::Deferred;
+                    }
+                    let outcome = run_if_unlocked(Gate::OsDiscovery, || {
+                        Ok(identify_on(lease.rig(), job, cancel))
+                    })
+                    .unwrap_or_else(unavailable);
+                    if matches!(
+                        &outcome,
+                        Outcome::Finished {
+                            guitar: Guitar::CleanupFailed | Guitar::DriverUnbound(_),
+                            ..
+                        }
+                    ) {
+                        lease.cleanup_failed();
+                    }
+                    outcome
+                }
+                Err(LockError::Busy | LockError::BusyHere) => Outcome::Deferred,
+                Err(error) => unavailable(error.to_string()),
+            };
         }
         let rig = match DeviceLock::acquire() {
             Ok(rig) => rig,
@@ -253,25 +288,33 @@ mod live {
     pub(in crate::editor::detection) fn listen(
         job: &Job,
         cancel: &AtomicBool,
-        verified: Option<&(Arc<PodxtSaveIngress>, Arc<AtomicBool>)>,
+        verified: Option<&(Arc<PodxtSaveIngress>, Arc<AtomicBool>, Arc<Dispatch>)>,
+        watch: Option<&LinuxGuitarWatch>,
     ) -> Outcome {
+        let mut cleanup_failed = false;
         let notices = run_if_unlocked(Gate::OsDiscovery, || {
             run_if_unlocked(Gate::IdentityRequest, || {
                 run_if_unlocked(Gate::DeviceCheckCurrentSettingsRead, || {
-                    Ok(listen_on(job, cancel, verified))
+                    Ok(listen_on(job, cancel, verified, watch, &mut cleanup_failed))
                 })
             })
         })
         .ok()
         .flatten()
         .unwrap_or_default();
-        Outcome::Notices(notices)
+        if cleanup_failed {
+            Outcome::ListenerCleanupFailed
+        } else {
+            Outcome::Notices(notices)
+        }
     }
 
     fn listen_on(
         job: &Job,
         cancel: &AtomicBool,
-        verified: Option<&(Arc<PodxtSaveIngress>, Arc<AtomicBool>)>,
+        verified: Option<&(Arc<PodxtSaveIngress>, Arc<AtomicBool>, Arc<Dispatch>)>,
+        watch: Option<&LinuxGuitarWatch>,
+        cleanup_failed: &mut bool,
     ) -> Option<Vec<Notice>> {
         let rig = FollowDeviceLock::acquire_passive().ok()?;
         let (path, address) = job.attachment.usb_location()?;
@@ -286,36 +329,34 @@ mod live {
                 return None;
             }
         };
-        if let Some((ingress, pending_reply)) = verified
+        if let Some((ingress, pending_reply, companion)) = verified
             && !pending_reply.load(Ordering::Acquire)
         {
             let saves = ingress.begin();
             match ScopedRawMidiLink::open_attachment_borrowed(&selected, rig.rig(), stopping) {
                 Ok(link) => {
-                    return Some(
-                        Receiver {
-                            attachment: &job.attachment,
-                            dispatch: &ingress.ordered,
-                            saves: &saves,
-                            pending_reply,
-                        }
-                        .run(
-                            link,
-                            || cancel.load(Ordering::Acquire),
-                            || rig.yield_requested(),
-                            || selected.revalidate(rig.rig()),
-                            |link| {
-                                link.finish().map_err(|error| {
-                                    rig.cleanup_failed();
-                                    eprintln!("PODxt Variax presence: {error}");
-                                    error.to_string()
-                                })
-                            },
-                        ),
-                    );
+                    let receiver = Receiver {
+                        attachment: &job.attachment,
+                        dispatch: &ingress.ordered,
+                        saves: &saves,
+                        pending_reply,
+                    };
+                    if let Err(error) = ordered_native::run(
+                        receiver,
+                        &rig,
+                        link,
+                        cancel,
+                        || selected.revalidate(rig.rig()),
+                        companion,
+                    ) {
+                        *cleanup_failed = true;
+                        eprintln!("Paired PODxt and Variax receiver: {error}");
+                    }
+                    return Some(Vec::new());
                 }
                 Err(error) if error.cleanup.is_some() => {
                     pending_reply.store(true, Ordering::Release);
+                    *cleanup_failed = true;
                     rig.cleanup_failed();
                     eprintln!("PODxt Variax presence: {error}");
                     return None;
@@ -330,6 +371,7 @@ mod live {
                 Ok(input) => input,
                 Err(error) => {
                     if error.cleanup.is_some() {
+                        *cleanup_failed = true;
                         rig.cleanup_failed();
                     }
                     if error.cleanup.is_some() || !stopping() {
@@ -338,10 +380,15 @@ mod live {
                     return None;
                 }
             };
-        let saves = verified.map(|(ingress, _)| ingress.begin());
+        let saves = verified.map(|(ingress, _, _)| ingress.begin());
         let notices = read_notices(
             |wait| input.read(wait),
-            stopping,
+            || {
+                stopping()
+                    || watch
+                        .and_then(LinuxGuitarWatch::deadline)
+                        .is_some_and(|deadline| Instant::now() >= deadline)
+            },
             |message| eprintln!("PODxt Variax presence: {message}"),
             saves
                 .as_ref()
@@ -351,11 +398,30 @@ mod live {
             saves.gap();
         }
         if let Err(error) = input.finish() {
+            *cleanup_failed = true;
             rig.cleanup_failed();
             eprintln!("PODxt Variax presence: {error}");
             return None;
         }
         Some(notices)
+    }
+
+    pub(in crate::editor::detection) fn identify_borrowed(
+        rig: &DeviceLock,
+        job: &Job,
+        stop: &AtomicBool,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Outcome {
+        if cancelled() {
+            return Outcome::Deferred;
+        }
+        let outcome = run_if_unlocked(Gate::OsDiscovery, || Ok(identify_on(rig, job, stop)))
+            .unwrap_or_else(unavailable);
+        if cancelled() && !needs_cleanup(&outcome) {
+            Outcome::Deferred
+        } else {
+            outcome
+        }
     }
 
     fn identify_on(rig: &DeviceLock, job: &Job, cancel: &AtomicBool) -> Outcome {
