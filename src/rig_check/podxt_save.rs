@@ -56,7 +56,7 @@ pub fn save_own_bytes(ctx: &mut Ctx<'_>) -> Result<(), String> {
     let typed = match ctx.op.confirm_save(&notice) {
         Some(typed) => typed,
         None => {
-            diagnostics::decision(Prompt::Save, Choice::Skip);
+            diagnostics::operator_decision(ctx.op, Prompt::Save, Choice::Skip);
             return Err(format!("{SKIPPED}You skipped the save. Nothing was saved."));
         }
     };
@@ -66,11 +66,11 @@ pub fn save_own_bytes(ctx: &mut Ctx<'_>) -> Result<(), String> {
     ));
     let confirmed = match prepared.confirm(&typed) {
         Ok(confirmed) => {
-            diagnostics::decision(Prompt::Save, Choice::Accept);
+            diagnostics::operator_decision(ctx.op, Prompt::Save, Choice::Accept);
             confirmed
         }
         Err(_) => {
-            diagnostics::decision(Prompt::Save, Choice::Mismatch);
+            diagnostics::operator_decision(ctx.op, Prompt::Save, Choice::Mismatch);
             return Err(format!(
                 "{SKIPPED}The typed confirmation did not match. Nothing was saved."
             ));

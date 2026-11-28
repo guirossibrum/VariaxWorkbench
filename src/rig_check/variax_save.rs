@@ -489,7 +489,7 @@ fn log_save_confirmation(ctx: &mut Ctx<'_>, notice: &SaveNotice) -> Option<Strin
         Some(_) => Choice::Mismatch,
         None => Choice::Skip,
     };
-    diagnostics::decision(Prompt::Save, choice);
+    diagnostics::operator_decision(ctx.op, Prompt::Save, choice);
     answer
 }
 

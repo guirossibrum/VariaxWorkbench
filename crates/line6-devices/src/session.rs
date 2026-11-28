@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 mod diagnostic;
+pub(crate) use diagnostic::emit;
 pub use diagnostic::{
     Observation, Outcome, ReplyKind, RequestKind, RouteClass, Stage, observe_boundary,
     with_observer,

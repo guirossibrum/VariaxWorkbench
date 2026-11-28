@@ -391,7 +391,7 @@ impl Plan {
             "Continue this saved run? Rig Check will verify the connected devices and use their current settings. Earlier passes stay in the report. Each new device action still requires your confirmation."
         };
         let accepted = op.accept_start(note);
-        diagnostics::yes_no(Prompt::Resume, accepted);
+        diagnostics::yes_no(op, Prompt::Resume, accepted);
         if !accepted {
             return Err("Continuation was declined.".into());
         }

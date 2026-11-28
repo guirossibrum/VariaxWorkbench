@@ -1,7 +1,7 @@
 //! Terminal front end. Every answer defaults to "do not run".
 
 use super::catalogue::{SaveNotice, Step, StepId, accepted_start_notice};
-use super::diagnostics::{self, Active, Choice, Control, Prompt};
+use super::diagnostics::{self, Active, Choice, Control, Prompt, PromptInterruption};
 use super::history::{self, Review};
 use super::record::{Mode, StepRecord, plain_result};
 use super::resume::BlockedResume;
@@ -17,7 +17,8 @@ pub struct Terminal<R, W> {
     output: W,
     results: Vec<StepRecord>,
     start_accepted: Option<&'static str>,
-    keyboard: Option<Rc<Receiver<String>>>,
+    keyboard: Option<Rc<Receiver<io::Result<String>>>>,
+    prompt_interrupted: bool,
     stop: Rc<Cell<bool>>,
 }
 
@@ -29,6 +30,7 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
             results: Vec::new(),
             start_accepted: None,
             keyboard: None,
+            prompt_interrupted: false,
             stop: Rc::new(Cell::new(false)),
         }
     }
@@ -38,8 +40,21 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
         let _ = self.output.flush();
     }
 
-    fn response(&mut self) -> Option<String> {
-        self.raw_response().map(|text| text.trim().to_owned())
+    fn response(&mut self, prompt: Prompt) -> Option<String> {
+        self.prompt_response(prompt)
+            .map(|text| text.trim().to_owned())
+    }
+
+    fn prompt_response(&mut self, prompt: Prompt) -> Option<String> {
+        self.prompt_interrupted = false;
+        match self.raw_response() {
+            Ok(text) => Some(text),
+            Err(reason) => {
+                self.prompt_interrupted = true;
+                diagnostics::interrupted(prompt, reason);
+                None
+            }
+        }
     }
 
     pub fn save_report_copy(&mut self, report: &str) {
@@ -51,7 +66,15 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
         if let Some(log) = &log {
             log.control(Control::SaveReport, Disposition::Accepted);
         }
-        let target = self.prompt_for_report_copy();
+        let target = match self.read_report_copy_path() {
+            Ok(target) => target,
+            Err(reason) => {
+                if let Some(log) = &log {
+                    log.interrupted(Prompt::ReportCopy, reason);
+                }
+                return;
+            }
+        };
         let disposition = if target.is_empty() {
             Disposition::Cancelled
         } else {
@@ -72,17 +95,29 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
     }
 
     pub fn prompt_for_report_copy(&mut self) -> String {
-        self.say("Save a copy of the report to (file path, Enter to skip):");
-        self.line()
+        self.read_report_copy_path().unwrap_or_default()
     }
 
-    fn raw_response(&mut self) -> Option<String> {
+    fn read_report_copy_path(&mut self) -> Result<String, PromptInterruption> {
+        self.say("Save a copy of the report to (file path, Enter to skip):");
+        self.raw_response().map(|text| text.trim().to_owned())
+    }
+
+    fn raw_response(&mut self) -> Result<String, PromptInterruption> {
         if let Some(keyboard) = &self.keyboard {
-            return keyboard.recv().ok();
+            return keyboard
+                .recv()
+                .map_err(|_| PromptInterruption::TerminalEof)?
+                .map_err(|_| PromptInterruption::TerminalInputError);
         }
         let mut text = String::new();
-        if self.input.read_line(&mut text).ok()? == 0 {
-            return None;
+        if self
+            .input
+            .read_line(&mut text)
+            .map_err(|_| PromptInterruption::TerminalInputError)?
+            == 0
+        {
+            return Err(PromptInterruption::TerminalEof);
         }
         if text.ends_with('\n') {
             text.pop();
@@ -90,12 +125,12 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
                 text.pop();
             }
         }
-        Some(text)
+        Ok(text)
     }
 
-    /// One trimmed line; end of input counts as an empty answer (the default).
-    fn line(&mut self) -> String {
-        self.response().unwrap_or_default()
+    /// One trimmed line, with the same safe fallback after an input interruption.
+    fn line(&mut self, prompt: Prompt) -> String {
+        self.response(prompt).unwrap_or_default()
     }
 
     fn show_result(&mut self, record: &StepRecord) {
@@ -134,7 +169,10 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
             } else {
                 self.say("[c] Continue / Return to current step.   Enter = Return");
             }
-            match self.line().to_ascii_lowercase().as_str() {
+            let Some(response) = self.response(Prompt::History) else {
+                break;
+            };
+            match response.to_ascii_lowercase().as_str() {
                 "b" | "back" => {
                     if let Some(previous) = previous {
                         diagnostics::decision(Prompt::History, Choice::Back);
@@ -161,8 +199,8 @@ impl<W: Write> Terminal<io::Empty, W> {
         let (send, keys) = mpsc::channel();
         std::thread::spawn(move || {
             for input in io::stdin().lock().lines() {
-                let Ok(line) = input else { break };
-                if send.send(line).is_err() {
+                let failed = input.is_err();
+                if send.send(input).is_err() || failed {
                     break;
                 }
             }
@@ -202,10 +240,18 @@ pub fn card_text(step: &Step, mode: Mode) -> String {
 }
 
 impl<R: BufRead, W: Write> Operator for Terminal<R, W> {
+    fn take_prompt_interruption(&mut self) -> bool {
+        std::mem::take(&mut self.prompt_interrupted)
+    }
+
     fn accept_start(&mut self, notice: &str) -> bool {
         self.say(notice);
         self.say("\nType accept to start. Anything else quits. [Quit]");
-        let accepted = matches!(self.line().to_ascii_lowercase().as_str(), "accept" | "a");
+        let prompt = diagnostics::active().map_or(Prompt::Start, |active| active.notice_prompt());
+        let accepted = matches!(
+            self.line(prompt).to_ascii_lowercase().as_str(),
+            "accept" | "a"
+        );
         if accepted && let Some(notice) = accepted_start_notice(notice) {
             self.start_accepted = Some(notice);
         }
@@ -230,7 +276,7 @@ impl<R: BufRead, W: Write> Operator for Terminal<R, W> {
             self.say(&format!(
                 "{label}[r] {start}   [s] Skip   [q] Stop the run.   Enter = Skip (do not run)"
             ));
-            match self.line().to_ascii_lowercase().as_str() {
+            match self.line(Prompt::Stage).to_ascii_lowercase().as_str() {
                 "r" | "run" | "start" => return Decision::Run,
                 "q" | "stop" => return Decision::Stop,
                 "b" | "back" => {
@@ -247,7 +293,7 @@ impl<R: BufRead, W: Write> Operator for Terminal<R, W> {
     fn confirm_save(&mut self, notice: &SaveNotice) -> Option<String> {
         self.say(&format!("\n!!! {}", notice.text()));
         self.say("Type the confirmation exactly, or press Enter to skip.");
-        let typed = self.line();
+        let typed = self.line(Prompt::Save);
         (!typed.is_empty()).then_some(typed)
     }
 
@@ -264,7 +310,7 @@ impl<R: BufRead, W: Write> Operator for Terminal<R, W> {
             "Step {step}: get ready.\nSEE: {see}\nHEAR: {hear}"
         ));
         self.say("Enter = OK when ready. [s] Skip   [q] Stop");
-        match self.response().as_deref() {
+        match self.response(Prompt::GuidedReady).as_deref() {
             None | Some("q" | "stop") => Decision::Stop,
             Some("" | "ok") => Decision::Run,
             _ => Decision::Skip,
@@ -292,7 +338,7 @@ impl<R: BufRead, W: Write> Operator for Terminal<R, W> {
             }
             let Some(keys) = &keyboard else { return false };
             match keys.try_recv() {
-                Ok(line) => match line.trim().to_ascii_lowercase().as_str() {
+                Ok(Ok(line)) => match line.trim().to_ascii_lowercase().as_str() {
                     "" | "c" | "continue" => {
                         advanced.set(true);
                         diagnostics::decision(Prompt::GuidedAdvance, Choice::Continue);
@@ -307,7 +353,20 @@ impl<R: BufRead, W: Write> Operator for Terminal<R, W> {
                     }
                     _ => {}
                 },
-                Err(TryRecvError::Disconnected) => stop.set(true),
+                Ok(Err(_)) => {
+                    stop.set(true);
+                    diagnostics::interrupted(
+                        Prompt::GuidedAdvance,
+                        PromptInterruption::TerminalInputError,
+                    );
+                }
+                Err(TryRecvError::Disconnected) => {
+                    stop.set(true);
+                    diagnostics::interrupted(
+                        Prompt::GuidedAdvance,
+                        PromptInterruption::TerminalEof,
+                    );
+                }
                 Err(TryRecvError::Empty) => {}
             }
             advanced.get() || stop.get()
@@ -317,7 +376,12 @@ impl<R: BufRead, W: Write> Operator for Terminal<R, W> {
     fn variax_connected(&mut self) -> bool {
         self.say("No guitar answered. Is a Variax connected by its VDI cable?");
         self.say("[n] No Variax   [t] Try again");
-        matches!(self.line().to_ascii_lowercase().as_str(), "t" | "try again")
+        matches!(
+            self.line(Prompt::CableConnected)
+                .to_ascii_lowercase()
+                .as_str(),
+            "t" | "try again"
+        )
     }
 
     fn not_seen(&mut self, step: StepId, what: &str) -> Retry {
@@ -325,7 +389,7 @@ impl<R: BufRead, W: Write> Operator for Terminal<R, W> {
             "Step {step}: {what} [t] Try again  [s] Skip  [q] Stop. Enter = Skip"
         ));
         match self
-            .response()
+            .response(Prompt::GuidedRetry)
             .map(|answer| answer.to_ascii_lowercase())
             .as_deref()
         {
@@ -341,13 +405,24 @@ impl<R: BufRead, W: Write> Operator for Terminal<R, W> {
             self.say(&format!("  (verified by byte check: {line})"));
         }
         self.say("[y] Yes  [n] No  [?] Not sure.  Enter = Not sure");
-        let answer = match self.line().to_ascii_lowercase().as_str() {
+        let answer = match self.line(Prompt::Listen).to_ascii_lowercase().as_str() {
             "y" | "yes" => Answer::Yes,
             "n" | "no" => Answer::No,
             _ => Answer::NotSure,
         };
         self.say("Note (optional, Enter for none):");
-        (answer, self.line())
+        let note = if self.prompt_interrupted {
+            String::new()
+        } else {
+            match self.raw_response() {
+                Ok(note) => note.trim().to_owned(),
+                Err(reason) => {
+                    diagnostics::interrupted(Prompt::ListeningNote, reason);
+                    String::new()
+                }
+            }
+        };
+        (answer, note)
     }
 
     fn progress(&mut self, progress: Progress) {
@@ -396,7 +471,7 @@ impl<R: BufRead, W: Write> Operator for Terminal<R, W> {
             self.say(&format!(
                 "{label}[c] Continue   {different}{repeat}[q] Stop.   Enter = Continue"
             ));
-            let Some(response) = self.response() else {
+            let Some(response) = self.response(Prompt::Result) else {
                 return ResultDecision::Stop;
             };
             match response.to_ascii_lowercase().as_str() {
@@ -408,13 +483,13 @@ impl<R: BufRead, W: Write> Operator for Terminal<R, W> {
                 "d" | "different" if look => {
                     diagnostics::control(Control::ReportDifference, Disposition::Accepted);
                     self.say("Type exactly what the device shows. Enter alone goes back.");
-                    match self.raw_response() {
+                    match self.prompt_response(Prompt::Result) {
                         Some(text) if !text.is_empty() => return ResultDecision::Different(text),
                         response => {
-                            diagnostics::control(Control::ReportDifference, Disposition::Cancelled);
                             if response.is_none() {
                                 return ResultDecision::Stop;
                             }
+                            diagnostics::control(Control::ReportDifference, Disposition::Cancelled);
                         }
                     }
                 }
@@ -469,6 +544,76 @@ mod tests {
         assert_eq!(rows[2]["operation"], rows[3]["operation"]);
         assert_eq!(rows[1]["disposition"], "cancelled");
         assert_eq!(rows[3]["disposition"], "applied");
+    }
+
+    #[test]
+    fn terminal_eof_records_interruption_without_claiming_a_safe_fallback_was_chosen() {
+        use crate::rig_check::{
+            catalogue::RUN_ORDER,
+            port::PracticePort,
+            practice::{Faults, SimRig},
+            runner::{NoReport, Runner},
+            steps::RunData,
+        };
+        use crate::session_log::{SessionLog, Severity};
+        use serde_json::Value;
+
+        for (input, prompt, fallback, expected_decision) in [
+            ("", "start", "decline", false),
+            ("quit\n", "start", "decline", true),
+            ("accept\n", "stage", "skip", false),
+            ("accept\n\n", "stage", "skip", true),
+            ("accept\nrun\n", "result", "stop", false),
+            ("accept\nrun\nstop\n", "result", "stop", true),
+        ] {
+            let folder = tempfile::tempdir().unwrap();
+            let (log, guard) =
+                SessionLog::open_lossless_for_test(Some(folder.path().into()), Severity::Info);
+            let rig = SimRig::shared(Faults::default());
+            let (run, _) = Runner::new(
+                &mut PracticePort::new(rig.clone()),
+                &mut Terminal::new(input.as_bytes(), Vec::new()),
+                &mut NoReport,
+                RunData::default(),
+            )
+            .with_log(&log)
+            .run();
+            assert!(rig.borrow().wire_writes.is_empty());
+            if prompt == "result" {
+                assert_eq!(run.stopped_at, Some(RUN_ORDER[0]));
+            } else if prompt == "stage" {
+                assert_eq!(run.step(RUN_ORDER[0]).outcome, Outcome::SkippedByPerson);
+            } else {
+                assert!(!run.start_notice_accepted);
+            }
+            drop(guard);
+            let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+            let first_step = RUN_ORDER[0];
+            let rows: Vec<Value> = text
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            let applies = |row: &&Value| {
+                row["prompt"] == prompt
+                    && (prompt == "start"
+                        || row["step"] == serde_json::json!([first_step.0, first_step.1]))
+            };
+            assert_eq!(
+                rows.iter()
+                    .filter(applies)
+                    .any(|row| row["event"] == "decision" && row["choice"] == fallback),
+                expected_decision,
+                "{input:?}: {text}",
+            );
+            assert_eq!(
+                rows.iter()
+                    .filter(applies)
+                    .any(|row| row["event"] == "prompt_interrupted"
+                        && row["reason"] == "terminal_eof"),
+                !expected_decision,
+                "{input:?}: {text}",
+            );
+        }
     }
 
     #[test]

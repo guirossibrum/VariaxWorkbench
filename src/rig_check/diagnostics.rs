@@ -2,7 +2,7 @@
 
 use super::catalogue::{RIG_GUARD, StepId, is_variax_step};
 use super::record::{Mode, Outcome};
-use super::runner::{Answer, Decision, ResultDecision, Retry};
+use super::runner::{Answer, Decision, Operator, ResultDecision, Retry};
 use crate::session_log::{Disposition, Endpoint, Operation, Severity};
 use line6_devices::session::{
     Observation, Outcome as ExchangeOutcome, ReplyKind, RequestKind, Stage,
@@ -134,6 +134,19 @@ pub(crate) enum Prompt {
     History,
     Resume,
     Stop,
+    ListeningNote,
+    ReportCopy,
+    #[cfg(feature = "gui")]
+    BeforeRun,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PromptInterruption {
+    #[cfg(feature = "gui")]
+    WindowClosed,
+    TerminalEof,
+    TerminalInputError,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -222,6 +235,10 @@ pub(crate) enum Event {
         prompt: Prompt,
         choice: Choice,
     },
+    PromptInterrupted {
+        prompt: Prompt,
+        reason: PromptInterruption,
+    },
     Control {
         control: Control,
         disposition: Disposition,
@@ -288,8 +305,15 @@ impl Active {
             step: target.or(self.step),
             ..self.clone()
         };
+        let severity = match control {
+            #[cfg(feature = "gui")]
+            Control::Mode | Control::ResumeReport | Control::StartFresh => Severity::Info,
+            #[cfg(feature = "gui")]
+            Control::StartNew if mode.is_some() => Severity::Info,
+            _ => Severity::Trace,
+        };
         context.record(
-            Severity::Trace,
+            severity,
             Event::Control {
                 control,
                 disposition,
@@ -297,6 +321,27 @@ impl Active {
                 visible,
             },
         );
+    }
+
+    pub(super) fn notice_prompt(&self) -> Prompt {
+        match self.phase {
+            Phase::Resume | Phase::Recovery => Prompt::Resume,
+            Phase::Catalogue => Prompt::Evidence,
+            _ => Prompt::Start,
+        }
+    }
+
+    pub(super) fn interrupted(&self, prompt: Prompt, reason: PromptInterruption) {
+        self.record(Severity::Info, Event::PromptInterrupted { prompt, reason });
+    }
+
+    fn decision(&self, prompt: Prompt, choice: Choice) {
+        let severity = if matches!(prompt, Prompt::History) {
+            Severity::Trace
+        } else {
+            Severity::Info
+        };
+        self.record(severity, Event::Decision { prompt, choice });
     }
 
     fn record(&self, severity: Severity, event: Event) {
@@ -399,17 +444,26 @@ pub(super) fn cancel() {
 }
 
 pub(super) fn decision(prompt: Prompt, choice: impl Into<Choice>) {
-    record(
-        Severity::Trace,
-        Event::Decision {
-            prompt,
-            choice: choice.into(),
-        },
-    );
+    if let Some(active) = active() {
+        active.decision(prompt, choice.into());
+    }
 }
 
-pub(super) fn yes_no(prompt: Prompt, accepted: bool) {
-    decision(
+pub(super) fn interrupted(prompt: Prompt, reason: PromptInterruption) {
+    if let Some(active) = active() {
+        active.interrupted(prompt, reason);
+    }
+}
+
+pub(super) fn operator_decision(op: &mut dyn Operator, prompt: Prompt, choice: impl Into<Choice>) {
+    if !op.take_prompt_interruption() {
+        decision(prompt, choice);
+    }
+}
+
+pub(super) fn yes_no(op: &mut dyn Operator, prompt: Prompt, accepted: bool) {
+    operator_decision(
+        op,
         prompt,
         if accepted {
             Choice::Accept
@@ -500,6 +554,6 @@ fn keep_library_observation(observation: &Observation) -> bool {
 #[cfg(feature = "gui")]
 pub(super) fn ui(active: Option<&Active>, prompt: Prompt, choice: Choice) {
     if let Some(active) = active {
-        active.record(Severity::Trace, Event::Decision { prompt, choice });
+        active.decision(prompt, choice);
     }
 }

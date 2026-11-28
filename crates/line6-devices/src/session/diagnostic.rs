@@ -205,7 +205,7 @@ pub(super) fn observing() -> bool {
     OBSERVER.with(|slot| slot.borrow().is_some())
 }
 
-pub(super) fn emit(event: Observation) {
+pub(crate) fn emit(event: Observation) {
     let observer = OBSERVER.with(|slot| slot.borrow().clone());
     if let Some(observer) = observer {
         observer(event);

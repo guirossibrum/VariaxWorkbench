@@ -25,6 +25,7 @@ enum Fault {
     DuplicateSlot,
     WrongGuitarReply,
     WrongRelay,
+    Open,
     ReplacedAtOpen,
     ReplacedDuringRead,
     ReplacedAtClose,
@@ -113,6 +114,9 @@ impl CaptureAttachment for Opener {
         assert_locked(&self.lock_path);
         assert_eq!(selected.generation, 10);
         self.events.opened.set(self.events.opened.get() + 1);
+        if self.fault == Fault::Open {
+            return Err("private adapter open failure".into());
+        }
         let total_writes = self.script.len();
         let mut wire = Fake::from_bytes(Path::VariaxViaPodxt, self.script);
         match self.fault {
@@ -371,6 +375,112 @@ fn seals_both_coverage_modes_after_the_same_link_releases_under_the_rig_lock() {
         assert_eq!(receipt.coverage(), coverage);
         assert_eq!(receipt.manifest_sha256(), report.manifest_sha256());
         assert!(receipt.captured_at() <= SystemTime::now());
+    }
+}
+
+#[test]
+fn capture_observer_distinguishes_open_position_continuity_release_and_late_cancel() {
+    use std::cell::RefCell;
+
+    let root = TestRoot::new("observed-capture");
+    for (fault, expected, switches) in [
+        (
+            Fault::None,
+            vec![
+                (Phase::CaptureOpen, Outcome::Succeeded),
+                (Phase::CaptureStartPosition, Outcome::Succeeded),
+                (Phase::CaptureReturnPosition, Outcome::Succeeded),
+                (Phase::CaptureContinuity, Outcome::Succeeded),
+                (Phase::CaptureRelease, Outcome::Succeeded),
+            ],
+            61,
+        ),
+        (Fault::Open, vec![(Phase::CaptureOpen, Outcome::Failed)], 0),
+        (
+            Fault::ReplacedAtOpen,
+            vec![
+                (Phase::CaptureOpen, Outcome::Succeeded),
+                (Phase::CaptureContinuity, Outcome::Failed),
+                (Phase::CaptureStartPosition, Outcome::Failed),
+                (Phase::CaptureRelease, Outcome::Succeeded),
+            ],
+            0,
+        ),
+        (
+            Fault::WrongReturnedSlot,
+            vec![
+                (Phase::CaptureOpen, Outcome::Succeeded),
+                (Phase::CaptureStartPosition, Outcome::Succeeded),
+                (Phase::CaptureReturnPosition, Outcome::Failed),
+                (Phase::CaptureContinuity, Outcome::Succeeded),
+                (Phase::CaptureRelease, Outcome::Succeeded),
+            ],
+            61,
+        ),
+        (
+            Fault::Close,
+            vec![
+                (Phase::CaptureOpen, Outcome::Succeeded),
+                (Phase::CaptureStartPosition, Outcome::Succeeded),
+                (Phase::CaptureReturnPosition, Outcome::Succeeded),
+                (Phase::CaptureContinuity, Outcome::Succeeded),
+                (Phase::CaptureRelease, Outcome::Failed),
+            ],
+            61,
+        ),
+        (
+            Fault::CancelledAtClose,
+            vec![
+                (Phase::CaptureOpen, Outcome::Succeeded),
+                (Phase::CaptureStartPosition, Outcome::Succeeded),
+                (Phase::CaptureReturnPosition, Outcome::Succeeded),
+                (Phase::CaptureContinuity, Outcome::Succeeded),
+                (Phase::CaptureRelease, Outcome::Succeeded),
+                (Phase::CaptureLateCancellation, Outcome::Blocked),
+            ],
+            61,
+        ),
+    ] {
+        let observed = Rc::new(RefCell::new(Vec::new()));
+        let collect = observed.clone();
+        let (result, events) = session::with_observer(
+            Rc::new(move |row| {
+                if let Stage::Variax(fact) = row.stage
+                    && matches!(
+                        fact.operation,
+                        Phase::CaptureOpen
+                            | Phase::CaptureStartPosition
+                            | Phase::CaptureReturnPosition
+                            | Phase::CaptureContinuity
+                            | Phase::CaptureRelease
+                            | Phase::CaptureLateCancellation
+                    )
+                    && row.outcome != Outcome::Started
+                {
+                    collect.borrow_mut().push((fact, row.outcome));
+                }
+            }),
+            || run(&root, SnapshotCoverage::Metadata, fault, &AllowAll),
+        );
+        assert_eq!(result.is_ok(), fault == Fault::None, "{fault:?}");
+        assert_eq!(events.opened.get(), 1);
+        assert_eq!(events.closed.get(), usize::from(fault != Fault::Open));
+        assert_eq!(events.pcs.get(), switches);
+        let observed = observed.borrow();
+        assert_eq!(
+            observed
+                .iter()
+                .map(|(fact, outcome)| (fact.operation, *outcome))
+                .collect::<Vec<_>>(),
+            expected,
+            "{fault:?}",
+        );
+        if fault == Fault::CancelledAtClose {
+            assert_eq!(observed.last().unwrap().0.reason, Some(Reason::Cancelled));
+        }
+        if fault == Fault::ReplacedAtOpen {
+            assert_eq!(observed[1].0.reason, Some(Reason::AttachmentMismatch));
+        }
     }
 }
 

@@ -242,7 +242,24 @@ fn full_run_with_listening_and_saves_has_the_same_report_and_device_actions() {
         report.contains("Type STORE VARIAX"),
         "fixture must include a typed save answer"
     );
-    assert!(event(&records, "decision", StepId(2, 1)).any(|row| row["prompt"] == "stage"));
+    for (prompt, choice) in [
+        ("start", "accept"),
+        ("stage", "run"),
+        ("result", "continue"),
+        ("listen", "yes"),
+        ("save", "accept"),
+        ("guided_ready", "run"),
+    ] {
+        assert!(
+            records.iter().any(|row| {
+                row["event"] == "decision"
+                    && row["prompt"] == prompt
+                    && row["choice"] == choice
+                    && row["severity"] == "INFO"
+            }),
+            "{prompt}/{choice}"
+        );
+    }
 }
 
 #[test]
@@ -274,13 +291,41 @@ fn warn_profile_keeps_failed_checked_release_and_filters_ui_choices() {
 
 #[test]
 fn trace_saturation_keeps_scripted_rig_check_milestones() {
+    use crate::rig_check::diagnostics::{self, Choice, Phase, Prompt};
     use crate::session_log::{Endpoint, Operation};
     use line6_devices::session::{Observation, Outcome, RouteClass, Stage};
 
     let folder = tempfile::tempdir().unwrap();
     let identity = StepId(3, 1);
     let sweep = StepId(3, 4);
-    let stop = StepId(3, 5);
+    let skipped = StepId(3, 5);
+    let stop = StepId(6, 1);
+    let additional_choices = [
+        (Prompt::Start, Choice::Accept, "start", "accept"),
+        (Prompt::Evidence, Choice::Decline, "evidence", "decline"),
+        (Prompt::Resume, Choice::Accept, "resume", "accept"),
+        (Prompt::Save, Choice::Mismatch, "save", "mismatch"),
+        (Prompt::Listen, Choice::NotSure, "listen", "not_sure"),
+        (Prompt::GuidedReady, Choice::Run, "guided_ready", "run"),
+        (
+            Prompt::GuidedAdvance,
+            Choice::Extend,
+            "guided_advance",
+            "extend",
+        ),
+        (
+            Prompt::GuidedRetry,
+            Choice::Repeat,
+            "guided_retry",
+            "repeat",
+        ),
+        (
+            Prompt::CableConnected,
+            Choice::Decline,
+            "cable_connected",
+            "decline",
+        ),
+    ];
     SessionLog::capture_with_paused_writer(folder.path(), |log| {
         let filler = Operation::with_log(log, Endpoint::RigCheck);
         let mut person = Script::run_all();
@@ -300,7 +345,9 @@ fn trace_saturation_keeps_scripted_rig_check_milestones() {
                 }
             }
         }));
-        person.overrides.push((stop, Decision::Stop));
+        person
+            .overrides
+            .extend([(skipped, Decision::Skip), (stop, Decision::Stop)]);
         let rig = SimRig::shared(Faults {
             drop_first_variax_identity_packet: true,
             ..Faults::default()
@@ -312,6 +359,15 @@ fn trace_saturation_keeps_scripted_rig_check_milestones() {
         assert!(run.step(sweep).outcome.passed());
         assert_eq!(run.stopped_at, Some(stop));
         assert!(run.step(RIG_GUARD).outcome.passed());
+
+        // The real run reaches only the early cards. Exercise the other
+        // prompt records while the same queue still has no room for TRACE.
+        let scope = Operation::with_log(log, Endpoint::RigCheck);
+        let _scope = diagnostics::enter(scope, Phase::Run, None);
+        for (prompt, choice, _, _) in additional_choices {
+            diagnostics::decision(prompt, choice);
+        }
+        diagnostics::decision(Prompt::History, Choice::Back);
     });
 
     let records = read_records(folder.path());
@@ -324,6 +380,24 @@ fn trace_saturation_keeps_scripted_rig_check_milestones() {
         assert_eq!(counts[severity], 0);
     }
 
+    for (_, _, prompt, choice) in additional_choices {
+        assert!(
+            records.iter().any(|row| {
+                row["event"] == "decision"
+                    && row["prompt"] == prompt
+                    && row["choice"] == choice
+                    && row["severity"] == "INFO"
+                    && row["step"].is_null()
+            }),
+            "missing protected {prompt}/{choice}"
+        );
+    }
+    assert!(
+        !records
+            .iter()
+            .any(|row| row["event"] == "decision" && row["prompt"] == "history")
+    );
+
     let milestone = |name, step| {
         let row = event(&records, name, step).next().unwrap();
         assert!(matches!(
@@ -332,6 +406,18 @@ fn trace_saturation_keeps_scripted_rig_check_milestones() {
         ));
         row
     };
+    for (step, prompt, choice) in [
+        (identity, "stage", "run"),
+        (identity, "result", "continue"),
+        (skipped, "stage", "skip"),
+        (stop, "stage", "stop"),
+        (RIG_GUARD, "stage", "run"),
+    ] {
+        let decision = event(&records, "decision", step)
+            .find(|row| row["prompt"] == prompt && row["choice"] == choice)
+            .unwrap_or_else(|| panic!("missing protected {step} {prompt}/{choice}"));
+        assert_eq!(decision["severity"], "INFO");
+    }
     let identity_stage = milestone("admitted", identity);
     let claim = event(&records, "boundary", identity)
         .find(|row| row["procedure"] == "claim")

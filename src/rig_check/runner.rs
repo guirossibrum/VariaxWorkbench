@@ -130,6 +130,17 @@ impl Progress {
 
 /// The person at the rig, through the GUI, the terminal or a test script.
 pub trait Operator {
+    /// Begin the run's diagnostics unless the front end already closed.
+    fn begin_run_log(&mut self) -> bool {
+        true
+    }
+
+    /// Clear and report whether an interrupted prompt supplied the last
+    /// answer's safe fallback. The front end records the interruption.
+    fn take_prompt_interruption(&mut self) -> bool {
+        false
+    }
+
     /// The start notice. `false` (the default) quits before any step.
     fn accept_start(&mut self, notice: &str) -> bool;
     /// Show the step card and wait for Run, Skip or Stop.
@@ -335,10 +346,13 @@ impl<'a> Runner<'a> {
         mut self,
         mut plan: Option<super::resume::Plan>,
     ) -> (RunRecord, RunData) {
-        let _run = self
-            .diagnostic
-            .clone()
-            .map(|op| diagnostic::enter(op, Phase::Run, None));
+        let _run = if self.op.begin_run_log() {
+            self.diagnostic
+                .clone()
+                .map(|op| diagnostic::enter(op, Phase::Run, None))
+        } else {
+            None
+        };
         diagnostic::run_started(self.run.mode);
         let _checkpoint_lock = match self
             .state_file
@@ -369,7 +383,7 @@ impl<'a> Runner<'a> {
             START_NOTICE
         };
         let accepted = self.op.accept_start(start_notice);
-        diagnostic::yes_no(Prompt::Start, accepted);
+        diagnostic::yes_no(self.op, Prompt::Start, accepted);
         if !accepted {
             diagnostic::complete(Status::Skipped);
             self.run.rig_state =
@@ -595,7 +609,7 @@ impl<'a> Runner<'a> {
         let mut scope = diagnostic::stage(Phase::Catalogue, Some(id));
         if let Some(notice) = notice {
             let accepted = self.op.accept_start(notice);
-            diagnostic::yes_no(Prompt::Evidence, accepted);
+            diagnostic::yes_no(self.op, Prompt::Evidence, accepted);
             if !accepted {
                 self.finish(id, Outcome::SkippedByPerson, None, None);
                 return false;
@@ -622,7 +636,7 @@ impl<'a> Runner<'a> {
                 None
             };
             let choice = self.op.confirm(step, self.run.mode, note);
-            diagnostic::decision(Prompt::Stage, choice);
+            diagnostic::operator_decision(self.op, Prompt::Stage, choice);
             match choice {
                 Decision::Skip => {
                     self.finish(id, Outcome::SkippedByPerson, None, None);
@@ -981,7 +995,7 @@ impl<'a> Runner<'a> {
         let decision = self.op.finished(rec);
         // Unstarted records are published without a user-facing result prompt.
         if rec.started.is_some() {
-            diagnostic::decision(Prompt::Result, Choice::from(&decision));
+            diagnostic::operator_decision(self.op, Prompt::Result, Choice::from(&decision));
         }
         decision
     }
