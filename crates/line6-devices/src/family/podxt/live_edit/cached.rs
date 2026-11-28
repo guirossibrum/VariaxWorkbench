@@ -23,6 +23,7 @@ pub fn try_cached_recall<L: Link>(
     if target.kind() != BankKind::Tones || !session.allows(Operation::PodxtChannelSwitch) {
         return Err("PODxt tone-channel recall is unavailable.".into());
     }
+    check_observed_stop(session, &cancelled)?;
     let source = cache.current.channel;
     if source == target
         || cache.destination.location != target
@@ -33,28 +34,35 @@ pub fn try_cached_recall<L: Link>(
     }
     validate_editor_tone(cache.source)?;
     validate_editor_tone(&cache.destination.tone)?;
-    open_editor(session, &cancelled)?;
+    if let Err(error) = open_editor(session, &cancelled) {
+        session.receive_gap();
+        return Err(error);
+    }
     if !check_clean(session, source, &cancelled, outstanding)? || !(cache.still_observed)() {
         return Ok(None);
     }
 
-    check_stop(&cancelled)?;
+    check_observed_stop(session, &cancelled)?;
     session.send(PodxtRequest::Program(target))?;
     let verified = (|| {
         let until = session.link.elapsed() + CHANNEL_LOAD;
         let orphans = session.assembler.orphans;
         let mut quiet = true;
         while session.link.elapsed() < until {
-            check_stop(&cancelled)?;
+            check_observed_stop(session, &cancelled)?;
             let wait = (until - session.link.elapsed()).min(POLL);
             if let Some(events) = session.poll(wait)? {
                 quiet &= events.iter().all(|event| benign(event, Some(target)));
             }
         }
+        let framed =
+            session.assembler.orphans == orphans && session.assembler.partial_sysex().is_none();
+        if !framed {
+            session.receive_gap();
+        }
         Ok::<_, String>(
             quiet
-                && session.assembler.orphans == orphans
-                && session.assembler.partial_sysex().is_none()
+                && framed
                 && check_clean(session, target, &cancelled, outstanding)?
                 && (cache.still_observed)(),
         )
@@ -90,24 +98,26 @@ fn probe<L: Link>(
     cancelled: &impl Fn() -> bool,
     outstanding: &mut bool,
 ) -> Result<Option<u16>, String> {
-    check_stop(cancelled)?;
+    check_observed_stop(session, cancelled)?;
     *outstanding = true;
     session.send(PodxtRequest::QueryGlobal(global))?;
     let deadline = session.link.elapsed() + GLOBAL_WINDOW;
     let orphans = session.assembler.orphans;
     let mut quiet = true;
     while session.link.elapsed() < deadline {
-        check_stop(cancelled)?;
+        check_observed_stop(session, cancelled)?;
         let wait = (deadline - session.link.elapsed()).min(POLL);
         let Some(events) = session.poll(wait)? else {
             continue;
         };
+        check_observed_stop(session, cancelled)?;
         let mut value = None;
         for event in events {
             if let Event::Sysex(frame) = &event
                 && let Some(decoded) = strict_global_value(frame, global)
             {
                 if value.replace(decoded).is_some() {
+                    session.receive_gap();
                     return Err("Ambiguous PODxt global reply.".into());
                 }
             } else {
@@ -117,13 +127,26 @@ fn probe<L: Link>(
         quiet &= session.assembler.orphans == orphans;
         if let Some(value) = value {
             if session.assembler.partial_sysex().is_some() {
+                session.receive_gap();
                 return Err("Incomplete MIDI data after the PODxt global reply.".into());
             }
             *outstanding = false;
             return Ok(quiet.then_some(value));
         }
     }
+    session.receive_gap();
     Err("No valid PODxt global reply. Reconnect before using device actions.".into())
+}
+
+fn check_observed_stop<L: Link>(
+    session: &mut Session<L>,
+    cancelled: &impl Fn() -> bool,
+) -> Result<(), String> {
+    let result = check_stop(cancelled);
+    if result.is_err() {
+        session.receive_gap();
+    }
+    result
 }
 
 fn benign(event: &Event, selection: Option<Location>) -> bool {

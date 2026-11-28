@@ -563,3 +563,66 @@ fn scoped_input_rejects_a_symlink_and_preserves_a_checked_close_failure() {
     assert_closed_without_traffic(&peer);
     fixture.assert_locked();
 }
+
+#[test]
+fn scoped_receive_observer_ends_before_checked_close_releases_the_rig() {
+    use crate::{
+        family::podxt::{Location, save_notification},
+        midi::{Event, ReceiveObserver},
+        session::{Quiet, Session, testing::AllowAll},
+    };
+
+    #[derive(Default)]
+    struct Coverage {
+        save: Cell<Option<Location>>,
+        lost: Cell<bool>,
+    }
+
+    impl ReceiveObserver for Coverage {
+        fn event(&self, event: &Event) {
+            if let Event::Sysex(frame) = event {
+                self.save.set(save_notification(frame));
+            }
+        }
+
+        fn gap(&self) {
+            self.lost.set(true);
+        }
+    }
+
+    let fixture = Fixture::new();
+    let rig = fixture.lock();
+    let (port, mut peer) = pair();
+    let mut link = ScopedRawMidiLink::open_with(
+        &selection(),
+        &rig,
+        || false,
+        || Ok(identity()),
+        |_| Ok(port),
+        |_| Ok(node()),
+        |_| unreachable!(),
+    )
+    .unwrap();
+
+    let coverage = Coverage::default();
+    {
+        let mut log = Quiet;
+        let mut session =
+            Session::new(&mut link, &AllowAll, &mut log).with_receive_observer(&coverage);
+        peer.write_all(&[0xf0, 0, 1, 12, 3, 0x24, 1, 6, 0xf7])
+            .unwrap();
+        assert!(session.poll(Duration::ZERO).unwrap().is_some());
+        assert_eq!(coverage.save.get(), Location::tone_from_label("2C"));
+        assert!(!coverage.lost.get());
+        session.receive_gap();
+    }
+    link.finish_with(|port| {
+        fixture.assert_locked();
+        assert!(coverage.lost.get());
+        close_once(port)
+    })
+    .unwrap();
+    assert_closed_without_traffic(&peer);
+    drop(rig);
+    let _next = fixture.lock();
+}

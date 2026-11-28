@@ -174,6 +174,57 @@ pub fn read_stored_tone<L: Link>(
     )
 }
 
+/// Read one addressed slot while the caller's session observes saved-slot
+/// changes. Use the same already-verified session for the refresh and its
+/// settle period. A complete save notice is asynchronous to the stored reply.
+/// The receive observer sees it even if the reply is malformed or missing.
+pub fn read_stored_tone_tracking_saves<L: Link>(
+    session: &mut Session<L>,
+    location: Location,
+    cancelled: impl Fn() -> bool,
+    outstanding: &mut bool,
+) -> Result<Option<super::StoredTone>, String> {
+    if !session.allows(crate::gate::Operation::PodxtLibraryRead)
+        || session.link.path() != crate::session::Path::PodxtMidi
+    {
+        return Err("The addressed PODxt library read is unavailable on this session.".into());
+    }
+    if *outstanding {
+        session.receive_gap();
+        return Err("An earlier PODxt reply is still outstanding.".into());
+    }
+    let result = read_stored_tone_observing(
+        session,
+        location,
+        || {
+            if cancelled() {
+                Err("PODxt stored read cancelled.".into())
+            } else {
+                Ok(())
+            }
+        },
+        StoredRead::Once(None),
+        outstanding,
+        |event, _| matches!(event, Event::Sysex(frame) if super::save_notification(frame).is_some()),
+    )
+    .and_then(|tone| match tone {
+        Some(tone) if tone.raw[6] == PODXT_LIVE_MEMBER as u8 => {
+            *outstanding = false;
+            Ok(Some(super::StoredTone { location, tone }))
+        }
+        Some(_) => Err("The stored reply is from an unexpected PODxt family member.".into()),
+        None => Ok(None),
+    });
+    let stopped = cancelled();
+    if *outstanding || stopped {
+        session.receive_gap();
+    }
+    if stopped && result.is_ok() {
+        return Err("PODxt stored read cancelled.".into());
+    }
+    result
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum StoredRead {
     Once(Option<Duration>),

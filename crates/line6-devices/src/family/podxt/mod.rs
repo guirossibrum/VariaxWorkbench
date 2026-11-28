@@ -38,7 +38,7 @@ pub use live_read::{
 pub use live_settings::{LiveControl, LiveTarget, Setting, SettingMessage};
 pub use procedures::{
     check_live_identity, discover_unique_identity, identify_podxt_live, read_stored_tone,
-    restore_channel,
+    read_stored_tone_tracking_saves, restore_channel,
 };
 use procedures::{
     identify_podxt, read_edit_buffer, remaining, request_tone, send_control, wait_tone,

@@ -350,6 +350,15 @@ impl FollowDeviceLock<'static> {
             &FOLLOW_HANDOFF,
         )
     }
+
+    /// Acquire for passive input without requesting another Follow lease to yield.
+    /// Retain the same checked cleanup reporting as an ordinary Follow lease.
+    pub fn acquire_passive() -> Result<Self, LockError> {
+        Self::acquire_passive_at(
+            &lock_path(std::env::var_os("XDG_RUNTIME_DIR")),
+            &FOLLOW_HANDOFF,
+        )
+    }
 }
 
 impl<'a> FollowDeviceLock<'a> {
@@ -358,6 +367,19 @@ impl<'a> FollowDeviceLock<'a> {
         lock(&active)?;
         let file = open_lock_file(path)?;
         lock(&file)?;
+        Self::from_locked_files(file, active, handoff)
+    }
+
+    fn acquire_passive_at(path: &Path, handoff: &'a FollowHandoff) -> Result<Self, LockError> {
+        let (file, active) = lock_passive_files(path)?;
+        Self::from_locked_files(file, active, handoff)
+    }
+
+    fn from_locked_files(
+        file: File,
+        active: File,
+        handoff: &'a FollowHandoff,
+    ) -> Result<Self, LockError> {
         handoff.held.store(true, Ordering::Release);
         let lease = Self {
             rig: DeviceLock {
@@ -413,12 +435,7 @@ impl PassiveDeviceLock {
     }
 
     fn acquire_at(path: &Path) -> Result<Self, LockError> {
-        let file = open_lock_file(path)?;
-        lock(&file)?;
-        // A passive attempt must not look like active intent to a Follow
-        // lease that already owns the rig.
-        let active = active_file(path)?;
-        lock(&active)?;
+        let (file, active) = lock_passive_files(path)?;
         active.unlock().map_err(unavailable)?;
         Ok(Self {
             _file: file,
@@ -431,6 +448,16 @@ impl PassiveDeviceLock {
     pub fn yield_requested(&self) -> bool {
         active_requested(&self.active)
     }
+}
+
+fn lock_passive_files(path: &Path) -> Result<(File, File), LockError> {
+    // A passive attempt must not look like active intent to a Follow lease
+    // that already owns the rig.
+    let file = open_lock_file(path)?;
+    lock(&file)?;
+    let active = active_file(path)?;
+    lock(&active)?;
+    Ok((file, active))
 }
 
 #[cfg(unix)]
@@ -630,6 +657,52 @@ mod linux {
     }
 
     #[test]
+    fn passive_follow_checks_the_rig_before_touching_active_intent() {
+        let folder = std::env::temp_dir().join(format!(
+            "variax-passive-follow-order-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join("rig");
+        let handoff = FollowHandoff::new();
+
+        // A passive attempt blocked at the rig must never open the intent file.
+        let held = open_lock_file(&path).unwrap();
+        lock(&held).unwrap();
+        assert!(matches!(
+            FollowDeviceLock::acquire_passive_at(&path, &handoff),
+            Err(LockError::Busy)
+        ));
+        assert!(!path.with_extension("active.lock").exists());
+        drop(held);
+
+        let follow = FollowDeviceLock::acquire_at(&path, &handoff).unwrap();
+        assert!(matches!(
+            FollowDeviceLock::acquire_passive_at(&path, &handoff),
+            Err(LockError::Busy)
+        ));
+        assert!(!follow.yield_requested());
+        drop(follow);
+
+        // A foreground request can hold intent before it acquires the rig.
+        let intent = active_file(&path).unwrap();
+        lock(&intent).unwrap();
+        assert!(matches!(
+            FollowDeviceLock::acquire_passive_at(&path, &handoff),
+            Err(LockError::Busy)
+        ));
+        assert!(!handoff.held.load(Ordering::Acquire));
+        let rig = open_lock_file(&path).unwrap();
+        lock(&rig).unwrap(); // The refused passive attempt released the rig.
+        drop((rig, intent));
+
+        let passive = FollowDeviceLock::acquire_passive_at(&path, &handoff).unwrap();
+        assert!(!passive.yield_requested());
+        drop(passive);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn follow_releases_the_session_before_foreground_work_and_reverifies_after_it() {
         use crate::family::variax::{FollowUpdate, follow};
         use crate::identity::{REQUEST as IDENTITY, tests::VARIAX_600};
@@ -742,18 +815,26 @@ mod linux {
         std::fs::create_dir(&folder).unwrap();
         let path = folder.join("rig");
         let handoff = FollowHandoff::new();
-        let lease = FollowDeviceLock::acquire_at(&path, &handoff).unwrap();
-        let result = acquire_with_wait(&path, Some(&handoff), |file, _| {
-            assert!(lease.yield_requested());
-            assert!(matches!(lock(file), Err(LockError::Busy)));
-            lease.cleanup_failed();
-            drop(lease);
-            lock(file)
-        });
-        assert!(matches!(
-            result,
-            Err(LockError::Unavailable(message)) if message.contains("could not cleanly release")
-        ));
+        for passive in [false, true] {
+            let lease = if passive {
+                FollowDeviceLock::acquire_passive_at(&path, &handoff)
+            } else {
+                FollowDeviceLock::acquire_at(&path, &handoff)
+            }
+            .unwrap();
+            let result = acquire_with_wait(&path, Some(&handoff), |file, wait| {
+                assert_eq!(wait, Duration::from_secs(10));
+                assert!(lease.yield_requested());
+                assert!(matches!(lock(file), Err(LockError::Busy)));
+                lease.cleanup_failed();
+                drop(lease);
+                lock(file)
+            });
+            assert!(matches!(
+                result,
+                Err(LockError::Unavailable(message)) if message.contains("could not cleanly release")
+            ));
+        }
         std::fs::remove_dir_all(folder).unwrap();
     }
 

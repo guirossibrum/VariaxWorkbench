@@ -1,12 +1,12 @@
 //! Passive PODxt Live input shared by Variax presence and channel Follow.
-#[cfg(any(test, feature = "usb"))]
-use line6_devices::family::podxt::Location;
-#[cfg(feature = "usb")]
-use line6_devices::family::podxt::StoredTone;
 #[cfg(any(test, all(feature = "usb", target_os = "linux")))]
+use line6_devices::midi::Assembler;
+#[cfg(all(test, not(feature = "usb")))]
+use line6_devices::midi::{Event, ReceiveObserver};
+#[cfg(feature = "usb")]
 use line6_devices::{
-    family::podxt::save_notification,
-    midi::{Assembler, Event},
+    family::podxt::{Location, StoredTone, save_notification},
+    midi::{Event, ReceiveObserver},
 };
 use std::time::Instant;
 #[cfg(feature = "usb")]
@@ -49,9 +49,8 @@ struct SaveState {
     slots: BTreeMap<u16, u64>,
 }
 
-// Workbench's current foreground reads leave a gap in save observation. The
-// editor can use this API once its addressed reader shares an uninterrupted
-// save observer.
+// The ordered receiver exercises these proofs offline. Native foreground
+// reads still open a separate link from passive detection.
 #[cfg(feature = "usb")]
 #[allow(dead_code)]
 pub(in crate::editor) struct SavedSlotRefresh {
@@ -205,6 +204,24 @@ impl SaveListener {
 }
 
 #[cfg(feature = "usb")]
+impl ReceiveObserver for SaveListener {
+    fn event(&self, event: &Event) {
+        if let Event::Sysex(frame) = event
+            && frame.starts_with(&[0xf0, 0x00, 0x01, 0x0c, 0x03, 0x24])
+        {
+            match save_notification(frame) {
+                Some(slot) => self.observe(slot),
+                None => self.gap(),
+            }
+        }
+    }
+
+    fn gap(&self) {
+        self.gap();
+    }
+}
+
+#[cfg(feature = "usb")]
 impl Drop for SaveListener {
     fn drop(&mut self) {
         self.gap();
@@ -239,36 +256,27 @@ fn decode(frame: &[u8]) -> Option<Result<Notice, &'static str>> {
 }
 
 #[cfg(any(test, all(feature = "usb", target_os = "linux")))]
-struct NoticeStream<F> {
+#[derive(Default)]
+struct NoticeStream {
     sysex: SysexDecoder,
     midi: Assembler,
-    save: F,
 }
 
 #[cfg(any(test, all(feature = "usb", target_os = "linux")))]
-impl<F: FnMut(Location)> NoticeStream<F> {
-    fn new(save: F) -> Self {
-        Self {
-            sysex: SysexDecoder::default(),
-            midi: Assembler::default(),
-            save,
-        }
-    }
-
-    fn receive(&mut self, packet: &[u8], notices: &mut Vec<Notice>, mut log: impl FnMut(&str)) {
-        // Keep the Variax decoder's existing malformed-packet handling.
-        // Assemble PODxt program changes and addressed saves from the same bytes.
-        if let Ok(events) = self.midi.feed(packet) {
+impl NoticeStream {
+    fn receive(
+        &mut self,
+        packet: &[u8],
+        notices: &mut Vec<Notice>,
+        observer: Option<&dyn ReceiveObserver>,
+        mut log: impl FnMut(&str),
+    ) {
+        // Forward save observations before selecting which events to publish.
+        if let Ok(events) = self.midi.feed_observed(packet, observer) {
             let observed_at = Instant::now();
             notices.extend(events.into_iter().filter_map(|event| {
-                let message = match event {
-                    Event::Short(message) => message,
-                    Event::Sysex(frame) => {
-                        if let Some(slot) = save_notification(&frame) {
-                            (self.save)(slot);
-                        }
-                        return None;
-                    }
+                let Event::Short(message) = event else {
+                    return None;
                 };
                 match message.as_slice() {
                     [status, channel] if status & 0xf0 == 0xc0 => {
@@ -281,6 +289,7 @@ impl<F: FnMut(Location)> NoticeStream<F> {
                 }
             }));
         }
+        // Keep the Variax decoder's existing malformed-packet handling.
         match self.sysex.feed_with_discard(packet, |bytes| {
             if known_prefix(bytes) {
                 log("interrupted notice");
@@ -318,16 +327,22 @@ impl<F: FnMut(Location)> NoticeStream<F> {
 pub(super) fn read_notices(
     mut read_input: impl FnMut(std::time::Duration) -> Result<Option<Vec<u8>>, String>,
     mut stopping: impl FnMut() -> bool,
-    save: impl FnMut(Location),
     mut log: impl FnMut(&str),
+    observer: Option<&dyn ReceiveObserver>,
 ) -> Vec<Notice> {
-    let mut stream = NoticeStream::new(save);
+    let mut stream = NoticeStream::default();
     let mut notices = Vec::new();
     while notices.is_empty() && !stopping() {
         match read_input(std::time::Duration::from_millis(20)) {
-            Ok(Some(packet)) => stream.receive(&packet, &mut notices, &mut log),
+            Ok(Some(packet)) => stream.receive(&packet, &mut notices, observer, &mut log),
             Ok(None) => {}
-            Err(_) => break,
+            Err(error) => {
+                if let Some(observer) = observer {
+                    observer.gap();
+                }
+                log(&error);
+                break;
+            }
         }
     }
     stream.finish(log);
@@ -406,8 +421,9 @@ mod tests {
         let listener = ingress.begin();
         let slot = Location::new(BankKind::Tones, 5).unwrap();
         let setup = Location::new(BankKind::AmpSetups, 5).unwrap();
-        let mut stream = NoticeStream::new(|saved| listener.observe(saved));
-        let mut receive = |packet| stream.receive(packet, &mut Vec::new(), |e| panic!("{e}"));
+        let mut stream = NoticeStream::default();
+        let mut receive =
+            |packet| stream.receive(packet, &mut Vec::new(), Some(&listener), |e| panic!("{e}"));
 
         let slot_read = listener.begin_saved_slot_refresh(slot).unwrap();
         let setup_read = listener.begin_saved_slot_refresh(setup).unwrap();
@@ -472,21 +488,10 @@ mod tests {
                 .ok_or_else(|| "end of fake input".into())
         };
         assert!(
-            read_notices(
-                &mut read,
-                || true,
-                |_| panic!("yield before save"),
-                |_| panic!("yield before reading")
-            )
-            .is_empty()
+            read_notices(&mut read, || true, |_| panic!("yield before reading"), None).is_empty()
         );
         assert_eq!(
-            read_notices(
-                read,
-                || false,
-                |_| panic!("unexpected save"),
-                |line| logged.push(line.to_owned())
-            ),
+            read_notices(read, || false, |line| logged.push(line.to_owned()), None,),
             [Notice::Connected]
         );
         assert_eq!(logged, ["unknown 03 notice opcode"]);
@@ -501,8 +506,8 @@ mod tests {
         let result = read_notices(
             |_| Ok(packets.pop_front()),
             || false,
-            |_| panic!("unexpected save"),
             |error| panic!("{error}"),
+            None,
         );
         let [
             Notice::PodxtProgram(first),
@@ -532,16 +537,32 @@ mod tests {
         next.extend(save(1, 127)); // a second save to the same address
         next.extend([0xc0, 127]);
         let mut packets = std::collections::VecDeque::from([tone[..7].to_vec(), next]);
-        let mut saved = Vec::new();
+        #[derive(Default)]
+        struct RecordedSaves(std::cell::RefCell<Vec<(BankKind, u16)>>);
+        impl ReceiveObserver for RecordedSaves {
+            fn event(&self, event: &Event) {
+                if let Event::Sysex(frame) = event
+                    && let Some(slot) = line6_devices::family::podxt::save_notification(frame)
+                {
+                    self.0.borrow_mut().push((slot.kind(), slot.index()));
+                }
+            }
+
+            fn gap(&self) {
+                panic!("no framing loss in this fixture");
+            }
+        }
+
+        let saved = RecordedSaves::default();
         let result = read_notices(
             |_| Ok(packets.pop_front()),
             || false,
-            |slot| saved.push((slot.kind(), slot.index())),
             |error| panic!("{error}"),
+            Some(&saved),
         );
         assert!(matches!(result.as_slice(), [Notice::PodxtProgram(_)]));
         assert_eq!(
-            saved,
+            saved.0.into_inner(),
             [
                 (BankKind::Tones, 127),
                 (BankKind::AmpSetups, 106),
@@ -583,26 +604,29 @@ mod tests {
     #[test]
     fn fragmented_notices_keep_the_latest_state_and_ignore_malformed_or_unknown_frames() {
         let connected = [0xf0, 0, 1, 12, 3, 0x11, 0, 0, 0, 7, 0xf7];
-        let mut input = NoticeStream::new(|_| panic!("unexpected save"));
+        let mut input = NoticeStream::default();
         let mut notices = Vec::new();
         let mut messages = Vec::new();
-        input.receive(&connected[..6], &mut notices, |error| {
+        input.receive(&connected[..6], &mut notices, None, |error| {
             messages.push(error.to_owned())
         });
         assert!(notices.is_empty());
-        input.receive(&connected[6..], &mut notices, |error| {
+        input.receive(&connected[6..], &mut notices, None, |error| {
             messages.push(error.to_owned())
         });
         assert_eq!(notices.last(), Some(&Notice::Connected));
 
         let mut wrong = connected;
         wrong[5] = 0x12;
-        input.receive(&wrong, &mut notices, |error| {
+        input.receive(&wrong, &mut notices, None, |error| {
             messages.push(error.to_owned())
         });
-        input.receive(&[0xf0, 0, 1, 12, 3, 0x11, 0xf7], &mut notices, |error| {
-            messages.push(error.to_owned())
-        });
+        input.receive(
+            &[0xf0, 0, 1, 12, 3, 0x11, 0xf7],
+            &mut notices,
+            None,
+            |error| messages.push(error.to_owned()),
+        );
         assert_eq!(notices.last(), Some(&Notice::Connected));
         assert_eq!(
             messages,
@@ -611,17 +635,27 @@ mod tests {
 
         let mut disconnected = connected;
         disconnected[9] = 0;
-        input.receive(&disconnected, &mut notices, |_| panic!("valid notice"));
-        assert_eq!(notices.last(), Some(&Notice::Disconnected));
-        let disconnect = [0xf0, 0, 1, 12, 0x7f, 3, 0, 0, 0, 0, 0, 0xf7];
-        input.receive(&connected, &mut notices, |_| panic!("valid notice"));
-        input.receive(&disconnect, &mut notices, |_| panic!("valid notice"));
-        assert_eq!(notices.last(), Some(&Notice::Disconnected));
-        input.receive(&[0xf0, 0, 1, 12, 3, 0x11, 0x90], &mut notices, |error| {
-            assert_eq!(error, "interrupted notice")
+        input.receive(&disconnected, &mut notices, None, |_| {
+            panic!("valid notice")
         });
         assert_eq!(notices.last(), Some(&Notice::Disconnected));
-        input.receive(&connected[..10], &mut notices, |_| panic!("split fragment"));
+        let disconnect = [0xf0, 0, 1, 12, 0x7f, 3, 0, 0, 0, 0, 0, 0xf7];
+        input.receive(&connected, &mut notices, None, |_| panic!("valid notice"));
+        input.receive(&disconnect, &mut notices, None, |_| panic!("valid notice"));
+        assert_eq!(notices.last(), Some(&Notice::Disconnected));
+        input.receive(
+            &[0xf0, 0, 1, 12, 3, 0x11, 0x90],
+            &mut notices,
+            None,
+            |error| assert_eq!(error, "interrupted notice"),
+        );
+        assert_eq!(notices.last(), Some(&Notice::Disconnected));
+        input.receive(&connected[..10], &mut notices, None, |_| {
+            panic!("split fragment")
+        });
         input.finish(|error| assert_eq!(error, "unfinished notice"));
     }
 }
+
+#[cfg(all(test, feature = "usb", target_os = "linux"))]
+mod ordered_tests;

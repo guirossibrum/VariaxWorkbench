@@ -1,7 +1,7 @@
 //! A gated, logged conversation with one device over one link.
 
 use crate::gate::{GatePolicy, Operation};
-use crate::midi::{Assembler, ControllerTally, Event, describe_short, hex};
+use crate::midi::{Assembler, ControllerTally, Event, ReceiveObserver, describe_short, hex};
 use std::fmt::Debug;
 use std::time::{Duration, Instant};
 
@@ -125,6 +125,7 @@ pub struct Session<'a, L: Link> {
     policy: &'a dyn GatePolicy,
     log: &'a mut dyn Log,
     pub assembler: Assembler,
+    receive_observer: Option<&'a dyn ReceiveObserver>,
     /// Bytes of every request sent, in order.
     pub sent: Vec<Vec<u8>>,
     /// When false, received packets are tallied but not logged line by line
@@ -142,11 +143,30 @@ impl<'a, L: Link> Session<'a, L> {
             policy,
             log,
             assembler: Assembler::default(),
+            receive_observer: None,
             sent: Vec::new(),
             log_packets: true,
             packets_in: 0,
             require_expected_sysex: false,
             last_request: None,
+        }
+    }
+
+    /// Install one observer before receiving on this session. Keep the
+    /// session across passive polling and request/reply transactions so the
+    /// assembler and observation window follow the same byte stream. Call
+    /// [Self::receive_gap] before closing or yielding an observed descriptor.
+    pub fn with_receive_observer(mut self, observer: &'a dyn ReceiveObserver) -> Self {
+        assert!(self.receive_observer.is_none() && self.packets_in == 0);
+        self.receive_observer = Some(observer);
+        self
+    }
+
+    /// End the window when the caller cancels, yields without catch-up, or
+    /// cannot account for received data. A later session needs new evidence.
+    pub fn receive_gap(&mut self) {
+        if let Some(observer) = self.receive_observer.take() {
+            observer.gap();
         }
     }
 
@@ -172,6 +192,9 @@ impl<'a, L: Link> Session<'a, L> {
         self.note(format!("OUT {}", hex(&bytes)));
         let result = self.link.write(&bytes);
         self.end_send(started, result.is_ok());
+        if result.is_err() {
+            self.receive_gap();
+        }
         result?;
         self.sent.push(bytes);
         Ok(())
@@ -326,12 +349,19 @@ impl<'a, L: Link> Session<'a, L> {
         wait: Duration,
         validate_packet: impl FnOnce(&[u8]) -> Result<(), String>,
     ) -> Result<Option<Vec<Event>>, String> {
-        let Some(packet) = self.link.read(wait.max(Duration::from_millis(1)))? else {
-            return Ok(None);
+        let packet = match self.link.read(wait.max(Duration::from_millis(1))) {
+            Ok(Some(packet)) => packet,
+            Ok(None) => return Ok(None),
+            Err(error) => {
+                self.receive_gap();
+                return Err(error);
+            }
         };
         self.packets_in += 1;
         let shown: Vec<u8> = packet.iter().copied().filter(|b| *b < 0xf8).collect();
-        let events = self.assembler.feed(&packet)?;
+        let events = self
+            .assembler
+            .feed_observed(&packet, self.receive_observer)?;
         if self.log_packets && !shown.is_empty() {
             // One line per packet; channel messages are decoded on the same line.
             let decoded: Vec<String> = events
@@ -348,7 +378,10 @@ impl<'a, L: Link> Session<'a, L> {
             };
             self.note(format!("IN  {}{suffix}", hex(&shown)));
         }
-        validate_packet(&packet)?;
+        if let Err(error) = validate_packet(&packet) {
+            self.receive_gap();
+            return Err(error);
+        }
         Ok(Some(events))
     }
 

@@ -61,6 +61,13 @@ pub enum Event {
     Short(Vec<u8>),
 }
 
+/// Observes complete events before any protocol-specific reply handling.
+pub trait ReceiveObserver {
+    fn event(&self, event: &Event);
+    /// Revoke this observation window. Multiple owners may report the same gap.
+    fn gap(&self);
+}
+
 /// Reassembles SysEx and channel messages from packets of any size.
 ///
 /// `orphans` counts bytes that arrive with nothing to belong to, such as an
@@ -72,6 +79,7 @@ pub struct Assembler {
     status: Option<u8>,
     short: Vec<u8>,
     pub orphans: usize,
+    interrupted_sysex: usize,
 }
 
 fn short_len(status: u8) -> usize {
@@ -91,19 +99,50 @@ impl Assembler {
     }
 
     pub fn feed(&mut self, bytes: &[u8]) -> Result<Vec<Event>, String> {
+        self.feed_observed(bytes, None)
+    }
+
+    pub fn feed_observed(
+        &mut self,
+        bytes: &[u8],
+        observer: Option<&dyn ReceiveObserver>,
+    ) -> Result<Vec<Event>, String> {
+        let before = (self.orphans, self.interrupted_sysex);
+        let result = self.assemble(bytes, observer);
+        if (result.is_err() || before != (self.orphans, self.interrupted_sysex))
+            && let Some(observer) = observer
+        {
+            observer.gap();
+        }
+        result
+    }
+
+    fn assemble(
+        &mut self,
+        bytes: &[u8],
+        observer: Option<&dyn ReceiveObserver>,
+    ) -> Result<Vec<Event>, String> {
         let mut events = Vec::new();
+        let mut complete = |event| {
+            if let Some(observer) = observer {
+                observer.event(&event);
+            }
+            events.push(event);
+        };
         for &byte in bytes {
             match byte {
                 0xf8..=0xff => {} // realtime may appear anywhere, even inside SysEx
                 0xf0 => {
-                    self.sysex = Some(vec![0xf0]);
+                    if self.sysex.replace(vec![0xf0]).is_some() {
+                        self.interrupted_sysex += 1;
+                    }
                     self.status = None;
                     self.short.clear();
                 }
                 0xf7 => match self.sysex.take() {
                     Some(mut message) => {
                         message.push(0xf7);
-                        events.push(Event::Sysex(message));
+                        complete(Event::Sysex(message));
                     }
                     None => self.orphans += 1,
                 },
@@ -115,7 +154,9 @@ impl Assembler {
                     self.short = vec![byte];
                 }
                 0xf1..=0xf6 => {
-                    self.sysex = None;
+                    if self.sysex.take().is_some() {
+                        self.interrupted_sysex += 1;
+                    }
                     self.status = None;
                     self.short.clear();
                 }
@@ -131,7 +172,7 @@ impl Assembler {
                         }
                         self.short.push(byte);
                         if self.short.len() == short_len(status) {
-                            events.push(Event::Short(std::mem::take(&mut self.short)));
+                            complete(Event::Short(std::mem::take(&mut self.short)));
                         }
                     } else {
                         self.orphans += 1;

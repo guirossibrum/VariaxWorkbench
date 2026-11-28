@@ -214,13 +214,16 @@ pub(super) use live::listen;
 mod live {
     use super::super::notice::{SaveListener, read_notices};
     use super::*;
-    use line6_devices::device_lock::{DeviceLock, LockError, PassiveDeviceLock};
-    use line6_devices::transport::rawmidi::RawMidiInput;
+    use line6_devices::device_lock::{DeviceLock, FollowDeviceLock, LockError};
     use line6_devices::transport::usb::{
         VariaxDriverBinding, reattach_variax_driver, variax_driver_binding,
     };
     use line6_devices::{
         family::podxt::transport::PODXT_LIVE_MIDI, transport::rawmidi::RawMidiLink,
+    };
+    use line6_devices::{
+        midi::ReceiveObserver,
+        transport::rawmidi::{RawMidiAttachment, ScopedRawMidiInput},
     };
     use variax_workbench::device_probe::{
         LinuxSysfs, Recognition, expected_driver_binding, recognise,
@@ -268,48 +271,45 @@ mod live {
         cancel: &AtomicBool,
         saves: Option<&SaveListener>,
     ) -> Option<Vec<Notice>> {
-        let Recognition::Recognised {
-            device,
-            sound_cards,
-        } = recognise(&LinuxSysfs::new())
-        else {
-            return None;
-        };
-        if device.sysfs_name != job.attachment.path || cancel.load(Ordering::Relaxed) {
-            return None;
-        }
-        let mut cards = sound_cards
-            .iter()
-            .filter(|card| card.id == PODXT_LIVE_MIDI.card_id);
-        let (Some(card), None) = (cards.next(), cards.next()) else {
-            return None;
-        };
-        let rig = PassiveDeviceLock::acquire().ok()?;
+        let rig = FollowDeviceLock::acquire_passive().ok()?;
         let (path, address) = job.attachment.usb_location()?;
-        if cancel.load(Ordering::Relaxed)
-            || rig.yield_requested()
-            || LinuxSysfs::new().usb_device_address(path) != Some(address)
-        {
+        let stopping = || cancel.load(Ordering::Relaxed) || rig.yield_requested();
+        if stopping() {
             return None;
         }
-        // Opening a read-only descriptor sends no request and never detaches a driver.
-        let mut input = RawMidiInput::open(PODXT_LIVE_MIDI.device_node(card.index)).ok()?;
-        // An identity request can ask this reader to yield concurrently.
-        // Keep complete notices already received before releasing the input.
+        let selected = match RawMidiAttachment::select_podxt_live(rig.rig(), path, address) {
+            Ok(selected) => selected,
+            Err(error) => {
+                eprintln!("PODxt Variax presence: {error}");
+                return None;
+            }
+        };
+        let mut input =
+            match ScopedRawMidiInput::open_attachment_borrowed(&selected, rig.rig(), stopping) {
+                Ok(input) => input,
+                Err(error) => {
+                    if error.cleanup.is_some() {
+                        rig.cleanup_failed();
+                    }
+                    if error.cleanup.is_some() || !stopping() {
+                        eprintln!("PODxt Variax presence: {error}");
+                    }
+                    return None;
+                }
+            };
         let notices = read_notices(
             |wait| input.read(wait),
-            || cancel.load(Ordering::Relaxed) || rig.yield_requested(),
-            |slot| {
-                if let Some(saves) = saves {
-                    saves.observe(slot);
-                }
-            },
-            |message| eprintln!("PODxt Variax presence: ignored {message}"),
+            stopping,
+            |message| eprintln!("PODxt Variax presence: {message}"),
+            saves.map(|listener| listener as &dyn ReceiveObserver),
         );
-        // The ALSA descriptor closes on drop. No continuity is carried over
-        // to the next descriptor, even if this one delivered a complete batch.
+        // This worker returns its descriptor to the rig before publishing a batch.
         if let Some(saves) = saves {
             saves.gap();
+        }
+        if let Err(error) = input.finish() {
+            rig.cleanup_failed();
+            eprintln!("PODxt Variax presence: {error}");
         }
         Some(notices)
     }

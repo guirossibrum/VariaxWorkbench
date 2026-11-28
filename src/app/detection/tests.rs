@@ -744,7 +744,7 @@ fn linux_program_notices_follow_the_verified_attachment_and_do_not_change_guitar
 #[test]
 fn linux_linked_follow_inputs_share_one_exclusive_rig_lease() {
     use line6_devices::{
-        device_lock::{FollowDeviceLock, LockError, PassiveDeviceLock},
+        device_lock::{FollowDeviceLock, LockError},
         family::variax::{FollowUpdate, Preset, follow},
         gate::{GatePolicy, Operation},
         session::{Link, Path, Quiet, Session},
@@ -805,7 +805,7 @@ fn linux_linked_follow_inputs_share_one_exclusive_rig_lease() {
 
     fn podxt_input(job: &Job, cancel: &AtomicBool) -> Outcome {
         assert_eq!(job.kind, JobKind::Listen);
-        let Ok(lease) = PassiveDeviceLock::acquire() else {
+        let Ok(lease) = FollowDeviceLock::acquire_passive() else {
             return Outcome::Notices(Vec::new());
         };
         Outcome::Notices(notice::read_notices(
@@ -814,8 +814,8 @@ fn linux_linked_follow_inputs_share_one_exclusive_rig_lease() {
                 Ok(Some(vec![0xc0, 127]))
             },
             || cancel.load(Ordering::Relaxed) || lease.yield_requested(),
-            |_| unreachable!("no save in this fixture"),
             |_| unreachable!("valid PODxt program change"),
+            None,
         ))
     }
 
