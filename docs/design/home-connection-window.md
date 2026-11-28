@@ -61,3 +61,26 @@ has no production event source in this delivery. Feed the model before
 
 The synthetic tests drive these transitions without contacting any device.
 Acceptance on the owner's supported rig follows the production integration.
+
+## Build 591 Variax presence findings
+
+Static inspection of the original Workbench 1.75 Java on Windows and macOS
+found that the periodic connection check did not query guitar identity on
+the PODxt Live route. The standalone Workbench USB interface used a separate
+physical-sense check. Hardware connection callbacks took a separate path.
+Explicit identity discovery used a 250 ms default wait. The original macOS
+i386 MIDI library could send a second inquiry when its first produced no
+detected device and the transport capability allowed it.
+
+Build 591 could turn a silent Linux identity check into a guitar disconnect.
+A separate unanswered Follow handshake could stop selector following. The
+owner saw both symptoms with the guitar still connected and audible. The
+session log did not identify which route produced the disconnect.
+
+[#310](https://github.com/guirossibrum/VariaxWorkbench/issues/310) requires
+temporary verification loss to recover automatically while preserving the
+open editor, library and Follow intent. Supported detach evidence and unsafe
+cleanup retain separate handling. Verify a fresh download in a new process
+and RAM reuse after a verified reconnect within that process. The packaged
+Linux and macOS checks remain owner-run. Correlate the state and retry
+evidence through [#320](https://github.com/guirossibrum/VariaxWorkbench/issues/320).
