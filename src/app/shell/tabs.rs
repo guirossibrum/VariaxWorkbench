@@ -188,6 +188,7 @@ pub(super) struct DeviceTab {
     disconnected_at: Option<u64>,
     pub reconnected_with_edits: bool,
     reused_session_library: bool,
+    #[cfg(feature = "usb")]
     pub defer_variax_follow: bool,
 }
 
@@ -203,6 +204,7 @@ impl DeviceTab {
             disconnected_at: None,
             reconnected_with_edits,
             reused_session_library,
+            #[cfg(feature = "usb")]
             defer_variax_follow: false,
         }
     }

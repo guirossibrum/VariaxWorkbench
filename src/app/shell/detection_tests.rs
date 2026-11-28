@@ -2112,6 +2112,50 @@ impl FamilyTab for SyncEditor {
     }
 }
 
+#[cfg(feature = "usb")]
+#[test]
+fn paired_startup_defers_variax_follow_until_the_pod_bank_finishes() {
+    let (ctx, mut app, source) = fixture();
+    app.startup_connection = true;
+    source.usb(true, false);
+    tick(&ctx, &mut app);
+    let relay = app.detection.as_ref().unwrap().attachment_key("8-2.1");
+    source.guitar(relay);
+    app.next_detection = Instant::now();
+    app.poll_detection(&ctx);
+    let pod = Rc::new(RefCell::new(FakeSync::default()));
+    let guitar = Rc::new(RefCell::new(FakeSync::default()));
+    for (entry, (state, count)) in app
+        .tabs
+        .entries
+        .iter_mut()
+        .zip([(&pod, 128), (&guitar, 60)])
+    {
+        entry.editor = Box::new(SyncEditor {
+            state: state.clone(),
+            total: count.try_into().unwrap(),
+            consent: true,
+        });
+    }
+    let deferred = |app: &Workbench| entries(app)[1].2.defer_variax_follow;
+
+    frame(&ctx, &mut app, vec![]);
+    assert_eq!(guitar.borrow().starts, 1);
+    assert_eq!(pod.borrow().starts, 0);
+    assert!(deferred(&app));
+
+    guitar.borrow_mut().update = Some(tabs::SyncUpdate::Finished(Ok(())));
+    frame(&ctx, &mut app, vec![]);
+    frame(&ctx, &mut app, vec![]);
+    assert_eq!(pod.borrow().starts, 1);
+    assert!(deferred(&app));
+
+    pod.borrow_mut().update = Some(tabs::SyncUpdate::Finished(Ok(())));
+    frame(&ctx, &mut app, vec![]);
+    frame(&ctx, &mut app, vec![]);
+    assert!(!deferred(&app));
+}
+
 #[test]
 fn startup_sync_queues_the_guitar_until_checked_release_while_independent_work_continues() {
     use tabs::SyncUpdate::{Finished, Reading, WaitingForRig};

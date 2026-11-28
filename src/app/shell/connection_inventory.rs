@@ -97,6 +97,7 @@ impl Workbench {
         }
     }
 
+    #[cfg(feature = "usb")]
     pub(super) fn defer_paired_variax_follow(&mut self) {
         let startup_relay = self
             .detection
