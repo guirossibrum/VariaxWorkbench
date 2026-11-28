@@ -38,7 +38,11 @@ pub(in crate::editor) enum Notice {
 /// attachment. A replacement attachment always gets a new instance.
 #[cfg(feature = "usb")]
 #[derive(Debug, Default)]
-pub(in crate::editor) struct PodxtSaveIngress(Mutex<SaveState>);
+pub(in crate::editor) struct PodxtSaveIngress {
+    state: Mutex<SaveState>,
+    #[cfg(target_os = "linux")]
+    pub ordered: super::ordered::Dispatch,
+}
 
 #[cfg(feature = "usb")]
 #[derive(Debug, Default)]
@@ -49,8 +53,7 @@ struct SaveState {
     slots: BTreeMap<u16, u64>,
 }
 
-// The ordered receiver exercises these proofs offline. Native foreground
-// reads still open a separate link from passive detection.
+// These freshness proofs are exercised offline. Native cache admission remains closed.
 #[cfg(feature = "usb")]
 #[allow(dead_code)]
 pub(in crate::editor) struct SavedSlotRefresh {
@@ -74,7 +77,7 @@ impl SavedSlotRefresh {
         if !std::ptr::eq(ingress, self.ingress.as_ptr()) || self.slot != slot {
             return false;
         }
-        let state = ingress.0.lock().expect("PODxt save ingress");
+        let state = ingress.state.lock().expect("PODxt save ingress");
         state.observes(self.window) && state.slots.get(&slot.address()).copied() == self.last_save
     }
 }
@@ -82,7 +85,7 @@ impl SavedSlotRefresh {
 #[cfg(feature = "usb")]
 impl PodxtSaveIngress {
     pub fn begin(self: &Arc<Self>) -> SaveListener {
-        let mut state = self.0.lock().expect("PODxt save ingress");
+        let mut state = self.state.lock().expect("PODxt save ingress");
         state.revision += 1;
         state.last_gap = state.revision;
         state.listener = Some(state.last_gap);
@@ -93,20 +96,24 @@ impl PodxtSaveIngress {
     }
 
     pub fn interrupt(&self) {
-        let mut state = self.0.lock().expect("PODxt save ingress");
-        if let Some(window) = state.listener.take() {
-            state.gap(window);
+        {
+            let mut state = self.state.lock().expect("PODxt save ingress");
+            if let Some(window) = state.listener.take() {
+                state.gap(window);
+            }
         }
+        #[cfg(target_os = "linux")]
+        self.ordered.clear();
     }
 
     pub fn revision(&self) -> u64 {
-        self.0.lock().expect("PODxt save ingress").revision
+        self.state.lock().expect("PODxt save ingress").revision
     }
 
     /// An observed save can supersede a download even when that download
     /// closes cleanly. A quiet interval supplies no positive freshness proof.
     pub fn saved_since(&self, revision: u64) -> bool {
-        self.0
+        self.state
             .lock()
             .expect("PODxt save ingress")
             .slots
@@ -165,7 +172,7 @@ pub(in crate::editor) struct SaveListener {
 #[cfg(feature = "usb")]
 impl SaveListener {
     pub fn observe(&self, slot: Location) {
-        let mut state = self.ingress.0.lock().expect("PODxt save ingress");
+        let mut state = self.ingress.state.lock().expect("PODxt save ingress");
         if state.observes(self.window) {
             state.revision += 1;
             let revision = state.revision;
@@ -179,7 +186,7 @@ impl SaveListener {
     /// write whose effects are not covered by save observation.
     #[allow(dead_code)]
     pub fn begin_saved_slot_refresh(&self, slot: Location) -> Option<SavedSlotRefresh> {
-        let state = self.ingress.0.lock().expect("PODxt save ingress");
+        let state = self.ingress.state.lock().expect("PODxt save ingress");
         state.observes(self.window).then(|| SavedSlotRefresh {
             ingress: Arc::downgrade(&self.ingress),
             window: self.window,
@@ -190,13 +197,27 @@ impl SaveListener {
 
     /// A checked playing-tone result can finish after passive coverage ends,
     /// but must be discarded after the attachment observation is revoked.
+    #[cfg(target_os = "linux")]
+    pub(super) fn covers_stream(&self) -> bool {
+        self.ingress
+            .state
+            .lock()
+            .expect("PODxt save ingress")
+            .observes(self.window)
+    }
+
     pub fn is_current(&self) -> bool {
-        self.ingress.0.lock().expect("PODxt save ingress").listener == Some(self.window)
+        self.ingress
+            .state
+            .lock()
+            .expect("PODxt save ingress")
+            .listener
+            == Some(self.window)
     }
 
     pub fn gap(&self) {
         self.ingress
-            .0
+            .state
             .lock()
             .expect("PODxt save ingress")
             .gap(self.window);
@@ -237,7 +258,7 @@ fn known_prefix(bytes: &[u8]) -> bool {
 }
 
 #[cfg(any(test, all(feature = "usb", target_os = "linux")))]
-fn decode(frame: &[u8]) -> Option<Result<Notice, &'static str>> {
+pub(super) fn decode(frame: &[u8]) -> Option<Result<Notice, &'static str>> {
     if !frame.starts_with(&LINE6_HEADER) {
         return None;
     }

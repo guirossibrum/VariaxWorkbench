@@ -182,7 +182,7 @@ fn one_receiver_keeps_coverage_through_passive_input_addressed_reads_and_recall(
     let events = session.poll(Duration::ZERO).unwrap().unwrap();
     assert_eq!(events.last(), Some(&Event::Short(vec![0xc0, 5])));
     {
-        let state = ingress.0.lock().unwrap();
+        let state = ingress.state.lock().unwrap();
         let fx = Location::new(BankKind::FxSetups, 12).unwrap();
         assert_eq!(state.slots[&slot(12).address()], initial + 1);
         assert_eq!(state.slots[&fx.address()], initial + 2);

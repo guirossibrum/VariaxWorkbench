@@ -212,18 +212,20 @@ pub(super) use live::listen;
 
 #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
 mod live {
-    use super::super::notice::{SaveListener, read_notices};
+    use super::super::{
+        notice::{PodxtSaveIngress, read_notices},
+        ordered::Receiver,
+    };
     use super::*;
     use line6_devices::device_lock::{DeviceLock, FollowDeviceLock, LockError};
+    use line6_devices::transport::rawmidi::{
+        RawMidiAttachment, ScopedRawMidiInput, ScopedRawMidiLink,
+    };
     use line6_devices::transport::usb::{
         VariaxDriverBinding, reattach_variax_driver, variax_driver_binding,
     };
     use line6_devices::{
         family::podxt::transport::PODXT_LIVE_MIDI, transport::rawmidi::RawMidiLink,
-    };
-    use line6_devices::{
-        midi::ReceiveObserver,
-        transport::rawmidi::{RawMidiAttachment, ScopedRawMidiInput},
     };
     use variax_workbench::device_probe::{
         LinuxSysfs, Recognition, expected_driver_binding, recognise,
@@ -251,12 +253,12 @@ mod live {
     pub(in crate::editor::detection) fn listen(
         job: &Job,
         cancel: &AtomicBool,
-        saves: Option<&SaveListener>,
+        verified: Option<&(Arc<PodxtSaveIngress>, Arc<AtomicBool>)>,
     ) -> Outcome {
         let notices = run_if_unlocked(Gate::OsDiscovery, || {
             run_if_unlocked(Gate::IdentityRequest, || {
                 run_if_unlocked(Gate::DeviceCheckCurrentSettingsRead, || {
-                    Ok(listen_on(job, cancel, saves))
+                    Ok(listen_on(job, cancel, verified))
                 })
             })
         })
@@ -269,7 +271,7 @@ mod live {
     fn listen_on(
         job: &Job,
         cancel: &AtomicBool,
-        saves: Option<&SaveListener>,
+        verified: Option<&(Arc<PodxtSaveIngress>, Arc<AtomicBool>)>,
     ) -> Option<Vec<Notice>> {
         let rig = FollowDeviceLock::acquire_passive().ok()?;
         let (path, address) = job.attachment.usb_location()?;
@@ -284,6 +286,45 @@ mod live {
                 return None;
             }
         };
+        if let Some((ingress, pending_reply)) = verified
+            && !pending_reply.load(Ordering::Acquire)
+        {
+            let saves = ingress.begin();
+            match ScopedRawMidiLink::open_attachment_borrowed(&selected, rig.rig(), stopping) {
+                Ok(link) => {
+                    return Some(
+                        Receiver {
+                            attachment: &job.attachment,
+                            dispatch: &ingress.ordered,
+                            saves: &saves,
+                            pending_reply,
+                        }
+                        .run(
+                            link,
+                            || cancel.load(Ordering::Acquire),
+                            || rig.yield_requested(),
+                            || selected.revalidate(rig.rig()),
+                            |link| {
+                                link.finish().map_err(|error| {
+                                    rig.cleanup_failed();
+                                    eprintln!("PODxt Variax presence: {error}");
+                                    error.to_string()
+                                })
+                            },
+                        ),
+                    );
+                }
+                Err(error) if error.cleanup.is_some() => {
+                    pending_reply.store(true, Ordering::Release);
+                    rig.cleanup_failed();
+                    eprintln!("PODxt Variax presence: {error}");
+                    return None;
+                }
+                Err(_) if stopping() => return None,
+                // Preserve passive presence even where only input can open.
+                Err(_) => {}
+            }
+        }
         let mut input =
             match ScopedRawMidiInput::open_attachment_borrowed(&selected, rig.rig(), stopping) {
                 Ok(input) => input,
@@ -297,19 +338,22 @@ mod live {
                     return None;
                 }
             };
+        let saves = verified.map(|(ingress, _)| ingress.begin());
         let notices = read_notices(
             |wait| input.read(wait),
             stopping,
             |message| eprintln!("PODxt Variax presence: {message}"),
-            saves.map(|listener| listener as &dyn ReceiveObserver),
+            saves
+                .as_ref()
+                .map(|listener| listener as &dyn line6_devices::midi::ReceiveObserver),
         );
-        // This worker returns its descriptor to the rig before publishing a batch.
         if let Some(saves) = saves {
             saves.gap();
         }
         if let Err(error) = input.finish() {
             rig.cleanup_failed();
             eprintln!("PODxt Variax presence: {error}");
+            return None;
         }
         Some(notices)
     }

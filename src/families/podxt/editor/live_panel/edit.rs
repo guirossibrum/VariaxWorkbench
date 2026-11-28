@@ -22,6 +22,8 @@ const AUTOMATIC_DRAFT_REPLAY_APPROVED: bool = false;
 
 pub(super) struct LiveEditor {
     pub(super) reply_pending: Arc<AtomicBool>,
+    #[cfg(target_os = "linux")]
+    pub(super) ordered_ingress: Option<Arc<detection::PodxtSaveIngress>>,
     session: Option<ActiveEdit>,
     drafts: Drafts,
     worker: Option<EditWorker>,
@@ -53,6 +55,8 @@ impl Default for LiveEditor {
     fn default() -> Self {
         Self {
             reply_pending: Arc::default(),
+            #[cfg(target_os = "linux")]
+            ordered_ingress: None,
             session: None,
             drafts: Drafts::default(),
             worker: None,
@@ -382,6 +386,29 @@ fn edit_transaction<'a, G>(
     lock: impl FnOnce() -> Result<G, String>,
     with_link: impl FnOnce(&G, RunOnLink<'a, EditOutcome>) -> Result<EditOutcome, String>,
 ) -> Result<EditOutcome, String> {
+    edit_on_session(job, stop, |run| {
+        with_session(
+            || stop.load(Ordering::Acquire),
+            &job.reply_pending,
+            lock,
+            with_link,
+            EditPolicy(job.action),
+            job.operation().cloned(),
+            run,
+        )
+    })
+}
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+type RunEdit<'a> =
+    Box<dyn FnOnce(&mut MidiSession<'_, &mut dyn Link>) -> Result<EditOutcome, String> + 'a>;
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+fn edit_on_session<'a>(
+    job: &'a Job,
+    stop: &'a AtomicBool,
+    with_session: impl FnOnce(RunEdit<'a>) -> Result<EditOutcome, String>,
+) -> Result<EditOutcome, String> {
     let selected_from_cache = std::rc::Rc::new(std::cell::Cell::new(false));
     let cached = match (&job.recall_authorization, &job.current, job.action) {
         (Some(RecallAuthorization::Cached(bank)), Some(current), Action::Recall(target)) => {
@@ -392,126 +419,110 @@ fn edit_transaction<'a, G>(
     let run = || {
         let stopped = || stop.load(Ordering::Acquire);
         let selected_in_transaction = selected_from_cache.clone();
-        let result = with_session(
-            stopped,
-            &job.reply_pending,
-            lock,
-            with_link,
-            EditPolicy(job.action),
-            job.operation().cloned(),
-            move |session| {
-                let edit = match job.action {
-                    Action::Get | Action::Follow(_) => {
-                        return track_reply(&job.reply_pending, |outstanding| {
-                            podxt::get_editor_buffer_tracking_reply(session, stopped, outstanding)
-                        })
-                        .map(EditOutcome::Buffer);
-                    }
-                    Action::Recall(slot) => {
-                        if let Some((bank, current, target)) = cached
-                            && let (Some(source), Some(destination)) =
-                                (bank.slot(current.channel), bank.slot(target))
-                        {
-                            let still_observed = || bank.observes_pair(current.channel, target);
-                            let attempt = track_reply(&job.reply_pending, |outstanding| {
-                                podxt::try_cached_recall(
-                                    session,
-                                    target,
-                                    podxt::CachedRecall {
-                                        current,
-                                        source: &source.tone,
-                                        destination,
-                                        still_observed: &still_observed,
-                                    },
-                                    stopped,
-                                    outstanding,
-                                )
-                            })?;
-                            if let Some(buffer) = attempt {
-                                selected_in_transaction.set(true);
-                                return Ok(EditOutcome::Recall(EditorRecall::Playing(buffer)));
-                            }
+        let result = with_session(Box::new(move |session| {
+            let edit = match job.action {
+                Action::Get | Action::Follow(_) => {
+                    return track_reply(&job.reply_pending, |outstanding| {
+                        podxt::get_editor_buffer_tracking_reply(session, stopped, outstanding)
+                    })
+                    .map(EditOutcome::Buffer);
+                }
+                Action::Recall(slot) => {
+                    if let Some((bank, current, target)) = cached
+                        && let (Some(source), Some(destination)) =
+                            (bank.slot(current.channel), bank.slot(target))
+                    {
+                        let still_observed = || bank.observes_pair(current.channel, target);
+                        let attempt = track_reply(&job.reply_pending, |outstanding| {
+                            podxt::try_cached_recall(
+                                session,
+                                target,
+                                podxt::CachedRecall {
+                                    current,
+                                    source: &source.tone,
+                                    destination,
+                                    still_observed: &still_observed,
+                                },
+                                stopped,
+                                outstanding,
+                            )
+                        })?;
+                        if let Some(buffer) = attempt {
+                            selected_in_transaction.set(true);
+                            return Ok(EditOutcome::Recall(EditorRecall::Playing(buffer)));
                         }
-                        let authorization = job.recall_authorization.as_ref();
-                        let confirmation = match authorization {
-                            Some(RecallAuthorization::Confirmed(confirmation)) => {
-                                Some(confirmation)
-                            }
-                            _ => None,
-                        };
-                        let draft = job.outgoing_draft.as_ref().map(|(slot, payload)| {
-                            if matches!(authorization, Some(RecallAuthorization::RetainedDraft)) {
-                                OutgoingDraft::Required(*slot, payload)
-                            } else {
-                                OutgoingDraft::Available(*slot, payload)
-                            }
-                        });
-                        let mut observe = |observation: podxt::RecallObservation<'_>| {
-                            if let Some(log) = &job.recall_log {
-                                log.observe(observation);
-                            }
-                        };
-                        return podxt::recall_live_channel_observed(
-                            session,
-                            slot,
-                            confirmation,
-                            draft,
-                            stopped,
-                            job.recall_log
-                                .as_ref()
-                                .filter(|log| {
-                                    line6_devices::session::Log::observing(log.operation())
-                                })
-                                .map(|_| {
-                                    &mut observe as &mut dyn FnMut(podxt::RecallObservation<'_>)
-                                }),
-                        )
-                        .map(EditOutcome::Recall);
                     }
-                    Action::ReplayDraft(slot) => {
-                        let replay = job
-                            .replay
+                    let authorization = job.recall_authorization.as_ref();
+                    let confirmation = match authorization {
+                        Some(RecallAuthorization::Confirmed(confirmation)) => Some(confirmation),
+                        _ => None,
+                    };
+                    let draft = job.outgoing_draft.as_ref().map(|(slot, payload)| {
+                        if matches!(authorization, Some(RecallAuthorization::RetainedDraft)) {
+                            OutgoingDraft::Required(*slot, payload)
+                        } else {
+                            OutgoingDraft::Available(*slot, payload)
+                        }
+                    });
+                    let mut observe = |observation: podxt::RecallObservation<'_>| {
+                        if let Some(log) = &job.recall_log {
+                            log.observe(observation);
+                        }
+                    };
+                    return podxt::recall_live_channel_observed(
+                        session,
+                        slot,
+                        confirmation,
+                        draft,
+                        stopped,
+                        job.recall_log
                             .as_ref()
-                            .expect("draft replay has verified selection");
-                        if replay.expected.channel != slot || replay.backup.slot() != slot {
-                            return Err("The draft replay target changed.".into());
-                        }
-                        return podxt::send_whole_tone(
-                            session,
-                            &replay.expected,
-                            WholeToneSource::Payload(&replay.payload),
-                            &replay.backup,
-                            stopped,
-                        )
-                        .map(EditOutcome::Buffer);
+                            .filter(|log| line6_devices::session::Log::observing(log.operation()))
+                            .map(|_| &mut observe as &mut dyn FnMut(podxt::RecallObservation<'_>)),
+                    )
+                    .map(EditOutcome::Recall);
+                }
+                Action::ReplayDraft(slot) => {
+                    let replay = job
+                        .replay
+                        .as_ref()
+                        .expect("draft replay has verified selection");
+                    if replay.expected.channel != slot || replay.backup.slot() != slot {
+                        return Err("The draft replay target changed.".into());
                     }
-                    Action::ResendWholeTone => {
-                        return podxt::send_whole_tone(
-                            session,
-                            job.current.as_ref().expect("whole-tone send has snapshot"),
-                            WholeToneSource::Current,
-                            job.whole_tone_backup
-                                .as_deref()
-                                .ok_or("Verify a backup for the playing channel first.")?,
-                            stopped,
-                        )
-                        .map(EditOutcome::Buffer);
-                    }
-                    Action::Controls => EditorEdit::Controls(&job.targets),
-                    Action::Send => EditorEdit::Send(&job.targets),
-                    Action::Undo => {
-                        EditorEdit::Undo(job.original.as_ref().expect("undo has snapshot"))
-                    }
-                };
-                podxt::edit_editor_buffer(
-                    session,
-                    job.current.as_ref().expect("editing has snapshot"),
-                    edit,
-                    stopped,
-                )
-                .map(EditOutcome::Buffer)
-            },
-        );
+                    return podxt::send_whole_tone(
+                        session,
+                        &replay.expected,
+                        WholeToneSource::Payload(&replay.payload),
+                        &replay.backup,
+                        stopped,
+                    )
+                    .map(EditOutcome::Buffer);
+                }
+                Action::ResendWholeTone => {
+                    return podxt::send_whole_tone(
+                        session,
+                        job.current.as_ref().expect("whole-tone send has snapshot"),
+                        WholeToneSource::Current,
+                        job.whole_tone_backup
+                            .as_deref()
+                            .ok_or("Verify a backup for the playing channel first.")?,
+                        stopped,
+                    )
+                    .map(EditOutcome::Buffer);
+                }
+                Action::Controls => EditorEdit::Controls(&job.targets),
+                Action::Send => EditorEdit::Send(&job.targets),
+                Action::Undo => EditorEdit::Undo(job.original.as_ref().expect("undo has snapshot")),
+            };
+            podxt::edit_editor_buffer(
+                session,
+                job.current.as_ref().expect("editing has snapshot"),
+                edit,
+                stopped,
+            )
+            .map(EditOutcome::Buffer)
+        }));
         if let Some((bank, current, target)) = cached {
             if result.is_err() {
                 bank.invalidate();
@@ -570,6 +581,50 @@ fn wait_for_edit_lock<T>(
         }
     }
     Err("PODxt Live operation cancelled before opening the connection.".into())
+}
+
+#[cfg(target_os = "linux")]
+fn ordered_edit(
+    device: &detection::DeviceKey,
+    ingress: &detection::PodxtSaveIngress,
+    job: &Arc<Job>,
+    stop: &Arc<AtomicBool>,
+) -> Option<Result<EditOutcome, String>> {
+    // The shared transport only accepts the ordinary read/recall path.
+    // An editor write, cached recall or draft replay uses its existing link.
+    if !LiveEditor::admitted_on(true, job.action.native_approval(), job.action)
+        || !matches!(
+            job.action,
+            Action::Get | Action::Follow(_) | Action::Recall(_)
+        )
+        || matches!(
+            job.recall_authorization,
+            Some(RecallAuthorization::Cached(_))
+        )
+        || device.family_id != "podxt"
+    {
+        return None;
+    }
+    let job = Arc::clone(job);
+    let stop = Arc::clone(stop);
+    ingress.ordered.submit(
+        &device.attachment,
+        EditPolicy(job.action),
+        job.operation().cloned(),
+        move |session| {
+            edit_on_session(&job, &stop, |run| {
+                hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
+                    hardware_gates::run_if_unlocked(Gate::CurrentSettingsRead, || {
+                        check_session_admission(
+                            || stop.load(Ordering::Acquire),
+                            &job.reply_pending,
+                        )?;
+                        run(session)
+                    })
+                })
+            })
+        },
+    )
 }
 
 #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
@@ -1111,7 +1166,7 @@ impl LiveEditor {
             self.expire_recall_confirmation();
             return;
         }
-        let job = Job {
+        let job = Arc::new(Job {
             recall_log: recall_log.clone(),
             command_log: command_log.clone(),
             control_log: control_log.as_ref().map(|batch| batch.operation.clone()),
@@ -1128,7 +1183,9 @@ impl LiveEditor {
             current: self.session.as_ref().map(|active| active.current.clone()),
             original: self.session.as_ref().map(|active| active.original.clone()),
             targets: targets.clone(),
-        };
+        });
+        #[cfg(target_os = "linux")]
+        let ordered_ingress = self.ordered_ingress.clone();
         let endpoint = device.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = Arc::clone(&stop);
@@ -1165,6 +1222,15 @@ impl LiveEditor {
                     } else {
                         run()
                     }
+                };
+                #[cfg(target_os = "linux")]
+                let run = || {
+                    if let Some(ingress) = &ordered_ingress
+                        && let Some(result) = ordered_edit(&endpoint, ingress, &job, &worker_stop)
+                    {
+                        return result;
+                    }
+                    run()
                 };
                 if let Some(batch) = dispatch_log {
                     batch.record(Disposition::Accepted, None);

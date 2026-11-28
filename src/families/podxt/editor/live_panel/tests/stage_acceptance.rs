@@ -1,4 +1,6 @@
 mod cached_recall;
+#[cfg(target_os = "linux")]
+mod ordered_dispatch;
 
 use super::super::edit::tests::{ScriptedAction, ScriptedKind};
 use super::*;
