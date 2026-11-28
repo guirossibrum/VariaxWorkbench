@@ -1,3 +1,5 @@
+mod build_591_log;
+
 use super::*;
 use crate::editor::detection::DeviceSupport;
 use std::sync::mpsc;

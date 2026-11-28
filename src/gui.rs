@@ -17,7 +17,9 @@ use variax_workbench::hardware_gates::Gate;
 use variax_workbench::pod_preset;
 use variax_workbench::recording;
 use variax_workbench::rig::{ProductProfile, Rejection, RoleKind, Session};
-use variax_workbench::session_log::{DeviceCheckIntent, Disposition, Operation};
+use variax_workbench::session_log::{
+    DeviceCheckAuxAction, DeviceCheckAuxEvent, DeviceCheckIntent, Disposition, Operation,
+};
 use variax_workbench::{document::EditorDocument, preset::PresetFile};
 
 #[path = "families/variax/editor/mod.rs"]
@@ -179,7 +181,11 @@ type TabPickerResult =
 enum PickerAction {
     OpenFile,
     ExportSessionLog,
-    Backup(BackupChoice, Option<detection::DeviceKey>),
+    Backup {
+        choice: BackupChoice,
+        target: Option<detection::DeviceKey>,
+        invocation: DeviceCheckAux,
+    },
     SaveReport {
         restart: bool,
         operation: Operation,
@@ -203,8 +209,89 @@ enum BackupChoice {
     Podxt,
 }
 
-#[cfg_attr(test, allow(dead_code))]
-#[cfg_attr(not(feature = "usb"), allow(dead_code))]
+impl From<BackupChoice> for DeviceCheckAuxAction {
+    fn from(choice: BackupChoice) -> Self {
+        match choice {
+            BackupChoice::Variax => Self::VariaxBackup,
+            BackupChoice::VariaxFull => Self::VariaxFullBackup,
+            BackupChoice::Podxt => Self::PodxtBackup,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct DeviceCheckAux {
+    action: DeviceCheckAuxAction,
+    operation: Operation,
+}
+
+impl DeviceCheckAux {
+    fn record(&self, event: DeviceCheckAuxEvent, disposition: Disposition) {
+        self.operation
+            .device_check_aux(self.action, event, disposition);
+    }
+
+    #[cfg(any(test, feature = "usb"))]
+    fn child(&self) -> Self {
+        Self {
+            action: self.action,
+            operation: self.operation.child(self.action.endpoint()),
+        }
+    }
+}
+
+struct DeviceOperationJob<T> {
+    receiver: std::sync::mpsc::Receiver<DeviceOperationEvent<T>>,
+    invocation: DeviceCheckAux,
+}
+
+#[cfg(any(test, feature = "usb"))]
+fn start_device_operation<T: Send + 'static>(
+    parent: DeviceCheckAux,
+    run: impl FnOnce(&std::sync::mpsc::Sender<DeviceOperationEvent<T>>) -> Result<T, String>
+    + Send
+    + 'static,
+) -> DeviceOperationJob<T> {
+    let (tx, receiver) = std::sync::mpsc::channel();
+    let invocation = parent.child();
+    let worker = invocation.clone();
+    std::thread::spawn(move || {
+        worker.record(DeviceCheckAuxEvent::WorkerStarted, Disposition::Accepted);
+        let result = worker.operation.observe_device(|| run(&tx));
+        let _ = tx.send(DeviceOperationEvent::Finished(result));
+    });
+    DeviceOperationJob {
+        receiver,
+        invocation,
+    }
+}
+
+impl<T> DeviceOperationJob<T> {
+    fn poll(&self, notice: &mut String) -> Option<Result<T, String>> {
+        use std::sync::mpsc::TryRecvError;
+        let result = loop {
+            match self.receiver.try_recv() {
+                Ok(DeviceOperationEvent::Progress(line)) => *notice = line,
+                Ok(DeviceOperationEvent::Finished(result)) => break result,
+                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Disconnected) => {
+                    break Err("The device operation ended without a result.".into());
+                }
+            }
+        };
+        self.invocation.record(
+            DeviceCheckAuxEvent::WorkerCompleted,
+            if result.is_ok() {
+                Disposition::Applied
+            } else {
+                Disposition::Failed
+            },
+        );
+        Some(result)
+    }
+}
+
+#[cfg_attr(any(test, not(feature = "usb")), allow(dead_code))]
 enum DeviceOperationEvent<T> {
     Progress(String),
     Finished(Result<T, String>),
@@ -290,6 +377,23 @@ enum ToneChoice {
     Channel,
 }
 
+impl From<ToneChoice> for DeviceCheckAuxAction {
+    fn from(choice: ToneChoice) -> Self {
+        match choice {
+            ToneChoice::Try => Self::TryCurrentTone,
+            ToneChoice::Channel => Self::PlaySavedTone,
+        }
+    }
+}
+
+#[cfg(test)]
+type DeviceCheckBackupFixture = Box<
+    dyn FnOnce(BackupChoice) -> Result<variax_workbench::variax_library::BackupResult, String>
+        + Send,
+>;
+#[cfg(test)]
+type DeviceCheckToneFixture = Box<dyn FnOnce(ToneChoice, String) -> Result<String, String> + Send>;
+
 struct Workbench {
     dialogs: Box<dyn FileDialogs>,
     picker: Picker<PickerAction>,
@@ -309,21 +413,21 @@ struct Workbench {
     device_check_notice: String,
     /// Backup question waiting for Yes or No. Nothing is sent until Yes.
     backup_choice: Option<BackupChoice>,
-    backup_rx: Option<
-        std::sync::mpsc::Receiver<
-            DeviceOperationEvent<variax_workbench::variax_library::BackupResult>,
-        >,
-    >,
+    backup_rx: Option<DeviceOperationJob<variax_workbench::variax_library::BackupResult>>,
     backup_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// Tone question waiting for Yes or No. Nothing is sent until Yes.
     tone_choice: Option<ToneChoice>,
     tone_channel: String,
-    tone_rx: Option<std::sync::mpsc::Receiver<DeviceOperationEvent<String>>>,
+    tone_rx: Option<DeviceOperationJob<String>>,
     /// True only after the step 2 report from this session was saved. A later
     /// answer of step 2 clears it. Restarting for the G1 check requires it.
     device_check_step_two_saved: bool,
     device_check: Option<ProbeSession<RigBackend>>,
     device_check_stage: Option<shell::DeviceCheckStage>,
+    #[cfg(test)]
+    device_check_backup_fixture: Option<DeviceCheckBackupFixture>,
+    #[cfg(test)]
+    device_check_tone_fixture: Option<DeviceCheckToneFixture>,
     #[cfg(test)]
     device_check_before_stage: Option<Box<dyn FnOnce() + Send>>,
     device_check_focus: Option<Stage>,
@@ -515,25 +619,10 @@ impl Workbench {
     }
 
     fn poll_backup(&mut self, ctx: &egui::Context) {
-        let Some(rx) = self.backup_rx.as_ref() else {
+        let Some(job) = &self.backup_rx else {
             return;
         };
-        let mut finished = None;
-        loop {
-            match rx.try_recv() {
-                Ok(DeviceOperationEvent::Progress(line)) => self.device_check_notice = line,
-                Ok(DeviceOperationEvent::Finished(result)) => {
-                    finished = Some(result);
-                    break;
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    finished = Some(Err("The device operation ended without a result.".into()));
-                    break;
-                }
-            }
-        }
-        if let Some(result) = finished {
+        if let Some(result) = job.poll(&mut self.device_check_notice) {
             self.backup_rx = None;
             self.backup_cancel = None;
             use variax_workbench::variax_library::BackupResult;
@@ -586,12 +675,15 @@ impl Workbench {
     }
 
     fn start_backup(&mut self, ctx: &egui::Context, choice: BackupChoice) {
+        let invocation = self.device_check_aux(choice, Consent::Yes);
         if self.backup_firmware_blocked(choice) {
+            invocation.record(DeviceCheckAuxEvent::PickerAdmission, Disposition::Blocked);
             return;
         }
         let target = if choice == BackupChoice::VariaxFull {
             let Some(guitar) = self.verified_backup_guitar() else {
                 self.device_check_notice = "Wait for a verified Variax connection.".into();
+                invocation.record(DeviceCheckAuxEvent::PickerAdmission, Disposition::Blocked);
                 return;
             };
             Some(guitar.clone())
@@ -601,9 +693,16 @@ impl Workbench {
         if self.request_picker(
             ctx,
             PickRequest::Folder,
-            PickerAction::Backup(choice, target),
+            PickerAction::Backup {
+                choice,
+                target,
+                invocation: invocation.clone(),
+            },
         ) {
             self.backup_choice = None;
+            invocation.record(DeviceCheckAuxEvent::PickerAdmission, Disposition::Queued);
+        } else {
+            invocation.record(DeviceCheckAuxEvent::PickerAdmission, Disposition::Blocked);
         }
     }
 
@@ -612,8 +711,18 @@ impl Workbench {
         choice: BackupChoice,
         target: Option<detection::DeviceKey>,
         root: Option<PathBuf>,
+        invocation: DeviceCheckAux,
     ) {
+        invocation.record(
+            DeviceCheckAuxEvent::PickerResult,
+            if root.is_some() {
+                Disposition::Accepted
+            } else {
+                Disposition::Cancelled
+            },
+        );
         if self.backup_firmware_blocked(choice) {
+            invocation.record(DeviceCheckAuxEvent::WorkerAdmission, Disposition::Blocked);
             return;
         }
         let Some(root) = root else {
@@ -625,6 +734,12 @@ impl Workbench {
         {
             self.device_check_notice =
                 "The verified Variax connection changed. Nothing was sent.".into();
+            invocation.record(DeviceCheckAuxEvent::WorkerAdmission, Disposition::Blocked);
+            return;
+        }
+        #[cfg(test)]
+        if let Some(run) = self.device_check_backup_fixture.take() {
+            self.backup_rx = Some(start_device_operation(invocation, move |_| run(choice)));
             return;
         }
         #[cfg(all(not(test), feature = "usb"))]
@@ -632,15 +747,13 @@ impl Workbench {
             use variax_workbench::library_backup::{self, Which};
             use variax_workbench::variax_library::{BackupResult, LibraryPreferences};
 
-            let (tx, rx) = std::sync::mpsc::channel();
-            self.backup_rx = Some(rx);
             let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             if choice == BackupChoice::VariaxFull {
                 self.backup_cancel = Some(cancelled.clone());
             }
             self.device_check_notice = "Backup started. Leave this window open.".into();
             let preferences = self.defaults.preferences.clone();
-            std::thread::spawn(move || {
+            self.backup_rx = Some(start_device_operation(invocation, move |tx| {
                 let progress = |line: &str| {
                     let _ = tx.send(DeviceOperationEvent::Progress(line.to_owned()));
                 };
@@ -678,12 +791,13 @@ impl Workbench {
                         ));
                     }
                 }
-                let _ = tx.send(DeviceOperationEvent::Finished(result));
-            });
+                result
+            }));
         }
         #[cfg(any(test, not(feature = "usb")))]
         {
             let _ = root;
+            invocation.record(DeviceCheckAuxEvent::WorkerAdmission, Disposition::Blocked);
             self.device_check_notice =
                 "this build does not open a device for a backup; nothing was sent".into();
         }
@@ -692,29 +806,18 @@ impl Workbench {
     fn cancel_full_backup(&self) {
         if let Some(cancel) = &self.backup_cancel {
             cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            if let Some(job) = &self.backup_rx {
+                job.invocation
+                    .record(DeviceCheckAuxEvent::StopRequested, Disposition::Accepted);
+            }
         }
     }
 
     fn poll_tone(&mut self, ctx: &egui::Context) {
-        let Some(rx) = self.tone_rx.as_ref() else {
+        let Some(job) = &self.tone_rx else {
             return;
         };
-        let mut finished = None;
-        loop {
-            match rx.try_recv() {
-                Ok(DeviceOperationEvent::Progress(line)) => self.device_check_notice = line,
-                Ok(DeviceOperationEvent::Finished(result)) => {
-                    finished = Some(result);
-                    break;
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    finished = Some(Err("The device operation ended without a result.".into()));
-                    break;
-                }
-            }
-        }
-        if let Some(result) = finished {
+        if let Some(result) = job.poll(&mut self.device_check_notice) {
             self.tone_rx = None;
             self.device_check_notice = match result {
                 Ok(text) => text,
@@ -727,45 +830,44 @@ impl Workbench {
     }
 
     fn start_tone(&mut self, choice: ToneChoice) {
+        let invocation = self.device_check_aux(choice, Consent::Yes);
         self.tone_choice = None;
         if self.firmware_unverified(FirmwareDevice::Podxt) {
+            invocation.record(DeviceCheckAuxEvent::WorkerAdmission, Disposition::Blocked);
             return;
         }
         if self.backup_rx.is_some() || self.tone_rx.is_some() {
             self.device_check_notice = "Wait until the current check finishes.".into();
+            invocation.record(DeviceCheckAuxEvent::WorkerAdmission, Disposition::Blocked);
             return;
         }
         #[cfg(test)]
-        {
-            let _ = choice;
-            self.device_check_notice =
-                "this build does not open a device for a tone check; nothing was sent".into();
+        if let Some(run) = self.device_check_tone_fixture.take() {
+            let channel = self.tone_channel.clone();
+            self.tone_rx = Some(start_device_operation(invocation, move |_| {
+                run(choice, channel)
+            }));
+            return;
         }
         #[cfg(all(not(test), feature = "usb"))]
         {
             let channel = self.tone_channel.clone();
-            let (tx, rx) = std::sync::mpsc::channel();
-            self.tone_rx = Some(rx);
             self.device_check_notice = "Tone check started. Leave this window open.".into();
-            std::thread::spawn(move || {
-                let tx_progress = tx.clone();
-                let result = match choice {
-                    ToneChoice::Try => variax_workbench::podxt_live::run_try(|line| {
-                        let _ = tx_progress.send(DeviceOperationEvent::Progress(line.to_owned()));
-                    }),
-                    ToneChoice::Channel => {
-                        variax_workbench::podxt_live::run_channel(&channel, |line| {
-                            let _ =
-                                tx_progress.send(DeviceOperationEvent::Progress(line.to_owned()));
-                        })
-                    }
+            self.tone_rx = Some(start_device_operation(invocation, move |tx| {
+                let progress = |line: &str| {
+                    let _ = tx.send(DeviceOperationEvent::Progress(line.to_owned()));
                 };
-                let _ = tx.send(DeviceOperationEvent::Finished(result));
-            });
+                match choice {
+                    ToneChoice::Try => variax_workbench::podxt_live::run_try(progress),
+                    ToneChoice::Channel => {
+                        variax_workbench::podxt_live::run_channel(&channel, progress)
+                    }
+                }
+            }));
         }
-        #[cfg(all(not(test), not(feature = "usb")))]
+        #[cfg(any(test, not(feature = "usb")))]
         {
-            let _ = choice;
+            invocation.record(DeviceCheckAuxEvent::WorkerAdmission, Disposition::Blocked);
             self.device_check_notice =
                 "this build does not open a device for a tone check; nothing was sent".into();
         }
@@ -1057,6 +1159,7 @@ impl Workbench {
                     ui.horizontal(|ui| {
                         let no = app.device_check_button(ui, "backup-no", "No, stop");
                         if no.clicked() {
+                            app.device_check_aux(choice, Consent::No);
                             app.backup_choice = None;
                             app.device_check_notice = "Nothing was read.".into();
                         }
@@ -1122,6 +1225,7 @@ impl Workbench {
                     ui.horizontal(|ui| {
                         let no = app.device_check_button(ui, "tone-no", "No, stop");
                         if no.clicked() {
+                            app.device_check_aux(choice, Consent::No);
                             app.tone_choice = None;
                             app.device_check_notice = "Nothing was changed.".into();
                         }
@@ -1338,7 +1442,7 @@ impl Workbench {
     }
 }
 
-const USAGE: &str = "Usage: variax-workbench-gui [FILE | --preset FILE] [--data-dir DIRECTORY] [--artwork EDITOR_IMAGE_FOLDER] [--tab body|pickups|controls] [--display auto|x11|wayland (Linux)] [--screenshot OUTPUT.png]\n       variax-workbench-gui --version";
+const USAGE: &str = "Usage: variax-workbench-gui [FILE | --preset FILE] [--data-dir DIRECTORY] [--artwork EDITOR_IMAGE_FOLDER] [--tab body|pickups|controls] [--display auto|x11|wayland (Linux)] [--screenshot OUTPUT.png]\n       variax-workbench-gui --version | --log-default-level";
 
 fn save_screenshot(path: &Path, pixels: &[u8], width: u32, height: u32) -> Result<(), String> {
     use image::ImageEncoder;

@@ -21,8 +21,14 @@ original build-number file retain the number recorded at that commit.
 The final job
 recomputes the package checksums and verifies the source, build number, target and profile
 in each worker's report. A missing, corrupt or mismatched package fails
-the set. Use `--revision COMMIT` to select a master commit that includes
-the unified build.
+the set. Workbench executables built by these workers carry their effective
+minimum session-log level. The native workers check the shipped executable
+with `--log-default-level`, which exits before starting logging, the GUI, or
+device discovery. The macOS verifier also checks both architecture slices.
+Public packages must report WARN. Each platform's verification report and
+`release-manifest.json` entry record the observed `default_log_level`.
+Use `--revision COMMIT` to select a master commit that includes the unified
+build and its compiled log-level metadata.
 
 The command waits for the exact run and returns its result. Open the run URL
 it prints and download the
@@ -79,14 +85,16 @@ and targets, checksums, and supported tests. Windows supports UI and file
 operations and Rig Check Practice only. Its verification covers unsigned x64
 PE files, Windows system imports, ZIP contents, and internal and detached
 SHA-256 checksums. The manifest records the Linux cross-build origin and
-marks native Windows smoke verification pending. Linux and macOS use the
-USB profile and support approved live checks. Track Windows device
+marks native Windows smoke verification pending. Local owner delivery requires
+TRACE on all three platforms. On Linux the Windows worker checks the compiled
+level in the PE executable and the manifest verifier rechecks the ZIP payload
+without running it. Linux and macOS use the USB profile and support approved live checks. Track Windows device
 support under [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262)
 and [#279](https://github.com/guirossibrum/VariaxWorkbench/issues/279).
 
 With explicit Actions authorization, `--owner-delivery-hosted` uses the
-artifact-only workflow's native Windows MSVC ZIP alongside the private
-Linux and macOS packages. It records the hosted artifact run ID and keeps
+artifact-only workflow's public Windows MSVC ZIP (WARN) alongside the private
+Linux and macOS packages (TRACE). It records the hosted artifact run ID and keeps
 the DMG in the local set for manual transfer.
 
 ## Private owner USB build

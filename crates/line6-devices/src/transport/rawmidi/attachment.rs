@@ -419,6 +419,10 @@ fn open_verified_port(
     Ok(port)
 }
 
+pub(super) fn finish_link(link: RawMidiLink) -> Result<(), RawMidiCloseError> {
+    checked_close(link.device, link.port, native::close_once)
+}
+
 fn checked_close(
     device: PathBuf,
     port: File,

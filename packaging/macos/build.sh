@@ -5,11 +5,13 @@ die() { printf '%s\n' "$*" >&2; exit 1; }
 
 [[ "$(uname -s)" == Darwin ]] || die "Run this script on macOS with Rust and Xcode command-line tools."
 profile=offline
+expected_level=WARN
 export VARIAX_LOG_PROFILE=v1
 features=gui,portable-math
 if [[ "${1:-}" == --owner-usb ]]; then
     [[ $# -eq 2 ]] || die "Usage: $0 --owner-usb <private-output-directory>"
     profile=owner-usb
+    expected_level=TRACE
     export VARIAX_LOG_PROFILE=owner
     features+=,usb
     shift
@@ -154,6 +156,13 @@ cmp "$here/background.png" "$mount/.background.png"
 codesign --verify --deep --strict "$mount/Variax Workbench.app"
 codesign --verify --deep --strict "$mount/Rig Check.app"
 python3 "$here/package.py" verify "$mount" "$scratch" "$image" "$profile" | tee -a "$report"
+workbench="$mount/Variax Workbench.app/Contents/MacOS/variax-workbench-gui"
+for arch in x86_64 arm64; do
+    xcrun lipo -thin "$arch" "$workbench" -output "$scratch/workbench-$arch"
+done
+python3 "$here/../log_default.py" "$expected_level" \
+    "$scratch/workbench-x86_64" "$scratch/workbench-arm64" | tee -a "$report"
+[[ "$("$workbench" --log-default-level)" == "$expected_level" ]]
 if [[ "$profile" == offline ]]; then
     workbench_version=$("$mount/Variax Workbench.app/Contents/MacOS/variax-workbench-gui" --version)
     printf '%s\n' "$workbench_version" | tee -a "$report"

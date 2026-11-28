@@ -12,6 +12,10 @@ from tempfile import TemporaryDirectory
 
 from package import APPS, build_zip
 
+# The verification helpers are shared by the native and cross-build workers.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from log_default import REPORT_PREFIX, verify_executable
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 TARGET = "x86_64-pc-windows-msvc"
@@ -71,6 +75,8 @@ def smoke(extracted, scratch, env):
     require(version, "Variax Workbench")
     if number := env.get("VARIAX_BUILD_NUMBER"):
         require(version, f"(build {number})")
+    if run(workbench, "--log-default-level", env=env, cwd=extracted).strip() != "WARN":
+        raise ValueError("Packaged public Workbench must default to WARN.")
     require(run(rig, "--catalogue", env=env, cwd=extracted), "0.1 Computer", "8.1 Audio")
 
     practice = scratch / "practice"
@@ -172,8 +178,11 @@ def main():
         )
         if number := env.get("VARIAX_BUILD_NUMBER"):
             build_info += f"\nBuild number {number}"
+        binary_dir = target_dir / TARGET / "release"
+        level = verify_executable((binary_dir / APPS["Variax Workbench.exe"]).read_bytes(), "WARN")
+        build_info += "\n" + REPORT_PREFIX + level
         verification = build_zip(
-            archive, target_dir / TARGET / "release", HERE / "How to open.txt", build_info
+            archive, binary_dir, HERE / "How to open.txt", build_info
         )
         extracted = scratch / "extracted"
         with ZipFile(archive) as bundle:

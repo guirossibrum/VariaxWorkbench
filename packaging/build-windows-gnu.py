@@ -9,6 +9,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+from log_default import REPORT_PREFIX, verify_executable
 from release_manifest import record, write_manifest
 from windows.package import APPS, GNU_BUILD_ORIGIN, GNU_TARGET, GNU_VERIFICATION, build_zip, compiler_commit
 
@@ -85,8 +86,11 @@ def build(revision, build_number, output):
                  *(arg for exe in APPS.values() for arg in ("--bin", Path(exe).stem))],
                 env=env, cwd=source, check=True,
             )
+            binary_dir = target_dir / GNU_TARGET / "release"
+            level = verify_executable((binary_dir / APPS["Variax Workbench.exe"]).read_bytes(), "TRACE")
+            build_info += "\n" + REPORT_PREFIX + level
             verification = build_zip(
-                archive, target_dir / GNU_TARGET / "release",
+                archive, binary_dir,
                 source / "packaging/windows/How to open.txt", build_info,
             )
         (stage / "windows-verification.txt").write_text(verification, encoding="utf-8")

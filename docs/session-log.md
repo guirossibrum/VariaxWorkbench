@@ -25,6 +25,20 @@ Session sends, poll results and reply waits include the route class, request kin
 
 Scoped transport observations add the typed route and logical request and reply kinds to the existing stage, outcome and duration. A request sequence identifies an exchange without exposing its bytes. A poll containing several assembled frames reports one packet outcome with reply kind `Multiple`. Request-free idle polls without packets are suppressed. Variax protocol phases carry a separate bounded `variax` object with family operation, reply, reason, retry, ordinal, preset slot and sweep counts where available.
 
+### Build 591 paired shell regression
+
+The Linux all-features headless fixture runs Workbench's normal shell with
+scripted PODxt and Variax links. The two-process regression reads each process's JSONL from
+the same data directory. Each launch must start its own session and acquire a
+fresh library. Within a launch, the regression requires one startup operation,
+distinct child attempts, two incomplete preflight retries with reasons, a
+checked preset return and release before publication, verification loss,
+Follow waiting and resuming on recheck, a real detach in the fixture, and
+verified RAM reuse linked to the original fetch. It checks release when
+another action takes the rig and refuses protected-severity drops. Assertion
+diagnostics name the #324 discovery and #327 editor producers responsible for
+the records.
+
 ## Coverage
 
 | Area | Recorded now | Coverage pending |
@@ -32,7 +46,7 @@ Scoped transport observations add the typed route and logical request and reply 
 | Buttons | The HD500X, PODxt, Workbench and Device Check command inventories below | Other family editor controls and Rig Check |
 | Switches | Shared tuning Enable and Lock and pickup enable, HD500X effect enable offline and individually identified PODxt Live, staged and file stage switches | Other switches and toggles in the family editors and tools |
 | Dials and sliders | Shared tuning fields and neck slider, pickup position and angle, tuner display choice, HD500X slot, index and parameter sliders and individually identified PODxt Live, staged and file stage dials and choices. Live batches correlate queued values, coalescing, dispatch and checked outcomes | Other editor dials and sliders |
-| Device | Device Check consent and stage lifecycle, Variax step 3, and Workbench's automatic Linux/macOS detection and startup operations. Shared Session and checked native transport boundaries supply bounded exchange and cleanup events where the caller installs a trace | Individual USB transfers, optional WinMM candidate diagnostics, scripted Rig Check coverage and owner-run native acceptance |
+| Device | Device Check consent and stage lifecycle, backup and tone consent, picker, workers and checked release, Variax step 3, and Workbench's automatic Linux/macOS detection and startup operations. Shared Session and checked native transport boundaries supply bounded exchange and cleanup events where the caller installs a trace | Individual USB transfers, optional WinMM candidate diagnostics, scripted Rig Check coverage and owner-run native acceptance |
 | PODxt editor and family | Checked and covered-cache recall, current-tone reads, Live entry, Follow, staged Apply and Undo, draft replay, tuner, tone bank and full library, diagnostics reads, and Store. Editor operations correlate typed exchanges and the available route or checked release evidence | Native owner verification and packaged acceptance |
 
 PODxt recall records zero-based Program Change indices. The addressed path records saved-slot evidence from the checked link. A mismatch can include a name-change flag, bounded CC numbers and values with their classification, and opaque offsets with XOR masks. The editor records device-buffer draft provenance after checked release and before attempting continuation. On a retained Linux or macOS receiver, recall records verified cached-slot evidence after channel and edited-state confirmation on that receiver. The separate `retained_route` evidence records the decision to leave the receiver open. If a proposed cache becomes unusable before selection, `cache_unavailable` precedes checked addressed-slot evidence. The correlation contains one Program Change and four global queries. A successful retained selection keeps the descriptor open, so it has no checked-release record. Preset names and draft bytes stay in the editor. Live control values use the existing PODxt encoding and report the verified value after release. Repeated input for an identical pending value adds no queue event.
@@ -136,9 +150,20 @@ The shell's Tools menu records `open_device_check`. Within the Device Check wind
 
 A dispatched stage records `category: "device_check_stage"`, a TRACE `started` phase and one `completed` phase after the worker returns and the existing checked cleanup finishes. Completion carries the bounded stage status, with passed at INFO and stopped at WARN. Consent, the lifecycle pair and any running-window close or restart share an operation ID. The completion describes the original stage even when the window closes or resets immediately afterward. Save picker admission and its outcome share a separate operation ID. Closing the window withdraws pending consent, and quitting during a stage uses the shell's Quit action and preserves any stage completion.
 
-The records omit stage detail strings, report text, paths, device identity, settings and transport payloads. Repaints, disabled widgets and rejected repeat input create no events. Headless frames exercise separate stage Yes and No choices, held-worker close and restart, and report picker success, failure, cancellation and discard. Fake backends verify zero added device requests. Auxiliary backup and tone interactions, Rig Check, and native transport remain separate coverage.
+The records omit stage detail strings, report text, paths, device identity, settings and transport payloads. Repaints, disabled widgets and rejected repeat input create no events. Headless frames exercise separate stage Yes and No choices, held-worker close and restart, and report picker success, failure, cancellation and discard. Fake backends verify zero added device requests. Rig Check and other native transport remain separate coverage.
 
-### PODxt normal editor action inventory
+### Device Check backups and tone actions
+
+The `device_check_aux` category identifies Variax backup, Variax full backup,
+PODxt backup, Try current tone, and Play saved tone. Consent and folder picker
+admission, selection, cancellation, and discard share one operation ID.
+The worker uses a child operation. Its start, observed logical exchanges,
+checked interface or descriptor release, and completion share the child ID.
+When an open fails before acquiring a link, no release is reported. Paths,
+typed-in channel labels, backup metadata, and device or release error text stay
+outside the session log.
+
+## PODxt normal editor action inventory
 
 PODxt UI command records use `control: "podxt_command"` and a closed `podxt_action` identifier. The Live sidebar recall retains its `podxt_channel` identifier and separate channel evidence. Button records describe invocation, including picker admission and cancellation where applicable. Applied and failed records describe the observed outcome. File and Locker open carry the action through parsing and a subsequent unsaved-edits prompt. Exports and local backup verification carry the picker operation through the local result. Widget labels, filenames, tone names, metadata and confirmation text remain outside the log.
 

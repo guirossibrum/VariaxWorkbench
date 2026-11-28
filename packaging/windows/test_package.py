@@ -60,7 +60,8 @@ class PackageTests(unittest.TestCase):
     def smoke_with_report(self, system_results, *, device_outcome="not_available",
                           reason="The Windows connection isn't available in this version yet.",
                           usb_outcome="skipped", audio_outcome="skipped", messages=0,
-                          version="Variax Workbench 0.09 (build 468)", revision=REVISION):
+                          version="Variax Workbench 0.09 (build 468)", revision=REVISION,
+                          log_level="WARN"):
         with tempfile.TemporaryDirectory() as tmp:
             scratch = Path(tmp)
 
@@ -69,6 +70,8 @@ class PackageTests(unittest.TestCase):
                 self.assertEqual(env["XDG_DATA_HOME"], str(scratch / "xdg-data"))
                 if args[1] == "--version":
                     return version
+                if args[1] == "--log-default-level":
+                    return log_level
                 if args[1] == "--catalogue":
                     return "0.1 Computer and operating system\n8.1 Audio device inventory"
                 destination = Path(args[-1])
@@ -112,6 +115,10 @@ class PackageTests(unittest.TestCase):
         verification = self.smoke_with_report(WINDOWS_FIELDS)
         self.assertIn("Variax Workbench 0.09 (build 468)\n", verification)
         self.assertIn(f"Rig Check report revision: {REVISION}\n", verification)
+
+    def test_smoke_refuses_owner_log_level_in_public_package(self):
+        with self.assertRaisesRegex(ValueError, "must default to WARN"):
+            self.smoke_with_report(WINDOWS_FIELDS, log_level="TRACE")
 
     def test_smoke_refuses_unstamped_or_mismatched_workbench(self):
         for build in ("dev", "21", "4680"):

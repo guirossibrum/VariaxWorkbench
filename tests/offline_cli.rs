@@ -81,6 +81,23 @@ fn append_form_chunk(bytes: &mut Vec<u8>, raw_chunk: &[u8]) {
     bytes[4..8].copy_from_slice(&len.to_be_bytes());
 }
 
+#[cfg(feature = "gui")]
+#[test]
+fn gui_log_default_reports_the_compiled_level_without_creating_session_data() {
+    let data = tempfile::tempdir().unwrap();
+    let workbench = env!("CARGO_BIN_EXE_variax-workbench-gui");
+    let output = Command::new(workbench)
+        .arg("--log-default-level")
+        .env("VARIAX_WORKBENCH_DATA_DIR", data.path())
+        .output()
+        .unwrap();
+    assert_eq!(
+        success(output),
+        format!("{}\n", variax_workbench::session_log::DEFAULT_LEVEL.label()),
+    );
+    assert!(data.path().read_dir().unwrap().next().is_none());
+}
+
 #[test]
 fn structured_help_describes_offline_commands_and_build_capabilities() {
     let help = success(cli(["--help"]));

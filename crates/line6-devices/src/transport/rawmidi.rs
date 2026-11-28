@@ -60,6 +60,15 @@ impl RawMidiLink {
         )
     }
 
+    /// Close this legacy link once and report the kernel's result.
+    pub fn finish(self) -> Result<(), RawMidiCloseError> {
+        use crate::session::{Stage, observe_boundary};
+
+        observe_boundary(self.route_class(), Stage::Release, || {
+            attachment::finish_link(self)
+        })
+    }
+
     pub fn open_device(device: PathBuf, path: Path) -> Result<Self, String> {
         use crate::session::{RouteClass, Stage, observe_boundary};
 

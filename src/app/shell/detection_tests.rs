@@ -1421,12 +1421,270 @@ fn full_backup_refuses_a_guitar_replaced_while_the_folder_picker_is_open() {
         BackupChoice::VariaxFull,
         Some(target),
         Some("unused".into()),
+        app.device_check_aux(BackupChoice::VariaxFull, Consent::Yes),
     );
     assert_eq!(
         app.device_check_notice,
         "The verified Variax connection changed. Nothing was sent."
     );
     assert!(app.backup_rx.is_none());
+}
+
+#[cfg(feature = "usb")]
+#[test]
+fn device_check_auxiliary_actions_correlate_consent_picker_wire_and_release() {
+    use line6_devices::family::{podxt, variax};
+    use line6_devices::session::{
+        Link, Path as WirePath, Quiet, Request, RouteClass, Session as WireSession,
+        Stage as WireStage, observe_boundary,
+    };
+    use variax_workbench::podxt_live;
+    use variax_workbench::session_log::{SessionLog, Severity};
+
+    struct Permit;
+    impl line6_devices::gate::GatePolicy for Permit {
+        fn allows(&self, _: line6_devices::gate::Operation) -> bool {
+            true
+        }
+    }
+
+    #[derive(Debug, Default, PartialEq, Eq)]
+    struct Transcript {
+        sent: Vec<Vec<u8>>,
+        waits: Vec<Duration>,
+        pauses: Vec<Duration>,
+    }
+
+    struct StopOnSend {
+        path: WirePath,
+        route: RouteClass,
+        transcript: Transcript,
+        elapsed: Duration,
+        release_failed: bool,
+    }
+
+    impl Link for StopOnSend {
+        fn path(&self) -> WirePath {
+            self.path
+        }
+        fn route_class(&self) -> RouteClass {
+            self.route
+        }
+        fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+            self.transcript.sent.push(bytes.to_vec());
+            Err("private device error 330".into())
+        }
+        fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
+            self.transcript.waits.push(wait);
+            self.elapsed += wait;
+            Ok(None)
+        }
+        fn elapsed(&self) -> Duration {
+            self.elapsed
+        }
+        fn pause(&mut self, duration: Duration) {
+            self.transcript.pauses.push(duration);
+            self.elapsed += duration;
+        }
+    }
+
+    fn replay(action: DeviceCheckAuxAction, channel: &str) -> Transcript {
+        use DeviceCheckAuxAction as Action;
+        let (first, path, route) = match action.endpoint() {
+            variax_workbench::session_log::Endpoint::Variax => (
+                variax::VariaxRequest::Identity.bytes(),
+                variax::VariaxRequest::Identity.path(),
+                RouteClass::LinuxVariaxViaPodxtUsb,
+            ),
+            _ => (
+                podxt::PodxtRequest::Identity.bytes(),
+                podxt::PodxtRequest::Identity.path(),
+                RouteClass::LinuxPodxtRawMidi,
+            ),
+        };
+        let mut link = StopOnSend {
+            path,
+            route,
+            transcript: Transcript::default(),
+            elapsed: Duration::ZERO,
+            release_failed: action == Action::VariaxFullBackup,
+        };
+        let mut quiet = Quiet;
+        let mut session = WireSession::new(&mut link, &Permit, &mut quiet);
+        let read = match action {
+            Action::VariaxBackup => variax::read_library(&mut session, |_| {}).map(|_| ()),
+            Action::VariaxFullBackup => {
+                variax::backup::read_full_library_in_session(&mut session, || false, |_| {})
+                    .map(|_| ())
+            }
+            Action::PodxtBackup => {
+                assert!(podxt::read_packs(&mut session).is_err());
+                podxt::read_library(&mut session, &podxt::BankKind::ALL, |_| {}).map(|_| ())
+            }
+            Action::TryCurrentTone => {
+                podxt_live::live_settings_test(&mut session, &podxt_live::device_check_targets())
+                    .map(|_| ())
+            }
+            Action::PlaySavedTone => {
+                let target = podxt_live::parse_channel(channel).unwrap();
+                podxt_live::switch_channel(&mut session, target, None, false, |_| {}).map(|_| ())
+            }
+        };
+        assert!(read.is_err());
+        let release = observe_boundary(route, WireStage::Release, || {
+            if link.release_failed {
+                Err("private release error 330")
+            } else {
+                Ok(())
+            }
+        });
+        assert_eq!(release.is_err(), link.release_failed);
+        let sends = if action == Action::PodxtBackup { 2 } else { 1 };
+        assert_eq!(link.transcript.sent, vec![first; sends]);
+        link.transcript
+    }
+
+    let (ctx, mut app, source) = fixture();
+    source.usb(true, false);
+    tick(&ctx, &mut app);
+    let relay = app.detection.as_ref().unwrap().attachment_key("8-2.1");
+    source.guitar(relay);
+    tick(&ctx, &mut app);
+    assert!(app.verified_backup_guitar().is_some());
+
+    let root = tempfile::tempdir().unwrap();
+    let (log, guard) = SessionLog::open(Some(root.path().join("logs")), Severity::Trace);
+    app.session_log_panel.use_log(log.clone());
+    app.dialogs = Box::new(FakeDialogs {
+        folder: [
+            None,
+            Some(root.path().join("private backup folder 330")),
+            Some(root.path().join("private backup folder 330")),
+            Some(root.path().join("private backup folder 330")),
+        ]
+        .into(),
+        ..Default::default()
+    });
+
+    app.device_check_aux(BackupChoice::Variax, Consent::No);
+    app.start_backup(&ctx, BackupChoice::Variax);
+    app.poll_picker(&ctx);
+    assert!(app.backup_rx.is_none());
+
+    for choice in [
+        BackupChoice::Variax,
+        BackupChoice::VariaxFull,
+        BackupChoice::Podxt,
+    ] {
+        let baseline = replay(choice.into(), "");
+        app.device_check_backup_fixture = Some(Box::new(move |choice| {
+            assert_eq!(replay(choice.into(), ""), baseline);
+            Err("private backup result 330".into())
+        }));
+        app.start_backup(&ctx, choice);
+        app.poll_picker(&ctx);
+        assert!(app.backup_rx.is_some());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app.backup_rx.is_some() {
+            assert!(Instant::now() < deadline, "fake backup did not finish");
+            frame(&ctx, &mut app, vec![]);
+            std::thread::yield_now();
+        }
+    }
+    app.tone_channel = "32D".into();
+    for choice in [ToneChoice::Try, ToneChoice::Channel] {
+        let baseline = replay(choice.into(), "32D");
+        app.device_check_tone_fixture = Some(Box::new(move |choice, channel| {
+            assert_eq!(channel, "32D");
+            assert_eq!(replay(choice.into(), &channel), baseline);
+            Err("private tone result 330".into())
+        }));
+        app.start_tone(choice);
+        assert!(app.tone_rx.is_some());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app.tone_rx.is_some() {
+            assert!(Instant::now() < deadline, "fake tone did not finish");
+            frame(&ctx, &mut app, vec![]);
+            std::thread::yield_now();
+        }
+    }
+    drop(guard);
+    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let records: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let aux: Vec<_> = records
+        .iter()
+        .filter(|r| r["category"] == "device_check_aux")
+        .collect();
+    assert_eq!(aux[0]["phase"], "consent");
+    assert_eq!(aux[0]["choice"], "no");
+    assert_eq!(aux[0]["disposition"], "cancelled");
+    assert_eq!(aux[3]["phase"], "picker_result");
+    assert_eq!(aux[3]["disposition"], "cancelled");
+    assert_eq!(aux[1]["operation"], aux[3]["operation"]);
+
+    let mut phases = aux[4..].iter();
+    for (action, backup, sends, release) in [
+        ("variax_backup", true, 1, "Succeeded"),
+        ("variax_full_backup", true, 1, "Failed"),
+        ("podxt_backup", true, 2, "Succeeded"),
+        ("try_current_tone", false, 1, "Succeeded"),
+        ("play_saved_tone", false, 1, "Succeeded"),
+    ] {
+        let consent = *phases.next().unwrap();
+        assert_eq!(consent["phase"], "consent");
+        assert_eq!(consent["choice"], "yes");
+        assert_eq!(consent["action"], action);
+        assert!(consent.get("parent_operation").is_none());
+        if backup {
+            for (phase, disposition) in [
+                ("picker_admission", "queued"),
+                ("picker_result", "accepted"),
+            ] {
+                let picker = phases.next().unwrap();
+                assert_eq!(picker["phase"], phase);
+                assert_eq!(picker["disposition"], disposition);
+                assert_eq!(picker["operation"], consent["operation"]);
+            }
+        }
+        let started = *phases.next().unwrap();
+        let done = *phases.next().unwrap();
+        assert_eq!(started["phase"], "worker_started");
+        assert_eq!(done["phase"], "worker_completed");
+        assert_eq!(done["disposition"], "failed");
+        assert_eq!(started["parent_operation"], consent["operation"]);
+        assert_eq!(done["operation"], started["operation"]);
+        assert_eq!(done["action"], action);
+        let between = records
+            .iter()
+            .skip_while(|r| !std::ptr::eq(*r, started))
+            .skip(1)
+            .take_while(|r| !std::ptr::eq(*r, done))
+            .filter(|r| r["operation"] == started["operation"] && r["category"] == "transport")
+            .collect::<Vec<_>>();
+        assert_eq!(
+            between
+                .iter()
+                .filter(|r| {
+                    r["observation"]["stage"] == "Send" && r["observation"]["outcome"] == "Failed"
+                })
+                .count(),
+            sends
+        );
+        assert_eq!(between.last().unwrap()["observation"]["stage"], "Release");
+        assert_eq!(between.last().unwrap()["observation"]["outcome"], release);
+        assert!(
+            between
+                .iter()
+                .all(|r| r["parent_operation"] == consent["operation"])
+        );
+    }
+    assert!(phases.next().is_none());
+    for private in ["private", "32D", "8-2.1"] {
+        assert!(!text.contains(private));
+    }
 }
 
 #[test]
