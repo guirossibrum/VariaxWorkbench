@@ -187,16 +187,32 @@ pub(super) struct DeviceTab {
     pub connection: Connection,
     disconnected_at: Option<u64>,
     pub reconnected_with_edits: bool,
+    reused_session_library: bool,
+    #[cfg(feature = "usb")]
+    pub defer_variax_follow: bool,
 }
 
 impl DeviceTab {
-    fn present(device: DetectedDevice, reconnected_with_edits: bool) -> Self {
+    fn present(
+        device: DetectedDevice,
+        reconnected_with_edits: bool,
+        reused_session_library: bool,
+    ) -> Self {
         Self {
             device,
             connection: Connection::Present,
             disconnected_at: None,
             reconnected_with_edits,
+            reused_session_library,
+            #[cfg(feature = "usb")]
+            defer_variax_follow: false,
         }
+    }
+
+    /// The editor may reuse its RAM library as a source of channel choices.
+    /// Live operations still need fresh evidence for this attachment.
+    pub fn reuses_session_library(&self) -> bool {
+        self.reused_session_library && self.verified_attachment().is_some()
     }
 
     /// Linux bus/port path and current USB address for a verified live tab.
@@ -248,13 +264,40 @@ pub(super) struct TabEntry {
     pub file: Option<PathBuf>,
     pub device: Option<DeviceTab>,
     pub editor: Box<dyn FamilyTab>,
-    pub connection_library_complete: bool,
+    session_library: Option<(DeviceKey, &'static str)>,
     pub closing: bool,
 }
 
 impl TabEntry {
     pub fn has_session_library(&self) -> bool {
-        self.connection_library_complete || self.editor.has_session_library()
+        self.session_library.is_some() || self.editor.has_session_library()
+    }
+
+    pub fn remember_connection_library(&mut self) {
+        if let Some(device) = self.device.as_ref()
+            && device.connection == Connection::Present
+            && let DeviceSupport::Verified(firmware) = device.device.support
+        {
+            self.session_library = Some((device.device.key.clone(), firmware));
+        }
+    }
+
+    pub fn reuses_library(&self, device: &DetectedDevice) -> bool {
+        self.session_library
+            .as_ref()
+            .is_some_and(|(key, firmware)| {
+                key.same_session_route(&device.key)
+                    && device.support == DeviceSupport::Verified(firmware)
+            })
+    }
+
+    fn observe_library_identity(&mut self, device: &DetectedDevice) {
+        if device.pod_warning.is_some()
+            || matches!(device.support, DeviceSupport::UnverifiedGuitarFirmware(_))
+        {
+            // Conflicting identity evidence makes the earlier library history.
+            self.session_library = None;
+        }
     }
 
     pub fn title(&self) -> String {
@@ -320,7 +363,7 @@ impl Tabs {
             file,
             device: None,
             editor,
-            connection_library_complete: false,
+            session_library: None,
             closing: false,
         });
         Ok(id)
@@ -342,7 +385,8 @@ impl Tabs {
         }
         if let Some(mut entry) = self.parked.remove(&device.key) {
             self.dismissed.remove(&device.key);
-            entry.device = Some(DeviceTab::present(device, false));
+            let reuse = entry.reuses_library(&device);
+            entry.device = Some(DeviceTab::present(device, false, reuse));
             let id = entry.id;
             self.entries.push(entry);
             self.active = Some(id);
@@ -356,7 +400,7 @@ impl Tabs {
         let id = self.open(family, defaults, TabSource::New)?;
         self.dismissed.remove(&device.key);
         let entry = self.entries.last_mut().expect("the device tab just opened");
-        entry.device = Some(DeviceTab::present(device, false));
+        entry.device = Some(DeviceTab::present(device, false, false));
         Ok((id, true))
     }
 
@@ -420,7 +464,8 @@ impl Tabs {
             .map(|device| (device.key.clone(), device))
             .collect();
         self.dismissed.retain(|key| remaining.contains_key(key));
-        self.parked.retain(|key, _| remaining.contains_key(key));
+        self.parked
+            .retain(|key, entry| remaining.contains_key(key) || entry.session_library.is_some());
         for entry in &mut self.entries {
             let Some(device) = &mut entry.device else {
                 continue;
@@ -431,6 +476,15 @@ impl Tabs {
             if let Some(present) = remaining.remove(&device.device.key) {
                 device.device = present;
                 device.connection = Connection::Present;
+                if device.device.pod_warning.is_some()
+                    || matches!(
+                        device.device.support,
+                        DeviceSupport::UnverifiedGuitarFirmware(_)
+                    )
+                {
+                    entry.session_library = None;
+                    device.reused_session_library = false;
+                }
             } else {
                 // Keep the editor instance, including any uncommitted input the
                 // family keeps outside its applied dirty state.
@@ -438,11 +492,38 @@ impl Tabs {
                 device.connection = Connection::Disconnected;
                 device.disconnected_at = Some(self.disconnect_sequence);
                 device.reconnected_with_edits = false;
+                device.reused_session_library = false;
             }
         }
         for (key, device) in remaining {
             if self.dismissed.contains(&key) {
                 continue;
+            }
+            // An explicitly closed editor stays closed on the same
+            // attachment. A verified return can recover a parked RAM library.
+            let parked = self.parked.iter().find_map(|(previous, entry)| {
+                (previous != &key && previous.same_session_route(&key))
+                    .then_some((previous.clone(), entry.reuses_library(&device)))
+            });
+            if let Some((previous, reuse)) = parked {
+                if reuse {
+                    let mut entry = self
+                        .parked
+                        .remove(&previous)
+                        .expect("matched parked editor");
+                    entry.device = Some(DeviceTab::present(device, false, true));
+                    self.entries.push(entry);
+                    continue;
+                }
+                if matches!(
+                    device.support,
+                    DeviceSupport::IdentityPending | DeviceSupport::PresenceUncertain
+                ) {
+                    continue;
+                }
+                if let Some(entry) = self.parked.get_mut(&previous) {
+                    entry.observe_library_identity(&device);
+                }
             }
             let recent = self
                 .entries
@@ -452,9 +533,13 @@ impl Tabs {
                     if entry.closing || previous.device.key.family_id != key.family_id {
                         return None;
                     }
-                    Some((previous.disconnected_at?, entry))
+                    let same_route = previous.device.key.same_session_route(&key);
+                    if !same_route && entry.has_session_library() {
+                        return None;
+                    }
+                    Some(((same_route, previous.disconnected_at?), entry))
                 })
-                .max_by_key(|(sequence, _)| *sequence);
+                .max_by_key(|(priority, _)| *priority);
             if let Some((_, entry)) = recent {
                 let with_edits = match device.support {
                     DeviceSupport::Verified(_) | DeviceSupport::FileEditingOnly => {
@@ -464,7 +549,9 @@ impl Tabs {
                     // Keep the old tab offline while an automatic identity is pending.
                     _ => continue,
                 };
-                entry.device = Some(DeviceTab::present(device, with_edits));
+                entry.observe_library_identity(&device);
+                let reuse = entry.reuses_library(&device);
+                entry.device = Some(DeviceTab::present(device, with_edits, reuse));
                 continue;
             }
             let active = self.active;

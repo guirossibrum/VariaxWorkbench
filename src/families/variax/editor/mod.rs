@@ -227,6 +227,11 @@ pub(super) struct VariaxEditor {
 }
 
 impl VariaxEditor {
+    #[cfg(test)]
+    pub(in crate::editor) fn fixture_selection(&self) -> Option<(usize, usize)> {
+        self.document.as_ref()?.selection()
+    }
+
     fn new(defaults: &EditorDefaults) -> Self {
         let (artwork, error) = preferences::startup_artwork(defaults);
         Self {
@@ -1411,7 +1416,14 @@ impl FamilyTab for VariaxEditor {
             // Apply any queued disconnect before accepting a completed download.
             self.observe_follow(ctx);
             #[cfg(test)]
-            self.start_automatic_download();
+            if ctx
+                .data(|data| data.get_temp::<bool>(egui::Id::new("test-shell-variax-download")))
+                .unwrap_or(false)
+            {
+                refresh::tests::allow_fake_automatic_download(self);
+            } else {
+                self.start_automatic_download();
+            }
             self.poll_refresh(ctx);
             self.advance_follow(ctx);
             self.poll_edit_buffer(ctx);

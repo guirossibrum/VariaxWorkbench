@@ -1,5 +1,5 @@
-//! One exact Linux receiver can serve one pending foreground operation.
-//! The worker keeps the rig lease until it has checked descriptor release.
+//! One exact Linux receiver serializes passive MIDI and foreground work.
+//! The worker retains the same rig lease through checked descriptor release.
 use super::AttachmentKey;
 use super::notice::{self, Notice, PodxtProgram, SaveListener};
 use line6_devices::{
@@ -14,18 +14,40 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, SyncSender},
     },
+    thread,
     time::{Duration, Instant},
 };
 
 type MidiSession<'a, 'link> = Session<'a, &'link mut dyn Link>;
-type Complete = Box<dyn FnOnce(Release)>;
-type Work = Box<dyn FnOnce(Option<MidiSession<'_, '_>>) -> Complete + Send>;
+type Complete = Box<dyn FnOnce(CompletionBoundary)>;
+type Run =
+    Box<dyn FnOnce(Option<(&mut MidiSession<'_, '_>, &SaveListener)>) -> (Complete, bool) + Send>;
+
+struct Work {
+    monitor_input: bool,
+    run: Run,
+}
+
 type Offer = (AttachmentKey, SyncSender<Work>);
+type WorkResult<T> = mpsc::Receiver<Option<Result<T, String>>>;
+
+pub(in crate::editor) enum AfterExchange<T> {
+    Retain(T),
+    Release(T),
+}
 
 #[derive(Debug, Default)]
 pub(in crate::editor) struct Dispatch {
     offer: Mutex<Option<Offer>>,
     program: Mutex<Option<PodxtProgram>>,
+    presence: Mutex<Option<PresenceMailbox>>,
+}
+
+#[derive(Debug)]
+struct PresenceMailbox {
+    attachment: AttachmentKey,
+    last: Option<Notice>,
+    events: Vec<Notice>,
 }
 
 impl Dispatch {
@@ -38,48 +60,179 @@ impl Dispatch {
         log: Option<variax_workbench::session_log::Operation>,
         run: impl FnOnce(&mut MidiSession<'_, '_>) -> Result<T, String> + Send + 'static,
     ) -> Option<Result<T, String>> {
-        let mut offer = self.offer.lock().expect("ordered PODxt offer");
-        if offer.as_ref().is_none_or(|(key, _)| key != attachment) {
-            return None;
-        }
-        let (_, send) = offer.take().expect("matching PODxt offer");
-        let (result, receive) = mpsc::channel();
-        let work = Box::new(move |session: Option<MidiSession<'_, '_>>| -> Complete {
-            let outcome = session.map(|session| {
-                let mut quiet = Quiet;
-                let mut operation = log.clone();
-                let logger: &mut dyn line6_devices::session::Log =
-                    operation.as_mut().map_or(&mut quiet, |log| log);
-                run(&mut session.continue_with(&Foreground(policy), logger))
-            });
-            Box::new(move |release| {
-                if outcome.is_some()
-                    && let Some(log) = log
-                {
-                    log.checked_release(release.result.is_ok(), release.elapsed);
-                }
-                let outcome = match (outcome, release.result.and(release.continuity)) {
-                    (outcome, Ok(())) => outcome,
-                    (Some(Err(error)), Err(terminal)) => Some(Err(format!("{error} {terminal}"))),
-                    (_, Err(terminal)) => Some(Err(terminal)),
-                };
-                let _ = result.send(outcome);
-            })
+        let (work, receive) = Self::work(false, policy, log, |session, _| {
+            run(session).map(AfterExchange::Release)
         });
-        if send.try_send(work).is_err() {
-            return None;
+        self.send_and_receive(attachment, work, receive, Duration::ZERO, || false)
+    }
+
+    /// Retain the descriptor on a successful exchange. The listener passed
+    /// to the callback owns this session's exact save observation window.
+    pub(in crate::editor) fn submit_retained<T: Send + 'static>(
+        &self,
+        attachment: &AttachmentKey,
+        policy: impl GatePolicy + Send + 'static,
+        log: Option<variax_workbench::session_log::Operation>,
+        await_offer: Duration,
+        cancelled: impl Fn() -> bool,
+        run: impl FnOnce(&mut MidiSession<'_, '_>, &SaveListener) -> Result<AfterExchange<T>, String>
+        + Send
+        + 'static,
+    ) -> Option<Result<T, String>> {
+        let (work, receive) = Self::work(true, policy, log, run);
+        self.send_and_receive(attachment, work, receive, await_offer, cancelled)
+    }
+
+    fn work<T: Send + 'static>(
+        monitor_input: bool,
+        policy: impl GatePolicy + Send + 'static,
+        log: Option<variax_workbench::session_log::Operation>,
+        run: impl FnOnce(&mut MidiSession<'_, '_>, &SaveListener) -> Result<AfterExchange<T>, String>
+        + Send
+        + 'static,
+    ) -> (Work, WorkResult<T>) {
+        let (result, receive) = mpsc::channel();
+        let run = Box::new(
+            move |active: Option<(&mut MidiSession<'_, '_>, &SaveListener)>| {
+                let outcome = active.map(|(session, saves)| {
+                    let mut quiet = Quiet;
+                    let mut operation = log.clone();
+                    let logger: &mut dyn line6_devices::session::Log =
+                        operation.as_mut().map_or(&mut quiet, |log| log);
+                    session.exchange(&Foreground(policy), logger, |exchange| run(exchange, saves))
+                });
+                let retain = matches!(&outcome, Some(Ok(AfterExchange::Retain(_))));
+                let outcome = outcome.map(|result| {
+                    result.map(|after| match after {
+                        AfterExchange::Retain(value) | AfterExchange::Release(value) => value,
+                    })
+                });
+                let complete: Complete = Box::new(move |boundary| {
+                    let checked = match boundary {
+                        CompletionBoundary::Retained => Ok(()),
+                        CompletionBoundary::Released(release) => {
+                            if outcome.is_some()
+                                && let Some(log) = log
+                            {
+                                log.checked_release(release.result.is_ok(), release.elapsed);
+                            }
+                            release.result.and(release.continuity)
+                        }
+                    };
+                    let outcome = match (outcome, checked) {
+                        (outcome, Ok(())) => outcome,
+                        (Some(Err(error)), Err(terminal)) => {
+                            Some(Err(format!("{error} {terminal}")))
+                        }
+                        (_, Err(terminal)) => Some(Err(terminal)),
+                    };
+                    let _ = result.send(outcome);
+                });
+                (complete, retain)
+            },
+        );
+        (Work { monitor_input, run }, receive)
+    }
+
+    fn send_and_receive<T>(
+        &self,
+        attachment: &AttachmentKey,
+        work: Work,
+        receive: WorkResult<T>,
+        await_offer: Duration,
+        cancelled: impl Fn() -> bool,
+    ) -> Option<Result<T, String>> {
+        let deadline = Instant::now() + await_offer;
+        loop {
+            if cancelled() {
+                return None;
+            }
+            {
+                let mut offer = self.offer.lock().expect("ordered PODxt offer");
+                if offer.as_ref().is_some_and(|(key, _)| key == attachment) {
+                    let (_, send) = offer.take().expect("matching PODxt offer");
+                    send.try_send(work).ok()?;
+                    break;
+                }
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(20));
         }
-        drop(offer);
         receive.recv().unwrap_or_else(|_| {
             Some(Err(
-                "The shared PODxt receiver stopped before checking release.".into(),
+                "The shared PODxt receiver stopped before validating the operation.".into(),
             ))
         })
+    }
+
+    fn advertise(&self, attachment: &AttachmentKey, send: &SyncSender<Work>) {
+        *self.offer.lock().expect("ordered PODxt offer") = Some((attachment.clone(), send.clone()));
     }
 
     pub(super) fn clear(&self) {
         self.withdraw();
         self.take_program();
+        self.presence.lock().expect("ordered VDI presence").take();
+    }
+
+    fn register_presence(&self, attachment: &AttachmentKey, saves: &SaveListener) {
+        let mut mailbox = self.presence.lock().expect("ordered VDI presence");
+        if saves.covers_stream()
+            && mailbox
+                .as_ref()
+                .is_none_or(|prior| prior.attachment != *attachment)
+        {
+            *mailbox = Some(PresenceMailbox {
+                attachment: attachment.clone(),
+                last: None,
+                events: Vec::new(),
+            });
+        }
+    }
+
+    pub(super) fn take_presence(&self, attachment: &AttachmentKey) -> Vec<Notice> {
+        self.presence
+            .lock()
+            .expect("ordered VDI presence")
+            .as_mut()
+            .filter(|mailbox| mailbox.attachment == *attachment)
+            .map(|mailbox| std::mem::take(&mut mailbox.events))
+            .unwrap_or_default()
+    }
+
+    fn publish_presence(
+        &self,
+        attachment: &AttachmentKey,
+        notice: Notice,
+        saves: &SaveListener,
+        revoke: &dyn Fn(Notice),
+    ) {
+        const MAX_PENDING_PRESENCE: usize = 64;
+        let mut mailbox = self.presence.lock().expect("ordered VDI presence");
+        let Some(mailbox) = mailbox
+            .as_mut()
+            .filter(|mailbox| mailbox.attachment == *attachment)
+        else {
+            return;
+        };
+        if !saves.covers_stream() || mailbox.last == Some(notice) {
+            return;
+        }
+        // Interface 1 must see a physical boundary before the UI can
+        // consume the notice and register a newly verified guitar.
+        revoke(notice);
+        if mailbox.events.len() == MAX_PENDING_PRESENCE {
+            // The detection thread can no longer account for the sequence.
+            // Retire this stream and let the checked watcher rediscover it.
+            mailbox.events.clear();
+            mailbox.last = None;
+            saves.gap();
+            return;
+        }
+        mailbox.last = Some(notice);
+        mailbox.events.push(notice);
     }
 
     fn withdraw(&self) {
@@ -95,6 +248,20 @@ impl Dispatch {
         if saves.covers_stream() {
             *latest = Some(program);
         }
+    }
+}
+
+pub(in crate::editor) struct Companion<Serve, Stop, Presence> {
+    pub serve: Serve,
+    pub stop: Stop,
+    pub presence: Presence,
+}
+
+struct OnDrop<'a>(&'a dyn Fn());
+
+impl Drop for OnDrop<'_> {
+    fn drop(&mut self) {
+        (self.0)();
     }
 }
 
@@ -114,7 +281,7 @@ impl GatePolicy for Passive {
     }
 }
 
-// Keep the capability limited to playing-tone reads and ordinary recall,
+// Limit the descriptor to PODxt reads and channel recall,
 // even if another caller supplies a policy with more operations open.
 struct Foreground<P>(P);
 
@@ -136,6 +303,7 @@ struct Observe<'a> {
     saves: &'a SaveListener,
     dispatch: &'a Dispatch,
     passive: Cell<bool>,
+    forward_presence: Option<(&'a AttachmentKey, &'a dyn Fn(Notice))>,
     presence: RefCell<Vec<Notice>>,
 }
 
@@ -158,6 +326,11 @@ impl ReceiveObserver for Observe<'_> {
             }
             Event::Sysex(frame) => match notice::decode(frame) {
                 Some(Ok(notice)) => {
+                    if let Some((attachment, revoke)) = self.forward_presence {
+                        self.dispatch
+                            .publish_presence(attachment, notice, self.saves, revoke);
+                        return;
+                    }
                     let mut presence = self.presence.borrow_mut();
                     if presence.last() != Some(&notice) {
                         presence.push(notice);
@@ -177,6 +350,11 @@ impl ReceiveObserver for Observe<'_> {
     }
 }
 
+enum CompletionBoundary {
+    Retained,
+    Released(Release),
+}
+
 struct Release {
     result: Result<(), String>,
     elapsed: Duration,
@@ -191,22 +369,164 @@ pub(super) struct Receiver<'a> {
 }
 
 impl Receiver<'_> {
-    /// Consume the shared descriptor once so success is private until checked
-    /// release, including when the passive lease yields to Variax.
+    /// Own the descriptor across retained exchanges, then close it before
+    /// handing the rig back. Ordinary work is acknowledged after checked close.
+    #[cfg(test)]
     pub(super) fn run<L: Link>(
+        self,
+        link: L,
+        cancelled: impl Fn() -> bool,
+        yield_requested: impl Fn() -> bool,
+        revalidate: impl Fn() -> Result<(), String>,
+        finish: impl FnOnce(L) -> Result<(), String>,
+    ) -> Vec<Notice> {
+        self.run_with_idle(link, cancelled, yield_requested, revalidate, finish, || {
+            Ok(false)
+        })
+    }
+
+    /// A checked idle job may use the existing rig lease while this exact
+    /// descriptor stays open. The caller decides when it is due and reports
+    /// whether it ran. Revalidate the attachment and sample any enabled input
+    /// loss counter before accepting more work through the retained observer.
+    #[cfg(test)]
+    pub(super) fn run_with_idle<L: Link>(
+        self,
+        link: L,
+        cancelled: impl Fn() -> bool,
+        yield_requested: impl Fn() -> bool,
+        revalidate: impl Fn() -> Result<(), String>,
+        finish: impl FnOnce(L) -> Result<(), String>,
+        idle: impl FnMut() -> Result<bool, String>,
+    ) -> Vec<Notice> {
+        self.pump(
+            link,
+            cancelled,
+            yield_requested,
+            revalidate,
+            finish,
+            (None, idle),
+        )
+    }
+
+    /// Drive ALSA on the current thread and run interface 1 on a child
+    /// scoped to the caller's rig lease. Checked completion waits for both
+    /// finalizers. A live shared exchange can acknowledge without a close.
+    pub(super) fn run_scoped<L: Link>(
+        self,
+        link: L,
+        cancelled: impl Fn() -> bool + Sync,
+        yield_requested: impl Fn() -> bool,
+        revalidate: impl Fn() -> Result<(), String>,
+        finish: impl FnOnce(L) -> Result<(), String>,
+        companion: Companion<
+            impl FnOnce(&dyn Fn() -> bool) -> Result<(), String> + Send,
+            impl Fn(),
+            impl Fn(Notice),
+        >,
+    ) -> Result<(), String> {
+        if cancelled() || yield_requested() || revalidate().is_err() {
+            (companion.stop)();
+            return self.close_unstarted(link, finish);
+        }
+
+        let stop_child = AtomicBool::new(false);
+        let child_finished = AtomicBool::new(false);
+        let saves = self.saves;
+        thread::scope(|scope| {
+            let child_finished = &child_finished;
+            let stopping_child = || cancelled() || stop_child.load(Ordering::Acquire);
+            let stop = || {
+                stop_child.store(true, Ordering::Release);
+                (companion.stop)();
+            };
+            let _stop_on_drop = OnDrop(&stop);
+            let child = thread::Builder::new()
+                .name("variax-companion".into())
+                .spawn_scoped(scope, move || {
+                    let ended = || {
+                        // A terminal or panicked companion cannot leave live
+                        // proof visible to an already queued UI completion.
+                        saves.gap();
+                        child_finished.store(true, Ordering::Release);
+                    };
+                    let _ended_on_drop = OnDrop(&ended);
+                    let result = (companion.serve)(&stopping_child);
+                    if result.is_ok() && !stopping_child() {
+                        return Err(
+                            "The Variax companion stopped before its owner requested shutdown."
+                                .into(),
+                        );
+                    }
+                    result
+                });
+            let child = match child {
+                Ok(child) => child,
+                Err(error) => {
+                    eprintln!("Could not start the shared Variax worker: {error}");
+                    return self.close_unstarted(link, finish);
+                }
+            };
+            let mut release = Ok(());
+            self.pump(
+                link,
+                || cancelled() || child_finished.load(Ordering::Acquire),
+                yield_requested,
+                revalidate,
+                |link| {
+                    stop();
+                    let guitar = child.join().unwrap_or_else(|_| {
+                        Err("The Variax companion panicked during ownership.".into())
+                    });
+                    let podxt = finish(link);
+                    release = match (guitar, podxt) {
+                        (Err(guitar), Err(podxt)) => Err(format!("{guitar} {podxt}")),
+                        (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
+                        (Ok(()), Ok(())) => Ok(()),
+                    };
+                    release.clone()
+                },
+                (Some(&companion.presence), || Ok(false)),
+            );
+            release
+        })
+    }
+
+    fn close_unstarted<L>(
+        &self,
+        link: L,
+        finish: impl FnOnce(L) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.saves.gap();
+        let result = finish(link);
+        if result.is_err() {
+            self.pending_reply.store(true, Ordering::Release);
+        }
+        result
+    }
+
+    fn pump<L: Link>(
         self,
         mut link: L,
         cancelled: impl Fn() -> bool,
         yield_requested: impl Fn() -> bool,
         revalidate: impl Fn() -> Result<(), String>,
         finish: impl FnOnce(L) -> Result<(), String>,
+        (forward_presence, mut idle): (
+            Option<&dyn Fn(Notice)>,
+            impl FnMut() -> Result<bool, String>,
+        ),
     ) -> Vec<Notice> {
         let stopping = || cancelled() || yield_requested();
         let _withdraw = Withdraw(self.dispatch);
+        if forward_presence.is_some() {
+            self.dispatch.register_presence(self.attachment, self.saves);
+        }
         let observe = Observe {
             saves: self.saves,
             dispatch: self.dispatch,
             passive: Cell::new(true),
+            forward_presence: forward_presence.map(|callback| (self.attachment, callback)),
             presence: RefCell::default(),
         };
         let mut quiet = Quiet;
@@ -214,14 +534,9 @@ impl Receiver<'_> {
             .with_receive_observer(&observe);
         session.log_packets = false;
         let (send, receive) = mpsc::sync_channel(1);
+        if !stopping() && self.saves.covers_stream() && !self.pending_reply.load(Ordering::Acquire)
         {
-            let mut offer = self.dispatch.offer.lock().expect("ordered PODxt offer");
-            if !stopping()
-                && self.saves.covers_stream()
-                && !self.pending_reply.load(Ordering::Acquire)
-            {
-                *offer = Some((self.attachment.clone(), send));
-            }
+            self.dispatch.advertise(self.attachment, &send);
         }
 
         let (complete, continuity) = loop {
@@ -236,20 +551,34 @@ impl Receiver<'_> {
                     || stopping()
                     || !self.saves.covers_stream()
                     || self.pending_reply.load(Ordering::Acquire)
+                    || work.monitor_input && session.monitor_receive_continuity().is_err()
                 {
                     session.receive_gap();
-                    break (Some(work(None)), admission);
+                    break (Some((work.run)(None).0), admission);
                 }
                 observe.passive.set(false);
-                let complete = work(Some(session));
-                // A Variax request waits for the current transaction. A
-                // revoked attachment cannot publish an otherwise good result.
+                let (complete, retain) = (work.run)(Some((&mut session, self.saves)));
+                // A revoked attachment cannot publish an otherwise good result.
                 let continuity = if cancelled() || !self.saves.is_current() {
                     Err("The shared PODxt attachment was revoked.".into())
                 } else {
                     revalidate()
                 };
-                break (Some(complete), continuity);
+                if !retain || continuity.is_err() {
+                    break (Some(complete), continuity);
+                }
+                if stopping()
+                    || !self.saves.covers_stream()
+                    || !observe.presence.borrow().is_empty()
+                    || self.pending_reply.load(Ordering::Acquire)
+                    || session.monitor_receive_continuity().is_err()
+                {
+                    break (Some(complete), Err("PODxt receive coverage ended before confirmation. Read the playing tone again.".into()));
+                }
+                observe.passive.set(true);
+                self.dispatch.advertise(self.attachment, &send);
+                complete(CompletionBoundary::Retained);
+                continue;
             }
             match session.poll(Duration::from_millis(20)) {
                 Ok(Some(events)) => {
@@ -269,11 +598,24 @@ impl Receiver<'_> {
                     break (None, Ok(()));
                 }
             }
+            if !stopping() && self.saves.covers_stream() {
+                let checked = idle().and_then(|ran| {
+                    if ran {
+                        session.check_receive_continuity()?;
+                        revalidate()?;
+                    }
+                    Ok(())
+                });
+                if let Err(error) = checked {
+                    session.receive_gap();
+                    break (None, Err(error));
+                }
+            }
         };
         self.dispatch.withdraw();
         // A submission can race the last passive read. Reject it only after
         // releasing the rig descriptor, so fallback cannot overtake cleanup.
-        let complete = complete.or_else(|| receive.try_recv().ok().map(|work| work(None)));
+        let complete = complete.or_else(|| receive.try_recv().ok().map(|work| (work.run)(None).0));
         self.release(
             link,
             finish,
@@ -299,11 +641,11 @@ impl Receiver<'_> {
         }
         let released = result.is_ok() && continuity.is_ok();
         if let Some(complete) = complete {
-            complete(Release {
+            complete(CompletionBoundary::Released(Release {
                 result,
                 elapsed: started.elapsed(),
                 continuity,
-            });
+            }));
         }
         if released { notices } else { Vec::new() }
     }
@@ -323,6 +665,27 @@ pub(in crate::editor) fn run_fixture<L: Link>(
     yield_requested: impl Fn() -> bool,
     finish: impl FnOnce(L) -> Result<(), String>,
 ) {
+    run_fixture_with_idle(
+        attachment,
+        ingress,
+        pending_reply,
+        link,
+        yield_requested,
+        finish,
+        || Ok(false),
+    );
+}
+
+#[cfg(test)]
+pub(in crate::editor) fn run_fixture_with_idle<L: Link>(
+    attachment: &AttachmentKey,
+    ingress: &std::sync::Arc<super::PodxtSaveIngress>,
+    pending_reply: &AtomicBool,
+    link: L,
+    yield_requested: impl Fn() -> bool,
+    finish: impl FnOnce(L) -> Result<(), String>,
+    idle: impl FnMut() -> Result<bool, String>,
+) {
     let saves = ingress.begin();
     Receiver {
         attachment,
@@ -330,7 +693,38 @@ pub(in crate::editor) fn run_fixture<L: Link>(
         saves: &saves,
         pending_reply,
     }
-    .run(link, || false, yield_requested, || Ok(()), finish);
+    .run_with_idle(link, || false, yield_requested, || Ok(()), finish, idle);
+}
+
+#[cfg(test)]
+pub(in crate::editor) fn run_fixture_with_companion<L: Link>(
+    attachment: &AttachmentKey,
+    ingress: &std::sync::Arc<super::PodxtSaveIngress>,
+    pending_reply: &AtomicBool,
+    link: L,
+    yield_requested: impl Fn() -> bool,
+    finish: impl FnOnce(L) -> Result<(), String>,
+    companion: Companion<
+        impl FnOnce(&dyn Fn() -> bool) -> Result<(), String> + Send,
+        impl Fn(),
+        impl Fn(Notice),
+    >,
+) -> Result<(), String> {
+    let saves = ingress.begin();
+    Receiver {
+        attachment,
+        dispatch: &ingress.ordered,
+        saves: &saves,
+        pending_reply,
+    }
+    .run_scoped(
+        link,
+        || false,
+        yield_requested,
+        || Ok(()),
+        finish,
+        companion,
+    )
 }
 
 #[cfg(test)]
@@ -427,5 +821,169 @@ mod tests {
         assert_eq!(result, Some(Err("The ALSA attachment changed.".into())));
         assert!(worker.join().unwrap().is_empty());
         assert_eq!(ingress.revision(), baseline + 1);
+    }
+}
+
+#[cfg(test)]
+mod shared_tests {
+    use super::*;
+    use line6_devices::family::podxt::Location;
+    use std::sync::Arc;
+
+    struct Wire(mpsc::Receiver<Vec<u8>>);
+
+    impl Link for Wire {
+        fn path(&self) -> line6_devices::session::Path {
+            line6_devices::session::Path::PodxtMidi
+        }
+
+        fn write(&mut self, _: &[u8]) -> Result<(), String> {
+            panic!("the passive scenario sends no device messages")
+        }
+
+        fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
+            match self.0.recv_timeout(wait) {
+                Ok(bytes) => Ok(Some(bytes)),
+                Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
+                Err(mpsc::RecvTimeoutError::Disconnected) => Err("Fake ALSA disconnected.".into()),
+            }
+        }
+
+        fn elapsed(&self) -> Duration {
+            Duration::ZERO
+        }
+
+        fn pause(&mut self, _: Duration) {
+            panic!("passive ALSA uses bounded polls")
+        }
+    }
+
+    #[test]
+    fn shared_pump_forwards_vdi_and_saves_during_companion_work_and_joins_before_release() {
+        for (companion_close_fails, alsa_close_fails) in
+            [(false, false), (true, false), (false, true), (true, true)]
+        {
+            let attachment = AttachmentKey {
+                path: "fake-8-2.1".into(),
+                address: Some(10),
+                generation: 17,
+                registry_id: None,
+            };
+            let replacement = AttachmentKey {
+                generation: 18,
+                ..attachment.clone()
+            };
+            let ingress = Arc::<super::super::PodxtSaveIngress>::default();
+            let pending = Arc::<AtomicBool>::default();
+            let stop = Arc::<AtomicBool>::default();
+            let (bytes, input) = mpsc::channel();
+            let (ready, opened) = mpsc::channel();
+            let (stopping, stop_seen) = mpsc::channel();
+            let (release_guitar, allow_close) = mpsc::channel();
+            let (retired, alsa_closed) = mpsc::channel();
+            let (revoke, observed) = mpsc::channel();
+            let parent = thread::spawn({
+                let attachment = attachment.clone();
+                let ingress = Arc::clone(&ingress);
+                let pending = Arc::clone(&pending);
+                let stop = Arc::clone(&stop);
+                move || {
+                    run_fixture_with_companion(
+                        &attachment,
+                        &ingress,
+                        &pending,
+                        Wire(input),
+                        || stop.load(Ordering::Acquire),
+                        |_| {
+                            retired.send(()).unwrap();
+                            if alsa_close_fails {
+                                Err("Fake ALSA close failed.".into())
+                            } else {
+                                Ok(())
+                            }
+                        },
+                        Companion {
+                            serve: move |cancelled: &dyn Fn() -> bool| {
+                                ready.send(()).unwrap();
+                                while !cancelled() {
+                                    thread::sleep(Duration::from_millis(1));
+                                }
+                                stopping.send(()).unwrap();
+                                allow_close.recv_timeout(Duration::from_secs(5)).unwrap();
+                                if companion_close_fails {
+                                    Err("Fake Variax release failed.".into())
+                                } else {
+                                    Ok(())
+                                }
+                            },
+                            stop: || {},
+                            presence: move |notice| revoke.send(notice).unwrap(),
+                        },
+                    )
+                }
+            });
+            let wait = Duration::from_secs(5);
+            opened.recv_timeout(wait).unwrap();
+
+            let slot = Location::tone_from_label("2B").unwrap();
+            let baseline = ingress.revision();
+            bytes
+                .send(vec![0xf0, 0, 1, 0x0c, 3, 0x11, 0, 0, 0, 1, 0xf7])
+                .unwrap();
+            bytes
+                .send(vec![0xf0, 0, 1, 0x0c, 3, 0x24, 1, slot.index() as u8, 0xf7])
+                .unwrap();
+            bytes
+                .send(vec![0xf0, 0, 1, 0x0c, 3, 0x11, 0, 0, 0, 0, 0xf7])
+                .unwrap();
+
+            let mut notices = Vec::new();
+            let deadline = Instant::now() + wait;
+            while notices.len() != 2 {
+                assert!(
+                    Instant::now() < deadline,
+                    "ALSA stopped while the companion was active"
+                );
+                assert!(ingress.ordered.take_presence(&replacement).is_empty());
+                notices.extend(ingress.ordered.take_presence(&attachment));
+                thread::yield_now();
+            }
+            assert_eq!(notices, [Notice::Connected, Notice::Disconnected]);
+            assert_eq!(observed.try_iter().collect::<Vec<_>>(), notices);
+            assert!(ingress.saved_since(baseline));
+            assert_eq!(
+                ingress.revision(),
+                baseline + 1,
+                "only the save advanced the revision"
+            );
+
+            stop.store(true, Ordering::Release);
+            stop_seen.recv_timeout(wait).unwrap();
+            assert_eq!(
+                ingress.revision(),
+                baseline + 2,
+                "true yield ended coverage"
+            );
+            assert!(
+                alsa_closed.try_recv().is_err(),
+                "ALSA closed before the interface-1 join"
+            );
+            release_guitar.send(()).unwrap();
+            alsa_closed.recv_timeout(wait).unwrap();
+            let release = parent.join().unwrap();
+            match (companion_close_fails, alsa_close_fails) {
+                (true, true) => assert_eq!(
+                    release.unwrap_err(),
+                    "Fake Variax release failed. Fake ALSA close failed."
+                ),
+                (true, false) => assert_eq!(release.unwrap_err(), "Fake Variax release failed."),
+                (false, true) => assert_eq!(release.unwrap_err(), "Fake ALSA close failed."),
+                (false, false) => assert_eq!(release, Ok(())),
+            }
+            assert_eq!(
+                pending.load(Ordering::Acquire),
+                companion_close_fails || alsa_close_fails
+            );
+        }
     }
 }

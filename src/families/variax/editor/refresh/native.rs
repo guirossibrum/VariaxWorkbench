@@ -1,5 +1,7 @@
 //! Bind a verified editor attachment to its native Variax library route.
 
+#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+use super::super::live_attachment::OpenFailure;
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 use super::DownloadRoute;
 use super::{Attachment, RouteCapability};
@@ -46,12 +48,27 @@ fn macos_registry_id(attachment: &Attachment) -> Result<u64, &'static str> {
 pub(super) fn open<'rig>(
     rig: &'rig DeviceLock,
     attachment: &Attachment,
-) -> Result<UsbInterfaceLink<&'rig DeviceLock>, String> {
-    use variax_workbench::usb;
-
-    let coordinates = (attachment.path.as_str(), attachment.address);
+    cancelled: &dyn Fn() -> bool,
+) -> Result<UsbInterfaceLink<&'rig DeviceLock>, OpenFailure> {
     #[cfg(target_os = "linux")]
-    return usb::open_variax_bridge_borrowed(rig, coordinates);
+    return attachment.open_checked(rig, cancelled);
     #[cfg(target_os = "macos")]
-    usb::open_macos_variax_bridge_borrowed(rig, macos_registry_id(attachment)?, coordinates)
+    {
+        if cancelled() {
+            return Err(OpenFailure {
+                message: "Guitar refresh cancelled before opening the attachment.".into(),
+                cleanup_uncertain: false,
+            });
+        }
+        let coordinates = (attachment.path.as_str(), attachment.address);
+        let registry = macos_registry_id(attachment).map_err(|message| OpenFailure {
+            message: message.into(),
+            cleanup_uncertain: false,
+        })?;
+        variax_workbench::usb::open_macos_variax_bridge_borrowed(rig, registry, coordinates)
+            .map_err(|message| OpenFailure {
+                message,
+                cleanup_uncertain: true,
+            })
+    }
 }

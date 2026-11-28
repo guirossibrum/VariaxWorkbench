@@ -24,6 +24,8 @@ fn tone(name: &[u8]) -> EditBuffer {
 pub(super) struct Presence {
     attached: Rc<Cell<bool>>,
     identified: Rc<Cell<bool>>,
+    guitar_verified: Rc<Cell<bool>>,
+    replacement_port: Rc<Cell<bool>>,
     pub(super) notices: Rc<RefCell<Vec<detection::SimulatedNotice>>>,
 }
 
@@ -32,7 +34,11 @@ impl OsMetadataSource for Presence {
         let mut sysfs = SyntheticSysfs::new();
         if self.attached.get() {
             sysfs.add_device(
-                "8-2.1",
+                if self.replacement_port.get() {
+                    "8-3"
+                } else {
+                    "8-2.1"
+                },
                 PODXT_LIVE_USB.0,
                 PODXT_LIVE_USB.1,
                 "PODxt Live",
@@ -52,6 +58,10 @@ impl PresenceSource for Presence {
         self
     }
 
+    fn usb_address(&self, _: &str) -> Option<u8> {
+        Some(10)
+    }
+
     fn simulated_notices(&self, _: &detection::AttachmentKey) -> Vec<detection::SimulatedNotice> {
         std::mem::take(&mut *self.notices.borrow_mut())
     }
@@ -59,7 +69,11 @@ impl PresenceSource for Presence {
     fn simulated_identity(&self, _: &SimulatedJob) -> Option<SimulatedOutcome> {
         self.identified.get().then_some(SimulatedOutcome::Finished {
             pod_firmware: Some("3.01"),
-            guitar: SimulatedGuitar::Silent,
+            guitar: if self.guitar_verified.get() {
+                SimulatedGuitar::Verified("3.10")
+            } else {
+                SimulatedGuitar::Silent
+            },
         })
     }
 }

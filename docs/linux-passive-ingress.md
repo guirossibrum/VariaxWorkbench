@@ -2,10 +2,113 @@
 
 Static review of `405022afbf2f62d9090b59026a5facb79b35c12f` for the
 [#275 follow-up](https://github.com/guirossibrum/VariaxWorkbench/issues/275#issuecomment-7231444392).
-The app keeps its existing listeners. The exact read-only ALSA descriptor and
-borrowed Variax USB interface have no joint native acceptance evidence.
-The existing ALSA input also lacks the checked ownership and close API a
-combined worker would need before allowing foreground device access.
+At that revision, the app used separate listeners and its ALSA input
+lacked checked ownership and close. The exact read-only ALSA descriptor and
+borrowed Variax USB interface still need joint native acceptance evidence.
+
+## Linux Workbench shared receiver
+
+The verified Linux PODxt listener owns an exact parent attachment and one rig
+lease. Its ALSA input keeps running while a scoped child serves interface 1.
+The child serializes VDI identity, the checked guitar sweep and preset Follow.
+A received VDI transition revokes stale guitar tasks before the detection
+thread consumes the ordered notice. Periodic identity can discover a guitar
+when the Connected notice is absent. Healthy VDI activity leaves the PODxt
+save window in place.
+
+The combined editor fixture starts with only the PODxt, downloads its tone
+bank once and exercises both first-guitar arrival routes. The Variax fake
+drives the checked sweep and verified return, then feeds a selector event
+through the real Follow parser. The selected preset changes with zero
+outgoing bytes on either interface during the selector interval. With Follow
+active, the normal PODxt sidebar performs 2A → 2B → 2A. The wire script
+requires one Program Change and bounded confirmation per switch and permits
+zero tone or bank dumps. A true foreground yield waits for both interfaces.
+The fixture also covers an ALSA overrun followed by checked recall, and
+separate tests cover rejection of stale guitar work and failures in either
+checked finalizer.
+
+The production path is Linux-specific. Native paired operation remains open
+for owner verification, including actual VDI delivery, firmware response
+ordering, checked release and driver return. macOS adapter and owner
+acceptance are tracked separately under #322. The Windows device route is
+tracked under #262.
+
+## Paired Workbench review at `08441e0f`
+
+The Linux PODxt receiver now uses a descriptor-verified read/write ALSA link.
+It keeps that link, the MIDI assembler and the same save window through the
+PODxt bank download and eligible sidebar selections. A healthy bounded VDI
+identity check can borrow the existing rig lease in an idle callback. The
+reviewed tests cover paired startup with the guitar sweep first, successive
+healthy idle probes and known PODxt reconnect address choices. Two other
+states remain open under #275.
+
+| Product case | Current ownership boundary |
+| --- | --- |
+| Preset Follow while PODxt retains its bank | Variax Follow calls `FollowDeviceLock::acquire_passive` before opening interface 1. It can remain Busy while the PODxt worker owns the only rig lease. Switching the lock back to a preempting acquisition would end the PODxt observation window. |
+| First VDI plug after POD-only startup | A decoded VDI presence batch ends the PODxt receiver before detection publishes the notice. The late Variax sweep in turn acquires a foreground rig lease. Either can close the ALSA descriptor and expire bank proof. A missed Connected notice can reach the same sweep through the bounded identity watcher. |
+| Reuse the synchronous idle callback | The callback occupies the PODxt receive loop until it returns. It can handle the bounded identity check. The library sweep performs a multi-request exchange and checks preset restoration. Preset Follow listens until stopped. Running either inline would stop the continuous ALSA pump and delay PODxt work. |
+
+[Ordered receiver](../src/app/detection/ordered.rs) ·
+[Linux VDI watcher](../src/app/detection/identity.rs) ·
+[Variax Follow worker](../src/families/variax/editor/follow.rs) ·
+[Variax sweep worker](../src/families/variax/editor/refresh.rs)
+
+### Shared owner required for the next production slice
+
+- Keep one rig lease on the verified parent generation. Keep interface 0
+  open and pump its single ordered ALSA reader throughout interface 1 work.
+  Run interface 1 work on a separate scoped execution path under a borrow
+  of that lease, or use a pump that services both sources with bounded
+  waits. A second acquisition of the same rig lock cannot provide this
+  ownership. The existing bounded #275 probe is a precedent for separate
+  input framing under one lease.
+- Serialize interface 1 identity, sweep and continuous Follow. Give the
+  interface 1 worker its own linked-guitar generation check. Before changing
+  modes, stop Follow and check session-off, relay-off and USB release. A
+  completed sweep still needs its preset-restore and checked cleanup
+  evidence before publication. Resume Follow under the same parent lease
+  after a healthy sweep. Keep the parent's ALSA pump running while interface
+  1 changes modes.
+- Publish complete VDI presence events in order, carrying the parent
+  generation, while the ALSA receiver remains open. A well-framed presence
+  event can update guitar state without retiring PODxt save coverage.
+  Handle both a decoded Connected notice and a late guitar identified by
+  polling. Coordinate periodic identity work with the active interface 1
+  session so the same interface has one owner.
+- A real ALSA loss, framing gap, stale attachment, or descriptor close
+  invalidates PODxt proof. On actual rig yield or cancellation, stop both
+  paths and attempt both checked finalizers before relinquishing the rig
+  lease. A failed cleanup blocks a successful handoff. Any later PODxt
+  freshness claim needs a covered addressed read or independently verified
+  catch-up. Old RAM names remain usable only as allowed address choices.
+
+### Paired acceptance for the shared owner
+
+1. In the production-shaped fake, start with only the PODxt and complete
+   its startup bank. Introduce the first Variax through a real-shaped
+   Connected notice. Repeat with a missing notice recovered through the
+   watcher. Complete the checked guitar sweep and restoration in each case.
+   Assert that the same PODxt observer and bank proof remain live across
+   the sweep.
+2. Start real-path Variax preset Follow on the same lease. After its existing
+   setup, inject a physical-style selector event and verify selection in
+   the Variax editor with zero outgoing device bytes during that selector
+   interval. While Follow remains active, use the normal PODxt sidebar for
+   2A → 2B → 2A. Require one Program Change per switch, bounded confirmation,
+   the downloaded tone settings, and zero addressed, edit-buffer or bank
+   dumps during the switches.
+3. Inject receive loss, stale parent and guitar generations, and failed
+   cleanup for either path. Verify that old evidence is revoked where
+   coverage was lost, that stale guitar events cannot select a preset, and
+   that a genuine handoff waits for both checked finalizers. Verify the
+   normal checked fallback following a real PODxt gap.
+
+Native confirmation still needs the existing #275 paired-input evidence.
+The read-only probe can verify concurrent input and checked release. A paired
+Workbench run also needs evidence for ALSA read/write recall and the late
+sweep while the exact receiver stays open.
 
 ## Existing ownership and handoff
 

@@ -1,19 +1,86 @@
 use crate::editor::{detection::DeviceKey, tabs::DeviceTab};
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub(super) struct Attachment {
     pub(super) key: DeviceKey,
     pub(super) path: String,
     pub(super) address: u8,
+    #[cfg(any(test, target_os = "linux"))]
+    pub(super) companion:
+        Option<std::sync::Arc<crate::editor::detection::variax_companion::Dispatch>>,
 }
 
 impl Attachment {
+    pub(super) fn current_for_companion(&self) -> bool {
+        #[cfg(any(test, target_os = "linux"))]
+        if let Some(companion) = &self.companion {
+            return companion.is_current(&self.key);
+        }
+        true
+    }
+
+    #[cfg(all(target_os = "linux", not(test)))]
+    pub(super) fn open_checked<'rig>(
+        &self,
+        rig: &'rig line6_devices::device_lock::DeviceLock,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<
+        line6_devices::transport::usb::UsbInterfaceLink<
+            &'rig line6_devices::device_lock::DeviceLock,
+        >,
+        OpenFailure,
+    > {
+        use line6_devices::transport::usb::UsbInterfaceLink;
+        use variax_workbench::hardware_gates::{Gate, run_if_unlocked};
+
+        let mut allowed_claim = false;
+        let opened = run_if_unlocked(Gate::OsDiscovery, || {
+            run_if_unlocked(Gate::IdentityRequest, || {
+                UsbInterfaceLink::open_variax_attachment_borrowed_checked(
+                    &self.path,
+                    self.address,
+                    rig,
+                    || {
+                        if cancelled() || !self.current_for_companion() {
+                            return Err(
+                                "The verified Variax attachment changed before interface 1 claim."
+                                    .into(),
+                            );
+                        }
+                        allowed_claim = true;
+                        Ok(())
+                    },
+                )
+            })
+        });
+        opened.map_err(|message| OpenFailure {
+            message,
+            cleanup_uncertain: allowed_claim,
+        })
+    }
+
     pub(super) fn verified(device: &DeviceTab) -> Option<Self> {
         let (path, address) = device.verified_attachment()?;
         Some(Self {
             key: device.device.key.clone(),
             path: path.into(),
             address,
+            #[cfg(any(test, target_os = "linux"))]
+            companion: device.device.variax_companion.clone(),
         })
     }
+}
+
+impl PartialEq for Attachment {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+}
+
+impl Eq for Attachment {}
+
+#[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
+pub(super) struct OpenFailure {
+    pub(super) message: String,
+    pub(super) cleanup_uncertain: bool,
 }

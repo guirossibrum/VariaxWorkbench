@@ -253,6 +253,11 @@ impl Link for ScopedRawMidiLink<'_> {
         self.link.as_mut().expect("scoped link is open").read(wait)
     }
 
+    fn check_receive_continuity(&mut self) -> Result<(), String> {
+        let port = &self.link.as_ref().expect("scoped link is open").port;
+        native::check_input_overruns(port)
+    }
+
     fn elapsed(&self) -> Duration {
         self.link.as_ref().expect("scoped link is open").elapsed()
     }

@@ -38,6 +38,10 @@ pub trait Link {
     fn write(&mut self, bytes: &[u8]) -> Result<(), String>;
     /// One packet or chunk, or `None` when `wait` passes with nothing.
     fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String>;
+    /// Check for transport-reported input loss on a link with ordered coverage.
+    fn check_receive_continuity(&mut self) -> Result<(), String> {
+        Err("This link cannot check for MIDI input loss.".into())
+    }
     /// Time since the link opened (a test link uses a virtual clock).
     fn elapsed(&self) -> Duration;
     fn pause(&mut self, duration: Duration);
@@ -54,6 +58,9 @@ impl<L: Link + ?Sized> Link for &mut L {
     }
     fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
         (**self).read(wait)
+    }
+    fn check_receive_continuity(&mut self) -> Result<(), String> {
+        (**self).check_receive_continuity()
     }
     fn elapsed(&self) -> Duration {
         (**self).elapsed()
@@ -134,6 +141,7 @@ pub struct Session<'a, L: Link> {
     pub packets_in: usize,
     require_expected_sysex: bool,
     last_request: Option<Operation>,
+    monitor_input: bool,
 }
 
 impl<'a, L: Link> Session<'a, L> {
@@ -149,6 +157,7 @@ impl<'a, L: Link> Session<'a, L> {
             packets_in: 0,
             require_expected_sysex: false,
             last_request: None,
+            monitor_input: false,
         }
     }
 
@@ -162,28 +171,42 @@ impl<'a, L: Link> Session<'a, L> {
         self
     }
 
-    /// Change the operation policy and log without restarting the receiver.
-    /// The link, framing state and observer stay with the conversation.
-    pub fn continue_with<'b>(
-        self,
-        policy: &'b dyn GatePolicy,
-        log: &'b mut dyn Log,
-    ) -> Session<'b, L>
-    where
-        'a: 'b,
-    {
-        Session {
-            link: self.link,
-            policy,
-            log,
-            assembler: self.assembler,
-            receive_observer: self.receive_observer,
-            sent: self.sent,
-            log_packets: self.log_packets,
-            packets_in: self.packets_in,
-            require_expected_sysex: self.require_expected_sysex,
-            last_request: self.last_request,
+    /// Run one scoped exchange on this descriptor and return framing to the
+    /// passive reader. A gap reported by the exchange ends the parent's coverage.
+    pub fn exchange<T>(
+        &mut self,
+        policy: &dyn GatePolicy,
+        log: &mut dyn Log,
+        run: impl FnOnce(&mut Session<'_, &mut dyn Link>) -> T,
+    ) -> T {
+        let mut scoped = Session::new(&mut self.link as &mut dyn Link, policy, log);
+        scoped.assembler = std::mem::take(&mut self.assembler);
+        scoped.receive_observer = self.receive_observer;
+        scoped.log_packets = self.log_packets;
+        scoped.monitor_input = self.monitor_input;
+        let result = run(&mut scoped);
+        self.assembler = scoped.assembler;
+        if scoped.receive_observer.is_none() {
+            self.receive_observer = None;
         }
+        result
+    }
+    /// Check for reported input loss now and at every subsequent poll and send.
+    pub fn monitor_receive_continuity(&mut self) -> Result<(), String> {
+        self.monitor_input = true;
+        self.check_receive_continuity()
+    }
+
+    /// Sample the input-loss counter if monitoring has been enabled.
+    pub fn check_receive_continuity(&mut self) -> Result<(), String> {
+        if self.monitor_input {
+            let result = self.link.check_receive_continuity();
+            if result.is_err() {
+                self.receive_gap();
+            }
+            result?;
+        }
+        Ok(())
     }
 
     /// End the window when the caller cancels, yields without catch-up, or
@@ -261,6 +284,7 @@ impl<'a, L: Link> Session<'a, L> {
         &mut self,
         request: R,
     ) -> Result<Option<(Instant, Option<Operation>)>, String> {
+        self.check_receive_continuity()?;
         let started = self.begin_observation(Stage::Send, Some(request.operation()));
         if let Err(error) = self.check_request(request) {
             self.end_observation(started, Stage::Send, Outcome::Blocked);
@@ -374,12 +398,15 @@ impl<'a, L: Link> Session<'a, L> {
         validate_packet: impl FnOnce(&[u8]) -> Result<(), String>,
     ) -> Result<Option<Vec<Event>>, String> {
         let packet = match self.link.read(wait.max(Duration::from_millis(1))) {
-            Ok(Some(packet)) => packet,
-            Ok(None) => return Ok(None),
+            Ok(packet) => packet,
             Err(error) => {
                 self.receive_gap();
                 return Err(error);
             }
+        };
+        self.check_receive_continuity()?;
+        let Some(packet) = packet else {
+            return Ok(None);
         };
         self.packets_in += 1;
         let shown: Vec<u8> = packet.iter().copied().filter(|b| *b < 0xf8).collect();

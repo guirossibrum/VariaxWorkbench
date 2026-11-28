@@ -157,7 +157,7 @@ mod tests {
     }
 
     #[test]
-    fn detected_device_starts_empty_with_only_historical_downloads() {
+    fn prior_run_snapshots_do_not_supply_connected_or_offline_editors() {
         use super::super::{EditorDefaults, EditorDocument, FAMILY, startup_library};
         use crate::editor::{Scan, Workbench, registry};
         use variax_workbench::bundle::BundleFile;
@@ -218,35 +218,22 @@ mod tests {
         app.tabs
             .reconcile_devices(devices, registry::FAMILIES, &app.defaults)
             .unwrap();
-        super::super::refresh::tests::allow_fake_automatic_download(app.variax_mut());
         app.select_test_editor::<VariaxEditor>();
-        let output = render(&mut app);
-        let editor = app.variax();
-        assert!(editor.download_target_ready());
-        assert!(!editor.is_reading());
-        assert!(!editor.has_document());
-        assert!(editor.library_label().is_none());
-        assert!(editor.parked_library.is_none());
-        assert_eq!(count_labels(&output, "No Variax library is available"), 1);
-        assert_eq!(count_labels(&output, "Download from guitar…"), 1);
-        assert_eq!(count_labels(&output, "Choose factory firmware…"), 0);
+        render(&mut app);
+        assert!(app.variax().download_target_ready());
+        assert!(!app.variax().has_session_library());
+        assert!(!app.variax().has_document());
 
         app.new_tab(&FAMILY);
-        let offline = app.tabs.active.unwrap();
         render(&mut app);
+        let offline = app.tabs.active.unwrap();
         let entry = &app.tabs.entries[app.tabs.index(offline).unwrap()];
-        assert!(entry.device.is_none());
         let editor = (entry.editor.as_ref() as &dyn std::any::Any)
             .downcast_ref::<VariaxEditor>()
             .unwrap();
-        assert_eq!(
-            editor.library_label().as_deref(),
-            Some("Saved guitar download · 1970-01-01 00:00:30 UTC")
-        );
-        assert_eq!(
-            editor.document.as_ref().unwrap().as_bytes(),
-            snapshot.as_bytes()
-        );
+        assert!(editor.library_label().is_none());
+        assert!(!editor.has_session_library());
+        assert!(!editor.has_document());
         assert_eq!(
             super::super::new_files::synthetic_backup::snapshot(directory.path()),
             before

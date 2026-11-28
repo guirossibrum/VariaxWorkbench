@@ -73,7 +73,9 @@ enum Status {
         done: usize,
         total: NonZeroUsize,
     },
-    Complete,
+    Complete {
+        reused: bool,
+    },
     Failed(String),
     Disconnected,
 }
@@ -194,7 +196,7 @@ impl Connections {
                     | Status::Consent(_)
                     | Status::Skipped(_)
                     | Status::Reading { .. }
-                    | Status::Complete
+                    | Status::Complete { .. }
                     | Status::Failed(_)
             )
         {
@@ -281,7 +283,7 @@ impl Connections {
                 Status::Connected | Status::Waiting | Status::Consent(_)
             )
         {
-            row.status = Status::Complete;
+            row.status = Status::Complete { reused: true };
             row.wait_reason = None;
             self.completed_read |= self.visible;
         }
@@ -339,7 +341,7 @@ impl Connections {
         };
         row.wait_reason = None;
         row.status = match result {
-            Ok(()) => Status::Complete,
+            Ok(()) => Status::Complete { reused: false },
             Err(reason) => Status::Failed(reason),
         };
         self.completed_read |= self.visible && succeeded;
@@ -361,7 +363,7 @@ impl Connections {
                     | Status::Waiting
                     | Status::Consent(_)
                     | Status::Skipped(_)
-                    | Status::Complete
+                    | Status::Complete { .. }
                     | Status::Failed(_)
             )
         {
@@ -426,7 +428,7 @@ impl Connections {
             || !self.completed_read
             || !self.shown_rows().all(|row| {
                 !row.presence_uncertain
-                    && matches!(row.status, Status::Complete | Status::Unsupported)
+                    && matches!(row.status, Status::Complete { .. } | Status::Unsupported)
             })
         {
             self.close_at = None;
@@ -464,7 +466,7 @@ impl Connections {
         self.rows.iter().any(|row| {
             row.attachment == attachment
                 && !row.presence_uncertain
-                && row.status == Status::Complete
+                && matches!(row.status, Status::Complete { .. })
         })
     }
 
