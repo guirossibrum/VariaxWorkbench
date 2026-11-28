@@ -1,6 +1,7 @@
 //! Run one explicitly accepted Device Check stage and return its original session.
 use super::*;
 use std::{sync::mpsc, thread};
+use variax_workbench::session_log::Endpoint;
 
 const START_FAILED: &str = "Could not start the Device Check worker. Nothing was run.";
 
@@ -15,6 +16,7 @@ enum AfterStage {
 pub(in crate::editor) struct DeviceCheckStage {
     task: Option<thread::JoinHandle<ProbeSession<RigBackend>>>,
     stage: Stage,
+    operation: Operation,
     after: AfterStage,
     pub(in crate::editor) firmware_notice: Option<FirmwareNotice>,
 }
@@ -30,12 +32,25 @@ impl Drop for DeviceCheckStage {
 }
 
 impl Workbench {
+    pub(in crate::editor) fn device_check_operation(&self) -> Operation {
+        self.session_log_panel.log().map_or_else(
+            || Operation::begin(Endpoint::Workbench),
+            |log| Operation::with_log(log, Endpoint::Workbench),
+        )
+    }
+
     pub(in crate::editor) fn answer_device_check(&mut self, ctx: &egui::Context, consent: Consent) {
         let Some(stage) = self.device_check().awaiting() else {
             return;
         };
+        let operation = self.device_check_operation();
+        let intent = DeviceCheckIntent::Consent {
+            stage,
+            choice: consent,
+        };
         if consent != Consent::Yes {
             self.device_check.as_mut().unwrap().answer(consent);
+            operation.device_check(intent, Disposition::Cancelled);
         } else {
             if self.backup_rx.is_some() || self.tone_rx.is_some() {
                 return;
@@ -58,6 +73,7 @@ impl Workbench {
                 });
             let Ok(task) = task else {
                 self.device_check_notice = START_FAILED.into();
+                operation.device_check(intent, Disposition::Failed);
                 return;
             };
             let session = self.device_check.take().unwrap();
@@ -65,9 +81,12 @@ impl Workbench {
             // The receiver does nothing before accepting this session.
             send.send(session)
                 .unwrap_or_else(|_| unreachable!("new Device Check worker"));
+            operation.device_check(intent, Disposition::Queued);
+            operation.device_check_stage_started(stage);
             self.device_check_stage = Some(DeviceCheckStage {
                 task: Some(task),
                 stage,
+                operation,
                 after: AfterStage::ShowResult,
                 firmware_notice,
             });
@@ -91,11 +110,16 @@ impl Workbench {
     }
 
     fn discard_device_check_picker(&mut self) {
-        self.picker.discard_if(|action| {
-            matches!(
-                action,
-                PickerAction::SaveReport { .. } | PickerAction::Backup(..)
-            )
+        self.picker.discard_if(|action| match action {
+            PickerAction::SaveReport { restart, operation } => {
+                operation.device_check(
+                    DeviceCheckIntent::SaveReport { restart: *restart },
+                    Disposition::Cancelled,
+                );
+                true
+            }
+            PickerAction::Backup(..) => true,
+            _ => false,
         });
     }
 
@@ -137,9 +161,25 @@ impl Workbench {
             self.device_check_visible = message;
         }
         if !open {
+            let job = self.device_check_stage.as_ref().unwrap();
+            if !matches!(job.after, AfterStage::Close) {
+                job.operation.device_check(
+                    DeviceCheckIntent::Close {
+                        stage: Some(job.stage),
+                    },
+                    Disposition::Queued,
+                );
+            }
             self.close_running_device_check();
         } else if restart {
-            self.device_check_stage.as_mut().unwrap().after = AfterStage::Restart;
+            let job = self.device_check_stage.as_mut().unwrap();
+            job.after = AfterStage::Restart;
+            job.operation.device_check(
+                DeviceCheckIntent::Restart {
+                    stage: Some(job.stage),
+                },
+                Disposition::Queued,
+            );
         }
         self.poll_device_check_stage(ctx);
     }
@@ -156,6 +196,8 @@ impl Workbench {
             });
         let stage = job.stage;
         let after = job.after;
+        job.operation
+            .device_check_stage_completed(stage, session.status(stage));
         self.device_check_stage = None;
         self.device_check = Some(session);
         match after {
