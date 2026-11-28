@@ -3,6 +3,7 @@
 
 mod connection;
 mod hd500x;
+mod podxt_ui;
 mod profile;
 mod sink;
 #[cfg(test)]
@@ -28,6 +29,7 @@ pub use hd500x::{
     Hd500xChoices, Hd500xDefaultGroup, Hd500xEdit, Hd500xField, Hd500xFileCommand, Hd500xFilePhase,
     Hd500xIntent, Hd500xParameter, Hd500xSurface, Hd500xValue,
 };
+pub use podxt_ui::{PodxtCommandInput, PodxtDropDirection, PodxtSelection, PodxtStageBlock};
 pub use profile::{DEFAULT_LEVEL, Severity};
 pub use sink::default_data_root;
 pub use sink::{
@@ -117,6 +119,18 @@ pub enum UiAction {
     Choice {
         old: u16,
         new: u16,
+    },
+    PodxtCommand {
+        input: PodxtCommandInput,
+    },
+    PodxtSelection {
+        input: PodxtCommandInput,
+        #[serde(flatten)]
+        selection: PodxtSelection,
+    },
+    PodxtDrop {
+        input: PodxtCommandInput,
+        direction: PodxtDropDirection,
     },
     PodxtEdit {
         scope: PodxtEditScope,
@@ -376,6 +390,7 @@ pub enum PodxtAction {
     DiscardLockerChangesOnClose,
     DiscardStagedEditsOnClose,
     DiscardDraftsOnClose,
+    DiscardTextDraft,
     SaveToneAndClose,
     DiscardToneOnClose,
     ApplyPendingAmpOnClose,
@@ -450,6 +465,7 @@ pub enum PodxtAction {
     CancelDiagnosticRead,
     SaveDroppedDeviceCopy,
     StageDroppedLockerTone,
+    DropLockerTone,
     EndEditSession,
     FollowPlayingTone,
     ReadDiagnosticGlobals,
@@ -822,14 +838,53 @@ impl Operation {
     }
 
     pub fn podxt_action(&self, action: PodxtAction, disposition: Disposition) {
+        self.record_podxt_command(action, UiAction::Button, disposition);
+    }
+
+    pub fn podxt_command(
+        &self,
+        action: PodxtAction,
+        input: PodxtCommandInput,
+        disposition: Disposition,
+    ) {
+        self.record_podxt_command(action, UiAction::PodxtCommand { input }, disposition);
+    }
+
+    pub fn podxt_selection(
+        &self,
+        selection: PodxtSelection,
+        input: PodxtCommandInput,
+        disposition: Disposition,
+    ) {
+        self.record_podxt_command(
+            selection.action(),
+            UiAction::PodxtSelection { input, selection },
+            disposition,
+        );
+    }
+
+    pub fn podxt_drop(
+        &self,
+        direction: PodxtDropDirection,
+        input: PodxtCommandInput,
+        disposition: Disposition,
+    ) {
+        self.record_podxt_command(
+            direction.action(),
+            UiAction::PodxtDrop { input, direction },
+            disposition,
+        );
+    }
+
+    fn record_podxt_command(&self, id: PodxtAction, action: UiAction, disposition: Disposition) {
         self.record(
             Severity::Trace,
             Event::Ui {
                 control: Control::PodxtCommand,
-                action: UiAction::Button,
+                action,
                 podxt_control: None,
                 podxt_file_control: None,
-                podxt_action: Some(action),
+                podxt_action: Some(id),
                 disposition,
             },
         );

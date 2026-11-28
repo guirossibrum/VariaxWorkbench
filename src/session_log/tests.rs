@@ -681,3 +681,165 @@ fn variax_transport_serializes_bounded_family_facts_and_keeps_checked_route() {
     );
     assert_eq!(rows[1]["severity"], "ERROR");
 }
+
+#[test]
+fn podxt_command_schema_keeps_selection_and_redacted_outcomes_under_one_operation() {
+    use line6_devices::family::podxt::{BankKind, Location};
+
+    let temp = tempfile::tempdir().unwrap();
+    let (log, guard) = SessionLog::open(Some(temp.path().join("logs")), Severity::Trace);
+    let parent = Operation::with_log(&log, Endpoint::Podxt);
+    let operation = parent.child(Endpoint::Podxt);
+    let keyboard = PodxtCommandInput::from(WidgetInput::Keyboard);
+    let pointer = PodxtCommandInput::from(PodxtInput::Pointer);
+    let slot = Location::new(BankKind::FxSetups, 63).unwrap();
+    assert!(Location::new(BankKind::FxSetups, 64).is_none());
+
+    operation.podxt_action(PodxtAction::CloseToneLocker, Disposition::Accepted);
+    operation.podxt_command(
+        PodxtAction::CloseToneLocker,
+        PodxtCommandInput::Native,
+        Disposition::Applied,
+    );
+    operation.podxt_selection(
+        PodxtSelection::StageBlock {
+            old: Some(PodxtStageBlock::Amp),
+            new: Some(PodxtStageBlock::Delay),
+        },
+        keyboard,
+        Disposition::Applied,
+    );
+    operation.podxt_selection(
+        PodxtSelection::StoreBank {
+            old: Some(BankKind::Tones),
+            new: Some(BankKind::FxSetups),
+        },
+        keyboard,
+        Disposition::Applied,
+    );
+    operation.podxt_selection(
+        PodxtSelection::BackupSlot {
+            old: None,
+            new: Some(slot),
+        },
+        pointer,
+        Disposition::Applied,
+    );
+    operation.podxt_selection(
+        PodxtSelection::LockerFile {
+            old: Some(2),
+            new: None,
+        },
+        keyboard,
+        Disposition::Applied,
+    );
+    operation.podxt_drop(
+        PodxtDropDirection::FileToDevice,
+        pointer,
+        Disposition::Blocked,
+    );
+    operation.podxt_drop(
+        PodxtDropDirection::DeviceToFiles,
+        pointer,
+        Disposition::Cancelled,
+    );
+    for (direction, disposition) in [
+        (PodxtDropDirection::DeviceToDevice, Disposition::Applied),
+        (PodxtDropDirection::FileToFiles, Disposition::Blocked),
+        (PodxtDropDirection::FileOutside, Disposition::Cancelled),
+        (PodxtDropDirection::DeviceOutside, Disposition::Cancelled),
+    ] {
+        operation.podxt_drop(direction, pointer, disposition);
+    }
+    operation.podxt_command(
+        PodxtAction::DiscardTextDraft,
+        keyboard,
+        Disposition::Applied,
+    );
+
+    drop(guard);
+    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let rows: Vec<Value> = text
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|row| row["category"] == "ui")
+        .collect();
+    let expected = [
+        ("close_tone_locker", "accepted", json!({"kind": "button"})),
+        (
+            "close_tone_locker",
+            "applied",
+            json!({"kind": "podxt_command", "input": "native"}),
+        ),
+        (
+            "select_stage_block",
+            "applied",
+            json!({"kind": "podxt_selection", "id": "stage_block",
+                "input": "keyboard", "old": "amp", "new": "delay"}),
+        ),
+        (
+            "select_store_bank",
+            "applied",
+            json!({"kind": "podxt_selection", "id": "store_bank",
+                "input": "keyboard", "old": "tones", "new": "fx_setups"}),
+        ),
+        (
+            "select_backup_slot",
+            "applied",
+            json!({"kind": "podxt_selection", "id": "backup_slot",
+                "input": "pointer", "old": null, "new": {"bank": "fx_setups", "index": 63}}),
+        ),
+        (
+            "select_locker_file",
+            "applied",
+            json!({"kind": "podxt_selection", "id": "locker_file",
+                "input": "keyboard", "old": 2, "new": null}),
+        ),
+        (
+            "stage_dropped_locker_tone",
+            "blocked",
+            json!({"kind": "podxt_drop", "input": "pointer", "direction": "file_to_device"}),
+        ),
+        (
+            "save_dropped_device_copy",
+            "cancelled",
+            json!({"kind": "podxt_drop", "input": "pointer", "direction": "device_to_files"}),
+        ),
+        (
+            "stage_dropped_locker_tone",
+            "applied",
+            json!({"kind": "podxt_drop", "input": "pointer", "direction": "device_to_device"}),
+        ),
+        (
+            "drop_locker_tone",
+            "blocked",
+            json!({"kind": "podxt_drop", "input": "pointer", "direction": "file_to_files"}),
+        ),
+        (
+            "drop_locker_tone",
+            "cancelled",
+            json!({"kind": "podxt_drop", "input": "pointer", "direction": "file_outside"}),
+        ),
+        (
+            "drop_locker_tone",
+            "cancelled",
+            json!({"kind": "podxt_drop", "input": "pointer", "direction": "device_outside"}),
+        ),
+        (
+            "discard_text_draft",
+            "applied",
+            json!({"kind": "podxt_command", "input": "keyboard"}),
+        ),
+    ];
+    assert_eq!(rows.len(), expected.len());
+    for (row, (action_id, disposition, detail)) in rows.iter().zip(expected) {
+        assert_eq!(row["endpoint"], "podxt");
+        assert_eq!(row["operation"], json!(operation.id()));
+        assert_eq!(row["parent_operation"], json!(parent.id()));
+        assert_eq!(row["severity"], "TRACE");
+        assert_eq!(row["control"], "podxt_command");
+        assert_eq!(row["podxt_action"], action_id);
+        assert_eq!(row["disposition"], disposition);
+        assert_eq!(row["action"], detail);
+    }
+}
