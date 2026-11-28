@@ -21,6 +21,8 @@ The worker discards events when the queue is full and records the drop count whe
 
 The shared schema defines a closed route, stage, outcome and optional reason for automatic connection operations. A retry event includes the one-based outer attempt and delay in milliseconds. Request ordinals belong to the exchange records. A recoverable identity miss can be recorded separately from a confirmed detach or a failed checked release. Producers for the full automatic Variax lifecycle and native transports are tracked separately from this schema.
 
+Scoped transport observations add the typed route and logical request and reply kinds to the existing stage, outcome and duration. A request sequence identifies an exchange without exposing its bytes. A poll containing several assembled frames reports one packet outcome with reply kind `Multiple`. Request-free idle polls without packets are suppressed. Variax protocol phases carry a separate bounded `variax` object with family operation, reply, reason, retry, ordinal, preset slot and sweep counts where available.
+
 ## Coverage
 
 | Area | Recorded now | Coverage pending |
