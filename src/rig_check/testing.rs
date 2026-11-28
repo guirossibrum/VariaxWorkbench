@@ -934,6 +934,7 @@ mod tests {
 }
 
 #[cfg(test)]
+mod diagnostics;
 pub(super) mod direct_usb;
 
 #[cfg(test)]

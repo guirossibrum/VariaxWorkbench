@@ -632,7 +632,9 @@ fn variax_identity(ctx: &mut Ctx<'_>) -> Result<(), String> {
         if let Some(identified) = attempt {
             break identified;
         }
-        if !ctx.op.variax_connected() {
+        let connected = ctx.op.variax_connected();
+        super::diagnostics::yes_no(super::diagnostics::Prompt::CableConnected, connected);
+        if !connected {
             ctx.data.no_variax = true;
             return Err(format!(
                 "{NOT_APPLICABLE}Not applicable: no Variax connected"
@@ -1158,7 +1160,7 @@ fn rig_guard(ctx: &mut Ctx<'_>) -> Result<(), String> {
             .show("Rig: the Variax starting program was not recorded (3.3 did not pass).");
     }
     if !ctx.port.direct_usb() && ctx.port.variax_claimed() {
-        match ctx.port.release_variax() {
+        match super::port::checked_variax_release(ctx.port) {
             Ok(lines) => {
                 for line in lines {
                     ctx.rec.show(format!("Rig: {line}"));

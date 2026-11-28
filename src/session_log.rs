@@ -17,6 +17,7 @@ use line6_devices::family::podxt::LiveControl;
 use serde::Serialize;
 
 use crate::device_probe::{Consent, Stage, StageStatus};
+use crate::rig_check::diagnostics as rig_check;
 use transport::serialize_observation;
 
 pub use crate::families::variax::diagnostics::*;
@@ -28,6 +29,7 @@ pub use hd500x::{
     Hd500xIntent, Hd500xParameter, Hd500xSurface, Hd500xValue,
 };
 pub use profile::{DEFAULT_LEVEL, Severity};
+pub use sink::default_data_root;
 pub use sink::{
     Export, LogStatus, SessionGuard, SessionLog, SinkState, current, export_current, start, status,
 };
@@ -41,6 +43,7 @@ pub use widget::{
 #[serde(rename_all = "snake_case")]
 pub enum Endpoint {
     Workbench,
+    RigCheck,
     Variax,
     Podxt,
     Hd500x,
@@ -529,6 +532,13 @@ impl ControlDifference {
 #[derive(Clone, Copy, Serialize)]
 #[serde(tag = "category", rename_all = "snake_case")]
 enum Event {
+    RigCheck {
+        phase: rig_check::Phase,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        step: Option<[u8; 2]>,
+        #[serde(flatten)]
+        event: rig_check::Event,
+    },
     SessionStarted,
     SessionFinished,
     QueueOverflow {
@@ -658,6 +668,16 @@ impl Operation {
         if let Some(sink) = &self.sink {
             sink.record(severity, self.endpoint, Some(self.id), self.parent, event);
         }
+    }
+
+    pub(crate) fn rig_check(
+        &self,
+        severity: Severity,
+        phase: rig_check::Phase,
+        step: Option<[u8; 2]>,
+        event: rig_check::Event,
+    ) {
+        self.record(severity, Event::RigCheck { phase, step, event });
     }
 
     pub fn ui(&self, control: Control, action: UiAction, disposition: Disposition) {
@@ -850,10 +870,23 @@ impl Operation {
             {
                 Severity::Info
             }
+            Outcome::Started
+                if matches!(
+                    observation.stage,
+                    Stage::Retry
+                        | Stage::Variax(line6_devices::family::variax::diagnostic::Observation {
+                            retry: true,
+                            ..
+                        })
+                ) =>
+            {
+                Severity::Info
+            }
             Outcome::Succeeded | Outcome::Blocked
                 if matches!(
                     observation.stage,
-                    Stage::Release
+                    Stage::Open
+                        | Stage::Release
                         | Stage::Variax(line6_devices::family::variax::diagnostic::Observation {
                             operation: VariaxOperation::Preflight
                                 | VariaxOperation::LibrarySweep

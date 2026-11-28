@@ -27,10 +27,10 @@ Scoped transport observations add the typed route and logical request and reply 
 
 | Area | Recorded now | Coverage pending |
 | --- | --- | --- |
-| Buttons | The HD500X, PODxt, Workbench and Device Check command inventories below | Other family editor controls and Rig Check |
+| Buttons | The HD500X, PODxt, Workbench, Device Check and Rig Check decision inventories below | Other family editor controls and remaining Rig Check interactions |
 | Switches | Shared tuning Enable and Lock and pickup enable, HD500X effect enable offline and individually identified PODxt Live, staged and file stage switches | Other switches and toggles in the family editors and tools |
 | Dials and sliders | Shared tuning fields and neck slider, pickup position and angle, tuner display choice, HD500X slot, index and parameter sliders and individually identified PODxt Live, staged and file stage dials and choices. Live batches correlate queued values, coalescing, dispatch and checked outcomes | Other editor dials and sliders |
-| Device | Device Check consent and stage lifecycle. Separately, the Variax portion of step 3 on Linux and macOS logs logical sends, packet polls, identity reply or timeout, orphan-tail outcomes, and separate read and checked interface release outcomes | Correlation through the individual stage's transport, connection/open/verification stages, individual native USB transfers, reply subtypes and final metadata timeout classification, explicit retry reasons, other device operations and release sites, and Rig Check |
+| Device | Device Check consent and stage lifecycle. Separately, the Variax portion of step 3 on Linux and macOS logs logical sends, packet polls, identity reply or timeout, orphan-tail outcomes, and separate read and checked interface release outcomes | Correlation through the individual stage's transport, connection/open/verification stages, individual native USB transfers, reply subtypes and final metadata timeout classification, explicit retry reasons, other device operations and release sites. Rig Check Variax coverage is listed below |
 | PODxt edit and recall | Live sidebar recall, consent and cancellation, current-tone toolbar read, Live entry, manual Apply and Undo. Correlation covers requests, outcomes and checked release in the existing editor worker | Native owner verification and transport correlation for draft replay, store, Follow, tuner and library operations |
 
 PODxt recall records zero-based Program Change indices. The addressed path records saved-slot evidence from the checked link. A mismatch can include a name-change flag, bounded CC numbers and values with their classification, and opaque offsets with XOR masks. The editor records device-buffer draft provenance after checked release and before attempting continuation. On the Linux retained route, recall records verified cached-slot evidence after channel and edited-state confirmation on the same receiver. The correlation contains one Program Change and four global queries. A successful retained selection keeps the descriptor open, so it has no checked-release record. Preset names and draft bytes stay in the editor. Live control values use the existing PODxt encoding and report the verified value after release. Repeated input for an identical pending value adds no queue event.
@@ -175,14 +175,41 @@ The Variax family emits closed protocol observations through the device session 
 
 The scripted startup failure runs the production refresh procedure with an orphan tail followed by an incomplete second identity and verifies that the sweep never starts. A separate scripted partial sweep verifies bank-read timeout, unique match, verified return and failed bridge release in order. Both compare the entire outgoing sequence and simulated elapsed time with the observer disabled. Editor worker correlation, same-session reuse and full app acceptance are tracked in #320, #324 and #327.
 
-#### Rig Check follow-up
+### Rig Check session log
 
-The Rig Check stage and checked-port boundary still needs a scoped session observer and typed app-level outcomes. Preserve its existing report and confirmation flows.
+Opening the Rig Check wizard or a text-mode run starts a local session log.
+The path is `rig-check/logs/workbench-session-<20-digit Unix milliseconds>-<unique suffix>.jsonl`
+under the Workbench platform data root listed above. Rig Check honors the
+absolute `VARIAX_WORKBENCH_DATA_DIR` override. Report output selection through
+`--out` continues to select the report directory. The log uses the shared
+profile, size, retention and drop-reporting rules. Catalogue printing, audio
+comparison and mockup generation exit without starting a session log.
 
-| Entry points | Follow-up coverage |
+`rig_check` records identify practice or real mode, runner phase and catalogue
+step where applicable. A catalogue attempt has one operation ID. Checked port
+boundaries and observed Variax exchanges point to it using `parent_operation`.
+The port records the logical direct USB or relayed USB route. Native transport
+records can carry a more specific route. INFO and higher levels preserve
+stage admission and results, claim and checked release, retries, cancellation,
+and Variax preflight, sweep and preset return under TRACE queue pressure.
+TRACE records describe consent,
+Run, Skip, Stop, retry and guided controls, listening answers, typed save
+decisions, result choices and Back. Logs omit entered text, identifiers,
+paths, raw transport data, and report-only comparisons and evidence.
+
+| Entry points | Recorded coverage |
 | --- | --- |
-| `runner.rs`, `procedures.rs::with_variax_progress`, `port.rs` | Stage admission, operation correlation, direct or relayed route, policy, cancellation, and checked claim/release. |
-| `steps.rs::variax_identity`, `variax_current_program`, `variax_all_presets` and `variax_reads.rs` | Identity and startup proof, settings, current and selected-program reads, full library capture, aggregate verification and return. |
-| `guided.rs::watch_variax`, `selector`, `knobs` and `recover/vdi.rs` | Guided Follow window, selector/knob result, VDI disconnect, replug and re-verification. |
-| `variax_live.rs` and `variax_save.rs` | Audition and edit verification, save preflight and reopen, commit acknowledgement, silent wait, restore and Sync. |
-| `variax_evidence.rs::read`, `recover.rs`, `resume.rs` and `steps.rs::rig_guard` | Firmware evidence, resumed preflight, pending recovery, final position and cleanup. Keep report-only evidence out of the session log. |
+| Runner, port and Variax session wrapper | Admission, refused or skipped stage outcomes, cancellation, claimed or reused link, and checked open/release. |
+| Variax identity, program, settings and library reads | Existing identity and startup checks, current and selected reads, family sweep, original-preset return and verification. |
+| Guided selector, knobs and VDI recovery | Follow categories, whether the expected change was seen, and disconnect and re-verification outcomes. |
+| Variax audition, live edit, save and Sync | Family upload and readback, save preflight and reopen, typed confirmation result, acknowledgement or silent timeout, restore and Sync. |
+| Firmware evidence, continuation, pending recovery and rig guard | Stage results, read-only revalidation and recovery, final checks and release. |
+
+Fake relayed and direct USB runs compare the outgoing sequence, simulated
+elapsed time, confirmation cards and rendered report with logging enabled and
+disabled. The report comparison fixes its wall-clock fields. The scripted
+failures exercise identity retry, timeout, cancellation and checked release,
+including release failure with the WARN filter. A scripted run holds the
+writer while TRACE saturates the queue, then verifies correlated milestones
+and per-severity drop counts. PODxt Rig Check procedure transport coverage,
+packaged acceptance and owner-run hardware verification are pending.

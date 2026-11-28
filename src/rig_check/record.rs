@@ -2,7 +2,8 @@
 
 use super::catalogue::{self, CATALOGUE_VERSION, StepId};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Mode {
     /// Simulated devices. Nothing is sent to real hardware.
     Practice,
@@ -464,8 +465,29 @@ impl RunRecord {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static TEST_UTC: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(super) fn with_test_utc<T>(time: &'static str, run: impl FnOnce() -> T) -> T {
+    struct Restore(Option<&'static str>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TEST_UTC.set(self.0);
+        }
+    }
+    let _restore = Restore(TEST_UTC.replace(Some(time)));
+    run()
+}
+
 /// UTC wall time as `YYYY-MM-DD HH:MM:SS UTC`.
 pub fn utc_now() -> String {
+    #[cfg(test)]
+    if let Some(time) = TEST_UTC.get() {
+        return time.into();
+    }
     let seconds = unix_now();
     utc_text(seconds)
 }

@@ -14,9 +14,11 @@ use super::catalogue::{
     self, Kind, MAC_START_NOTICE, PODXT_COMPATIBILITY, RIG_GUARD, RUN_ORDER, Risk, START_NOTICE,
     SaveNotice, Step, StepId, VARIAX_EVIDENCE,
 };
+use super::diagnostics::{self as diagnostic, Choice, Phase, Prompt, Status};
 use super::port::RigPort;
 use super::record::{Mode, Outcome, RunRecord, SavePhase, StepRecord, utc_now};
 use super::steps::{self, RunData};
+use crate::session_log::{Endpoint, Operation};
 use std::time::Instant;
 
 use super::resume::ResumeCleanup;
@@ -232,6 +234,7 @@ pub struct Runner<'a> {
     pub state_file: Option<std::path::PathBuf>,
     pub(super) legacy_report_dir: Option<std::path::PathBuf>,
     persistence_failed: bool,
+    diagnostic: Option<Operation>,
 }
 
 fn checkpoint_state<'p>(
@@ -301,7 +304,15 @@ impl<'a> Runner<'a> {
             state_file: None,
             legacy_report_dir: None,
             persistence_failed: false,
+            diagnostic: crate::session_log::current()
+                .map(|log| Operation::with_log(log, Endpoint::RigCheck)),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_log(mut self, log: &crate::session_log::SessionLog) -> Self {
+        self.diagnostic = Some(Operation::with_log(log, Endpoint::RigCheck));
+        self
     }
 
     fn write_report(&mut self) {
@@ -324,6 +335,11 @@ impl<'a> Runner<'a> {
         mut self,
         mut plan: Option<super::resume::Plan>,
     ) -> (RunRecord, RunData) {
+        let _run = self
+            .diagnostic
+            .clone()
+            .map(|op| diagnostic::enter(op, Phase::Run, None));
+        diagnostic::run_started(self.run.mode);
         let _checkpoint_lock = match self
             .state_file
             .as_deref()
@@ -332,6 +348,7 @@ impl<'a> Runner<'a> {
         {
             Ok(lock) => lock,
             Err(error) => {
+                diagnostic::complete(Status::Failed);
                 self.run.rig_state = error;
                 self.run.finished = true;
                 return (self.run, self.data);
@@ -351,7 +368,10 @@ impl<'a> Runner<'a> {
         } else {
             START_NOTICE
         };
-        if !self.op.accept_start(start_notice) {
+        let accepted = self.op.accept_start(start_notice);
+        diagnostic::yes_no(Prompt::Start, accepted);
+        if !accepted {
+            diagnostic::complete(Status::Skipped);
             self.run.rig_state =
                 "The start notice was not accepted. Nothing ran and no device was touched.".into();
             self.run.finished = true;
@@ -361,6 +381,7 @@ impl<'a> Runner<'a> {
         self.run.start_notice_accepted = true;
         self.write_report();
         if let Some(plan) = &mut plan {
+            let resume_scope = diagnostic::stage(Phase::Resume, None);
             let result = if self.persistence_failed || self.state_file.is_none() {
                 Err("The continuation checkpoint could not be saved.".into())
             } else {
@@ -399,11 +420,18 @@ impl<'a> Runner<'a> {
                 }
                 Ok(())
             });
+            diagnostic::complete(if result.is_ok() {
+                Status::Passed
+            } else {
+                Status::Failed
+            });
             if let Err(error) = result {
                 self.run.continuation.push(error.clone());
                 self.run.rig_state = error;
                 self.run.resume_cleanup = Some(ResumeCleanup::Pending);
                 self.release_without_midi("Continuation ended during read-only revalidation.");
+                drop(resume_scope);
+                diagnostic::complete(Status::Failed);
                 self.run.finished = true;
                 self.write_report();
                 return (self.run, self.data);
@@ -421,6 +449,7 @@ impl<'a> Runner<'a> {
                 self.legacy_report_dir.as_deref(),
             )
         {
+            diagnostic::complete(Status::Failed);
             self.run.rig_state = error;
             self.run.finished = true;
             self.write_report();
@@ -434,6 +463,8 @@ impl<'a> Runner<'a> {
             if let Some(plan) = &plan
                 && plan.skips(id)
             {
+                let _reused = diagnostic::stage(Phase::Catalogue, Some(id));
+                diagnostic::complete(Status::Reused);
                 self.op.reused(self.run.step(id));
                 continue;
             }
@@ -465,10 +496,28 @@ impl<'a> Runner<'a> {
             // The usual guard is offered last, also after Stop.
             self.step(RIG_GUARD);
             if self.port.direct_usb() && self.run.step(RIG_GUARD).started.is_none() {
-                let result = self.port.finish_direct_usb();
+                let _cleanup = diagnostic::stage(Phase::Cleanup, Some(RIG_GUARD));
+                let result = super::port::checked_direct_release(self.port);
+                diagnostic::complete(if result.is_ok() {
+                    Status::Passed
+                } else {
+                    Status::Failed
+                });
                 self.note_direct_usb_release(result);
             }
         }
+        let final_status = if self.run.stopped_at.is_some() {
+            Status::Stopped
+        } else if self.persistence_failed
+            || self.data.store_state_unknown
+            || self.run.count("failed") > 0
+            || self.port.direct_usb_release_failed()
+        {
+            Status::Failed
+        } else {
+            Status::Finished
+        };
+        diagnostic::complete(final_status);
         self.run.finished = true;
         self.write_report();
         (self.run, self.data)
@@ -515,19 +564,15 @@ impl<'a> Runner<'a> {
         } else {
             super::variax_evidence::NOTICE
         };
-        if self.op.accept_start(notice) {
-            self.step(VARIAX_EVIDENCE)
-        } else {
-            self.finish(VARIAX_EVIDENCE, Outcome::SkippedByPerson, None, None);
-            false
-        }
+        self.step_with_notice(VARIAX_EVIDENCE, Some(notice))
     }
 
     fn release_without_midi(&mut self, reason: &str) {
+        let _cleanup = diagnostic::stage(Phase::Cleanup, Some(RIG_GUARD));
         let result = if self.port.direct_usb() {
-            self.port.finish_direct_usb()
+            super::port::checked_direct_release(self.port)
         } else if self.port.variax_claimed() {
-            self.port.release_variax()
+            super::port::checked_variax_release(self.port)
         } else {
             Ok(vec!["The guitar interface was already released.".into()])
         };
@@ -543,6 +588,19 @@ impl<'a> Runner<'a> {
 
     /// Run or skip one step. Returns `true` when the person stopped the run.
     fn step(&mut self, id: StepId) -> bool {
+        self.step_with_notice(id, None)
+    }
+
+    fn step_with_notice(&mut self, id: StepId, notice: Option<&str>) -> bool {
+        let mut scope = diagnostic::stage(Phase::Catalogue, Some(id));
+        if let Some(notice) = notice {
+            let accepted = self.op.accept_start(notice);
+            diagnostic::yes_no(Prompt::Evidence, accepted);
+            if !accepted {
+                self.finish(id, Outcome::SkippedByPerson, None, None);
+                return false;
+            }
+        }
         let step = catalogue::step(id).expect("run order uses catalogue IDs");
         if let Some(outcome) = self.precheck(step) {
             if id == RIG_GUARD
@@ -563,12 +621,15 @@ impl<'a> Runner<'a> {
             } else {
                 None
             };
-            match self.op.confirm(step, self.run.mode, note) {
+            let choice = self.op.confirm(step, self.run.mode, note);
+            diagnostic::decision(Prompt::Stage, choice);
+            match choice {
                 Decision::Skip => {
                     self.finish(id, Outcome::SkippedByPerson, None, None);
                     return false;
                 }
                 Decision::Stop => {
+                    diagnostic::cancel();
                     self.run.stopped_at = Some(id);
                     self.finish(
                         id,
@@ -599,6 +660,7 @@ impl<'a> Runner<'a> {
                         }
                         return true;
                     }
+                    diagnostic::admit();
                     let clock = Instant::now();
                     let mut rec = std::mem::replace(self.run.step_mut(id), StepRecord::new(id));
                     rec.attempt = Some(attempt_number);
@@ -644,6 +706,9 @@ impl<'a> Runner<'a> {
                         || result
                             .as_ref()
                             .is_err_and(|reason| reason.starts_with(STOPPED));
+                    if stopped_now {
+                        diagnostic::cancel();
+                    }
                     let outcome = match result {
                         Ok(()) => Outcome::Passed,
                         Err(reason) if reason.starts_with(NOT_APPLICABLE) => {
@@ -696,9 +761,14 @@ impl<'a> Runner<'a> {
                         self.run.prior_attempts.push(attempt);
                         attempt_number += 1;
                         self.write_report();
+                        drop(scope.take());
+                        scope = diagnostic::stage(Phase::Catalogue, Some(id));
                         continue;
                     }
                     self.data.read_only |= matches!(self.run.step(id).outcome, Outcome::Failed(_));
+                    if !stopped_now && decision == ResultDecision::Stop {
+                        diagnostic::cancel();
+                    }
                     if (stopped_now || decision == ResultDecision::Stop) && id != RIG_GUARD {
                         self.run.stopped_at = Some(id);
                         return true;
@@ -876,6 +946,7 @@ impl<'a> Runner<'a> {
         started: Option<String>,
         duration: Option<u128>,
     ) -> ResultDecision {
+        diagnostic::complete(Status::from(&outcome));
         let rec = self.run.step_mut(id);
         rec.outcome = outcome;
         if started.is_some() {
@@ -884,7 +955,8 @@ impl<'a> Runner<'a> {
         }
         let rec = rec.clone();
         self.write_report();
-        match self.op.finished(&rec) {
+        let result = self.result_decision(&rec);
+        match result {
             ResultDecision::Different(value) => {
                 let rec = self.run.step_mut(id);
                 if rec.outcome.passed()
@@ -896,11 +968,21 @@ impl<'a> Runner<'a> {
                     );
                     let rec = rec.clone();
                     self.write_report();
-                    return self.op.finished(&rec);
+                    diagnostic::result_changed(Status::Failed);
+                    return self.result_decision(&rec);
                 }
                 ResultDecision::Continue
             }
             decision => decision,
         }
+    }
+
+    fn result_decision(&mut self, rec: &StepRecord) -> ResultDecision {
+        let decision = self.op.finished(rec);
+        // Unstarted records are published without a user-facing result prompt.
+        if rec.started.is_some() {
+            diagnostic::decision(Prompt::Result, Choice::from(&decision));
+        }
+        decision
     }
 }

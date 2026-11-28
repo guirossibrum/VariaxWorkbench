@@ -231,8 +231,13 @@ pub(in crate::rig_check) fn vdi_replug(ctx: &mut Ctx<'_>) -> Result<(), String> 
         .variax_identity
         .clone()
         .ok_or("No verified guitar identity from 3.1.")?;
-    run_phase(ctx, &prior, Phase::Unplug)?;
-    run_phase(ctx, &prior, Phase::Reconnect)
+    use super::super::diagnostics::{self, Procedure};
+    let disconnected = run_phase(ctx, &prior, Phase::Unplug);
+    diagnostics::result(Procedure::VdiDisconnect, &disconnected);
+    disconnected?;
+    let reconnected = run_phase(ctx, &prior, Phase::Reconnect);
+    diagnostics::result(Procedure::VdiReconnect, &reconnected);
+    reconnected
 }
 
 #[cfg(test)]

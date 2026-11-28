@@ -12,6 +12,7 @@
 pub mod raster;
 
 use super::catalogue::{self, Risk, SaveNotice, Step, StepId};
+use super::diagnostics::{self, Active, Choice, Prompt as DiagnosticPrompt};
 use super::history::{self, Review};
 use super::record::{Mode, Outcome, RunRecord, StepRecord, plain_result};
 use super::resume::{self, BlockedResume, Plan, ResumeCleanup, VERIFY_USB_CLEANUP};
@@ -25,9 +26,9 @@ use crate::ui::theme::{
 };
 use eframe::egui::{self, Color32, RichText, vec2};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Text size for HEAR / SEE, readable from where the guitar is.
@@ -103,10 +104,14 @@ pub struct ChannelOperator {
     pub from_ui: Receiver<Reply>,
     pub stop: Arc<AtomicBool>,
     pub repaint: Option<egui::Context>,
+    diagnostic: Arc<Mutex<Option<Active>>>,
 }
 
 impl ChannelOperator {
     pub fn send(&self, prompt: Prompt) {
+        if prompt.needs_reply() || matches!(prompt, Prompt::WatchAction(..)) {
+            *self.diagnostic.lock().unwrap() = diagnostics::active();
+        }
         let _ = self.to_ui.send(prompt);
         if let Some(ctx) = &self.repaint {
             ctx.request_repaint();
@@ -249,6 +254,7 @@ pub struct Wizard {
     pub stop: Arc<AtomicBool>,
     to_runner: Option<Sender<Reply>>,
     from_runner: Option<Receiver<Prompt>>,
+    diagnostic: Arc<Mutex<Option<Active>>>,
     focus_armed: bool,
 }
 
@@ -276,6 +282,7 @@ impl Default for Wizard {
             stop: Arc::new(AtomicBool::new(false)),
             to_runner: None,
             from_runner: None,
+            diagnostic: Arc::default(),
             focus_armed: true,
         }
     }
@@ -295,6 +302,7 @@ pub fn spawn(
         from_ui,
         stop: wizard.stop.clone(),
         repaint: Some(ctx.clone()),
+        diagnostic: wizard.diagnostic.clone(),
     };
     wizard.to_runner = Some(to_runner);
     wizard.from_runner = Some(from_runner);
@@ -599,8 +607,13 @@ impl Wizard {
         history::back(&self.progress, anchor, self.start_accepted.is_some())
     }
 
+    fn log_decision(&self, prompt: DiagnosticPrompt, choice: Choice) {
+        diagnostics::ui(self.diagnostic.lock().unwrap().as_ref(), prompt, choice);
+    }
+
     fn go_back(&mut self) {
         if let Some(target) = self.back_target() {
+            self.log_decision(DiagnosticPrompt::History, Choice::Back);
             self.reviewing = Some(target);
             self.focus_armed = true;
         }
@@ -715,10 +728,11 @@ impl Wizard {
                     let pending = !advance.load(Ordering::Relaxed);
                     if button(ui, "Continue", pending).clicked() {
                         advance.store(true, Ordering::Relaxed);
+                        self.log_decision(DiagnosticPrompt::GuidedAdvance, Choice::Continue);
                     }
                 }
-                if button(ui, "Stop", true).clicked() {
-                    self.stop.store(true, Ordering::Relaxed);
+                if button(ui, "Stop", true).clicked() && !self.stop.swap(true, Ordering::Relaxed) {
+                    self.log_decision(DiagnosticPrompt::Stop, Choice::Stop);
                 }
             });
             return;
@@ -980,8 +994,8 @@ impl Wizard {
                     ui.label(RichText::new(CONTROLS_NOTICE).size(BODY).color(TEXT));
                 }
                 ui.label(RichText::new("Stop asks the step to finish its current read and put the rig back. A save that has started is always completed and checked.").size(BODY).color(MUTED));
-                if button(ui, "Stop", true).clicked() {
-                    self.stop.store(true, Ordering::Relaxed);
+                if button(ui, "Stop", true).clicked() && !self.stop.swap(true, Ordering::Relaxed) {
+                    self.log_decision(DiagnosticPrompt::Stop, Choice::Stop);
                 }
             }
             None => {
@@ -1016,6 +1030,7 @@ impl Wizard {
             big(ui, "GET READY ", &format!("{} s", seconds(left)));
             if button(ui, "+10 seconds", true).clicked() {
                 clock.add_ten_seconds();
+                self.log_decision(DiagnosticPrompt::GuidedAdvance, Choice::Extend);
             }
         }
         if let Some(seen) = clock.observation() {

@@ -9,6 +9,7 @@
 //! no more MIDI, the rig kept untouched for 2 minutes, then instructions.
 
 use super::catalogue::{SaveNotice, StepId};
+use super::diagnostics::{self, Choice, Procedure, Prompt, Status};
 use super::differences::{self, Severity};
 use super::practice::{Program, flash_index, packed, preset_label, program_name};
 use super::procedures::{
@@ -92,7 +93,7 @@ fn check_save_identity(ctx: &mut Ctx<'_>) -> Result<(), String> {
     if !ctx.port.direct_usb() || !ctx.port.variax_claimed() || ctx.stopping() {
         return Err(DAMAGED.into());
     }
-    let cleanup = ctx.port.release_variax()?;
+    let cleanup = super::port::checked_variax_release(ctx.port)?;
     if ctx.port.variax_claimed() || ctx.port.direct_usb_release_failed() {
         return Err("The Variax USB interface could not be verified released.".into());
     }
@@ -102,6 +103,7 @@ fn check_save_identity(ctx: &mut Ctx<'_>) -> Result<(), String> {
     let retry = with_variax_progress(ctx, VARIAX_IDENTITY, |session, stopping, _| {
         shared_variax::identify_after_save_preflight_reopen(session, stopping)
     });
+    diagnostics::result(Procedure::SaveReopen, &retry);
     if retry
         .as_ref()
         .is_err_and(|error| error == shared_variax::SAVE_PREFLIGHT_REOPEN_EXHAUSTED)
@@ -112,7 +114,7 @@ fn check_save_identity(ctx: &mut Ctx<'_>) -> Result<(), String> {
 }
 
 fn release_failed_identity_link(ctx: &mut Ctx<'_>) -> Result<(), String> {
-    for line in ctx.port.release_variax()? {
+    for line in super::port::checked_variax_release(ctx.port)? {
         ctx.rec.note(line);
     }
     if ctx.port.variax_claimed() || ctx.port.direct_usb_release_failed() {
@@ -146,7 +148,9 @@ pub fn save_own_bytes(ctx: &mut Ctx<'_>) -> Result<(), String> {
     }
     let backup_hash = super::record::sha256_hex(&program_bytes(&backup));
     // Pre-check: the slot still holds what the backup says.
-    check_save_identity(ctx)?;
+    let identity = check_save_identity(ctx);
+    diagnostics::result(Procedure::SavePreflight, &identity);
+    identity?;
     let before = with_variax_progress(ctx, VARIAX_SELECT, |session, stopping, progress| {
         variax_read_preset(
             session,
@@ -191,7 +195,7 @@ pub fn save_own_bytes(ctx: &mut Ctx<'_>) -> Result<(), String> {
         backup_sha256: backup_hash.clone(),
         confirmation: confirmation(preset),
     };
-    match ctx.op.confirm_save(&notice) {
+    match log_save_confirmation(ctx, &notice) {
         Some(typed) if typed == notice.confirmation => {
             ctx.rec
                 .answers
@@ -242,13 +246,18 @@ pub fn save_own_bytes(ctx: &mut Ctx<'_>) -> Result<(), String> {
             |wait| store_progress(progress, wait),
         );
         match result {
-            Ok(()) => Ok(true),
+            Ok(()) => {
+                diagnostics::fact(Procedure::SaveCommit, Status::Passed);
+                Ok(true)
+            }
             Err(VerifiedStoreError::SilentTimeout) => {
+                diagnostics::fact(Procedure::SaveCommit, Status::TimedOut);
                 unknown = true;
                 Ok(false)
             }
             Err(VerifiedStoreError::BeforeCommit(error)) => Err(error),
             Err(error) => {
+                diagnostics::fact(Procedure::SaveCommit, Status::Failed);
                 unknown = true;
                 Err(error.to_string())
             }
@@ -363,6 +372,7 @@ pub fn sync_own_bytes(ctx: &mut Ctx<'_>) -> Result<(), String> {
         Ok::<(), String>(())
     })();
     if ctx.data.store_state_unknown {
+        diagnostics::result(Procedure::Sync, &result);
         return result;
     }
     if result.is_ok() {
@@ -396,6 +406,8 @@ pub fn sync_own_bytes(ctx: &mut Ctx<'_>) -> Result<(), String> {
             Err("The starting slot differs from its verified backup.".into())
         }
     });
+    diagnostics::result(Procedure::Sync, &result);
+    diagnostics::result(Procedure::Restore, &returned);
     match (result, returned) {
         (Ok(()), Ok(())) => {
             ctx.rec
@@ -470,6 +482,17 @@ fn preflight(ctx: &mut Ctx<'_>, preset: Preset, expected: &Program) -> Result<()
     }
 }
 
+fn log_save_confirmation(ctx: &mut Ctx<'_>, notice: &SaveNotice) -> Option<String> {
+    let answer = ctx.op.confirm_save(notice);
+    let choice = match &answer {
+        Some(text) if text == &notice.confirmation => Choice::Accept,
+        Some(_) => Choice::Mismatch,
+        None => Choice::Skip,
+    };
+    diagnostics::decision(Prompt::Save, choice);
+    answer
+}
+
 fn confirm_batch(
     ctx: &mut Ctx<'_>,
     targets: &[(Preset, Program)],
@@ -492,9 +515,7 @@ fn confirm_batch(
         backup_sha256: super::record::sha256_hex(&backup),
         confirmation: format!("{action} {label}"),
     };
-    let answer = ctx
-        .op
-        .confirm_save(&notice)
+    let answer = log_save_confirmation(ctx, &notice)
         .ok_or_else(|| format!("{SKIPPED}You skipped the save."))?;
     ctx.rec.answers.push((
         format!("Type {} to save", notice.confirmation),

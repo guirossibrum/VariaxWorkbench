@@ -1,6 +1,7 @@
 //! Terminal front end. Every answer defaults to "do not run".
 
 use super::catalogue::{SaveNotice, Step, StepId, accepted_start_notice};
+use super::diagnostics::{self, Choice, Prompt};
 use super::history::{self, Review};
 use super::record::{Mode, StepRecord, plain_result};
 use super::resume::BlockedResume;
@@ -106,6 +107,7 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
             match self.line().to_ascii_lowercase().as_str() {
                 "b" | "back" => {
                     if let Some(previous) = previous {
+                        diagnostics::decision(Prompt::History, Choice::Back);
                         view = previous;
                     }
                 }
@@ -200,6 +202,7 @@ impl<R: BufRead, W: Write> Operator for Terminal<R, W> {
                 "q" | "stop" => return Decision::Stop,
                 "b" | "back" => {
                     if let Some(back) = back {
+                        diagnostics::decision(Prompt::History, Choice::Back);
                         self.review(back);
                     }
                 }
@@ -257,9 +260,18 @@ impl<R: BufRead, W: Write> Operator for Terminal<R, W> {
             let Some(keys) = &keyboard else { return false };
             match keys.try_recv() {
                 Ok(line) => match line.trim().to_ascii_lowercase().as_str() {
-                    "" | "c" | "continue" => advanced.set(true),
-                    "q" | "stop" => stop.set(true),
-                    "+10" => clock.add_ten_seconds(),
+                    "" | "c" | "continue" => {
+                        advanced.set(true);
+                        diagnostics::decision(Prompt::GuidedAdvance, Choice::Continue);
+                    }
+                    "q" | "stop" => {
+                        stop.set(true);
+                        diagnostics::decision(Prompt::Stop, Choice::Stop);
+                    }
+                    "+10" => {
+                        clock.add_ten_seconds();
+                        diagnostics::decision(Prompt::GuidedAdvance, Choice::Extend);
+                    }
                     _ => {}
                 },
                 Err(TryRecvError::Disconnected) => stop.set(true),
@@ -370,6 +382,7 @@ impl<R: BufRead, W: Write> Operator for Terminal<R, W> {
                 }
                 "b" | "back" => {
                     if let Some(back) = back {
+                        diagnostics::decision(Prompt::History, Choice::Back);
                         self.review(back);
                         self.show_result(record);
                     }

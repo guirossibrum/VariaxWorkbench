@@ -200,6 +200,7 @@ pub fn variax_test_model(ctx: &mut Ctx<'_>) -> Result<(), String> {
             ],
         };
         let (answer, note) = ctx.op.ask(&question);
+        super::diagnostics::decision(super::diagnostics::Prompt::Listen, answer);
         ctx.rec.answers.push((
             format!("{name}: {}", question.text),
             if note.is_empty() {
@@ -574,6 +575,7 @@ fn variant(ctx: &mut Ctx<'_>, edit: AuditionEdit, question: &str) -> Result<(), 
                 "The complete working buffer matched the expected edit.".into(),
             ],
         });
+        super::diagnostics::decision(super::diagnostics::Prompt::Listen, answer);
         ctx.rec
             .answers
             .push((question.into(), format!("{} {note}", answer.label())));

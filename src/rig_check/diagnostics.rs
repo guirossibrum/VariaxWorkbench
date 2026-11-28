@@ -1,0 +1,352 @@
+//! Bounded Rig Check records. Report strings never enter this module.
+
+use super::catalogue::{RIG_GUARD, StepId, is_variax_step};
+use super::record::{Mode, Outcome};
+use super::runner::{Answer, Decision, ResultDecision, Retry};
+use crate::session_log::{Endpoint, Operation, Severity};
+use serde::Serialize;
+use std::cell::RefCell;
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Phase {
+    Run,
+    Catalogue,
+    Resume,
+    Revalidation,
+    Recovery,
+    Cleanup,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Status {
+    Finished,
+    Passed,
+    Failed,
+    Stopped,
+    Skipped,
+    Needs,
+    NotApplicable,
+    VerifiedFirmware,
+    Reused,
+    UnverifiedDevice,
+    PolicyRefused,
+    Unavailable,
+    TimedOut,
+    NotObserved,
+}
+
+impl From<&Outcome> for Status {
+    fn from(outcome: &Outcome) -> Self {
+        match outcome {
+            Outcome::Passed => Self::Passed,
+            Outcome::Failed(_) => Self::Failed,
+            Outcome::Stopped(_) => Self::Stopped,
+            Outcome::SkippedByPerson => Self::Skipped,
+            Outcome::SkippedVerifiedFirmware(_) => Self::VerifiedFirmware,
+            Outcome::SkippedNotApplicable(_) => Self::NotApplicable,
+            Outcome::SkippedNeeds(_) => Self::Needs,
+            Outcome::UnverifiedDevice(_) => Self::UnverifiedDevice,
+            Outcome::NotAuthorized(_) => Self::PolicyRefused,
+            Outcome::NotAvailable(_) | Outcome::NotReached => Self::Unavailable,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Choice {
+    Accept,
+    Decline,
+    Run,
+    Skip,
+    Stop,
+    Continue,
+    Repeat,
+    Different,
+    Yes,
+    No,
+    NotSure,
+    Back,
+    Mismatch,
+    Extend,
+}
+
+impl From<Decision> for Choice {
+    fn from(decision: Decision) -> Self {
+        match decision {
+            Decision::Run => Self::Run,
+            Decision::Skip => Self::Skip,
+            Decision::Stop => Self::Stop,
+        }
+    }
+}
+
+impl From<Retry> for Choice {
+    fn from(retry: Retry) -> Self {
+        match retry {
+            Retry::TryAgain => Self::Repeat,
+            Retry::Skip => Self::Skip,
+            Retry::Stop => Self::Stop,
+        }
+    }
+}
+
+impl From<Answer> for Choice {
+    fn from(answer: Answer) -> Self {
+        match answer {
+            Answer::Yes => Self::Yes,
+            Answer::No => Self::No,
+            Answer::NotSure => Self::NotSure,
+        }
+    }
+}
+
+impl From<&ResultDecision> for Choice {
+    fn from(decision: &ResultDecision) -> Self {
+        match decision {
+            ResultDecision::Continue => Self::Continue,
+            ResultDecision::Stop => Self::Stop,
+            ResultDecision::Repeat => Self::Repeat,
+            ResultDecision::Different(_) => Self::Different,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Prompt {
+    Start,
+    Stage,
+    Result,
+    Evidence,
+    Save,
+    GuidedReady,
+    GuidedAdvance,
+    GuidedRetry,
+    CableConnected,
+    Listen,
+    History,
+    Resume,
+    Stop,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Route {
+    DirectUsb,
+    RelayedUsb,
+    Unavailable,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Procedure {
+    Claim,
+    ReuseClaim,
+    Variax,
+    Release,
+    Follow,
+    VdiDisconnect,
+    VdiReconnect,
+    SavePreflight,
+    SaveReopen,
+    SaveCommit,
+    Restore,
+    Sync,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub(crate) enum Event {
+    Opened,
+    RunStarted {
+        mode: Mode,
+    },
+    Admitted,
+    Completed {
+        status: Status,
+    },
+    ResultChanged {
+        status: Status,
+    },
+    Decision {
+        prompt: Prompt,
+        choice: Choice,
+    },
+    Boundary {
+        procedure: Procedure,
+        route: Route,
+    },
+    VariaxOutcome {
+        procedure: Procedure,
+        status: Status,
+    },
+    Cancelled,
+}
+
+#[derive(Clone)]
+pub(super) struct Active {
+    operation: Operation,
+    phase: Phase,
+    step: Option<StepId>,
+}
+
+impl Active {
+    fn record(&self, severity: Severity, event: Event) {
+        self.operation.rig_check(
+            severity,
+            self.phase,
+            self.step.map(|StepId(a, b)| [a, b]),
+            event,
+        );
+    }
+}
+
+thread_local! {
+    // The runner, its operator replies, and the synchronous device calls
+    // run on one thread. Each nested scope restores its parent on exit.
+    static ACTIVE: RefCell<Option<Active>> = const { RefCell::new(None) };
+}
+
+pub(super) struct Scope(Option<Active>);
+
+impl Drop for Scope {
+    fn drop(&mut self) {
+        ACTIVE.with(|slot| slot.replace(self.0.take()));
+    }
+}
+
+pub(super) fn enter(operation: Operation, phase: Phase, step: Option<StepId>) -> Scope {
+    let active = Active {
+        operation,
+        phase,
+        step,
+    };
+    active.record(Severity::Trace, Event::Opened);
+    Scope(ACTIVE.with(|slot| slot.replace(Some(active))))
+}
+
+pub(super) fn stage(phase: Phase, step: Option<StepId>) -> Option<Scope> {
+    active().map(|active| {
+        let endpoint = if step.is_some_and(is_variax_step) {
+            Endpoint::Variax
+        } else {
+            Endpoint::RigCheck
+        };
+        enter(active.operation.child(endpoint), phase, step)
+    })
+}
+
+pub(super) fn active() -> Option<Active> {
+    ACTIVE.with(|slot| slot.borrow().clone())
+}
+
+fn record(severity: Severity, event: Event) {
+    if let Some(active) = active() {
+        active.record(severity, event);
+    }
+}
+
+pub(super) fn run_started(mode: Mode) {
+    record(Severity::Info, Event::RunStarted { mode });
+}
+
+pub(super) fn admit() {
+    record(Severity::Info, Event::Admitted);
+}
+
+pub(super) fn complete(status: Status) {
+    record(
+        status.severity().max(Severity::Info),
+        Event::Completed { status },
+    );
+}
+
+impl Status {
+    fn severity(self) -> Severity {
+        match self {
+            Self::Finished | Self::Passed => Severity::Info,
+            Self::Failed
+            | Self::Stopped
+            | Self::PolicyRefused
+            | Self::UnverifiedDevice
+            | Self::TimedOut => Severity::Warn,
+            _ => Severity::Debug,
+        }
+    }
+}
+
+pub(super) fn result_changed(status: Status) {
+    record(status.severity(), Event::ResultChanged { status });
+}
+
+pub(super) fn cancel() {
+    record(Severity::Warn, Event::Cancelled);
+}
+
+pub(super) fn decision(prompt: Prompt, choice: impl Into<Choice>) {
+    record(
+        Severity::Trace,
+        Event::Decision {
+            prompt,
+            choice: choice.into(),
+        },
+    );
+}
+
+pub(super) fn yes_no(prompt: Prompt, accepted: bool) {
+    decision(
+        prompt,
+        if accepted {
+            Choice::Accept
+        } else {
+            Choice::Decline
+        },
+    );
+}
+
+pub(super) fn result<T, E>(procedure: Procedure, result: &Result<T, E>) {
+    let status = if result.is_ok() {
+        Status::Passed
+    } else {
+        Status::Failed
+    };
+    fact(procedure, status);
+}
+
+pub(super) fn fact(procedure: Procedure, status: Status) {
+    record(
+        status.severity(),
+        Event::VariaxOutcome { procedure, status },
+    );
+}
+
+pub(super) fn device<T>(procedure: Procedure, route: Route, run: impl FnOnce() -> T) -> T {
+    let Some(active) = active() else {
+        return run();
+    };
+    let endpoint = if matches!(procedure, Procedure::Release) && active.step == Some(RIG_GUARD) {
+        Endpoint::RigCheck
+    } else {
+        Endpoint::Variax
+    };
+    let device = Active {
+        operation: active.operation.child(endpoint),
+        ..active
+    };
+    let severity = match procedure {
+        Procedure::Claim | Procedure::Release => Severity::Info,
+        _ => Severity::Trace,
+    };
+    device.record(severity, Event::Boundary { procedure, route });
+    device.operation.observe_device(run)
+}
+
+#[cfg(feature = "gui")]
+pub(super) fn ui(active: Option<&Active>, prompt: Prompt, choice: Choice) {
+    if let Some(active) = active {
+        active.record(Severity::Trace, Event::Decision { prompt, choice });
+    }
+}

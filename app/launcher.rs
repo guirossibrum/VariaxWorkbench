@@ -51,24 +51,5 @@ fn log_data_root(arguments: &[String]) -> Option<PathBuf> {
         };
     }
 
-    let absolute = |key: &str| {
-        std::env::var_os(key)
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-    };
-    log_platform_root(absolute)
-}
-
-fn log_platform_root(absolute: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
-    if let Some(override_path) = absolute("VARIAX_WORKBENCH_DATA_DIR") {
-        return Some(override_path);
-    }
-    #[cfg(target_os = "windows")]
-    return absolute("LOCALAPPDATA").map(|path| path.join("VariaxWorkbench"));
-    #[cfg(target_os = "macos")]
-    return absolute("HOME").map(|path| path.join("Library/Application Support/VariaxWorkbench"));
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    return absolute("XDG_DATA_HOME")
-        .map(|path| path.join("variax-workbench"))
-        .or_else(|| absolute("HOME").map(|home| home.join(".local/share/variax-workbench")));
+    session_log::default_data_root()
 }

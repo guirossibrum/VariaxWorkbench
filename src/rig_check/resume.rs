@@ -2,6 +2,7 @@
 //! companion checkpoint and its verified files supply the starting state.
 
 use super::catalogue::{self, CATALOGUE_VERSION, RIG_GUARD, RUN_ORDER, Risk, StepId};
+use super::diagnostics::{self, Phase, Prompt, Status};
 use super::procedures::{self, with_podxt, with_variax_progress};
 use super::record::{Mode, Outcome, RunRecord, SavePhase, StepRecord, sha256_hex, utc_now};
 use super::recover::{self, RigState};
@@ -389,7 +390,9 @@ impl Plan {
         } else {
             "Continue this saved run? Rig Check will verify the connected devices and use their current settings. Earlier passes stay in the report. Each new device action still requires your confirmation."
         };
-        if !op.accept_start(note) {
+        let accepted = op.accept_start(note);
+        diagnostics::yes_no(Prompt::Resume, accepted);
+        if !accepted {
             return Err("Continuation was declined.".into());
         }
         self.restored.evidence_dir = data.evidence_dir.clone();
@@ -397,6 +400,7 @@ impl Plan {
             |id,
              saved: Option<&mut StepRecord>,
              procedure: fn(&mut Ctx<'_>) -> Result<(), String>| {
+                let _scope = diagnostics::stage(Phase::Revalidation, Some(id));
                 op.progress(Progress::action(format!("Revalidating step {id}")));
                 let mut record = StepRecord::new(id);
                 record.title = format!("{} (continuation revalidation)", record.title);
@@ -414,10 +418,17 @@ impl Plan {
                     save_checkpoint: None,
                 };
                 let result = if ctx.stopping() {
+                    diagnostics::cancel();
                     Err("Continuation stopped before revalidation.".into())
                 } else {
+                    diagnostics::admit();
                     procedure(&mut ctx)
                 };
+                diagnostics::complete(if result.is_ok() {
+                    Status::Passed
+                } else {
+                    Status::Failed
+                });
                 record.outcome = match &result {
                     Ok(()) => Outcome::Passed,
                     Err(error) => {
