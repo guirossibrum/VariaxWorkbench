@@ -1,11 +1,12 @@
 //! Variax 600 firmware 3.10 slot-read protocol from the #181 static trace.
 //! The caller supplies the gated session and an already-open bridge link.
 
+use super::diagnostic::{Operation as Trace, Reason, Reply};
 use super::{HEADER, SESSION_SETTLE, VariaxRequest, bridge_message, is_reply};
 use crate::{
     gate::Operation,
     midi::Event,
-    session::{Link, POLL, Path, Request, Session},
+    session::{Link, Outcome, POLL, Path, Request, Session},
 };
 use std::time::Duration;
 
@@ -161,6 +162,10 @@ pub fn read_slots<L: Link>(
     mut received: impl FnMut(SlotReply) -> Result<(), String>,
 ) -> Result<(), String> {
     if !session.allows(Operation::VariaxSlotRead) || session.link.path() != Path::VariaxViaPodxt {
+        Trace::SlotRead
+            .event()
+            .reason(Reason::PolicyOrRoute)
+            .record(session, Outcome::Blocked);
         return Err("Slot read requires the PODxt Live bridge and VariaxSlotRead.".into());
     }
     if indices.is_empty() {
@@ -179,13 +184,17 @@ pub fn read_slots<L: Link>(
             }
             check_stopping(&mut stopping)
         });
-        with_cleanup(result, session.send(Control::Session(false)), "Session off")
+        let off = session.send(Control::Session(false));
+        let off = Trace::SessionOff
+            .event()
+            .sent(session, off, Reason::CleanupFailed);
+        with_cleanup(result, off, "Session off")
     });
-    with_cleanup(
-        result,
-        session.send(Control::Bridge(false)),
-        "PODxt release",
-    )
+    let off = session.send(Control::Bridge(false));
+    let off = Trace::BridgeOff
+        .event()
+        .sent(session, off, Reason::CleanupFailed);
+    with_cleanup(result, off, "PODxt release")
 }
 
 fn check_stopping(stopping: &mut impl FnMut() -> bool) -> Result<(), String> {
@@ -212,13 +221,19 @@ fn read_slot<L: Link>(
     index: SlotIndex,
     stopping: &mut impl FnMut() -> bool,
 ) -> Result<SlotReply, String> {
-    session.send(SlotRead(index))?;
+    let event = Trace::SlotRead.event().reply(Reply::Slot);
+    event.record(session, Outcome::Started);
+    let sent = session.send(SlotRead(index));
+    event.sent(session, sent, Reason::SendFailed)?;
     let deadline = session.link.elapsed() + REPLY_WINDOW;
     let orphans = session.assembler.orphans;
     loop {
         check_stopping(stopping)?;
         let remaining = deadline.saturating_sub(session.link.elapsed());
         if remaining.is_zero() {
+            event
+                .reason(Reason::Incomplete)
+                .record(session, Outcome::Timeout);
             return Err("Timed out waiting for a complete 0x45 reply ending in F7.".into());
         }
         let Some(events) = session.poll_with(remaining.min(POLL), |packet| {
@@ -231,26 +246,43 @@ fn read_slot<L: Link>(
             continue;
         };
         if session.assembler.orphans != orphans {
+            event
+                .reason(Reason::OrphanTail)
+                .record(session, Outcome::Rejected);
             return Err("Unexpected orphan MIDI bytes during slot read.".into());
         }
         let mut decoded = None;
-        for event in events {
-            match event {
+        for received in events {
+            match received {
                 Event::Sysex(message)
                     if [0x28, 0x4d, 0x74].iter().any(|&op| is_reply(&message, op)) =>
                 {
+                    event
+                        .reply(Reply::notice(message[6]).expect("known notice"))
+                        .record(session, Outcome::Rejected);
                     session.note(format!("Skipped Variax notice 0x{:02X}.", message[6]));
                 }
                 Event::Sysex(message) if decoded.is_none() => {
-                    decoded = Some(SlotReply::decode(index, &message)?);
+                    decoded = Some(SlotReply::decode(index, &message).inspect_err(|_| {
+                        event
+                            .reason(Reason::MalformedReply)
+                            .record(session, Outcome::Rejected);
+                    })?);
                 }
                 Event::Short(message) if message[0] & 0xf0 == 0xb0 => {
                     // The guitar may emit volume/tone CCs while the session is on.
                 }
-                _ => return Err("Unexpected MIDI message during Variax slot read.".into()),
+                other => {
+                    event
+                        .reply(Reply::other(&other))
+                        .reason(Reason::UnexpectedReply)
+                        .record(session, Outcome::Rejected);
+                    return Err("Unexpected MIDI message during Variax slot read.".into());
+                }
             }
         }
         if let Some(reply) = decoded {
+            event.record(session, Outcome::Reply);
             return Ok(reply);
         }
     }

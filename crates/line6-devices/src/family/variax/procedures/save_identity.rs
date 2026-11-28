@@ -1,8 +1,11 @@
 //! Strict identity exchanges for the 5.1 save preflight.
 
 use super::{IDENTITY_RETRY_DELAY, Identity, Link, Session, check_identity};
-use crate::family::variax::{VariaxRequest, WINDOW};
-use crate::session::POLL;
+use crate::family::variax::{
+    VariaxRequest, WINDOW,
+    diagnostic::{Operation as Trace, Reason, Reply as TraceReply},
+};
+use crate::session::{Outcome, POLL};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SaveIdentity {
@@ -25,7 +28,7 @@ pub fn identify_for_save_preflight<L: Link>(
     session: &mut Session<L>,
     stopping: &dyn Fn() -> bool,
 ) -> Result<SaveIdentity, String> {
-    let first = exchange(session, stopping, None)?;
+    let first = exchange(session, stopping, 1, None)?;
     let retry = match first {
         Reply::Identity => return Ok(SaveIdentity::Verified),
         Reply::Silent => {
@@ -38,7 +41,18 @@ pub fn identify_for_save_preflight<L: Link>(
         }
         Reply::Orphan => "Retrying the Variax identity request after an orphan F7.",
     };
-    match exchange(session, stopping, Some(retry))? {
+    let reason = if first == Reply::Silent {
+        Reason::Silence
+    } else {
+        Reason::OrphanTail
+    };
+    Trace::Preflight
+        .event()
+        .reply(TraceReply::Identity)
+        .attempt(2)
+        .reason(reason)
+        .retry(session);
+    match exchange(session, stopping, 2, Some(retry))? {
         Reply::Identity => Ok(SaveIdentity::Verified),
         Reply::Orphan if first == Reply::Silent => Ok(SaveIdentity::SilenceThenOrphan),
         _ => Err(SAVE_PREFLIGHT_NO_IDENTITY.into()),
@@ -58,6 +72,7 @@ pub fn identify_after_save_preflight_reopen<L: Link>(
     match exchange(
         session,
         stopping,
+        1,
         Some("Retrying the Variax identity request once after verified USB release."),
     )? {
         Reply::Identity => Ok(()),
@@ -68,6 +83,7 @@ pub fn identify_after_save_preflight_reopen<L: Link>(
 fn exchange<L: Link>(
     session: &mut Session<L>,
     stopping: &dyn Fn() -> bool,
+    attempt: u8,
     retry: Option<&str>,
 ) -> Result<Reply, String> {
     const PREFIX: [u8; 5] = [0xf0, 0x7e, 0x7f, 0x06, 0x02];
@@ -80,11 +96,21 @@ fn exchange<L: Link>(
             Ok(())
         }
     };
-    check_stop()?;
+    let event = Trace::Preflight
+        .event()
+        .reply(TraceReply::Identity)
+        .attempt(attempt);
+    check_stop().inspect_err(|_| {
+        event
+            .reason(Reason::Cancelled)
+            .record(session, Outcome::Failed)
+    })?;
     if let Some(retry) = retry {
         session.note(retry);
     }
-    session.send(VariaxRequest::Identity)?;
+    event.record(session, Outcome::Started);
+    let sent = session.send(VariaxRequest::Identity);
+    event.sent(session, sent, Reason::SendFailed)?;
     let end = session.link.elapsed() + WINDOW;
     let mut frame = Vec::with_capacity(REPLY_LEN);
     let mut orphan = false;
@@ -92,13 +118,19 @@ fn exchange<L: Link>(
         .checked_sub(session.link.elapsed())
         .filter(|d| !d.is_zero())
     {
-        check_stop()?;
-        session.poll_with(left.min(POLL), |packet| {
+        check_stop().inspect_err(|_| {
+            event
+                .reason(Reason::Cancelled)
+                .record(session, Outcome::Failed)
+        })?;
+        let mut malformed = false;
+        let polled = session.poll_with(left.min(POLL), |packet| {
             if frame.is_empty() && !orphan && packet == [0xf7] {
                 orphan = true;
                 return Ok(());
             }
             if orphan || packet.is_empty() || packet.len() > REPLY_LEN - frame.len() {
+                malformed = true;
                 return Err(UNEXPECTED.into());
             }
             for &byte in packet {
@@ -109,24 +141,52 @@ fn exchange<L: Link>(
                     _ => byte == 0xf7,
                 };
                 if !good {
+                    malformed = true;
                     return Err(UNEXPECTED.into());
                 }
                 frame.push(byte);
             }
             Ok(())
-        })?;
+        });
+        if polled.is_err() {
+            let reason = if malformed {
+                Reason::MalformedReply
+            } else {
+                Reason::TransportOrFraming
+            };
+            event.reason(reason).record(session, Outcome::Failed);
+        }
+        polled?;
         if frame.len() == REPLY_LEN {
-            check_identity(&Identity::parse(&frame).ok_or(UNEXPECTED)?)?;
+            let identity = Identity::parse(&frame).ok_or(UNEXPECTED).inspect_err(|_| {
+                event
+                    .reason(Reason::MalformedReply)
+                    .record(session, Outcome::Rejected);
+            })?;
+            event.result(
+                session,
+                check_identity(&identity),
+                Reason::UnsupportedIdentity,
+            )?;
             return Ok(Reply::Identity);
         }
     }
     if orphan {
         // An F7 only qualifies if nothing else arrived in the reply window.
         session.assembler = Default::default();
+        event
+            .reason(Reason::OrphanTail)
+            .record(session, Outcome::OrphanQuiet);
         Ok(Reply::Orphan)
     } else if frame.is_empty() {
+        event
+            .reason(Reason::Silence)
+            .record(session, Outcome::Timeout);
         Ok(Reply::Silent)
     } else {
+        event
+            .reason(Reason::Incomplete)
+            .record(session, Outcome::Timeout);
         Err("Incomplete Variax identity reply during save preflight.".into())
     }
 }

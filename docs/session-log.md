@@ -129,3 +129,29 @@ Still pending are drag-and-drop and presentation-only expanders, disabled widget
 The Variax step 3 fixture exercises the existing identity retry and expected-reply logic with a scripted link. PODxt headless editor tests exercise the actual sidebar, confirmation controls, Drive knob and amp switch through scripted transactions. Normal toolbar tests exercise Edit, file copy, picker cancellation, return to the playing tone, one checked read and a separate offline disk save. They verify no device requests for the local actions, the exact fake read exchange, shared operation IDs, filename and tone-name omission, and no repaint events. File and staged headless tests cover pointer and keyboard value commits, mixed-input and ambiguous provenance, canceled controls, file Undo, staged discard and zero device traffic for local edits.
 
 Headless shell frames exercise the Home Open file button, shortcut admission and blocking, in-editor Open and Save As cancellation, Help → Diagnostics export cancellation, manual detection refusal, startup download Skip, opening a completed device editor, and hiding, restoring, and manually closing sync progress. They also exercise the disabled Close button while busy and timed dismissal after completion. They verify operation IDs, bounded JSON records, route and file privacy, and silence on repaints. The scripted sources verify that the same identity and download counts hold and that detection refusal adds no scan. Native picker and file-manager acceptance remains pending.
+
+### Variax family transaction inventory
+
+The Variax family emits closed protocol observations through the device session observer. The observation includes the operation, outcome, optional reply category and reason, and the request attempt for identity, metadata and buffer reads. A preset position, when known, is zero-based in bank-major order (0–59). Sweep totals are bounded to 60 presets and 12 bank names. Variax records omit device identifiers, control values, names, raw reply data and display errors.
+
+| Procedure | Observed protocol decisions |
+| --- | --- |
+| Identity and preflight | Expected identity, silence, orphan tail, incomplete reply, unrelated traffic, existing resend decision, and supported-identity check. Save preflight includes the separately authorized post-release inquiry when the caller runs it. |
+| Settings and library | Metadata block replies, buffer and bank-name outcomes, selected and read preset positions, sweep completion or partial totals, unique/absent/ambiguous original match, and return read-back result. |
+| Follow and listen | Identity admission, session setup, classified input and discarded replies. Follow program changes carry a preset position. Knob and tuning-override events carry their categories only. |
+| Writes and other reads | Full upload, difference and store acknowledgement, store and edit read-back, bank rename, slot and firmware-evidence reads, and string-level RAM read, edit verification and store request. |
+| Cleanup | Session-off, bridge-off and DSP restoration send outcomes. Native descriptor release is recorded by the transport or worker that owns it. |
+
+The scripted startup failure runs the production refresh procedure with an orphan tail followed by an incomplete second identity and verifies that the sweep never starts. A separate scripted partial sweep verifies bank-read timeout, unique match, verified return and failed bridge release in order. Both compare the entire outgoing sequence and simulated elapsed time with the observer disabled. Editor worker correlation, same-session reuse and full app acceptance are tracked in #320, #324 and #327.
+
+#### Rig Check follow-up
+
+The Rig Check stage and checked-port boundary still needs a scoped session observer and typed app-level outcomes. Preserve its existing report and confirmation flows.
+
+| Entry points | Follow-up coverage |
+| --- | --- |
+| `runner.rs`, `procedures.rs::with_variax_progress`, `port.rs` | Stage admission, operation correlation, direct or relayed route, policy, cancellation, and checked claim/release. |
+| `steps.rs::variax_identity`, `variax_current_program`, `variax_all_presets` and `variax_reads.rs` | Identity and startup proof, settings, current and selected-program reads, full library capture, aggregate verification and return. |
+| `guided.rs::watch_variax`, `selector`, `knobs` and `recover/vdi.rs` | Guided Follow window, selector/knob result, VDI disconnect, replug and re-verification. |
+| `variax_live.rs` and `variax_save.rs` | Audition and edit verification, save preflight and reopen, commit acknowledgement, silent wait, restore and Sync. |
+| `variax_evidence.rs::read`, `recover.rs`, `resume.rs` and `steps.rs::rig_guard` | Firmware evidence, resumed preflight, pending recovery, final position and cleanup. Keep report-only evidence out of the session log. |

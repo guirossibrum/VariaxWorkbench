@@ -7,6 +7,7 @@
 //! backup.
 
 pub mod backup;
+pub mod diagnostic;
 pub mod driver;
 pub mod firmware_read;
 mod follow;
@@ -21,11 +22,12 @@ pub mod string_levels;
 pub mod transport;
 pub mod write;
 
+use self::diagnostic::{Operation as Trace, Reason, Reply};
 use self::span_read::ReadKind;
 use crate::gate::Operation;
 use crate::identity::{self, Identity};
 use crate::midi::ControllerTally;
-use crate::session::{Link, Path, Request, Session, Wait};
+use crate::session::{Link, Outcome, Path, Request, Session, Wait};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -267,24 +269,32 @@ fn identify_exchange<L: Link>(
     distinguish_silence: bool,
     stopping: Option<&dyn Fn() -> bool>,
 ) -> Result<Option<Identified>, IdentityExchangeError> {
+    let cancelled = std::cell::Cell::new(false);
     let check = || -> Result<(), String> {
         if stopping.is_some_and(|stopping| stopping()) {
+            cancelled.set(true);
             Err(IDENTITY_CANCELLED.into())
         } else {
             Ok(())
         }
     };
-    check()?;
+    check().inspect_err(|_| {
+        Trace::Identity
+            .event()
+            .reason(Reason::Cancelled)
+            .record(session, Outcome::Failed);
+    })?;
     let orphans_before = session.assembler.orphans;
     let packets_before = session.packets_in;
-    session.send(VariaxRequest::Identity)?;
-    let first_wait = session.wait_for_checked(WINDOW, is_identity_reply, true, check)?;
+    let first_wait = identity_attempt(session, 1, true, check, &cancelled)?;
     let (reply, requests) = match first_wait {
         Wait::Found(reply) => (reply, 1),
         _ => {
             let lost = session.assembler.orphans - orphans_before;
             let first_silent = session.packets_in == packets_before;
+            let retry = Trace::Identity.event().reply(Reply::Identity).attempt(2);
             if lost != 0 {
+                retry.reason(Reason::OrphanTail).retry(session);
                 session.note(format!(
                     "reply tail without its start ({lost} orphan bytes): first packet lost. \
                  Sending the identity request once more."
@@ -292,6 +302,7 @@ fn identify_exchange<L: Link>(
             } else if let Some(delay) = silence_delay
                 && first_silent
             {
+                retry.reason(Reason::Silence).retry(session);
                 session.note(format!(
                     "No Variax identity traffic. Waiting {} ms before one more request.",
                     delay.as_millis(),
@@ -299,7 +310,11 @@ fn identify_exchange<L: Link>(
                 if stopping.is_some() {
                     let end = session.link.elapsed() + delay;
                     while session.link.elapsed() < end {
-                        check()?;
+                        check().inspect_err(|_| {
+                            retry
+                                .reason(Reason::Cancelled)
+                                .record(session, Outcome::Failed)
+                        })?;
                         let left = end.saturating_sub(session.link.elapsed());
                         session.link.pause(left.min(crate::session::POLL));
                     }
@@ -316,10 +331,13 @@ fn identify_exchange<L: Link>(
             } else {
                 return Ok(None);
             }
-            check()?;
+            check().inspect_err(|_| {
+                retry
+                    .reason(Reason::Cancelled)
+                    .record(session, Outcome::Failed)
+            })?;
             let retry_packets = session.packets_in;
-            session.send(VariaxRequest::Identity)?;
-            match session.wait_for_checked(WINDOW, is_identity_reply, false, check)? {
+            match identity_attempt(session, 2, false, check, &cancelled)? {
                 Wait::Found(reply) => (reply, 2),
                 _ if distinguish_silence && first_silent && session.packets_in == retry_packets => {
                     return Ok(None);
@@ -336,8 +354,51 @@ fn identify_exchange<L: Link>(
     }))
 }
 
+fn identity_attempt<L: Link>(
+    session: &mut Session<L>,
+    attempt: u8,
+    stop_on_orphan_quiet: bool,
+    check: impl Fn() -> Result<(), String>,
+    cancelled: &std::cell::Cell<bool>,
+) -> Result<Wait, String> {
+    let event = Trace::Identity
+        .event()
+        .reply(Reply::Identity)
+        .attempt(attempt);
+    let packets = session.packets_in;
+    let orphans = session.assembler.orphans;
+    event.send(session, VariaxRequest::Identity, Reason::SendFailed)?;
+    let result = session.wait_for_checked(WINDOW, is_identity_reply, stop_on_orphan_quiet, check);
+    let (outcome, reason) = match &result {
+        Ok(Wait::Found(_)) => (Outcome::Reply, None),
+        Ok(Wait::OrphanQuiet) => (Outcome::OrphanQuiet, Some(Reason::OrphanTail)),
+        Ok(Wait::Timeout) if has_partial_identity_reply(session) => {
+            (Outcome::Timeout, Some(Reason::Incomplete))
+        }
+        Ok(Wait::Timeout) if session.assembler.orphans > orphans => {
+            (Outcome::Timeout, Some(Reason::OrphanTail))
+        }
+        Ok(Wait::Timeout) if session.packets_in == packets => {
+            (Outcome::Timeout, Some(Reason::Silence))
+        }
+        Ok(Wait::Timeout) => (Outcome::Timeout, Some(Reason::UnrelatedTraffic)),
+        Err(_) if cancelled.get() => (Outcome::Failed, Some(Reason::Cancelled)),
+        Err(_) => (Outcome::Failed, Some(Reason::TransportOrFraming)),
+    };
+    match reason {
+        Some(reason) => event.reason(reason).record(session, outcome),
+        None => event.record(session, outcome),
+    }
+    result
+}
+
 fn identify_variax<L: Link>(session: &mut Session<L>) -> Result<Identified, String> {
-    require_variax(identify(session)?)
+    let identified = identify(session)?;
+    Trace::Preflight.event().result(
+        session,
+        require_variax(identified),
+        Reason::UnsupportedIdentity,
+    )
 }
 
 fn require_variax(identified: Identified) -> Result<Identified, String> {
@@ -360,8 +421,17 @@ fn in_session_reporting_cleanup<L: Link, T>(
     body: impl FnOnce(&mut Session<L>) -> Result<T, String>,
     cleanup_failed: impl Fn(),
 ) -> Result<T, String> {
-    if let Err(error) = session.send(VariaxRequest::SessionOn) {
-        return match session.send(VariaxRequest::SessionOff) {
+    let off = |session: &mut Session<L>| {
+        Trace::SessionOff
+            .event()
+            .send(session, VariaxRequest::SessionOff, Reason::CleanupFailed)
+    };
+    if let Err(error) =
+        Trace::SessionOn
+            .event()
+            .send(session, VariaxRequest::SessionOn, Reason::SendFailed)
+    {
+        return match off(session) {
             Ok(()) => Err(error),
             Err(off) => {
                 cleanup_failed();
@@ -371,7 +441,7 @@ fn in_session_reporting_cleanup<L: Link, T>(
     }
     session.link.pause(SESSION_SETTLE);
     let result = body(session);
-    let off = session.send(VariaxRequest::SessionOff);
+    let off = off(session);
     if off.is_err() {
         cleanup_failed();
     }
@@ -448,7 +518,11 @@ fn read_current_with<L: Link>(
     check_identity: impl FnOnce(&Identity) -> Result<(), String>,
 ) -> Result<CurrentPreset, String> {
     let identified = require_variax(require_identity(session, silence_delay)?)?;
-    check_identity(&identified.identity)?;
+    Trace::Preflight.event().result(
+        session,
+        check_identity(&identified.identity),
+        Reason::UnsupportedIdentity,
+    )?;
     let replies = in_session(session, |session| {
         Ok([
             read_block(session, VariaxRequest::Metadata1, WINDOW, kind)?,
@@ -475,7 +549,10 @@ pub fn listen<L: Link>(
             "listening {} s: move the guitar's knobs now",
             window.as_secs()
         ));
-        let tally = session.listen(window)?;
+        let event = Trace::Listen.event();
+        event.record(session, Outcome::Started);
+        let tally = session.listen(window);
+        let tally = event.result(session, tally, Reason::TransportOrFraming)?;
         session.note("listening finished");
         Ok(tally)
     })?;
@@ -508,7 +585,20 @@ impl Request for ReadBridge {
 /// Toggle the PODxt Live's Variax messages on interface 1, under the Variax
 /// read gate. The caller must attempt release after enabling.
 pub fn set_bridge_for_read<L: Link>(session: &mut Session<L>, enabled: bool) -> Result<(), String> {
-    session.send(ReadBridge(enabled))
+    trace_bridge(session, enabled, ReadBridge(enabled))
+}
+
+fn trace_bridge<L: Link>(
+    session: &mut Session<L>,
+    enabled: bool,
+    request: impl Request,
+) -> Result<(), String> {
+    let (operation, failure) = if enabled {
+        (Trace::BridgeOn, Reason::SendFailed)
+    } else {
+        (Trace::BridgeOff, Reason::CleanupFailed)
+    };
+    operation.event().send(session, request, failure)
 }
 
 fn with_bridged_read_session<L: Link, T>(
@@ -525,14 +615,13 @@ fn with_bridged_read_session_reporting_cleanup<L: Link, T>(
     body: impl FnOnce(&mut Session<L>) -> Result<T, String>,
     cleanup_failed: impl Fn(),
 ) -> Result<T, String> {
-    let result = session.send(ReadBridge(true)).and_then(|()| {
+    let result = set_bridge_for_read(session, true).and_then(|()| {
         if !bridge_settle.is_zero() {
             session.link.pause(bridge_settle);
         }
         in_session_reporting_cleanup(session, body, &cleanup_failed)
     });
-    let release = session
-        .send(ReadBridge(false))
+    let release = set_bridge_for_read(session, false)
         .err()
         .map(|error| format!("PODxt Variax-messages release failed: {error}"));
     if release.is_some() {
@@ -566,12 +655,9 @@ fn with_library_bridge<L: Link, T>(
     session: &mut Session<L>,
     body: impl FnOnce(&mut Session<L>) -> Result<T, String>,
 ) -> (Result<T, String>, Option<String>) {
-    let result = session
-        .send(LibraryBridge(true))
-        .and_then(|()| body(session));
+    let result = trace_bridge(session, true, LibraryBridge(true)).and_then(|()| body(session));
     // A failed enable can still have reached the bridge.
-    let release_error = session
-        .send(LibraryBridge(false))
+    let release_error = trace_bridge(session, false, LibraryBridge(false))
         .err()
         .map(|error| format!("PODxt Variax-messages release failed: {error}"));
     (result, release_error)
@@ -620,15 +706,38 @@ impl BankName {
 }
 
 fn read_current_bank_name<L: Link>(session: &mut Session<L>) -> Result<BankName, String> {
-    session.send_chunked_sysex(
+    let event = Trace::BankRead.event().reply(Reply::BankName);
+    event.record(session, Outcome::Started);
+    let sent = session.send_chunked_sysex(
         VariaxRequest::BankName,
         BRIDGE_CHUNK,
         Some(HEADER.len() + 1),
         || Ok(()),
-    )?;
-    match session.wait_for(BANK_REPLY_WINDOW, is_bank_name_reply, false)? {
-        Wait::Found(reply) => BankName::from_reply(reply),
-        _ => Err("Timed out waiting for the Variax bank-name reply.".into()),
+    );
+    event.sent(session, sent, Reason::SendFailed)?;
+    let packets = session.packets_in;
+    let result = session.wait_for(BANK_REPLY_WINDOW, is_bank_name_reply, false);
+    match result {
+        Ok(Wait::Found(reply)) => {
+            event.result(session, BankName::from_reply(reply), Reason::MalformedReply)
+        }
+        Ok(_) => {
+            let reason = if session.packets_in == packets {
+                Reason::Silence
+            } else if session.assembler.partial_sysex().is_some() {
+                Reason::Incomplete
+            } else {
+                Reason::UnrelatedTraffic
+            };
+            event.reason(reason).record(session, Outcome::Timeout);
+            Err("Timed out waiting for the Variax bank-name reply.".into())
+        }
+        Err(error) => {
+            event
+                .reason(Reason::TransportOrFraming)
+                .record(session, Outcome::Failed);
+            Err(error)
+        }
     }
 }
 
@@ -713,13 +822,26 @@ fn read_metadata<L: Link>(
 }
 
 fn read_stored<L: Link>(session: &mut Session<L>, preset: Preset) -> Result<StoredPreset, String> {
-    session.send(VariaxRequest::Program(preset))?;
-    let (replies, metadata) = read_metadata(session)?;
+    select_preset(session, preset)?;
+    let read = read_metadata(session);
+    let (replies, metadata) =
+        Trace::PresetRead
+            .event()
+            .preset(preset)
+            .result(session, read, Reason::ReadFailed)?;
     Ok(StoredPreset {
         preset,
         replies,
         metadata,
     })
+}
+
+fn select_preset<L: Link>(session: &mut Session<L>, preset: Preset) -> Result<(), String> {
+    Trace::PresetSelect.event().preset(preset).send(
+        session,
+        VariaxRequest::Program(preset),
+        Reason::SendFailed,
+    )
 }
 
 fn restore<L: Link>(
@@ -732,11 +854,19 @@ fn restore<L: Link>(
         .filter(|stored| same_preset(&stored.metadata, original))
         .map(|stored| stored.preset)
         .collect();
+    let event = Trace::PresetMatch.event();
     let [to] = matches[..] else {
+        let reason = if matches.is_empty() {
+            Reason::NoMatch
+        } else {
+            Reason::MultipleMatches
+        };
+        event.reason(reason).record(session, Outcome::Rejected);
         return Restore::NoUniqueMatch {
             matches: matches.len(),
         };
     };
+    event.preset(to).record(session, Outcome::Succeeded);
     switch_back(session, to, original)
 }
 
@@ -745,15 +875,32 @@ fn switch_back<L: Link>(
     to: Preset,
     original: &PresetMetadata,
 ) -> Restore {
-    if let Err(error) = session.send(VariaxRequest::Program(to)) {
+    let event = Trace::PresetReturn.event().preset(to);
+    event.record(session, Outcome::Started);
+    if let Err(error) = select_preset(session, to) {
+        event
+            .reason(Reason::SendFailed)
+            .record(session, Outcome::Failed);
         return Restore::Failed(error);
     }
     match read_metadata(session) {
-        Ok((_, now)) => Restore::Switched {
-            to,
-            verified: same_preset(&now, original),
-        },
-        Err(error) => Restore::Failed(format!("switched back, but the check read failed: {error}")),
+        Ok((_, now)) => {
+            let verified = same_preset(&now, original);
+            if verified {
+                event.record(session, Outcome::Succeeded);
+            } else {
+                event
+                    .reason(Reason::ReadbackMismatch)
+                    .record(session, Outcome::Failed);
+            }
+            Restore::Switched { to, verified }
+        }
+        Err(error) => {
+            event
+                .reason(Reason::ReadFailed)
+                .record(session, Outcome::Failed);
+            Restore::Failed(format!("switched back, but the check read failed: {error}"))
+        }
     }
 }
 
@@ -848,25 +995,38 @@ fn sweep_identified_library<L: Link>(
     known_start: Option<KnownStart<'_>>,
 ) -> Result<Library, SweepError> {
     const CANCELLED: &str = "Variax library read cancelled.";
+    let event = Trace::LibrarySweep.event();
+    event.record(session, Outcome::Started);
     if known_start
         .as_ref()
         .is_some_and(|start| identified.identity != *start.guitar)
     {
+        event
+            .reason(Reason::AttachmentMismatch)
+            .record(session, Outcome::Rejected);
         return Err("The Variax identity reply differs from the selected attachment.".into());
     }
     if programs.is_some()
         && (identified.identity.member != 4 || identified.identity.version != *b"0310")
     {
+        event
+            .reason(Reason::UnsupportedIdentity)
+            .record(session, Outcome::Rejected);
         return Err("Full program backup requires Variax 300/600 firmware 3.10.".into());
     }
     if cancelled() {
+        event
+            .reason(Reason::Cancelled)
+            .record(session, Outcome::Failed);
         return Err(CANCELLED.into());
     }
     let session_cleanup_failed = std::cell::Cell::new(false);
+    let stop_reason = std::cell::Cell::new(Reason::ReadFailed);
     let (result, release_error) = with_library_bridge(session, |session| {
         if programs.is_some() {
             session.link.pause(span_read::BRIDGE_SETTLE);
             if cancelled() {
+                stop_reason.set(Reason::Cancelled);
                 return Err(CANCELLED.into());
             }
         }
@@ -880,6 +1040,7 @@ fn sweep_identified_library<L: Link>(
                     .as_ref()
                     .is_some_and(|start| !same_preset(&original, start.stored_metadata))
                 {
+                    stop_reason.set(Reason::ReadbackMismatch);
                     return Err(
                         "The starting Variax metadata differs from the verified stored preset."
                             .into(),
@@ -891,6 +1052,7 @@ fn sweep_identified_library<L: Link>(
                 let mut stopped = None;
                 for preset in Preset::all() {
                     if cancelled() {
+                        stop_reason.set(Reason::Cancelled);
                         stopped = Some(CANCELLED.into());
                         break;
                     }
@@ -920,6 +1082,7 @@ fn sweep_identified_library<L: Link>(
                     progress(presets.last().expect("the preset just read"));
                     if preset.slot() + 1 == PRESETS_PER_BANK {
                         if cancelled() {
+                            stop_reason.set(Reason::Cancelled);
                             stopped = Some(CANCELLED.into());
                             break;
                         }
@@ -934,7 +1097,13 @@ fn sweep_identified_library<L: Link>(
                     }
                 }
                 let restore = match known_start {
-                    Some(start) if switched => switch_back(session, start.preset, &original),
+                    Some(start) if switched => {
+                        Trace::PresetMatch
+                            .event()
+                            .preset(start.preset)
+                            .record(session, Outcome::Succeeded);
+                        switch_back(session, start.preset, &original)
+                    }
                     Some(_) => Restore::NoUniqueMatch { matches: 0 },
                     None => restore(session, &original, &presets),
                 };
@@ -954,13 +1123,34 @@ fn sweep_identified_library<L: Link>(
     });
     match result {
         Ok(mut library) => {
+            let recorded = event.counts(library.presets.len(), library.bank_names.len());
+            if library.stopped.is_some() {
+                recorded
+                    .reason(stop_reason.get())
+                    .record(session, Outcome::Failed);
+            } else if release_error.is_some() {
+                recorded
+                    .reason(Reason::CleanupFailed)
+                    .record(session, Outcome::Failed);
+            } else {
+                recorded.record(session, Outcome::Succeeded);
+            }
             library.release_error = release_error;
             Ok(library)
         }
-        Err(error) => Err(SweepError {
-            cleanup_failed: session_cleanup_failed.get() || release_error.is_some(),
-            message: with_release_error(error, release_error),
-        }),
+        Err(error) => {
+            let cleanup_failed = session_cleanup_failed.get() || release_error.is_some();
+            let reason = if cleanup_failed {
+                Reason::CleanupFailed
+            } else {
+                stop_reason.get()
+            };
+            event.reason(reason).record(session, Outcome::Failed);
+            Err(SweepError {
+                cleanup_failed,
+                message: with_release_error(error, release_error),
+            })
+        }
     }
 }
 

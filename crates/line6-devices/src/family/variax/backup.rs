@@ -2,11 +2,12 @@
 //! two raw SysEx metadata replies per stored preset.
 
 use super as variax;
+use super::diagnostic::{Operation as Trace, Reason, Reply};
 use crate::{
     backup::{BackupFolder, read_optional, verify_manifest},
     device_lock::DeviceLock,
     gate::Operation,
-    session::{Link, Session},
+    session::{Link, Outcome, Session},
 };
 use std::{fmt, path::Path};
 
@@ -191,7 +192,11 @@ fn read_program<L: Link>(
         }
         Ok(())
     })?;
-    check_program_checksum(&program)?;
+    Trace::ProgramChecksum.event().result(
+        session,
+        check_program_checksum(&program),
+        Reason::Checksum,
+    )?;
     Ok(program)
 }
 
@@ -453,11 +458,17 @@ fn refresh_on<L: Link>(
         Operation::VariaxBankNameRead,
     ] {
         if !session.allows(operation) {
+            Trace::Preflight
+                .event()
+                .reason(Reason::PolicyOrRoute)
+                .record(session, Outcome::Blocked);
             return Err(RefreshError::Read(format!(
                 "Variax Refresh requires {operation:?}."
             )));
         }
     }
+    let event = Trace::Preflight.event().reply(Reply::Identity);
+    event.record(session, Outcome::Started);
     let identified = match variax::identify_exchange(
         session,
         Some(variax::procedures::IDENTITY_RETRY_DELAY),
@@ -465,20 +476,39 @@ fn refresh_on<L: Link>(
         Some(&cancelled),
     ) {
         Ok(Some(identified)) => identified,
-        Ok(None) => return Err(RefreshError::PreflightMiss(PreflightMiss::Silent)),
+        Ok(None) => {
+            event
+                .reason(Reason::Silence)
+                .record(session, Outcome::Timeout);
+            return Err(RefreshError::PreflightMiss(PreflightMiss::Silent));
+        }
         Err(variax::IdentityExchangeError::IncompleteReply) => {
+            event
+                .reason(Reason::Incomplete)
+                .record(session, Outcome::Incomplete);
             return Err(RefreshError::PreflightMiss(PreflightMiss::IncompleteReply));
         }
         Err(variax::IdentityExchangeError::IncompleteSecondReply) => {
+            event
+                .reason(Reason::Incomplete)
+                .record(session, Outcome::Incomplete);
             return Err(RefreshError::PreflightMiss(
                 PreflightMiss::IncompleteSecondReply,
             ));
         }
         Err(variax::IdentityExchangeError::Other(error)) => {
+            event
+                .reason(Reason::ReadFailed)
+                .record(session, Outcome::Failed);
             return Err(RefreshError::Read(format!("Guitar sync identity: {error}")));
         }
     };
-    variax::procedures::check_identity(&identified.identity)
+    event
+        .result(
+            session,
+            variax::procedures::check_identity(&identified.identity),
+            Reason::UnsupportedIdentity,
+        )
         .map_err(|error| RefreshError::Read(format!("Guitar sync identity: {error}")))?;
     let read = variax::sweep_identified_library(
         session,

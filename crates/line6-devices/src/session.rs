@@ -302,6 +302,18 @@ impl<'a, L: Link> Session<'a, L> {
         }
     }
 
+    /// A family fact can describe a whole phase or a request which has not
+    /// been sent yet. Do not attach the preceding request's sequence to it.
+    pub(crate) fn observe_variax(
+        &mut self,
+        fact: crate::family::variax::diagnostic::Observation,
+        outcome: Outcome,
+    ) {
+        if self.observing() {
+            self.observe(Stage::Variax(fact), None, outcome, None, None);
+        }
+    }
+
     /// Report the terminal outcome from a family-owned reply loop.
     pub fn observe_reply(
         &mut self,

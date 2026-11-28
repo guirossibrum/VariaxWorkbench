@@ -1,5 +1,6 @@
 //! Read the active program on a Variax 300/600 that may report unverified firmware.
 
+use super::diagnostic::{Operation as Trace, Reason};
 use super::{
     CurrentPreset, IDENTITY_FAMILY,
     procedures::{self, FullBuffer},
@@ -76,7 +77,9 @@ fn read_on<L: Link>(
     } else {
         FirmwareStatus::Unverified
     };
-    let words = procedures::read_buffer(session, stopping, received)?;
+    let event = Trace::FirmwareRead.event();
+    let read = procedures::read_buffer(session, stopping, received);
+    let words = event.result(session, read, Reason::ReadFailed)?;
     Ok(CurrentProgram {
         firmware,
         settings,

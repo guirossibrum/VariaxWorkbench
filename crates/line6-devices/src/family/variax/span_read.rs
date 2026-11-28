@@ -1,10 +1,14 @@
 //! Bounded reads of the 1,092-word active buffer on Variax firmware 3.10.
 
-use super::{HEADER, Preset, VariaxRequest, decode_word, is_reply, with_bridged_read_session};
+use super::{
+    HEADER, Preset, decode_word,
+    diagnostic::{Observation, Operation as Trace, Reason, Reply},
+    is_reply, select_preset, with_bridged_read_session,
+};
 use crate::{
     gate::Operation,
     midi::{Event, hex},
-    session::{Link, POLL, Path, Request, Session},
+    session::{Link, Outcome, POLL, Path, Request, Session},
 };
 use std::time::Duration;
 
@@ -142,7 +146,7 @@ fn read_spans_with_selection<L: Link>(
             if stopping() {
                 return Err("Variax buffer read cancelled before selection.".into());
             }
-            session.send(VariaxRequest::Program(preset))?;
+            select_preset(session, preset)?;
         }
         read_active_spans(session, spans, stopping, received)
     })
@@ -180,26 +184,55 @@ pub(super) fn read_span<L: Link>(
     kind: ReadKind,
     mut stopping: impl FnMut() -> bool,
 ) -> Result<SpanReply, String> {
+    let operation = match (kind, span.start()) {
+        (ReadKind::Buffer, _) => Trace::BufferSpan,
+        (_, 851) => Trace::MetadataFirst,
+        _ => Trace::MetadataSecond,
+    };
     for attempt in 1..=MAX_ATTEMPTS {
-        session.send(span)?;
-        let error = match receive_span(session, span, window, kind) {
-            Ok(reply) => return Ok(reply),
+        let event = operation.event().reply(Reply::Span).attempt(attempt);
+        event.record(session, Outcome::Started);
+        let sent = session.send(span);
+        if sent.is_err() {
+            event
+                .reason(Reason::SendFailed)
+                .record(session, Outcome::Failed);
+        }
+        sent?;
+        let error = match receive_span(session, span, window, kind, event) {
+            Ok(reply) => {
+                event.record(session, Outcome::Reply);
+                return Ok(reply);
+            }
             Err(error) => error,
         };
         // A failed receive can leave the assembler inside a partial frame.
         session.assembler = Default::default();
         match error {
-            ReceiveError::Stop(reason) => return Err(reason),
-            ReceiveError::BadReply(reason) if attempt == MAX_ATTEMPTS => {
-                return Err(format!("{reason} Failed after {MAX_ATTEMPTS} attempts."));
+            ReceiveError::Stop(reason, error) => {
+                let outcome = match reason {
+                    Reason::Silence | Reason::UnrelatedTraffic => Outcome::Timeout,
+                    _ => Outcome::Failed,
+                };
+                event.reason(reason).record(session, outcome);
+                return Err(error);
             }
-            ReceiveError::BadReply(reason) => {
+            ReceiveError::BadReply(reason, error) if attempt == MAX_ATTEMPTS => {
+                event.reason(reason).record(session, Outcome::Failed);
+                return Err(format!("{error} Failed after {MAX_ATTEMPTS} attempts."));
+            }
+            ReceiveError::BadReply(reason, error) => {
+                event.reason(reason).record(session, Outcome::Rejected);
                 session.link.pause(RETRY_PAUSE);
                 if stopping() {
+                    event
+                        .reason(Reason::Cancelled)
+                        .record(session, Outcome::Failed);
                     return Err("Variax buffer read cancelled or log unavailable.".into());
                 }
+                event.reason(reason).attempt(attempt + 1).retry(session);
                 session.note(format!(
-                    "Retrying Variax 0x3C start {}, count {} (attempt {}/{}): {reason}",
+                    "Retrying Variax 0x3C start {}, count {} (attempt {}/{}): {error}",
                     span.start(),
                     span.count(),
                     attempt + 1,
@@ -212,8 +245,8 @@ pub(super) fn read_span<L: Link>(
 }
 
 enum ReceiveError {
-    BadReply(String),
-    Stop(String),
+    BadReply(Reason, String),
+    Stop(Reason, String),
 }
 
 fn receive_span<L: Link>(
@@ -221,9 +254,11 @@ fn receive_span<L: Link>(
     span: PresetSpan,
     window: Duration,
     kind: ReadKind,
+    event: Observation,
 ) -> Result<SpanReply, ReceiveError> {
     let deadline = session.link.elapsed() + window;
     let orphans_before = session.assembler.orphans;
+    let packets_at_start = session.packets_in;
     let mut in_sysex = false;
     let mut bad_reply = None;
     let mut reply = None;
@@ -235,9 +270,15 @@ fn receive_span<L: Link>(
                 span.reply_bytes()
             );
             return Err(if in_sysex || bad_reply.is_some() {
-                ReceiveError::BadReply(bad_reply.unwrap_or(timeout))
+                let (reason, error) = bad_reply.unwrap_or((Reason::Incomplete, timeout));
+                ReceiveError::BadReply(reason, error)
             } else {
-                ReceiveError::Stop(timeout)
+                let reason = if session.packets_in == packets_at_start {
+                    Reason::Silence
+                } else {
+                    Reason::UnrelatedTraffic
+                };
+                ReceiveError::Stop(reason, timeout)
             });
         }
 
@@ -247,7 +288,12 @@ fn receive_span<L: Link>(
             for &byte in packet {
                 match byte {
                     0xf0 if in_sysex => {
-                        bad_reply.get_or_insert_with(|| "New SysEx before the previous F7.".into());
+                        bad_reply.get_or_insert_with(|| {
+                            (
+                                Reason::MalformedReply,
+                                "New SysEx before the previous F7.".into(),
+                            )
+                        });
                     }
                     0xf0 => in_sysex = true,
                     0xf7 => {
@@ -256,7 +302,10 @@ fn receive_span<L: Link>(
                     }
                     0xf1..=0xf6 => {
                         bad_reply.get_or_insert_with(|| {
-                            "Unexpected system-common byte during 0x3C read.".into()
+                            (
+                                Reason::UnexpectedReply,
+                                "Unexpected system-common byte during 0x3C read.".into(),
+                            )
                         });
                     }
                     _ => {}
@@ -268,34 +317,42 @@ fn receive_span<L: Link>(
             // poll_with counts input before feeding the assembler, so an error
             // here means a frame exceeded the assembler limit. Drain its tail.
             Err(error) if session.packets_in != packets_before => {
-                bad_reply.get_or_insert(error);
+                bad_reply.get_or_insert((Reason::MalformedReply, error));
                 session.assembler = Default::default();
                 continue;
             }
-            Err(error) => return Err(ReceiveError::Stop(error)),
+            Err(error) => return Err(ReceiveError::Stop(Reason::TransportOrFraming, error)),
         };
         if session.assembler.orphans > orphans_before {
-            bad_reply
-                .get_or_insert_with(|| "Unexpected orphan MIDI bytes during 0x3C read.".into());
+            bad_reply.get_or_insert_with(|| {
+                (
+                    Reason::OrphanTail,
+                    "Unexpected orphan MIDI bytes during 0x3C read.".into(),
+                )
+            });
         }
         let Some(events) = events else { continue };
-        for event in events {
-            match event {
+        for received in events {
+            match received {
                 Event::Sysex(message)
                     if [0x28, 0x4d, 0x74].iter().any(|&op| is_reply(&message, op)) =>
                 {
+                    event
+                        .reply(Reply::notice(message[6]).expect("known notice"))
+                        .reason(Reason::UnexpectedReply)
+                        .record(session, Outcome::Rejected);
                     if kind == ReadKind::CheckedMetadata {
-                        return Err(ReceiveError::Stop(format!(
-                            "Unexpected SysEx reply: {}",
-                            hex(&message)
-                        )));
+                        return Err(ReceiveError::Stop(
+                            Reason::UnexpectedReply,
+                            format!("Unexpected SysEx reply: {}", hex(&message)),
+                        ));
                     }
                     session.note(format!("Skipped Variax notice 0x{:02X}.", message[6]));
                 }
                 Event::Sysex(raw) if reply.is_none() => match span.decode_reply(&raw) {
                     Ok(words) => reply = Some(SpanReply { span, raw, words }),
                     Err(error) => {
-                        bad_reply.get_or_insert(error);
+                        bad_reply.get_or_insert((Reason::MalformedReply, error));
                     }
                 },
                 Event::Short(message) => {
@@ -306,20 +363,36 @@ fn receive_span<L: Link>(
                         ReadKind::CheckedMetadata => status == 0xc0,
                     };
                     if unexpected {
-                        return Err(ReceiveError::Stop(format!(
-                            "Unexpected MIDI message during Variax 0x3C read: {}",
-                            hex(&message),
-                        )));
+                        event
+                            .reply(if status == 0xc0 {
+                                Reply::ProgramChange
+                            } else {
+                                Reply::OtherMidi
+                            })
+                            .reason(Reason::UnexpectedReply)
+                            .record(session, Outcome::Rejected);
+                        return Err(ReceiveError::Stop(
+                            Reason::UnexpectedReply,
+                            format!(
+                                "Unexpected MIDI message during Variax 0x3C read: {}",
+                                hex(&message),
+                            ),
+                        ));
                     }
                 }
                 Event::Sysex(_) => {
-                    bad_reply.get_or_insert_with(|| "Extra SysEx during Variax 0x3C read.".into());
+                    bad_reply.get_or_insert_with(|| {
+                        (
+                            Reason::UnexpectedReply,
+                            "Extra SysEx during Variax 0x3C read.".into(),
+                        )
+                    });
                 }
             }
         }
         if session.link.elapsed() <= deadline && !in_sysex {
-            if ended && let Some(error) = bad_reply.take() {
-                return Err(ReceiveError::BadReply(error));
+            if ended && let Some((reason, error)) = bad_reply.take() {
+                return Err(ReceiveError::BadReply(reason, error));
             }
             if bad_reply.is_none()
                 && let Some(reply) = reply

@@ -2,6 +2,7 @@
 //! These words are independent of presets. For the protocol and lane 3
 //! integration contract, see docs/variax-string-levels.md.
 
+use super::diagnostic::{Operation as Trace, Reason, Reply};
 use super::{
     HEADER, decode_word, is_reply, procedures, span_read::BRIDGE_SETTLE, with_bridged_read_session,
 };
@@ -9,7 +10,7 @@ use crate::{
     backup::BackupFolder,
     gate::Operation,
     midi::Event,
-    session::{Link, POLL, Path, Request, Session},
+    session::{Link, Outcome, POLL, Path, Request, Session},
 };
 use std::{
     path::{Component, Path as FilePath, PathBuf},
@@ -142,33 +143,56 @@ fn decode_reply(reply: &[u8]) -> Result<Levels, String> {
 }
 
 fn read_active<L: Link>(session: &mut Session<L>) -> Result<Levels, String> {
-    session.send(LevelRequest::Read)?;
+    let event = Trace::StringLevelsRead.event().reply(Reply::StringLevels);
+    event.record(session, Outcome::Started);
+    let sent = session.send(LevelRequest::Read);
+    event.sent(session, sent, Reason::SendFailed)?;
     let deadline = session.link.elapsed() + READ_WINDOW;
     let orphans = session.assembler.orphans;
     while session.link.elapsed() < deadline {
         let left = deadline.saturating_sub(session.link.elapsed());
         if let Some(events) = session.poll(left.min(POLL))? {
             if session.assembler.orphans != orphans {
+                event
+                    .reason(Reason::OrphanTail)
+                    .record(session, Outcome::Rejected);
                 return Err("Damaged Variax string-level reply.".into());
             }
             let mut result = None;
-            for event in events {
-                match event {
+            for received in events {
+                match received {
                     Event::Sysex(reply)
                         if [0x28, 0x4d, 0x74].iter().any(|&op| is_reply(&reply, op)) =>
                     {
+                        event
+                            .reply(Reply::notice(reply[6]).expect("known notice"))
+                            .record(session, Outcome::Rejected);
                         session.note(format!(
                             "Skipped Variax notice 0x{:02X} during string-level read.",
                             reply[6]
                         ));
                     }
-                    Event::Sysex(reply) if result.is_none() => result = Some(decode_reply(&reply)?),
+                    Event::Sysex(reply) if result.is_none() => {
+                        result = Some(decode_reply(&reply).inspect_err(|_| {
+                            event
+                                .reason(Reason::MalformedReply)
+                                .record(session, Outcome::Rejected)
+                        })?);
+                    }
                     Event::Sysex(_) => {
+                        event
+                            .reply(Reply::OtherSysex)
+                            .reason(Reason::UnexpectedReply)
+                            .record(session, Outcome::Rejected);
                         return Err(
                             "Unexpected extra SysEx during Variax string-level read.".into()
                         );
                     }
                     Event::Short(message) if message[0] & 0xf0 == 0xc0 => {
+                        event
+                            .reply(Reply::ProgramChange)
+                            .reason(Reason::UnexpectedReply)
+                            .record(session, Outcome::Rejected);
                         return Err(
                             "Unexpected program change during Variax string-level read.".into()
                         );
@@ -177,10 +201,14 @@ fn read_active<L: Link>(session: &mut Session<L>) -> Result<Levels, String> {
                 }
             }
             if let Some(levels) = result {
+                event.record(session, Outcome::Reply);
                 return Ok(levels);
             }
         }
     }
+    event
+        .reason(Reason::Incomplete)
+        .record(session, Outcome::Timeout);
     Err("Variax string-level RAM read timed out.".into())
 }
 
@@ -241,15 +269,21 @@ impl<L: Link> Edit<'_, '_, L> {
     }
 
     fn set_and_check(&mut self, levels: Levels) -> Result<Levels, String> {
-        self.session
-            .send_chunked_sysex(LevelRequest::Set(levels), 256, None, || Ok(()))?;
+        let event = Trace::StringLevelsEdit.event();
+        event.record(self.session, Outcome::Started);
+        let sent = self
+            .session
+            .send_chunked_sysex(LevelRequest::Set(levels), 256, None, || Ok(()));
+        event.sent(self.session, sent, Reason::SendFailed)?;
         let actual = read_active(self.session)?;
-        if actual != levels {
-            return Err(format!(
+        let result = if actual == levels {
+            Ok(actual)
+        } else {
+            Err(format!(
                 "String-level RAM read-back differs: expected {levels:?}, read {actual:?}."
-            ));
-        }
-        Ok(actual)
+            ))
+        };
+        event.result(self.session, result, Reason::ReadbackMismatch)
     }
 
     /// Set all six levels in RAM and verify them with 0x57.
@@ -312,7 +346,10 @@ impl<L: Link> Edit<'_, '_, L> {
         }
         // A transport failure can happen after delivery. Do not send a second
         // request, an isolated F7, or a RAM restoration to this session.
-        match self.session.send(LevelRequest::Store) {
+        let event = Trace::StringLevelsStore.event();
+        event.record(self.session, Outcome::Started);
+        let sent = self.session.send(LevelRequest::Store);
+        match event.sent(self.session, sent, Reason::SendFailed) {
             Ok(()) => {
                 self.state = State::StoreRequested;
                 Ok(StoreRequestSent {

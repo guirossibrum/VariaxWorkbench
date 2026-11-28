@@ -53,6 +53,7 @@ pub enum Stage {
     Cleanup,
     Open,
     Release,
+    Variax(crate::family::variax::diagnostic::Observation),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

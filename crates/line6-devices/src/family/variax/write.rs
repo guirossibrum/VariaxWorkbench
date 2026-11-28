@@ -6,11 +6,13 @@
 pub use super::read_bank_name;
 use super::{
     BANK_NAME_SIZE as NAME_SIZE, BRIDGE_CHUNK, HEADER, Preset, SESSION_SETTLE, VariaxRequest,
-    bridge_message, is_reply, read_current_bank_name,
+    bridge_message,
+    diagnostic::{Operation as Trace, Reason, Reply},
+    is_reply, read_current_bank_name,
 };
 use crate::gate::Operation;
 use crate::midi::Event;
-use crate::session::{Link, POLL, Path, Request, Session};
+use crate::session::{Link, Outcome, POLL, Path, Request, Session};
 use std::time::Duration;
 
 const WORDS: usize = 1092;
@@ -177,11 +179,33 @@ impl WriteRequest<'_> {
                 Ok(())
             }
         };
-        match self.1 {
+        let event = match self.1 {
+            Message::Bridge(true) => Trace::BridgeOn.event(),
+            Message::Bridge(false) => Trace::BridgeOff.event(),
+            Message::Session(true) => Trace::SessionOn.event(),
+            Message::Session(false) => Trace::SessionOff.event(),
+            Message::DspEnabled(false) => Trace::DspBypass.event(),
+            Message::DspEnabled(true) => Trace::DspRestore.event(),
+            Message::Full(_) => Trace::FullUpload.event(),
+            Message::Difference(_) => Trace::Difference.event(),
+            Message::Tone(_) => Trace::ToneEdit.event(),
+            Message::Store(preset) => Trace::Store.event().preset(preset),
+            Message::SelectBank(preset) => Trace::PresetSelect.event().preset(preset),
+            Message::BankName(_) => Trace::BankRename.event(),
+        };
+        let failure = match self.1 {
+            Message::Bridge(false) | Message::Session(false) | Message::DspEnabled(true) => {
+                Reason::CleanupFailed
+            }
+            _ => Reason::SendFailed,
+        };
+        event.record(session, Outcome::Started);
+        let result = match self.1 {
             Message::Bridge(_) | Message::Tone(_) | Message::SelectBank(_) => session.send(self),
             Message::Full(_) => session.send_chunked_sysex(self, BRIDGE_CHUNK, None, check_stop),
             _ => session.send_chunked_sysex(self, BRIDGE_CHUNK, Some(HEADER.len() + 1), check_stop),
-        }
+        };
+        event.sent(session, result, failure)
     }
 }
 
@@ -337,15 +361,13 @@ fn send_difference<L: Link>(
     if !attempted {
         return sent;
     }
-    let reply =
-        wait_for_confirmation(session, DIFFERENCE_ACK, "difference").and_then(
-            |reply| match reply {
-                Confirmation::Received => Ok(()),
-                Confirmation::TimedOut => {
-                    Err("Timed out waiting for the Variax difference reply.".into())
-                }
-            },
-        );
+    let reply = wait_for_confirmation(session, DIFFERENCE_ACK, ConfirmationKind::Difference)
+        .and_then(|reply| match reply {
+            Confirmation::Received => Ok(()),
+            Confirmation::TimedOut => {
+                Err("Timed out waiting for the Variax difference reply.".into())
+            }
+        });
     match (sent, reply) {
         (Ok(()), Ok(())) => Ok(()),
         (Err(error), Ok(())) => Err(error),
@@ -442,7 +464,9 @@ pub fn store_observing_commit<L: Link>(
         WriteRequest(G7, Message::Store(preset))
             .send(session)
             .map_err(unknown)?;
-        match wait_for_confirmation(session, STORE_ACK, "store").map_err(unknown)? {
+        match wait_for_confirmation(session, STORE_ACK, ConfirmationKind::Store(preset))
+            .map_err(unknown)?
+        {
             Confirmation::Received => Ok(()),
             Confirmation::TimedOut => Err(StoreError::NoConfirmation),
         }
@@ -454,11 +478,27 @@ enum Confirmation {
     TimedOut,
 }
 
+enum ConfirmationKind {
+    Difference,
+    Store(Preset),
+}
+
 fn wait_for_confirmation<L: Link>(
     session: &mut Session<L>,
     timeout: Duration,
-    command: &str,
+    kind: ConfirmationKind,
 ) -> Result<Confirmation, String> {
+    let (command, event) = match kind {
+        ConfirmationKind::Difference => (
+            "difference",
+            Trace::Difference.event().reply(Reply::DifferenceAck),
+        ),
+        ConfirmationKind::Store(preset) => (
+            "store",
+            Trace::Store.event().reply(Reply::StoreAck).preset(preset),
+        ),
+    };
+    event.record(session, Outcome::Started);
     let unexpected = || format!("Unexpected Variax {command} reply.");
     let start = session.link.elapsed();
     let orphans = session.assembler.orphans;
@@ -467,54 +507,83 @@ fn wait_for_confirmation<L: Link>(
         let remaining = timeout.saturating_sub(session.link.elapsed().saturating_sub(start));
         if remaining.is_zero() {
             return if unexpected_data {
+                event
+                    .reason(Reason::UnexpectedReply)
+                    .record(session, Outcome::Failed);
                 Err(unexpected())
             } else {
+                event
+                    .reason(Reason::Silence)
+                    .record(session, Outcome::Timeout);
                 Ok(Confirmation::TimedOut)
             };
         }
-        let Some(events) = session.poll_with(remaining.min(POLL), |packet| {
-            unexpected_data |= packet
-                .iter()
-                .any(|byte| matches!(byte, 0xf1..=0xf6 | 0xf8..=0xff));
-            Ok(())
-        })?
+        let Some(events) = session
+            .poll_with(remaining.min(POLL), |packet| {
+                unexpected_data |= packet
+                    .iter()
+                    .any(|byte| matches!(byte, 0xf1..=0xf6 | 0xf8..=0xff));
+                Ok(())
+            })
+            .inspect_err(|_| {
+                event
+                    .reason(Reason::TransportOrFraming)
+                    .record(session, Outcome::Failed);
+            })?
         else {
             continue;
         };
         unexpected_data |= session.assembler.orphans != orphans;
         let mut acknowledged = false;
-        for event in events {
-            match event {
+        for received in events {
+            match received {
                 Event::Sysex(reply)
                     if !acknowledged && reply.len() == 8 && is_reply(&reply, 0x71) =>
                 {
                     acknowledged = true;
                 }
                 Event::Sysex(reply) if is_reply(&reply, 0x28) => {
+                    event.reply(Reply::Clip).record(session, Outcome::Rejected);
                     session.note(format!(
                         "Skipped Variax clip notice (0x28) during {command}."
                     ));
                 }
                 Event::Sysex(reply) if is_reply(&reply, 0x4d) => {
+                    event
+                        .reply(Reply::DspOverload)
+                        .record(session, Outcome::Rejected);
                     session.note(format!(
                         "Skipped Variax DSP overload notice (0x4D) during {command}."
                     ));
                 }
                 Event::Sysex(reply) if is_reply(&reply, 0x74) => {
+                    event
+                        .reply(Reply::MidiQueueOverflow)
+                        .record(session, Outcome::Rejected);
                     session.note(format!(
                         "Skipped Variax MIDI queue overflow notice (0x74) during {command}."
                     ));
                 }
-                _ => unexpected_data = true,
+                other => {
+                    unexpected_data = true;
+                    event
+                        .reply(Reply::other(&other))
+                        .reason(Reason::UnexpectedReply)
+                        .record(session, Outcome::Rejected);
+                }
             }
         }
         // Difference and store share 0x71. Keep reading a difference reply
         // after unexpected traffic so its acknowledgement does not leak into
         // a later wait. For a store, unexpected traffic ends the wait.
-        if unexpected_data && (acknowledged || command == "store") {
+        if unexpected_data && (acknowledged || matches!(kind, ConfirmationKind::Store(_))) {
+            event
+                .reason(Reason::UnexpectedReply)
+                .record(session, Outcome::Failed);
             return Err(unexpected());
         }
         if acknowledged {
+            event.record(session, Outcome::Reply);
             return Ok(Confirmation::Received);
         }
     }
@@ -538,10 +607,16 @@ pub fn rename_bank<L: Link>(
         WriteRequest(G7, Message::BankName(&name_bytes)).send(session)?;
         session.link.pause(BANK_WRITE_SETTLE);
         let read_back = read_current_bank_name(session)?.name;
-        if read_back != name.trim_end_matches(' ') {
-            return Err("Variax bank-name readback differs from the requested name.".into());
-        }
-        Ok(read_back)
+        let result = if read_back == name.trim_end_matches(' ') {
+            Ok(read_back)
+        } else {
+            Err("Variax bank-name readback differs from the requested name.".into())
+        };
+        Trace::BankRename
+            .event()
+            .preset(location)
+            .reply(Reply::BankName)
+            .result(session, result, Reason::ReadbackMismatch)
     })
 }
 

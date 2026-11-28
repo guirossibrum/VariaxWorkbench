@@ -40,6 +40,7 @@
 //! discard dirty starting edits. With an unverified attachment or no clean
 //! starting snapshot, report the unknown state and avoid an automatic recall.
 
+use super::diagnostic::{Operation as Trace, Reason};
 use super::{
     CurrentPreset, Identified, Preset, PresetMetadata, identify_retrying_silence,
     read_current_checked_retrying_silence,
@@ -86,7 +87,11 @@ pub fn check_identity(identity: &Identity) -> Result<(), String> {
 /// wholly silent exchange after two seconds, at most once in either case.
 pub fn identify<L: Link>(session: &mut Session<L>) -> Result<Identified, String> {
     let device = identify_reported(session)?;
-    check_identity(&device.identity)?;
+    Trace::Preflight.event().result(
+        session,
+        check_identity(&device.identity),
+        Reason::UnsupportedIdentity,
+    )?;
     Ok(device)
 }
 
@@ -202,8 +207,18 @@ pub fn return_to_preset<L: Link>(
     snapshot: &Image,
     received: impl FnMut(SpanReply) -> Result<(), String>,
 ) -> Result<(), String> {
-    let actual = read_unmodified(session, preset, || false, received)?;
-    compare_image(&actual, snapshot, "Original preset switch-back")
+    let event = Trace::PresetReturn.event().preset(preset);
+    let read = read_unmodified(session, preset, || false, received);
+    let actual = read.inspect_err(|_| {
+        event
+            .reason(Reason::ReadFailed)
+            .record(session, crate::session::Outcome::Failed)
+    })?;
+    event.result(
+        session,
+        compare_image(&actual, snapshot, "Original preset switch-back"),
+        Reason::ReadbackMismatch,
+    )
 }
 
 /// Full program, ordinary difference, or Workbench's tuning transition
@@ -237,7 +252,11 @@ pub fn send_buffer_verified<L: Link, R: FnMut(SpanReply) -> Result<(), String>>(
     }
     let expected = send_buffer(session, edit, &mut stopping)?;
     let actual = read_buffer(session, &mut stopping, after_send()?)?;
-    compare_image(&actual, &expected, phase)?;
+    Trace::EditReadback.event().result(
+        session,
+        compare_image(&actual, &expected, phase),
+        Reason::ReadbackMismatch,
+    )?;
     Ok(expected)
 }
 
@@ -394,8 +413,21 @@ fn store_verified_observing<L: Link>(
     store_once_observing(session, preset, program, stopping, &notice, &mut waiting)?;
     waiting(StoreWait::ReadBack);
     let expected = expected_stored_image(program.bytes());
-    let actual = readback(session).map_err(VerifiedStoreError::Verification)?;
-    compare_image(&actual, &expected, phase).map_err(VerifiedStoreError::Verification)
+    let event = Trace::StoreReadback.event().preset(preset);
+    let actual = readback(session)
+        .inspect_err(|_| {
+            event
+                .reason(Reason::ReadFailed)
+                .record(session, crate::session::Outcome::Failed)
+        })
+        .map_err(VerifiedStoreError::Verification)?;
+    event
+        .result(
+            session,
+            compare_image(&actual, &expected, phase),
+            Reason::ReadbackMismatch,
+        )
+        .map_err(VerifiedStoreError::Verification)
 }
 
 /// Run the store and its silent-timeout wait. A caller with its own comparison

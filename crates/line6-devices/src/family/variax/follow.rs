@@ -2,12 +2,16 @@
 
 use std::time::Duration;
 
-use super::{Preset, is_reply, with_bridged_read_session_reporting_cleanup};
+use super::{
+    Preset,
+    diagnostic::{Observation, Operation as Trace, Reason, Reply},
+    is_reply, with_bridged_read_session_reporting_cleanup,
+};
 use crate::{
     device_lock::DeviceLock,
     gate::Operation,
     midi::{Event, hex},
-    session::{Link, POLL, Path, Session},
+    session::{Link, Outcome, POLL, Path, Session},
 };
 
 /// A device event delivered in MIDI arrival order.
@@ -106,43 +110,85 @@ fn follow_on_reporting_cleanup<L: Link>(
     cleanup_failed: impl Fn(),
     identity_missed: impl Fn(FollowIdentityMiss),
 ) -> Result<(), String> {
+    let event = Trace::FollowSetup.event();
     if session.link.path() != Path::VariaxViaPodxt
         || !session.allows(Operation::VariaxIdentity)
         || !session.allows(Operation::VariaxRead)
     {
+        event
+            .reason(Reason::PolicyOrRoute)
+            .record(session, Outcome::Blocked);
         return Err(
             "Variax Follow requires the PODxt Live bridge and Variax identity and read gates."
                 .into(),
         );
     }
     if cancelled() {
+        event
+            .reason(Reason::Cancelled)
+            .record(session, Outcome::Succeeded);
         return Ok(());
     }
     let packets = session.packets_in;
     let identity = match super::identify_exchange(session, None, false, None) {
-        Ok(Some(identified)) => super::require_variax(identified)?.identity,
+        Ok(Some(identified)) => {
+            super::require_variax(identified)
+                .inspect_err(|_| {
+                    event
+                        .reply(Reply::Identity)
+                        .reason(Reason::UnsupportedIdentity)
+                        .record(session, Outcome::Rejected);
+                })?
+                .identity
+        }
         Ok(None) => {
-            if super::has_partial_identity_reply(session) {
+            let reason = if super::has_partial_identity_reply(session) {
                 identity_missed(FollowIdentityMiss::Partial);
+                Reason::Incomplete
             } else if session.packets_in == packets {
                 identity_missed(FollowIdentityMiss::Silent);
-            }
+                Reason::Silence
+            } else {
+                Reason::UnrelatedTraffic
+            };
+            event
+                .reply(Reply::Identity)
+                .reason(reason)
+                .record(session, Outcome::Timeout);
             return Err(
                 "No reply to the identity request: nothing arrived from the guitar.".into(),
             );
         }
         Err(super::IdentityExchangeError::IncompleteSecondReply) => {
             identity_missed(FollowIdentityMiss::Partial);
+            event
+                .reply(Reply::Identity)
+                .reason(Reason::Incomplete)
+                .record(session, Outcome::Incomplete);
             return Err(String::from(
                 super::IdentityExchangeError::IncompleteSecondReply,
             ));
         }
-        Err(error) => return Err(error.into()),
+        Err(error) => {
+            event
+                .reply(Reply::Identity)
+                .reason(Reason::ReadFailed)
+                .record(session, Outcome::Failed);
+            return Err(error.into());
+        }
     };
     if identity.member != 4 || identity.version != *b"0310" {
+        event
+            .reply(Reply::Identity)
+            .reason(Reason::UnsupportedIdentity)
+            .record(session, Outcome::Rejected);
         return Err("The open link did not verify as Variax 300/600 firmware 3.10.".into());
     }
+    event.reply(Reply::Identity).record(session, Outcome::Reply);
     if cancelled() {
+        event
+            .reason(Reason::Cancelled)
+            .record(session, Outcome::Succeeded);
         return Ok(());
     }
 
@@ -174,10 +220,14 @@ pub fn follow_action<L: Link>(
     cancelled: impl Fn() -> bool,
     publish: impl FnMut(FollowUpdate),
 ) -> Result<(), String> {
+    let event = Trace::FollowSetup.event();
     if session.link.path() != Path::VariaxViaPodxt
         || !session.allows(Operation::VariaxIdentity)
         || !session.allows(Operation::VariaxRead)
     {
+        event
+            .reason(Reason::PolicyOrRoute)
+            .record(session, Outcome::Blocked);
         return Err(
             "Variax Follow requires the PODxt Live relay and identity and read permissions.".into(),
         );
@@ -192,23 +242,36 @@ fn listen_updates<L: Link>(
     mut publish: impl FnMut(FollowUpdate),
     cleanup_failed: impl Fn(),
 ) -> Result<(), String> {
+    let setup = Trace::FollowSetup.event();
+    setup.record(session, Outcome::Started);
     with_bridged_read_session_reporting_cleanup(
         session,
         Duration::ZERO,
         |session| {
+            setup.record(session, Outcome::Succeeded);
+            let receive = Trace::FollowReceive.event();
             let mut reported_connected = false;
             let start = session.link.elapsed();
             session.note("Listening window open for Variax Follow.");
             while !cancelled()
                 && window.is_none_or(|window| session.link.elapsed().saturating_sub(start) < window)
             {
-                for event in session.poll(POLL)?.into_iter().flatten() {
+                let events = session.poll(POLL).inspect_err(|_| {
+                    receive
+                        .reason(Reason::TransportOrFraming)
+                        .record(session, Outcome::Failed);
+                })?;
+                for event in events.into_iter().flatten() {
                     if cancelled() {
+                        receive
+                            .reason(Reason::Cancelled)
+                            .record(session, Outcome::Succeeded);
                         return Ok(());
                     }
                     match decode(&event) {
                         Some(FollowUpdate::Connected) if reported_connected => {}
                         Some(update) => {
+                            observation(update).record(session, Outcome::Reply);
                             publish(update);
                             match update {
                                 FollowUpdate::Connected => reported_connected = true,
@@ -217,6 +280,10 @@ fn listen_updates<L: Link>(
                             }
                         }
                         None => {
+                            receive
+                                .reply(Reply::other(&event))
+                                .reason(Reason::UnexpectedReply)
+                                .record(session, Outcome::Rejected);
                             let (kind, frame) = match &event {
                                 Event::Sysex(frame) => ("SysEx", frame),
                                 Event::Short(frame) => ("MIDI", frame),
@@ -233,6 +300,24 @@ fn listen_updates<L: Link>(
         },
         cleanup_failed,
     )
+}
+
+fn observation(update: FollowUpdate) -> Observation {
+    let event = Trace::FollowReceive.event();
+    let reply = match update {
+        FollowUpdate::Volume(_) => Reply::Volume,
+        FollowUpdate::TonePosition(_) => Reply::TonePosition,
+        FollowUpdate::TuningOverride(_) => Reply::TuningOverride,
+        FollowUpdate::ProgramChange(preset) => {
+            return event.reply(Reply::ProgramChange).preset(preset);
+        }
+        FollowUpdate::Clip => Reply::Clip,
+        FollowUpdate::DspOverload => Reply::DspOverload,
+        FollowUpdate::MidiQueueOverflow => Reply::MidiQueueOverflow,
+        FollowUpdate::Connected => Reply::Connected,
+        FollowUpdate::Disconnected => Reply::Disconnected,
+    };
+    event.reply(reply)
 }
 
 fn decode(event: &Event) -> Option<FollowUpdate> {

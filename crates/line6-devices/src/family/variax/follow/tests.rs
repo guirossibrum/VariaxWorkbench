@@ -3,7 +3,7 @@ use crate::{
     gate::GatePolicy,
     identity::{REQUEST as IDENTITY, tests::VARIAX_600},
     session::{
-        Quiet,
+        Log, Observation, Quiet, Stage,
         testing::{Fake, packets},
     },
 };
@@ -76,8 +76,24 @@ fn follows_knobs_presets_and_notices_in_wire_order_with_no_domain_sends() {
 
     let stopped = Cell::new(false);
     let mut received = Vec::new();
-    let mut quiet = Quiet;
-    let mut session = Session::new(script(updates), &READS, &mut quiet);
+    #[derive(Default)]
+    struct Records(Vec<(Reply, Outcome)>);
+    impl Log for Records {
+        fn line(&mut self, _: String) {}
+        fn observing(&self) -> bool {
+            true
+        }
+        fn observe(&mut self, observation: Observation) {
+            if let Stage::Variax(fact) = observation.stage
+                && fact.operation == Trace::FollowReceive
+                && let Some(reply) = fact.reply
+            {
+                self.0.push((reply, observation.outcome));
+            }
+        }
+    }
+    let mut records = Records::default();
+    let mut session = Session::new(script(updates), &READS, &mut records);
     follow_on(
         &mut session,
         None,
@@ -103,6 +119,21 @@ fn follows_knobs_presets_and_notices_in_wire_order_with_no_domain_sends() {
     );
     assert_eq!(session.link.writes, WRITES);
     session.link.assert_finished();
+    assert_eq!(
+        records.0,
+        [
+            (Reply::OtherSysex, Outcome::Rejected),
+            (Reply::OtherSysex, Outcome::Rejected),
+            (Reply::OtherMidi, Outcome::Rejected),
+            (Reply::Volume, Outcome::Reply),
+            (Reply::TonePosition, Outcome::Reply),
+            (Reply::ProgramChange, Outcome::Rejected),
+            (Reply::ProgramChange, Outcome::Reply),
+            (Reply::Clip, Outcome::Reply),
+            (Reply::DspOverload, Outcome::Reply),
+            (Reply::MidiQueueOverflow, Outcome::Reply),
+        ]
+    );
 }
 
 #[test]
