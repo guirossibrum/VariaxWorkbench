@@ -122,6 +122,49 @@ fn sidebar_checks_the_actual_destination_after_observed_or_missed_save() {
 }
 
 #[test]
+fn sidebar_checks_the_addressed_slot_after_a_quiet_mac_follow_release() {
+    let ctx = egui::Context::default();
+    let (a, b) = recall_pair();
+    let saved_a = valid_dump("Saved 2A");
+    let (mut app, _, steps, cached_b) =
+        recall_fixture_with_observer(&ctx, &saved_a, &saved_a, true);
+    let panel = &app.podxt().live;
+    let ingress = &panel.save_ingress;
+    let observer = panel.recall_observer.as_ref().unwrap();
+    let proof = panel.snapshot.recall_bank.as_ref().unwrap();
+    assert!(proof.candidate(ingress, &panel.snapshot, b).is_some());
+    let before = ingress.revision();
+
+    follow::quiet_poll_then_release(&observer.listener);
+    assert_eq!(ingress.revision(), before + 1);
+    assert!(!ingress.saved_since(before));
+    assert!(proof.candidate(ingress, &panel.snapshot, b).is_none());
+
+    let checked_b = valid_dump("2B after the hidden save");
+    let (closing, readback) = std::sync::mpsc::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    expect_action(
+        &steps,
+        Some(b),
+        checked_requests(a, &saved_a, b, &checked_b),
+        move || {
+            closing.send(()).unwrap();
+            wait.recv_timeout(Duration::from_secs(5)).unwrap();
+            Ok(())
+        },
+    );
+    click_text(&ctx, &mut app, ROW_B);
+    readback.recv_timeout(Duration::from_secs(5)).unwrap();
+    rendered(&ctx, &mut app, &["Playing · 2A"]);
+    assert_eq!(app.podxt().live.playing_channel(), Some(a));
+    release.send(()).unwrap();
+    finish_action(&ctx, &mut app, &steps);
+    assert_eq!(app.podxt().live.playing_channel(), Some(b));
+    assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&checked_b));
+    assert_eq!(app.podxt().live.stored_tone(b), Some(&cached_b));
+}
+
+#[test]
 fn sidebar_replacement_rejects_old_attachment_proof() {
     let ctx = egui::Context::default();
     let (a, b) = recall_pair();
