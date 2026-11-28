@@ -247,7 +247,6 @@ impl Refresh {
                     &worker_stop,
                     &worker_progress,
                     &worker_acquired,
-                    read,
                 ) {
                     return result;
                 }
