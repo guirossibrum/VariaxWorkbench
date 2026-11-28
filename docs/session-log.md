@@ -25,6 +25,20 @@ Session sends, poll results and reply waits include the route class, request kin
 
 Scoped transport observations add the typed route and logical request and reply kinds to the existing stage, outcome and duration. A request sequence identifies an exchange without exposing its bytes. A poll containing several assembled frames reports one packet outcome with reply kind `Multiple`. Request-free idle polls without packets are suppressed. Variax protocol phases carry a separate bounded `variax` object with family operation, reply, reason, retry, ordinal, preset slot and sweep counts where available.
 
+### Build 591 paired shell regression
+
+The Linux headless fixture runs Workbench's normal shell with scripted PODxt
+and Variax links. The two-process regression reads each process's JSONL from
+the same data directory. Each launch must start its own session and acquire a
+fresh library. Within a launch, the regression requires one startup operation,
+distinct child attempts, two incomplete preflight retries with reasons, a
+checked preset return and release before publication, verification loss,
+Follow waiting and resuming on recheck, a real detach in the fixture, and
+verified RAM reuse linked to the original fetch. It checks release when
+another action takes the rig and refuses protected-severity drops. Assertion
+diagnostics name the #324 discovery and #327 editor producers responsible for
+the records.
+
 ## Coverage
 
 | Area | Recorded now | Coverage pending |
