@@ -494,6 +494,13 @@ struct PodxtControl {
 
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
+pub enum PodxtStoreOutcome {
+    Verified,
+    SlotStateUnknown,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PodxtSyncReason {
     Requested,
     PendingEdits,
@@ -640,6 +647,11 @@ enum Event {
         stage: Stage,
         #[serde(flatten)]
         lifecycle: DeviceCheckStageEvent,
+    },
+    PodxtStore {
+        bank: &'static str,
+        slot_index: u16,
+        outcome: PodxtStoreOutcome,
     },
     PodxtSync {
         source: Option<PodxtChannel>,
@@ -930,6 +942,24 @@ impl Operation {
                 podxt_file_control: Some(id),
                 podxt_action: None,
                 disposition,
+            },
+        );
+    }
+
+    pub fn podxt_store(
+        &self,
+        slot: line6_devices::family::podxt::Location,
+        outcome: PodxtStoreOutcome,
+    ) {
+        self.record(
+            match outcome {
+                PodxtStoreOutcome::Verified => Severity::Info,
+                PodxtStoreOutcome::SlotStateUnknown => Severity::Warn,
+            },
+            Event::PodxtStore {
+                bank: slot.kind().slug(),
+                slot_index: slot.index(),
+                outcome,
             },
         );
     }

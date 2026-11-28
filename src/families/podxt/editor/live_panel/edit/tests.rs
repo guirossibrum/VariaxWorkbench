@@ -47,7 +47,7 @@ impl ScriptedAction {
                     writes: &writes,
                 });
                 assert!(held.get(), "verified release must be inside the rig lock");
-                checked_edit_release(job.operation(), self.release)?;
+                checked_release(job.operation(), self.release)?;
                 result
             },
         );
