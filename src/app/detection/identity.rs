@@ -271,7 +271,7 @@ mod live {
         cancel: &AtomicBool,
         saves: Option<&SaveListener>,
     ) -> Option<Vec<Notice>> {
-        let rig = FollowDeviceLock::acquire().ok()?;
+        let rig = FollowDeviceLock::acquire_passive().ok()?;
         let (path, address) = job.attachment.usb_location()?;
         let stopping = || cancel.load(Ordering::Relaxed) || rig.yield_requested();
         if stopping() {

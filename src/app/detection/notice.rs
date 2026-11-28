@@ -207,9 +207,12 @@ impl SaveListener {
 impl ReceiveObserver for SaveListener {
     fn event(&self, event: &Event) {
         if let Event::Sysex(frame) = event
-            && let Some(slot) = save_notification(frame)
+            && frame.starts_with(&[0xf0, 0x00, 0x01, 0x0c, 0x03, 0x24])
         {
-            self.observe(slot);
+            match save_notification(frame) {
+                Some(slot) => self.observe(slot),
+                None => self.gap(),
+            }
         }
     }
 

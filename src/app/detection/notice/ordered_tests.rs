@@ -399,3 +399,84 @@ fn loss_ambiguity_and_cancellation_revoke_evidence_before_reopen() {
         assert!(ingress.fresh_saved_slot(slot(6), &old).is_none());
     }
 }
+
+#[test]
+fn malformed_save_revokes_cached_recall_before_passive_or_reply_filtering() {
+    use line6_devices::session::Wait;
+
+    for (waiting, invalid_selector) in [
+        (false, &[1, 0xf7][..]),     // truncated address
+        (true, &[0, 6, 0xf7][..]),   // unknown bank
+        (true, &[2, 127, 0xf7][..]), // out-of-range amp slot
+    ] {
+        let ingress = Arc::new(PodxtSaveIngress::default());
+        let listener = ingress.begin();
+        let source = tone(5, b"Playing");
+        let target = tone(6, b"Target");
+        let mut log = Quiet;
+        let mut session = Session::new(
+            Wire {
+                requests: [identity(), stored(&source), stored(&target)].into(),
+                ..Wire::default()
+            },
+            &ReadAndRecall,
+            &mut log,
+        )
+        .with_receive_observer(&listener);
+        line6_devices::family::podxt::identify_podxt_live(&mut session).unwrap();
+        let a = refresh(&mut session, &listener, slot(5)).unwrap();
+        let b = refresh(&mut session, &listener, slot(6)).unwrap();
+        let observed = || {
+            ingress.fresh_saved_slot(slot(5), &a).is_some()
+                && ingress.fresh_saved_slot(slot(6), &b).is_some()
+        };
+
+        // The adjacent clip opcode carries no save evidence.
+        let unrelated = [0xf0, 0, 1, 12, 3, 0x0f, 0xf7];
+        session.link.pending.push_back(unrelated.to_vec());
+        assert!(session.poll(Duration::ZERO).unwrap().is_some());
+        assert!(observed());
+
+        let mut packet = if waiting { unrelated.to_vec() } else { vec![] };
+        packet.extend([0xf0, 0, 1, 12, 3, 0x24]);
+        packet.extend(invalid_selector);
+        session.link.pending.push_back(packet);
+        if waiting {
+            // A matching reply at the front cannot hide the malformed save.
+            assert!(matches!(
+                session.wait_for(
+                    Duration::from_millis(100),
+                    |reply| reply == unrelated,
+                    false
+                ),
+                Ok(Wait::Found(_))
+            ));
+        } else {
+            assert!(session.poll(Duration::ZERO).unwrap().is_some());
+        }
+        assert!(!observed());
+
+        let current = EditorBuffer {
+            channel: slot(5),
+            tone: a.stored.tone.clone(),
+            packs: Packs(0),
+        };
+        assert!(
+            try_cached_recall(
+                &mut session,
+                slot(6),
+                CachedRecall {
+                    current: &current,
+                    source: &a.stored.tone,
+                    destination: &b.stored,
+                    still_observed: &observed,
+                },
+                || false,
+                &mut false,
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert!(session.link.requests.is_empty());
+    }
+}
