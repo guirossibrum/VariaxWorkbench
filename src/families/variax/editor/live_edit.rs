@@ -1,6 +1,6 @@
 //! Workbench editor-side scheduling. The device adapter is supplied by #245.
 use super::diagnostics::{
-    self, Command, Disposition, EditorAction, LiveStage, Operation, WidgetInput,
+    self, Command, Disposition, EditorAction, LiveStage, Operation, RecallFallback, WidgetInput,
 };
 use super::{
     FamilyTab, PresetFile, TUNING, VariaxEditor, egui, follow::ObservedSlot,
@@ -40,7 +40,7 @@ pub(super) trait EditBufferDevice: Send + Sync {
         attachment: &Attachment,
         request: &Recall,
         cancel: &AtomicBool,
-    ) -> Result<Option<Image>, String>;
+    ) -> Result<RecallOutcome, String>;
 
     fn get(
         &self,
@@ -61,6 +61,12 @@ pub(super) struct Recall {
     pub(super) target_image: Box<Image>,
 }
 
+#[derive(Debug)]
+pub(super) enum RecallOutcome {
+    Verified(Box<Image>),
+    Local(RecallFallback),
+}
+
 enum Request {
     Send {
         model: PresetFile,
@@ -72,7 +78,7 @@ enum Request {
 
 enum Reply {
     Verified(Box<Image>),
-    SelectionLocal,
+    SelectionLocal(RecallFallback),
     Current(PresetFile, Box<Image>),
 }
 
@@ -416,11 +422,11 @@ impl LiveEdit {
                             .map(|image| Reply::Verified(Box::new(image))),
                         Request::Recall(request) => {
                             match device.recall(&attachment, &request, &worker_cancel)? {
-                                None => Ok(Reply::SelectionLocal),
-                                Some(image) if request.current.still_valid() => {
-                                    Ok(Reply::Verified(Box::new(image)))
+                                RecallOutcome::Local(reason) => Ok(Reply::SelectionLocal(reason)),
+                                RecallOutcome::Verified(image) if request.current.validate().is_ok() => {
+                                    Ok(Reply::Verified(image))
                                 }
-                                Some(_) => Err("The current slot changed during recall. The active guitar model could not be verified.".into()),
+                                RecallOutcome::Verified(_) => Err("The current slot changed during recall. The active guitar model could not be verified.".into()),
                             }
                         }
                         Request::Get => device
@@ -477,7 +483,6 @@ impl VariaxEditor {
             || !self.edit_buffer_available()
             || self.live_edit.busy()
             || !self.live_edit.ready(Action::Select)
-            || !self.has_edit_buffer_model()
         {
             if self.live_edit.enabled() {
                 record(&trace, Action::Select, Disposition::Blocked);
@@ -488,49 +493,79 @@ impl VariaxEditor {
             record(&trace, Action::Select, Disposition::Blocked);
             return;
         };
+        if self.has_historical_guitar_library() {
+            self.saved_recall_local(&trace, RecallFallback::StaleProof);
+            return;
+        }
         let document = self.document.as_ref().expect("selected live model");
-        let recall = match model.position {
-            Some((bank, slot))
-                if self.has_current_guitar_library() && !document.slot_is_unsent(bank, slot) =>
-            {
-                let recall = self.recall_request(bank, slot, &model.preset);
-                if recall.is_none() {
-                    record(&trace, Action::Recall, Disposition::Blocked);
-                    self.status =
-                        "Selected locally. Saved recall needs verified guitar positions.".into();
-                    return;
+        if let Some((bank, slot)) = model.position
+            && self.has_current_guitar_library()
+            && !document.slot_is_unsent(bank, slot)
+        {
+            match self.recall_request(bank, slot, &model.preset) {
+                Ok(recall) => {
+                    self.start_edit_buffer_with(Action::Recall, Some(model), Some(recall), trace);
                 }
-                recall
+                Err(reason) => self.saved_recall_local(&trace, reason),
             }
-            _ => None,
-        };
-        let action = if recall.is_some() {
-            Action::Recall
         } else {
-            Action::Select
-        };
-        self.start_edit_buffer_with(action, Some(model), recall, trace);
+            self.start_edit_buffer_with(Action::Select, Some(model), None, trace);
+        }
     }
 
-    fn recall_request(&self, bank: usize, slot: usize, model: &PresetFile) -> Option<Recall> {
-        let target = Preset::new(u8::try_from(bank).ok()?, u8::try_from(slot).ok()?)?;
-        let (saved_model, target_image) = self.live_edit.stored.get(&target.program_number())?;
+    fn recall_request(
+        &self,
+        bank: usize,
+        slot: usize,
+        model: &PresetFile,
+    ) -> Result<Recall, RecallFallback> {
+        let target = u8::try_from(bank)
+            .ok()
+            .zip(u8::try_from(slot).ok())
+            .and_then(|(bank, slot)| Preset::new(bank, slot))
+            .ok_or(RecallFallback::StaleProof)?;
+        let (saved_model, target_image) = self
+            .live_edit
+            .stored
+            .get(&target.program_number())
+            .ok_or(RecallFallback::MissingProgramImage)?;
         if saved_model.as_bytes() != model.as_bytes() {
-            return None;
+            return Err(RecallFallback::StaleProof);
         }
-        let current = self
-            .follow
-            .observed_slot(self.live_edit.attachment.as_ref()?)?;
+        let attachment = self
+            .live_edit
+            .attachment
+            .as_ref()
+            .ok_or(RecallFallback::StaleProof)?;
+        let current = self.follow.observed_slot(attachment)?;
         let (_, starting_image) = self
             .live_edit
             .stored
-            .get(&current.preset.program_number())?;
-        Some(Recall {
+            .get(&current.preset.program_number())
+            .ok_or(RecallFallback::MissingProgramImage)?;
+        Ok(Recall {
             current,
             target,
             starting_image: starting_image.clone(),
             target_image: target_image.clone(),
         })
+    }
+
+    fn saved_recall_local(&mut self, trace: &Operation, reason: RecallFallback) {
+        trace.variax_editor(
+            EditorAction::SavedRecallLocal { reason },
+            Disposition::Blocked,
+        );
+        self.status = match reason {
+            RecallFallback::StaleProof => "Selected locally. Saved guitar slot evidence is stale.",
+            RecallFallback::ListenerGap => {
+                "Selected locally. The guitar slot could not be verified through the handoff."
+            }
+            RecallFallback::MissingProgramImage => {
+                "Selected locally. Saved recall needs verified guitar positions."
+            }
+        }
+        .into();
     }
 
     pub(super) fn live_paste_completed(&mut self) {
@@ -817,11 +852,8 @@ impl VariaxEditor {
             return;
         }
         match (work.action, result) {
-            (Action::Recall, Ok(Reply::SelectionLocal)) => {
-                record(&work.trace, work.action, Disposition::Blocked);
-                self.status =
-                    "Selected locally. The guitar slot could not be verified through the handoff."
-                        .into();
+            (Action::Recall, Ok(Reply::SelectionLocal(reason))) => {
+                self.saved_recall_local(&work.trace, reason);
             }
             (
                 Action::Automatic | Action::Send | Action::Select | Action::Recall,
@@ -881,6 +913,8 @@ impl VariaxEditor {
 
 #[cfg(test)]
 mod tests {
+    mod recall_tests;
+
     use super::*;
     use crate::editor::tests::app;
     use std::sync::{Mutex, mpsc};
@@ -940,13 +974,13 @@ mod tests {
             attachment: &Attachment,
             request: &Recall,
             _: &AtomicBool,
-        ) -> Result<Option<Image>, String> {
+        ) -> Result<RecallOutcome, String> {
             assert!(attachment == &self.attachment);
             if self.recall_gap.load(Ordering::Relaxed) {
                 request.current.interrupt();
             }
-            if !request.current.still_valid() {
-                return Ok(None);
+            if let Err(reason) = request.current.validate() {
+                return Ok(RecallOutcome::Local(reason));
             }
             self.calls
                 .lock()
@@ -954,7 +988,7 @@ mod tests {
                 .push(Call::Recall(request.current.preset, request.target));
             match *self.recall_error.lock().unwrap() {
                 Some(error) => Err(error.into()),
-                None => Ok(Some(*request.target_image)),
+                None => Ok(RecallOutcome::Verified(request.target_image.clone())),
             }
         }
 
@@ -1371,7 +1405,7 @@ mod tests {
         editor.live_select_explicit(diagnostics::begin());
         assert!(device.calls.lock().unwrap().is_empty());
 
-        editor.follow.listen_for_test_slot(&ctx);
+        editor.follow.listen_for_test_slot::<0>(&ctx);
         editor.library_origin = Some(LibraryOrigin::AttachedDownload(
             SystemTime::UNIX_EPOCH,
             other_key,
@@ -1434,7 +1468,7 @@ mod tests {
         super::super::refresh::tests::download(editor, &ctx);
         assert!(editor.has_current_guitar_library());
         assert!(editor.live_edit.stored.is_empty());
-        editor.follow.listen_for_test_slot(&ctx);
+        editor.follow.listen_for_test_slot::<0>(&ctx);
         editor.live_edit.fake_unlocked = true;
         editor.live_edit.enabled = true;
         editor.document.as_mut().unwrap().select(3, 3).unwrap();

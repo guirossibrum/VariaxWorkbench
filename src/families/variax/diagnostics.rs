@@ -138,6 +138,14 @@ pub enum LiveStage {
     Dispatch,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecallFallback {
+    StaleProof,
+    ListenerGap,
+    MissingProgramImage,
+}
+
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PickerStage {
@@ -200,6 +208,9 @@ pub enum EditorAction {
     LiveDispatch {
         command: Command,
         stage: LiveStage,
+    },
+    SavedRecallLocal {
+        reason: RecallFallback,
     },
     TuningShift {
         string: usize,

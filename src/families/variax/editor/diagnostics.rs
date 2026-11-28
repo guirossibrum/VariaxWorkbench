@@ -1,10 +1,10 @@
-#[cfg(feature = "usb")]
-pub(super) use variax_workbench::session_log::LiveStage;
 pub(super) use variax_workbench::session_log::{
     Command, Decision, Dialog, Disposition, EditorAction, Endpoint, HelpLink, Inspector,
     NumericGesture, Operation, PickerStage, Position, TextField, Transfer, TransferBuffer,
     WidgetInput,
 };
+#[cfg(feature = "usb")]
+pub(super) use variax_workbench::session_log::{LiveStage, RecallFallback};
 
 use super::egui;
 use variax_workbench::ui::interaction::button_input;

@@ -2,7 +2,8 @@
 use super::{
     PresetFile,
     device_sync::{Report, Target},
-    live_edit::{Previous, Recall},
+    diagnostics::RecallFallback,
+    live_edit::{Previous, Recall, RecallOutcome},
 };
 use line6_devices::{
     family::variax::{
@@ -59,14 +60,26 @@ fn recall_on<L: Link>(
     session: &mut Session<L>,
     request: &Recall,
     cancel: &AtomicBool,
-) -> Result<Image, String> {
-    let stopping = || cancel.load(Ordering::Relaxed) || !request.current.still_valid();
-    let starting = procedures::read_buffer(session, stopping, |_| Ok(()))?;
-    procedures::compare_image(&starting, &request.starting_image, "Starting guitar buffer")?;
+) -> Result<RecallOutcome, String> {
+    if let Err(reason) = request.current.validate() {
+        return Ok(RecallOutcome::Local(reason));
+    }
+    let cancelled = || cancel.load(Ordering::Relaxed);
+    let starting = procedures::read_buffer(session, cancelled, |_| Ok(()))?;
+    // Check continuity again after the read-only preflight and its cleanup.
+    if let Err(reason) = request.current.validate() {
+        return Ok(RecallOutcome::Local(reason));
+    }
+    if procedures::compare_image(&starting, &request.starting_image, "Starting guitar buffer")
+        .is_err()
+    {
+        return Ok(RecallOutcome::Local(RecallFallback::StaleProof));
+    }
+    let stopping = || cancelled() || request.current.validate().is_err();
     let recalled = procedures::read_unmodified(session, request.target, stopping, |_| Ok(()))
         .and_then(|words| {
             procedures::compare_image(&words, &request.target_image, "Saved model recall")?;
-            Ok(procedures::pack(&words))
+            Ok(RecallOutcome::Verified(Box::new(procedures::pack(&words))))
         });
     recalled.map_err(|error| format!("{error} The active guitar model could not be verified."))
 }
@@ -546,24 +559,24 @@ mod linux {
             attachment: &Attachment,
             request: &Recall,
             cancel: &AtomicBool,
-        ) -> Result<Option<Image>, String> {
+        ) -> Result<RecallOutcome, String> {
             let rig = lock(cancel, Mode::Recall)?;
             check_cancel(cancel)?;
             // The current native Follow source closes before the foreground
             // lease is granted. A matching image cannot bridge that gap.
-            if !request.current.still_valid() {
-                return Ok(None);
+            if let Err(reason) = request.current.validate() {
+                return Ok(RecallOutcome::Local(reason));
             }
             let preferences = self
                 .preferences
                 .as_deref()
                 .ok_or("Variax live recall requires a local app data directory.")?;
             require_backup(preferences)?;
-            let image = session_on(&rig, attachment, cancel, Mode::Recall, |session| {
+            let outcome = session_on(&rig, attachment, cancel, Mode::Recall, |session| {
                 recall_on(session, request, cancel)
             })?;
             check_cancel(cancel)?;
-            Ok(Some(image))
+            Ok(outcome)
         }
 
         fn get(

@@ -633,8 +633,9 @@ impl VariaxEditor {
             }
         });
 
-        if let Some((position, SlotCommand::Select | SlotCommand::Rename, _, _)) = &command {
+        if let Some((position, SlotCommand::Select | SlotCommand::Rename, _, input)) = &command {
             next = Some(*position);
+            selection_input = Some(*input);
         }
         let switched = if next != document.selection()
             && let Some((bank, slot)) = next
@@ -678,7 +679,11 @@ impl VariaxEditor {
                 self.error = None;
                 self.status = status;
                 #[cfg(feature = "usb")]
-                if !matches!(command, Some((_, SlotCommand::Rename, _, _))) {
+                if matches!(
+                    selection_input,
+                    Some(WidgetInput::Pointer | WidgetInput::Keyboard)
+                ) && !matches!(command, Some((_, SlotCommand::Rename, _, _)))
+                {
                     self.live_select_explicit(selection_trace.clone());
                 } else {
                     self.live_selection_followed();
