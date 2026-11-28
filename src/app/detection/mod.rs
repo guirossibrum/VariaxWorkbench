@@ -2264,7 +2264,7 @@ impl DetectionService {
             job.clone(),
             trace.clone(),
             move |job, cancel, trace, guitar| {
-                #[cfg(any(test, not(target_os = "linux")))]
+                #[cfg(not(all(feature = "usb", target_os = "linux", not(test))))]
                 let _ = trace;
                 #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
                 if job.kind == JobKind::Listen {
