@@ -1,0 +1,282 @@
+//! Observe shell invocations and the shared picker without affecting dispatch.
+use super::Workbench;
+use eframe::egui;
+use variax_workbench::session_log::{Control, Endpoint, Operation, SessionLog, UiAction};
+pub(super) use variax_workbench::session_log::{Disposition, ShellAction, ShellInput};
+
+pub(in crate::editor) struct ShellInvocation {
+    operation: Operation,
+    action: UiAction,
+}
+
+pub(super) fn endpoint(family: &str) -> Endpoint {
+    match family {
+        "variax" => Endpoint::Variax,
+        "podxt" => Endpoint::Podxt,
+        "hd500x" => Endpoint::Hd500x,
+        _ => Endpoint::Workbench,
+    }
+}
+
+impl ShellInvocation {
+    pub(super) fn new(
+        log: Option<&SessionLog>,
+        endpoint: Endpoint,
+        id: ShellAction,
+        input: ShellInput,
+    ) -> Self {
+        Self {
+            operation: log.map_or_else(
+                || Operation::begin(endpoint),
+                |log| Operation::with_log(log, endpoint),
+            ),
+            action: UiAction::ShellCommand { id, input },
+        }
+    }
+
+    pub(super) fn record(&self, disposition: Disposition) {
+        self.operation
+            .ui(Control::ShellCommand, self.action, disposition);
+    }
+}
+
+impl Workbench {
+    pub(super) fn shell_invocation(
+        &self,
+        id: ShellAction,
+        input: ShellInput,
+        family: &str,
+    ) -> ShellInvocation {
+        ShellInvocation::new(self.session_log_panel.log(), endpoint(family), id, input)
+    }
+
+    pub(super) fn shell_button(&self, id: ShellAction, family: &str, disposition: Disposition) {
+        self.shell_invocation(id, ShellInput::Button, family)
+            .record(disposition);
+    }
+
+    /// Called only after a command that already checked the slot or used Picker::start.
+    pub(super) fn observe_shell_picker(&mut self, invocation: ShellInvocation) {
+        if self.picker.is_open() {
+            invocation.record(Disposition::Queued);
+            self.shell_picker = Some(invocation);
+        } else {
+            invocation.record(Disposition::Accepted);
+        }
+    }
+
+    pub(super) fn active_family(&self) -> Option<&'static str> {
+        self.tabs
+            .active
+            .and_then(|id| self.tabs.index(id))
+            .map(|index| self.tabs.entries[index].family.info().id)
+    }
+
+    pub(super) fn new_offline_command(
+        &mut self,
+        family: &'static dyn super::ProductFamily,
+        action: ShellAction,
+    ) {
+        self.new_tab(family);
+        self.shell_button(
+            action,
+            family.info().id,
+            if self.shell_error.is_none() {
+                Disposition::Applied
+            } else {
+                Disposition::Failed
+            },
+        );
+    }
+
+    pub(super) fn request_editor_open(&mut self, ctx: &egui::Context, input: ShellInput) {
+        let family = self.active_family().unwrap_or_default();
+        let mut handled = false;
+        let mut admitted = false;
+        self.with_active(|entry, services| {
+            let enabled = !services.picker.is_open()
+                && !entry.editor.busy()
+                && !entry.editor.blocking_prompt();
+            let editor = &mut *entry.editor as &mut dyn std::any::Any;
+            if let Some(editor) = editor.downcast_mut::<super::VariaxEditor>() {
+                handled = true;
+                if enabled {
+                    editor.open_dialog(ctx, services);
+                    admitted = true;
+                }
+            } else if let Some(editor) = editor.downcast_mut::<super::podxt_panel::PodxtEditor>() {
+                handled = true;
+                if enabled {
+                    editor.open_dialog(ctx, services);
+                    admitted = true;
+                }
+            }
+        });
+        if handled {
+            let invocation = self.shell_invocation(ShellAction::OpenInEditor, input, family);
+            if admitted {
+                self.observe_shell_picker(invocation);
+            } else {
+                invocation.record(Disposition::Blocked);
+            }
+        } else {
+            self.open_file_command(ctx, input);
+        }
+    }
+
+    pub(super) fn open_file_command(&mut self, ctx: &egui::Context, input: ShellInput) {
+        let invocation = self.shell_invocation(ShellAction::OpenFile, input, "");
+        if self.request_open_file(ctx) {
+            self.observe_shell_picker(invocation);
+        } else {
+            invocation.record(Disposition::Blocked);
+        }
+    }
+
+    pub(super) fn shell_shortcuts(&mut self, ctx: &egui::Context) {
+        let wants_keyboard_input = ctx.wants_keyboard_input();
+        let (open, save, save_as, undo, redo, help) = ctx.input(|i| {
+            (
+                i.key_pressed(egui::Key::O) && i.modifiers.command,
+                i.key_pressed(egui::Key::S) && i.modifiers.command,
+                i.modifiers.shift,
+                i.key_pressed(egui::Key::Z) && i.modifiers.command && !i.modifiers.shift,
+                i.key_pressed(egui::Key::Z) && i.modifiers.command && i.modifiers.shift,
+                i.key_pressed(egui::Key::Questionmark) && !wants_keyboard_input,
+            )
+        });
+        let editor_allowed = !self.close_blocks_active_editor() && !self.has_other_prompt();
+        if open {
+            if editor_allowed {
+                self.request_editor_open(ctx, ShellInput::Shortcut);
+            } else {
+                let (action, family) = match self.active_family() {
+                    Some(family @ ("variax" | "podxt")) => (ShellAction::OpenInEditor, family),
+                    _ => (ShellAction::OpenFile, ""),
+                };
+                self.shell_invocation(action, ShellInput::Shortcut, family)
+                    .record(Disposition::Blocked);
+            }
+        }
+        if save || undo || redo {
+            self.editor_shortcuts(ctx, editor_allowed, save, save_as, undo, redo);
+        }
+        if help {
+            self.help = !self.help;
+            self.shell_invocation(ShellAction::Help, ShellInput::Shortcut, "")
+                .record(Disposition::Applied);
+        }
+        self.shell_quit_input(ctx);
+    }
+
+    fn editor_shortcuts(
+        &mut self,
+        ctx: &egui::Context,
+        editor_allowed: bool,
+        save: bool,
+        save_as: bool,
+        undo: bool,
+        redo: bool,
+    ) {
+        let family = self.active_family().unwrap_or_default();
+        let save_action = if save_as {
+            ShellAction::SaveAs
+        } else {
+            ShellAction::Save
+        };
+        let history_action = if undo {
+            ShellAction::Undo
+        } else {
+            ShellAction::Redo
+        };
+        let mut saved = false;
+        let mut save_picker = false;
+        let mut history = false;
+        if editor_allowed {
+            self.with_active(|entry, services| {
+                if services.picker.is_open()
+                    || entry.editor.busy()
+                    || entry.editor.blocking_prompt()
+                {
+                    return;
+                }
+                if save {
+                    if !save_as
+                        && let Some(editor) = (&mut *entry.editor as &mut dyn std::any::Any)
+                            .downcast_mut::<super::VariaxEditor>()
+                    {
+                        editor.save_file(ctx, services, false);
+                    } else {
+                        entry.editor.save_copy(ctx, services);
+                    }
+                    saved = true;
+                    save_picker = services.picker.is_open();
+                }
+                // The focused text edit owns its keyboard history.
+                if (undo || redo)
+                    && ctx
+                        .memory(|memory| memory.focused())
+                        .is_none_or(|id| egui::TextEdit::load_state(ctx, id).is_none())
+                {
+                    if undo {
+                        entry.editor.undo();
+                    } else {
+                        entry.editor.redo();
+                    }
+                    history = true;
+                }
+            });
+        }
+        if save {
+            let invocation = self.shell_invocation(save_action, ShellInput::Shortcut, family);
+            if save_picker {
+                self.observe_shell_picker(invocation);
+            } else {
+                invocation.record(if saved {
+                    Disposition::Accepted
+                } else {
+                    Disposition::Blocked
+                });
+            }
+        }
+        if undo || redo {
+            self.shell_invocation(history_action, ShellInput::Shortcut, family)
+                .record(if history {
+                    Disposition::Accepted
+                } else {
+                    Disposition::Blocked
+                });
+        }
+    }
+
+    pub(super) fn shell_quit_input(&mut self, ctx: &egui::Context) {
+        let input = ctx.input(|i| {
+            if i.key_pressed(egui::Key::Q) && i.modifiers.matches_exact(egui::Modifiers::CTRL) {
+                Some(ShellInput::Shortcut)
+            } else if i.viewport().close_requested() {
+                Some(ShellInput::Window)
+            } else {
+                None
+            }
+        });
+        if let Some(input) = input {
+            let disposition = if !self.permit_close
+                && (self.picker.is_open()
+                    || matches!(
+                        self.close_request,
+                        Some(
+                            super::CloseRequest::Quit { .. }
+                                | super::CloseRequest::ReleaseQuit
+                                | super::CloseRequest::Tab(_)
+                        )
+                    )) {
+                Disposition::Blocked
+            } else {
+                Disposition::Accepted
+            };
+            self.shell_invocation(ShellAction::Quit, input, "")
+                .record(disposition);
+            self.request_close(ctx);
+        }
+    }
+}

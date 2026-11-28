@@ -48,12 +48,17 @@ pub enum Control {
     PodxtControl,
     PodxtFileControl,
     PodxtCommand,
+    ShellCommand,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum UiAction {
     Button,
+    ShellCommand {
+        id: ShellAction,
+        input: ShellInput,
+    },
     Switch {
         old: bool,
         new: bool,
@@ -72,6 +77,57 @@ pub enum UiAction {
         old: Option<PodxtEditValue>,
         new: PodxtEditValue,
     },
+}
+
+/// Logical commands accepted by the shell and connection UI.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShellAction {
+    OpenInEditor,
+    OpenFile,
+    Save,
+    SaveAs,
+    SaveCopy,
+    Undo,
+    Redo,
+    Quit,
+    Home,
+    SelectTab,
+    CloseTab,
+    CancelClose,
+    OfflineMenu,
+    NewOfflineTab,
+    ToolsMenu,
+    OpenDeviceCheck,
+    OpenRecording,
+    Help,
+    Diagnostics,
+    OpenLogFolder,
+    ExportSessionLog,
+    DetectDevices,
+    ConfirmDetection,
+    RetryGuitar,
+    ConfirmGuitarRecovery,
+    CancelEditorRead,
+    OpenConnectedEditor,
+    OpenConnectedEditors,
+    EditOffline,
+    OpenOfflineEditor,
+    AllowDownload,
+    SkipDownload,
+    CancelDownload,
+    RetryDownload,
+    ShowSyncProgress,
+    HideSyncProgress,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShellInput {
+    Button,
+    Shortcut,
+    Window,
+    Dialog,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]

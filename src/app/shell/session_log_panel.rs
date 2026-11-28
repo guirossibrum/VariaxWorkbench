@@ -1,6 +1,8 @@
 //! Help diagnostics for the current local Workbench session.
 
-use super::{PickRequest, PickerAction, Workbench};
+use super::{
+    Disposition, PickRequest, PickerAction, ShellAction, ShellInput, ShellInvocation, Workbench,
+};
 use eframe::egui;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -28,18 +30,34 @@ impl Workbench {
         if !self.session_log_panel.open {
             return;
         }
-        if self.session_log_panel.show(ctx, self.picker.is_open())
-            && self.request_picker(
+        if self.session_log_panel.show(ctx, self.picker.is_open()) {
+            let invocation =
+                self.shell_invocation(ShellAction::ExportSessionLog, ShellInput::Button, "");
+            if self.request_picker(
                 ctx,
                 PickRequest::SaveSessionLog,
                 PickerAction::ExportSessionLog,
-            )
-        {
-            self.session_log_panel.message = None;
+            ) {
+                self.observe_shell_picker(invocation);
+                self.session_log_panel.message = None;
+            } else {
+                invocation.record(Disposition::Blocked);
+            }
         }
         if !self.session_log_panel.open {
-            self.picker
-                .discard_if(|action| matches!(action, PickerAction::ExportSessionLog));
+            self.shell_invocation(ShellAction::Diagnostics, ShellInput::Window, "")
+                .record(Disposition::Applied);
+            let shell_picker = &mut self.shell_picker;
+            self.picker.discard_if(|action| {
+                if matches!(action, PickerAction::ExportSessionLog) {
+                    if let Some(invocation) = shell_picker.take() {
+                        invocation.record(Disposition::Cancelled);
+                    }
+                    true
+                } else {
+                    false
+                }
+            });
         }
     }
 }
@@ -52,6 +70,10 @@ impl SessionLogPanel {
             job: None,
             message: None,
         }
+    }
+
+    pub(super) fn log(&self) -> Option<&SessionLog> {
+        self.log.as_ref()
     }
 
     pub(super) fn open(&mut self) {
@@ -129,10 +151,23 @@ impl SessionLogPanel {
             });
         if open_folder && let Some(folder) = folder {
             self.message = None;
-            match open_folder_async(folder.to_path_buf()) {
-                Ok(result) => self.job = Some(Job::OpenFolder(result)),
-                Err(error) => self.message = Some(format!("Could not open log folder: {error}")),
-            }
+            let disposition = match open_folder_async(folder.to_path_buf()) {
+                Ok(result) => {
+                    self.job = Some(Job::OpenFolder(result));
+                    Disposition::Queued
+                }
+                Err(error) => {
+                    self.message = Some(format!("Could not open log folder: {error}"));
+                    Disposition::Failed
+                }
+            };
+            ShellInvocation::new(
+                self.log(),
+                session_log::Endpoint::Workbench,
+                ShellAction::OpenLogFolder,
+                ShellInput::Button,
+            )
+            .record(disposition);
             ctx.request_repaint();
         }
         self.open && export

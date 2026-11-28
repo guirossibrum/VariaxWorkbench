@@ -1,5 +1,6 @@
 //! Project current detector outcomes into the connection window.
 use super::super::detection::{DetectedDevice, DeviceKey, DeviceSupport};
+use super::events::{Disposition, ShellAction};
 use super::tabs::{Connection, PODXT_SYNC_RESOURCE, SyncAdmission, SyncUpdate};
 use super::{Workbench, card_icon, egui, registry};
 use std::collections::{BTreeMap, BTreeSet};
@@ -257,25 +258,36 @@ impl Workbench {
         }
     }
 
+    pub(super) fn connection_family(&self, attachment: Attachment) -> &'static str {
+        self.connection_inventory
+            .rows
+            .iter()
+            .find(|(_, row)| row.attachment == attachment)
+            .map_or("", |(key, _)| key.1)
+    }
+
     pub(super) fn connection_sync_action(&mut self, action: Action, ctx: &egui::Context) {
-        let attachment = match action {
-            Action::AllowDownload(attachment)
-            | Action::SkipDownload(attachment)
-            | Action::CancelDownload(attachment)
-            | Action::Retry(attachment) => attachment,
+        let (attachment, command) = match action {
+            Action::AllowDownload(attachment) => (attachment, ShellAction::AllowDownload),
+            Action::SkipDownload(attachment) => (attachment, ShellAction::SkipDownload),
+            Action::CancelDownload(attachment) => (attachment, ShellAction::CancelDownload),
+            Action::Retry(attachment) => (attachment, ShellAction::RetryDownload),
             _ => return,
         };
+        let family = self.connection_family(attachment);
         let Some(row) = self
             .connection_inventory
             .rows
             .values_mut()
             .find(|row| row.attachment == attachment && row.current.is_some())
         else {
+            self.shell_button(command, family, Disposition::Blocked);
             return;
         };
-        match action {
+        let disposition = match action {
             Action::AllowDownload(_) if matches!(row.sync, Sync::Consent) => {
                 row.sync = Sync::Approved;
+                Disposition::Queued
             }
             Action::SkipDownload(_)
                 if matches!(row.sync, Sync::Consent)
@@ -283,9 +295,11 @@ impl Workbench {
             {
                 self.connections.skip(attachment, "Download skipped");
                 row.sync = Sync::Skipped;
+                Disposition::Cancelled
             }
             Action::Retry(_) if self.connections.accept_retry(attachment) => {
-                row.sync = Sync::Pending
+                row.sync = Sync::Pending;
+                Disposition::Queued
             }
             Action::CancelDownload(_) => match row.sync {
                 Sync::Running(_) => {
@@ -294,17 +308,22 @@ impl Workbench {
                             == row.current.as_ref()
                     }) {
                         entry.editor.cancel_connection_sync();
+                        Disposition::Cancelled
+                    } else {
+                        Disposition::Blocked
                     }
                 }
                 Sync::Pending | Sync::Approved => {
                     self.connections
                         .fail_to_start(attachment, "Download cancelled.".into());
                     row.sync = Sync::Settled;
+                    Disposition::Cancelled
                 }
-                _ => {}
+                _ => Disposition::Blocked,
             },
-            _ => {}
-        }
+            _ => Disposition::Blocked,
+        };
+        self.shell_button(command, family, disposition);
         ctx.request_repaint();
     }
 }

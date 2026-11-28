@@ -159,7 +159,8 @@ fn help_diagnostics_handles_cancel_collision_and_destination_failure() {
     let mut app = empty_shell(&ctx);
     let root = tempfile::tempdir().unwrap();
     let folder = root.path().join("logs");
-    let (_log, _guard) = with_log(&mut app, folder, SinkState::Recording);
+    let (log, guard) = SessionLog::open(Some(folder), Severity::Trace);
+    app.session_log_panel.use_log(log.clone());
     let existing = root.path().join("existing.jsonl");
     let missing = root.path().join("missing").join("export.jsonl");
     fs::write(&existing, b"preserve contents").unwrap();
@@ -181,4 +182,181 @@ fn help_diagnostics_handles_cancel_collision_and_destination_failure() {
     click(&mut app, &ctx, "Export session log…");
     wait_for_visible(&mut app, &ctx, "Could not export session log:");
     assert!(!missing.exists());
+
+    drop(guard);
+    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let records = shell_records(&text);
+    let ids: Vec<_> = records
+        .iter()
+        .map(|record| record["action"]["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "help",
+            "diagnostics",
+            "export_session_log",
+            "export_session_log",
+            "export_session_log",
+            "export_session_log",
+            "export_session_log",
+            "export_session_log",
+        ]
+    );
+    assert_eq!(records[2]["disposition"], "queued");
+    assert_eq!(records[3]["disposition"], "cancelled");
+    assert_eq!(records[2]["operation"], records[3]["operation"]);
+    assert!(!text.contains("existing.jsonl"));
+    assert!(!text.contains("export.jsonl"));
+}
+
+fn shortcut(app: &mut Workbench, ctx: &egui::Context, key: egui::Key, modifiers: egui::Modifiers) {
+    for pressed in [true, false] {
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1120., 760.))),
+                modifiers,
+                events: vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers,
+                }],
+                ..Default::default()
+            },
+            |ctx| app.render(ctx),
+        );
+    }
+}
+
+pub(in crate::editor) fn shell_records(log: &str) -> Vec<serde_json::Value> {
+    log.lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|record| record["control"] == "shell_command")
+        .collect()
+}
+
+#[test]
+fn home_open_and_shortcut_log_picker_admission_cancel_and_failure_without_private_data() {
+    let ctx = egui::Context::default();
+    let mut app = empty_shell(&ctx);
+    let root = tempfile::tempdir().unwrap();
+    let (log, guard) = SessionLog::open(Some(root.path().join("logs")), Severity::Trace);
+    app.session_log_panel.use_log(log.clone());
+    let private_path = root.path().join("private-guitar-preset-320.vwm");
+    let ready = Rc::new(Cell::new(false));
+    let select = ready.clone();
+    app.dialogs = Box::new(FakeDialogs {
+        next_picker: Some(Box::pin(std::future::poll_fn(move |_| {
+            if select.get() {
+                Poll::Ready(None)
+            } else {
+                Poll::Pending
+            }
+        }))),
+        open: [Some(private_path.clone())].into(),
+        ..Default::default()
+    });
+
+    click(&mut app, &ctx, "Open file…");
+    assert!(app.picker.is_open());
+    shortcut(&mut app, &ctx, egui::Key::O, egui::Modifiers::COMMAND);
+    assert!(app.picker.is_open());
+    ready.set(true);
+    frame(&mut app, &ctx, vec![]);
+    assert!(!app.picker.is_open());
+    assert!(app.shell_error.is_none());
+    shortcut(&mut app, &ctx, egui::Key::O, egui::Modifiers::COMMAND);
+    assert!(!app.picker.is_open());
+    assert!(
+        app.shell_error
+            .as_ref()
+            .unwrap()
+            .contains("private-guitar-preset-320")
+    );
+
+    frame(
+        &mut app,
+        &ctx,
+        vec![egui::Event::Text("private-key-input-320".into())],
+    );
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    assert!(app.tabs.entries.is_empty());
+    drop(guard);
+    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let records = shell_records(&text);
+    assert_eq!(records.len(), 5, "{text}");
+    for (record, (input, disposition)) in records.iter().zip([
+        ("button", "queued"),
+        ("shortcut", "blocked"),
+        ("button", "cancelled"),
+        ("shortcut", "queued"),
+        ("shortcut", "failed"),
+    ]) {
+        assert_eq!(record["category"], "ui");
+        assert_eq!(record["severity"], "TRACE");
+        assert_eq!(record["action"]["kind"], "shell_command");
+        assert_eq!(record["action"]["id"], "open_file");
+        assert_eq!(record["action"]["input"], input);
+        assert_eq!(record["disposition"], disposition);
+        assert_eq!(record["endpoint"], "workbench");
+        assert!(record["operation"].is_u64());
+    }
+    assert_eq!(records[0]["operation"], records[2]["operation"]);
+    assert_eq!(records[3]["operation"], records[4]["operation"]);
+    assert_ne!(records[0]["operation"], records[3]["operation"]);
+    assert!(!text.contains("private-guitar-preset-320"));
+    assert!(!text.contains("private-key-input-320"));
+    assert!(!text.contains("\"category\":\"transport\""));
+}
+
+#[test]
+fn in_editor_shortcuts_keep_the_tab_and_record_open_and_save_as_picker_cancellation() {
+    let ctx = egui::Context::default();
+    let mut app = empty_shell(&ctx);
+    let root = tempfile::tempdir().unwrap();
+    let (log, guard) = SessionLog::open(Some(root.path().join("logs")), Severity::Trace);
+    app.session_log_panel.use_log(log.clone());
+    app.new_tab(registry::LEGACY_STARTUP);
+    let tab = app.tabs.active;
+    app.dialogs = Box::new(FakeDialogs {
+        open: [None].into(),
+        save: [None].into(),
+        ..Default::default()
+    });
+
+    frame(&mut app, &ctx, vec![]);
+    shortcut(&mut app, &ctx, egui::Key::O, egui::Modifiers::COMMAND);
+    shortcut(
+        &mut app,
+        &ctx,
+        egui::Key::S,
+        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+    );
+    assert_eq!(app.tabs.active, tab);
+    assert_eq!(app.tabs.entries.len(), 1);
+    assert!(!app.picker.is_open());
+    assert!(!app.tabs.entries[0].editor.dirty());
+    frame(&mut app, &ctx, vec![]);
+
+    drop(guard);
+    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let records = shell_records(&text);
+    assert_eq!(records.len(), 4, "{text}");
+    let (pairs, remainder) = records.as_chunks::<2>();
+    assert!(remainder.is_empty());
+    for (pair, id) in pairs.iter().zip(["open_in_editor", "save_as"]) {
+        for (record, disposition) in pair.iter().zip(["queued", "cancelled"]) {
+            assert_eq!(record["action"]["id"], id);
+            assert_eq!(record["action"]["input"], "shortcut");
+            assert_eq!(record["disposition"], disposition);
+            assert_eq!(record["endpoint"], "variax");
+        }
+        assert_eq!(pair[0]["operation"], pair[1]["operation"]);
+    }
+    assert_ne!(records[0]["operation"], records[2]["operation"]);
+    assert!(!text.contains("\"category\":\"transport\""));
 }

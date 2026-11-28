@@ -291,6 +291,8 @@ enum ToneChoice {
 struct Workbench {
     dialogs: Box<dyn FileDialogs>,
     picker: Picker<PickerAction>,
+    // Present only while the shared slot belongs to a logged shell command.
+    shell_picker: Option<shell::ShellInvocation>,
     help: bool,
     session_log_panel: shell::SessionLogPanel,
     permit_close: bool,

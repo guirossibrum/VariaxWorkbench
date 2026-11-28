@@ -158,16 +158,22 @@ impl Workbench {
 
     pub(super) fn refresh_guitar(&mut self, ctx: &egui::Context, attachment: &AttachmentKey) {
         let Some(service) = &mut self.detection else {
+            self.shell_button(ShellAction::RetryGuitar, "variax", Disposition::Blocked);
             return;
         };
-        if service.needs_guitar_driver_consent(attachment) {
+        let disposition = if service.needs_guitar_driver_consent(attachment) {
             self.detect_confirmation = Some(DetectConfirmation::Reattach {
                 attachment: attachment.clone(),
                 starting: true,
             });
+            Disposition::Accepted
         } else if service.queue_guitar_refresh(attachment, false) {
             self.request_detection(ctx, Scan::Automatic);
-        }
+            Disposition::Queued
+        } else {
+            Disposition::Blocked
+        };
+        self.shell_button(ShellAction::RetryGuitar, "variax", disposition);
     }
 
     pub(super) fn detect_button(&mut self, ui: &mut egui::Ui, start_panel: bool) {
@@ -194,6 +200,7 @@ impl Workbench {
             }
         }
         if response.clicked() {
+            self.shell_button(ShellAction::DetectDevices, "", Disposition::Accepted);
             self.detect_confirmation = Some(DetectConfirmation::Start);
         }
     }
@@ -271,22 +278,42 @@ impl Workbench {
                 .inner
             });
         let (yes, no) = dialog.inner;
+        let (command, family) = if repair.is_some() {
+            (ShellAction::ConfirmGuitarRecovery, "variax")
+        } else {
+            (ShellAction::ConfirmDetection, "")
+        };
         if no || dialog.should_close() {
+            let input = if no {
+                ShellInput::Button
+            } else {
+                ShellInput::Dialog
+            };
+            self.shell_invocation(command, input, family)
+                .record(Disposition::Cancelled);
             self.detect_confirmation = None;
         } else if yes && !starting {
             self.detect_confirmation = None;
-            if let Some(attachment) = repair {
+            let disposition = if let Some(attachment) = repair {
                 if self
                     .detection
                     .as_mut()
                     .is_some_and(|service| service.queue_guitar_refresh(attachment, true))
                 {
                     self.request_detection(ctx, Scan::Automatic);
+                    Disposition::Queued
+                } else {
+                    Disposition::Blocked
                 }
             } else {
                 self.request_detection(ctx, Scan::Confirmed);
-            }
+                Disposition::Queued
+            };
+            self.shell_button(command, family, disposition);
         } else {
+            if yes {
+                self.shell_button(command, family, Disposition::Blocked);
+            }
             self.detect_confirmation = Some(match confirmation {
                 DetectConfirmation::Reattach { attachment, .. } => DetectConfirmation::Reattach {
                     attachment,

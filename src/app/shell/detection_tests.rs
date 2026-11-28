@@ -2385,7 +2385,9 @@ fn startup_rig_with_fake_downloads() -> StartupRig {
 
 #[test]
 fn completed_startup_card_opens_its_editor_and_keeps_background_sync_and_edits() {
+    use super::super::shell_tests::session_log::shell_records;
     use tabs::SyncUpdate::{Finished, Reading};
+    use variax_workbench::session_log::{SessionLog, Severity};
     let StartupRig {
         ctx,
         mut app,
@@ -2393,6 +2395,9 @@ fn completed_startup_card_opens_its_editor_and_keeps_background_sync_and_edits()
         guitar,
         ..
     } = startup_rig_with_fake_downloads();
+    let root = tempfile::tempdir().unwrap();
+    let (log, guard) = SessionLog::open(Some(root.path().join("logs")), Severity::Trace);
+    app.session_log_panel.use_log(log.clone());
     let pod_tab = entries(&app)[0].1;
     pod.borrow_mut().update = Some(Finished(Ok(())));
     frame(&ctx, &mut app, vec![]);
@@ -2432,6 +2437,21 @@ fn completed_startup_card_opens_its_editor_and_keeps_background_sync_and_edits()
     for read in [&pod, &guitar] {
         assert_eq!(read.borrow().starts, 1);
         assert_eq!(read.borrow().cancellations, 0);
+    }
+
+    drop(guard);
+    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let records = shell_records(&text);
+    assert_eq!(records.len(), 3, "{text}");
+    for (record, (id, endpoint)) in records.iter().zip([
+        ("open_connected_editor", "podxt"),
+        ("hide_sync_progress", "workbench"),
+        ("show_sync_progress", "workbench"),
+    ]) {
+        assert_eq!(record["action"]["id"], id);
+        assert_eq!(record["action"]["input"], "button");
+        assert_eq!(record["disposition"], "applied");
+        assert_eq!(record["endpoint"], endpoint);
     }
 }
 
@@ -3039,4 +3059,90 @@ fn closed_incomplete_editor_recovers_through_a_new_checked_read_on_home() {
         &completed.shapes,
         "Reconnected after disconnect"
     ));
+}
+
+#[test]
+fn logging_startup_skip_records_one_cancellation_without_an_extra_device_read() {
+    use super::super::shell_tests::session_log::shell_records;
+    use variax_workbench::session_log::{SessionLog, Severity};
+
+    let StartupRig {
+        ctx,
+        mut app,
+        source,
+        pod,
+        guitar,
+    } = startup_rig_with_fake_downloads();
+    let root = tempfile::tempdir().unwrap();
+    let (log, guard) = SessionLog::open(Some(root.path().join("logs")), Severity::Trace);
+    app.session_log_panel.use_log(log.clone());
+
+    click_sync_label(&ctx, &mut app, "Skip");
+    assert!(has_label(
+        &frame(&ctx, &mut app, vec![]).shapes,
+        "Download skipped"
+    ));
+    assert_eq!(source.0.borrow().completed.len(), 1);
+    assert_eq!(pod.borrow().starts, 1);
+    assert_eq!(pod.borrow().cancellations, 0);
+    assert_eq!(guitar.borrow().starts, 0);
+
+    pod.borrow_mut().update = Some(tabs::SyncUpdate::Finished(Ok(())));
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![]);
+    }
+    assert_eq!(source.0.borrow().completed.len(), 1);
+    assert_eq!(pod.borrow().starts, 1);
+    assert_eq!(guitar.borrow().starts, 0);
+
+    drop(guard);
+    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let records = shell_records(&text);
+    assert_eq!(records.len(), 1, "{text}");
+    let skip = &records[0];
+    assert_eq!(skip["action"]["id"], "skip_download");
+    assert_eq!(skip["action"]["input"], "button");
+    assert_eq!(skip["disposition"], "cancelled");
+    assert_eq!(skip["endpoint"], "variax");
+    assert!(!text.contains("8-2.1"));
+    assert!(!text.contains("Download skipped"));
+    assert!(!text.contains("\"category\":\"transport\""));
+}
+
+#[test]
+fn logging_manual_detect_cancel_does_not_schedule_a_scan_on_the_fake_source() {
+    use super::super::shell_tests::session_log::shell_records;
+    use variax_workbench::session_log::{SessionLog, Severity};
+
+    let (ctx, mut app, source) = fixture();
+    let root = tempfile::tempdir().unwrap();
+    let (log, guard) = SessionLog::open(Some(root.path().join("logs")), Severity::Trace);
+    app.session_log_panel.use_log(log.clone());
+    tick(&ctx, &mut app);
+    app.next_detection = Instant::now() + Duration::from_secs(60);
+    let reads = source.0.borrow().reads;
+
+    detection_button(&ctx, &mut app, "detect");
+    assert!(app.detect_confirmation.is_some());
+    detection_button(&ctx, &mut app, "no");
+    assert!(app.detect_confirmation.is_none());
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![]);
+    }
+    assert_eq!(source.0.borrow().reads, reads);
+    assert!(source.0.borrow().completed.is_empty());
+
+    drop(guard);
+    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let records = shell_records(&text);
+    assert_eq!(records.len(), 2, "{text}");
+    for (record, (id, disposition)) in records.iter().zip([
+        ("detect_devices", "accepted"),
+        ("confirm_detection", "cancelled"),
+    ]) {
+        assert_eq!(record["action"]["id"], id);
+        assert_eq!(record["action"]["input"], "button");
+        assert_eq!(record["disposition"], disposition);
+        assert_eq!(record["endpoint"], "workbench");
+    }
 }
