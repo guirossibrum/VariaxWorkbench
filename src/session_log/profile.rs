@@ -33,9 +33,9 @@ pub(super) const fn default_level(profile: Option<&str>, numbered: bool) -> Seve
     match profile {
         Some(profile) => match profile.as_bytes() {
             b"owner" | b"development" => Severity::Trace,
-            _ => Severity::Warn,
+            _ => Severity::Error,
         },
         None if !numbered => Severity::Trace,
-        None => Severity::Warn,
+        None => Severity::Error,
     }
 }

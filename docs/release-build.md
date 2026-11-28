@@ -25,7 +25,7 @@ the set. Workbench executables built by these workers carry their effective
 minimum session-log level. The native workers check the shipped executable
 with `--log-default-level`, which exits before starting logging, the GUI, or
 device discovery. The macOS verifier also checks both architecture slices.
-Public packages must report WARN. Each platform's verification report and
+Public packages must report ERROR. Owner and development builds report TRACE. Each platform's verification report and
 `release-manifest.json` entry record the observed `default_log_level`.
 Use `--revision COMMIT` to select a master commit that includes the unified
 build and its compiled log-level metadata.
@@ -93,7 +93,7 @@ support under [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262)
 and [#279](https://github.com/guirossibrum/VariaxWorkbench/issues/279).
 
 With explicit Actions authorization, `--owner-delivery-hosted` uses the
-artifact-only workflow's public Windows MSVC ZIP (WARN) alongside the private
+artifact-only workflow's public Windows MSVC ZIP (ERROR) alongside the private
 Linux and macOS packages (TRACE). It records the hosted artifact run ID and keeps
 the DMG in the local set for manual transfer.
 

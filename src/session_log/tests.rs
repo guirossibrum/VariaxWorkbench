@@ -16,9 +16,9 @@ fn profiles_include_named_owner_on_optimized_builds() {
     assert_eq!(default_level(Some("owner"), true), Severity::Trace);
     assert_eq!(default_level(Some("development"), false), Severity::Trace);
     assert_eq!(default_level(None, false), Severity::Trace);
-    assert_eq!(default_level(None, true), Severity::Warn);
-    assert_eq!(default_level(Some("v1"), false), Severity::Warn);
-    assert_eq!(default_level(Some("unrecognized"), false), Severity::Warn);
+    assert_eq!(default_level(None, true), Severity::Error);
+    assert_eq!(default_level(Some("v1"), false), Severity::Error);
+    assert_eq!(default_level(Some("unrecognized"), false), Severity::Error);
     assert_eq!(Severity::Trace.label(), "TRACE",);
 }
 
@@ -26,16 +26,23 @@ fn profiles_include_named_owner_on_optimized_builds() {
 fn filtering_and_atomic_export_keep_structured_failure_and_preserve_existing_file() {
     let temp = tempfile::tempdir().unwrap();
     let folder = temp.path().join("logs");
-    let (log, guard) = SessionLog::open(Some(folder.clone()), Severity::Warn);
+    let (log, guard) = SessionLog::open(Some(folder.clone()), Severity::Error);
     let op = Operation::with_log(&log, Endpoint::Hd500x);
     op.ui(Control::HdOpenFile, UiAction::Button, Disposition::Applied);
     op.finished(true);
+    log.record(
+        Severity::Warn,
+        Endpoint::Hd500x,
+        None,
+        None,
+        Event::SessionStarted,
+    );
     op.finished(false);
     log.gui_startup_failed();
     let copy = temp.path().join("export.jsonl");
     export(&log, &copy).unwrap();
     let status = log.status();
-    assert_eq!(status.level, Severity::Warn);
+    assert_eq!(status.level, Severity::Error);
     assert_eq!(status.folder.as_deref(), Some(folder.as_path()));
     assert_eq!(status.state, SinkState::Recording);
     let current = status.path.unwrap();

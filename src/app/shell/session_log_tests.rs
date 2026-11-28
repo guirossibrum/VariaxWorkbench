@@ -2,7 +2,9 @@ use super::*;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::task::Poll;
-use variax_workbench::session_log::{SessionGuard, SessionLog, Severity, SinkState};
+use variax_workbench::session_log::{
+    Endpoint, Operation, SessionGuard, SessionLog, Severity, SinkState,
+};
 
 fn frame(
     app: &mut Workbench,
@@ -64,7 +66,7 @@ fn with_log(
     folder: PathBuf,
     expected: SinkState,
 ) -> (SessionLog, SessionGuard) {
-    let (log, guard) = SessionLog::open(Some(folder), Severity::Info);
+    let (log, guard) = SessionLog::open(Some(folder), Severity::Error);
     let deadline = Instant::now() + Duration::from_secs(5);
     while log.status().state == SinkState::Starting {
         assert!(Instant::now() < deadline, "log worker did not start");
@@ -82,6 +84,7 @@ fn help_diagnostics_shows_the_session_and_exports_through_the_shared_picker() {
     let root = tempfile::tempdir().unwrap();
     let folder = root.path().join("logs");
     let (log, _guard) = with_log(&mut app, folder.clone(), SinkState::Recording);
+    Operation::with_log(&log, Endpoint::Workbench).finished(false);
     let source = log.status().path.unwrap();
     let target = root.path().join("export.jsonl");
     let ready = Rc::new(Cell::new(false));
@@ -102,7 +105,7 @@ fn help_diagnostics_shows_the_session_and_exports_through_the_shared_picker() {
     for expected in [
         "Session log",
         "Recording to the session log.",
-        "Minimum level: INFO",
+        "Minimum level: ERROR",
         &source.to_string_lossy(),
         &folder.to_string_lossy(),
         "Open log folder",
@@ -118,9 +121,11 @@ fn help_diagnostics_shows_the_session_and_exports_through_the_shared_picker() {
     assert!(app.session_log_panel.export_pending());
     wait_for_visible(&mut app, &ctx, "Session log exported to ");
     assert!(!app.picker.is_open());
-    let bytes = fs::read(target).unwrap();
-    assert!(!bytes.is_empty());
-    assert_eq!(bytes, fs::read(source).unwrap());
+    let contents = fs::read_to_string(target).unwrap();
+    let record: serde_json::Value = serde_json::from_str(&contents).unwrap();
+    assert_eq!(record["severity"], "ERROR");
+    assert_eq!(record["category"], "operation_finished");
+    assert_eq!(contents, fs::read_to_string(source).unwrap());
 }
 
 #[test]

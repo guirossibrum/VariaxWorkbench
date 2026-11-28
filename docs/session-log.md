@@ -13,9 +13,9 @@ The file name is `workbench-session-<20-digit Unix milliseconds>-<unique suffix>
 
 In Workbench, open **Help → Diagnostics** to see the current file, log folder, active minimum level and sink status. **Open log folder** opens the folder in the system file manager. **Export session log…** uses the app's save picker to copy the current log while Workbench stays open. Choose a new file name if one already exists. The panel shows canceled, completed and failed exports. Rig Check reports and exports have their own locations.
 
-Development and local owner builds record TRACE, DEBUG, INFO, WARN, ERROR and CRITICAL, including optimized owner builds. The public package profile records WARN, ERROR and CRITICAL. Local owner delivery selects TRACE on Linux and macOS USB and on Windows GNU offline. A combined delivery that reuses a hosted Windows distribution package inherits that package's WARN level.
+Development and local owner builds record TRACE, DEBUG, INFO, WARN, ERROR and CRITICAL, including optimized owner builds. The public package profile (`VARIAX_LOG_PROFILE=v1`) records ERROR and CRITICAL. Local owner delivery selects TRACE on Linux and macOS USB and on Windows GNU offline. A combined delivery that reuses a hosted Windows distribution package inherits that package's ERROR level. The compiled marker retains its v1 format, and `--log-default-level` prints the effective minimum.
 
-The worker queues up to 1,024 messages in order. TRACE and DEBUG records can occupy up to 768 slots, leaving at least 256 slots available to INFO and above or to export and shutdown requests. Connection retry scheduling and verification wait, successful Variax preflight, sweep and preset return, Variax identity sends, and successful checked release use INFO. The worker periodically writes a `queue_overflow` record with the total `dropped` and the counts in `dropped_by_severity`. A queue filled with higher-severity traffic can still lose records. Each file is capped at 4 MiB. Its final 64 KiB are reserved for WARN and above when ordinary records reach the limit. Workbench keeps eight recent sessions and protects files that active writers still hold open. More than eight concurrent processes can temporarily exceed the history count. An export is an explicit, non-overwriting copy to a user-selected destination. Records contain typed facts such as device family, action, disposition, duration and bounded control comparisons. The schema excludes free-form device errors, paths, preset names, serial numbers and raw preset or transport data. Workbench does not upload logs.
+The worker queues up to 1,024 messages in order. TRACE and DEBUG records can occupy up to 768 slots, leaving at least 256 slots available to INFO and above or to export and shutdown requests. Connection retry scheduling and verification wait, successful Variax preflight, sweep and preset return, Variax identity sends, and successful checked release use INFO. The worker periodically writes an ERROR `queue_overflow` record with the total `dropped` and the counts in `dropped_by_severity`. A queue filled with higher-severity traffic can still lose records. Each file is capped at 4 MiB. Its final 64 KiB are reserved for WARN and above. The writer also reserves room for one ERROR `size_limit` record so the cap is reported even when higher-severity records fill the file. Workbench keeps eight recent sessions and protects files that active writers still hold open. More than eight concurrent processes can temporarily exceed the history count. An export is an explicit, non-overwriting copy to a user-selected destination. Records contain typed facts such as device family, action, disposition, duration and bounded control comparisons. The schema excludes free-form device errors, paths, preset names, serial numbers and raw preset or transport data. Workbench does not upload logs.
 
 ## Connection events
 
@@ -583,8 +583,8 @@ and the release/profile requirements have their own status.
 | #320 requirement from the issue and owner decisions | Evidence | Status |
 | --- | --- | --- |
 | Create a persistent local desktop session file under the platform-local data root, with platform/build/revision, timestamps and device family when applicable. Document the effective path. | This document's path table, `app/launcher.rs`, `src/session_log/sink.rs`, `filtering_and_atomic_export_keep_structured_failure_and_preserve_existing_file`, `distinct_processes_get_distinct_session_ids_in_the_same_folder`. Pinned builds use the same resolved SHA across artifacts. | Offline verified. Native default path and file creation pending on matching packages. |
-| Use six explicit levels and their defined meanings. Enable TRACE and above for development and owner test builds, WARN and above for public v1, including CRITICAL. Verify actual packages. | `src/session_log/profile.rs`, `profiles_include_named_owner_on_optimized_builds`, `filtering_and_atomic_export_keep_structured_failure_and_preserve_existing_file`, `trace_and_debug_flood_preserves_ordered_connection_records_and_reports_drops`, `gui_log_default_reports_the_compiled_level_without_creating_session_data`. #330 `3be44031`, `01e50d5f`, `96c30d9f` add compiled marker/CLI checks to `packaging/linux/build-apps.sh`, `packaging/macos/build.sh` (including both architectures), and `packaging/release_manifest.py`. The report and manifest tests reject a false report or wrong embedded profile. | Filtering and package verification logic verified offline. Actual owner TRACE and public WARN binaries for the acceptance revision require matching package evidence. |
-| Bound JSONL size, writer queue and retained sessions. Report sink problems and dropped events, and keep the app responsive with an unwritable data location. | `src/session_log/sink.rs`: `file_bound_reserves_space_for_severe_events`, `retention_preserves_an_active_session_and_unrelated_files`, `trace_and_debug_flood_preserves_ordered_connection_records_and_reports_drops`, `unavailable_log_folder_does_not_prevent_operation_events_from_returning`. #330 queue reservation integrated at `7938e2b0`. Native file failures appear as sink status in Diagnostics. | Offline verified, including protection of active sessions and explicit drop counts. Native degraded-path smoke pending. |
+| Use six explicit levels and their defined meanings. Enable TRACE and above for development and owner test builds, ERROR and above for public v1, including CRITICAL. Verify actual packages. | `src/session_log/profile.rs`, `profiles_include_named_owner_on_optimized_builds`, `filtering_and_atomic_export_keep_structured_failure_and_preserve_existing_file`, `trace_and_debug_flood_preserves_ordered_connection_records_and_reports_drops`, `gui_log_default_reports_the_compiled_level_without_creating_session_data`. #330 `3be44031`, `01e50d5f`, `96c30d9f` add compiled marker/CLI checks to `packaging/linux/build-apps.sh`, `packaging/macos/build.sh` (including both architectures), and `packaging/release_manifest.py`. The report and manifest tests reject a false report or wrong embedded profile. | Filtering and package verification logic verified offline. Actual owner TRACE and public ERROR binaries for the acceptance revision require matching package evidence. |
+| Bound JSONL size, writer queue and retained sessions. Report sink problems and dropped events, and keep the app responsive with an unwritable data location. | `src/session_log/sink.rs`: `file_bound_reserves_space_for_severe_events`, `file_filled_with_errors_still_records_the_size_limit`, `error_level_reports_queue_overflow_with_severity_counts`, `retention_preserves_an_active_session_and_unrelated_files`, `trace_and_debug_flood_preserves_ordered_connection_records_and_reports_drops`, `unavailable_log_folder_does_not_prevent_operation_events_from_returning`. #330 queue reservation integrated at `7938e2b0`. Native file failures appear as sink status in Diagnostics. | Offline verified, including protection of active sessions and explicit drop counts. Native degraded-path smoke pending. |
 | Show current file, folder, active minimum level and sink status from Help → Diagnostics. Open the folder and export an explicit, asynchronous non-overwriting copy. Handle absent or unavailable sink, cancelled picker, success, collision and failure. | #320 Diagnostics `0b02958f`, `session_log_panel.rs` and the `help_diagnostics_*` normal-frame cases above, including correlated completion with private paths excluded. | Offline verified for the listed cases. Default OS picker/file-manager integration and successful native folder open pending. |
 | Keep raw preset and transport data, identifying text, personal names, paths, serial numbers and free-form errors out of records. Keep useful bounded control differences for 2A and existing consent and actionable diagnostics in the UI. Keep the log local. | `src/session_log.rs`, `src/session_log/{widget,transport,connection}.rs`, `recall_facts_accept_only_bounded_control_differences`, `scoped_observer_keeps_requested_packets_and_release_without_idle_poll_noise`, the shell and auxiliary privacy tests above, and the Build 591 fixture's absence assertions. Export requires a picker. | Verified for the reviewed schema/producers and fake inputs. Native log spot-check pending. |
 | Log actual buttons, switches and every emitted dial value change and distinguish requests, queue/coalescing, cancellation, blocking and applied effects. Repaints produce no action records. | Shell and Device Check frames above. Shared UI #325 `b9ef3b66`; HD500X #328 `33843106`; PODxt #323 `1c6a9e35`; Variax #327 `c52bcf70`, `09445b77`. `dial_queue_fixture_coalesces_then_sends_and_verifies_under_one_operation` proves coalescing and checked dispatch; normal editor coverage includes the Drive drag and independent amp switch in the PODxt inventory. | Representative normal UI and scripted behavior verified offline. Recording actions and pickers are verified in #336. Per-control test gaps remain in the lane audits. |
@@ -605,16 +605,17 @@ and the release/profile requirements have their own status.
 - [ ] For the exact Linux executable and mounted DMG Workbench executable, use
   `--log-default-level` and require TRACE. Check both Mac slices with the
   compiled marker check in the packaging script. Confirm a corresponding
-  public-profile build for the acceptance revision reports WARN using the
+  public-profile build for the acceptance revision reports ERROR using the
   same artifact checks, including both macOS slices. Record artifact
-  provenance and checksums for each profile. Source and fixture tests alone
-  do not establish what the distributed executable contains.
+  provenance and checksums for each profile on #320 and #343.
 - [ ] Owner on each OS, launch the packaged desktop app with the rig
   disconnected from the app for the desktop smoke portion. Open
   Help → Diagnostics. Record platform and actual OS/architecture, build and
-  revision, expected minimum level, and sink status. Check the native data
-  location against the path table. Open the folder in the native file
-  manager. Open the export picker, cancel once, export to a new file and
+  revision, minimum level shown in Diagnostics (TRACE for owner, ERROR for
+  public), and sink status. Use the owner TRACE package for the rig
+  scenarios below. Check the native data location against the path table.
+  Open the folder in the native file manager. Open the export picker,
+  cancel once, export to a new file and
   attempt a collision. Verify the first file is preserved and the exported
   JSONL is readable. Check normal use with a temporary `--data-dir` whose
   `logs` entry is a regular file and confirm Diagnostics reports an
@@ -642,7 +643,9 @@ and the release/profile requirements have their own status.
   missing record. Review release failure evidence if observed.
 - [ ] Check operation and parent IDs, severity, timestamps, bounded payloads,
   and `queue_overflow` counts. Flag lost INFO/WARN/ERROR/CRITICAL records or
-  gaps that prevent explaining the timeline. Spot-check that paths,
+  gaps that prevent explaining the owner TRACE timeline. The public log
+  records ERROR and CRITICAL, including an ERROR overflow summary when the
+  queue drops records and the file has room. Spot-check that paths,
   device names or serials, tone names, free-form errors and raw payloads are
   absent from the log. Export is a snapshot, so its completion appears in
   the live source after the copy. Preserve owner logs and package evidence
@@ -756,7 +759,7 @@ payload, confirmation phrase, answer or free-form error crosses the log
 boundary. The existing reports and probe captures have their own formats.
 
 INFO uses capacity reserved from TRACE and DEBUG traffic. The queue can
-still fill with higher-severity traffic, and the public WARN threshold
+still fill with higher-severity traffic, and the public ERROR threshold
 excludes INFO. The paused-writer fixture checks that stage Run, Skip, Stop,
 result Continue, consent, recovery, save, listening and guided responses
 survive TRACE saturation.

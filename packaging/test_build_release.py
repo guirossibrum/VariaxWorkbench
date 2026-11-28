@@ -205,7 +205,7 @@ printf '%s\n' "$checksum"
             checksum = f"SHA-256: {digest}  {name}" if platform == "windows" else f"Package SHA-256 {digest}"
             (directory / f"{platform}-verification.txt").write_text("\n".join((
                 f"Commit {self.revision}", "Build number 1", PROFILES[platform],
-                *TARGET_MARKERS[platform], checksum, REPORT_PREFIX + "WARN",
+                *TARGET_MARKERS[platform], checksum, REPORT_PREFIX + "ERROR",
             )), encoding="utf-8")
             (directory / "manifest.json").write_text(
                 json.dumps(record(directory, platform, self.revision, "1")), encoding="utf-8",
@@ -368,7 +368,7 @@ printf '%s\n' "$checksum"
     def test_owner_pair_refuses_public_binary_even_with_owner_report_and_valid_checksums(self):
         workbench = self.private_pair / "linux/variax-workbench-gui"
         binary = workbench.read_bytes()
-        workbench.write_bytes(binary.replace(b"log default v1: TRACE", b"log default v1: WARN"))
+        workbench.write_bytes(binary.replace(b"log default v1: TRACE", b"log default v1: ERROR"))
         self.write_pair_checksums()
         result = self.run_release()
         self.assert_failed_without_delivery(result, "dispatch", "watch", "download", "private")

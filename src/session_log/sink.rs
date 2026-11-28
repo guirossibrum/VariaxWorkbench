@@ -14,6 +14,8 @@ const ROUTINE_CAPACITY: usize = QUEUE_CAPACITY * 3 / 4;
 const DROP_REPORT_INTERVAL: usize = 128;
 const FILE_LIMIT: usize = 4 * 1024 * 1024;
 const FAILURE_RESERVE: usize = 64 * 1024;
+// Leave room for the bounded size-limit record even when only errors fill the log.
+const SIZE_LIMIT_RESERVE: usize = 512;
 const RETAINED_SESSIONS: usize = 8;
 const LOG_PREFIX: &str = "workbench-session-";
 const LOG_SUFFIX: &str = ".jsonl";
@@ -387,7 +389,7 @@ impl SessionLog {
             if report {
                 since_report = 0;
                 if let Some(event) = self.0.take_drops()
-                    && writer.write(system_record(Severity::Warn, event)).is_err()
+                    && writer.write(system_record(Severity::Error, event)).is_err()
                 {
                     self.set_unavailable();
                     return;
@@ -492,7 +494,7 @@ impl Writer {
         }
         self.encode(record)?;
         let limit = if record.severity >= Severity::Warn {
-            FILE_LIMIT
+            FILE_LIMIT - if self.limited { 0 } else { SIZE_LIMIT_RESERVE }
         } else {
             FILE_LIMIT - FAILURE_RESERVE
         };
@@ -500,7 +502,7 @@ impl Writer {
             self.append()?;
         } else if !self.limited {
             self.limited = true;
-            self.encode(system_record(Severity::Warn, Event::SizeLimit))?;
+            self.encode(system_record(Severity::Error, Event::SizeLimit))?;
             if self.bytes + self.buffer.len() <= FILE_LIMIT {
                 self.append()?;
             }
@@ -747,6 +749,43 @@ mod tests {
     }
 
     #[test]
+    fn error_level_reports_queue_overflow_with_severity_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let (log, receiver) = SessionLog::channel(Some(dir.path().into()), Severity::Error);
+        let op = crate::session_log::Operation::with_log(&log, Endpoint::Workbench);
+        for _ in 0..QUEUE_CAPACITY {
+            op.finished(false);
+        }
+        op.finished(false);
+        log.gui_startup_failed();
+        op.finished(true);
+
+        thread::scope(|scope| {
+            scope.spawn(|| log.run(dir.path(), receiver));
+            log.0.sender.send(Message::Shutdown).unwrap();
+        });
+
+        let contents = fs::read_to_string(log.status().path.unwrap()).unwrap();
+        let rows: Vec<serde_json::Value> = contents
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(rows.len(), QUEUE_CAPACITY + 1);
+        assert!(rows.iter().all(|row| row["severity"] == "ERROR"));
+        let drops = rows
+            .iter()
+            .find(|row| row["category"] == "queue_overflow")
+            .unwrap();
+        assert_eq!(drops["dropped"], 2);
+        assert_eq!(
+            drops["dropped_by_severity"],
+            serde_json::json!({
+                "trace": 0, "debug": 0, "info": 0, "warn": 0, "error": 1, "critical": 1
+            })
+        );
+    }
+
+    #[test]
     fn lossless_capture_keeps_all_routine_records_past_the_production_limits() {
         let directory = tempfile::tempdir().unwrap();
         let (log, guard) =
@@ -801,6 +840,27 @@ mod tests {
     }
 
     #[test]
+    fn file_filled_with_errors_still_records_the_size_limit() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut writer = Writer::create(directory.path()).unwrap();
+        let error = system_record(Severity::Error, Event::SessionStarted);
+        for _ in 0..50_000 {
+            writer.write(error).unwrap();
+        }
+
+        assert!(writer.limited);
+        let text = fs::read_to_string(writer.path).unwrap();
+        assert!(text.len() <= FILE_LIMIT);
+        let markers: Vec<serde_json::Value> = text
+            .lines()
+            .filter(|line| line.contains(r#""category":"size_limit""#))
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(markers.len(), 1);
+        assert_eq!(markers[0]["severity"], "ERROR");
+    }
+
+    #[test]
     fn retention_preserves_an_active_session_and_unrelated_files() {
         let directory = tempfile::tempdir().unwrap();
         let old = directory
@@ -816,7 +876,7 @@ mod tests {
         }
         let other = directory.path().join("backup.jsonl");
         fs::write(&other, "retained").unwrap();
-        let (log, guard) = SessionLog::open(Some(directory.path().into()), Severity::Trace);
+        let (log, guard) = SessionLog::open(Some(directory.path().into()), Severity::Error);
         drop(guard);
         let current = log.status().path.unwrap();
         assert!(old.exists());

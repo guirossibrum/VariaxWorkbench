@@ -61,7 +61,7 @@ class PackageTests(unittest.TestCase):
                           reason="The Windows connection isn't available in this version yet.",
                           usb_outcome="skipped", audio_outcome="skipped", messages=0,
                           version="Variax Workbench 0.09 (build 468)", revision=REVISION,
-                          log_level="WARN"):
+                          log_level="ERROR"):
         with tempfile.TemporaryDirectory() as tmp:
             scratch = Path(tmp)
 
@@ -116,9 +116,10 @@ class PackageTests(unittest.TestCase):
         self.assertIn("Variax Workbench 0.09 (build 468)\n", verification)
         self.assertIn(f"Rig Check report revision: {REVISION}\n", verification)
 
-    def test_smoke_refuses_owner_log_level_in_public_package(self):
-        with self.assertRaisesRegex(ValueError, "must default to WARN"):
-            self.smoke_with_report(WINDOWS_FIELDS, log_level="TRACE")
+    def test_smoke_requires_error_in_public_package(self):
+        for level in ("TRACE", "DEBUG", "INFO", "WARN", "CRITICAL"):
+            with self.subTest(level=level), self.assertRaisesRegex(ValueError, "must default to ERROR"):
+                self.smoke_with_report(WINDOWS_FIELDS, log_level=level)
 
     def test_smoke_refuses_unstamped_or_mismatched_workbench(self):
         for build in ("dev", "21", "4680"):
