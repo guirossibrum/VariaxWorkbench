@@ -2,7 +2,7 @@ use super::{DEFAULT_LEVEL, Endpoint, Event, OperationId, Record, Severity, unix_
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
@@ -10,6 +10,8 @@ use std::thread::{self, JoinHandle};
 use serde::Serialize;
 
 const QUEUE_CAPACITY: usize = 1024;
+const ROUTINE_CAPACITY: usize = QUEUE_CAPACITY * 3 / 4;
+const DROP_REPORT_INTERVAL: usize = 128;
 const FILE_LIMIT: usize = 4 * 1024 * 1024;
 const FAILURE_RESERVE: usize = 64 * 1024;
 const RETAINED_SESSIONS: usize = 8;
@@ -46,8 +48,41 @@ struct Inner {
     level: Severity,
     status: Mutex<LogStatus>,
     sender: SyncSender<Message>,
-    dropped: AtomicU64,
+    routine_pending: AtomicUsize,
+    dropped: [AtomicU64; 6],
     accepting: AtomicBool,
+}
+
+#[derive(Clone, Copy, Serialize)]
+pub(super) struct DroppedBySeverity {
+    trace: u64,
+    debug: u64,
+    info: u64,
+    warn: u64,
+    error: u64,
+    critical: u64,
+}
+
+impl Inner {
+    fn take_drops(&self) -> Option<Event> {
+        let counts = self
+            .dropped
+            .each_ref()
+            .map(|count| count.swap(0, Ordering::Relaxed));
+        let [trace, debug, info, warn, error, critical] = counts;
+        let dropped = counts.into_iter().fold(0u64, u64::saturating_add);
+        (dropped > 0).then_some(Event::QueueOverflow {
+            dropped,
+            dropped_by_severity: DroppedBySeverity {
+                trace,
+                debug,
+                info,
+                warn,
+                error,
+                critical,
+            },
+        })
+    }
 }
 
 #[derive(Clone)]
@@ -101,19 +136,7 @@ impl SessionLog {
     /// Construct an independent sink in an explicitly supplied log folder.
     /// The desktop uses [start] to select and publish its process-wide sink.
     pub fn open(folder: Option<PathBuf>, level: Severity) -> (Self, SessionGuard) {
-        let (sender, receiver) = mpsc::sync_channel(QUEUE_CAPACITY);
-        let log = Self(Arc::new(Inner {
-            level,
-            status: Mutex::new(LogStatus {
-                level,
-                folder: folder.clone(),
-                path: None,
-                state: SinkState::Starting,
-            }),
-            sender,
-            dropped: AtomicU64::new(0),
-            accepting: AtomicBool::new(true),
-        }));
+        let (log, receiver) = Self::channel(folder.clone(), level);
         let mut guard = SessionGuard {
             log: log.clone(),
             worker: None,
@@ -129,6 +152,24 @@ impl SessionLog {
             log.set_unavailable();
         }
         (log, guard)
+    }
+
+    fn channel(folder: Option<PathBuf>, level: Severity) -> (Self, Receiver<Message>) {
+        let (sender, receiver) = mpsc::sync_channel(QUEUE_CAPACITY);
+        let log = Self(Arc::new(Inner {
+            level,
+            status: Mutex::new(LogStatus {
+                level,
+                folder,
+                path: None,
+                state: SinkState::Starting,
+            }),
+            sender,
+            routine_pending: AtomicUsize::new(0),
+            dropped: Default::default(),
+            accepting: AtomicBool::new(true),
+        }));
+        (log, receiver)
     }
 
     pub fn status(&self) -> LogStatus {
@@ -182,6 +223,20 @@ impl SessionLog {
         if severity < self.0.level || !self.accepting() {
             return;
         }
+        let routine = severity < Severity::Info;
+        let dropped = &self.0.dropped[severity as usize];
+        if routine
+            && self
+                .0
+                .routine_pending
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |pending| {
+                    (pending < ROUTINE_CAPACITY).then_some(pending + 1)
+                })
+                .is_err()
+        {
+            dropped.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
         let record = Record {
             unix_ms: unix_ms(),
             severity,
@@ -190,8 +245,13 @@ impl SessionLog {
             parent_operation,
             event,
         };
-        if let Err(TrySendError::Full(_)) = self.0.sender.try_send(Message::Record(record)) {
-            self.0.dropped.fetch_add(1, Ordering::Relaxed);
+        if let Err(error) = self.0.sender.try_send(Message::Record(record)) {
+            if routine {
+                self.0.routine_pending.fetch_sub(1, Ordering::Relaxed);
+            }
+            if matches!(error, TrySendError::Full(_)) {
+                dropped.fetch_add(1, Ordering::Relaxed);
+            }
         }
     }
 
@@ -218,18 +278,26 @@ impl SessionLog {
             self.set_unavailable();
             return;
         }
+        let mut since_report = 0;
         while let Ok(message) = receiver.recv() {
-            let dropped = self.0.dropped.swap(0, Ordering::Relaxed);
-            if dropped > 0
-                && writer
-                    .write(system_record(
-                        Severity::Warn,
-                        Event::QueueOverflow { dropped },
-                    ))
-                    .is_err()
-            {
-                self.set_unavailable();
-                return;
+            let report = match &message {
+                Message::Record(record) => {
+                    if record.severity < Severity::Info {
+                        self.0.routine_pending.fetch_sub(1, Ordering::Relaxed);
+                    }
+                    since_report += 1;
+                    since_report == DROP_REPORT_INTERVAL
+                }
+                Message::Export(..) | Message::Shutdown => true,
+            };
+            if report {
+                since_report = 0;
+                if let Some(event) = self.0.take_drops()
+                    && writer.write(system_record(Severity::Warn, event)).is_err()
+                {
+                    self.set_unavailable();
+                    return;
+                }
             }
             match message {
                 Message::Record(record) => {
@@ -446,6 +514,134 @@ fn prune(folder: &Path, current: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trace_and_debug_flood_preserves_ordered_connection_records_and_reports_drops() {
+        use crate::session_log::{ConnectionOutcome, ConnectionRoute, ConnectionStage, Operation};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (log, receiver) = SessionLog::channel(Some(dir.path().into()), Severity::Trace);
+        let op = Operation::with_log(&log, Endpoint::Variax);
+        let route = ConnectionRoute::LinuxVariaxViaPodxtUsb;
+        for _ in 0..ROUTINE_CAPACITY + 70 {
+            log.record(
+                Severity::Trace,
+                Endpoint::Workbench,
+                None,
+                None,
+                Event::SessionStarted,
+            );
+        }
+        for _ in 0..32 {
+            op.connection(route, ConnectionStage::Scan, ConnectionOutcome::Started);
+        }
+        use line6_devices::family::variax::diagnostic::{
+            Observation as VariaxFacts, Operation as Phase,
+        };
+        use line6_devices::session::{Observation, Outcome, RequestKind, RouteClass, Stage};
+        let report = |stage, outcome, request_kind| {
+            op.transport(Observation {
+                stage,
+                request: None,
+                outcome,
+                duration: None,
+                route: RouteClass::LinuxVariaxViaPodxtUsb,
+                request_kind,
+                reply_kind: None,
+                sequence: None,
+            })
+        };
+        report(Stage::Send, Outcome::Sent, Some(RequestKind::Identity));
+        for operation in [Phase::Preflight, Phase::PresetReturn, Phase::LibrarySweep] {
+            report(
+                Stage::Variax(VariaxFacts {
+                    operation,
+                    retry: false,
+                    reply: None,
+                    reason: None,
+                    ordinal: None,
+                    preset: None,
+                    counts: None,
+                }),
+                Outcome::Succeeded,
+                None,
+            );
+        }
+        report(Stage::Release, Outcome::Succeeded, None);
+        op.connection(
+            route,
+            ConnectionStage::Sweep,
+            ConnectionOutcome::FreshLibrary,
+        );
+        op.checked_release(true, std::time::Duration::ZERO);
+        op.connection(route, ConnectionStage::Follow, ConnectionOutcome::Resumed);
+        op.finished(false);
+        log.gui_startup_failed();
+        log.0.sender.try_send(Message::Shutdown).unwrap();
+        log.run(dir.path(), receiver);
+
+        let records: Vec<serde_json::Value> = fs::read_to_string(log.status().path.unwrap())
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let important: Vec<_> = records
+            .iter()
+            .filter(|row| row["operation"].is_u64() || row["category"] == "gui_startup_failed")
+            .map(|row| {
+                (
+                    row["severity"].as_str().unwrap(),
+                    row["category"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            important,
+            [
+                ("INFO", "transport"),
+                ("INFO", "transport"),
+                ("INFO", "transport"),
+                ("INFO", "transport"),
+                ("INFO", "transport"),
+                ("INFO", "connection"),
+                ("INFO", "checked_release"),
+                ("INFO", "connection"),
+                ("ERROR", "operation_finished"),
+                ("CRITICAL", "gui_startup_failed"),
+            ]
+        );
+        let observations: Vec<_> = records
+            .iter()
+            .filter_map(|row| row.get("observation"))
+            .map(|facts| {
+                facts["variax"]["operation"]
+                    .as_str()
+                    .unwrap_or_else(|| facts["stage"].as_str().unwrap())
+            })
+            .collect();
+        assert_eq!(
+            observations,
+            [
+                "Send",
+                "Preflight",
+                "PresetReturn",
+                "LibrarySweep",
+                "Release"
+            ]
+        );
+        let drops: Vec<_> = records
+            .iter()
+            .filter(|row| row["category"] == "queue_overflow")
+            .collect();
+        assert_eq!(drops.len(), 1);
+        assert_eq!(drops[0]["dropped"], 102);
+        assert_eq!(
+            drops[0]["dropped_by_severity"],
+            serde_json::json!({
+                "trace": 70, "debug": 32, "info": 0, "warn": 0, "error": 0, "critical": 0
+            })
+        );
+    }
 
     #[test]
     fn file_bound_reserves_space_for_severe_events() {

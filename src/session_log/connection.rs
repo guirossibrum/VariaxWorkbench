@@ -65,18 +65,20 @@ pub enum ConnectionOutcome {
 }
 
 impl ConnectionOutcome {
-    const fn severity(self) -> Severity {
+    const fn severity(self, stage: ConnectionStage) -> Severity {
         match self {
-            Self::Verified | Self::Resumed | Self::FreshLibrary | Self::SessionLibraryReused => {
-                Severity::Info
-            }
+            Self::Verified
+            | Self::Resumed
+            | Self::FreshLibrary
+            | Self::SessionLibraryReused
+            | Self::RetryScheduled
+            | Self::WaitingForVerification => Severity::Info,
             Self::Busy | Self::Unverified | Self::Incomplete | Self::Detached => Severity::Warn,
             Self::CleanupFailed | Self::Failed => Severity::Error,
+            Self::Started if !matches!(stage, ConnectionStage::Scan) => Severity::Info,
+            Self::Yielded => Severity::Info,
             Self::Started
             | Self::Observed
-            | Self::RetryScheduled
-            | Self::WaitingForVerification
-            | Self::Yielded
             | Self::Cancelled
             | Self::Stale
             | Self::Dismissed
@@ -218,7 +220,7 @@ impl Operation {
         caused_by: Option<OperationId>,
     ) {
         self.record(
-            outcome.severity(),
+            outcome.severity(stage),
             Event::Connection {
                 route,
                 stage,

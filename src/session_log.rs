@@ -522,6 +522,7 @@ enum Event {
     SessionFinished,
     QueueOverflow {
         dropped: u64,
+        dropped_by_severity: sink::DroppedBySeverity,
     },
     SizeLimit,
     Ui {
@@ -824,11 +825,34 @@ impl Operation {
     }
 
     pub fn transport(&self, observation: line6_devices::session::Observation) {
-        use line6_devices::session::Outcome;
+        use line6_devices::family::variax::diagnostic::Operation as VariaxOperation;
+        use line6_devices::session::{Outcome, RequestKind, Stage};
         let severity = match observation.outcome {
             Outcome::Failed => Severity::Error,
             Outcome::Timeout | Outcome::Incomplete | Outcome::OrphanQuiet | Outcome::Rejected => {
                 Severity::Warn
+            }
+            Outcome::Sent
+                if self.endpoint == Endpoint::Variax
+                    && observation.stage == Stage::Send
+                    && observation.request_kind == Some(RequestKind::Identity) =>
+            {
+                Severity::Info
+            }
+            Outcome::Succeeded | Outcome::Blocked
+                if matches!(
+                    observation.stage,
+                    Stage::Release
+                        | Stage::Variax(line6_devices::family::variax::diagnostic::Observation {
+                            operation: VariaxOperation::Preflight
+                                | VariaxOperation::LibrarySweep
+                                | VariaxOperation::PresetReturn
+                                | VariaxOperation::FollowSetup,
+                            ..
+                        })
+                ) =>
+            {
+                Severity::Info
             }
             _ => Severity::Trace,
         };
@@ -839,7 +863,7 @@ impl Operation {
     pub fn checked_release(&self, success: bool, duration: Duration) {
         self.record(
             if success {
-                Severity::Trace
+                Severity::Info
             } else {
                 Severity::Error
             },
