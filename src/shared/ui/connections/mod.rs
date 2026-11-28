@@ -274,6 +274,15 @@ impl Connections {
 
     /// An editor can restore an exact, checked library without a new read.
     pub fn library_restored(&mut self, attachment: Attachment) {
+        self.checked_library(attachment, true);
+    }
+
+    /// Show a checked fetch on the current attachment that finished in the editor.
+    pub fn library_already_checked(&mut self, attachment: Attachment) {
+        self.checked_library(attachment, false);
+    }
+
+    fn checked_library(&mut self, attachment: Attachment, reused: bool) {
         let Some(row) = self.row_mut(attachment) else {
             return;
         };
@@ -283,9 +292,17 @@ impl Connections {
                 Status::Connected | Status::Waiting | Status::Consent(_)
             )
         {
-            row.status = Status::Complete { reused: true };
+            row.status = Status::Complete { reused };
             row.wait_reason = None;
             self.completed_read |= self.visible;
+        }
+    }
+
+    /// Keep a released attempt in the automatic queue without surfacing a failure.
+    pub fn retrying(&mut self, read: Read, reason: &'static str) {
+        if let Some(row) = self.reading_mut(read) {
+            row.status = Status::Waiting;
+            row.wait_reason = Some(reason);
         }
     }
 
@@ -470,11 +487,27 @@ impl Connections {
         })
     }
 
+    /// Leave the startup screen when an editor opens. Keep pending work and
+    /// diagnostics available through Show sync progress.
     pub fn continue_in_background(&mut self) {
+        let needs_progress = self.detection != Detection::Complete
+            || !self.diagnostics.is_empty()
+            || self.shown_rows().any(|row| {
+                row.presence_uncertain
+                    || !matches!(
+                        row.status,
+                        Status::Complete { .. } | Status::Skipped(_) | Status::Unsupported
+                    )
+            });
+        if needs_progress {
+            self.hidden = true;
+        } else {
+            self.dismiss();
+        }
         self.background = true;
     }
 
-    /// The popup still carries the startup session, even when hidden.
+    /// Startup connection handling continues after entering the workspace.
     pub fn startup_in_background(&self) -> bool {
         self.background
     }

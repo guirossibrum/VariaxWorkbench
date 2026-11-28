@@ -106,8 +106,9 @@ impl Workbench {
     }
 
     pub(super) fn apply_device_event(&mut self, tab: TabId, event: DeviceEvent) {
-        let key = match event {
-            DeviceEvent::GuitarDisconnected(key) => key,
+        let (key, identity_miss) = match event {
+            DeviceEvent::GuitarDisconnected(key) => (key, None),
+            DeviceEvent::FollowIdentityMiss(key, reason) => (key, Some(reason)),
             DeviceEvent::GuitarCleanupWarning {
                 attachment,
                 message,
@@ -131,11 +132,18 @@ impl Workbench {
         if device.connection != Connection::Present || device.device.key != key {
             return;
         }
-        if let Some(devices) = self
-            .detection
-            .as_mut()
-            .and_then(|service| service.report_guitar_disconnect(&key, registry::DEVICE_PROFILES))
-        {
+        if let Some(devices) = self.detection.as_mut().and_then(|service| {
+            if let Some(reason) = identity_miss {
+                service.report_guitar_identity_miss(
+                    &key,
+                    registry::DEVICE_PROFILES,
+                    Instant::now(),
+                    reason,
+                )
+            } else {
+                service.report_guitar_disconnect(&key, registry::DEVICE_PROFILES)
+            }
+        }) {
             self.inventory_refresh.invalidate();
             self.reconcile_connection_inventory(&devices);
             self.detection_status = self

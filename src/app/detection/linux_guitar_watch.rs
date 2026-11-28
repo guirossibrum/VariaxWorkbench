@@ -68,7 +68,7 @@ impl LinuxGuitarWatch {
             Outcome::Deferred
                 | Outcome::OtherProcessBusy
                 | Outcome::Finished {
-                    guitar: Guitar::Verified(_) | Guitar::Silent,
+                    guitar: Guitar::Verified(_) | Guitar::Silent | Guitar::Incomplete,
                     ..
                 }
         );

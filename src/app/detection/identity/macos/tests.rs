@@ -395,19 +395,28 @@ fn existing_orphan_tail_resend_is_still_available() {
 
 #[test]
 fn malformed_or_incomplete_reply_does_not_trigger_a_silence_resend() {
-    for reply in [vec![0xf0, 0x7e, 0xf7], guitar_reply()[..16].to_vec()] {
+    for (reply, incomplete) in [
+        (vec![0xf0, 0x7e, 0xf7], false),
+        (guitar_reply()[..16].to_vec(), true),
+    ] {
         let rig = Rig {
             guitar_replies: vec![vec![reply], split_reply(guitar_reply())],
             ..Default::default()
         };
-        assert!(matches!(
-            rig.run(JobKind::Initial),
-            Outcome::Finished {
-                guitar: Guitar::Unavailable(reason),
-                ..
-            } if reason.starts_with("Variax identity exchange on PODxt Live interface 1 failed after checked USB release:")
-        ));
+        let Outcome::Finished { guitar, .. } = rig.run(JobKind::Initial) else {
+            panic!("expected checked identification result");
+        };
+        if incomplete {
+            assert!(matches!(guitar, Guitar::Incomplete));
+        } else {
+            assert!(matches!(guitar, Guitar::Unavailable(reason)
+                if reason.starts_with("Variax identity exchange on PODxt Live interface 1 failed after checked USB release:")));
+        }
         assert_eq!(rig.guitar_requests(), [Duration::ZERO]);
+        assert!(rig.events.borrow().ends_with(&[
+            Event::Finish(Interface::Variax),
+            Event::Drop(Interface::Variax)
+        ]));
     }
 }
 

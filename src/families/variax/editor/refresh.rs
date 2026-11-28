@@ -4,7 +4,7 @@ use super::{
 };
 use crate::editor::{
     detection::DeviceKey,
-    tabs::{DeviceEvent, DeviceTab, SyncAdmission, SyncUpdate},
+    tabs::{DeviceEvent, DeviceTab, SyncAdmission, SyncRetry, SyncUpdate},
 };
 use line6_devices::family::variax::{self, Restore};
 use std::{
@@ -47,9 +47,29 @@ struct Capture {
     release_error: Option<String>,
 }
 
+#[derive(Debug)]
 struct ReadFailure {
     message: String,
     diagnostic: Option<String>,
+    retry: Option<SyncRetry>,
+}
+
+impl ReadFailure {
+    fn retry(reason: SyncRetry) -> Self {
+        Self {
+            message: match reason {
+                SyncRetry::IdentitySilent => "No reply to the guitar identity request.",
+                SyncRetry::IdentityIncompleteReply | SyncRetry::IdentityIncompleteSecondReply => {
+                    "The guitar identity reply was incomplete."
+                }
+                SyncRetry::RouteBusy => "The guitar control route is busy.",
+                SyncRetry::VerificationInterrupted => "The guitar verification was interrupted.",
+            }
+            .into(),
+            diagnostic: None,
+            retry: Some(reason),
+        }
+    }
 }
 
 impl From<String> for ReadFailure {
@@ -57,6 +77,7 @@ impl From<String> for ReadFailure {
         Self {
             message,
             diagnostic: None,
+            retry: None,
         }
     }
 }
@@ -152,13 +173,14 @@ pub(super) struct Refresh {
     active: Option<Attempt>,
     next_attempt: u64,
     latest_download: Option<DownloadedLibrary>,
+    blocked_automatic_route: Option<DeviceKey>,
     #[cfg(test)]
     explicit_download_required: bool,
     #[cfg(test)]
     auto_source: Option<ReadLibrary>,
     confirmation: Option<ReadLibrary>,
     worker: Option<Worker>,
-    sync_result: Option<Result<(), String>>,
+    sync_result: Option<Result<(), ReadFailure>>,
     cleanup_warning: Option<DeviceEvent>,
 }
 
@@ -174,7 +196,6 @@ impl Refresh {
             self.cancel();
             self.active = None;
             self.confirmation = None;
-            self.sync_result = None;
             self.attachment = attachment;
         }
     }
@@ -481,6 +502,19 @@ impl VariaxEditor {
         {
             return SyncAdmission::Complete;
         }
+        if self
+            .refresh
+            .blocked_automatic_route
+            .as_ref()
+            .is_some_and(|blocked| {
+                self.connected_library_attachment()
+                    .is_some_and(|key| blocked.same_session_route(key))
+            })
+        {
+            return SyncAdmission::Blocked(
+                "Earlier guitar download could not verify preset return or cleanup. Check the guitar before retrying.",
+            );
+        }
         if let Err(reason) = self.download_capability() {
             return SyncAdmission::Unavailable(reason);
         }
@@ -524,17 +558,26 @@ impl VariaxEditor {
 
     pub(super) fn connection_sync_update(&mut self) -> Option<SyncUpdate> {
         if let Some(result) = self.refresh.sync_result.take() {
-            return Some(SyncUpdate::Finished(result));
+            return Some(match result {
+                Err(failure) if failure.retry.is_some() => {
+                    SyncUpdate::Retry(failure.retry.expect("retry reason"))
+                }
+                result => SyncUpdate::Finished(result.map_err(|failure| failure.message)),
+            });
         }
         let worker = self.refresh.worker.as_ref()?;
         let acquired = worker.acquired.as_deref()?;
-        self.refresh.accepts(&worker.attempt).then(|| {
-            if acquired.load(Ordering::Acquire) {
+        Some({
+            if self.refresh.accepts(&worker.attempt) && acquired.load(Ordering::Acquire) {
                 SyncUpdate::Reading(worker.progress.load(Ordering::Relaxed))
             } else {
                 SyncUpdate::WaitingForRig
             }
         })
+    }
+
+    pub(super) fn permit_connection_retry(&mut self) {
+        self.refresh.blocked_automatic_route = None;
     }
 
     pub(super) fn cancel_connection_sync(&self) {
@@ -582,6 +625,11 @@ impl VariaxEditor {
         );
         if worker.acquired.is_some() {
             self.refresh.sync_result = Some(result);
+        } else if let Err(failure) = result
+            && failure.retry.is_some()
+        {
+            self.error = Some(failure.message);
+            self.status = "Guitar refresh did not complete. The open document was kept.".into();
         }
     }
 
@@ -591,50 +639,66 @@ impl VariaxEditor {
         cancelled: bool,
         replace: Option<DocumentView>,
         result: ReadResult,
-    ) -> Result<(), String> {
+    ) -> Result<(), ReadFailure> {
         let obsolete = !self.refresh.accepts(&attempt);
         let disconnected = self.follow.disconnected();
-        if (obsolete || disconnected || cancelled)
-            && let Some(message) = match &result {
-                Ok(capture) => {
-                    cleanup_diagnostic(&capture.restore, capture.release_error.as_deref())
-                }
-                Err(failure) => failure.diagnostic.clone(),
+        let diagnostic = match &result {
+            Ok(capture) => cleanup_diagnostic(&capture.restore, capture.release_error.as_deref()),
+            Err(failure) => failure.diagnostic.clone(),
+        };
+        if let Some(message) = diagnostic {
+            self.refresh.blocked_automatic_route = Some(attempt.attachment.clone());
+            if obsolete || disconnected || cancelled {
+                self.refresh.cleanup_warning = Some(DeviceEvent::GuitarCleanupWarning {
+                    attachment: attempt.attachment.clone(),
+                    message,
+                });
             }
-        {
-            self.refresh.cleanup_warning = Some(DeviceEvent::GuitarCleanupWarning {
-                attachment: attempt.attachment.clone(),
-                message,
-            });
         }
         if obsolete {
-            return Err("The guitar attachment or download attempt changed.".into());
+            return match result {
+                Err(failure) if failure.diagnostic.is_some() => Err(failure),
+                Ok(capture)
+                    if cleanup_diagnostic(&capture.restore, capture.release_error.as_deref())
+                        .is_some() =>
+                {
+                    Err(
+                        with_release_error(restore_notice(&capture.restore), capture.release_error)
+                            .into(),
+                    )
+                }
+                Ok(_) => Err(ReadFailure::retry(SyncRetry::VerificationInterrupted)),
+                Err(failure) => Err(failure),
+            };
         }
         self.refresh.active = None;
         if disconnected {
             return Err("The guitar disconnected during download.".into());
         }
-        let result = result
-            .map_err(|failure| failure.message)
-            .and_then(|capture| {
-                let Restore::Switched { to, verified: true } = capture.restore else {
-                    return Err(with_release_error(
-                        restore_notice(&capture.restore),
-                        capture.release_error,
-                    ));
-                };
-                if let Some(error) = capture.release_error {
-                    return Err(error);
-                }
-                Ok((capture.bundle, to))
-            });
+        let result = result.and_then(|capture| {
+            let Restore::Switched { to, verified: true } = capture.restore else {
+                return Err(with_release_error(
+                    restore_notice(&capture.restore),
+                    capture.release_error,
+                )
+                .into());
+            };
+            if let Some(error) = capture.release_error {
+                return Err(error.into());
+            }
+            Ok((capture.bundle, to))
+        });
         if cancelled {
             self.status = "Guitar refresh stopped. The open document was kept.".into();
-            self.error = result.err();
+            self.error = result
+                .err()
+                .filter(|failure| failure.retry.is_none())
+                .map(|failure| failure.message);
             return Err(self
                 .error
                 .clone()
-                .unwrap_or_else(|| "Guitar download cancelled.".into()));
+                .unwrap_or_else(|| "Guitar download cancelled.".into())
+                .into());
         }
 
         let result = result.and_then(|(bundle, to)| {
@@ -649,15 +713,24 @@ impl VariaxEditor {
         });
         let (download, document) = match result {
             Ok(completed) => completed,
-            Err(error) => {
-                self.error = Some(error.clone());
+            Err(failure) if failure.retry.is_some() => {
+                self.error = None;
+                self.status = format!(
+                    "Waiting to sync · {}",
+                    failure.retry.expect("retry reason").reason()
+                );
+                return Err(failure);
+            }
+            Err(failure) => {
+                self.error = Some(failure.message.clone());
                 self.status = "Guitar refresh did not complete. The open document was kept.".into();
-                return Err(error);
+                return Err(failure);
             }
         };
 
         let origin = download.origin();
         self.refresh.latest_download = Some(download);
+        self.refresh.blocked_automatic_route = None;
         #[cfg(test)]
         {
             self.refresh.explicit_download_required = false;
@@ -768,6 +841,16 @@ fn read_failure(error: variax::backup::RefreshError, usb_release: Option<String>
     use variax::backup::RefreshError;
 
     let message = with_release_error(error.to_string(), usb_release.clone());
+    if let RefreshError::PreflightMiss(miss) = error
+        && usb_release.is_none()
+    {
+        use variax::backup::PreflightMiss;
+        return ReadFailure::retry(match miss {
+            PreflightMiss::Silent => SyncRetry::IdentitySilent,
+            PreflightMiss::IncompleteReply => SyncRetry::IdentityIncompleteReply,
+            PreflightMiss::IncompleteSecondReply => SyncRetry::IdentityIncompleteSecondReply,
+        });
+    }
     let diagnostic = match error {
         RefreshError::Incomplete {
             restore,
@@ -777,12 +860,18 @@ fn read_failure(error: variax::backup::RefreshError, usb_release: Option<String>
             &restore,
             combine_releases(release_error, usb_release).as_deref(),
         ),
-        // Early bridge/session errors carry their release detail in the same text.
-        RefreshError::Read(_) => Some(message.clone()),
+        RefreshError::Preparation {
+            cleanup_failed: true,
+            ..
+        } => Some(message.clone()),
+        RefreshError::Read(_)
+        | RefreshError::PreflightMiss(_)
+        | RefreshError::Preparation { .. } => usb_release.as_ref().map(|_| message.clone()),
     };
     ReadFailure {
         message,
         diagnostic,
+        retry: None,
     }
 }
 
@@ -811,7 +900,7 @@ fn read_on_companion(
                 return Some(Err("Guitar download cancelled.".into()));
             }
             if Instant::now() >= deadline {
-                return Some(Err("The paired Variax USB worker is unavailable.".into()));
+                return Some(Err(ReadFailure::retry(SyncRetry::RouteBusy)));
             }
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -820,6 +909,8 @@ fn read_on_companion(
     let request = attachment.clone();
     let progress = Arc::clone(progress);
     let acquired = acquired.clone();
+    #[cfg(test)]
+    let fixture = Arc::clone(companion);
     let submitted = companion.submit(
         &attachment.key.attachment,
         Some(&attachment.key),
@@ -835,10 +926,14 @@ fn read_on_companion(
             let (result, cleanup_failed) = {
                 read_sweep_exchange(
                     rig,
-                    paired_sweep_fixture::Input::default(),
+                    paired_sweep_fixture::Input::new(fixture.fixture_take_sweep_miss()),
                     &progress,
                     cancelled,
-                    paired_sweep_fixture::Input::finish,
+                    |link| {
+                        link.finish(|identities, selects, banks| {
+                            fixture.fixture_finish_sweep(identities, selects, banks);
+                        })
+                    },
                 )
             };
             let retired_diagnostic = match &result {
@@ -855,15 +950,17 @@ fn read_on_companion(
         },
     );
     match submitted {
-        Ok(Some(result)) => Some(result.recv().unwrap_or_else(|_| {
-            Err("The shared Variax download was cancelled or its attachment changed.".into())
-        })),
+        Ok(Some(result)) => Some(
+            result
+                .recv()
+                .unwrap_or_else(|_| Err(ReadFailure::retry(SyncRetry::VerificationInterrupted))),
+        ),
         Ok(None) if companion.owns(&attachment.key.attachment) => {
-            Some(Err("The shared Variax interface is busy.".into()))
+            Some(Err(ReadFailure::retry(SyncRetry::RouteBusy)))
         }
-        Ok(None) if attachment.key.attachment.usb_registry_id().is_some() => Some(Err(
-            "The paired Variax USB worker stopped before opening.".into(),
-        )),
+        Ok(None) if attachment.key.attachment.usb_registry_id().is_some() => {
+            Some(Err(ReadFailure::retry(SyncRetry::RouteBusy)))
+        }
         Ok(None) => None,
         Err(error) => Some(Err(error.into())),
     }
@@ -915,7 +1012,17 @@ fn read_library_on(
         Ok(Ok(link)) => read_sweep_exchange(rig, link, progress, cancelled, |mut link| {
             link.finish().err()
         }),
-        Ok(Err(error)) => (Err(error.message.into()), error.cleanup_uncertain),
+        Ok(Err(error)) => {
+            let diagnostic = error.cleanup_uncertain.then(|| error.message.clone());
+            (
+                Err(ReadFailure {
+                    message: error.message,
+                    diagnostic,
+                    retry: None,
+                }),
+                error.cleanup_uncertain,
+            )
+        }
         Err(error) => (Err(error.into()), false),
     }
 }
@@ -966,6 +1073,9 @@ fn read_sweep_exchange<L: line6_devices::session::Link>(
                     variax::backup::RefreshError::Incomplete {
                         release_error: Some(_),
                         ..
+                    } | variax::backup::RefreshError::Preparation {
+                        cleanup_failed: true,
+                        ..
                     }
                 );
             Err(read_failure(error, usb_release))
@@ -977,6 +1087,7 @@ fn read_sweep_exchange<L: line6_devices::session::Link>(
                 .map_err(|error| ReadFailure {
                     diagnostic: cleanup_diagnostic(&refreshed.restore, release_error.as_deref()),
                     message: with_release_error(error, release_error.clone()),
+                    retry: None,
                 })
                 .map(|bundle| Capture {
                     bundle,
@@ -1083,6 +1194,24 @@ pub(super) mod tests {
         editor: &mut VariaxEditor,
     ) {
         editor.refresh.auto_source = Some(complete_capture);
+    }
+
+    pub(in crate::editor::variax_panel) fn use_checked_startup_fixture(editor: &mut VariaxEditor) {
+        editor.refresh.auto_source = Some(|_, stop, progress| {
+            let rig = line6_devices::device_lock::DeviceLock::acquire().expect("isolated test rig");
+            read_sweep_exchange(
+                &rig,
+                paired_sweep_fixture::Input::default(),
+                progress,
+                &|| stop.load(Ordering::Acquire),
+                |link| {
+                    link.finish(|identities, selects, banks| {
+                        assert_eq!((identities, selects, banks), (1, 61, 12));
+                    })
+                },
+            )
+            .0
+        });
     }
 
     fn complete_capture(
@@ -1797,6 +1926,27 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn an_incomplete_preflight_with_failed_release_is_terminal() {
+        use variax::backup::{PreflightMiss, RefreshError};
+
+        let miss = || RefreshError::PreflightMiss(PreflightMiss::IncompleteSecondReply);
+        let checked = read_failure(miss(), None);
+        assert!(matches!(
+            checked.retry,
+            Some(SyncRetry::IdentityIncompleteSecondReply)
+        ));
+        assert!(checked.diagnostic.is_none());
+        let unsafe_release = read_failure(miss(), Some("USB release failed.".into()));
+        assert!(unsafe_release.retry.is_none());
+        assert!(
+            unsafe_release
+                .diagnostic
+                .unwrap()
+                .contains("USB release failed")
+        );
+    }
+
+    #[test]
     fn retired_refresh_reports_return_bridge_and_usb_cleanup_without_publishing() {
         let (ctx, mut app) = app();
         let editor = app.variax_mut();
@@ -1848,6 +1998,10 @@ pub(super) mod tests {
             previous
         );
         assert_eq!(editor.document.as_ref().unwrap().as_bytes(), prior_document);
+        assert!(matches!(
+            editor.connection_sync_admission(true),
+            SyncAdmission::Blocked(_)
+        ));
         assert!(editor.take_refresh_warning().is_none());
     }
 

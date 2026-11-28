@@ -71,6 +71,7 @@ enum ListenEnd {
     Busy,
     Stopped,
     Yielded,
+    IdentityMiss(line6_devices::family::variax::FollowIdentityMiss),
 }
 
 type Source = fn(
@@ -161,6 +162,7 @@ pub(super) struct Follow {
     worker: Option<Worker>,
     opted_out: bool,
     deferred_for_podxt: bool,
+    waiting_for_verification: bool,
     resume: Option<Instant>,
     paused_since: Option<Instant>,
     close_deadline: Option<Instant>,
@@ -233,6 +235,12 @@ impl Follow {
             self.stop();
         }
         self.deferred_for_podxt = deferred;
+        self.waiting_for_verification = device.is_some_and(|tab| {
+            matches!(
+                tab.device.support,
+                crate::editor::detection::DeviceSupport::PresenceUncertain,
+            )
+        });
         let device_key = device.map(|device| device.device.key.clone());
         let attachment = device.and_then(Attachment::verified);
         if self.device_key != device_key || self.attachment != attachment {
@@ -554,6 +562,18 @@ impl Follow {
                     self.consumed_program = self.snapshot.program;
                     ctx.request_repaint_after(RESUME_DELAY);
                 }
+                Ok(ListenEnd::IdentityMiss(reason)) if !cancelled => {
+                    self.stop();
+                    self.device_event = Some(DeviceEvent::FollowIdentityMiss(
+                        attachment.key.clone(),
+                        reason,
+                    ));
+                    // Keep intent. Only a newly checked attachment can restart
+                    // the worker after the shell withdraws control proof.
+                    self.resume = Some(Instant::now() + RIG_RETRY);
+                    self.waiting_for_verification = true;
+                    self.error = None;
+                }
                 Ok(ListenEnd::Stopped) if !cancelled => {
                     self.stop();
                     self.error = Some("The listener ended. Turn Follow on to try again.".into());
@@ -662,7 +682,7 @@ impl Follow {
             .worker
             .as_ref()
             .is_some_and(|worker| worker.stop.load(Ordering::Relaxed));
-        let mut following = self.active();
+        let mut following = self.active() || self.waiting_for_verification && !self.opted_out;
         ui.horizontal(|ui| {
             let enabled = following || (!stopping && available && self.can_follow());
             if ui
@@ -687,6 +707,8 @@ impl Follow {
                 ("Follow stopped. Guitar disconnected.".into(), None)
             } else if stopping {
                 ("Stopping Follow…".into(), None)
+            } else if following && self.waiting_for_verification {
+                ("Follow waiting for guitar verification…".into(), None)
             } else if following {
                 let paused_since = if !available && !self.busy() {
                     Some(*self.paused_since.get_or_insert(now))
@@ -1064,7 +1086,7 @@ fn follow_on_rig(
 ) -> crate::editor::detection::variax_companion::Completed<Result<ListenEnd, String>> {
     use crate::editor::detection::variax_companion::Completed;
     use line6_devices::{
-        family::variax::follow_reporting_cleanup,
+        family::variax::follow_reporting_preflight,
         gate::{GatePolicy, Operation},
         session::Session,
     };
@@ -1100,7 +1122,8 @@ fn follow_on_rig(
             };
             let mut session = Session::new(link, &Policy, &mut log);
             session.log_packets = false;
-            let result = follow_reporting_cleanup(
+            let identity_miss = Cell::new(None);
+            let result = follow_reporting_preflight(
                 rig,
                 &mut session,
                 cancelled,
@@ -1114,6 +1137,7 @@ fn follow_on_rig(
                     publish(update, Instant::now());
                 },
                 || cleanup_uncertain.set(true),
+                |miss| identity_miss.set(Some(miss)),
             );
             let packets = session.packets_in;
             // Any successful send after the identity exchange belongs to
@@ -1127,6 +1151,12 @@ fn follow_on_rig(
             let session_cleanup_failed = cleanup_uncertain.get();
             if release.is_err() {
                 cleanup_uncertain.set(true);
+            }
+            if let Some(reason) = identity_miss.get()
+                && !cleanup_uncertain.get()
+                && !cancelled()
+            {
+                return Ok(ListenEnd::IdentityMiss(reason));
             }
             report_session(
                 result,

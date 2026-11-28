@@ -1417,6 +1417,13 @@ impl FamilyTab for VariaxEditor {
             self.observe_follow(ctx);
             #[cfg(test)]
             if ctx
+                .data(|data| {
+                    data.get_temp::<bool>(egui::Id::new("test-shell-variax-checked-startup"))
+                })
+                .unwrap_or(false)
+            {
+                refresh::tests::use_checked_startup_fixture(self);
+            } else if ctx
                 .data(|data| data.get_temp::<bool>(egui::Id::new("test-shell-variax-download")))
                 .unwrap_or(false)
             {
@@ -1451,6 +1458,10 @@ impl FamilyTab for VariaxEditor {
     #[cfg(feature = "usb")]
     fn connection_sync_update(&mut self) -> Option<crate::editor::tabs::SyncUpdate> {
         self.connection_sync_update()
+    }
+    #[cfg(feature = "usb")]
+    fn permit_connection_retry(&mut self) {
+        self.permit_connection_retry();
     }
     #[cfg(feature = "usb")]
     fn cancel_connection_sync(&mut self) {

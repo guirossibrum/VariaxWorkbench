@@ -199,8 +199,25 @@ fn refresh_retries_silent_identity_before_selecting_any_preset() {
 fn refresh_stops_after_two_silent_requests_without_selecting_a_preset() {
     let script = vec![(IDENTITY.into(), vec![]); 2];
     let result = run(script, vec![], || false, |_| panic!("unexpected progress"));
-    assert!(matches!(result, Err(RefreshError::Read(error))
-        if error.contains("Guitar sync identity: No reply after two requests.")));
+    assert!(matches!(
+        result,
+        Err(RefreshError::PreflightMiss(PreflightMiss::Silent))
+    ));
+}
+
+#[test]
+fn refresh_classifies_an_incomplete_second_identity_without_selecting_a_preset() {
+    let script = vec![
+        (IDENTITY.into(), vec![VARIAX_600[6..].to_vec()]),
+        (IDENTITY.into(), vec![VARIAX_600[..6].to_vec()]),
+    ];
+    let result = run(script, vec![], || false, |_| panic!("unexpected progress"));
+    assert!(matches!(
+        result,
+        Err(RefreshError::PreflightMiss(
+            PreflightMiss::IncompleteSecondReply
+        ))
+    ));
 }
 
 #[test]

@@ -1,4 +1,5 @@
 use super::*;
+use crate::editor::detection::DeviceSupport;
 use std::sync::mpsc;
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -920,6 +921,9 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
         );
         let baseline = app.podxt().live.save_ingress.revision();
 
+        if announced && registry_id.is_none() {
+            companion.fixture_miss_sweeps(2);
+        }
         presence.guitar_verified.set(true);
         if announced {
             receiver
@@ -934,6 +938,7 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
         }
 
         let deadline = Instant::now() + WAIT;
+        let started = Instant::now();
         loop {
             if Instant::now() >= deadline {
                 let tabs: Vec<_> = app
@@ -967,6 +972,13 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
                 break;
             }
             std::thread::yield_now();
+        }
+        let library_reads = companion.fixture_sweeps();
+        if announced && registry_id.is_none() {
+            assert_eq!(library_reads, [(2, 0, 0), (2, 0, 0), (1, 61, 12)]);
+            assert!(started.elapsed() >= Duration::from_millis(1500));
+        } else {
+            assert_eq!(library_reads, [(1, 61, 12)]);
         }
         let setup = companion.fixture_writes();
         let pod_writes = receiver.wire_writes.load(Ordering::Acquire);
@@ -1029,8 +1041,8 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
             assert!(companion.is_current(&old_guitar));
             let after_round_trip = receiver.wire_writes.load(Ordering::Acquire);
 
-            // No wire notice arrives, and the empty Follow reads remain
-            // healthy. A due identity check must retire the guitar itself.
+            // A quiet identity withdraws control proof without claiming a detach.
+            app.connections.dismiss();
             presence.guitar_verified.set(false);
             app.detection
                 .as_mut()
@@ -1040,23 +1052,30 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
             loop {
                 assert!(Instant::now() < deadline, "the old guitar remained live");
                 app.next_detection = Instant::now();
-                render_stage(&ctx, &mut app, vec![]);
-                let old_tab_is_live = app.tabs.entries.iter().any(|entry| {
-                    entry.device.as_ref().is_some_and(|tab| {
-                        tab.device.key == old_guitar && tab.verified_attachment().is_some()
-                    })
-                });
-                if !old_tab_is_live && !companion.is_current(&old_guitar) {
+                let screen = stage_frame(&ctx, &mut app);
+                assert!(!screen.contains("Device connections"), "{screen}");
+                let tab = app
+                    .tabs
+                    .entries
+                    .iter()
+                    .find(|entry| entry.family.info().id == "variax")
+                    .unwrap()
+                    .device
+                    .as_ref()
+                    .unwrap();
+                assert_eq!(tab.device.key, old_guitar);
+                if tab.verified_attachment().is_none() && !companion.is_current(&old_guitar) {
+                    assert_eq!(tab.device.support, DeviceSupport::PresenceUncertain);
                     break;
                 }
                 std::thread::yield_now();
             }
             assert_eq!(&companion.fixture_writes()[setup.len()..], &follow_stop);
             assert_eq!(app.podxt().live.save_ingress.revision(), baseline);
-            assert!(!app.podxt().live.library_needs_verification());
 
-            // Identity on the same relay admits a fresh generation and the
-            // checked RAM library. Only the Follow setup may send anything.
+            // Reverified same key tries Follow again. Its single partial
+            // identity retracts proof once more, also without a popup.
+            companion.fixture_partial_follow();
             presence.guitar_verified.set(true);
             app.detection
                 .as_mut()
@@ -1064,12 +1083,72 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
                 .make_linux_guitar_poll_due(&parent);
             let mut expected = setup.clone();
             expected.extend_from_slice(&follow_stop);
+            expected.push(VariaxRequest::Identity.bytes());
+            let deadline = Instant::now() + WAIT;
+            loop {
+                assert!(
+                    Instant::now() < deadline,
+                    "Follow partial reply did not retire proof"
+                );
+                app.next_detection = Instant::now();
+                let screen = stage_frame(&ctx, &mut app);
+                assert!(!screen.contains("Device connections"), "{screen}");
+                if companion.fixture_writes() == expected && !companion.is_current(&old_guitar) {
+                    break;
+                }
+                std::thread::yield_now();
+            }
+            app.detection
+                .as_mut()
+                .unwrap()
+                .make_linux_guitar_poll_due(&parent);
+            expected.extend_from_slice(&follow_start);
+            let deadline = Instant::now() + WAIT;
+            while companion.fixture_writes() != expected {
+                assert!(
+                    Instant::now() < deadline,
+                    "Follow did not resume after revalidation"
+                );
+                app.next_detection = Instant::now();
+                render_stage(&ctx, &mut app, vec![]);
+                std::thread::yield_now();
+            }
+            assert!(companion.is_current(&old_guitar));
+            assert_eq!(app.variax().fixture_selection(), Some((4, 2)));
+            assert_eq!(companion.fixture_sweeps(), library_reads);
+
+            // A wire detach still makes the old generation unusable. A
+            // checked return now reuses RAM and opens only Follow.
+            presence.guitar_verified.set(false);
+            receiver
+                .incoming
+                .send(vec![0xf0, 0, 1, 0x0c, 3, 0x11, 0, 0, 0, 0, 0xf7])
+                .unwrap();
+            let deadline = Instant::now() + WAIT;
+            loop {
+                assert!(Instant::now() < deadline, "actual detach did not appear");
+                app.next_detection = Instant::now();
+                render_stage(&ctx, &mut app, vec![]);
+                if app.tabs.entries.iter().any(|entry| {
+                    entry.device.as_ref().is_some_and(|tab| {
+                        tab.device.key == old_guitar && tab.status().contains("Disconnected")
+                    })
+                }) {
+                    break;
+                }
+            }
+            presence.guitar_verified.set(true);
+            receiver
+                .incoming
+                .send(vec![0xf0, 0, 1, 0x0c, 3, 0x11, 0, 0, 0, 1, 0xf7])
+                .unwrap();
+            expected.extend_from_slice(&follow_stop);
             expected.extend_from_slice(&follow_start);
             let deadline = Instant::now() + WAIT;
             loop {
                 assert!(
                     Instant::now() < deadline,
-                    "the known guitar did not return with its RAM library"
+                    "known guitar did not return with RAM"
                 );
                 app.next_detection = Instant::now();
                 render_stage(&ctx, &mut app, vec![]);
@@ -1082,13 +1161,13 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
                                 && companion.is_current(&tab.device.key)
                         })
                 });
-                if recovered && companion.fixture_writes().ends_with(&follow_start) {
+                if recovered && companion.fixture_writes() == expected {
                     break;
                 }
                 std::thread::yield_now();
             }
-            assert_eq!(companion.fixture_writes(), expected);
             assert!(!companion.is_current(&old_guitar));
+            assert_eq!(companion.fixture_sweeps(), library_reads);
             assert_eq!(app.podxt().live.save_ingress.revision(), baseline);
             assert!(!app.podxt().live.library_needs_verification());
             assert_eq!(

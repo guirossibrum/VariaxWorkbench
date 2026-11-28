@@ -1,6 +1,6 @@
 use super::*;
 use line6_devices::{
-    family::variax::{self, IDENTITY_CANCELLED},
+    family::variax::{self, IDENTITY_CANCELLED, IdentityExchangeError},
     gate::{GatePolicy, Operation},
     session::{Link, Quiet, Session},
 };
@@ -149,19 +149,31 @@ fn identify_guitar<L: Link>(
         let mut session = Session::new(&mut link, &GuitarIdentityOnly, &mut quiet);
         let silence_delay = matches!(kind, JobKind::Initial | JobKind::DiscoverGuitar)
             .then_some(STARTUP_SILENCE_DELAY);
-        let reply = variax::identify_if_present_cancellable(&mut session, silence_delay, stopping);
+        let reply = variax::identify_if_present_cancellable_classified(
+            &mut session,
+            silence_delay,
+            stopping,
+        );
         if let Err(error) = finish(&mut link) {
             eprintln!("PODxt Live interface 1 cleanup: {error}");
             return Ok(Guitar::CleanupFailed);
         }
-        match reply.map_err(|error| at_stage("Variax identity exchange on PODxt Live interface 1 failed after checked USB release", error))? {
-            Some(reply) if variax::procedures::check_identity(&reply.identity).is_ok() => {
+        match reply {
+            Ok(Some(reply)) if variax::procedures::check_identity(&reply.identity).is_ok() => {
                 Ok(Guitar::Verified(GUITAR_VERSION))
             }
-            Some(reply) => UnverifiedGuitarReply::from_identity(&reply.identity)
+            Ok(Some(reply)) => UnverifiedGuitarReply::from_identity(&reply.identity)
                 .map(Guitar::Unverified)
                 .ok_or_else(|| "Could not classify the guitar identity reply.".into()),
-            None => Ok(Guitar::Silent),
+            Ok(None) => Ok(Guitar::Silent),
+            Err(
+                IdentityExchangeError::IncompleteReply
+                | IdentityExchangeError::IncompleteSecondReply,
+            ) => Ok(Guitar::Incomplete),
+            Err(IdentityExchangeError::Other(error)) => Err(at_stage(
+                "Variax identity exchange on PODxt Live interface 1 failed after checked USB release",
+                error,
+            )),
         }
     })();
     match guitar {

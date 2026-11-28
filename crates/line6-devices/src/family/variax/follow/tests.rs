@@ -275,6 +275,7 @@ fn disconnect_attempts_both_cleanup_sends_and_preserves_all_failures() {
             || false,
             |_| panic!("unexpected update"),
             || reported.set(true),
+            |_| panic!("unexpected identity miss"),
         )
         .unwrap_err();
         assert!(error.contains("simulated disconnect"));

@@ -9,6 +9,8 @@ const ORIGINAL: u8 = 85;
 
 pub(super) struct Input {
     preset: u8,
+    identities: usize,
+    miss: bool,
     programs: Vec<u8>,
     banks: usize,
     reply: Option<Vec<u8>>,
@@ -21,6 +23,8 @@ impl Default for Input {
     fn default() -> Self {
         Self {
             preset: ORIGINAL,
+            identities: 0,
+            miss: false,
             programs: Vec::new(),
             banks: 0,
             reply: None,
@@ -32,11 +36,23 @@ impl Default for Input {
 }
 
 impl Input {
-    pub(super) fn finish(self) -> Option<String> {
+    pub(super) fn new(miss: bool) -> Self {
+        Self {
+            miss,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn finish(self, stats: impl FnOnce(usize, usize, usize)) -> Option<String> {
         assert!(
             !self.relay && !self.session,
             "interface 1 must finish protocol cleanup"
         );
+        if self.miss {
+            assert_eq!(self.identities, 2);
+            assert!(self.programs.is_empty() && self.banks == 0);
+        }
+        stats(self.identities, self.programs.len(), self.banks);
         if self.banks == BANKS.len() {
             let expected: Vec<_> = Preset::all()
                 .map(Preset::program_number)
@@ -79,7 +95,13 @@ impl Link for Input {
         );
         match bytes {
             bytes if bytes == VariaxRequest::Identity.bytes() => {
-                self.reply = Some(variax_workbench::identity_stage::guitar_reply());
+                self.identities += 1;
+                let reply = variax_workbench::identity_stage::guitar_reply();
+                self.reply = Some(match (self.miss, self.identities) {
+                    (true, 1) => reply[6..].to_vec(),
+                    (true, 2) => reply[..6].to_vec(),
+                    _ => reply,
+                });
             }
             bytes if bytes == VariaxRequest::SessionOn.bytes() => self.session = true,
             bytes if bytes == VariaxRequest::SessionOff.bytes() => self.session = false,

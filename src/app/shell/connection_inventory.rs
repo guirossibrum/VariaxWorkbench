@@ -3,10 +3,15 @@ use super::super::detection::{DetectedDevice, DeviceKey, DeviceSupport};
 use super::events::{Disposition, ShellAction};
 use super::tabs::{Connection, PODXT_SYNC_RESOURCE, SyncAdmission, SyncUpdate};
 use super::{Workbench, card_icon, egui, registry};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::{Duration, Instant},
+};
 use variax_workbench::ui::connections::{
     Action, Attachment, Connections, Device, Read, Verification,
 };
+
+const VARIAX_STARTUP_RETRY_DELAY: Duration = Duration::from_millis(750);
 
 type RowKey = (String, &'static str);
 
@@ -25,6 +30,7 @@ enum Sync {
     Consent,
     Approved,
     Running(Read),
+    RetryAt(Instant),
     Settled,
     Skipped,
 }
@@ -109,7 +115,10 @@ impl Workbench {
                 .get(&row_key(key))
                 .filter(|row| {
                     row.current.as_ref() == Some(key)
-                        && matches!(row.sync, Sync::Pending | Sync::Approved | Sync::Running(_))
+                        && matches!(
+                            row.sync,
+                            Sync::Pending | Sync::Approved | Sync::Running(_) | Sync::RetryAt(_)
+                        )
                 })
         };
         for entry in &mut self.tabs.entries {
@@ -189,25 +198,43 @@ impl Workbench {
                     entry.editor.connection_sync_update()
                 } else {
                     entry.editor.cancel_connection_sync();
-                    Some(SyncUpdate::Finished(Err(
-                        "Device verification was lost.".into()
-                    )))
-                };
-                let update = update.unwrap_or_else(|| {
+                    if key.family_id == "variax" {
+                        // The retired worker must report checked cleanup before
+                        // any retry is considered.
+                        entry.editor.connection_sync_update()
+                    } else {
+                        Some(SyncUpdate::Finished(Err(
+                            "Device verification was lost.".into()
+                        )))
+                    }
+                }
+                .unwrap_or_else(|| {
                     SyncUpdate::Finished(Err("The download is no longer active.".into()))
                 });
-                if matches!(update, SyncUpdate::Finished(Ok(()))) {
+                if verified && matches!(update, SyncUpdate::Finished(Ok(()))) {
                     entry.remember_connection_library();
                 }
-                row.apply_update(&mut self.connections, read, update);
+                row.apply_update(&mut self.connections, read, update, ctx);
                 continue;
             }
             if !verified {
                 continue;
             }
-            let reuse = device.reuses_session_library() || entry.reuses_library(&device.device);
+            if let Sync::RetryAt(due) = row.sync {
+                let remaining = due.saturating_duration_since(Instant::now());
+                if !remaining.is_zero() {
+                    ctx.request_repaint_after(remaining);
+                    continue;
+                }
+                row.sync = Sync::Pending;
+            }
+            let reuse = if key.family_id == "variax" {
+                entry.reuses_guitar_library(&device.device)
+            } else {
+                device.reuses_session_library() || entry.reuses_library(&device.device)
+            };
             if !matches!(row.sync, Sync::Pending | Sync::Approved) {
-                if !reuse
+                if (key.family_id == "variax" || !reuse)
                     && entry.editor.has_session_library()
                     && matches!(
                         entry.editor.connection_sync_admission(true),
@@ -248,7 +275,11 @@ impl Workbench {
             );
             match admission {
                 SyncAdmission::Complete => {
-                    self.connections.library_restored(row.attachment);
+                    if key.family_id == "variax" {
+                        self.connections.library_already_checked(row.attachment);
+                    } else {
+                        self.connections.library_restored(row.attachment);
+                    }
                     entry.remember_connection_library();
                     row.sync = Sync::Settled;
                 }
@@ -281,6 +312,7 @@ impl Workbench {
                                 &mut self.connections,
                                 read,
                                 SyncUpdate::Finished(Err(error)),
+                                ctx,
                             ),
                         }
                     }
@@ -314,7 +346,11 @@ impl Workbench {
     pub(super) fn skip_startup_sync(&mut self) {
         for row in self.connection_inventory.rows.values_mut() {
             match row.sync {
-                Sync::Pending | Sync::Consent | Sync::Approved | Sync::Running(_) => {
+                Sync::Pending
+                | Sync::Consent
+                | Sync::Approved
+                | Sync::Running(_)
+                | Sync::RetryAt(_) => {
                     if let Some(entry) = self.tabs.entries.iter_mut().find(|entry| {
                         entry.device.as_ref().map(|device| &device.device.key)
                             == row.current.as_ref()
@@ -364,13 +400,23 @@ impl Workbench {
             }
             Action::SkipDownload(_)
                 if matches!(row.sync, Sync::Consent)
-                    || row.startup && matches!(row.sync, Sync::Pending) =>
+                    || row.startup && matches!(row.sync, Sync::Pending | Sync::RetryAt(_)) =>
             {
                 self.connections.skip(attachment, "Download skipped");
                 row.sync = Sync::Skipped;
                 Disposition::Cancelled
             }
             Action::Retry(_) if self.connections.accept_retry(attachment) => {
+                if let Some(key) = row.current.as_ref().filter(|key| key.family_id == "variax")
+                    && let Some(entry) = self.tabs.entries.iter_mut().find(|entry| {
+                        entry
+                            .device
+                            .as_ref()
+                            .is_some_and(|device| &device.device.key == key)
+                    })
+                {
+                    entry.editor.permit_connection_retry();
+                }
                 row.sync = Sync::Pending;
                 Disposition::Queued
             }
@@ -386,7 +432,7 @@ impl Workbench {
                         Disposition::Blocked
                     }
                 }
-                Sync::Pending | Sync::Approved => {
+                Sync::Pending | Sync::Approved | Sync::RetryAt(_) => {
                     self.connections
                         .fail_to_start(attachment, "Download cancelled.".into());
                     row.sync = Sync::Settled;
@@ -402,10 +448,25 @@ impl Workbench {
 }
 
 impl Row {
-    fn apply_update(&mut self, connections: &mut Connections, read: Read, update: SyncUpdate) {
+    fn apply_update(
+        &mut self,
+        connections: &mut Connections,
+        read: Read,
+        update: SyncUpdate,
+        ctx: &egui::Context,
+    ) {
         match update {
             SyncUpdate::WaitingForRig => connections.waiting_for_rig(read, PODXT_SYNC_RESOURCE),
             SyncUpdate::Reading(count) => connections.progress(read, count),
+            SyncUpdate::Retry(reason) if self.startup || self.auto_variax => {
+                connections.retrying(read, reason.reason());
+                self.sync = Sync::RetryAt(Instant::now() + VARIAX_STARTUP_RETRY_DELAY);
+                ctx.request_repaint_after(VARIAX_STARTUP_RETRY_DELAY);
+            }
+            SyncUpdate::Retry(reason) => {
+                connections.finished(read, Err(reason.reason().into()));
+                self.sync = Sync::Settled;
+            }
             SyncUpdate::Finished(result) => {
                 connections.finished(read, result);
                 self.sync = Sync::Settled;
@@ -523,7 +584,8 @@ impl ConnectionInventory {
                 connections.presence_uncertain(row.attachment);
                 continue;
             };
-            if !matches!(verification, Verification::Verified) && !matches!(row.sync, Sync::Skipped)
+            if !matches!(verification, Verification::Verified)
+                && !matches!(row.sync, Sync::Skipped | Sync::Running(_))
             {
                 row.sync = Sync::Pending;
             }
@@ -556,6 +618,12 @@ fn verification(device: &DetectedDevice) -> Option<Verification> {
         DeviceSupport::UnverifiedGuitarFirmware(notice) => {
             Verification::UnverifiedFirmware(notice.message())
         }
+        DeviceSupport::GuitarControlBlocked => Verification::Unverified(
+            device
+                .guitar_status
+                .clone()
+                .unwrap_or_else(|| "Guitar control unavailable.".into()),
+        ),
         DeviceSupport::UsbOnly => match device.pod_warning {
             Some(notice) => Verification::UnverifiedFirmware(notice.message()),
             None => Verification::Unverified(device.guitar_status.clone().unwrap_or_else(|| {
