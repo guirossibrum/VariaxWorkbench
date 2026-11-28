@@ -35,6 +35,7 @@ pub enum ConnectionStage {
     Presence,
     OpenEditor,
     Release,
+    Publication,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -45,6 +46,9 @@ pub enum ConnectionOutcome {
     Verified,
     Busy,
     RetryScheduled,
+    WaitingForVerification,
+    Resumed,
+    Yielded,
     Unverified,
     Incomplete,
     Detached,
@@ -63,12 +67,16 @@ pub enum ConnectionOutcome {
 impl ConnectionOutcome {
     const fn severity(self) -> Severity {
         match self {
-            Self::Verified | Self::FreshLibrary | Self::SessionLibraryReused => Severity::Info,
+            Self::Verified | Self::Resumed | Self::FreshLibrary | Self::SessionLibraryReused => {
+                Severity::Info
+            }
             Self::Busy | Self::Unverified | Self::Incomplete | Self::Detached => Severity::Warn,
             Self::CleanupFailed | Self::Failed => Severity::Error,
             Self::Started
             | Self::Observed
             | Self::RetryScheduled
+            | Self::WaitingForVerification
+            | Self::Yielded
             | Self::Cancelled
             | Self::Stale
             | Self::Dismissed

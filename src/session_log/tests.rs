@@ -370,6 +370,21 @@ fn connection_events_link_retry_cause_and_complete_fetch_within_one_session() {
     let reconnect = root.child(Endpoint::Variax);
     reconnect.variax_library_reused(route, &source);
     fetch.variax_library_reused(route, &source);
+    let follow = reconnect.child(Endpoint::Variax);
+    follow.connection_reason(
+        route,
+        ConnectionStage::Follow,
+        ConnectionOutcome::WaitingForVerification,
+        ConnectionReason::IdentitySilent,
+    );
+    let follow_retry = follow.child(Endpoint::Variax);
+    follow_retry.connection(route, ConnectionStage::Follow, ConnectionOutcome::Resumed);
+    follow_retry.connection(route, ConnectionStage::Follow, ConnectionOutcome::Yielded);
+    follow_retry.connection(
+        route,
+        ConnectionStage::Publication,
+        ConnectionOutcome::Verified,
+    );
     let new_session = Operation::with_log(&other_log, Endpoint::Variax);
     new_session.connection(route, ConnectionStage::Startup, ConnectionOutcome::Started);
     new_session.variax_library_reused(route, &source);
@@ -401,7 +416,7 @@ fn connection_events_link_retry_cause_and_complete_fetch_within_one_session() {
         .iter()
         .filter(|row| row["category"] == "connection")
         .collect();
-    assert_eq!(connections.len(), 6);
+    assert_eq!(connections.len(), 10);
     assert_eq!(
         other_records
             .iter()
@@ -426,6 +441,12 @@ fn connection_events_link_retry_cause_and_complete_fetch_within_one_session() {
     assert_eq!(connections[4]["outcome"], "fresh_library");
     assert_eq!(connections[5]["outcome"], "session_library_reused");
     assert_eq!(connections[5]["caused_by"], json!(fetch.id()));
+    assert_eq!(connections[6]["outcome"], "waiting_for_verification");
+    assert_eq!(connections[6]["reason"], "identity_silent");
+    assert_eq!(connections[7]["outcome"], "resumed");
+    assert_eq!(connections[7]["parent_operation"], json!(follow.id()));
+    assert_eq!(connections[8]["outcome"], "yielded");
+    assert_eq!(connections[9]["stage"], "publication");
 }
 
 #[test]
