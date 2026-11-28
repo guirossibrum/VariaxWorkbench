@@ -1,0 +1,38 @@
+//! The checked Linux parent lease owns both the ordered ALSA reader and the
+//! scoped interface-1 worker. Neither route reacquires the rig.
+use super::{
+    ordered::{Companion, Receiver},
+    variax_companion::Dispatch,
+};
+use line6_devices::{
+    device_lock::FollowDeviceLock,
+    transport::rawmidi::ScopedRawMidiLink,
+};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+pub(super) fn run(
+    receiver: Receiver<'_>,
+    rig: &FollowDeviceLock<'_>,
+    link: ScopedRawMidiLink<'_>,
+    cancel: &AtomicBool,
+    revalidate: impl Fn() -> Result<(), String>,
+    companion: &Dispatch,
+) -> Result<(), String> {
+    let parent = receiver.attachment;
+    let result = receiver.run_scoped(
+        link,
+        || cancel.load(Ordering::Acquire),
+        || rig.yield_requested(),
+        revalidate,
+        |link| link.finish().map_err(|error| error.to_string()),
+        Companion {
+            serve: |cancelled: &dyn Fn() -> bool| companion.serve(parent, rig.rig(), cancelled),
+            stop: || companion.stop(),
+            presence: |notice| companion.observe_presence(notice),
+        },
+    );
+    if result.is_err() {
+        rig.cleanup_failed();
+    }
+    result
+}
