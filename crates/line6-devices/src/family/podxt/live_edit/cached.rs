@@ -93,7 +93,6 @@ fn probe<L: Link>(
     check_stop(cancelled)?;
     *outstanding = true;
     session.send(PodxtRequest::QueryGlobal(global))?;
-    let id = global.id();
     let deadline = session.link.elapsed() + GLOBAL_WINDOW;
     let orphans = session.assembler.orphans;
     let mut quiet = true;
@@ -105,20 +104,14 @@ fn probe<L: Link>(
         };
         let mut value = None;
         for event in events {
-            match &event {
-                Event::Sysex(frame)
-                    if frame.starts_with(&[0xf0, 0, 1, 0x0c, 3, 0x56, id])
-                        && frame.len() == 12
-                        && frame[7..11].iter().all(|&digit| digit < 16) =>
-                {
-                    if value
-                        .replace(global_value(frame, id).expect("validated global"))
-                        .is_some()
-                    {
-                        return Err("Ambiguous PODxt global reply.".into());
-                    }
+            if let Event::Sysex(frame) = &event
+                && let Some(decoded) = strict_global_value(frame, global)
+            {
+                if value.replace(decoded).is_some() {
+                    return Err("Ambiguous PODxt global reply.".into());
                 }
-                _ => quiet &= benign(&event, None),
+            } else {
+                quiet &= benign(&event, None);
             }
         }
         quiet &= session.assembler.orphans == orphans;

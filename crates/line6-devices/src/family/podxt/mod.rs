@@ -11,6 +11,7 @@
 pub mod backup;
 pub mod controls;
 mod current_read;
+pub mod recall_diagnostic;
 pub use current_read::{ToneReadEvent, read_verified_current_tone};
 pub mod firmware_read;
 pub mod models;
@@ -1142,6 +1143,20 @@ fn global_value(message: &[u8], id: u8) -> Option<u16> {
                 | (u16::from(message[9]) << 4)
                 | u16::from(message[10])
         })
+}
+
+/// Strict framing used when the reply must establish the playing state.
+fn strict_global_value(frame: &[u8], global: Global) -> Option<u16> {
+    let id = global.id();
+    if frame.len() == 12
+        && frame.starts_with(&[0xf0, 0, 1, 0x0c, 3, 0x56, id])
+        && frame[7..11].iter().all(|&digit| digit < 16)
+        && frame[11] == 0xf7
+    {
+        global_value(frame, id)
+    } else {
+        None
+    }
 }
 
 /// One global value, or `None` when the PODxt does not answer in time.
