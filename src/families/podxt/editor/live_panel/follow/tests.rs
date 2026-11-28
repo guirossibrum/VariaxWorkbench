@@ -181,6 +181,7 @@ pub(in crate::editor::podxt_panel::live_panel) fn quiet_poll_then_release(saves:
 
 fn program(buffer: EditorBuffer) -> Outcome {
     Outcome::Changed(Update {
+        log: None,
         program_target: Some(buffer.channel),
         buffer,
     })
@@ -192,6 +193,7 @@ fn completion(panel: &mut LivePanel, result: Outcome) {
         std::thread::yield_now();
     }
     panel.follow.worker = Some(Worker {
+        log: None,
         device: panel.device.clone().expect("connected fixture"),
         saves: Arc::new(panel.save_ingress.begin()),
         stop: Arc::default(),
@@ -280,6 +282,7 @@ fn save_during_a_download_rejects_the_superseded_result() {
         std::thread::yield_now();
     }
     panel.worker = Some(super::super::Worker {
+        log: None,
         command: ReadCommand::ToneBank,
         device: panel.device.clone().unwrap(),
         stop: Arc::default(),
@@ -486,6 +489,7 @@ fn linux_program_reuses_detection_and_waits_for_the_managed_startup_download() {
     }
     panel.startup = None;
     panel.worker = Some(super::super::Worker {
+        log: None,
         command: ReadCommand::ToneBank,
         device: device.device.key.clone(),
         stop: Arc::default(),
@@ -581,6 +585,7 @@ fn closing_follow_waits_for_the_worker_to_release_the_link() {
     let (app, _) = connected_fixture(&ctx);
     let panel = &app.podxt().live;
     drop(Worker {
+        log: None,
         device: panel.device.clone().expect("connected fixture"),
         saves: Arc::new(panel.save_ingress.begin()),
         stop,

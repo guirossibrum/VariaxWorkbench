@@ -14,12 +14,59 @@ pub(super) fn record(ctx: &egui::Context, action: PodxtAction, disposition: Disp
     operation(ctx).podxt_action(action, disposition);
 }
 
+#[derive(Clone)]
+pub(super) struct CommandLog {
+    pub(super) operation: Operation,
+    pub(super) action: PodxtAction,
+}
+
+impl CommandLog {
+    pub(super) fn record(&self, disposition: Disposition) {
+        self.operation.podxt_action(self.action, disposition);
+    }
+
+    pub(super) fn finish(&self, disposition: Disposition) {
+        self.record(disposition);
+        match disposition {
+            Disposition::Applied => self.operation.finished(true),
+            Disposition::Failed => self.operation.finished(false),
+            _ => {}
+        }
+    }
+}
+
+impl CommandLog {
+    pub(super) fn begin(ctx: &egui::Context, action: PodxtAction) -> Self {
+        Self {
+            operation: operation(ctx),
+            action,
+        }
+    }
+
+    pub(super) fn result(&self, success: bool) {
+        self.finish(if success {
+            Disposition::Applied
+        } else {
+            Disposition::Failed
+        });
+    }
+}
+
 pub(super) trait PodxtClick {
+    fn podxt_command(&self, action: PodxtAction) -> Option<CommandLog>;
     fn podxt_clicked(&self, action: PodxtAction) -> bool;
     fn podxt_cancelled(&self, action: PodxtAction) -> bool;
 }
 
 impl PodxtClick for egui::Response {
+    fn podxt_command(&self, action: PodxtAction) -> Option<CommandLog> {
+        self.clicked().then(|| {
+            let log = CommandLog::begin(&self.ctx, action);
+            log.record(Disposition::Accepted);
+            log
+        })
+    }
+
     fn podxt_clicked(&self, action: PodxtAction) -> bool {
         let clicked = self.clicked();
         if clicked {
@@ -37,34 +84,31 @@ impl PodxtClick for egui::Response {
     }
 }
 
-/// Observe the existing editor picker submission and completion without
-/// logging the selected path or changing picker ownership.
-pub(super) fn pick(
+/// Carry the original operation through picker admission, completion and the
+/// caller's local result. The selection and errors stay with the editor.
+pub(super) fn pick_logged(
     services: &mut EditorServices<'_>,
     ctx: &egui::Context,
     action: PodxtAction,
     request: PickRequest,
-    complete: impl FnOnce(&mut PodxtEditor, PathBuf, &mut EditorServices<'_>) + 'static,
+    complete: impl FnOnce(&mut PodxtEditor, PathBuf, &mut EditorServices<'_>, &CommandLog) + 'static,
 ) {
-    let operation = operation(ctx);
-    let pending = operation.clone();
+    let log = CommandLog::begin(ctx, action);
+    let pending = log.clone();
     let started =
         services.request_picker::<PodxtEditor>(ctx, request, move |editor, path, services| {
             if let Some(path) = path {
-                pending.podxt_action(action, Disposition::Accepted);
-                complete(editor, path, services);
+                pending.record(Disposition::Accepted);
+                complete(editor, path, services, &pending);
             } else {
-                pending.podxt_action(action, Disposition::Cancelled);
+                pending.record(Disposition::Cancelled);
             }
         });
-    operation.podxt_action(
-        action,
-        if started {
-            Disposition::Queued
-        } else {
-            Disposition::Blocked
-        },
-    );
+    log.record(if started {
+        Disposition::Queued
+    } else {
+        Disposition::Blocked
+    });
 }
 
 #[cfg(test)]
@@ -103,8 +147,12 @@ pub(super) fn file_value(
         return;
     };
     let old = row.bits.and_then(|bits| row.diagnostic_value(bits));
+    let operation = operation(ctx);
+    if matches!(gesture, PodxtGesture::Tap(_)) {
+        operation.podxt_action(PodxtAction::TapTempo, Disposition::Accepted);
+    }
     if let Some(control) = row.live_control() {
-        operation(ctx).podxt_control(
+        operation.podxt_control(
             control,
             UiAction::PodxtEdit {
                 scope: PodxtEditScope::File,
@@ -115,7 +163,7 @@ pub(super) fn file_value(
             disposition,
         );
     } else if let Some(control) = file_control(&row.parameter.key) {
-        operation(ctx).podxt_file_control(control, gesture, old, new, disposition);
+        operation.podxt_file_control(control, gesture, old, new, disposition);
     }
 }
 
@@ -155,20 +203,15 @@ pub(super) fn file_option(response: &egui::Response, control: PodxtFileControl, 
 }
 
 #[cfg(feature = "usb")]
-pub(super) fn staged_value(
-    ctx: &egui::Context,
-    control: line6_devices::family::podxt::LiveControl,
-    (old, new): (u16, u16),
-    gesture: PodxtGesture,
-) {
-    operation(ctx).podxt_control(
-        control,
-        UiAction::PodxtEdit {
-            scope: PodxtEditScope::Staged,
-            gesture,
-            old: Some(PodxtEditValue::Controller(old)),
-            new: PodxtEditValue::Controller(new),
-        },
-        Disposition::Queued,
-    );
+pub(super) fn read_action(command: line6_devices::family::podxt::ReadCommand) -> PodxtAction {
+    use line6_devices::family::podxt::ReadCommand;
+    match command {
+        ReadCommand::Current => PodxtAction::ReadDiagnosticTone,
+        ReadCommand::Library => PodxtAction::ReadLibrary,
+        ReadCommand::ToneBank => PodxtAction::RefreshToneBank,
+        ReadCommand::Packs => PodxtAction::ReadDiagnosticPacks,
+        ReadCommand::Globals => PodxtAction::ReadDiagnosticGlobals,
+        ReadCommand::Tuner => PodxtAction::OpenTuner,
+        ReadCommand::Follow => PodxtAction::FollowPlayingTone,
+    }
 }

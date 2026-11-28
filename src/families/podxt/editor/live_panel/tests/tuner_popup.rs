@@ -15,6 +15,7 @@ impl FakeTuner {
         let stop = Arc::new(AtomicBool::new(false));
         let (finish, release) = mpsc::channel();
         live.worker = Some(Worker {
+            log: None,
             command: ReadCommand::Tuner,
             device: live.device.clone().expect("verified fake attachment"),
             snapshot: Arc::clone(&snapshot),
@@ -26,7 +27,7 @@ impl FakeTuner {
                     .unwrap_or_else(|error| Err(error.to_string()))
             })),
         });
-        live.tuner.started(Ok(()));
+        live.tuner.started(Ok(()), None);
         Self {
             snapshot,
             stop,

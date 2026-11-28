@@ -257,6 +257,15 @@ impl Link for RetainedWire<'_> {
         self.link.path()
     }
 
+    fn route_class(&self) -> line6_devices::session::RouteClass {
+        use line6_devices::session::RouteClass;
+        if self.mac_interrupt_ingress {
+            RouteClass::MacPodxtInterrupt
+        } else {
+            RouteClass::LinuxPodxtRawMidi
+        }
+    }
+
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
         // Hold the first post-selection Edited response while inspecting the UI.
         if self.link.writes.get() == 129 + 5
@@ -473,18 +482,16 @@ fn startup_library(a: &EditBuffer, b: &EditBuffer) -> Requests {
     .collect()
 }
 
-fn download_startup_bank(ctx: &egui::Context, app: &mut Workbench, steps: &RecallSteps) {
+fn download_startup_bank(
+    ctx: &egui::Context,
+    app: &mut Workbench,
+    steps: &RecallSteps,
+) -> variax_workbench::session_log::OperationId {
     let panel = &mut app.podxt_mut().live;
     panel.test_ordered_bank = true;
     assert_eq!(panel.next_startup(), Some(Startup::Tones));
-    panel
-        .start_connection_sync(
-            ctx,
-            &variax_workbench::session_log::Operation::begin(
-                variax_workbench::session_log::Endpoint::Podxt,
-            ),
-        )
-        .unwrap();
+    let trace = diagnostics::operation(ctx);
+    panel.start_connection_sync(ctx, &trace).unwrap();
     let deadline = Instant::now() + WAIT;
     let panel = &mut app.podxt_mut().live;
     while panel.busy() {
@@ -504,6 +511,7 @@ fn download_startup_bank(ctx: &egui::Context, app: &mut Workbench, steps: &Recal
     assert!(steps.lock().unwrap().is_empty());
     assert_eq!(panel.snapshot.library_count, Some(128));
     assert!(!panel.library_needs_verification());
+    trace.id()
 }
 
 #[test]
@@ -514,13 +522,14 @@ fn linux_sidebar_uses_one_receiver_from_startup_bank_through_clean_round_trip() 
     let mut saved_b = valid_dump("Saved 2B");
     saved_b.raw[39 + usize::from(Control::Drive.cc())] = 72;
     let (mut app, _, steps) = recall_startup(&ctx, &saved_a);
+    let log = EditorLog::attach(&ctx, &mut app);
     let mut script = startup_library(&saved_a, &saved_b);
     script.extend(cached_recall::fast_requests(a, b));
     script.extend(cached_recall::fast_requests(b, a));
     let (reached, wait) = mpsc::channel();
     let (resume, acknowledge) = mpsc::channel();
     let receiver = RetainedReceiver::start(&app.podxt().live, script, Some((reached, acknowledge)));
-    download_startup_bank(&ctx, &mut app, &steps);
+    let startup_operation = download_startup_bank(&ctx, &mut app, &steps);
     let baseline = app.podxt().live.save_ingress.revision();
 
     click_text(&ctx, &mut app, "2B  Saved 2B");
@@ -549,6 +558,75 @@ fn linux_sidebar_uses_one_receiver_from_startup_bank_through_clean_round_trip() 
     ));
     receiver.finish();
     rendered(&ctx, &mut app, &["Last verified tone · resync required"]);
+
+    let rows = log.read(&["Saved 2A", "Saved 2B"]);
+    let bank = position(&rows, |row| {
+        row["podxt_action"] == "refresh_tone_bank" && row["disposition"] == "applied"
+    });
+    let bank_id = &rows[bank]["operation"];
+    assert_eq!(*bank_id, serde_json::to_value(startup_operation).unwrap());
+    assert!(rows[..bank].iter().any(|row| row["operation"] == *bank_id
+        && row["observation"]["request"] == "PodxtLibraryRead"
+        && row["observation"]["outcome"] == "Reply"
+        && row["observation"]["request_kind"] == "PodxtStoredTone"
+        && row["observation"]["reply_kind"] == "PodxtTone"));
+    let stored: Vec<_> = rows[..bank]
+        .iter()
+        .filter(|row| {
+            row["operation"] == *bank_id && row["observation"]["request_kind"] == "PodxtStoredTone"
+        })
+        .collect();
+    for (stage, outcome) in [
+        ("Send", "Sent"),
+        ("Poll", "Packet"),
+        ("WaitForReply", "Reply"),
+    ] {
+        assert_eq!(
+            stored
+                .iter()
+                .filter(|row| row["observation"]["stage"] == stage
+                    && row["observation"]["outcome"] == outcome)
+                .count(),
+            128
+        );
+    }
+    assert!(!stored.iter().any(|row| matches!(
+        (
+            row["observation"]["stage"].as_str(),
+            row["observation"]["outcome"].as_str()
+        ),
+        (Some("Poll"), Some("Started" | "NoPacket"))
+            | (Some("Continuity"), Some("Started" | "Succeeded"))
+    )));
+    for target in [a, b] {
+        let operation = operation_for(&rows, target);
+        assert_eq!(operation.iter().filter(|row| program_sent(row)).count(), 1);
+        assert_eq!(
+            operation
+                .iter()
+                .filter(|row| row["observation"]["request"] == "PodxtGlobalRead"
+                    && row["observation"]["outcome"] == "Reply"
+                    && row["observation"]["stage"] == "WaitForReply"
+                    && row["observation"]["reply_kind"] == "PodxtGlobal"
+                    && row["observation"]["request_kind"] == "PodxtGlobal"
+                    && row["observation"]["route"] == "linux_podxt_raw_midi"
+                    && row["observation"]["sequence"].as_u64().is_some())
+                .count(),
+            4
+        );
+        for evidence in ["retained_route", "cached_slot"] {
+            assert!(
+                operation
+                    .iter()
+                    .any(|row| row["reason"] == "verified" && row["evidence"] == evidence)
+            );
+        }
+        assert!(
+            !operation
+                .iter()
+                .any(|row| row["category"] == "checked_release")
+        );
+    }
 }
 
 #[test]

@@ -1099,7 +1099,7 @@ impl PodxtEditor {
                     if self.pod_button(ui, "load-pod", "Load tone or bank…") {
                         self.load_pod_tone(services);
                     }
-                    if let Some(sample) = self.practice_tone_menu(ui) {
+                    if let Some((sample, _log)) = self.practice_tone_menu(ui) {
                         self.import_pod_document(sample.bytes());
                     }
                     if self.pod_button(ui, "apply-pod-name", "Apply name") {
@@ -2961,7 +2961,10 @@ impl PodxtEditor {
         response.clicked()
     }
 
-    fn practice_tone_menu(&mut self, ui: &mut egui::Ui) -> Option<PracticeTone> {
+    fn practice_tone_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+    ) -> Option<(PracticeTone, diagnostics::CommandLog)> {
         let mut chosen = None;
         #[cfg(test)]
         let mut option_rects = Vec::new();
@@ -2970,11 +2973,11 @@ impl PodxtEditor {
             .show_ui(ui, |ui| {
                 for sample in PracticeTone::ALL {
                     let response = ui.selectable_label(false, sample.label());
-                    if response.podxt_clicked(match sample {
+                    if let Some(log) = response.podxt_command(match sample {
                         PracticeTone::AmpAndEffects => PodxtAction::PracticeAmpAndEffects,
                         PracticeTone::StompboxCollection => PodxtAction::PracticeStompboxCollection,
                     }) {
-                        chosen = Some(sample);
+                        chosen = Some((sample, log));
                     }
                     #[cfg(test)]
                     option_rects.push((sample, response.rect));
@@ -3489,20 +3492,23 @@ impl PodxtEditor {
         }
     }
 
-    pub(super) fn apply_pod_name(&mut self) {
+    pub(super) fn apply_pod_name(&mut self) -> Disposition {
         let Some(index) = self.pod_selected else {
             self.pod_message = "Select a tone before renaming it.".into();
-            return;
+            return Disposition::Blocked;
         };
         if !self.legacy_control_widgets() {
             let name = self.pod_name.clone();
-            if let Err(error) = self.table_edit(index, |tone| {
+            return match self.table_edit(index, |tone| {
                 tone.rename(&name)?;
                 Ok(Default::default())
             }) {
-                self.pod_message = error.detail();
-            }
-            return;
+                Ok(()) => Disposition::Applied,
+                Err(error) => {
+                    self.pod_message = error.detail();
+                    Disposition::Failed
+                }
+            };
         }
         let Some(current) = self
             .pod_library
@@ -3510,7 +3516,7 @@ impl PodxtEditor {
             .map(|tone| tone.as_bytes().to_vec())
         else {
             self.pod_message = "Select a tone before renaming it.".into();
-            return;
+            return Disposition::Blocked;
         };
         match Session::initial_rig().rename_pod_preset(RoleKind::Pod, &current, &self.pod_name) {
             Ok(bytes) => match self.replace_pod_tone(index, bytes) {
@@ -3519,10 +3525,17 @@ impl PodxtEditor {
                         "Renamed the in-memory tone to {}. Nothing was sent.",
                         self.pod_name
                     );
+                    Disposition::Applied
                 }
-                Err(error) => self.pod_message = error.detail(),
+                Err(error) => {
+                    self.pod_message = error.detail();
+                    Disposition::Failed
+                }
             },
-            Err(error) => self.pod_message = rejection_text(&error),
+            Err(error) => {
+                self.pod_message = rejection_text(&error);
+                Disposition::Failed
+            }
         }
     }
 
@@ -3860,20 +3873,26 @@ impl PodxtEditor {
 impl PodxtEditor {
     fn show_new_documents(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>) {
         ui.horizontal_wrapped(|ui| {
-            if ui.button("New tone").podxt_clicked(PodxtAction::NewTone) {
+            if let Some(log) = ui.button("New tone").podxt_command(PodxtAction::NewTone) {
                 match pod_preset::PodTone::new_podxt_tone("New Tone") {
-                    Ok(tone) => self.open_stage_document(tone.into_bytes()),
-                    Err(error) => self.pod_message = error.detail(),
+                    Ok(tone) => self.open_created_document(tone.into_bytes(), log),
+                    Err(error) => {
+                        log.result(false);
+                        self.pod_message = error.detail();
+                    }
                 }
             }
             for (label, fixed, command) in [
                 ("New bundle", true, PodxtAction::NewBundle),
                 ("New collection", false, PodxtAction::NewCollection),
             ] {
-                if ui.button(label).podxt_clicked(command) {
+                if let Some(log) = ui.button(label).podxt_command(command) {
                     match pod_preset::new_podxt_bundle(fixed) {
-                        Ok(bundle) => self.open_stage_document(bundle.as_bytes().to_vec()),
-                        Err(error) => self.pod_message = error.detail(),
+                        Ok(bundle) => self.open_created_document(bundle.as_bytes().to_vec(), log),
+                        Err(error) => {
+                            log.result(false);
+                            self.pod_message = error.detail();
+                        }
                     }
                 }
             }
@@ -3898,20 +3917,21 @@ impl PodxtEditor {
                         Some((location, tone.name().to_owned()))
                     })
                     .collect();
-                diagnostics::pick(
+                diagnostics::pick_logged(
                     services,
                     ui.ctx(),
                     PodxtAction::ExportFileToneList,
                     PickRequest::SaveTone {
                         name: "PODxt Tones.html".into(),
                     },
-                    move |editor, path, _| {
+                    move |editor, path, _, log| {
                         let result = pod_preset::save_podxt_html(
                             &path,
                             entries
                                 .iter()
                                 .map(|(location, name)| (location.as_str(), name.as_str())),
                         );
+                        log.result(result.is_ok());
                         editor.pod_message = match result {
                             Ok(()) => "Exported tone list.".into(),
                             Err(error) => error.detail(),

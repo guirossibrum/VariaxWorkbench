@@ -106,6 +106,7 @@ fn current_fixture(ctx: &egui::Context) -> (Workbench, Presence) {
                 })
             },
             |update| panel.snapshot.apply(update, Instant::now()),
+            None,
         )
         .unwrap();
         assert_eq!(writes.get(), expected_writes);
@@ -252,6 +253,7 @@ fn shell_open_keeps_a_dirty_podxt_document_when_the_prompt_is_cancelled() {
         pod_open: [Some(path.clone()), Some(next)].into(),
         ..Default::default()
     });
+    let log = EditorLog::attach(&ctx, &mut app);
     click_text(&ctx, &mut app, "Open…");
     let tab = app.tabs.active;
     let editor = app.podxt_mut();
@@ -268,7 +270,28 @@ fn shell_open_keeps_a_dirty_podxt_document_when_the_prompt_is_cancelled() {
     assert_eq!(app.podxt().source_path(), Some(path.as_path()));
     assert_eq!(app.tabs.active, tab);
     assert_eq!(app.tabs.entries.len(), 1);
+    let private_path = path.to_str().unwrap().to_owned();
     assert_eq!(std::fs::read(path).unwrap(), bytes);
+    let rows = log.read(&[&private_path, "next.l6t", "Edited File"]);
+    let cancel = rows
+        .iter()
+        .find(|row| {
+            row["podxt_action"] == "cancel_open"
+                && rows.iter().any(|open| {
+                    open["podxt_action"] == "open_tone_file"
+                        && open["operation"] == row["operation"]
+                })
+        })
+        .unwrap();
+    let facts: Vec<_> = rows
+        .iter()
+        .filter(|row| {
+            row["operation"] == cancel["operation"] && row["podxt_action"] == "open_tone_file"
+        })
+        .map(|row| row["disposition"].as_str().unwrap())
+        .collect();
+    assert_eq!(facts, ["queued", "accepted", "queued", "cancelled"]);
+    assert!(!rows.iter().any(|row| row["category"] == "transport"));
 }
 
 #[test]
@@ -679,6 +702,7 @@ fn follow_renders_tuner_and_fx_updates_without_replacing_an_edited_file_preview(
     let stop = Arc::new(AtomicBool::new(false));
     let (finish, wait) = std::sync::mpsc::channel();
     panel.worker = Some(Worker {
+        log: None,
         acquired: None,
         command: ReadCommand::Follow,
         device: panel.device.clone().unwrap(),
@@ -786,6 +810,7 @@ fn follow_renders_tuner_and_fx_updates_without_replacing_an_edited_file_preview(
             }
             assert_eq!(app.podxt().live.playing_channel(), Some(playing_slot));
         },
+        None,
     );
     assert_eq!(result, Err("PODxt read cancelled.".into()));
     assert!(publications.is_empty());
@@ -840,6 +865,7 @@ fn connection_sync_adopts_only_a_complete_released_result() {
             std::thread::yield_now();
         }
         panel.worker = Some(Worker {
+            log: None,
             command: ReadCommand::ToneBank,
             device: panel.device.clone().unwrap(),
             stop: Arc::new(AtomicBool::new(stopped)),
@@ -1017,6 +1043,7 @@ fn unconfirmed_return_keeps_failed_and_cancelled_downloads_out_of_the_live_sideb
             );
         }
         panel.worker = Some(Worker {
+            log: None,
             command: ReadCommand::ToneBank,
             device: replacement.clone(),
             acquired: Some(Arc::new(AtomicBool::new(true))),
@@ -1286,6 +1313,7 @@ fn recall_fixture_with_observer(
             })
         },
         |update| captured.apply(update, Instant::now()),
+        None,
     );
     assert_eq!(writes.get(), 129);
     assert!(!held.get());
@@ -1297,6 +1325,7 @@ fn recall_fixture_with_observer(
         std::thread::yield_now();
     }
     panel.worker = Some(Worker {
+        log: None,
         command: ReadCommand::ToneBank,
         device: panel.device.clone().unwrap(),
         stop: Arc::default(),
@@ -1675,6 +1704,7 @@ fn connected_sidebar_follows_latest_physical_notice_across_recall_release() {
     let d = Location::tone_from_label("2D").unwrap();
     let saved_a = valid_dump("Saved 2A");
     let (mut app, presence, steps, saved_b) = recall_fixture(&ctx, &saved_a, &saved_a);
+    let log = EditorLog::attach(&ctx, &mut app);
     let mut requests = recall_source(a, &saved_a);
     requests.push((PodxtRequest::Stored(a), saved_a.raw.clone()));
     recall_destination(&mut requests, a, &saved_a, b, &saved_b, &saved_b);
@@ -1731,6 +1761,33 @@ fn connected_sidebar_follows_latest_physical_notice_across_recall_release() {
     finish_action(&ctx, &mut app, &steps);
     rendered(&ctx, &mut app, &["Playing · 2D", "Physical 2D"]);
     assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&latest));
+
+    let rows = log.read(&["Physical 2D", "Saved 2A", "Saved 2B"]);
+    let follow = rows
+        .iter()
+        .filter(|row| row["podxt_action"] == "follow_playing_tone");
+    let [first, cancelled, queued, accepted, applied] =
+        follow.collect::<Vec<_>>().try_into().unwrap();
+    assert_eq!(first["disposition"], "queued");
+    assert_eq!(cancelled["disposition"], "cancelled");
+    assert_eq!(cancelled["operation"], first["operation"]);
+    assert_eq!(queued["disposition"], "queued");
+    assert_eq!(accepted["disposition"], "accepted");
+    assert_eq!(applied["disposition"], "applied");
+    assert_eq!(accepted["operation"], queued["operation"]);
+    assert_eq!(accepted["operation"], applied["operation"]);
+    assert!(
+        rows.iter()
+            .any(|row| row["operation"] == accepted["operation"]
+                && row["category"] == "checked_release"
+                && row["success"] == true)
+    );
+    assert!(
+        !rows
+            .iter()
+            .any(|row| row["operation"] == first["operation"]
+                && row["observation"]["stage"] == "Send")
+    );
 }
 
 #[test]
@@ -2178,13 +2235,27 @@ fn staged_widgets_log_each_queued_value_without_device_io() {
     let rows = log.read(&["Private staged"]);
     let edits: Vec<_> = rows
         .iter()
-        .filter(|row| row["action"]["kind"] == "podxt_edit")
+        .filter(|row| row["action"]["kind"] == "podxt_edit" && row["disposition"] == "queued")
         .collect();
     assert_eq!(edits.len(), 3, "{edits:#?}");
+    let discard = rows
+        .iter()
+        .find(|row| row["podxt_action"] == "discard_staged_edits")
+        .unwrap();
     assert!(
-        rows.iter()
-            .any(|row| row["podxt_action"] == "discard_staged_edits")
+        edits
+            .iter()
+            .all(|row| row["operation"] == discard["operation"])
     );
+    let staged: Vec<_> = rows
+        .iter()
+        .filter(|row| {
+            row["operation"] == discard["operation"]
+                && row["action"]["scope"] == "staged"
+                && row["disposition"] == "cancelled"
+        })
+        .collect();
+    assert_eq!(staged.len(), 2);
     for edit in &edits {
         assert_eq!(edit["action"]["scope"], "staged");
         assert_eq!(edit["disposition"], "queued");
@@ -2226,4 +2297,68 @@ fn staged_widgets_log_each_queued_value_without_device_io() {
         row["category"].as_str(),
         Some("transport" | "checked_release")
     )));
+}
+
+#[test]
+fn normal_tuner_button_correlates_scripted_queries_off_and_dismissal() {
+    let ctx = egui::Context::default();
+    let (mut app, _) = current_fixture(&ctx);
+    let log = EditorLog::attach(&ctx, &mut app);
+    let global = |field: podxt::Global| {
+        (
+            PodxtRequest::QueryGlobal(field),
+            vec![0xf0, 0, 1, 0x0c, 3, 0x56, field.id(), 0, 0, 0, 1, 0xf7],
+        )
+    };
+    app.podxt_mut().live.test_tuner = Some(TunerScript(VecDeque::from([
+        (
+            PodxtRequest::Identity,
+            variax_workbench::identity_stage::bridge_reply(),
+        ),
+        (PodxtRequest::TunerMode(true), vec![]),
+        global(podxt::Global::TunerNote),
+        global(podxt::Global::TunerDeviation),
+        (PodxtRequest::TunerMode(false), vec![]),
+    ])));
+    let requests = app.podxt().live.device_requests;
+    click_text(&ctx, &mut app, "Tuner");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.podxt().live.worker.is_some() {
+        render_stage(&ctx, &mut app, vec![]);
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    rendered(&ctx, &mut app, &["Tuner stopped"]);
+    render_stage(&ctx, &mut app, vec![key_event(egui::Key::Escape, true)]);
+    assert_eq!(app.podxt().live.device_requests, requests + 1);
+
+    let rows = log.read(&["Playing Tone", "Saved Channel"]);
+    let accepted = position(&rows, |row| {
+        row["podxt_action"] == "open_tuner" && row["disposition"] == "accepted"
+    });
+    let dismissed = position(&rows, |row| row["podxt_action"] == "dismiss_tuner");
+    let flow = &rows[accepted..=dismissed];
+    assert!(
+        flow.iter()
+            .all(|row| row["operation"] == rows[accepted]["operation"])
+    );
+    let sends: Vec<_> = flow
+        .iter()
+        .filter(|row| row["observation"]["outcome"] == "Sent")
+        .map(|row| row["observation"]["request"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        sends,
+        [
+            "PodxtIdentity",
+            "PodxtTunerMode",
+            "PodxtGlobalRead",
+            "PodxtGlobalRead",
+            "PodxtTunerMode"
+        ]
+    );
+    assert!(
+        flow.iter()
+            .any(|row| row["podxt_action"] == "open_tuner" && row["disposition"] == "cancelled")
+    );
 }

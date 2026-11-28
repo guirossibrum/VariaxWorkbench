@@ -409,6 +409,25 @@ pub enum PodxtAction {
     ChooseSyncBackup,
     PrepareSyncSlot,
     CancelSync,
+    CancelDiagnosticRead,
+    SaveDroppedDeviceCopy,
+    StageDroppedLockerTone,
+    EndEditSession,
+    FollowPlayingTone,
+    ReadDiagnosticGlobals,
+    ReadDiagnosticPacks,
+    ReadDiagnosticTone,
+    ReadStartupTone,
+    RecoverEditSession,
+    RefreshToneBank,
+    ReplaySessionDraft,
+    RetryEditorLock,
+    ResendWholeTone,
+    SelectStoreBank,
+    SelectStoreSlot,
+    StoreOriginalSlot,
+    VerifyOriginalStoreBackup,
+    VerifyWholeToneBackup,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -424,6 +443,7 @@ struct PodxtControl {
 pub enum PodxtSyncReason {
     Requested,
     PendingEdits,
+    CacheUnavailable,
     NameDifference,
     ControlDifference,
     VolatileDifference,
@@ -444,6 +464,7 @@ pub enum PodxtSyncEvidence {
     None,
     EditorQueue,
     CachedSlot,
+    RetainedRoute,
     AddressedSlot,
     VerifiedPlaying,
     CheckedRelease,
@@ -838,6 +859,9 @@ impl Operation {
     pub fn transport(&self, observation: line6_devices::session::Observation) {
         use line6_devices::family::variax::diagnostic::Operation as VariaxOperation;
         use line6_devices::session::{Outcome, RequestKind, Stage};
+        if transport::routine_podxt_addressed_poll(&observation) {
+            return;
+        }
         let severity = match observation.outcome {
             Outcome::Failed => Severity::Error,
             Outcome::Timeout | Outcome::Incomplete | Outcome::OrphanQuiet | Outcome::Rejected => {

@@ -315,25 +315,28 @@ impl Locker {
             let complete = snapshot.library.len() == 299;
             if ui.add_enabled(complete, egui::Button::new("Save PODxt backup to file…")).clicked() {
                 let snapshot = snapshot.clone();
-                diagnostics::pick(services, ui.ctx(), PodxtAction::SaveDeviceBackup, PickRequest::SaveTone {
+                diagnostics::pick_logged(services, ui.ctx(), PodxtAction::SaveDeviceBackup, PickRequest::SaveTone {
                     name: "PODxt Live Backup.l6b".into(),
-                }, move |editor, path, _| {
+                }, move |editor, path, _, log| {
                     let result = backup_bundle(&snapshot)
                             .and_then(|bundle| bundle.save_copy(&path).map_err(|error| error.detail()));
+                    log.result(result.is_ok());
                     editor.live.locker.remember(result, "Saved Line 6 Edit backup bundle.");
                 });
             }
             if ui.add_enabled(complete && !self.dirty() && !self.syncing(), egui::Button::new("Stage bundle to PODxt Live…")).clicked() {
                 let original = snapshot.library.clone();
-                diagnostics::pick(services, ui.ctx(), PodxtAction::StageDeviceBundle, PickRequest::OpenTone, move |editor, path, _| {
+                diagnostics::pick_logged(services, ui.ctx(), PodxtAction::StageDeviceBundle, PickRequest::OpenTone, move |editor, path, _, log| {
                     let live = &mut editor.live;
                     if live.locker.dirty() || live.locker.syncing() || live.snapshot.library != original {
+                        log.record(Disposition::Blocked);
                         live.locker.status = "The library or staged edits changed. Review and select the bundle again.".into();
                         return;
                     }
                     let result = read_file(&path)
                         .and_then(|bytes| PodBundleLibrary::parse(bytes).map_err(|error| error.detail()))
                         .and_then(|bundle| stage_bundle(&bundle, &live.snapshot));
+                    log.result(result.is_ok());
                     match result {
                         Ok(staged) => {
                             live.locker.staged = staged;
@@ -347,11 +350,12 @@ impl Locker {
                 let list: Vec<_> = Location::all(&BankKind::ALL).filter_map(|slot| {
                     snapshot.library.get(&slot.address()).map(|tone| (slot.slot_name(), tone.name()))
                 }).collect();
-                diagnostics::pick(services, ui.ctx(), PodxtAction::ExportDeviceList, PickRequest::SaveTone {
+                diagnostics::pick_logged(services, ui.ctx(), PodxtAction::ExportDeviceList, PickRequest::SaveTone {
                     name: "PODxt Live Tones.html".into(),
-                }, move |editor, path, _| {
+                }, move |editor, path, _, log| {
                     let result = save_podxt_html(&path, list.iter().map(|(slot, name)| (slot.as_str(), name.as_str())))
                             .map_err(|error| error.detail());
+                    log.result(result.is_ok());
                     editor.live.locker.remember(result, "Exported tone list.");
                 });
             }
@@ -406,6 +410,11 @@ impl Locker {
                             if !self.syncing()
                                 && let Some(payload) = response.dnd_release_payload::<Drag>()
                             {
+                                let log = CommandLog::begin(
+                                    ui.ctx(),
+                                    PodxtAction::StageDroppedLockerTone,
+                                );
+                                log.record(Disposition::Accepted);
                                 let source = match payload.as_ref() {
                                     Drag::Device(from) => self
                                         .payload(*from, snapshot)
@@ -416,6 +425,7 @@ impl Locker {
                                 };
                                 let result =
                                     source.and_then(|tone| self.revise(slot, &tone, snapshot));
+                                log.result(result.is_ok());
                                 self.remember(
                                     result,
                                     &format!("Changes staged for {}.", slot.slot_name()),
@@ -448,44 +458,51 @@ impl Locker {
             pod_variax_link(payload.as_bytes()).label
         ));
         ui.horizontal_wrapped(|ui| {
-            if ui
+            if let Some(log) = ui
                 .button("Open PODxt copy in editor")
-                .podxt_clicked(PodxtAction::OpenDeviceCopy)
+                .podxt_command(PodxtAction::OpenDeviceCopy)
             {
                 match decode(&payload, slot) {
-                    Ok(tone) => action.open = Some(Document::Device(slot, tone)),
-                    Err(error) => self.status = error,
+                    Ok(tone) => action.open = Some(Document::Device(slot, tone, log)),
+                    Err(error) => {
+                        log.result(false);
+                        self.status = error;
+                    }
                 }
             }
-            if ui
+            if let Some(log) = ui
                 .button("Copy device tone")
-                .podxt_clicked(PodxtAction::CopyDeviceTone)
+                .podxt_command(PodxtAction::CopyDeviceTone)
             {
-                match decode(&payload, slot) {
+                let result = decode(&payload, slot);
+                log.result(result.is_ok());
+                match result {
                     Ok(tone) => files.clipboard = Some(tone),
                     Err(error) => self.status = error,
                 }
             }
-            if ui
+            if let Some(log) = ui
                 .add_enabled(
                     files.clipboard.is_some() && !self.syncing(),
                     egui::Button::new(format!("Stage clipboard → {}", slot.slot_name())),
                 )
-                .podxt_clicked(PodxtAction::StageClipboardTone)
+                .podxt_command(PodxtAction::StageClipboardTone)
             {
                 let tone = files.clipboard.clone().expect("clipboard available");
                 let result = self.revise(slot, &tone, snapshot);
+                log.result(result.is_ok());
                 self.remember(result, &format!("Changes staged for {}.", slot.slot_name()));
             }
             if let Some(tone) = editor_tone
-                && ui
+                && let Some(log) = ui
                     .add_enabled(
                         !self.syncing(),
                         egui::Button::new(format!("Stage file editor tone → {}", slot.slot_name())),
                     )
-                    .podxt_clicked(PodxtAction::StageEditorTone)
+                    .podxt_command(PodxtAction::StageEditorTone)
             {
                 let result = self.revise(slot, tone, snapshot);
+                log.result(result.is_ok());
                 self.remember(result, "Editor tone staged for Sync.");
             }
             if slot.kind() == BankKind::Tones
@@ -499,15 +516,16 @@ impl Locker {
         ui.add_enabled_ui(!self.syncing(), |ui| {
             ui.horizontal(|ui| {
                 ui.text_edit_singleline(&mut self.new_name);
-                if ui
+                if let Some(log) = ui
                     .button("Stage rename")
-                    .podxt_clicked(PodxtAction::StageSlotRename)
+                    .podxt_command(PodxtAction::StageSlotRename)
                 {
                     let result = decode(&payload, slot).and_then(|mut tone| {
                         tone.rename(&self.new_name)
                             .map_err(|error| error.detail())?;
                         self.revise(slot, &tone, snapshot)
                     });
+                    log.result(result.is_ok());
                     self.remember(result, "Rename staged for Sync.");
                 }
             });
@@ -601,15 +619,18 @@ impl Locker {
                 )
                 .clicked()
             {
-                diagnostics::pick(
+                diagnostics::pick_logged(
                     services,
                     ui.ctx(),
                     PodxtAction::ChooseSyncBackup,
                     PickRequest::Folder,
-                    move |editor, path, _| {
+                    move |editor, path, _, log| {
                         let locker = &mut editor.live.locker;
                         if locker.queue.front() == Some(&slot) && locker.awaiting.is_none() {
                             locker.backup = Some(path);
+                            log.result(true);
+                        } else {
+                            log.record(Disposition::Blocked);
                         }
                     },
                 );
@@ -619,8 +640,10 @@ impl Locker {
                     idle && self.awaiting.is_none() && self.backup.is_some(),
                     egui::Button::new("Prepare next slot"),
                 )
-                .podxt_clicked(PodxtAction::PrepareSyncSlot)
+                .clicked()
             {
+                let log = CommandLog::begin(ui.ctx(), PodxtAction::PrepareSyncSlot);
+                log.record(Disposition::Accepted);
                 let folder = self.backup.as_ref().expect("backup selected");
                 let tone = self
                     .staged
@@ -635,6 +658,7 @@ impl Locker {
                 } else {
                     Err("The slot baseline changed. Refresh and review the staged change.".into())
                 };
+                log.result(prepared.is_ok());
                 match prepared {
                     Ok(()) => {
                         self.awaiting = Some(slot);

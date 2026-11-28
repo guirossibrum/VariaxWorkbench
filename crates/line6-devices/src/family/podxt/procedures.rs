@@ -9,13 +9,32 @@ use super::{
 use crate::{
     identity::Identity,
     midi::{Event, hex},
-    session::{Link, POLL, Session, Wait},
+    session::{Link, Outcome, POLL, ReplyKind, Session, Stage, Wait},
 };
 use std::time::Duration;
 
 pub(super) fn remaining<L: Link>(session: &Session<L>, end: Duration) -> Option<Duration> {
     end.checked_sub(session.link.elapsed())
         .filter(|duration| !duration.is_zero())
+}
+
+/// Instrument a family-owned reply window without changing its poll loop.
+pub(super) fn observe_optional_reply<L: Link, T>(
+    session: &mut Session<L>,
+    kind: ReplyKind,
+    read: impl FnOnce(&mut Session<L>) -> Result<Option<T>, String>,
+) -> Result<Option<T>, String> {
+    let started = session.link.elapsed();
+    session.observe_stage(Stage::WaitForReply, Outcome::Started);
+    let result = read(session);
+    let (outcome, reply) = match &result {
+        Ok(Some(_)) => (Outcome::Reply, Some(kind)),
+        Ok(None) => (Outcome::Timeout, None),
+        Err(_) => (Outcome::Failed, None),
+    };
+    let elapsed = session.link.elapsed().saturating_sub(started);
+    session.observe_reply(outcome, reply, Some(elapsed));
+    result
 }
 
 /// Drain, then identity; errors unless the reply is a PODxt.
@@ -99,9 +118,12 @@ pub fn discover_unique_identity<L: Link>(
     let mut malformed_identity = 0;
     let mut other_messages = 0;
     let answer = exchange_identity(session, &check, |session, can_resend| {
+        let malformed_before = malformed_identity;
         let packets_before = session.packets_in;
         let orphans_before = session.assembler.orphans;
-        let mut last_packet = session.link.elapsed();
+        let started = session.link.elapsed();
+        session.observe_stage(Stage::WaitForReply, Outcome::Started);
+        let mut last_packet = started;
         let until = last_packet + DISCOVERY_WINDOW;
         let mut identity = None;
         while let Some(left) = remaining(session, until) {
@@ -113,6 +135,11 @@ pub fn discover_unique_identity<L: Link>(
             {
                 orphans += session.assembler.orphans - orphans_before;
                 packets += session.packets_in - packets_before;
+                session.observe_reply(
+                    Outcome::OrphanQuiet,
+                    None,
+                    Some(session.link.elapsed().saturating_sub(started)),
+                );
                 return Ok(Wait::OrphanQuiet);
             }
             if let Some(events) = session.poll(left.min(POLL))? {
@@ -121,6 +148,11 @@ pub fn discover_unique_identity<L: Link>(
                     if let Event::Sysex(frame) = event {
                         if Identity::parse(&frame).is_some() {
                             if identity.replace(frame).is_some() {
+                                session.observe_reply(
+                                    Outcome::Rejected,
+                                    Some(ReplyKind::Identity),
+                                    Some(session.link.elapsed().saturating_sub(started)),
+                                );
                                 return Err("More than one PODxt identity answered.".into());
                             }
                             continue;
@@ -137,6 +169,16 @@ pub fn discover_unique_identity<L: Link>(
         check()?;
         orphans += session.assembler.orphans - orphans_before;
         packets += session.packets_in - packets_before;
+        let (outcome, kind) = if identity.is_some() {
+            (Outcome::Reply, Some(ReplyKind::Identity))
+        } else {
+            missing_identity_reply(session, malformed_identity > malformed_before)
+        };
+        session.observe_reply(
+            outcome,
+            kind,
+            Some(session.link.elapsed().saturating_sub(started)),
+        );
         Ok(identity.map_or(Wait::Timeout, Wait::Found))
     })?;
     if let Wait::Found(reply) = answer {
@@ -151,7 +193,24 @@ pub fn discover_unique_identity<L: Link>(
     ))
 }
 
+pub(super) fn missing_identity_reply<L: Link>(
+    session: &Session<L>,
+    malformed_identity: bool,
+) -> (Outcome, Option<ReplyKind>) {
+    if malformed_identity {
+        (Outcome::Incomplete, Some(ReplyKind::Identity))
+    } else if let Some(frame) = session.assembler.partial_sysex() {
+        (
+            Outcome::Incomplete,
+            matches!(frame, [0xf0, 0x7e, _, 0x06, 0x02, ..]).then_some(ReplyKind::Identity),
+        )
+    } else {
+        (Outcome::Timeout, None)
+    }
+}
+
 pub(super) fn resend_identity<L: Link>(session: &mut Session<L>) -> Result<(), String> {
+    session.observe_stage(Stage::Retry, Outcome::Started);
     session.note(
         "PODxt identity reply arrived without its start. Sending the identity request once more.",
     );
@@ -249,6 +308,7 @@ pub(super) fn read_stored_tone_observing<L: Link>(
     for attempt in 1..=max_attempts {
         check_stop()?;
         if attempt > 1 {
+            session.observe_stage(Stage::Retry, Outcome::Started);
             session.note(format!(
                 "Retrying PODxt stored {} {} (attempt {attempt}/{max_attempts}).",
                 location.kind().name(),
@@ -290,6 +350,18 @@ fn read_stored_attempt<L: Link>(
     }
     *outstanding = true;
     session.send(PodxtRequest::Stored(location))?;
+    observe_optional_reply(session, ReplyKind::PodxtTone, |session| {
+        wait_for_stored(session, check_stop, deadline, &mut observe, retried)
+    })
+}
+
+fn wait_for_stored<L: Link>(
+    session: &mut Session<L>,
+    check_stop: impl Fn() -> Result<(), String>,
+    deadline: Option<Duration>,
+    mut observe: impl FnMut(&Event, Duration) -> bool,
+    retried: bool,
+) -> Result<Option<EditBuffer>, String> {
     let reply_end = (session.link.elapsed() + STORED_WINDOW)
         .min(deadline.unwrap_or(Duration::MAX).saturating_sub(STORED_GAP));
     let mut end = reply_end + STORED_GAP;

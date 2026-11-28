@@ -91,6 +91,17 @@ fn read(
     pending: &AtomicBool,
     publish: impl FnMut(ReadUpdate, &AtomicBool),
 ) -> (Result<(), String>, usize) {
+    read_with_log(command, script, stop_at, pending, publish, None)
+}
+
+fn read_with_log(
+    command: ReadCommand,
+    script: Vec<(PodxtRequest, Packets)>,
+    stop_at: Duration,
+    pending: &AtomicBool,
+    publish: impl FnMut(ReadUpdate, &AtomicBool),
+    log: Option<variax_workbench::session_log::Operation>,
+) -> (Result<(), String>, usize) {
     let held = Cell::new(false);
     let writes = Cell::new(0);
     let stop = AtomicBool::new(false);
@@ -115,6 +126,7 @@ fn read(
             })
         },
         |update| publish(update, &stop),
+        log,
     );
     assert!(!held.get());
     (result, writes.get())
@@ -122,9 +134,13 @@ fn read(
 
 #[test]
 fn diagnostics_recovers_after_a_timeout_and_discards_a_late_dump_before_resending() {
+    use variax_workbench::session_log::{Endpoint, Operation, SessionLog, Severity};
+    let folder = tempfile::tempdir().unwrap();
+    let (sink, guard) = SessionLog::open(Some(folder.path().join("logs")), Severity::Trace);
+    let operation = Operation::with_log(&sink, Endpoint::Podxt);
     let pending = AtomicBool::new(false);
     let wanted = tone(b"Fresh current");
-    let (result, writes) = read(
+    let (result, writes) = read_with_log(
         ReadCommand::Current,
         vec![
             identity_reply(),
@@ -134,10 +150,50 @@ fn diagnostics_recovers_after_a_timeout_and_discards_a_late_dump_before_resendin
         Duration::MAX,
         &pending,
         |update, _| assert!(matches!(update, ReadUpdate::Current(tone) if tone == wanted)),
+        Some(operation),
     );
     result.unwrap();
     assert_eq!(writes, 3);
     assert!(!pending.load(Ordering::Acquire));
+
+    drop(guard);
+    let contents = std::fs::read_to_string(sink.status().path.unwrap()).unwrap();
+    assert!(!contents.contains("Fresh current") && !contents.contains("Stale"));
+    let rows: Vec<serde_json::Value> = contents
+        .lines()
+        .map(|row| serde_json::from_str(row).unwrap())
+        .collect();
+    let outcomes: Vec<_> = rows
+        .iter()
+        .filter(|row| {
+            row["observation"]["request_kind"] == "PodxtTone"
+                && matches!(
+                    row["observation"]["stage"].as_str(),
+                    Some("WaitForReply" | "Retry")
+                )
+        })
+        .collect();
+    let relevant: Vec<_> = outcomes
+        .iter()
+        .filter(|row| {
+            row["observation"]["stage"] == "Retry" || row["observation"]["outcome"] != "Started"
+        })
+        .collect();
+    let [timeout, retry, reply]: [_; 3] =
+        relevant.try_into().expect("one timeout, retry and reply");
+    assert_eq!(timeout["observation"]["outcome"], "Timeout");
+    assert_eq!(retry["observation"]["stage"], "Retry");
+    assert_eq!(reply["observation"]["outcome"], "Reply");
+    assert_eq!(reply["observation"]["reply_kind"], "PodxtTone");
+    assert_eq!(timeout["operation"], reply["operation"]);
+    assert_eq!(
+        timeout["observation"]["sequence"],
+        retry["observation"]["sequence"]
+    );
+    assert_ne!(
+        timeout["observation"]["sequence"],
+        reply["observation"]["sequence"]
+    );
 }
 
 #[test]
@@ -414,20 +470,51 @@ fn library_retries_only_the_missing_address_and_continues_after_the_guard() {
 
 #[test]
 fn library_stops_after_three_missing_dumps_at_one_address() {
+    use variax_workbench::session_log::{Endpoint, Operation, SessionLog, Severity};
+    let folder = tempfile::tempdir().unwrap();
+    let (sink, guard) = SessionLog::open(Some(folder.path().join("logs")), Severity::Trace);
+    let operation = Operation::with_log(&sink, Endpoint::Podxt);
     let first = Location::new(BankKind::Tones, 0).unwrap();
     let pending = AtomicBool::new(false);
     let mut script = vec![identity_reply()];
     script.extend((0..3).map(|_| (PodxtRequest::Stored(first), vec![])));
-    let (result, writes) = read(
+    let (result, writes) = read_with_log(
         ReadCommand::Library,
         script,
         Duration::MAX,
         &pending,
         |update, _| assert!(matches!(update, ReadUpdate::LibraryStarted)),
+        Some(operation),
     );
     assert!(result.unwrap_err().contains("1A: no stored dump"));
     assert_eq!(writes, 4);
     assert!(pending.load(Ordering::Acquire));
+
+    drop(guard);
+    let contents = std::fs::read_to_string(sink.status().path.unwrap()).unwrap();
+    let rows: Vec<serde_json::Value> = contents
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let attempts: Vec<_> = rows
+        .iter()
+        .map(|row| &row["observation"])
+        .filter(|observation| observation["request_kind"] == "PodxtStoredTone")
+        .collect();
+    for (stage, outcome, count) in [
+        ("Send", "Sent", 3),
+        ("Retry", "Started", 2),
+        ("WaitForReply", "Timeout", 3),
+    ] {
+        assert_eq!(
+            attempts
+                .iter()
+                .filter(|observation| observation["stage"] == stage
+                    && observation["outcome"] == outcome)
+                .count(),
+            count
+        );
+    }
 }
 
 #[test]
@@ -598,6 +685,7 @@ fn a_reply_quarantined_while_acquiring_the_rig_lock_prevents_open() {
         },
         |_, _| panic!("recheck quarantine under the rig lock before opening"),
         |_| panic!("quarantined read must not publish"),
+        None,
     );
     assert_eq!(result, Err(PENDING_REPLY.into()));
 }

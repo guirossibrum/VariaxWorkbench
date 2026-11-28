@@ -17,9 +17,11 @@ enum Outcome {
 pub(super) struct Update {
     pub(super) buffer: EditorBuffer,
     pub(super) program_target: Option<Location>,
+    pub(super) log: Option<CommandLog>,
 }
 
 struct Worker {
+    log: Option<CommandLog>,
     device: detection::DeviceKey,
     saves: Arc<SaveListener>,
     stop: Arc<AtomicBool>,
@@ -42,6 +44,7 @@ impl Drop for Worker {
 pub(super) struct Follow {
     worker: Option<Worker>,
     retry_at: Option<Instant>,
+    retry_log: Option<CommandLog>,
     reconcile: bool,
     failed: bool,
 }
@@ -60,6 +63,9 @@ impl Follow {
         self.pause();
         self.failed = false;
         self.retry_at = None;
+        if let Some(log) = self.retry_log.take() {
+            log.finish(Disposition::Cancelled);
+        }
         self.reconcile = false;
     }
 
@@ -84,6 +90,9 @@ impl Follow {
                 .join()
                 .unwrap_or_else(|_| Err("PODxt Follow stopped unexpectedly.".into()));
             if stopped || device != Some(&worker.device) || !worker.saves.is_current() {
+                if let Some(log) = &worker.log {
+                    log.finish(Disposition::Cancelled);
+                }
                 if device.is_some() {
                     ctx.request_repaint();
                 }
@@ -91,7 +100,11 @@ impl Follow {
             }
             match result {
                 #[cfg(any(test, target_os = "macos"))]
-                Ok(Outcome::Changed(update)) => {
+                Ok(Outcome::Changed(mut update)) => {
+                    if let Some(log) = &worker.log {
+                        log.result(true);
+                    }
+                    update.log = worker.log.clone();
                     self.reconcile = false;
                     self.retry_at = None;
                     ctx.request_repaint();
@@ -99,12 +112,23 @@ impl Follow {
                 }
                 #[cfg(any(test, target_os = "macos"))]
                 Ok(Outcome::Yielded) => {
+                    if let Some(log) = &worker.log {
+                        log.record(Disposition::Queued);
+                    }
+                    self.retry_log = worker.log.clone();
                     self.reconcile = true;
                     self.retry_at = Some(Instant::now() + RETRY);
                     ctx.request_repaint_after(RETRY);
                 }
-                Ok(Outcome::Stopped) => {}
+                Ok(Outcome::Stopped) => {
+                    if let Some(log) = &worker.log {
+                        log.finish(Disposition::Cancelled);
+                    }
+                }
                 Err(error) => {
+                    if let Some(log) = &worker.log {
+                        log.result(false);
+                    }
                     self.failed = true;
                     return Err(error);
                 }
@@ -130,6 +154,12 @@ impl Follow {
             let reconcile = self.reconcile;
             let saves = Arc::new(saves.begin());
             let worker_saves = Arc::clone(&saves);
+            let log = self
+                .retry_log
+                .take()
+                .unwrap_or_else(|| CommandLog::begin(ctx, PodxtAction::FollowPlayingTone));
+            log.record(Disposition::Accepted);
+            let operation = log.operation.clone();
             let thread = std::thread::Builder::new()
                 .name("podxt-follow".into())
                 .spawn(move || {
@@ -139,16 +169,19 @@ impl Follow {
                         &pending,
                         reconcile,
                         &worker_saves,
+                        &operation,
                     );
                     worker_saves.gap();
                     repaint.request_repaint();
                     result
                 })
                 .map_err(|error| {
+                    log.result(false);
                     self.failed = true;
                     format!("Could not start PODxt Follow: {error}")
                 })?;
             self.worker = Some(Worker {
+                log: Some(log),
                 device: device.clone(),
                 saves,
                 stop,
@@ -186,6 +219,7 @@ fn listen(
                 Outcome::Changed(Update {
                     buffer,
                     program_target: settled.map(|(_, target)| target),
+                    log: None,
                 })
             });
         }
@@ -266,6 +300,7 @@ fn platform_follow(
     reply_pending: &AtomicBool,
     reconcile: bool,
     saves: &SaveListener,
+    operation: &variax_workbench::session_log::Operation,
 ) -> Result<Outcome, String> {
     use line6_devices::device_lock::{FollowDeviceLock, LockError};
     use std::cell::Cell;
@@ -302,7 +337,7 @@ fn platform_follow(
             reply_pending,
             reconcile,
             saves,
-            |run| with_platform_link(device, lease.rig(), run),
+            |run| with_platform_link(device, lease.rig(), Some(operation), run),
             || lease.cleanup_failed(),
         )?;
         Ok(if yielded.get() || lease.yield_requested() {
@@ -311,8 +346,10 @@ fn platform_follow(
             outcome
         })
     };
-    hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
-        hardware_gates::run_if_unlocked(Gate::CurrentSettingsRead, run)
+    operation.observe_device(|| {
+        hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
+            hardware_gates::run_if_unlocked(Gate::CurrentSettingsRead, run)
+        })
     })
 }
 
@@ -323,6 +360,7 @@ fn platform_follow(
     _reply_pending: &AtomicBool,
     _reconcile: bool,
     _saves: &SaveListener,
+    _operation: &variax_workbench::session_log::Operation,
 ) -> Result<Outcome, String> {
     Ok(Outcome::Stopped)
 }
