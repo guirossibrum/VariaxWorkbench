@@ -30,6 +30,8 @@ const REFRESH_PREREQUISITES: [Gate; 4] = [
 ];
 
 mod native;
+#[cfg(test)]
+mod paired_sweep_fixture;
 
 #[derive(Clone, Copy)]
 struct DownloadRoute {
@@ -791,10 +793,10 @@ fn read_on_companion(
     stop: &Arc<AtomicBool>,
     progress: &Arc<AtomicUsize>,
     acquired: &Option<Arc<AtomicBool>>,
-    _read: ReadLibrary,
 ) -> Option<ReadResult> {
     use crate::editor::detection::variax_companion::{Completed, Operation};
     let companion = attachment.companion.as_ref()?;
+    #[cfg(not(test))]
     let request = attachment.clone();
     let progress = Arc::clone(progress);
     let acquired = acquired.clone();
@@ -803,7 +805,7 @@ fn read_on_companion(
         Some(&attachment.key),
         Operation::Sweep,
         Arc::clone(stop),
-        move |rig, stop, cancelled| {
+        move |rig, _, cancelled| {
             if let Some(acquired) = acquired {
                 acquired.store(true, Ordering::Release);
             }
@@ -811,19 +813,14 @@ fn read_on_companion(
             let (result, cleanup_failed) = read_library_on(rig, &request, &progress, cancelled);
             #[cfg(test)]
             let (result, cleanup_failed) = {
-                let _ = rig;
-                if cancelled() {
-                    (Err("Guitar download cancelled.".into()), false)
-                } else {
-                    let result = _read(&request, stop, &progress);
-                    let failed = result
-                        .as_ref()
-                        .is_ok_and(|capture| capture.release_error.is_some());
-                    (result, failed)
-                }
+                read_sweep_exchange(
+                    rig,
+                    paired_sweep_fixture::Input::default(),
+                    &progress,
+                    cancelled,
+                    paired_sweep_fixture::Input::finish,
+                )
             };
-            #[cfg(not(test))]
-            let _ = stop;
             Completed {
                 result,
                 cleanup_failed,
@@ -870,12 +867,40 @@ fn read_library_on(
     progress: &AtomicUsize,
     cancelled: &dyn Fn() -> bool,
 ) -> (ReadResult, bool) {
+    use variax_workbench::hardware_gates::run_if_unlocked;
+    for gate in REFRESH_PREREQUISITES {
+        if let Err(error) = run_if_unlocked(gate, || Ok(())) {
+            return (Err(error.into()), false);
+        }
+    }
+    if cancelled() {
+        return (
+            Err("Guitar refresh cancelled before opening the attachment.".into()),
+            false,
+        );
+    }
+    match run_if_unlocked(Gate::FullBackupRead, || Ok(native::open(rig, attachment))) {
+        Ok(Ok(link)) => {
+            read_sweep_exchange(rig, link, progress, cancelled, |link| link.finish().err())
+        }
+        Ok(Err(error)) => (Err(error.into()), true),
+        Err(error) => (Err(error.into()), false),
+    }
+}
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+fn read_sweep_exchange<L: line6_devices::session::Link>(
+    rig: &line6_devices::device_lock::DeviceLock,
+    link: L,
+    progress: &AtomicUsize,
+    cancelled: &dyn Fn() -> bool,
+    finish: impl FnOnce(L) -> Option<String>,
+) -> (ReadResult, bool) {
     use line6_devices::{
         family::variax::backup::refresh_library,
         gate::{GatePolicy, Operation},
         session::{Quiet, Session},
     };
-    use variax_workbench::hardware_gates::run_if_unlocked;
 
     struct Policy;
     impl GatePolicy for Policy {
@@ -893,58 +918,41 @@ fn read_library_on(
         }
     }
 
-    let mut cleanup_failed = false;
-    let result = (|| {
-        for gate in REFRESH_PREREQUISITES {
-            run_if_unlocked(gate, || Ok(()))?;
+    let mut log = Quiet;
+    let mut session = Session::new(link, &Policy, &mut log);
+    session.log_packets = false;
+    let result = refresh_library(rig, &mut session, cancelled, |_| {
+        progress.fetch_add(1, Ordering::Relaxed);
+    });
+    let usb_release = finish(session.link);
+    let cleanup_failed;
+    let result = match result {
+        Err(error) => {
+            cleanup_failed = usb_release.is_some()
+                || matches!(
+                    &error,
+                    variax::backup::RefreshError::Incomplete {
+                        release_error: Some(_),
+                        ..
+                    }
+                );
+            Err(read_failure(error, usb_release))
         }
-        run_if_unlocked(Gate::FullBackupRead, || {
-            if cancelled() {
-                return Err("Guitar refresh cancelled before opening the attachment.".into());
-            }
-            let link = native::open(rig, attachment)?;
-            let mut log = Quiet;
-            let mut session = Session::new(link, &Policy, &mut log);
-            session.log_packets = false;
-            let result = refresh_library(rig, &mut session, cancelled, |_| {
-                progress.fetch_add(1, Ordering::Relaxed);
-            });
-            let usb_release = session.link.finish().err();
-            Ok(match result {
-                Err(error) => {
-                    cleanup_failed = usb_release.is_some()
-                        || matches!(
-                            &error,
-                            variax::backup::RefreshError::Incomplete {
-                                release_error: Some(_),
-                                ..
-                            }
-                        );
-                    Err(read_failure(error, usb_release))
-                }
-                Ok(refreshed) => {
-                    let release_error = combine_releases(refreshed.release_error, usb_release);
-                    cleanup_failed = release_error.is_some();
-                    BundleFile::from_refreshed_variax(
-                        refreshed.library,
-                        &refreshed.identified.reply,
-                    )
-                    .map_err(|error| ReadFailure {
-                        diagnostic: cleanup_diagnostic(
-                            &refreshed.restore,
-                            release_error.as_deref(),
-                        ),
-                        message: with_release_error(error, release_error.clone()),
-                    })
-                    .map(|bundle| Capture {
-                        bundle,
-                        restore: refreshed.restore,
-                        release_error,
-                    })
-                }
-            })
-        })?
-    })();
+        Ok(refreshed) => {
+            let release_error = combine_releases(refreshed.release_error, usb_release);
+            cleanup_failed = release_error.is_some();
+            BundleFile::from_refreshed_variax(refreshed.library, &refreshed.identified.reply)
+                .map_err(|error| ReadFailure {
+                    diagnostic: cleanup_diagnostic(&refreshed.restore, release_error.as_deref()),
+                    message: with_release_error(error, release_error.clone()),
+                })
+                .map(|bundle| Capture {
+                    bundle,
+                    restore: refreshed.restore,
+                    release_error,
+                })
+        }
+    };
     (result, cleanup_failed)
 }
 

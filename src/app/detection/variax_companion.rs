@@ -279,3 +279,174 @@ impl Dispatch {
         }
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use line6_devices::device_lock::FollowDeviceLock;
+
+    struct StopOnDrop<'a>(&'a Dispatch);
+
+    impl Drop for StopOnDrop<'_> {
+        fn drop(&mut self) {
+            self.0.stop();
+        }
+    }
+
+    #[test]
+    fn companion_serializes_modes_and_rejects_revoked_generations_and_failed_release() {
+        const CHILD: &str = "VARIAX_TEST_COMPANION_CHILD";
+        const WAIT: Duration = Duration::from_secs(5);
+        if std::env::var_os(CHILD).is_none() {
+            let runtime = tempfile::tempdir().unwrap();
+            let (_, module) = module_path!().split_once("::").unwrap();
+            let exact = format!(
+                "{module}::companion_serializes_modes_and_rejects_revoked_generations_and_failed_release"
+            );
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", &exact])
+                .env(CHILD, runtime.path())
+                .env("XDG_RUNTIME_DIR", runtime.path())
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success()
+                    && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+            );
+            return;
+        }
+        assert_eq!(std::env::var_os(CHILD), std::env::var_os("XDG_RUNTIME_DIR"));
+
+        let lease = FollowDeviceLock::acquire_passive().unwrap();
+        let parent = AttachmentKey {
+            path: "fake-port".into(),
+            address: Some(10),
+            generation: 1,
+            registry_id: None,
+        };
+        let guitar = DeviceKey {
+            attachment: parent.clone(),
+            family_id: "variax",
+            linked_generation: Some(2),
+        };
+        let companion = Dispatch::default();
+        companion.register(Some(guitar.clone()));
+        std::thread::scope(|scope| {
+            let _stop = StopOnDrop(&companion);
+            let runner = scope.spawn(|| companion.serve(&parent, lease.rig(), &|| false));
+            let deadline = std::time::Instant::now() + WAIT;
+            while !companion.owns(&parent) {
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            let (ready, started) = mpsc::channel();
+            let follow_released = Arc::new(AtomicBool::new(false));
+            let mark_released = Arc::clone(&follow_released);
+            let follow = companion
+                .submit(
+                    &parent,
+                    Some(&guitar),
+                    Operation::Follow,
+                    Arc::default(),
+                    move |_, _, stop| {
+                        ready.send(()).unwrap();
+                        while !stop() {
+                            std::thread::yield_now();
+                        }
+                        mark_released.store(true, Ordering::Release);
+                        Completed {
+                            result: (),
+                            cleanup_failed: false,
+                        }
+                    },
+                )
+                .unwrap()
+                .unwrap();
+            started.recv_timeout(WAIT).unwrap();
+
+            let identity = companion
+                .submit(
+                    &parent,
+                    None,
+                    Operation::Identity,
+                    Arc::default(),
+                    |_, _, _| -> Completed<()> {
+                        panic!("identity must leave active Follow alone")
+                    },
+                )
+                .unwrap();
+            assert!(identity.is_none());
+
+            let sweep = companion
+                .submit(
+                    &parent,
+                    Some(&guitar),
+                    Operation::Sweep,
+                    Arc::default(),
+                    move |_, _, _| {
+                        assert!(follow_released.load(Ordering::Acquire));
+                        Completed {
+                            result: (),
+                            cleanup_failed: false,
+                        }
+                    },
+                )
+                .unwrap()
+                .unwrap();
+            follow.recv_timeout(WAIT).unwrap();
+            sweep.recv_timeout(WAIT).unwrap();
+
+            companion.observe_presence(Notice::Disconnected);
+            companion.register(Some(guitar.clone()));
+            assert!(!companion.is_current(&guitar));
+            assert!(
+                companion
+                    .submit(
+                        &parent,
+                        Some(&guitar),
+                        Operation::Follow,
+                        Arc::default(),
+                        |_, _, _| -> Completed<()> { panic!("revoked key is inadmissible") }
+                    )
+                    .is_err()
+            );
+
+            let returning = DeviceKey {
+                linked_generation: Some(3),
+                ..guitar
+            };
+            companion.register(Some(returning.clone()));
+            let failure = companion
+                .submit(
+                    &parent,
+                    Some(&returning),
+                    Operation::Sweep,
+                    Arc::default(),
+                    |_, _, _| Completed {
+                        result: (),
+                        cleanup_failed: true,
+                    },
+                )
+                .unwrap()
+                .unwrap();
+            failure.recv_timeout(WAIT).unwrap();
+            assert!(runner.join().unwrap().is_err());
+            assert!(
+                companion
+                    .submit(
+                        &parent,
+                        Some(&returning),
+                        Operation::Follow,
+                        Arc::default(),
+                        |_, _, _| -> Completed<()> {
+                            panic!("failed cleanup quarantines this attachment")
+                        }
+                    )
+                    .is_err()
+            );
+        });
+    }
+}

@@ -1,0 +1,124 @@
+//! A synthetic interface 1 that only accepts the existing checked sweep wire path.
+use line6_devices::{
+    family::variax::{BANKS, Preset, VariaxRequest},
+    session::{Link, Path, Request},
+};
+use std::time::Duration;
+
+const ORIGINAL: u8 = 85;
+
+pub(super) struct Input {
+    preset: u8,
+    programs: Vec<u8>,
+    banks: usize,
+    reply: Option<Vec<u8>>,
+    elapsed: Duration,
+    session: bool,
+    relay: bool,
+}
+
+impl Default for Input {
+    fn default() -> Self {
+        Self {
+            preset: ORIGINAL,
+            programs: Vec::new(),
+            banks: 0,
+            reply: None,
+            elapsed: Duration::ZERO,
+            session: false,
+            relay: false,
+        }
+    }
+}
+
+impl Input {
+    pub(super) fn finish(self) -> Option<String> {
+        assert!(
+            !self.relay && !self.session,
+            "interface 1 must finish protocol cleanup"
+        );
+        if self.banks == BANKS.len() {
+            let expected: Vec<_> = Preset::all()
+                .map(Preset::program_number)
+                .chain([ORIGINAL])
+                .collect();
+            assert_eq!(self.programs, expected);
+            assert_eq!(self.preset, ORIGINAL);
+            assert!(self.reply.is_none(), "restore response must be consumed");
+        }
+        None
+    }
+
+    fn metadata(&self, second: bool) -> Vec<u8> {
+        let mut raw = [0; 96];
+        if second {
+            raw[95] = self.preset;
+        } else {
+            let name = format!("Preset {}", self.preset);
+            raw[..name.len()].copy_from_slice(name.as_bytes());
+        }
+        let mut reply = vec![0xf0, 0, 1, 0x0c, 7, 4, 0x3c];
+        for word in raw.chunks_exact(3) {
+            let value = u32::from_be_bytes([0, word[0], word[1], word[2]]);
+            reply.extend((0..6).map(|nibble| ((value >> (nibble * 4)) & 15) as u8));
+        }
+        reply.push(0xf7);
+        reply
+    }
+}
+
+impl Link for Input {
+    fn path(&self) -> Path {
+        Path::VariaxViaPodxt
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+        assert!(
+            self.reply.is_none(),
+            "receive the previous reply before writing"
+        );
+        match bytes {
+            bytes if bytes == VariaxRequest::Identity.bytes() => {
+                self.reply = Some(variax_workbench::identity_stage::guitar_reply());
+            }
+            bytes if bytes == VariaxRequest::SessionOn.bytes() => self.session = true,
+            bytes if bytes == VariaxRequest::SessionOff.bytes() => self.session = false,
+            bytes if bytes == VariaxRequest::Metadata1.bytes() => {
+                self.reply = Some(self.metadata(false))
+            }
+            bytes if bytes == VariaxRequest::Metadata2.bytes() => {
+                self.reply = Some(self.metadata(true))
+            }
+            [0xf0, 0, 1, 0x0c, 3, 0x23, state @ (0 | 1), 0xf7] => self.relay = *state == 1,
+            [0xc0, program] => {
+                assert!(self.relay && self.session);
+                self.preset = *program;
+                self.programs.push(*program);
+            }
+            [0xf0, 0, 1, 0x0c, 7, 0] | [0x6d] => {}
+            [0xf7] => {
+                let mut reply = vec![0xf0, 0, 1, 0x0c, 7, 4, 0x6d];
+                reply.extend(BANKS[self.banks].as_bytes());
+                reply.resize(25, 0);
+                reply.push(0xf7);
+                self.reply = Some(reply);
+                self.banks += 1;
+            }
+            _ => panic!("unexpected interface-1 sweep output {bytes:?}"),
+        }
+        Ok(())
+    }
+
+    fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
+        self.elapsed += wait;
+        Ok(self.reply.take())
+    }
+
+    fn elapsed(&self) -> Duration {
+        self.elapsed
+    }
+
+    fn pause(&mut self, duration: Duration) {
+        self.elapsed += duration;
+    }
+}

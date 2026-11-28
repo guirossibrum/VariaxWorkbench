@@ -99,29 +99,27 @@ impl Workbench {
 
     #[cfg(feature = "usb")]
     pub(super) fn defer_paired_variax_follow(&mut self) {
-        let startup_relay = self
+        let relay = self
             .detection
             .as_ref()
-            .and_then(|service| service.linux_paired_relay())
-            .and_then(|attachment| {
-                let row = self
-                    .connection_inventory
-                    .rows
-                    .get(&(attachment.path.clone(), "podxt"))?;
-                let key = row.current.as_ref()?;
-                (key.attachment == *attachment
-                    && row.startup
-                    && matches!(row.sync, Sync::Pending | Sync::Approved | Sync::Running(_)))
-                .then_some(key)
-            });
+            .and_then(|service| service.linux_paired_relay());
+        let waiting = |key: &DeviceKey| {
+            self.connection_inventory
+                .rows
+                .get(&row_key(key))
+                .filter(|row| {
+                    row.current.as_ref() == Some(key)
+                        && matches!(row.sync, Sync::Pending | Sync::Approved | Sync::Running(_))
+                })
+        };
         for entry in &mut self.tabs.entries {
             if let Some(tab) = &mut entry.device {
-                tab.defer_variax_follow = tab
-                    .device
-                    .key
-                    .podxt_upstream()
-                    .as_ref()
-                    .is_some_and(|parent| startup_relay == Some(parent));
+                let key = &tab.device.key;
+                tab.defer_variax_follow = key.podxt_upstream().is_some_and(|parent| {
+                    relay == Some(&parent.attachment)
+                        && (waiting(&parent).is_some_and(|row| row.startup)
+                            || waiting(key).is_some_and(|row| row.auto_variax))
+                });
             }
         }
     }
