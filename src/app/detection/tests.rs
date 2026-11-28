@@ -1249,16 +1249,26 @@ fn verified_scan_and_notice_keep_the_immediate_operation_across_scheduling() {
         .iter()
         .find(|row| row["reason"] == "passive_notice" && row["outcome"] == "observed")
         .unwrap();
-    for cause in [scan, notice] {
-        assert!(
-            rows.iter().any(|row| {
-                row["parent_operation"] == cause["operation"]
-                    && row["stage"] == "verification"
-                    && row["outcome"] == "started"
-            }),
-            "{text}"
-        );
-    }
+    assert!(
+        rows.iter().any(|row| {
+            row["parent_operation"] == scan["operation"]
+                && row["stage"] == "verification"
+                && row["outcome"] == "started"
+        }),
+        "{text}",
+    );
+    let caused = rows
+        .iter()
+        .find(|row| row["caused_by"] == notice["operation"] && row["stage"] == "verification")
+        .unwrap();
+    assert!(
+        rows.iter().any(|row| {
+            row["operation"] == caused["operation"]
+                && row["stage"] == "verification"
+                && row["outcome"] == "verified"
+        }),
+        "{text}",
+    );
     for reason in ["timed_check", "rearmed"] {
         assert!(rows.iter().any(|row| row["reason"] == reason), "{text}");
     }

@@ -348,6 +348,36 @@ enum GuitarIdentity {
     Unverified(FirmwareNotice),
 }
 
+#[derive(Clone)]
+enum VerificationCause {
+    Parent(TraceOperation),
+    Presence(TraceOperation),
+}
+
+impl VerificationCause {
+    fn parent<'a>(
+        cause: Option<&'a Self>,
+        root: Option<&'a TraceOperation>,
+    ) -> Option<&'a TraceOperation> {
+        match cause {
+            Some(Self::Parent(parent)) => Some(parent),
+            _ => root,
+        }
+    }
+
+    fn record_presence(cause: Option<&Self>, trace: &TraceOperation, job: &Job) {
+        if let Some(Self::Presence(presence)) = cause {
+            trace.connection_caused_by(
+                diagnostics::route(&job.attachment, diagnostics::endpoint(job)),
+                ConnectionStage::Verification,
+                ConnectionOutcome::WaitingForVerification,
+                ConnectionReason::PassiveNotice,
+                presence,
+            );
+        }
+    }
+}
+
 struct Bridge {
     queued: Option<JobKind>,
     running: Option<JobKind>,
@@ -366,7 +396,7 @@ struct Bridge {
     driver_unbound: bool,
     mac_pairing_error: Option<String>,
     linux_guitar_watch: Arc<LinuxGuitarWatch>,
-    trace_cause: Option<TraceOperation>,
+    trace_cause: Option<VerificationCause>,
     #[cfg(all(feature = "usb", any(test, target_os = "linux", target_os = "macos")))]
     companion: Arc<variax_companion::Dispatch>,
     #[cfg(all(feature = "usb", any(test, target_os = "linux", target_os = "macos")))]
@@ -838,16 +868,19 @@ impl DetectionService {
 
     fn trace_identity(&self, job: &Job) -> TraceOperation {
         let endpoint = diagnostics::endpoint(job);
-        self.attachments
+        let cause = self
+            .attachments
             .get(&job.attachment.path)
             .filter(|attachment| attachment.key == job.attachment)
             .and_then(|attachment| attachment.bridge.as_ref())
             .and_then(|bridge| bridge.trace_cause.as_ref())
-            .filter(|_| job.kind != JobKind::Listen)
-            .map_or_else(
-                || self.trace_operation(endpoint),
-                |cause| cause.child(endpoint),
-            )
+            .filter(|_| job.kind != JobKind::Listen);
+        let trace = VerificationCause::parent(cause, self.trace_root.as_ref()).map_or_else(
+            || TraceOperation::begin(endpoint),
+            |parent| parent.child(endpoint),
+        );
+        VerificationCause::record_presence(cause, &trace, job);
+        trace
     }
 
     fn usb_id(usb: &UsbDevice) -> UsbId {
@@ -1116,7 +1149,7 @@ impl DetectionService {
                         {
                             bridge.queued = Some(JobKind::Initial);
                             if let Some(trace) = confirmed {
-                                bridge.trace_cause = Some(trace.clone());
+                                bridge.trace_cause = Some(VerificationCause::Parent(trace.clone()));
                             }
                         }
                     }
@@ -1158,7 +1191,8 @@ impl DetectionService {
                         bridge: automatic.then(|| {
                             let mut bridge = Bridge::new(open_candidate && can_identify);
                             if bridge.queued.is_some() {
-                                bridge.trace_cause = confirmed.cloned();
+                                bridge.trace_cause =
+                                    confirmed.cloned().map(VerificationCause::Parent);
                             }
                             bridge
                         }),
@@ -1312,7 +1346,7 @@ impl DetectionService {
                                 && !bridge.suspended
                                 && !bridge.driver_unbound)
                         {
-                            bridge.trace_cause = Some(trace);
+                            bridge.trace_cause = Some(VerificationCause::Presence(trace));
                         }
                     }
                 }
@@ -1354,7 +1388,7 @@ impl DetectionService {
                 bridge.queued = Some(JobKind::DiscoverGuitar);
             }
         }
-        bridge.trace_cause = Some(trace);
+        bridge.trace_cause = Some(VerificationCause::Presence(trace));
         self.rebuild_devices(Scan::Automatic, profiles);
         Some(self.known.values().cloned().collect())
     }
@@ -1386,7 +1420,7 @@ impl DetectionService {
         #[cfg(all(feature = "usb", any(test, target_os = "linux", target_os = "macos")))]
         bridge.companion.cancel_identity();
         bridge.mark_guitar_uncertain();
-        bridge.trace_cause = Some(trace.clone());
+        bridge.trace_cause = Some(VerificationCause::Parent(trace.clone()));
         let route = diagnostics::route(&key.attachment, Endpoint::Variax);
         use line6_devices::family::variax::FollowIdentityMiss;
         let (outcome, reason_for_log) = match reason {
@@ -1568,7 +1602,7 @@ impl DetectionService {
                         ConnectionOutcome::RetryScheduled,
                         ConnectionReason::Rearmed,
                     );
-                    bridge.trace_cause = Some(trace.clone());
+                    bridge.trace_cause = Some(VerificationCause::Parent(trace.clone()));
                 }
                 bridge.complete_linux_poll(&job, outcome, &mut self.generation, now);
             } else {
@@ -1591,7 +1625,7 @@ impl DetectionService {
                     ConnectionOutcome::RetryScheduled,
                     ConnectionReason::Rearmed,
                 );
-                bridge.trace_cause = Some(trace.clone());
+                bridge.trace_cause = Some(VerificationCause::Parent(trace.clone()));
             }
         }
     }
@@ -1748,7 +1782,7 @@ impl DetectionService {
                 // The worker gave back its link or stopped before opening it.
                 // Restart from the last accepted stage without adopting revoked proof.
                 bridge.queued = Some(job.kind);
-                bridge.trace_cause = Some(trace.clone());
+                bridge.trace_cause = Some(VerificationCause::Parent(trace.clone()));
                 diagnostics::reason(
                     trace,
                     &job,
@@ -1961,7 +1995,7 @@ impl DetectionService {
                     ConnectionOutcome::RetryScheduled,
                     ConnectionReason::Rearmed,
                 );
-                bridge.trace_cause = Some(trace.clone());
+                bridge.trace_cause = Some(VerificationCause::Parent(trace.clone()));
             }
             bridge.complete_linux_poll(&job, outcome, &mut self.generation, now);
         }
@@ -2017,10 +2051,12 @@ impl DetectionService {
         #[cfg(not(test))]
         let operation_job = job.clone();
         let companion = Arc::clone(&bridge.companion);
-        let trace = bridge.trace_cause.as_ref().or(trace_root).map_or_else(
+        let cause = bridge.trace_cause.as_ref();
+        let trace = VerificationCause::parent(cause, trace_root).map_or_else(
             || TraceOperation::begin(Endpoint::Variax),
             |root| root.child(Endpoint::Variax),
         );
+        let cause = cause.cloned();
         let worker_trace = trace.clone();
         let trace_job = job.clone();
         let submitted = bridge.companion.submit(
@@ -2029,6 +2065,7 @@ impl DetectionService {
             Operation::Identity,
             Arc::default(),
             move |rig, stop, cancelled| {
+                VerificationCause::record_presence(cause.as_ref(), &worker_trace, &trace_job);
                 diagnostics::started(&worker_trace, &trace_job);
                 let outcome = worker_trace.observe_device(|| {
                     #[cfg(all(target_os = "linux", not(test)))]
