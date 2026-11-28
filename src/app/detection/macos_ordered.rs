@@ -7,7 +7,7 @@ use super::{
     variax_companion::Dispatch,
 };
 use line6_devices::{
-    device_lock::FollowDeviceLock,
+    device_lock::{FollowDeviceLock, LockError},
     transport::usb::macos::{self, interrupt::PodxtInterruptLink},
 };
 use std::{
@@ -35,10 +35,7 @@ pub(super) fn listen(
     });
     match result {
         Ok(outcome) => outcome,
-        Err(error) => {
-            eprintln!("Paired PODxt and Variax USB receiver: {error}");
-            Outcome::Notices(Vec::new())
-        }
+        Err(error) => Outcome::MacListenerUnavailable(error),
     }
 }
 
@@ -55,8 +52,10 @@ fn listen_on(
     ) else {
         return Outcome::Notices(Vec::new());
     };
-    let Ok(rig) = FollowDeviceLock::acquire_passive().map(Arc::new) else {
-        return Outcome::Notices(Vec::new());
+    let rig = match FollowDeviceLock::acquire_passive() {
+        Ok(rig) => Arc::new(rig),
+        Err(LockError::Busy | LockError::BusyHere) => return Outcome::Notices(Vec::new()),
+        Err(error) => return Outcome::MacListenerUnavailable(format!("Rig lease: {error}.")),
     };
     let expected = macos::Attachment {
         path: path.into(),
@@ -69,7 +68,7 @@ fn listen_on(
         }
         Ok(())
     });
-    let link = match link {
+    let mut link = match link {
         Ok(link) => link,
         Err(error) => {
             if error.contains(" Cleanup: ") {
@@ -78,9 +77,21 @@ fn listen_on(
                 eprintln!("Paired PODxt and Variax USB receiver: {error}");
                 return Outcome::ListenerCleanupFailed;
             }
-            return Outcome::Notices(Vec::new());
+            if cancelled() || rig.yield_requested() {
+                return Outcome::Notices(Vec::new());
+            }
+            return Outcome::MacListenerUnavailable(format!("PODxt USB interface 0: {error}"));
         }
     };
+    if let Err(error) = link.arm() {
+        if let Err(cleanup) = finish(link) {
+            pending_reply.store(true, Ordering::Release);
+            rig.cleanup_failed();
+            eprintln!("Paired PODxt and Variax USB receiver: {error} {cleanup}");
+            return Outcome::ListenerCleanupFailed;
+        }
+        return Outcome::MacListenerUnavailable(error);
+    }
     let saves = ingress.begin();
     let receiver = Receiver {
         attachment: &job.attachment,

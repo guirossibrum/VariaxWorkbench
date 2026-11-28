@@ -92,6 +92,11 @@ pub(in crate::editor) enum Outcome {
     Notices(Vec<Notice>),
     ListenerCleanupFailed,
     #[cfg_attr(
+        not(any(test, all(feature = "usb", target_os = "macos"))),
+        allow(dead_code)
+    )]
+    MacListenerUnavailable(String),
+    #[cfg_attr(
         not(any(
             test,
             all(feature = "usb", any(target_os = "linux", target_os = "macos"))

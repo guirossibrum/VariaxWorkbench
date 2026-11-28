@@ -100,6 +100,87 @@ fn cadence_does_not_overlap_an_active_worker_and_quit_waits_for_its_release() {
     );
 }
 
+#[cfg(feature = "usb")]
+#[test]
+fn refused_mac_pair_keeps_diagnostic_and_runs_standalone_identity() {
+    let mut usb = SyntheticSysfs::new();
+    usb.add_device("1-1", 0x0e41, 0x4650, "PODxt Live", &[]);
+    let mut service = DetectionService::new(Box::new(UsbFixture(
+        usb,
+        Rc::new(Cell::new(InventoryState::Ready)),
+        Some(30),
+    )));
+    let start = Instant::now();
+    let profiles = super::super::registry::DEVICE_PROFILES;
+    service
+        .refresh_at(Scan::Confirmed, profiles, start)
+        .unwrap();
+    let key = service.attachment_key("1-1");
+    service.apply_outcome(
+        Job {
+            attachment: key.clone(),
+            kind: JobKind::Initial,
+        },
+        Outcome::Finished {
+            pod_firmware: Some("3.01"),
+            guitar: Guitar::Silent,
+        },
+        start,
+    );
+
+    let refusal = "PODxt USB interface 0: claim refused by macOS.";
+    service.worker = Some(
+        Worker::start(
+            Job {
+                attachment: key.clone(),
+                kind: JobKind::Listen,
+            },
+            move |_, _| Outcome::MacListenerUnavailable(refusal.into()),
+        )
+        .unwrap(),
+    );
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !service.worker.as_ref().unwrap().finished() {
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    service.finish_worker(start);
+    let bridge = service.bridge_mut(&key).unwrap();
+    assert_eq!(bridge.mac_pairing_error.as_deref(), Some(refusal));
+    assert_eq!(bridge.queued, Some(JobKind::DiscoverGuitar));
+    assert!(!bridge.suspended);
+
+    service.identify = Some(|job, _| {
+        assert_eq!(job.kind, JobKind::DiscoverGuitar);
+        Outcome::Finished {
+            pod_firmware: None,
+            guitar: Guitar::Verified("3.10"),
+        }
+    });
+    let retry = start + Duration::from_secs(1);
+    service.start_queued(retry);
+    while !service.worker.as_ref().unwrap().finished() {
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    let devices = service
+        .refresh_at(Scan::Confirmed, profiles, retry)
+        .unwrap();
+    let pod = devices
+        .iter()
+        .find(|device| device.key.family_id == "podxt")
+        .unwrap();
+    assert!(pod.guitar_status.as_deref().unwrap().contains(refusal));
+    assert!(pod.variax_companion.is_none());
+    assert!(
+        devices
+            .iter()
+            .any(|device| device.support == DeviceSupport::Verified("3.10"))
+    );
+    service.start_queued(retry + Duration::from_secs(1));
+    assert!(service.worker.is_none());
+}
+
 #[test]
 fn revoked_mac_discovery_resumes_at_the_interrupted_stage_after_release() {
     let mut recovered = Vec::new();

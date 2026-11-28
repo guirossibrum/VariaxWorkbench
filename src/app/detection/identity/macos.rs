@@ -110,11 +110,8 @@ fn identify_on<L: Link>(
                 Err(error) => return failed(None, error),
             }
         }
-        JobKind::DiscoverGuitar | JobKind::RefreshGuitar => None,
-        JobKind::VerifyGuitarOnReturn
-        | JobKind::ReattachGuitarDriver
-        | JobKind::Listen
-        | JobKind::PollLinuxGuitar => {
+        JobKind::DiscoverGuitar | JobKind::RefreshGuitar | JobKind::VerifyGuitarOnReturn => None,
+        JobKind::ReattachGuitarDriver | JobKind::Listen | JobKind::PollLinuxGuitar => {
             return finished(
                 None,
                 Guitar::Unavailable("Unsupported macOS identity action.".into()),

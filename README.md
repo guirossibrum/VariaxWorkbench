@@ -33,9 +33,9 @@ Earlier captures from floating windows using test presets with device discovery 
   editor also uses it to offer standard pickup positions offline.
 - **PODxt editor.** Verified connections open on the playing tone, with saved
   channels beside the stage. Verified edits are retained as per-channel session
-  drafts. Channel switches play the saved tone. Linux can reuse downloaded
-  settings while the same receiver covers the library, with an addressed check
-  when that evidence expires. Offline, the editor opens a remembered library backup
+  drafts. Channel switches play the saved tone. The paired Linux and macOS USB
+  routes can reuse downloaded settings while the same receiver covers the
+  library, with an addressed check when that evidence expires. Offline, the editor opens a remembered library backup
   or a labelled default. Edit amp, cab, and effect settings and save copies.
   Open Tone Locker to browse local files and the PODxt Live tones and setup
   banks side by side, including imported library backups offline. On a supported
@@ -45,9 +45,12 @@ Earlier captures from floating windows using test presets with device discovery 
   rest is kept as is. There is no HD editor page or device support yet.
 - **Device connection.** Linux detection and device tabs have been tested on
   the Variax 600 and PODxt Live. Startup downloads verified device libraries
-  automatically. The linked guitar waits for the PODxt download, then
-  temporarily switches presets during its read. Open a completed device’s
-  editor while the other download continues in the movable connection window.
+  automatically. A verified paired relay can find a guitar connected later,
+  download its library, and reuse that library after a verified return in the
+  same session. The guitar temporarily switches presets during its first
+  download. The paired macOS workflow awaits owner-run verification. Open a
+  completed device’s editor while the other download continues in the movable
+  connection window.
   Home lists verified devices with actions to open or reopen their editors.
   Offline editing is available from the splash and from Home.
 - **Session diagnostics.** Open Help → Diagnostics to see the current session

@@ -481,7 +481,16 @@ impl LivePanel {
                 && tab.device.support == detection::DeviceSupport::Verified("3.01")
         });
         let key = verified.map(|tab| &tab.device.key);
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let ordered = verified.filter(|tab| {
+            tab.device.key.attachment.usb_registry_id().is_none()
+                || tab.device.variax_companion.is_some()
+        });
         if self.device.as_ref() == key {
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            {
+                self.editor.ordered_ingress = ordered.map(|_| Arc::clone(&self.save_ingress));
+            }
             if let Some(program) = verified.and_then(|tab| tab.device.podxt_program)
                 && let Some(target) = Location::new(BankKind::Tones, u16::from(program.channel))
                 && self
@@ -516,7 +525,7 @@ impl LivePanel {
             verified.map_or_else(Arc::default, |tab| Arc::clone(&tab.device.podxt_saves));
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
-            self.editor.ordered_ingress = verified.map(|_| Arc::clone(&self.save_ingress));
+            self.editor.ordered_ingress = ordered.map(|_| Arc::clone(&self.save_ingress));
         }
         if let Some(tab) = verified {
             self.editor.reply_pending = Arc::clone(&tab.device.podxt_reply_pending);
@@ -881,14 +890,15 @@ impl LivePanel {
                 ctx.request_repaint_after(remaining);
             }
         }
-        match self.follow.poll(
-            self.device
-                .as_ref()
-                .filter(|_| eligible && self.editor.ordered_ingress.is_none()),
-            &self.save_ingress,
-            &self.editor.reply_pending,
-            ctx,
-        ) {
+        let passive = self.device.as_ref().filter(|_| eligible);
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let passive = passive.filter(|device| {
+            device.attachment.usb_registry_id().is_none() || self.editor.ordered_ingress.is_none()
+        });
+        match self
+            .follow
+            .poll(passive, &self.save_ingress, &self.editor.reply_pending, ctx)
+        {
             Ok(Some(update)) => {
                 self.reveal_playing |= update.program_target.is_some();
                 if let Some(device) = &self.device {

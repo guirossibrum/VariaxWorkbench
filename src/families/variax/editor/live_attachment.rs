@@ -116,7 +116,14 @@ impl Attachment {
 
 impl PartialEq for Attachment {
     fn eq(&self, other: &Self) -> bool {
-        self.key == other.key
+        if self.key != other.key {
+            return false;
+        }
+        #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+        if self.key.attachment.usb_registry_id().is_some() {
+            return self.companion.is_some() == other.companion.is_some();
+        }
+        true
     }
 }
 

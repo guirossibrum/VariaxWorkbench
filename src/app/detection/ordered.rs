@@ -556,6 +556,12 @@ impl Receiver<'_> {
                     session.receive_gap();
                     break (Some((work.run)(None).0), admission);
                 }
+                if work.monitor_input
+                    && let Err(error) = self.check_pending_interrupts(&mut session, false)
+                {
+                    session.receive_gap();
+                    break (Some((work.run)(None).0), Err(error));
+                }
                 observe.passive.set(false);
                 let (complete, retain) = (work.run)(Some((&mut session, self.saves)));
                 // A revoked attachment cannot publish an otherwise good result.
@@ -566,6 +572,10 @@ impl Receiver<'_> {
                 };
                 if !retain || continuity.is_err() {
                     break (Some(complete), continuity);
+                }
+                if let Err(error) = self.check_pending_interrupts(&mut session, true) {
+                    session.receive_gap();
+                    break (Some(complete), Err(error));
                 }
                 if stopping()
                     || !self.saves.covers_stream()
@@ -623,6 +633,33 @@ impl Receiver<'_> {
             continuity,
             observe.presence.into_inner(),
         )
+    }
+
+    fn check_pending_interrupts(
+        &self,
+        session: &mut MidiSession<'_, '_>,
+        confirming: bool,
+    ) -> Result<(), String> {
+        if self.attachment.usb_registry_id().is_none() {
+            return Ok(());
+        }
+        // Darwin has a pending native transfer rather than an ALSA loss
+        // counter. Deliver ready completions through the same observer before
+        // admitting work or publishing proof from a retained exchange.
+        for _ in 0..8 {
+            match session.poll(Duration::from_millis(1))? {
+                None if !session.has_partial_sysex() => return Ok(()),
+                Some(events) if events.iter().any(unsolicited_tone) => {
+                    self.pending_reply.store(true, Ordering::Release);
+                    return Err("An unsolicited PODxt tone reply arrived.".into());
+                }
+                Some(events) if confirming && events.iter().any(|event| {
+                    matches!(event, Event::Short(message) if message[0] & 0xf0 == 0xc0)
+                }) => return Err("The PODxt channel changed before confirmation.".into()),
+                _ => {}
+            }
+        }
+        Err("PODxt USB receive coverage could not catch up before confirmation.".into())
     }
 
     fn release<L>(

@@ -32,6 +32,15 @@ impl PodxtInterruptLink {
         })
     }
 
+    /// Arm interface 0 before admitting companion or editor work.
+    pub fn arm(&mut self) -> Result<(), String> {
+        match self.receiver.arm() {
+            Ok(true) => Ok(()),
+            Ok(false) => Err("PODxt USB interrupt coverage has ended.".into()),
+            Err(reason) => Err(reason.to_string()),
+        }
+    }
+
     /// Wait up to the scheduler budget. A deadline leaves the transfer active.
     pub fn poll(&mut self, wait: Duration) -> Ingress {
         match self.receiver.poll(wait) {
@@ -68,11 +77,8 @@ impl Link for PodxtInterruptLink {
     }
 
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
-        match self.receiver.arm() {
-            Ok(true) => self.receiver.backend.link().write_usb_packets(bytes),
-            Ok(false) => Err("PODxt USB interrupt coverage has ended.".into()),
-            Err(reason) => Err(reason.to_string()),
-        }
+        self.arm()?;
+        self.receiver.backend.link().write_usb_packets(bytes)
     }
 
     fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {

@@ -358,6 +358,7 @@ struct Bridge {
     running_guitar_invalidated: bool,
     suspended: bool,
     driver_unbound: bool,
+    mac_pairing_error: Option<String>,
     linux_guitar_watch: Arc<LinuxGuitarWatch>,
     #[cfg(all(feature = "usb", any(test, target_os = "linux", target_os = "macos")))]
     companion: Arc<variax_companion::Dispatch>,
@@ -387,6 +388,7 @@ impl Bridge {
             running_guitar_invalidated: false,
             suspended: false,
             driver_unbound: false,
+            mac_pairing_error: None,
             linux_guitar_watch: Arc::default(),
             #[cfg(all(feature = "usb", any(test, target_os = "linux", target_os = "macos")))]
             companion: Arc::default(),
@@ -470,7 +472,9 @@ impl Bridge {
             }
         }
         match outcome {
-            Outcome::Notices(_) | Outcome::ListenerCleanupFailed => {
+            Outcome::Notices(_)
+            | Outcome::ListenerCleanupFailed
+            | Outcome::MacListenerUnavailable(_) => {
                 unreachable!("listener results have their own dispatch")
             }
             Outcome::Deferred | Outcome::OtherProcessBusy => {
@@ -689,7 +693,18 @@ impl Bridge {
         {
             label.push_str(&format!(" · last verified Variax 600 {firmware}"));
         }
+        if mac && let Some(error) = &self.mac_pairing_error {
+            label.push_str(" · Paired USB unavailable. Using standalone checked USB. ");
+            label.push_str(error);
+        }
         label
+    }
+
+    fn mac_listener_unavailable(&mut self, error: String) {
+        self.mac_pairing_error = Some(error);
+        if self.guitar.is_none() && self.queued.is_none() && !self.suspended {
+            self.queued = Some(JobKind::DiscoverGuitar);
+        }
     }
 }
 
@@ -1142,13 +1157,24 @@ impl DetectionService {
         if !self.known.contains_key(key) {
             return None;
         }
+        let ordered = key.attachment.registry_id.is_none();
+        #[cfg(all(feature = "usb", any(test, target_os = "linux", target_os = "macos")))]
+        let ordered = ordered || self.mac_paired_relay() == Some(&key.attachment);
         let generation = key.linked_generation?;
         let bridge = self.bridge_mut(&key.attachment)?;
         if !matches!(bridge.guitar, Some((linked, GuitarIdentity::Verified(_))) if linked == generation)
         {
             return None;
         }
-        bridge.observe_notice(Notice::Disconnected);
+        if ordered {
+            bridge.observe_notice(Notice::Disconnected);
+        } else {
+            bridge.guitar = None;
+            bridge.status = "disconnected".into();
+            if bridge.can_refresh() {
+                bridge.queued = Some(JobKind::DiscoverGuitar);
+            }
+        }
         self.rebuild_devices(Scan::Automatic, profiles);
         Some(self.known.values().cloned().collect())
     }
@@ -1285,6 +1311,15 @@ impl DetectionService {
             Outcome::Notices(notices) => {
                 if !revoked && !quitting {
                     self.apply_linux_notices(&job.attachment, notices);
+                }
+                return false;
+            }
+            Outcome::MacListenerUnavailable(error) => {
+                if !revoked
+                    && !quitting
+                    && let Some(bridge) = self.bridge_mut(&job.attachment)
+                {
+                    bridge.mac_listener_unavailable(error);
                 }
                 return false;
             }
@@ -1511,7 +1546,7 @@ impl DetectionService {
                 .companion,
         );
         let job = Job {
-            attachment: key,
+            attachment: key.clone(),
             kind: JobKind::Listen,
         };
         self.next_mac_identity = Some(now + MAC_DISCOVERY_INTERVAL);
@@ -1521,7 +1556,12 @@ impl DetectionService {
         }) {
             Ok(worker) => self.worker = Some(worker),
             Err(error) => {
-                eprintln!("Could not start paired PODxt and Variax USB receiver: {error}")
+                if let Some(bridge) = self.bridge_mut(&key) {
+                    bridge.mac_listener_unavailable(format!(
+                        "Could not start paired USB worker: {error}."
+                    ));
+                }
+                return false;
             }
         }
         true
@@ -1982,6 +2022,7 @@ fn mac_companion_eligible(attachment: &Attachment, bridge: &Bridge) -> bool {
     attachment.open_candidate
         && bridge.pod == Some("3.01")
         && !bridge.suspended
+        && bridge.mac_pairing_error.is_none()
         && (!cfg!(test) || bridge.companion.owns(&attachment.key))
 }
 
