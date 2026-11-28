@@ -97,7 +97,7 @@ fn identify_on<L: Link>(
             let pod = super::pod::identify_macos_startup(&mut link, cancel);
             if let Err(error) = finish(&mut link) {
                 eprintln!("PODxt Live interface 0 cleanup: {error}");
-                return finished(None, Guitar::CleanupFailed);
+                return Outcome::PodIdentityReleaseFailed;
             }
             match pod {
                 Ok(Some(identity)) => {

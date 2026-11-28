@@ -98,6 +98,11 @@ pub(in crate::editor) enum Outcome {
     Notices(Vec<Notice>),
     ListenerCleanupFailed,
     #[cfg_attr(
+        not(all(feature = "usb", any(test, target_os = "linux", target_os = "macos"))),
+        allow(dead_code)
+    )]
+    PodIdentityReleaseFailed,
+    #[cfg_attr(
         not(any(test, all(feature = "usb", target_os = "macos"))),
         allow(dead_code)
     )]
@@ -492,16 +497,24 @@ mod live {
                 return Outcome::Deferred;
             };
             let result = run_if_unlocked(Gate::DeviceCheckCurrentSettingsRead, || {
-                let mut link = RawMidiLink::open_device(
+                let link = RawMidiLink::open_device(
                     PODXT_LIVE_MIDI.device_node(card.index),
                     PODXT_LIVE_MIDI.path,
                 )?;
-                super::pod::identify(&mut link, cancel)
+                Ok(super::pod::identify_and_finish(link, cancel, |link| {
+                    link.finish()
+                }))
             });
             match result {
-                Ok(None) => Some(BRIDGE_VERSION),
-                Ok(Some(notice)) => return Outcome::UnverifiedPod(notice),
-                Err(error) => return unavailable(format!("PODxt Live identity: {error}")),
+                Ok(Ok(None)) => Some(BRIDGE_VERSION),
+                Ok(Ok(Some(notice))) => return Outcome::UnverifiedPod(notice),
+                Ok(Err(super::pod::CheckedIdentityError::Release(error))) => {
+                    eprintln!("PODxt Live identity release: {error}");
+                    return Outcome::PodIdentityReleaseFailed;
+                }
+                Ok(Err(super::pod::CheckedIdentityError::Exchange(error))) | Err(error) => {
+                    return unavailable(format!("PODxt Live identity: {error}"));
+                }
             }
         } else {
             None
@@ -601,9 +614,9 @@ mod pod {
     use line6_devices::identity::Identity;
     #[cfg(any(test, target_os = "linux"))]
     use line6_devices::midi::Event;
-    #[cfg(any(test, target_os = "linux"))]
-    use line6_devices::session::POLL;
     use line6_devices::session::{Link, Quiet, Session};
+    #[cfg(any(test, target_os = "linux"))]
+    use line6_devices::session::{Outcome as TransportOutcome, POLL, ReplyKind};
     #[cfg(any(test, target_os = "linux"))]
     use std::time::Duration;
     use variax_workbench::hardware_gates::{Gate, is_locked};
@@ -640,10 +653,24 @@ mod pod {
     }
 
     #[cfg(any(test, target_os = "linux"))]
-    pub(super) fn identify(
-        link: impl Link,
+    pub(super) enum CheckedIdentityError {
+        Exchange(String),
+        Release(String),
+    }
+
+    #[cfg(any(test, target_os = "linux"))]
+    pub(super) fn identify_and_finish<L: Link, E: std::fmt::Display>(
+        mut link: L,
         cancel: &AtomicBool,
-    ) -> Result<Option<FirmwareNotice>, String> {
+        finish: impl FnOnce(L) -> Result<(), E>,
+    ) -> Result<Option<FirmwareNotice>, CheckedIdentityError> {
+        let result = identify(&mut link, cancel);
+        finish(link).map_err(|error| CheckedIdentityError::Release(error.to_string()))?;
+        result.map_err(CheckedIdentityError::Exchange)
+    }
+
+    #[cfg(any(test, target_os = "linux"))]
+    fn identify(link: impl Link, cancel: &AtomicBool) -> Result<Option<FirmwareNotice>, String> {
         identify_with_policy(link, cancel, &IdentityOnly)
     }
 
@@ -658,7 +685,8 @@ mod pod {
         session.listen(Duration::from_millis(200))?;
         check_cancel(cancel)?;
         session.send(PodxtRequest::Identity)?;
-        let until = session.link.elapsed() + IDENTITY_WINDOW;
+        let sent = session.link.elapsed();
+        let until = sent + IDENTITY_WINDOW;
         let mut identity = None;
         while let Some(remaining) = until
             .checked_sub(session.link.elapsed())
@@ -671,13 +699,28 @@ mod pod {
                         && let Some(reply) = Identity::parse(&frame)
                         && identity.replace(reply).is_some()
                     {
+                        session.observe_reply(
+                            TransportOutcome::Rejected,
+                            Some(ReplyKind::Identity),
+                            Some(session.link.elapsed() - sent),
+                        );
                         return Err("More than one PODxt identity answered.".into());
                     }
                 }
             }
         }
         check_cancel(cancel)?;
-        let reply = identity.ok_or("No PODxt identity answered.")?;
+        let elapsed = Some(session.link.elapsed() - sent);
+        let Some(reply) = identity else {
+            let outcome = if session.has_partial_sysex() {
+                TransportOutcome::Incomplete
+            } else {
+                TransportOutcome::Timeout
+            };
+            session.observe_reply(outcome, None, elapsed);
+            return Err("No PODxt identity answered.".into());
+        };
+        session.observe_reply(TransportOutcome::Reply, Some(ReplyKind::Identity), elapsed);
         Ok(FirmwareNotice::podxt(&reply))
     }
 
@@ -742,6 +785,103 @@ mod pod {
                 assert_eq!(
                     matches!(identify(&mut link, &AtomicBool::new(false)), Ok(None)),
                     verified
+                );
+                assert_eq!(link.writes, [REQUEST]);
+            }
+        }
+
+        #[test]
+        fn checked_identity_finishes_once_after_success_timeout_or_cancellation() {
+            for (replies, cancelled, release_fails) in [
+                (vec![bridge_reply()], false, false),
+                (vec![bridge_reply()], false, true),
+                (vec![], false, false),
+                (vec![], true, false),
+            ] {
+                let result = identify_and_finish(
+                    FakeMidi {
+                        replies,
+                        ..Default::default()
+                    },
+                    &AtomicBool::new(cancelled),
+                    |link| {
+                        if cancelled {
+                            assert!(link.writes.is_empty());
+                        } else {
+                            assert_eq!(link.writes, [REQUEST]);
+                        }
+                        if release_fails {
+                            Err("scripted close failure")
+                        } else {
+                            Ok(())
+                        }
+                    },
+                );
+                match result {
+                    Ok(None) => assert!(!cancelled && !release_fails),
+                    Err(CheckedIdentityError::Release(error)) => {
+                        assert!(release_fails);
+                        assert_eq!(error, "scripted close failure");
+                    }
+                    Err(CheckedIdentityError::Exchange(error)) => {
+                        assert!(!release_fails);
+                        assert_eq!(error == "No PODxt identity answered.", !cancelled);
+                    }
+                    Ok(Some(_)) => panic!("unexpected identity"),
+                }
+            }
+        }
+
+        #[test]
+        fn identity_reply_window_reports_a_terminal_fact_for_the_only_request() {
+            use line6_devices::session::{Stage, with_observer};
+            use std::{cell::RefCell, rc::Rc};
+            for (replies, expected, reply) in [
+                (vec![], TransportOutcome::Timeout, None),
+                (vec![vec![0xf0, 0x7e]], TransportOutcome::Incomplete, None),
+                (
+                    vec![bridge_reply()],
+                    TransportOutcome::Reply,
+                    Some(ReplyKind::Identity),
+                ),
+                (
+                    vec![bridge_reply(), bridge_reply()],
+                    TransportOutcome::Rejected,
+                    Some(ReplyKind::Identity),
+                ),
+            ] {
+                let exchange = Rc::new(RefCell::new(Vec::new()));
+                let observed = exchange.clone();
+                let mut link = FakeMidi {
+                    replies,
+                    ..Default::default()
+                };
+                let _ = with_observer(
+                    Rc::new(move |event| {
+                        if event.stage == Stage::WaitForReply
+                            || (event.stage == Stage::Send
+                                && event.outcome == TransportOutcome::Sent)
+                        {
+                            observed.borrow_mut().push(event);
+                        }
+                    }),
+                    || identify(&mut link, &AtomicBool::new(false)),
+                );
+                let facts = exchange.borrow();
+                let [send, terminal] = facts.as_slice() else {
+                    panic!("expected one send and one reply outcome, got {facts:?}");
+                };
+                assert_eq!(send.stage, Stage::Send);
+                assert_eq!(terminal.stage, Stage::WaitForReply);
+                assert_eq!(terminal.request, Some(Operation::PodxtIdentity));
+                assert!(send.sequence.is_some());
+                assert_eq!(terminal.sequence, send.sequence);
+                assert_eq!(terminal.outcome, expected);
+                assert_eq!(terminal.reply_kind, reply);
+                assert!(
+                    terminal
+                        .duration
+                        .is_some_and(|elapsed| elapsed <= IDENTITY_WINDOW)
                 );
                 assert_eq!(link.writes, [REQUEST]);
             }

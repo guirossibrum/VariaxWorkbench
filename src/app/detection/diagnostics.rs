@@ -33,10 +33,8 @@ fn verification(
     outcome: ConnectionOutcome,
     reason: Option<ConnectionReason>,
 ) {
-    // macOS PODxt verification can use the paired receiver or standalone
-    // USB. Its actual open and exchanges report the selected route.
-    let route = if endpoint == Endpoint::Podxt && job.attachment.usb_registry_id().is_some() {
-        ConnectionRoute::Unspecified
+    let route = if job.kind == JobKind::Listen && job.attachment.usb_registry_id().is_some() {
+        ConnectionRoute::MacPodxtInterrupt
     } else {
         route(&job.attachment, endpoint)
     };
@@ -67,7 +65,7 @@ pub(super) fn result(trace: &Operation, job: &Job, outcome: &Outcome) {
                     (Status::Busy, Some(Reason::RouteBusy))
                 }
                 Outcome::MacCancelled { .. } => (Status::Cancelled, None),
-                Outcome::ListenerCleanupFailed => {
+                Outcome::ListenerCleanupFailed | Outcome::PodIdentityReleaseFailed => {
                     (Status::CleanupFailed, Some(Reason::CleanupFailed))
                 }
                 Outcome::MacListenerUnavailable(_) => (Status::Unavailable, None),

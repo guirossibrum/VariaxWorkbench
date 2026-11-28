@@ -412,7 +412,10 @@ fn open_verified_port(
         Ok(())
     })();
     if let Err(failure) = verified {
-        let cleanup = checked_close(device.clone(), port, close).err();
+        let cleanup = observe_boundary(RouteClass::LinuxPodxtRawMidi, Stage::Release, || {
+            checked_close(device.clone(), port, close)
+        })
+        .err();
         return Err(error(failure, cleanup));
     }
 
