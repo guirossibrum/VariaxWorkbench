@@ -195,7 +195,7 @@ impl VariaxEditor {
             } else {
                 self.apply_change(|p| p.set_parameter(WIRING, id, 1, selected))
             };
-            diagnostics::action(
+            self.record_edit(
                 EditorAction::ParameterNumber {
                     slot: WIRING,
                     parameter: id,

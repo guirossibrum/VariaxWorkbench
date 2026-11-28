@@ -1,4 +1,4 @@
-use super::diagnostics::{self, Disposition, EditorAction, NumberEdit, NumericGesture};
+use super::diagnostics::{Disposition, EditorAction, NumberEdit, NumericGesture};
 use super::{
     Color32, Rect, TUNING, VariaxEditor, egui,
     guitar::STRINGS,
@@ -122,7 +122,7 @@ impl VariaxEditor {
                     .filter(|value| value.is_finite())
             });
             let outcome = self.apply_change(|preset| set_tuning_values(preset, DETUNE, 1, [0; 6]));
-            diagnostics::action(
+            self.record_edit(
                 EditorAction::ResetDetune {
                     old,
                     new: [0.0; 6],

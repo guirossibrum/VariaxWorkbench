@@ -265,19 +265,40 @@ fn slider_frames_log_each_value_and_keep_preview_coalescing() {
     drop(guard);
     let json = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
     assert!(!json.contains(root.path().to_str().unwrap()));
-    let rows: Vec<_> = json
+    let records: Vec<_> = json
         .lines()
         .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .collect();
+    let rows: Vec<_> = records
+        .iter()
         .filter(|row| row["action"]["id"] == "string_level")
         .collect();
     assert_eq!(rows.len(), values.len() - 1);
     for (row, pair) in rows.iter().zip(values.windows(2)) {
-        assert_eq!(row["operation"], serde_json::to_value(trace.id()).unwrap());
+        assert_eq!(
+            row["parent_operation"],
+            serde_json::to_value(trace.id()).unwrap()
+        );
         assert_eq!(row["action"]["string"], 0);
         assert_eq!(row["action"]["old"], f64::from(pair[0]));
         assert_eq!(row["action"]["new"], f64::from(pair[1]));
         assert_eq!(row["action"]["input"], "pointer");
         assert_eq!(row["disposition"], "queued");
+    }
+    for (i, row) in rows.iter().enumerate() {
+        let results: Vec<_> = records
+            .iter()
+            .filter(|r| r["operation"] == row["operation"] && r["action"]["id"] == "string_preview")
+            .map(|r| r["disposition"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            results,
+            if i + 1 == rows.len() {
+                vec!["accepted", "applied"]
+            } else {
+                vec!["coalesced"]
+            }
+        );
     }
 }
 

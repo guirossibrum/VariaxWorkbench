@@ -32,9 +32,17 @@ struct Wire {
     pauses: Vec<Duration>,
     upload_ended: Option<Duration>,
     store_delays: Vec<Duration>,
+    whole_packets: bool,
 }
 
 impl Wire {
+    fn for_recording() -> Self {
+        Self {
+            whole_packets: true,
+            ..Self::default()
+        }
+    }
+
     fn send(&mut self, bytes: &[u8]) {
         self.reply(bytes, &[]);
     }
@@ -142,7 +150,9 @@ impl Link for Wire {
             self.store_delays
                 .push(self.time - self.upload_ended.take().expect("full upload"));
         }
-        self.inbox.extend(response.chunks(16).map(<[u8]>::to_vec));
+        let packet = if self.whole_packets { usize::MAX } else { 16 };
+        self.inbox
+            .extend(response.chunks(packet).map(<[u8]>::to_vec));
         Ok(())
     }
 
@@ -482,4 +492,119 @@ fn unmatched_post_store_read_stops_the_batch() {
             .unwrap()
             .contains("acknowledged; read-back failed")
     );
+}
+
+/// Maps the normal editor's model to synthetic images so requests can be
+/// compared byte for byte without requiring a rendering oracle or hardware.
+pub(in crate::editor::variax_panel) struct CheckedWireDevice;
+
+impl super::super::live_edit::EditBufferDevice for CheckedWireDevice {
+    fn send(
+        &self,
+        _: &super::super::live_attachment::Attachment,
+        _: &PresetFile,
+        previous: Option<&Previous>,
+        cancel: &AtomicBool,
+    ) -> Result<Image, String> {
+        let mut wire = Wire::for_recording();
+        let download = if let Some(previous) = previous {
+            assert_eq!(*previous.image, image(1));
+            assert!(!previous.tuning_transition);
+            let next = image(102);
+            let mut verified = next;
+            verified[3273..].copy_from_slice(&previous.image[3273..]);
+            wire.read_buffer(&image(1));
+            wire.send(BRIDGE_ON);
+            wire.wrapped(&[0x2a, 1]);
+            wire.difference();
+            wire.close_edit();
+            wire.read_buffer(&verified);
+            next
+        } else {
+            let first = image(1);
+            wire.send(BRIDGE_ON);
+            wire.send(&guitar(&[0x2a, 1]));
+            wire.upload(&first);
+            wire.send(&guitar(&[0x2a, 0]));
+            wire.send(BRIDGE_OFF);
+            wire.read_buffer(&first);
+            first
+        };
+        let result = send_on(
+            &mut Session::new(&mut wire, &EditOnly, &mut Quiet),
+            NAME,
+            &download,
+            None,
+            previous,
+            cancel,
+        );
+        assert!(wire.expected.is_empty() && wire.inbox.is_empty());
+        result
+    }
+
+    fn recall(
+        &self,
+        _: &super::super::live_attachment::Attachment,
+        _: &Recall,
+        _: &AtomicBool,
+    ) -> Result<Option<Image>, String> {
+        panic!("the fixture does not admit saved recall")
+    }
+
+    fn get(
+        &self,
+        _: &super::super::live_attachment::Attachment,
+        cancel: &AtomicBool,
+    ) -> Result<(PresetFile, Image), String> {
+        let mut wire = Wire::for_recording();
+        wire.read_buffer(&image(1));
+        let result = get_on(&mut Session::new(&mut wire, &EditOnly, &mut Quiet), cancel);
+        assert!(wire.expected.is_empty() && wire.inbox.is_empty());
+        result
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(in crate::editor::variax_panel) fn checked_sync_wire(
+    action: super::super::device_sync::Action,
+    targets: &[Target],
+    cancel: &AtomicBool,
+) -> Report {
+    use super::super::device_sync::Action;
+    assert_eq!(targets.len(), 1);
+    assert_eq!(
+        (targets[0].position.bank(), targets[0].position.slot()),
+        (2, 1)
+    );
+    let backup = image(3);
+    let mut wire = Wire::for_recording();
+    wire.read_selected(&backup, Some(68));
+    let stores = match action {
+        Action::ReadUnmodified => None,
+        Action::Sync => {
+            let candidate = image(1);
+            assert_eq!(targets[0].model.name(), NAME);
+            wire.store(13, &candidate, true);
+            wire.read_selected(&procedures::expected_stored_image(&candidate), Some(68));
+            Some([StoreImages { candidate, backup }])
+        }
+        _ => panic!("only Sync and Read Unmodified belong to this fixture"),
+    };
+    let report = sync_on(
+        &mut Session::new(&mut wire, &LibraryOnly, &mut Quiet),
+        targets,
+        stores.as_ref().map(|images| images.as_slice()),
+        cancel,
+        |_| {},
+    );
+    assert!(wire.expected.is_empty() && wire.inbox.is_empty());
+    assert_eq!(
+        wire.store_delays,
+        if stores.is_some() {
+            vec![Duration::from_millis(100)]
+        } else {
+            vec![]
+        },
+    );
+    report
 }

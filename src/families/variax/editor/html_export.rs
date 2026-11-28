@@ -33,36 +33,39 @@ impl VariaxEditor {
                 name: "Variax Model List.html".into(),
                 extension: "html".into(),
             };
-            let completion = EditorAction::PickerResult { command };
-            let callback_trace = trace.clone();
-            let started =
-                services.request_picker::<Self>(ui.ctx(), request, move |editor, path, _| {
-                    let Some(path) = path else {
-                        callback_trace.variax_editor(completion, Disposition::Cancelled);
-                        return;
-                    };
-                    let path = if path
-                        .extension()
-                        .is_some_and(|extension| extension.eq_ignore_ascii_case("htm"))
-                    {
-                        path
-                    } else {
-                        super::slot_files::with_file_extension(path, "html")
-                    };
-                    let result = save_new(&path, html.as_bytes());
-                    callback_trace
-                        .variax_editor(completion, diagnostics::applied_or_failed(result.is_ok()));
-                    match result {
-                        Ok(()) => {
-                            editor.error = None;
-                            editor.status = format!("Exported model list to {}", path.display());
+            Self::with_operation(&trace, || {
+                diagnostics::request_picker(
+                    services,
+                    ui.ctx(),
+                    request,
+                    command,
+                    move |editor, path, _| {
+                        let Some(path) = path else {
+                            return Disposition::Cancelled;
+                        };
+                        let path = if path
+                            .extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("htm"))
+                        {
+                            path
+                        } else {
+                            super::slot_files::with_file_extension(path, "html")
+                        };
+                        match save_new(&path, html.as_bytes()) {
+                            Ok(()) => {
+                                editor.error = None;
+                                editor.status =
+                                    format!("Exported model list to {}", path.display());
+                                Disposition::Applied
+                            }
+                            Err(error) => {
+                                editor.error = Some(error);
+                                Disposition::Failed
+                            }
                         }
-                        Err(error) => editor.error = Some(error),
-                    }
-                });
-            if !started {
-                trace.variax_editor(completion, Disposition::Blocked);
-            }
+                    },
+                );
+            });
         }
         clicked.is_some()
     }
@@ -296,18 +299,22 @@ mod tests {
             .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
             .filter(|row| row["action"]["command"] == "export_html")
             .collect();
-        assert_eq!(rows.len(), 6);
-        for (pair, outcome) in
-            rows.as_chunks::<2>()
+        assert_eq!(rows.len(), 9);
+        for (group, outcome) in
+            rows.as_chunks::<3>()
                 .0
                 .iter()
                 .zip(["cancelled", "failed", "applied"])
         {
-            assert_eq!(pair[0]["action"]["id"], "command");
-            assert_eq!(pair[0]["action"]["input"], "pointer");
-            assert_eq!(pair[1]["action"]["id"], "picker_result");
-            assert_eq!(pair[1]["disposition"], outcome);
-            assert_eq!(pair[0]["operation"], pair[1]["operation"]);
+            let [intent, admission, completion] = group;
+            assert_eq!(intent["action"]["id"], "command");
+            assert_eq!(intent["action"]["input"], "pointer");
+            assert_eq!(admission["action"]["id"], "picker_admission");
+            assert_eq!(admission["disposition"], "accepted");
+            assert_eq!(completion["action"]["id"], "picker_result");
+            assert_eq!(completion["disposition"], outcome);
+            assert_eq!(intent["operation"], admission["operation"]);
+            assert_eq!(intent["operation"], completion["operation"]);
         }
 
         let html = fs::read_to_string(output.with_extension("html")).unwrap();

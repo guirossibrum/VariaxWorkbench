@@ -1,3 +1,4 @@
+use super::diagnostics::{self, EditorAction, NumericGesture, WidgetInput};
 use super::{BODY, PICKUP1, PICKUP2, Tab, VariaxEditor, egui};
 use std::sync::Arc;
 use variax_workbench::ui::{
@@ -159,6 +160,7 @@ impl VariaxEditor {
                     {
                         document.begin_gesture();
                         self.drag_origin = Some(slot);
+                        self.body_edit_trace = Some(diagnostics::begin());
                     }
                 }
                 BodyEvent::Moved { index, inches } => {
@@ -173,7 +175,17 @@ impl VariaxEditor {
                 BodyEvent::PickupToggled { index } => {
                     let slot = images[index].0;
                     if self.can_edit(slot, None) {
-                        self.set_pickup_enabled(slot, !sprites[index].enabled);
+                        let old = sprites[index].enabled;
+                        let outcome = self.set_pickup_enabled(slot, !old);
+                        self.record_edit(
+                            EditorAction::ModelEnabled {
+                                slot,
+                                old,
+                                new: !old,
+                                input: WidgetInput::Pointer,
+                            },
+                            outcome,
+                        );
                     }
                     self.tab = Tab::Pickups;
                 }
@@ -185,12 +197,30 @@ impl VariaxEditor {
     }
 
     fn apply_body_drag(&mut self, slot: u32, parameter: u32, value: f32) {
-        if self.drag_origin == Some(slot) && self.float(slot, parameter) != Some(value) {
-            self.change(|preset| preset.set_parameter(slot, parameter, 1, value.to_bits()));
+        let old = self.float(slot, parameter);
+        if self.drag_origin == Some(slot)
+            && old != Some(value)
+            && let Some(trace) = self.body_edit_trace.clone()
+        {
+            let outcome = self
+                .apply_change(|preset| preset.set_parameter(slot, parameter, 1, value.to_bits()));
+            self.record_preset_edit(
+                &trace,
+                EditorAction::ParameterNumber {
+                    slot,
+                    parameter,
+                    old,
+                    new: value,
+                    gesture: NumericGesture::Slider,
+                    input: WidgetInput::Pointer,
+                },
+                outcome,
+            );
         }
     }
 
     fn finish_body_drag(&mut self) {
+        self.body_edit_trace = None;
         if self.drag_origin.take().is_some()
             && let Some(document) = &mut self.document
         {

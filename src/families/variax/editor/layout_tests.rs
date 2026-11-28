@@ -312,6 +312,8 @@ fn inspector_exposes_initial_and_final_controls_at_both_densities() {
                 output
             };
 
+            let capture = super::diagnostics::TestCapture::open();
+            let test_log = capture.activate();
             let output = click(&mut app, bounds(&output, "Pickups").center());
             bounds(&output, "Pickup 2");
             bounds(&output, "Enabled");
@@ -367,6 +369,30 @@ fn inspector_exposes_initial_and_final_controls_at_both_densities() {
             bounds(&output, "Volume knob");
             assert_eq!(app.variax().workspace_cards, Some((body, inspector)));
             assert_eq!(app.variax().workspace_tuning, tuning);
+            drop(test_log);
+            let (_, records) = capture.finish();
+            for tab in ["pickups", "controls"] {
+                assert!(records.iter().any(|r| r["action"]["id"] == "inspector"
+                    && r["action"]["new"] == tab
+                    && r["action"]["input"] == "pointer"));
+            }
+            let phase = records
+                .iter()
+                .find(|r| {
+                    r["action"]["id"] == "parameter_switch" && r["action"]["parameter"] == 0x200002
+                })
+                .unwrap();
+            assert_eq!(phase["action"]["slot"], super::PICKUP2);
+            assert_eq!(phase["action"]["old"], phase_before != 0);
+            assert_eq!(phase["action"]["new"], phase_after != 0);
+            assert_eq!(phase["disposition"], "applied");
+            assert!(
+                records
+                    .iter()
+                    .any(|r| r["action"]["id"] == "auto_select_controls"
+                        && r["action"]["old"] == auto_before
+                        && r["action"]["new"] != auto_before)
+            );
         }
     }
 }
@@ -812,6 +838,8 @@ fn imported_nonfinite_trim_fits_and_resets_only_on_request() {
                 assert_eq!(app.variax().float(SYSTEM, TRIM).unwrap().to_bits(), bits);
                 assert_eq!(bytes(&app), original);
                 visible(&output, &caption);
+                let capture = super::diagnostics::TestCapture::open();
+                let test_log = capture.activate();
                 let output = click(&mut app, visible(&output, RESET));
                 assert_eq!(bytes(&app), reset);
                 assert!(app.variax().dirty());
@@ -825,6 +853,17 @@ fn imported_nonfinite_trim_fits_and_resets_only_on_request() {
                 click(&mut app, visible(&output, "Redo"));
                 assert_eq!(bytes(&app), reset);
                 assert_eq!(fs::read(&path).unwrap(), original);
+                drop(test_log);
+                let (_, records) = capture.finish();
+                let numeric: Vec<_> = records
+                    .iter()
+                    .filter(|r| r["action"]["id"] == "parameter_number")
+                    .collect();
+                assert_eq!(numeric.len(), 1);
+                assert!(numeric[0]["action"]["old"].is_null());
+                assert_eq!(numeric[0]["action"]["new"], -20.);
+                assert_eq!(numeric[0]["action"]["gesture"], "reset");
+                assert_eq!(numeric[0]["disposition"], "applied");
             }
         }
     }

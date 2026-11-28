@@ -9,6 +9,7 @@ pub(super) struct SlotReplacement {
     selection: (usize, usize),
     previous_name: String,
     model: PresetFile,
+    trace: diagnostics::Operation,
 }
 
 impl VariaxEditor {
@@ -54,12 +55,20 @@ impl VariaxEditor {
                                 self.slot_file_buttons.insert("save-model", save.rect);
                                 self.slot_file_buttons.insert("replace-slot", replace.rect);
                             }
-                            if diagnostics::button(&save, Command::SaveSlot) {
-                                self.save_slot_model(ui.ctx(), services);
+                            if let Some(trace) =
+                                diagnostics::command_button(&save, Command::SaveSlot)
+                            {
+                                Self::with_operation(&trace, || {
+                                    self.save_slot_model(ui.ctx(), services)
+                                });
                                 ui.close();
                             }
-                            if diagnostics::button(&replace, Command::ReplaceSlot) {
-                                self.choose_slot_replacement(ui.ctx(), services);
+                            if let Some(trace) =
+                                diagnostics::command_button(&replace, Command::ReplaceSlot)
+                            {
+                                Self::with_operation(&trace, || {
+                                    self.choose_slot_replacement(ui.ctx(), services)
+                                });
                                 ui.close();
                             }
                             #[cfg(feature = "usb")]
@@ -149,16 +158,23 @@ impl VariaxEditor {
                 self.slot_file_buttons.insert("place-file", place.rect);
                 self.slot_file_buttons.insert("return-library", back.rect);
             }
-            if diagnostics::button(&place, Command::PlaceModel) {
-                self.place_open_file();
+            if let Some(trace) = diagnostics::command_button(&place, Command::PlaceModel) {
+                let outcome = self.place_open_file();
+                trace.variax_editor(
+                    EditorAction::CommandResult {
+                        command: Command::PlaceModel,
+                    },
+                    outcome,
+                );
             }
-            if diagnostics::button(&back, Command::ReturnToLibrary) {
-                if self.dirty() {
-                    self.pending =
-                        Some(super::GuitarPending::Open(super::OpenDestination::Library));
-                } else {
-                    self.return_to_library();
-                }
+            if let Some(trace) = diagnostics::command_button(&back, Command::ReturnToLibrary) {
+                Self::with_operation(&trace, || {
+                    if self.dirty() {
+                        self.pend(super::GuitarPending::Open(super::OpenDestination::Library));
+                    } else {
+                        self.return_to_library();
+                    }
+                });
             }
         });
     }
@@ -222,23 +238,27 @@ impl VariaxEditor {
         }
     }
 
-    fn place_open_file(&mut self) {
+    fn place_open_file(&mut self) -> Disposition {
         let Some(model) = self
             .document
             .as_ref()
             .and_then(EditorDocument::selected_preset)
         else {
-            return;
+            return Disposition::Blocked;
         };
         let Some(library) = &mut self.parked_library else {
-            return;
+            return Disposition::Blocked;
         };
         match library.document.replace_slot_model(model.clone()) {
             Ok(()) => {
-                self.return_to_library();
+                self.restore_parked_library();
                 self.status = "Model placed in the library. Not sent to guitar.".into();
+                Disposition::Applied
             }
-            Err(error) => self.error = Some(error),
+            Err(error) => {
+                self.error = Some(error);
+                Disposition::Failed
+            }
         }
     }
 
@@ -337,6 +357,7 @@ impl VariaxEditor {
                     selection,
                     previous_name: previous.name().to_owned(),
                     model,
+                    trace: diagnostics::begin(),
                 });
             }
             Err(error) => self.error = Some(error),
@@ -352,6 +373,17 @@ impl VariaxEditor {
         let _ = services;
         let Some(replacement) = self.slot_replacement.take() else {
             return;
+        };
+        let trace = replacement.trace.clone();
+        let decide = |decision, input, outcome| {
+            trace.variax_editor(
+                EditorAction::Decision {
+                    dialog: Dialog::SlotReplacement,
+                    decision,
+                    input,
+                },
+                outcome,
+            );
         };
         let (_, slot) = replacement.selection;
         let prompt = egui::Modal::new(egui::Id::new("variax-replace-slot")).show(ctx, |ui| {
@@ -372,18 +404,15 @@ impl VariaxEditor {
                     services.prompt_buttons.insert("confirm-slot", confirm.rect);
                 }
                 (
-                    diagnostics::decision(&cancel, Dialog::SlotReplacement, Decision::Cancel),
+                    variax_workbench::ui::interaction::button_input(&cancel),
                     variax_workbench::ui::interaction::button_input(&confirm),
                 )
             })
             .inner
         });
         let (cancel, confirm) = prompt.inner;
-        if cancel {
-            return;
-        }
-        if let Some(input) = diagnostics::modal_dismissal(&prompt) {
-            diagnostics::decision_input(Dialog::SlotReplacement, Decision::Cancel, input);
+        if let Some(input) = cancel.or_else(|| diagnostics::modal_dismissal(&prompt)) {
+            decide(Decision::Cancel, input, Disposition::Cancelled);
             return;
         }
         let Some(input) = confirm else {
@@ -396,22 +425,17 @@ impl VariaxEditor {
             .as_mut()
             .filter(|document| document.selection() == Some(replacement.selection))
         else {
-            diagnostics::decision_outcome(
-                Dialog::SlotReplacement,
-                Decision::Confirm,
-                input,
-                Disposition::Blocked,
-            );
+            decide(Decision::Confirm, input, Disposition::Blocked);
             self.error = Some("The selected slot changed. Choose the replacement again.".into());
             return;
         };
         let result = document.replace_slot_model(replacement.model);
-        diagnostics::decision_outcome(
-            Dialog::SlotReplacement,
-            Decision::Confirm,
+        let outcome = diagnostics::applied_or_failed(result.is_ok());
+        let action = EditorAction::Decision {
+            dialog: Dialog::SlotReplacement,
+            decision: Decision::Confirm,
             input,
-            diagnostics::applied_or_failed(result.is_ok()),
-        );
+        };
         match result {
             Ok(()) => {
                 self.status = format!(
@@ -425,6 +449,7 @@ impl VariaxEditor {
             }
             Err(error) => self.error = Some(error),
         }
+        self.record_preset_edit(&trace, action, outcome);
     }
 }
 
@@ -640,6 +665,8 @@ mod tests {
             ..Default::default()
         });
 
+        let capture = diagnostics::TestCapture::open();
+        let test_log = capture.activate();
         click_slot_action(&ctx, &mut app, "replace-slot");
         assert!(!app.has_prompt());
         for error in [
@@ -670,6 +697,34 @@ mod tests {
         assert_eq!(document.preset().as_bytes(), replacement.as_bytes());
         assert!(document.slot_is_dirty(0, 1));
         let changed = document.as_bytes().to_vec();
+        drop(test_log);
+        let (text, records) = capture.finish();
+        assert!(!text.contains("individual FORM") && !text.contains(dir.path().to_str().unwrap()));
+        let results: Vec<_> = records
+            .iter()
+            .filter(|r| {
+                r["action"]["id"] == "picker_result" && r["action"]["command"] == "replace_slot"
+            })
+            .map(|r| r["disposition"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            results,
+            [
+                "cancelled",
+                "failed",
+                "failed",
+                "failed",
+                "failed",
+                "accepted",
+                "accepted"
+            ]
+        );
+        let decisions: Vec<_> = records
+            .iter()
+            .filter(|r| r["action"]["dialog"] == "slot_replacement")
+            .map(|r| r["disposition"].as_str().unwrap())
+            .collect();
+        assert_eq!(decisions, ["cancelled", "applied"]);
         let old_bank = BundleFile::parse(before.clone()).unwrap();
         let new_bank = BundleFile::parse(changed.clone()).unwrap();
         for (bank, (old, new)) in old_bank.banks().iter().zip(new_bank.banks()).enumerate() {
@@ -737,7 +792,21 @@ fn opening_then_placing_a_file_uses_the_existing_position_and_one_undo_step() {
     assert_eq!(parked.as_bytes(), original);
     assert_eq!(parked.selection(), Some((1, 2)));
 
-    tests::click_slot_action(&ctx, &mut app, "place-file");
+    let capture = diagnostics::TestCapture::open();
+    diagnostics::with_log(&capture.log, || {
+        tests::click_slot_action(&ctx, &mut app, "place-file")
+    });
+    let (_, records) = capture.finish();
+    let place: Vec<_> = records
+        .iter()
+        .filter(|r| r["action"]["command"] == "place_model")
+        .collect();
+    assert_eq!(place.len(), 2);
+    assert_eq!(place[0]["action"]["input"], "pointer");
+    assert_eq!(place[1]["action"]["id"], "command_result");
+    assert_eq!(place[1]["disposition"], "applied");
+    assert_eq!(place[1]["operation"], place[0]["operation"]);
+
     let editor = app.variax();
     let document = editor.document.as_ref().unwrap();
     assert_eq!(editor.source_path.as_deref(), Some(library.as_path()));

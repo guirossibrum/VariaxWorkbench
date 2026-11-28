@@ -918,27 +918,36 @@ impl VariaxEditor {
                 .as_ref()
                 .is_none_or(|library| !library.document.is_dirty());
         let open = ui.add_enabled(available, egui::Button::new("Open downloaded library…"));
-        if diagnostics::button(&open, Command::OpenDownloadedLibrary) {
-            if FamilyTab::dirty(self) {
-                self.pending = Some(GuitarPending::Open(OpenDestination::Download));
-            } else {
-                self.open_download();
-            }
+        if let Some(trace) = diagnostics::command_button(&open, Command::OpenDownloadedLibrary) {
+            Self::with_operation(&trace, || {
+                if FamilyTab::dirty(self) {
+                    self.pend(GuitarPending::Open(OpenDestination::Download));
+                } else {
+                    self.open_download();
+                }
+            });
         }
     }
 
     pub(super) fn open_download(&mut self) {
-        if let Some(download) = &self.refresh.latest_download {
+        let outcome = if let Some(download) = &self.refresh.latest_download {
             match download.document() {
                 Ok(document) => {
                     let origin = download.origin();
                     self.adopt_document(document, None);
                     self.library_origin = Some(origin);
                     self.status = "Opened the downloaded Variax library.".into();
+                    Disposition::Applied
                 }
-                Err(error) => self.error = Some(error),
+                Err(error) => {
+                    self.error = Some(error);
+                    Disposition::Failed
+                }
             }
-        }
+        } else {
+            Disposition::Blocked
+        };
+        diagnostics::command_result(Command::OpenDownloadedLibrary, outcome);
     }
 }
 

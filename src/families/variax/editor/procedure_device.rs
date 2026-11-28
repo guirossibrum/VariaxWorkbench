@@ -154,6 +154,15 @@ fn sync_on<L: Link>(
     report
 }
 
+fn get_on<L: Link>(
+    session: &mut Session<L>,
+    cancel: &AtomicBool,
+) -> Result<(PresetFile, Image), String> {
+    let words = procedures::read_buffer(session, || cancel.load(Ordering::Relaxed), |_| Ok(()))?;
+    let image = procedures::pack(&words);
+    Ok((decode_model(&image)?, image))
+}
+
 #[cfg(any(target_os = "linux", test))]
 mod rendering {
     use line6_devices::family::variax::procedures::Image;
@@ -563,13 +572,7 @@ mod linux {
             cancel: &AtomicBool,
         ) -> Result<(PresetFile, Image), String> {
             session(attachment, cancel, Mode::BufferRead, |session| {
-                let words = procedures::read_buffer(
-                    session,
-                    || cancel.load(Ordering::Relaxed),
-                    |_| Ok(()),
-                )?;
-                let image = procedures::pack(&words);
-                Ok((decode_model(&image)?, image))
+                get_on(session, cancel)
             })
         }
     }
@@ -579,4 +582,4 @@ mod linux {
 pub(super) use linux::{EditorDevice, sync};
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

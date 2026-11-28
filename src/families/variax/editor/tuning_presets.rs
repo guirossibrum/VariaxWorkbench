@@ -163,6 +163,7 @@ enum Prompt {
     Name {
         value: String,
         focus: bool,
+        changed: bool,
     },
     Confirm {
         name: String,
@@ -258,9 +259,14 @@ impl VariaxEditor {
             }
             dialog.prompt = match std::mem::take(&mut dialog.prompt) {
                 Prompt::Browse => return self.browse_tunings(ui, &mut dialog),
-                Prompt::Name { mut value, focus } => {
+                Prompt::Name {
+                    mut value,
+                    focus,
+                    mut changed,
+                } => {
                     ui.label("Tuning name");
                     let response = ui.text_edit_singleline(&mut value);
+                    changed |= response.changed();
                     if focus {
                         response.request_focus();
                     }
@@ -278,6 +284,9 @@ impl VariaxEditor {
                         .inner;
                     if let Some(input) = cancel {
                         diagnostics::decision_input(Dialog::TuningPresets, Decision::Cancel, input);
+                        if changed {
+                            diagnostics::text_cancelled(diagnostics::TextField::TuningName, input);
+                        }
                         dialog.error = None;
                         Prompt::Browse
                     } else if let Some(input) =
@@ -306,6 +315,7 @@ impl VariaxEditor {
                                 Prompt::Name {
                                     value,
                                     focus: false,
+                                    changed,
                                 }
                             }
                         }
@@ -313,6 +323,7 @@ impl VariaxEditor {
                         Prompt::Name {
                             value,
                             focus: false,
+                            changed,
                         }
                     }
                 }
@@ -363,6 +374,9 @@ impl VariaxEditor {
         if modal.inner {
             if let Some(input) = diagnostics::modal_dismissal(&modal) {
                 diagnostics::decision_input(Dialog::TuningPresets, Decision::Cancel, input);
+                if matches!(dialog.prompt, Prompt::Name { changed: true, .. }) {
+                    diagnostics::text_cancelled(diagnostics::TextField::TuningName, input);
+                }
             } else {
                 self.tuning_dialog = Some(dialog);
             }
@@ -455,7 +469,14 @@ impl VariaxEditor {
             } else {
                 Disposition::Blocked
             };
-            diagnostics::decision_outcome(Dialog::TuningPresets, Decision::Load, input, outcome);
+            self.record_edit(
+                EditorAction::Decision {
+                    dialog: Dialog::TuningPresets,
+                    decision: Decision::Load,
+                    input,
+                },
+                outcome,
+            );
         }
         if let Some(input) = self.tuning_button(ui, "Save Current Tuning", dialog.library.is_some())
         {
@@ -467,6 +488,7 @@ impl VariaxEditor {
                     .unwrap_or_default()
                     .into(),
                 focus: true,
+                changed: false,
             };
         }
         if let Some(input) =
@@ -647,6 +669,8 @@ mod tests {
             assert!(app.has_prompt());
         }
 
+        let capture = diagnostics::TestCapture::open();
+        let test_log = capture.activate();
         let dir = tempfile::tempdir().unwrap();
         let prefs = dir.path().join("editor-preferences.txt");
         let directory = dir.path().join("tuning-presets");
@@ -726,5 +750,39 @@ mod tests {
         assert!(directory.join("2.json").is_file());
         click(&ctx, &mut app, "Done");
         assert!(!app.has_prompt());
+        drop(test_log);
+        let (text, records) = capture.finish();
+        assert!(!text.contains("Test tuning"));
+        let actual: Vec<_> = records
+            .iter()
+            .filter(|r| r["action"]["dialog"] == "tuning_presets")
+            .map(|r| {
+                (
+                    r["action"]["decision"].as_str().unwrap(),
+                    r["disposition"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            actual,
+            [
+                ("add", "accepted"),
+                ("save", "accepted"),
+                ("acknowledge", "accepted"),
+                ("load", "applied"),
+                ("acknowledge", "accepted"),
+                ("add", "accepted"),
+                ("save", "accepted"),
+                ("cancel", "cancelled"),
+                ("add", "accepted"),
+                ("save", "accepted"),
+                ("save", "applied"),
+                ("delete", "accepted"),
+                ("cancel", "cancelled"),
+                ("delete", "accepted"),
+                ("delete", "applied"),
+                ("acknowledge", "accepted"),
+            ]
+        );
     }
 }

@@ -60,6 +60,14 @@ enum NewFileContents {
 }
 
 impl NewFile {
+    pub(super) fn command(&self) -> Command {
+        match self.contents {
+            NewFileContents::Template(kind) => kind.diagnostic_command(),
+            #[cfg(feature = "usb")]
+            NewFileContents::Backup(_) => Command::ConvertLibraryBackup,
+        }
+    }
+
     fn is_model(&self) -> bool {
         matches!(self.contents, NewFileContents::Template(FileKind::Model))
     }
@@ -78,6 +86,7 @@ pub(super) struct BankRename {
     name: String,
     error: Option<String>,
     focus: bool,
+    changed: bool,
 }
 
 impl VariaxEditor {
@@ -88,9 +97,13 @@ impl VariaxEditor {
                 let response = ui.button(label);
                 #[cfg(test)]
                 self.new_file_buttons.insert(label, response.rect);
-                if diagnostics::button(&response, kind.diagnostic_command()) {
+                if let Some(trace) =
+                    diagnostics::command_button(&response, kind.diagnostic_command())
+                {
                     ui.close();
-                    Self::choose_new_file(kind, ui.ctx(), services);
+                    Self::with_operation(&trace, || {
+                        Self::choose_new_file(kind, ui.ctx(), services)
+                    });
                 }
             }
             #[cfg(feature = "usb")]
@@ -100,9 +113,11 @@ impl VariaxEditor {
                 let response = ui.button(label);
                 #[cfg(test)]
                 self.new_file_buttons.insert(label, response.rect);
-                if diagnostics::button(&response, Command::ConvertLibraryBackup) {
+                if let Some(trace) =
+                    diagnostics::command_button(&response, Command::ConvertLibraryBackup)
+                {
                     ui.close();
-                    self.choose_backup_file(ui.ctx(), services);
+                    Self::with_operation(&trace, || self.choose_backup_file(ui.ctx(), services));
                 }
             }
         });
@@ -145,7 +160,7 @@ impl VariaxEditor {
         if std::fs::symlink_metadata(path).is_err() {
             return false;
         }
-        self.new_model_collision = Some(path.to_owned());
+        self.new_model_collision = Some((path.to_owned(), diagnostics::begin()));
         self.error = None;
         true
     }
@@ -155,9 +170,20 @@ impl VariaxEditor {
         ctx: &egui::Context,
         services: &mut EditorServices<'_>,
     ) {
-        let Some(path) = &self.new_model_collision else {
+        let Some((path, trace)) = self.new_model_collision.clone() else {
             return;
         };
+        Self::with_operation(&trace, || {
+            self.new_model_collision_prompt(ctx, services, &path)
+        });
+    }
+
+    fn new_model_collision_prompt(
+        &mut self,
+        ctx: &egui::Context,
+        services: &mut EditorServices<'_>,
+        path: &Path,
+    ) {
         let modal = egui::Modal::new(egui::Id::new("variax-new-model-collision")).show(ctx, |ui| {
             ui.heading("Model filename already in use");
             ui.label(path.display().to_string());
@@ -198,11 +224,12 @@ impl VariaxEditor {
     #[cfg(feature = "usb")]
     fn choose_backup_file(&mut self, ctx: &egui::Context, services: &mut EditorServices<'_>) {
         let completion_ctx = ctx.clone();
-        diagnostics::request_picker(
+        diagnostics::request_picker_stage(
             services,
             ctx,
             PickRequest::Folder,
             Command::ConvertLibraryBackup,
+            diagnostics::PickerStage::BackupSource,
             move |editor, directory, services| {
                 let Some(directory) = directory else {
                     return Disposition::Cancelled;
@@ -218,11 +245,12 @@ impl VariaxEditor {
                     name: "Variax backup.vwb".into(),
                     extension: "vwb".into(),
                 };
-                let started = diagnostics::request_picker(
+                let started = diagnostics::request_picker_stage(
                     services,
                     &completion_ctx,
                     request,
                     Command::ConvertLibraryBackup,
+                    diagnostics::PickerStage::BackupDestination,
                     move |editor, path, _| {
                         let Some(path) = path else {
                             return Disposition::Cancelled;
@@ -252,6 +280,7 @@ impl VariaxEditor {
         }
         self.new_file = Some(pending);
         if self.dirty() {
+            self.pending_trace = Some(diagnostics::begin());
             Disposition::Accepted
         } else {
             self.create_pending_file()
@@ -262,6 +291,7 @@ impl VariaxEditor {
         let Some(pending) = self.new_file.take() else {
             return Disposition::NoOp;
         };
+        let command = pending.command();
         let is_model = pending.is_model();
         let requested = pending.path.clone();
         let result = (|| -> Result<_, String> {
@@ -285,7 +315,7 @@ impl VariaxEditor {
             save_new(&path, document.as_bytes())?;
             Ok((document, path, status))
         })();
-        match result {
+        let outcome = match result {
             Ok((document, path, status)) => {
                 self.adopt_document(document, Some(&path));
                 self.status = status;
@@ -298,7 +328,9 @@ impl VariaxEditor {
                 self.error = Some(error);
                 Disposition::Failed
             }
-        }
+        };
+        diagnostics::command_result(command, outcome);
+        outcome
     }
 
     pub(super) fn rename_bank_button(&mut self, ui: &mut egui::Ui, available: bool) -> bool {
@@ -323,6 +355,7 @@ impl VariaxEditor {
                 name: current.name.clone(),
                 error: None,
                 focus: true,
+                changed: false,
             });
         }
         response.clicked()
@@ -342,6 +375,7 @@ impl VariaxEditor {
             ui.heading("Rename bank or folder");
             ui.label("Use up to 18 printable ASCII characters.");
             let response = ui.text_edit_singleline(&mut draft.name);
+            draft.changed |= response.changed();
             if draft.focus {
                 response.request_focus();
                 draft.focus = false;
@@ -376,6 +410,9 @@ impl VariaxEditor {
         let (cancel, rename) = modal.inner;
         if let Some(input) = cancel.or_else(|| diagnostics::modal_dismissal(&modal)) {
             diagnostics::decision_input(Dialog::BankRename, Decision::Cancel, input);
+            if draft.changed {
+                diagnostics::text_cancelled(diagnostics::TextField::BankName, input);
+            }
             return;
         }
         if let Some(input) = rename {
@@ -788,6 +825,8 @@ mod tests {
             ..Default::default()
         });
 
+        let capture = diagnostics::TestCapture::open();
+        let test_log = capture.activate();
         const COMMAND: &str = "Open backup folder as .vwb…";
         choose_file(&ctx, &mut app, COMMAND);
         assert!(app.variax().error.as_deref().unwrap().contains("59 of 60"));
@@ -829,6 +868,36 @@ mod tests {
         assert!(app.variax().status.contains("live knob"));
         assert!(!app.variax().dirty());
         assert_eq!(synthetic_backup::snapshot(&source), before);
+        drop(test_log);
+        let (text, records) = capture.finish();
+        assert!(!text.contains(root.path().to_str().unwrap()));
+        let conversions: Vec<_> = records
+            .iter()
+            .filter(|r| r["action"]["command"] == "convert_library_backup")
+            .collect();
+        let applied = conversions
+            .iter()
+            .find(|r| r["action"]["id"] == "command_result" && r["disposition"] == "applied")
+            .unwrap();
+        let operation = &applied["operation"];
+        for stage in ["backup_source", "backup_destination"] {
+            for id in ["picker_admission", "picker_result"] {
+                assert!(conversions.iter().any(|r| &r["operation"] == operation
+                    && r["action"]["stage"] == stage
+                    && r["action"]["id"] == id
+                    && r["disposition"] == "accepted"));
+            }
+        }
+        assert!(
+            records
+                .iter()
+                .any(|r| &r["operation"] == operation && r["action"]["decision"] == "discard")
+        );
+        assert!(
+            conversions
+                .iter()
+                .any(|r| r["action"]["id"] == "command_result" && r["disposition"] == "cancelled")
+        );
     }
 
     #[test]
@@ -854,6 +923,8 @@ mod tests {
         let (ctx, mut app) = app();
         app.variax_mut().open_example();
         let original = app.variax().document.as_ref().unwrap().as_bytes().to_vec();
+        let capture = diagnostics::TestCapture::open();
+        let test_log = capture.activate();
         click(&ctx, &mut app, "Library actions");
         click(&ctx, &mut app, "Rename bank…");
         replace_text(&ctx, &mut app, "Too long 1234567890");
@@ -873,5 +944,16 @@ mod tests {
         assert_eq!(app.variax().document.as_ref().unwrap().as_bytes(), original);
         app.variax_mut().redo();
         assert_eq!(app.variax().document.as_ref().unwrap().as_bytes(), edited);
+        drop(test_log);
+        let (text, records) = capture.finish();
+        assert!(!text.contains("Too long") && !text.contains("123456789012345678"));
+        let dispositions: Vec<_> = records
+            .iter()
+            .filter(|r| {
+                r["action"]["dialog"] == "bank_rename" && r["action"]["decision"] == "confirm"
+            })
+            .map(|r| r["disposition"].as_str().unwrap())
+            .collect();
+        assert_eq!(dispositions, ["failed", "applied"]);
     }
 }

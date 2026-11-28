@@ -38,7 +38,7 @@ fn store_approved() -> bool {
 }
 
 enum Command {
-    Preview([f32; 6]),
+    Preview([f32; 6], Option<Operation>),
     Store,
 }
 
@@ -119,10 +119,24 @@ fn run_dialog(edit: &mut impl EditSession, io: &WorkerIo, can_store: bool) -> Re
             break;
         }
         match command {
-            Command::Preview(values) => {
-                let levels = original.with_workbench_levels(values)?;
-                if levels != verified {
+            Command::Preview(values, trace) => {
+                let mut apply = || -> Result<Disposition, String> {
+                    let levels = original.with_workbench_levels(values)?;
+                    if levels == verified {
+                        return Ok(Disposition::NoOp);
+                    }
                     verified = edit.set_ram(levels)?;
+                    Ok(Disposition::Applied)
+                };
+                if let Some(trace) = trace {
+                    let result = trace.observe_device(apply);
+                    trace.variax_editor(
+                        EditorAction::StringPreview,
+                        *result.as_ref().unwrap_or(&Disposition::Failed),
+                    );
+                    result?;
+                } else {
+                    apply()?;
                 }
                 let _ = io.updates.send(Update::Verified);
             }
@@ -162,6 +176,7 @@ struct Draft {
     values: [f32; 6],
     requested: [f32; 6],
     awaiting_ram: bool,
+    pending_preview: Option<Operation>,
     backup: PathBuf,
 }
 
@@ -209,6 +224,13 @@ impl Worker {
 
     fn disconnect(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        if let Some(trace) = self
+            .draft
+            .as_mut()
+            .and_then(|draft| draft.pending_preview.take())
+        {
+            trace.variax_editor(EditorAction::StringPreview, Disposition::Cancelled);
+        }
         self.commands = None;
         self.finishing = true;
     }
@@ -220,13 +242,30 @@ impl Worker {
     }
 
     fn send_preview(&mut self) {
-        if let (Some(commands), Some(draft)) = (&self.commands, &mut self.draft)
-            && !draft.awaiting_ram
-            && draft.values != draft.requested
-            && commands.send(Command::Preview(draft.values)).is_ok()
+        let (Some(commands), Some(draft)) = (&self.commands, &mut self.draft) else {
+            return;
+        };
+        if draft.awaiting_ram {
+            return;
+        }
+        let trace = draft.pending_preview.take();
+        if draft.values == draft.requested {
+            if let Some(trace) = trace {
+                trace.variax_editor(EditorAction::StringPreview, Disposition::NoOp);
+            }
+            return;
+        }
+        if let Some(trace) = &trace {
+            trace.variax_editor(EditorAction::StringPreview, Disposition::Accepted);
+        }
+        if commands
+            .send(Command::Preview(draft.values, trace.clone()))
+            .is_ok()
         {
             draft.requested = draft.values;
             draft.awaiting_ram = true;
+        } else if let Some(trace) = trace {
+            trace.variax_editor(EditorAction::StringPreview, Disposition::Failed);
         }
     }
 
@@ -263,6 +302,7 @@ impl Worker {
                         values,
                         requested: values,
                         awaiting_ram: false,
+                        pending_preview: None,
                         backup,
                     });
                 }
@@ -513,7 +553,11 @@ impl VariaxEditor {
                                 .show_value(false),
                         );
                         if old != *value {
-                            trace.variax_editor(EditorAction::StringLevel {
+                            let preview = trace.child(diagnostics::Endpoint::Variax);
+                            if let Some(previous) = draft.pending_preview.replace(preview.clone()) {
+                                previous.variax_editor(EditorAction::StringPreview, Disposition::Coalesced);
+                            }
+                            preview.variax_editor(EditorAction::StringLevel {
                                 string: index as u8,
                                 old: f64::from(old),
                                 new: f64::from(*value),

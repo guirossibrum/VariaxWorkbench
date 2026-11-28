@@ -5,7 +5,8 @@ mod body_scene;
 mod connection;
 mod diagnostics;
 use diagnostics::{
-    Command, Decision, Dialog, Disposition, EditorAction, Inspector, NumericGesture,
+    Command, Decision, Dialog, Disposition, EditorAction, Inspector, NumericGesture, TextField,
+    WidgetInput,
 };
 #[cfg(feature = "usb")]
 mod device_sync;
@@ -169,6 +170,8 @@ pub(super) struct VariaxEditor {
     pub(super) status: String,
     pub(super) tab: Tab,
     drag_origin: Option<u32>,
+    body_edit_trace: Option<diagnostics::Operation>,
+    neck_edit_trace: Option<diagnostics::Operation>,
     parameter_gesture: Option<(u32, u32, diagnostics::Operation)>,
     /// Which pickup is painted last. Pickup 1 starts in front, matching the
     /// original panel's first child. This is view state, not a file field.
@@ -191,7 +194,7 @@ pub(super) struct VariaxEditor {
     slot_replacement: Option<SlotReplacement>,
     slot_transfer: Option<SlotTransfer>,
     new_file: Option<NewFile>,
-    new_model_collision: Option<PathBuf>,
+    new_model_collision: Option<(PathBuf, diagnostics::Operation)>,
     bank_rename: Option<BankRename>,
     #[cfg(test)]
     bank_slots: HashMap<usize, Rect>,
@@ -239,6 +242,7 @@ pub(super) struct VariaxEditor {
         std::thread::JoinHandle<()>,
     )>,
     pub(super) pending: Option<GuitarPending>,
+    pending_trace: Option<diagnostics::Operation>,
 }
 
 impl VariaxEditor {
@@ -279,6 +283,8 @@ impl VariaxEditor {
             status: "Edit preset files offline. Your guitar is unchanged.".into(),
             tab: Tab::Body,
             drag_origin: None,
+            body_edit_trace: None,
+            neck_edit_trace: None,
             parameter_gesture: None,
             pickup_front: PICKUP1,
             name_draft: None,
@@ -337,12 +343,18 @@ impl VariaxEditor {
             #[cfg(test)]
             read_worker: None,
             pending: None,
+            pending_trace: None,
         }
     }
 
+    #[cfg(test)]
     pub(super) fn load(&mut self, path: &Path) {
+        self.load_picked_file(path);
+    }
+
+    fn load_picked_file(&mut self, path: &Path) -> Disposition {
         if self.is_reading() {
-            return;
+            return Disposition::Blocked;
         }
         let result = tabs::open_candidate(path, FAMILY.info().ceiling)
             .and_then(|bytes| EditorDocument::from_file_bytes(bytes, path));
@@ -350,8 +362,12 @@ impl VariaxEditor {
             Ok(document) => {
                 self.adopt_opened_document(document, Some(path));
                 self.status = format!("Opened {}", path.display());
+                Disposition::Applied
             }
-            Err(error) => self.error = Some(error),
+            Err(error) => {
+                self.error = Some(error);
+                Disposition::Failed
+            }
         }
     }
 
@@ -396,6 +412,8 @@ impl VariaxEditor {
         self.library_origin = None;
         self.drag_origin = None;
         self.parameter_gesture = None;
+        self.body_edit_trace = None;
+        self.neck_edit_trace = None;
         self.clear_text_drafts();
         self.error = None;
     }
@@ -438,32 +456,53 @@ impl VariaxEditor {
     }
 
     fn clear_text_drafts(&mut self) {
-        self.name_draft = None;
-        self.author_draft = None;
+        for (draft, field) in [
+            (&mut self.name_draft, TextField::ModelName),
+            (&mut self.author_draft, TextField::Author),
+        ] {
+            if draft.take().is_some() {
+                diagnostics::text_cancelled(field, WidgetInput::Other);
+            }
+        }
     }
 
     pub(super) fn undo(&mut self) {
-        if self.is_reading() || self.pending.is_some() {
-            return;
-        }
-        if let Some(document) = &mut self.document {
-            document.undo();
-        } else {
-            return;
-        }
-        self.clear_text_drafts();
+        self.history_action(Command::Undo);
     }
 
     pub(super) fn redo(&mut self) {
-        if self.is_reading() || self.pending.is_some() {
-            return;
-        }
-        if let Some(document) = &mut self.document {
-            document.redo();
+        self.history_action(Command::Redo);
+    }
+
+    fn history_action(&mut self, command: Command) {
+        let trace = diagnostics::begin();
+        let outcome = if self.is_reading() || self.pending.is_some() {
+            Disposition::Blocked
+        } else if let Some(document) = &mut self.document {
+            document.end_gesture();
+            let changed = match command {
+                Command::Undo => {
+                    let changed = document.can_undo();
+                    document.undo();
+                    changed
+                }
+                Command::Redo => {
+                    let changed = document.can_redo();
+                    document.redo();
+                    changed
+                }
+                _ => unreachable!(),
+            };
+            self.clear_text_drafts();
+            if changed {
+                Disposition::Applied
+            } else {
+                Disposition::NoOp
+            }
         } else {
-            return;
-        }
-        self.clear_text_drafts();
+            Disposition::Blocked
+        };
+        self.record_preset_edit(&trace, EditorAction::CommandResult { command }, outcome);
     }
 
     #[cfg(test)]
@@ -555,16 +594,29 @@ impl VariaxEditor {
         );
     }
 
+    pub(in crate::editor) fn with_operation<T>(
+        trace: &diagnostics::Operation,
+        run: impl FnOnce() -> T,
+    ) -> T {
+        diagnostics::with_operation(trace, run)
+    }
+
+    fn pend(&mut self, pending: GuitarPending) {
+        self.pending = Some(pending);
+        self.pending_trace = Some(diagnostics::begin());
+    }
+
     pub(in crate::editor) fn open_dialog(
         &mut self,
         ctx: &egui::Context,
         services: &mut EditorServices<'_>,
     ) {
         if self.is_reading() || self.pending.is_some() {
+            diagnostics::command_result(Command::OpenFile, Disposition::Blocked);
             return;
         }
         if self.dirty() {
-            self.pending = Some(GuitarPending::Open(OpenDestination::File));
+            self.pend(GuitarPending::Open(OpenDestination::File));
         } else {
             self.choose_open_file(ctx, services);
         }
@@ -581,8 +633,7 @@ impl VariaxEditor {
                 let Some(path) = path else {
                     return Disposition::Cancelled;
                 };
-                editor.load(&path);
-                diagnostics::applied_or_failed(editor.error.is_none())
+                editor.load_picked_file(&path)
             },
         ) {
             self.opening_file = true;
@@ -596,9 +647,11 @@ impl VariaxEditor {
         continue_after_save: bool,
     ) {
         if self.is_reading() {
+            diagnostics::command_result(Command::SaveAs, Disposition::Blocked);
             return;
         }
         let Some(document) = &self.document else {
+            diagnostics::command_result(Command::SaveAs, Disposition::Blocked);
             return;
         };
         let stem = model_filename_stem(
@@ -669,6 +722,7 @@ impl VariaxEditor {
         continue_after_save: bool,
     ) {
         if self.is_reading() {
+            diagnostics::command_result(Command::Save, Disposition::Blocked);
             return;
         }
         let Some(path) = self.source_path.as_ref() else {
@@ -676,25 +730,35 @@ impl VariaxEditor {
             return;
         };
         let Some(document) = &mut self.document else {
+            diagnostics::command_result(Command::Save, Disposition::Blocked);
             return;
         };
         if let Err(error) = document.save_open_file(path) {
             self.error = Some(error);
+            diagnostics::command_result(Command::Save, Disposition::Failed);
             return;
         }
         self.error = None;
         self.status = format!("Saved {}", path.display());
+        diagnostics::command_result(Command::Save, Disposition::Applied);
         if continue_after_save {
             self.continue_pending(ctx, services);
         }
     }
 
     fn return_to_library(&mut self) {
-        if let Some(library) = self.parked_library.take() {
-            self.adopt_document(library.document, library.path.as_deref());
-            self.library_origin = library.origin;
-            self.status = "Editing the library.".into();
-        }
+        let outcome = self.restore_parked_library();
+        diagnostics::command_result(Command::ReturnToLibrary, outcome);
+    }
+
+    fn restore_parked_library(&mut self) -> Disposition {
+        let Some(library) = self.parked_library.take() else {
+            return Disposition::NoOp;
+        };
+        self.adopt_document(library.document, library.path.as_deref());
+        self.library_origin = library.origin;
+        self.status = "Editing the library.".into();
+        Disposition::Applied
     }
 
     fn observe_device_state(
@@ -732,6 +796,7 @@ impl VariaxEditor {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn change(&mut self, change: impl FnOnce(&mut PresetFile) -> Result<(), String>) {
         self.apply_change(change);
     }
@@ -746,13 +811,31 @@ impl VariaxEditor {
         let Some(document) = &mut self.document else {
             return Disposition::Blocked;
         };
-        match document.apply(change) {
-            Ok(()) => Disposition::Applied,
+        match document.apply_with_outcome(change) {
+            Ok(true) => Disposition::Applied,
+            Ok(false) => Disposition::NoOp,
             Err(error) => {
                 self.error = Some(error);
                 Disposition::Failed
             }
         }
+    }
+
+    fn record_preset_edit(
+        &mut self,
+        trace: &diagnostics::Operation,
+        action: EditorAction,
+        outcome: Disposition,
+    ) {
+        trace.variax_editor(action, outcome);
+        #[cfg(feature = "usb")]
+        if outcome == Disposition::Applied {
+            self.live_edit.edited(trace);
+        }
+    }
+
+    fn record_edit(&mut self, action: EditorAction, outcome: Disposition) {
+        self.record_preset_edit(&diagnostics::begin(), action, outcome);
     }
 
     fn can_edit(&self, slot: u32, id: Option<u32>) -> bool {
@@ -804,7 +887,7 @@ impl VariaxEditor {
                     if let Some(input) = variax_workbench::ui::interaction::button_input(&reset) {
                         let outcome =
                             self.apply_change(|p| p.set_parameter(slot, id, 1, min.to_bits()));
-                        diagnostics::action(
+                        self.record_edit(
                             EditorAction::ParameterNumber {
                                 slot,
                                 parameter: id,
@@ -873,7 +956,8 @@ impl VariaxEditor {
                 .filter(|(model, control, _)| (*model, *control) == (slot, parameter))
                 .map(|(_, _, trace)| trace.clone())
                 .unwrap_or_else(diagnostics::begin);
-            trace.variax_editor(
+            self.record_preset_edit(
+                &trace,
                 EditorAction::ParameterNumber {
                     slot,
                     parameter,
@@ -909,7 +993,7 @@ impl VariaxEditor {
             if response.changed() {
                 let outcome =
                     self.apply_change(|p| p.set_parameter(slot, id, 0, u32::from(checked)));
-                diagnostics::action(
+                self.record_edit(
                     EditorAction::ParameterSwitch {
                         slot,
                         parameter: id,
@@ -955,7 +1039,7 @@ impl VariaxEditor {
             } else {
                 self.apply_change(|p| p.set_parameter(WIRING, 0x200001, 0, value as u32))
             };
-            diagnostics::action(
+            self.record_edit(
                 EditorAction::ParameterInteger {
                     slot: WIRING,
                     parameter: 0x200001,
@@ -977,21 +1061,11 @@ impl VariaxEditor {
             );
             if response.changed() {
                 let outcome = if matches!(slot, PICKUP1 | PICKUP2) {
-                    self.set_pickup_enabled(slot, enabled);
-                    if self
-                        .document
-                        .as_ref()
-                        .and_then(|d| d.preset().model(slot))
-                        .is_some_and(|m| m.enabled == enabled)
-                    {
-                        Disposition::Applied
-                    } else {
-                        Disposition::Failed
-                    }
+                    self.set_pickup_enabled(slot, enabled)
                 } else {
                     self.apply_change(|p| p.set_enabled(slot, enabled))
                 };
-                diagnostics::action(
+                self.record_edit(
                     EditorAction::ModelEnabled {
                         slot,
                         old,
@@ -1012,19 +1086,13 @@ impl VariaxEditor {
     /// Original rule: turning a pickup on brings that pickup forward, and
     /// turning one off brings the other forward. The forced enable, if any,
     /// is inside `set_enabled`, so it shares this edit's one undo step.
-    fn set_pickup_enabled(&mut self, slot: u32, enabled: bool) {
-        if self.is_reading() || self.pending.is_some() {
-            return;
+    fn set_pickup_enabled(&mut self, slot: u32, enabled: bool) -> Disposition {
+        let outcome = self.apply_change(|preset| preset.set_enabled(slot, enabled));
+        if matches!(outcome, Disposition::Applied | Disposition::NoOp) {
+            let other = if slot == PICKUP1 { PICKUP2 } else { PICKUP1 };
+            self.pickup_front = if enabled { slot } else { other };
         }
-        let Some(document) = &mut self.document else {
-            return;
-        };
-        if let Err(error) = document.apply(|preset| preset.set_enabled(slot, enabled)) {
-            self.error = Some(error);
-            return;
-        }
-        let other = if slot == PICKUP1 { PICKUP2 } else { PICKUP1 };
-        self.pickup_front = if enabled { slot } else { other };
+        outcome
     }
 
     fn front_control(&mut self, ui: &mut egui::Ui, slot: u32) -> egui::Response {
@@ -1064,16 +1132,11 @@ impl VariaxEditor {
             let outcome = if id == previous {
                 Disposition::NoOp
             } else if matches!(slot, PICKUP1 | PICKUP2) {
-                self.select_pickup_model(slot, id);
-                if self.model_id(slot) == Some(id) {
-                    Disposition::Applied
-                } else {
-                    Disposition::Failed
-                }
+                self.select_pickup_model(slot, id)
             } else {
                 self.apply_change(|p| p.select_model(slot, id))
             };
-            diagnostics::action(
+            self.record_edit(
                 EditorAction::Model {
                     slot,
                     old: previous,
@@ -1087,15 +1150,15 @@ impl VariaxEditor {
 
     /// A pickup model change and the matching knob values are one undo step.
     /// The original does this from `OnParamChange` only while the preference is on.
-    pub(super) fn select_pickup_model(&mut self, slot: u32, id: u32) {
+    pub(super) fn select_pickup_model(&mut self, slot: u32, id: u32) -> Disposition {
         let auto = self.auto_select_controls;
-        self.change(|preset| {
+        self.apply_change(|preset| {
             preset.select_model(slot, id)?;
             if auto {
                 preset.apply_pickup_control_values()?;
             }
             Ok(())
-        });
+        })
     }
 
     #[cfg(test)]
@@ -1333,25 +1396,31 @@ impl VariaxEditor {
                     #[cfg(feature = "usb")]
                     self.download_button(ui);
                     ui.add_enabled_ui(!self.is_reading() && self.pending.is_none(), |ui| {
-                        if diagnostics::button(&ui.button("Open file…"), Command::OpenFile) {
-                            self.open_dialog(ui.ctx(), services);
+                        if let Some(trace) =
+                            diagnostics::command_button(&ui.button("Open file…"), Command::OpenFile)
+                        {
+                            Self::with_operation(&trace, || self.open_dialog(ui.ctx(), services));
                         }
                         if self.preferences_path.is_some()
-                            && diagnostics::button(
+                            && let Some(trace) = diagnostics::command_button(
                                 &ui.button("Open library backup…"),
                                 Command::OpenLibraryBackup,
                             )
                         {
-                            self.choose_library_backup(ui.ctx(), services);
+                            Self::with_operation(&trace, || {
+                                self.choose_library_backup(ui.ctx(), services)
+                            });
                         }
                         if self.connection_status.is_none()
                             && self.preferences_path.is_some()
-                            && diagnostics::button(
+                            && let Some(trace) = diagnostics::command_button(
                                 &ui.button("Choose factory firmware…"),
                                 Command::OpenFactoryArchive,
                             )
                         {
-                            self.choose_factory_archive(ui.ctx(), services);
+                            Self::with_operation(&trace, || {
+                                self.choose_factory_archive(ui.ctx(), services)
+                            });
                         }
                         self.preference_button(ui);
                     });
@@ -1377,8 +1446,8 @@ impl VariaxEditor {
         let selection_available = available && !self.live_edit.selecting();
         #[cfg(not(feature = "usb"))]
         let selection_available = available;
-        if self.guitar_header(ui, selection_available) {
-            self.choose_library_backup(ui.ctx(), services);
+        if let Some(trace) = self.guitar_header(ui, selection_available) {
+            Self::with_operation(&trace, || self.choose_library_backup(ui.ctx(), services));
         }
         self.slot_file_actions(services, ui, available);
         let editable = self
@@ -1467,17 +1536,26 @@ impl VariaxEditor {
         ctx: &egui::Context,
     ) {
         if self.pending.is_some() || self.new_file.is_some() {
-            let save_open =
-                matches!(self.pending, Some(GuitarPending::Open(_))) && self.source_path.is_some();
-            let modified_positions = match self.pending {
-                #[cfg(feature = "usb")]
-                Some(GuitarPending::Quit) => self.modified_guitar_positions().len(),
-                _ => 0,
-            };
-            let mut discard = false;
-            let mut save = false;
-            let mut cancel = false;
-            egui::Window::new("Unsaved changes")
+            let trace = self
+                .pending_trace
+                .clone()
+                .unwrap_or_else(diagnostics::begin);
+            Self::with_operation(&trace, || self.unsaved_dialog(services, ctx));
+        }
+    }
+
+    fn unsaved_dialog(&mut self, services: &mut EditorServices<'_>, ctx: &egui::Context) {
+        let save_open =
+            matches!(self.pending, Some(GuitarPending::Open(_))) && self.source_path.is_some();
+        let modified_positions = match self.pending {
+            #[cfg(feature = "usb")]
+            Some(GuitarPending::Quit) => self.modified_guitar_positions().len(),
+            _ => 0,
+        };
+        let mut discard = false;
+        let mut save = false;
+        let mut cancel = false;
+        egui::Window::new("Unsaved changes")
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
@@ -1532,35 +1610,48 @@ impl VariaxEditor {
                         }
                     });
                 });
-            if cancel {
-                #[cfg(feature = "usb")]
-                if matches!(
-                    self.pending,
-                    Some(GuitarPending::Open(OpenDestination::EditBuffer))
-                ) {
-                    self.cancel_get_edit_buffer();
-                }
-                if matches!(self.pending, Some(GuitarPending::Quit)) {
-                    services.close = CloseResult::Cancelled;
-                }
-                self.pending = None;
-                self.new_file = None;
-                self.library_import = None;
+        if cancel {
+            #[cfg(feature = "usb")]
+            if matches!(
+                self.pending,
+                Some(GuitarPending::Open(OpenDestination::EditBuffer))
+            ) {
+                self.cancel_get_edit_buffer();
             }
-            if save {
-                if save_open {
-                    self.save_file(ctx, services, true);
-                } else {
-                    self.save_dialog(ctx, services, modified_positions == 0);
-                }
+            if matches!(self.pending, Some(GuitarPending::Quit)) {
+                services.close = CloseResult::Cancelled;
             }
-            if discard {
-                self.continue_pending(ctx, services);
+            if let Some(command) = self
+                .new_file
+                .as_ref()
+                .map(NewFile::command)
+                .or_else(|| self.pending.as_ref().and_then(GuitarPending::command))
+            {
+                diagnostics::command_result(command, Disposition::Cancelled);
             }
+            self.pending = None;
+            self.pending_trace = None;
+            self.new_file = None;
+            self.library_import = None;
+        }
+        if save {
+            if save_open {
+                self.save_file(ctx, services, true);
+            } else {
+                self.save_dialog(ctx, services, modified_positions == 0);
+            }
+        }
+        if discard {
+            self.continue_pending(ctx, services);
         }
     }
 
     fn continue_pending(&mut self, ctx: &egui::Context, services: &mut EditorServices<'_>) {
+        let trace = self.pending_trace.take().unwrap_or_else(diagnostics::begin);
+        Self::with_operation(&trace, || self.resume_pending(ctx, services));
+    }
+
+    fn resume_pending(&mut self, ctx: &egui::Context, services: &mut EditorServices<'_>) {
         if self.new_file.is_some() {
             self.create_pending_file();
             return;
@@ -1570,7 +1661,9 @@ impl VariaxEditor {
                 self.choose_open_file(ctx, services)
             }
             Some(GuitarPending::Open(OpenDestination::Library)) => self.return_to_library(),
-            Some(GuitarPending::Open(OpenDestination::Backup)) => self.adopt_imported_library(),
+            Some(GuitarPending::Open(OpenDestination::Backup)) => {
+                self.adopt_imported_library();
+            }
             #[cfg(feature = "usb")]
             Some(GuitarPending::Open(OpenDestination::Download)) => self.open_download(),
             #[cfg(feature = "usb")]
@@ -1601,6 +1694,19 @@ pub(super) enum GuitarPending {
     Quit,
 }
 
+impl GuitarPending {
+    fn command(&self) -> Option<Command> {
+        match self {
+            Self::Open(OpenDestination::File) => Some(Command::OpenFile),
+            Self::Open(OpenDestination::Library) => Some(Command::ReturnToLibrary),
+            Self::Open(OpenDestination::Backup) => Some(Command::OpenLibraryBackup),
+            #[cfg(feature = "usb")]
+            Self::Open(OpenDestination::Download) => Some(Command::OpenDownloadedLibrary),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum OpenDestination {
     File,
@@ -1627,7 +1733,7 @@ impl FamilyTab for VariaxEditor {
         #[cfg(feature = "usb")]
         self.live_edit.stop();
         if self.pending.is_none() {
-            self.pending = Some(GuitarPending::Quit);
+            self.pend(GuitarPending::Quit);
         }
         self.variax_pending_dialog(services, ctx);
     }

@@ -222,10 +222,12 @@ impl VariaxEditor {
                 preset.set_parameter(dialog.slot, 0x200001, 1, position.degrees.to_bits())?;
                 preset.set_parameter(dialog.slot, 0x200000, 1, position.inches.to_bits())
             });
-            diagnostics::decision_outcome(
-                Dialog::PickupPositions,
-                Decision::Confirm,
-                input,
+            self.record_edit(
+                diagnostics::EditorAction::Decision {
+                    dialog: Dialog::PickupPositions,
+                    decision: Decision::Confirm,
+                    input,
+                },
                 outcome,
             );
         } else if let Some(input) = cancel.or_else(|| diagnostics::modal_dismissal(&response)) {
@@ -516,6 +518,8 @@ mod tests {
             .set_parameter(PICKUP2, 0x200001, 1, (-22.5_f32).to_bits())
             .unwrap();
 
+        let capture = diagnostics::TestCapture::open();
+        let test_log = capture.activate();
         choose_second_pickup_position(&ctx, &mut app, "Middle");
         assert_eq!(document(&app).as_bytes(), before);
         click_prompt(&ctx, &mut app, "confirm-pickup-position");
@@ -549,5 +553,20 @@ mod tests {
         app.variax_mut().redo();
         assert_eq!(document(&app).as_bytes(), applied);
         assert!(!document(&app).can_redo());
+        drop(test_log);
+        let (text, records) = capture.finish();
+        assert!(!text.contains(directory.path().to_str().unwrap()));
+        let choices: Vec<_> = records
+            .iter()
+            .filter(|r| r["action"]["id"] == "pickup_position")
+            .collect();
+        assert_eq!(choices.len(), 2);
+        assert!(choices.iter().all(|r| r["action"]["slot"] == PICKUP2));
+        let decisions: Vec<_> = records
+            .iter()
+            .filter(|r| r["action"]["dialog"] == "pickup_positions")
+            .map(|r| r["disposition"].as_str().unwrap())
+            .collect();
+        assert_eq!(decisions, ["applied", "cancelled"]);
     }
 }

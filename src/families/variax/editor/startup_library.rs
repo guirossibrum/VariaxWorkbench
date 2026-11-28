@@ -290,11 +290,10 @@ impl VariaxEditor {
                         Ok(import) => {
                             editor.library_import = Some(import);
                             if editor.dirty() {
-                                editor.pending = Some(GuitarPending::Open(OpenDestination::Backup));
+                                editor.pend(GuitarPending::Open(OpenDestination::Backup));
                                 Disposition::Accepted
                             } else {
-                                editor.adopt_imported_library();
-                                diagnostics::applied_or_failed(editor.error.is_none())
+                                editor.adopt_imported_library()
                             }
                         }
                         Err(error) => {
@@ -310,30 +309,34 @@ impl VariaxEditor {
         }
     }
 
-    pub(super) fn adopt_imported_library(&mut self) {
+    pub(super) fn adopt_imported_library(&mut self) -> Disposition {
         let Some(import) = self.library_import.take() else {
-            return;
+            return Disposition::Blocked;
         };
         let Some(preferences) = self.preferences_path.as_deref() else {
-            return;
+            return Disposition::Blocked;
         };
         let origin = LibraryOrigin::Backup(import.receipt.source, import.receipt.completed_at);
         let result = LibraryPreferences::new(preferences)
             .remember_backup(&import.receipt)
             .and_then(|()| self.adopt_startup_library(import.bundle, origin));
-        match result {
+        let outcome = match result {
             Ok(()) => {
                 #[cfg(feature = "usb")]
                 {
                     self.device_sync.imported_backup = Some(import.receipt.folder().to_owned());
                 }
+                Disposition::Applied
             }
             Err(error) => {
                 self.error = Some(format!(
                     "Could not remember the Variax library backup: {error}"
                 ));
+                Disposition::Failed
             }
-        }
+        };
+        diagnostics::command_result(Command::OpenLibraryBackup, outcome);
+        outcome
     }
 
     pub(super) fn choose_factory_archive(
@@ -539,7 +542,34 @@ mod tests {
                 .is_none()
         );
 
+        let capture = diagnostics::TestCapture::open();
+        let test_log = capture.activate();
+        app.variax_mut().open_example();
+        app.variax_mut()
+            .change(|preset| preset.rename("Private draft"));
         choose(&mut app);
+        assert!(app.has_prompt());
+        crate::editor::tests::click_prompt(&ctx, &mut app, "discard");
+        drop(test_log);
+        let (text, records) = capture.finish();
+        assert!(!text.contains("Private draft") && !text.contains("legacy-capture"));
+        let import = records
+            .iter()
+            .find(|r| {
+                r["action"]["id"] == "command_result"
+                    && r["action"]["command"] == "open_library_backup"
+            })
+            .unwrap();
+        assert_eq!(import["disposition"], "applied");
+        for (id, disposition) in [
+            ("picker_admission", "accepted"),
+            ("picker_result", "accepted"),
+            ("decision", "accepted"),
+        ] {
+            assert!(records.iter().any(|r| r["operation"] == import["operation"]
+                && r["action"]["id"] == id
+                && r["disposition"] == disposition));
+        }
         assert!(!app.variax().dirty());
         assert!(app.variax().source_path.is_none());
         assert!(matches!(

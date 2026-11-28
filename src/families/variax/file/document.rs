@@ -348,6 +348,21 @@ impl EditorDocument {
         &mut self,
         change: impl FnOnce(&mut PresetFile) -> Result<(), String>,
     ) -> Result<(), String> {
+        self.apply_preset_change(change).map(|_| ())
+    }
+
+    #[cfg(feature = "gui")]
+    pub fn apply_with_outcome(
+        &mut self,
+        change: impl FnOnce(&mut PresetFile) -> Result<(), String>,
+    ) -> Result<bool, String> {
+        self.apply_preset_change(change)
+    }
+
+    fn apply_preset_change(
+        &mut self,
+        change: impl FnOnce(&mut PresetFile) -> Result<(), String>,
+    ) -> Result<bool, String> {
         let mut next = self.state.clone();
         let preset = next.preset.as_mut().ok_or("No model is selected.")?;
         change(preset)?;
@@ -360,8 +375,9 @@ impl EditorDocument {
                 );
             }
             self.commit_state(next);
+            return Ok(true);
         }
-        Ok(())
+        Ok(false)
     }
 
     fn commit_state(&mut self, next: DocumentState) {

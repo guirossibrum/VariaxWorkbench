@@ -960,6 +960,9 @@ fn bank_dropdown_and_slots_preserve_edits_and_block_browsing_during_an_operation
 #[test]
 fn delayed_open_keeps_rendering_and_completes_in_the_originating_variax_tab() {
     let (ctx, mut app) = app();
+    let capture = diagnostics::TestCapture::open();
+    let trace = diagnostics::Operation::with_log(&capture.log, diagnostics::Endpoint::Variax);
+    let operation = serde_json::to_value(trace.id()).unwrap();
     let origin = app.test_editor_id::<VariaxEditor>();
     let path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/synthetic-host-preset.vwm");
@@ -977,9 +980,11 @@ fn delayed_open_keeps_rendering_and_completes_in_the_originating_variax_tab() {
         ..Default::default()
     });
 
-    app.test_action(|editor: &mut VariaxEditor, services| {
-        editor.open_dialog(&ctx, services);
-        editor.artwork_dialog(&ctx, services);
+    VariaxEditor::with_operation(&trace, || {
+        app.test_action(|editor: &mut VariaxEditor, services| {
+            editor.open_dialog(&ctx, services);
+            editor.artwork_dialog(&ctx, services);
+        });
     });
     assert!(app.picker.is_open());
     let before = app.variax().document.as_ref().unwrap().as_bytes().to_vec();
@@ -1002,6 +1007,27 @@ fn delayed_open_keeps_rendering_and_completes_in_the_originating_variax_tab() {
     assert!(!app.picker.is_open());
     assert_eq!(app.tabs.active, Some(other));
     assert_eq!(app.variax().document.as_ref().unwrap().as_bytes(), expected);
+    let (_, records) = capture.finish();
+    let actual: Vec<_> = records
+        .iter()
+        .filter(|r| r["operation"] == operation)
+        .map(|r| {
+            (
+                r["action"]["id"].as_str().unwrap(),
+                r["action"]["command"].as_str().unwrap(),
+                r["disposition"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        actual,
+        [
+            ("picker_admission", "open_file", "accepted"),
+            ("picker_admission", "open_artwork_folder", "blocked"),
+            ("picker_result", "open_artwork_folder", "blocked"),
+            ("picker_result", "open_file", "applied"),
+        ]
+    );
 }
 
 #[test]
@@ -1379,4 +1405,101 @@ mod close_library {
             }
         }
     }
+}
+
+#[test]
+fn clearing_an_invalid_text_draft_records_only_its_disposition() {
+    use diagnostics::TestCapture;
+    use egui::{Event, Id, Key, Modifiers};
+    let (ctx, mut app) = app();
+    let id = Id::new("variax-model-name");
+    let capture = TestCapture::open();
+    let private = "PRIVATE invalid model draft";
+    let preset = app
+        .variax()
+        .document
+        .as_ref()
+        .unwrap()
+        .preset()
+        .as_bytes()
+        .to_vec();
+    diagnostics::with_log(&capture.log, || {
+        recording_frame(&ctx, &mut app, vec![]);
+        ctx.memory_mut(|memory| memory.request_focus(id));
+        recording_frame(
+            &ctx,
+            &mut app,
+            vec![
+                Event::Key {
+                    key: Key::A,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::COMMAND,
+                },
+                Event::Text(private.into()),
+            ],
+        );
+        assert_eq!(app.variax().name_draft.as_deref(), Some(private));
+        ctx.memory_mut(|memory| memory.surrender_focus(id));
+        recording_frame(&ctx, &mut app, vec![]);
+        recording_frame(&ctx, &mut app, vec![]);
+        assert!(app.variax().name_draft.is_none());
+    });
+    assert_eq!(
+        app.variax().document.as_ref().unwrap().preset().as_bytes(),
+        preset
+    );
+    let (text, records) = capture.finish();
+    assert!(!text.contains("PRIVATE"));
+    let actions: Vec<_> = records
+        .iter()
+        .filter(|r| r["action"]["id"] == "text_edited")
+        .collect();
+    assert_eq!(actions.len(), 1, "{text}");
+    assert_eq!(actions[0]["action"]["field"], "model_name");
+    assert_eq!(actions[0]["disposition"], "cancelled");
+}
+
+#[test]
+fn in_place_save_and_history_emit_typed_outcomes() {
+    let (ctx, mut app) = app();
+    let folder = tempfile::tempdir().unwrap();
+    let private_path = folder.path().join("PRIVATE-input.vwm");
+    let original = include_bytes!("../../../../tests/fixtures/editor-preset.vwm");
+    std::fs::write(&private_path, original).unwrap();
+    app.variax_mut().load(&private_path);
+    let capture = diagnostics::TestCapture::open();
+    diagnostics::with_log(&capture.log, || {
+        let editor = app.variax_mut();
+        editor.undo();
+        editor.change(|preset| preset.rename("PRIVATE edit"));
+        editor.undo();
+        editor.redo();
+        app.test_action(|editor: &mut VariaxEditor, services| {
+            editor.save_file(&ctx, services, false)
+        });
+        assert_ne!(std::fs::read(&private_path).unwrap(), original);
+    });
+    let (text, records) = capture.finish();
+    assert!(!text.contains("PRIVATE"));
+    let actual: Vec<_> = records
+        .iter()
+        .filter(|r| r["action"]["id"] == "command_result")
+        .map(|r| {
+            (
+                r["action"]["command"].as_str().unwrap(),
+                r["disposition"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        actual,
+        [
+            ("undo", "no_op"),
+            ("undo", "applied"),
+            ("redo", "applied"),
+            ("save", "applied")
+        ]
+    );
 }

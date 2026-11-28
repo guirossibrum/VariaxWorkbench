@@ -100,6 +100,8 @@ pub enum TextField {
     Author,
     Notes,
     DefaultAuthor,
+    BankName,
+    TuningName,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -124,6 +126,24 @@ pub enum NumericGesture {
     Choice,
     Slider,
     Reset,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LiveStage {
+    Queue,
+    Coalesce,
+    Supersede,
+    HoldOff,
+    Dispatch,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PickerStage {
+    Selection,
+    BackupSource,
+    BackupDestination,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -166,8 +186,26 @@ pub enum EditorAction {
         command: Command,
         input: WidgetInput,
     },
+    PickerAdmission {
+        command: Command,
+        stage: PickerStage,
+    },
     PickerResult {
         command: Command,
+        stage: PickerStage,
+    },
+    CommandResult {
+        command: Command,
+    },
+    LiveDispatch {
+        command: Command,
+        stage: LiveStage,
+    },
+    TuningShift {
+        string: usize,
+        old: Option<i32>,
+        new: i32,
+        release: bool,
     },
     HelpLink {
         link: HelpLink,
@@ -276,6 +314,7 @@ pub enum EditorAction {
         new: [f32; 6],
         input: WidgetInput,
     },
+    StringPreview,
     StringLevel {
         string: u8,
         old: f64,

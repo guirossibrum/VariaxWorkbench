@@ -100,6 +100,7 @@ pub(super) struct AuthorPreference {
     value: String,
     error: Option<String>,
     focus: bool,
+    changed: bool,
 }
 
 impl VariaxEditor {
@@ -181,18 +182,18 @@ impl VariaxEditor {
         };
         let response = egui::Modal::new(egui::Id::new("variax-preferences")).show(ctx, |ui| {
             ui.heading("Variax preferences");
-            if diagnostics::button(&ui.button("Artwork folder…"), Command::OpenArtworkFolder) {
-                self.artwork_dialog(ctx, services);
+            if let Some(trace) = diagnostics::command_button(&ui.button("Artwork folder…"), Command::OpenArtworkFolder) {
+                Self::with_operation(&trace, || self.artwork_dialog(ctx, services));
             }
-            if self.preferences_path.is_some() && diagnostics::button(&ui.button("Choose factory firmware…"), Command::OpenFactoryArchive)
+            if self.preferences_path.is_some() && let Some(trace) = diagnostics::command_button(&ui.button("Choose factory firmware…"), Command::OpenFactoryArchive)
             {
-                self.choose_factory_archive(ctx, services);
+                Self::with_operation(&trace, || self.choose_factory_archive(ctx, services));
             }
             let definitions = ui
                 .button("Body definitions folder…")
                 .on_hover_text("Override the bundled pickup positions with an extracted Workbench 1.75 coefeng/data/bodies folder.");
-            if diagnostics::button(&definitions, Command::OpenBodyDefinitions) {
-                diagnostics::request_picker(services, ctx, PickRequest::Folder, Command::OpenBodyDefinitions, |editor, path, _| {
+            if let Some(trace) = diagnostics::command_button(&definitions, Command::OpenBodyDefinitions) {
+                Self::with_operation(&trace, || diagnostics::request_picker(services, ctx, PickRequest::Folder, Command::OpenBodyDefinitions, |editor, path, _| {
                     let Some(path) = path else { return Disposition::Cancelled };
                     match editor.remember_body_definitions(&path) {
                         Ok(()) => Disposition::Applied,
@@ -201,10 +202,11 @@ impl VariaxEditor {
                             Disposition::Failed
                         }
                     }
-                });
+                }));
             }
             ui.label("Default author for new models");
             let field = ui.text_edit_singleline(&mut draft.value);
+            draft.changed |= field.changed();
             if std::mem::take(&mut draft.focus) {
                 field.request_focus();
             }
@@ -241,6 +243,9 @@ impl VariaxEditor {
             }
         } else if let Some(input) = cancel.or_else(|| diagnostics::modal_dismissal(&response)) {
             diagnostics::decision_input(Dialog::Preferences, Decision::Cancel, input);
+            if draft.changed {
+                diagnostics::text_cancelled(diagnostics::TextField::DefaultAuthor, input);
+            }
             return;
         }
         self.author_preference = Some(draft);

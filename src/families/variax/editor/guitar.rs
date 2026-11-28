@@ -1,5 +1,5 @@
 use super::diagnostics::{
-    self, Command, Disposition, EditorAction, HelpLink, Position, TextField, WidgetInput,
+    self, Command, Disposition, EditorAction, HelpLink, Operation, Position, TextField, WidgetInput,
 };
 #[cfg(test)]
 use super::tuning_presets::DETUNE;
@@ -355,7 +355,11 @@ impl VariaxEditor {
         }
     }
 
-    pub(super) fn guitar_header(&mut self, ui: &mut egui::Ui, available: bool) -> bool {
+    pub(super) fn guitar_header(
+        &mut self,
+        ui: &mut egui::Ui,
+        available: bool,
+    ) -> Option<Operation> {
         egui::Frame::new()
             .inner_margin(egui::Margin::symmetric(9, 4))
             .corner_radius(theme::RADIUS_PANEL)
@@ -373,7 +377,7 @@ impl VariaxEditor {
             .inner
     }
 
-    fn bank_strip(&mut self, ui: &mut egui::Ui, available: bool) -> bool {
+    fn bank_strip(&mut self, ui: &mut egui::Ui, available: bool) -> Option<Operation> {
         #[cfg(test)]
         self.bank_slots.clear();
         let artwork_paths = self
@@ -423,7 +427,7 @@ impl VariaxEditor {
         let previous = document.selection();
         let mut next = previous;
         let mut selection_input = None;
-        let mut import = false;
+        let mut import = None;
         let mut command = None;
         ui.horizontal_wrapped(|ui| {
             let unsaved = egui::Label::new(egui::RichText::new("Unsaved").color(FRET_MARKER));
@@ -443,11 +447,11 @@ impl VariaxEditor {
                                 .filter(|name| !names.insert(*name))
                                 .collect();
                             if self.preferences_path.is_some() {
-                                if diagnostics::button(
+                                if let Some(trace) = diagnostics::command_button(
                                     &ui.button("Open library backup…"),
                                     Command::OpenLibraryBackup,
                                 ) {
-                                    import = true;
+                                    import = Some(trace);
                                     ui.close();
                                 }
                                 ui.separator();
@@ -544,10 +548,13 @@ impl VariaxEditor {
                             ] {
                                 if label.is_empty() {
                                     ui.separator();
-                                } else if let Some(input) =
-                                    variax_workbench::ui::interaction::button_input(
-                                        &ui.add_enabled(enabled, egui::Button::new(label)),
-                                    )
+                                    continue;
+                                }
+                                let button = ui.add_enabled(enabled, egui::Button::new(label));
+                                #[cfg(test)]
+                                self.slot_file_buttons.insert(label, button.rect);
+                                if let Some(input) =
+                                    variax_workbench::ui::interaction::button_input(&button)
                                 {
                                     let control = match label {
                                         "Edit" => Command::EditSlot,
@@ -651,10 +658,11 @@ impl VariaxEditor {
             Some(Err(_)) => Disposition::Failed,
             None => Disposition::NoOp,
         };
+        let selection_trace = diagnostics::begin();
         if let Some(input) = selection_input
             && let Some(position) = next
         {
-            diagnostics::action(
+            selection_trace.variax_editor(
                 EditorAction::Selection {
                     old: previous.map(Position::from),
                     new: position.into(),
@@ -671,7 +679,7 @@ impl VariaxEditor {
                 self.status = status;
                 #[cfg(feature = "usb")]
                 if !matches!(command, Some((_, SlotCommand::Rename, _, _))) {
-                    self.live_select_explicit();
+                    self.live_select_explicit(selection_trace.clone());
                 } else {
                     self.live_selection_followed();
                 }
@@ -739,7 +747,7 @@ impl VariaxEditor {
                     return import;
                 }
             };
-            diagnostics::action(
+            selection_trace.variax_editor(
                 EditorAction::SlotCommand {
                     command: control,
                     position: position.into(),
@@ -819,17 +827,17 @@ impl VariaxEditor {
                         (ui.available_width() - trim_width(self) - 160.0).clamp(96.0, 240.0);
                     self.metadata_field(ui, editable, PresetText::Notes, notes_width);
                 });
-                if diagnostics::button(
+                if let Some(trace) = diagnostics::command_button(
                     &ui.add_enabled(can_undo, egui::Button::new("Undo")),
                     Command::Undo,
                 ) {
-                    self.undo();
+                    Self::with_operation(&trace, || self.undo());
                 }
-                if diagnostics::button(
+                if let Some(trace) = diagnostics::command_button(
                     &ui.add_enabled(can_redo, egui::Button::new("Redo")),
                     Command::Redo,
                 ) {
-                    self.redo();
+                    Self::with_operation(&trace, || self.redo());
                 }
                 if self.can_edit(SYSTEM, Some(OUTPUT_TRIM)) {
                     // Keep the trim control together, including the wider recovery action.
@@ -886,7 +894,7 @@ impl VariaxEditor {
             self.limited_text(response, &stored, value, false);
         } else if response.changed() {
             let outcome = self.apply_change(|preset| preset.set_metadata(field, &value));
-            diagnostics::action(
+            self.record_edit(
                 EditorAction::TextEdited {
                     field: TextField::Notes,
                     input: WidgetInput::Keyboard,
@@ -943,7 +951,7 @@ impl VariaxEditor {
                 } else {
                     self.apply_change(|preset| preset.set_metadata(PresetText::Author, &edited))
                 };
-                diagnostics::action(text_edit, outcome);
+                self.record_edit(text_edit, outcome);
             }
             return;
         }
@@ -953,8 +961,8 @@ impl VariaxEditor {
         }
         let invalid = variax_workbench::preset::legacy_text_issue(&edited, false).is_some();
         if !response.changed() {
-            if response.lost_focus() {
-                self.clear_one_draft(name);
+            if !response.has_focus() && self.clear_one_draft(name) {
+                diagnostics::text_cancelled(field, WidgetInput::Other);
             }
             return;
         }
@@ -970,7 +978,7 @@ impl VariaxEditor {
                 } else {
                     self.apply_change(|preset| preset.set_metadata(PresetText::Author, &edited))
                 };
-                diagnostics::action(text_edit, outcome);
+                self.record_edit(text_edit, outcome);
             }
         } else if response.lost_focus() {
             self.clear_one_draft(name);
@@ -982,11 +990,11 @@ impl VariaxEditor {
         }
     }
 
-    fn clear_one_draft(&mut self, name: bool) {
+    fn clear_one_draft(&mut self, name: bool) -> bool {
         if name {
-            self.name_draft = None;
+            self.name_draft.take().is_some()
         } else {
-            self.author_draft = None;
+            self.author_draft.take().is_some()
         }
     }
 
@@ -1109,24 +1117,43 @@ impl VariaxEditor {
             }
             if let Some(low) = output.rows.iter().find(|row| row.id == 0) {
                 self.tuning_widgets.insert("Low E shift", low.shift_cell);
+                self.tuning_widgets.insert("Low E lane", low.lane);
             }
         }
         let presets_clicked = output.events.contains(&TuningEvent::Presets);
         self.tuning_preset_menu(ui, output.presets, complete_pitch, presets_clicked);
         for event in output.events {
             match event {
-                TuningEvent::Enable => self.change(|preset| preset.set_enabled(TUNING, !enabled)),
+                TuningEvent::Enable => {
+                    let outcome = self.apply_change(|preset| preset.set_enabled(TUNING, !enabled));
+                    self.record_edit(
+                        EditorAction::ModelEnabled {
+                            slot: TUNING,
+                            old: enabled,
+                            new: !enabled,
+                            input: WidgetInput::Other,
+                        },
+                        outcome,
+                    );
+                }
                 TuningEvent::Lock(value) => self.link_tuning_mix = value,
-                TuningEvent::Reset => self.set_tuning([0; 6], false),
-                TuningEvent::FlattenAll => self.transpose_tuning(-1),
-                TuningEvent::SharpenAll => self.transpose_tuning(1),
-                TuningEvent::Shift { id, semitones } => self.set_string_shift(id, semitones),
+                TuningEvent::Reset => self.change_tuning_offsets(|_| [0; 6], enabled),
+                TuningEvent::FlattenAll => self.change_tuning_offsets(
+                    |old| old.map(|n| n.saturating_add(-1).clamp(-12, 12)),
+                    enabled,
+                ),
+                TuningEvent::SharpenAll => self.change_tuning_offsets(
+                    |old| old.map(|n| n.saturating_add(1).clamp(-12, 12)),
+                    enabled,
+                ),
+                TuningEvent::Shift { id, semitones } => self.set_string_shift(id, semitones, false),
                 TuningEvent::Mix { .. } | TuningEvent::Detune { .. } => {}
                 TuningEvent::DragStarted { id } => {
                     if self.tuning_parameter(PITCH + id as u32, 0)
                         && let Some(document) = &mut self.document
                     {
                         document.begin_gesture();
+                        self.neck_edit_trace = Some(diagnostics::begin());
                     }
                 }
                 TuningEvent::DragFinished { id } => {
@@ -1139,8 +1166,9 @@ impl VariaxEditor {
                                 .flatten()
                         })
                     {
-                        self.set_string_shift(id, semitone_at(output.neck, pointer.x));
+                        self.set_string_shift(id, semitone_at(output.neck, pointer.x), true);
                     }
+                    self.neck_edit_trace = None;
                     if let Some(document) = &mut self.document {
                         document.end_gesture();
                     }
@@ -1150,11 +1178,30 @@ impl VariaxEditor {
         }
     }
 
-    fn set_string_shift(&mut self, string: usize, semitones: i32) {
+    fn set_string_shift(&mut self, string: usize, semitones: i32, release: bool) {
         let id = PITCH + string as u32;
-        if self.tuning_parameter(id, 0) && self.integer(TUNING, id) != Some(semitones) {
-            self.change(|preset| preset.set_parameter(TUNING, id, 0, semitones as u32));
-        }
+        let old = self.integer(TUNING, id);
+        let outcome = if !self.tuning_parameter(id, 0) {
+            Disposition::Blocked
+        } else if old == Some(semitones) {
+            Disposition::NoOp
+        } else {
+            self.apply_change(|preset| preset.set_parameter(TUNING, id, 0, semitones as u32))
+        };
+        let trace = self
+            .neck_edit_trace
+            .clone()
+            .unwrap_or_else(diagnostics::begin);
+        self.record_preset_edit(
+            &trace,
+            EditorAction::TuningShift {
+                string,
+                old,
+                new: semitones,
+                release,
+            },
+            outcome,
+        );
     }
 
     fn tuning_preset_menu(
@@ -1202,7 +1249,7 @@ impl VariaxEditor {
                         .and_then(|doc| doc.preset().model(TUNING))
                         .is_some_and(|model| model.enabled);
                     let outcome = self.apply_tuning(offsets, true);
-                    diagnostics::action(
+                    self.record_edit(
                         EditorAction::TuningShifts {
                             old,
                             new: offsets,
@@ -1231,6 +1278,7 @@ impl VariaxEditor {
                 .is_some_and(|value| value.value_type == kind)
     }
 
+    #[cfg(test)]
     pub(super) fn set_tuning(&mut self, offsets: [i32; 6], enable: bool) {
         self.apply_tuning(offsets, enable);
     }
@@ -1245,19 +1293,20 @@ impl VariaxEditor {
         })
     }
 
-    fn transpose_tuning(&mut self, shift: i32) {
-        self.change(|preset| {
-            for i in 0..6 {
-                let id = PITCH + i;
-                let current = preset
-                    .parameter(TUNING, id)
-                    .ok_or("Missing tuning offset")?
-                    .bits as i32;
-                let next = current.saturating_add(shift).clamp(-12, 12);
-                preset.set_parameter(TUNING, id, 0, next as u32)?;
-            }
-            Ok(())
-        });
+    fn change_tuning_offsets(&mut self, offsets: impl FnOnce([i32; 6]) -> [i32; 6], enabled: bool) {
+        let old = std::array::from_fn(|idx| self.integer(TUNING, PITCH + idx as u32).unwrap_or(0));
+        let new = offsets(old);
+        let outcome = self.apply_tuning(new, false);
+        self.record_edit(
+            EditorAction::TuningShifts {
+                old,
+                new,
+                old_enabled: enabled,
+                new_enabled: enabled,
+                input: WidgetInput::Other,
+            },
+            outcome,
+        );
     }
 }
 
@@ -1705,6 +1754,88 @@ mod tests {
     }
 
     #[test]
+    fn slot_context_commands_record_the_actual_target_and_result() {
+        let (ctx, mut app) = crate::editor::tests::app();
+        app.variax_mut().open_example();
+        app.variax_mut()
+            .document
+            .as_mut()
+            .unwrap()
+            .select(0, 4)
+            .unwrap();
+        ctx.style_mut(|style| style.animation_time = 0.);
+        let capture = diagnostics::TestCapture::open();
+        let frame = |app: &mut Workbench, events| {
+            diagnostics::with_log(&capture.log, || {
+                let _ = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000., 680.))),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default()
+                            .show(ctx, |ui| app.variax_mut().guitar_header(ui, true));
+                    },
+                );
+            });
+        };
+        let click = |app: &mut Workbench, pos, button| {
+            let pointer = |pressed| egui::Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers: Default::default(),
+            };
+            frame(app, vec![egui::Event::PointerMoved(pos), pointer(true)]);
+            frame(app, vec![pointer(false)]);
+            frame(app, vec![]);
+        };
+        frame(&mut app, vec![]);
+        frame(&mut app, vec![]);
+        for (slot, command) in [
+            (0, "Edit"),
+            (1, "Load"),
+            (2, "Rename"),
+            (2, "Copy"),
+            (3, "Paste"),
+        ] {
+            let pos = app.variax().bank_slots[&slot].center();
+            click(&mut app, pos, egui::PointerButton::Secondary);
+            let menu = app.variax().slot_file_buttons[command].center();
+            click(&mut app, menu, egui::PointerButton::Primary);
+        }
+        assert_eq!(
+            app.variax().document.as_ref().unwrap().selection(),
+            Some((0, 2))
+        );
+        let (_, records) = capture.finish();
+        let commands: Vec<_> = records
+            .iter()
+            .filter(|r| r["action"]["id"] == "slot_command")
+            .collect();
+        assert_eq!(commands.len(), 10, "{commands:?}");
+        for (i, (slot, command, disposition)) in [
+            (0, "edit_slot", "applied"),
+            (1, "load_slot", "applied"),
+            (2, "rename_slot", "accepted"),
+            (2, "copy_slot", "applied"),
+            (3, "paste_slot", "applied"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(commands[i * 2]["action"]["command"], "open_slot_menu");
+            assert_eq!(commands[i * 2]["action"]["position"]["slot"], slot);
+            let row = commands[i * 2 + 1];
+            assert_eq!(row["action"]["command"], command);
+            assert_eq!(row["action"]["position"]["slot"], slot);
+            assert_eq!(row["action"]["input"], "pointer");
+            assert_eq!(row["disposition"], disposition);
+        }
+    }
+
+    #[test]
     fn tuning_presets_transpose_reset_and_linked_mix_edit_the_current_slot() {
         fn frame(ctx: &egui::Context, app: &mut Workbench, events: Vec<egui::Event>) {
             let _ = ctx.run(
@@ -1749,6 +1880,8 @@ mod tests {
         };
         frame(&ctx, &mut app, vec![]);
         frame(&ctx, &mut app, vec![]);
+        let capture = diagnostics::TestCapture::open();
+        let test_log = capture.activate();
         click(&ctx, &mut app, "Presets");
         click(&ctx, &mut app, "Drop D");
         assert_eq!(offsets(&app), [-2, 0, 0, 0, 0, 0]);
@@ -1793,6 +1926,69 @@ mod tests {
         assert_eq!(offsets(&app), [-4, 0, 0, 0, 0, 0]);
         app.variax_mut().undo();
         assert_eq!(offsets(&app), [-2, 0, 0, 0, 0, 0]);
+
+        let neck = app.variax().tuning_widgets["Neck"];
+        let row_y = app.variax().tuning_widgets["Low E lane"].center().y;
+        let marker = |offset| {
+            Pos2::new(
+                variax_workbench::ui::tuning_panel::scale_x(neck, offset),
+                row_y,
+            )
+        };
+        let start = marker(-2);
+        let mid = marker(1);
+        let final_pos = marker(6);
+        frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(start), pointer(start, true)],
+        );
+        frame(&ctx, &mut app, vec![egui::Event::PointerMoved(mid)]);
+        assert_eq!(offsets(&app)[0], 1);
+        // No intermediate move: the release frame must apply the final marker.
+        frame(&ctx, &mut app, vec![pointer(final_pos, false)]);
+        assert_eq!(offsets(&app)[0], 6);
+        app.variax_mut().undo();
+        assert_eq!(offsets(&app)[0], -2);
+        drop(test_log);
+        let (_, records) = capture.finish();
+        let offset_edits: Vec<_> = records
+            .iter()
+            .filter(|r| r["action"]["id"] == "tuning_shifts")
+            .map(|r| (r["action"]["new"].clone(), r["disposition"].clone()))
+            .collect();
+        assert_eq!(
+            offset_edits,
+            [
+                (
+                    serde_json::json!([-2, 0, 0, 0, 0, 0]),
+                    serde_json::json!("applied")
+                ),
+                (
+                    serde_json::json!([-3, -1, -1, -1, -1, -1]),
+                    serde_json::json!("applied")
+                ),
+                (
+                    serde_json::json!([-2, 0, 0, 0, 0, 0]),
+                    serde_json::json!("applied")
+                ),
+                (
+                    serde_json::json!([0, 0, 0, 0, 0, 0]),
+                    serde_json::json!("applied")
+                ),
+            ]
+        );
+        let shifts: Vec<_> = records
+            .iter()
+            .filter(|r| r["action"]["id"] == "tuning_shift")
+            .collect();
+        let terminal = shifts.last().unwrap();
+        assert_eq!(terminal["action"]["string"], 0);
+        assert_eq!(terminal["action"]["old"], 1);
+        assert_eq!(terminal["action"]["new"], 6);
+        assert_eq!(terminal["action"]["release"], true);
+        assert_eq!(terminal["disposition"], "applied");
+        assert_eq!(shifts[shifts.len() - 2]["operation"], terminal["operation"]);
 
         let document = app.variax_mut().document.as_mut().unwrap();
         document.select(0, 4).unwrap();

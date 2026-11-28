@@ -77,6 +77,9 @@ struct Worker {
     thread: JoinHandle<Report>,
 }
 
+#[cfg(test)]
+type SyncFixture = fn(Action, &[Target], &AtomicBool) -> Report;
+
 #[derive(Default)]
 pub(super) struct DeviceSync {
     attachment: Option<Attachment>,
@@ -85,6 +88,8 @@ pub(super) struct DeviceSync {
     pub(super) imported_backup: Option<PathBuf>,
     worker: Option<Worker>,
     unsafe_store: bool,
+    #[cfg(test)]
+    fixture: Option<SyncFixture>,
 }
 
 impl DeviceSync {
@@ -170,7 +175,7 @@ impl VariaxEditor {
     pub(super) fn sync_ready(&self, action: Action) -> bool {
         cfg!(target_os = "linux")
             && self.has_current_guitar_library()
-            && action.permitted()
+            && self.sync_permitted(action)
             && self.device_sync.attachment.is_some()
             && !self.device_sync.unsafe_store
             && !self.follow.disconnected()
@@ -179,12 +184,22 @@ impl VariaxEditor {
             && !self.opening_file
     }
 
+    fn sync_permitted(&self, action: Action) -> bool {
+        #[cfg(test)]
+        if self.device_sync.fixture.is_some() {
+            return true;
+        }
+        action.permitted()
+    }
+
     pub(super) fn sync_button(&mut self, ui: &mut egui::Ui) {
         if self.has_current_guitar_library() {
             let sync = ui.add_enabled(
                 !self.is_reading() && !self.blocking_prompt(),
                 egui::Button::new("Sync"),
             );
+            #[cfg(test)]
+            self.slot_file_buttons.insert("sync-button", sync.rect);
             if let Some(input) = button_input(&sync) {
                 let positions = self.modified_guitar_positions();
                 self.device_sync.prompt_trace = Some(diagnostics::action(
@@ -279,11 +294,15 @@ impl VariaxEditor {
                     ui.label(format!("There are {} modified Models.", positions.len()));
                     let write = ui.add_enabled(self.sync_ready(Action::Sync), egui::Button::new("Save modified Models to Variax"))
                         .on_disabled_hover_text("Sync stores await their first owner test and require a verified guitar.");
+                    #[cfg(test)]
+                    self.slot_file_buttons.insert("sync-write", write.rect);
                     if let Some(input) = button_input(&write) {
                         record(Decision::Write, input, Disposition::Accepted);
                         return Some(Some(Prompt::Confirm(Action::Sync, positions.clone())));
                     }
                     let read = ui.add_enabled(self.sync_ready(Action::ReadUnmodified), egui::Button::new("Revert to unmodified Models"));
+                    #[cfg(test)]
+                    self.slot_file_buttons.insert("sync-read", read.rect);
                     button_input(&read).map(|input| {
                         record(Decision::ReadUnmodified, input, Disposition::Accepted);
                         Some(Prompt::Confirm(Action::ReadUnmodified, positions.clone()))
@@ -305,7 +324,10 @@ impl VariaxEditor {
                         }
                     });
                     ui.label("The guitar will play the last position read or verified.");
-                    if let Some(input) = button_input(&ui.add_enabled(self.sync_ready(*action), egui::Button::new(button))) {
+                    let confirm = ui.add_enabled(self.sync_ready(*action), egui::Button::new(button));
+                    #[cfg(test)]
+                    self.slot_file_buttons.insert("sync-confirm", confirm.rect);
+                    if let Some(input) = button_input(&confirm) {
                         record(Decision::Confirm, input, Disposition::Accepted);
                         if let Err(error) = self.start_device_sync(*action, positions, trace.clone()) {
                             trace.variax_editor(EditorAction::Command { command: action.command(), input: WidgetInput::Other },
@@ -377,10 +399,16 @@ impl VariaxEditor {
             self.live_edit.forget_stored_images();
         }
         let worker_trace = trace.clone();
+        #[cfg(test)]
+        let fixture = self.device_sync.fixture;
         let thread = std::thread::Builder::new()
             .name("variax-library-sync".into())
             .spawn(move || {
                 worker_trace.observe_device(|| {
+                    #[cfg(test)]
+                    if let Some(fixture) = fixture {
+                        return fixture(action, &targets, &stopping);
+                    }
                     execute(
                         action,
                         &attachment,
@@ -519,6 +547,96 @@ mod tests {
     use crate::editor::tests::app;
     use std::time::SystemTime;
     use variax_workbench::{bundle::BundleFile, document::SlotBuffer};
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn sync_and_read_unmodified_keep_the_confirmation_and_exact_traffic_on_one_operation() {
+        use super::super::{diagnostics::TestCapture, procedure_device::tests::checked_sync_wire};
+        use egui::{Event, PointerButton, Pos2, Rect};
+
+        for (decision_button, decision, completed_command) in [
+            ("sync-read", "read_unmodified", "read_unmodified"),
+            ("sync-write", "write", "sync"),
+        ] {
+            let (ctx, mut app) = app();
+            ctx.style_mut(|style| style.animation_time = 0.);
+            let editor = app.variax_mut();
+            let tab = verified_tab();
+            editor.observe_device(Some(&tab));
+            editor
+                .adopt_startup_library(
+                    BundleFile::new_default_bundle().unwrap(),
+                    LibraryOrigin::AttachedDownload(SystemTime::UNIX_EPOCH, tab.device.key),
+                )
+                .unwrap();
+            editor.document.as_mut().unwrap().select(2, 1).unwrap();
+            editor.change(|model| model.rename("Original"));
+            assert_eq!(editor.modified_guitar_positions(), [(2, 1)]);
+            editor.device_sync.fixture = Some(checked_sync_wire);
+
+            let capture = TestCapture::open();
+            let frame = |editor: &mut VariaxEditor, events| {
+                diagnostics::with_log(&capture.log, || {
+                    let _ = ctx.run(
+                        egui::RawInput {
+                            screen_rect: Some(Rect::from_min_size(
+                                Pos2::ZERO,
+                                egui::vec2(800., 600.),
+                            )),
+                            events,
+                            ..Default::default()
+                        },
+                        |ctx| {
+                            egui::CentralPanel::default().show(ctx, |ui| editor.sync_button(ui));
+                            editor.sync_dialog(ctx);
+                        },
+                    );
+                });
+            };
+            for button in ["sync-button", decision_button, "sync-confirm"] {
+                frame(editor, vec![]);
+                frame(editor, vec![]);
+                let pos = editor.slot_file_buttons[button].center();
+                let pointer = |pressed| Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                };
+                frame(editor, vec![Event::PointerMoved(pos), pointer(true)]);
+                frame(editor, vec![pointer(false)]);
+            }
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            while editor.device_sync.busy() {
+                assert!(std::time::Instant::now() < deadline);
+                editor.poll_device_sync(&ctx);
+                std::thread::yield_now();
+            }
+            assert!(editor.error.is_none(), "{:?}", editor.error);
+            assert!(editor.modified_guitar_positions().is_empty());
+
+            let (_, records) = capture.finish();
+            let intent = records
+                .iter()
+                .find(|r| r["action"]["command"] == "sync" && r["disposition"] == "accepted")
+                .unwrap();
+            let operation = &intent["operation"];
+            assert_eq!(intent["action"]["input"], "pointer");
+            for decision in [decision, "confirm"] {
+                assert!(records.iter().any(|r| &r["operation"] == operation
+                    && r["action"]["decision"] == decision
+                    && r["disposition"] == "accepted"));
+            }
+            let wire: Vec<_> = records
+                .iter()
+                .filter(|r| r["category"] == "transport")
+                .collect();
+            assert!(!wire.is_empty() && wire.iter().all(|r| &r["operation"] == operation));
+            assert!(records.iter().any(|r| &r["operation"] == operation
+                && r["action"]["command"] == completed_command
+                && r["disposition"] == "applied"));
+        }
+    }
 
     #[test]
     fn paste_and_verified_operations_keep_file_and_guitar_baselines_separate() {
