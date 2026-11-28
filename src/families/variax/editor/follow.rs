@@ -1,3 +1,4 @@
+use super::diagnostics::{self, Command, Disposition, EditorAction, Endpoint, Operation};
 use super::{EditorDocument, FamilyTab, VariaxEditor, egui, live_attachment::Attachment};
 use crate::editor::{
     detection::DeviceKey,
@@ -13,6 +14,7 @@ use std::{
     thread::JoinHandle,
     time::{Duration, Instant},
 };
+use variax_workbench::session_log::{ConnectionOutcome, ConnectionReason, ConnectionStage};
 
 const CONTROLLER_SETTLE: Duration = Duration::from_millis(250);
 const SLOT_SETTLE: Duration = Duration::from_millis(300);
@@ -138,6 +140,7 @@ impl ObservedSlot {
 
 struct Worker {
     attachment: Attachment,
+    trace: Operation,
     stop: Arc<AtomicBool>,
     continuous: Arc<AtomicBool>,
     retry_allowed: Arc<AtomicBool>,
@@ -163,6 +166,9 @@ pub(super) struct Follow {
     opted_out: bool,
     deferred_for_podxt: bool,
     waiting_for_verification: bool,
+    intent: Option<Operation>,
+    verified_by: Option<Operation>,
+    resuming: bool,
     resume: Option<Instant>,
     paused_since: Option<Instant>,
     close_deadline: Option<Instant>,
@@ -229,12 +235,13 @@ impl Follow {
         }
     }
 
-    pub(super) fn observe(&mut self, device: Option<&DeviceTab>) {
+    pub(super) fn observe(&mut self, device: Option<&DeviceTab>, trace: Option<&Operation>) {
         let deferred = device.is_some_and(|tab| tab.defer_variax_follow);
         if deferred && !self.deferred_for_podxt {
             self.stop();
         }
         self.deferred_for_podxt = deferred;
+        let was_waiting = self.waiting_for_verification;
         self.waiting_for_verification = device.is_some_and(|tab| {
             matches!(
                 tab.device.support,
@@ -243,8 +250,24 @@ impl Follow {
         });
         let device_key = device.map(|device| device.device.key.clone());
         let attachment = device.and_then(Attachment::verified);
+        if !was_waiting
+            && self.waiting_for_verification
+            && let Some(attachment) = &self.attachment
+            && let Some(worker) = &self.worker
+        {
+            worker.trace.connection_reason(
+                attachment.diagnostic_route(),
+                ConnectionStage::Follow,
+                ConnectionOutcome::WaitingForVerification,
+                ConnectionReason::VerificationLost,
+            );
+            self.resuming = true;
+        }
         if self.device_key != device_key || self.attachment != attachment {
             self.stop();
+            if attachment.is_some() {
+                self.verified_by = trace.cloned();
+            }
             // The shell can invalidate the attachment before the disconnected
             // worker finishes releasing it. Keep that tab's diagnostic visible.
             if self.device_key != device_key || attachment.is_some() || !self.disconnected() {
@@ -372,6 +395,27 @@ impl Follow {
         if self.disconnected() {
             return Err("Follow needs the guitar connection to be verified again.".into());
         }
+        let route = attachment.diagnostic_route();
+        let verified_by = self.verified_by.take();
+        let intent = self
+            .intent
+            .get_or_insert_with(|| verified_by.clone().unwrap_or_else(diagnostics::begin));
+        let trace = intent.child(Endpoint::Variax);
+        if std::mem::take(&mut self.resuming) {
+            if let Some(verification) = verified_by {
+                trace.connection_caused_by(
+                    route,
+                    ConnectionStage::Follow,
+                    ConnectionOutcome::Resumed,
+                    ConnectionReason::VerificationLost,
+                    &verification,
+                );
+            } else {
+                trace.connection(route, ConnectionStage::Follow, ConnectionOutcome::Resumed);
+            }
+        }
+        trace.connection(route, ConnectionStage::Follow, ConnectionOutcome::Started);
+        let worker_trace = trace.clone();
         let worker_attachment = attachment.clone();
         let worker_ctx = ctx.clone();
         let stop = Arc::new(AtomicBool::new(false));
@@ -403,11 +447,14 @@ impl Follow {
                             worker_progress.clone(),
                             worker_continuous.clone(),
                             worker_ctx.clone(),
+                            worker_trace.clone(),
+                            route,
                         );
                         read_on_companion(
                             &worker_attachment,
                             &worker_stop,
                             worker_continuous.clone(),
+                            &worker_trace,
                             ready,
                             publish,
                         )
@@ -419,14 +466,18 @@ impl Follow {
                             worker_progress.clone(),
                             worker_continuous.clone(),
                             worker_ctx.clone(),
+                            worker_trace.clone(),
+                            route,
                         );
-                        source(
-                            &worker_attachment,
-                            &worker_stop,
-                            &worker_continuous,
-                            &mut ready,
-                            &mut publish,
-                        )
+                        worker_trace.observe_device(|| {
+                            source(
+                                &worker_attachment,
+                                &worker_stop,
+                                &worker_continuous,
+                                &mut ready,
+                                &mut publish,
+                            )
+                        })
                     });
                     worker_continuous.store(false, Ordering::Release);
                     if result != Ok(ListenEnd::Busy) {
@@ -439,6 +490,12 @@ impl Follow {
                         && !matches!(state.state, ListenProgress::Waiting(_))
                     {
                         state.state = ListenProgress::Waiting(Instant::now());
+                        worker_trace.connection_reason(
+                            route,
+                            ConnectionStage::Follow,
+                            ConnectionOutcome::Busy,
+                            ConnectionReason::RouteBusy,
+                        );
                         worker_ctx.request_repaint();
                     }
                     std::thread::park_timeout(RIG_RETRY);
@@ -446,13 +503,30 @@ impl Follow {
                 if let Ok(mut state) = worker_progress.lock() {
                     state.slot_program = None;
                 }
+                let disposition = match &result {
+                    Ok(ListenEnd::IdentityMiss(_)) => None,
+                    Ok(ListenEnd::Yielded) => Some(ConnectionOutcome::Yielded),
+                    Ok(ListenEnd::Stopped) if worker_stop.load(Ordering::Relaxed) => {
+                        Some(ConnectionOutcome::Cancelled)
+                    }
+                    Ok(ListenEnd::Stopped | ListenEnd::Busy) | Err(_) => {
+                        Some(ConnectionOutcome::Failed)
+                    }
+                };
+                if let Some(outcome) = disposition {
+                    worker_trace.connection(route, ConnectionStage::Follow, outcome);
+                }
                 worker_ctx.request_repaint();
                 result
             })
-            .map_err(|error| format!("Could not start the listener: {error}"))?;
+            .map_err(|error| {
+                trace.connection(route, ConnectionStage::Follow, ConnectionOutcome::Failed);
+                format!("Could not start the listener: {error}")
+            })?;
         self.error = None;
         self.worker = Some(Worker {
             attachment,
+            trace,
             stop,
             continuous,
             retry_allowed,
@@ -515,6 +589,12 @@ impl Follow {
         {
             match notice {
                 Some(ConnectionNotice::Disconnected) => {
+                    worker.trace.connection_reason(
+                        worker.attachment.diagnostic_route(),
+                        ConnectionStage::Follow,
+                        ConnectionOutcome::Detached,
+                        ConnectionReason::ObservedDetach,
+                    );
                     self.device_event = Some(DeviceEvent::GuitarDisconnected(
                         worker.attachment.key.clone(),
                     ));
@@ -541,8 +621,16 @@ impl Follow {
         if finished {
             let worker = self.worker.take().expect("finished Follow worker");
             let cancelled = worker.stop.load(Ordering::Relaxed);
+            let trace = worker.trace.clone();
             let (attachment, result) = worker.finish();
+            let route = attachment.diagnostic_route();
             if self.attachment.as_ref() != Some(&attachment) {
+                trace.connection_reason(
+                    route,
+                    ConnectionStage::Publication,
+                    ConnectionOutcome::Stale,
+                    ConnectionReason::StaleAttempt,
+                );
                 if self.attachment.is_none()
                     && self.disconnected()
                     && self.device_key.as_ref() == Some(&attachment.key)
@@ -557,6 +645,7 @@ impl Follow {
                     let now = Instant::now();
                     self.paused_since.get_or_insert(now);
                     self.resume = Some(now + RESUME_DELAY);
+                    self.resuming = true;
                     // Retain the display, but do not apply a queued selector
                     // from before the foreground operation to the document.
                     self.consumed_program = self.snapshot.program;
@@ -564,10 +653,26 @@ impl Follow {
                 }
                 Ok(ListenEnd::IdentityMiss(reason)) if !cancelled => {
                     self.stop();
+                    let diagnostic = match reason {
+                        line6_devices::family::variax::FollowIdentityMiss::Silent => {
+                            ConnectionReason::IdentitySilent
+                        }
+                        line6_devices::family::variax::FollowIdentityMiss::Partial => {
+                            ConnectionReason::IdentityIncomplete
+                        }
+                    };
+                    trace.connection_reason(
+                        route,
+                        ConnectionStage::Follow,
+                        ConnectionOutcome::WaitingForVerification,
+                        diagnostic,
+                    );
                     self.device_event = Some(DeviceEvent::FollowIdentityMiss(
                         attachment.key.clone(),
                         reason,
+                        trace,
                     ));
+                    self.resuming = true;
                     // Keep intent. Only a newly checked attachment can restart
                     // the worker after the shell withdraws control proof.
                     self.resume = Some(Instant::now() + RIG_RETRY);
@@ -683,18 +788,32 @@ impl Follow {
             .as_ref()
             .is_some_and(|worker| worker.stop.load(Ordering::Relaxed));
         let mut following = self.active() || self.waiting_for_verification && !self.opted_out;
+        let old = following;
         ui.horizontal(|ui| {
             let enabled = following || (!stopping && available && self.can_follow());
-            if ui
+            let toggle = ui
                 .add_enabled(
                     enabled,
                     egui::Checkbox::new(&mut following, "Follow selector"),
                 )
                 .on_hover_text("Show the model selected on the guitar.")
-                .on_disabled_hover_text("Show the model selected on the guitar.")
-                .changed()
-            {
+                .on_disabled_hover_text("Show the model selected on the guitar.");
+            if toggle.changed() {
+                let trace = diagnostics::action(
+                    EditorAction::Follow {
+                        old,
+                        new: following,
+                        input: diagnostics::input(&toggle),
+                    },
+                    if following {
+                        Disposition::Accepted
+                    } else {
+                        Disposition::Cancelled
+                    },
+                );
                 self.set_following(following);
+                self.intent = following.then_some(trace);
+                self.resuming = false;
                 ui.ctx().request_repaint();
             }
 
@@ -747,7 +866,10 @@ impl Follow {
                 egui::Popup::menu(&response).show(|ui| {
                     ui.set_max_width(420.0);
                     ui.add(egui::Label::new(&message).wrap().selectable(true));
-                    if ui.button("Copy Follow error").clicked() {
+                    if diagnostics::button(
+                        &ui.button("Copy Follow error"),
+                        Command::CopyFollowError,
+                    ) {
                         ui.ctx().copy_text(message);
                     }
                 });
@@ -945,6 +1067,8 @@ fn callbacks(
     progress: Arc<Mutex<WorkerProgress>>,
     continuous: Arc<AtomicBool>,
     ctx: egui::Context,
+    trace: Operation,
+    route: variax_workbench::session_log::ConnectionRoute,
 ) -> (
     impl FnMut() + Send + 'static,
     impl FnMut(FollowUpdate, Instant) + Send + 'static,
@@ -952,6 +1076,7 @@ fn callbacks(
     let ready_progress = progress.clone();
     let ready_ctx = ctx.clone();
     let ready = move || {
+        trace.connection(route, ConnectionStage::Follow, ConnectionOutcome::Verified);
         continuous.store(true, Ordering::Release);
         if let Ok(mut state) = ready_progress.lock() {
             state.state = ListenProgress::Listening;
@@ -979,6 +1104,7 @@ fn read_on_companion(
     attachment: &Attachment,
     stop: &Arc<AtomicBool>,
     continuous: Arc<AtomicBool>,
+    trace: &Operation,
     mut ready: impl FnMut() + Send + 'static,
     mut publish: impl FnMut(FollowUpdate, Instant) + Send + 'static,
 ) -> Option<Result<ListenEnd, String>> {
@@ -988,31 +1114,37 @@ fn read_on_companion(
     let request = attachment.clone();
     #[cfg(test)]
     let fixture = Arc::clone(companion);
+    #[cfg(test)]
+    let route = attachment.diagnostic_route();
+    let trace = trace.clone();
     let submitted = companion.submit(
         &attachment.key.attachment,
         Some(&attachment.key),
         Operation::Follow,
         Arc::clone(stop),
         move |rig, _, cancelled| {
-            #[cfg(not(test))]
-            let result = follow_on_rig(
-                rig,
-                &request,
-                cancelled,
-                &continuous,
-                &mut ready,
-                &mut publish,
-            );
-            #[cfg(test)]
-            let result = paired_follow_fixture::follow(
-                rig,
-                &fixture,
-                cancelled,
-                &continuous,
-                &mut ready,
-                &mut publish,
-            );
-            result
+            trace.observe_device(|| {
+                #[cfg(not(test))]
+                let result = follow_on_rig(
+                    rig,
+                    &request,
+                    cancelled,
+                    &continuous,
+                    &mut ready,
+                    &mut publish,
+                );
+                #[cfg(test)]
+                let result = paired_follow_fixture::follow(
+                    rig,
+                    &fixture,
+                    route,
+                    cancelled,
+                    &continuous,
+                    &mut ready,
+                    &mut publish,
+                );
+                result
+            })
         },
     );
     match submitted {

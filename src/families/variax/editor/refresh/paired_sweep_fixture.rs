@@ -1,13 +1,14 @@
 //! A synthetic interface 1 that only accepts the existing checked sweep wire path.
 use line6_devices::{
     family::variax::{BANKS, Preset, VariaxRequest},
-    session::{Link, Path, Request},
+    session::{Link, Path, Request, RouteClass, Stage, observe_boundary},
 };
 use std::time::Duration;
 
 const ORIGINAL: u8 = 85;
 
 pub(super) struct Input {
+    route: RouteClass,
     preset: u8,
     identities: usize,
     miss: bool,
@@ -22,6 +23,7 @@ pub(super) struct Input {
 impl Default for Input {
     fn default() -> Self {
         Self {
+            route: RouteClass::LinuxVariaxViaPodxtUsb,
             preset: ORIGINAL,
             identities: 0,
             miss: false,
@@ -36,33 +38,37 @@ impl Default for Input {
 }
 
 impl Input {
-    pub(super) fn new(miss: bool) -> Self {
+    pub(super) fn new(miss: bool, route: RouteClass) -> Self {
         Self {
             miss,
+            route,
             ..Self::default()
         }
     }
 
     pub(super) fn finish(self, stats: impl FnOnce(usize, usize, usize)) -> Option<String> {
-        assert!(
-            !self.relay && !self.session,
-            "interface 1 must finish protocol cleanup"
-        );
-        if self.miss {
-            assert_eq!(self.identities, 2);
-            assert!(self.programs.is_empty() && self.banks == 0);
-        }
-        stats(self.identities, self.programs.len(), self.banks);
-        if self.banks == BANKS.len() {
-            let expected: Vec<_> = Preset::all()
-                .map(Preset::program_number)
-                .chain([ORIGINAL])
-                .collect();
-            assert_eq!(self.programs, expected);
-            assert_eq!(self.preset, ORIGINAL);
-            assert!(self.reply.is_none(), "restore response must be consumed");
-        }
-        None
+        observe_boundary(self.route, Stage::Release, || {
+            assert!(
+                !self.relay && !self.session,
+                "interface 1 must finish protocol cleanup"
+            );
+            if self.miss {
+                assert_eq!(self.identities, 2);
+                assert!(self.programs.is_empty() && self.banks == 0);
+            }
+            stats(self.identities, self.programs.len(), self.banks);
+            if self.banks == BANKS.len() {
+                let expected: Vec<_> = Preset::all()
+                    .map(Preset::program_number)
+                    .chain([ORIGINAL])
+                    .collect();
+                assert_eq!(self.programs, expected);
+                assert_eq!(self.preset, ORIGINAL);
+                assert!(self.reply.is_none(), "restore response must be consumed");
+            }
+            Ok(())
+        })
+        .err()
     }
 
     fn metadata(&self, second: bool) -> Vec<u8> {
@@ -86,6 +92,10 @@ impl Input {
 impl Link for Input {
     fn path(&self) -> Path {
         Path::VariaxViaPodxt
+    }
+
+    fn route_class(&self) -> RouteClass {
+        self.route
     }
 
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {

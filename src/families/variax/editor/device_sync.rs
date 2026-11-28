@@ -1,3 +1,6 @@
+use super::diagnostics::{
+    self, Command, Decision, Dialog, Disposition, EditorAction, Operation, WidgetInput,
+};
 use super::{FamilyTab, PresetFile, VariaxEditor, egui, live_attachment::Attachment};
 use line6_devices::family::variax::{Preset, procedures::Image};
 use std::{
@@ -10,6 +13,7 @@ use std::{
     thread::JoinHandle,
     time::Duration,
 };
+use variax_workbench::ui::interaction::button_input;
 
 const WRITE_TO_DEVICE_LOCKED: bool = true;
 const SYNC_TO_DEVICE_LOCKED: bool = true;
@@ -27,6 +31,14 @@ impl Action {
             Self::WriteSelected => !WRITE_TO_DEVICE_LOCKED,
             Self::Sync => !SYNC_TO_DEVICE_LOCKED,
             Self::ReadUnmodified => true,
+        }
+    }
+
+    fn command(self) -> Command {
+        match self {
+            Self::WriteSelected => Command::WriteToDevice,
+            Self::Sync => Command::Sync,
+            Self::ReadUnmodified => Command::ReadUnmodified,
         }
     }
 
@@ -58,6 +70,7 @@ enum Prompt {
 
 struct Worker {
     action: Action,
+    trace: Operation,
     document_generation: u64,
     cancel: Arc<AtomicBool>,
     status: Receiver<String>,
@@ -68,6 +81,7 @@ struct Worker {
 pub(super) struct DeviceSync {
     attachment: Option<Attachment>,
     prompt: Option<Prompt>,
+    prompt_trace: Option<Operation>,
     pub(super) imported_backup: Option<PathBuf>,
     worker: Option<Worker>,
     unsafe_store: bool,
@@ -96,6 +110,16 @@ impl DeviceSync {
 
     pub(super) fn dismiss_prompt(&mut self) {
         self.prompt = None;
+        if let Some(trace) = self.prompt_trace.take() {
+            trace.variax_editor(
+                EditorAction::Decision {
+                    dialog: Dialog::Sync,
+                    decision: Decision::Cancel,
+                    input: WidgetInput::Other,
+                },
+                Disposition::Cancelled,
+            );
+        }
     }
 
     pub(super) fn cancel(&self) {
@@ -156,21 +180,46 @@ impl VariaxEditor {
     }
 
     pub(super) fn sync_button(&mut self, ui: &mut egui::Ui) {
-        if self.has_current_guitar_library()
-            && ui
-                .add_enabled(
-                    !self.is_reading() && !self.blocking_prompt(),
-                    egui::Button::new("Sync"),
-                )
-                .clicked()
-        {
-            self.device_sync.prompt = Some(Prompt::Choose(self.modified_guitar_positions()));
+        if self.has_current_guitar_library() {
+            let sync = ui.add_enabled(
+                !self.is_reading() && !self.blocking_prompt(),
+                egui::Button::new("Sync"),
+            );
+            if let Some(input) = button_input(&sync) {
+                let positions = self.modified_guitar_positions();
+                self.device_sync.prompt_trace = Some(diagnostics::action(
+                    EditorAction::Command {
+                        command: Command::Sync,
+                        input,
+                    },
+                    if positions.is_empty() {
+                        Disposition::NoOp
+                    } else {
+                        Disposition::Accepted
+                    },
+                ));
+                self.device_sync.prompt = Some(Prompt::Choose(positions));
+            }
         }
     }
 
-    pub(super) fn confirm_position_action(&mut self, action: Action, position: Position) {
+    pub(super) fn confirm_position_action(
+        &mut self,
+        action: Action,
+        position: Position,
+        trace: Operation,
+    ) {
         if self.sync_ready(action) {
             self.device_sync.prompt = Some(Prompt::Confirm(action, vec![position]));
+            self.device_sync.prompt_trace = Some(trace);
+        } else {
+            trace.variax_editor(
+                EditorAction::Command {
+                    command: action.command(),
+                    input: WidgetInput::Other,
+                },
+                Disposition::Blocked,
+            );
         }
     }
 
@@ -179,7 +228,19 @@ impl VariaxEditor {
             egui::Modal::new(egui::Id::new("variax-sync-progress")).show(ctx, |ui| {
                 ui.heading("Guitar library");
                 ui.label(&self.status);
-                if ui.button("Cancel remaining work").clicked() {
+                if let Some(input) = button_input(&ui.button("Cancel remaining work")) {
+                    if let Some(worker) = &self.device_sync.worker
+                        && !worker.cancel.load(Ordering::Relaxed)
+                    {
+                        worker.trace.variax_editor(
+                            EditorAction::Decision {
+                                dialog: Dialog::Sync,
+                                decision: Decision::Cancel,
+                                input,
+                            },
+                            Disposition::Cancelled,
+                        );
+                    }
                     self.device_sync.cancel();
                 }
             });
@@ -188,23 +249,45 @@ impl VariaxEditor {
         let Some(prompt) = self.device_sync.prompt.take() else {
             return;
         };
+        let trace = self
+            .device_sync
+            .prompt_trace
+            .take()
+            .unwrap_or_else(diagnostics::begin);
+        let record = |decision, input, disposition| {
+            trace.variax_editor(
+                EditorAction::Decision {
+                    dialog: Dialog::Sync,
+                    decision,
+                    input,
+                },
+                disposition,
+            )
+        };
         let modal = egui::Modal::new(egui::Id::new("variax-sync")).show(ctx, |ui| {
             match &prompt {
                 Prompt::Choose(positions) if positions.is_empty() => {
                     ui.heading("Nothing to do");
                     ui.label("There are no modified tones!");
-                    ui.button("OK").clicked().then_some(None)
+                    button_input(&ui.button("OK")).map(|input| {
+                        record(Decision::Acknowledge, input, Disposition::NoOp);
+                        None
+                    })
                 }
                 Prompt::Choose(positions) => {
                     ui.heading("Sync");
                     ui.label(format!("There are {} modified Models.", positions.len()));
-                    if ui.add_enabled(self.sync_ready(Action::Sync), egui::Button::new("Save modified Models to Variax"))
-                        .on_disabled_hover_text("Sync stores await their first owner test and require a verified guitar.").clicked()
-                    {
+                    let write = ui.add_enabled(self.sync_ready(Action::Sync), egui::Button::new("Save modified Models to Variax"))
+                        .on_disabled_hover_text("Sync stores await their first owner test and require a verified guitar.");
+                    if let Some(input) = button_input(&write) {
+                        record(Decision::Write, input, Disposition::Accepted);
                         return Some(Some(Prompt::Confirm(Action::Sync, positions.clone())));
                     }
-                    ui.add_enabled(self.sync_ready(Action::ReadUnmodified), egui::Button::new("Revert to unmodified Models"))
-                        .clicked().then(|| Some(Prompt::Confirm(Action::ReadUnmodified, positions.clone())))
+                    let read = ui.add_enabled(self.sync_ready(Action::ReadUnmodified), egui::Button::new("Revert to unmodified Models"));
+                    button_input(&read).map(|input| {
+                        record(Decision::ReadUnmodified, input, Disposition::Accepted);
+                        Some(Prompt::Confirm(Action::ReadUnmodified, positions.clone()))
+                    })
                 }
                 Prompt::Confirm(action, positions) => {
                     let (title, detail, button) = if action.writes() {
@@ -222,8 +305,11 @@ impl VariaxEditor {
                         }
                     });
                     ui.label("The guitar will play the last position read or verified.");
-                    if ui.add_enabled(self.sync_ready(*action), egui::Button::new(button)).clicked() {
-                        if let Err(error) = self.start_device_sync(*action, positions) {
+                    if let Some(input) = button_input(&ui.add_enabled(self.sync_ready(*action), egui::Button::new(button))) {
+                        record(Decision::Confirm, input, Disposition::Accepted);
+                        if let Err(error) = self.start_device_sync(*action, positions, trace.clone()) {
+                            trace.variax_editor(EditorAction::Command { command: action.command(), input: WidgetInput::Other },
+                                Disposition::Failed);
                             self.error = Some(error);
                         }
                         Some(None)
@@ -231,14 +317,31 @@ impl VariaxEditor {
                         None
                     }
                 }
-            }.or_else(|| ui.button("Cancel").clicked().then_some(None))
+            }.or_else(|| button_input(&ui.button("Cancel")).map(|input| {
+                record(Decision::Cancel, input, Disposition::Cancelled);
+                None
+            }))
         });
-        if !modal.should_close() {
+        if modal.should_close() {
+            if modal.inner.is_none() {
+                record(
+                    Decision::Cancel,
+                    diagnostics::dismissal_input(ctx),
+                    Disposition::Cancelled,
+                );
+            }
+        } else {
             self.device_sync.prompt = modal.inner.unwrap_or(Some(prompt));
+            self.device_sync.prompt_trace = self.device_sync.prompt.is_some().then_some(trace);
         }
     }
 
-    fn start_device_sync(&mut self, action: Action, positions: &[Position]) -> Result<(), String> {
+    fn start_device_sync(
+        &mut self,
+        action: Action,
+        positions: &[Position],
+        trace: Operation,
+    ) -> Result<(), String> {
         if !self.sync_ready(action) || positions.is_empty() {
             return Err("The guitar library action is unavailable.".into());
         }
@@ -277,23 +380,27 @@ impl VariaxEditor {
         if action.writes() {
             self.live_edit.forget_stored_images();
         }
+        let worker_trace = trace.clone();
         let thread = std::thread::Builder::new()
             .name("variax-library-sync".into())
             .spawn(move || {
-                execute(
-                    action,
-                    &attachment,
-                    (preferences.as_deref(), imported_backup.as_deref()),
-                    &targets,
-                    &stopping,
-                    &send,
-                )
+                worker_trace.observe_device(|| {
+                    execute(
+                        action,
+                        &attachment,
+                        (preferences.as_deref(), imported_backup.as_deref()),
+                        &targets,
+                        &stopping,
+                        &send,
+                    )
+                })
             })
             .map_err(|error| format!("Could not start guitar library worker: {error}"))?;
         self.error = None;
         self.status = "Checking guitar library…".into();
         self.device_sync.worker = Some(Worker {
             action,
+            trace,
             document_generation: self.live_edit.document_generation(),
             cancel,
             status,
@@ -308,6 +415,7 @@ impl VariaxEditor {
         let (_progress, status) = mpsc::channel();
         self.device_sync.worker = Some(Worker {
             action: Action::WriteSelected,
+            trace: diagnostics::begin(),
             document_generation: self.live_edit.document_generation(),
             cancel: Arc::new(AtomicBool::new(false)),
             status,
@@ -335,16 +443,35 @@ impl VariaxEditor {
                 .worker
                 .take()
                 .expect("finished sync worker");
+            let complete = |outcome| {
+                worker.trace.variax_editor(
+                    EditorAction::Command {
+                        command: worker.action.command(),
+                        input: WidgetInput::Other,
+                    },
+                    outcome,
+                )
+            };
             match worker.thread.join() {
                 Ok(mut report) => {
-                    if worker.cancel.load(Ordering::Relaxed)
+                    let cancelled = worker.cancel.load(Ordering::Relaxed);
+                    if cancelled
                         || worker.document_generation != self.live_edit.document_generation()
                     {
                         report.images.clear();
                     }
+                    let failed = report.error.is_some() || report.store_unknown;
                     self.finish_device_sync(worker.action, report);
+                    complete(if failed || self.error.is_some() {
+                        Disposition::Failed
+                    } else if cancelled {
+                        Disposition::Cancelled
+                    } else {
+                        Disposition::Applied
+                    });
                 }
                 Err(_) => {
+                    complete(Disposition::Failed);
                     self.device_sync.unsafe_store |= worker.action.writes();
                     self.error = Some("The guitar library worker stopped unexpectedly.".into());
                 }
@@ -476,7 +603,7 @@ mod tests {
         let before = document.as_bytes().to_vec();
         assert_eq!(editor.modified_guitar_positions(), [position]);
 
-        editor.confirm_position_action(Action::ReadUnmodified, position);
+        editor.confirm_position_action(Action::ReadUnmodified, position, diagnostics::begin());
         assert!(editor.device_sync.prompting());
         rig.report_guitar_disconnect(&first.device.key, DEVICE_PROFILES)
             .unwrap();
@@ -495,9 +622,13 @@ mod tests {
         assert!(editor.modified_guitar_positions().is_empty());
         for action in [Action::ReadUnmodified, Action::WriteSelected, Action::Sync] {
             assert!(!editor.sync_ready(action));
-            editor.confirm_position_action(action, position);
+            editor.confirm_position_action(action, position, diagnostics::begin());
             assert!(!editor.device_sync.prompting());
-            assert!(editor.start_device_sync(action, &[position]).is_err());
+            assert!(
+                editor
+                    .start_device_sync(action, &[position], diagnostics::begin())
+                    .is_err()
+            );
         }
         assert!(!editor.device_sync.busy());
         let document = editor.document.as_ref().unwrap();
@@ -525,7 +656,7 @@ mod tests {
         let position = document.selection().unwrap();
         let before = document.as_bytes().to_vec();
 
-        editor.confirm_position_action(Action::ReadUnmodified, position);
+        editor.confirm_position_action(Action::ReadUnmodified, position, diagnostics::begin());
         assert!(editor.device_sync.prompting());
         let _ = ctx.run(Default::default(), |ctx| editor.sync_dialog(ctx));
         let _ = ctx.run(
@@ -546,7 +677,7 @@ mod tests {
         assert_eq!(editor.modified_guitar_positions(), [position]);
         assert!(editor.document.as_ref().unwrap().as_bytes() == before);
 
-        editor.confirm_position_action(Action::ReadUnmodified, position);
+        editor.confirm_position_action(Action::ReadUnmodified, position, diagnostics::begin());
         assert!(editor.device_sync.prompting());
         editor.follow.queue_disconnect(&ctx);
         FamilyTab::poll(editor, &ctx);

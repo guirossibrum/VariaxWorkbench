@@ -1,3 +1,4 @@
+use super::diagnostics::{self, Command, Decision, Dialog, Disposition, EditorAction, WidgetInput};
 use super::{BODY, EditorServices, PICKUP2, Path, VariaxEditor, egui, tabs};
 use variax_workbench::{
     body::{BODY_DEFINITION_BYTES, BodyDefinition},
@@ -101,7 +102,7 @@ impl VariaxEditor {
         #[cfg(test)]
         self.pickup_controls
             .insert((slot, "standard"), response.rect);
-        if response.clicked() {
+        if diagnostics::button(&response, Command::PickupPositions) {
             self.open_pickup_positions(slot);
         }
     }
@@ -156,8 +157,26 @@ impl VariaxEditor {
                 .selected_text(dialog.positions[dialog.selected].label)
                 .show_ui(ui, |ui| {
                     for (index, option) in dialog.positions.iter().enumerate() {
+                        let old = dialog.selected;
                         let _response =
                             ui.selectable_value(&mut dialog.selected, index, option.label);
+                        if let Some(input) =
+                            variax_workbench::ui::interaction::button_input(&_response)
+                        {
+                            diagnostics::action(
+                                EditorAction::PickupPosition {
+                                    slot: dialog.slot,
+                                    old,
+                                    new: index,
+                                    input,
+                                },
+                                if old == index {
+                                    Disposition::NoOp
+                                } else {
+                                    Disposition::Accepted
+                                },
+                            );
+                        }
                         #[cfg(test)]
                         _services
                             .prompt_buttons
@@ -180,23 +199,40 @@ impl VariaxEditor {
                         .prompt_buttons
                         .insert("cancel-pickup-position", cancel.rect);
                 }
-                (ok.clicked(), cancel.clicked())
+                use variax_workbench::ui::interaction::button_input;
+                (button_input(&ok), button_input(&cancel))
             })
             .inner
         });
         let (confirm, cancel) = response.inner;
-        if confirm {
+        if let Some(input) = confirm {
             if self.model_id(BODY) != Some(dialog.body) {
+                diagnostics::decision_outcome(
+                    Dialog::PickupPositions,
+                    Decision::Confirm,
+                    input,
+                    Disposition::Blocked,
+                );
                 self.error =
                     Some("The selected body changed. Choose a pickup position again.".into());
                 return;
             }
             let position = dialog.positions[dialog.selected];
-            self.change(|preset| {
+            let outcome = self.apply_change(|preset| {
                 preset.set_parameter(dialog.slot, 0x200001, 1, position.degrees.to_bits())?;
                 preset.set_parameter(dialog.slot, 0x200000, 1, position.inches.to_bits())
             });
-        } else if !cancel && !response.should_close() {
+            diagnostics::decision_outcome(
+                Dialog::PickupPositions,
+                Decision::Confirm,
+                input,
+                outcome,
+            );
+        } else if let Some(input) =
+            cancel.or_else(|| response.should_close().then_some(WidgetInput::Other))
+        {
+            diagnostics::decision_input(Dialog::PickupPositions, Decision::Cancel, input);
+        } else {
             self.pickup_position_dialog = Some(dialog);
         }
     }

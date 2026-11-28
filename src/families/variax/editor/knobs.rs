@@ -1,3 +1,4 @@
+use super::diagnostics::{self, Disposition, EditorAction, NumericGesture};
 use super::*;
 
 const RESISTANCES: [(f32, &str); 7] = [
@@ -143,7 +144,16 @@ impl VariaxEditor {
             self.auto_select_checkbox = Some(response.rect);
         }
         if response.changed() {
-            self.set_auto_select_controls(auto);
+            let old = self.auto_select_controls;
+            let outcome = self.set_auto_select_controls_recorded(auto);
+            diagnostics::action(
+                EditorAction::AutoSelectControls {
+                    old,
+                    new: auto,
+                    input: diagnostics::input(&response),
+                },
+                outcome,
+            );
         }
     }
 
@@ -159,6 +169,7 @@ impl VariaxEditor {
             return;
         };
         let mut selected = value.to_bits();
+        let mut input = None;
         let text = electrical_choice_label(value, choices, scan_order);
         ui.vertical(|ui| {
             ui.label(label);
@@ -168,12 +179,33 @@ impl VariaxEditor {
                 .truncate()
                 .show_ui(ui, |ui| {
                     for &(candidate, text) in choices {
-                        ui.selectable_value(&mut selected, candidate.to_bits(), text);
+                        let response =
+                            ui.selectable_value(&mut selected, candidate.to_bits(), text);
+                        if let Some(chosen) =
+                            variax_workbench::ui::interaction::button_input(&response)
+                        {
+                            input = Some(chosen);
+                        }
                     }
                 });
         });
-        if selected != value.to_bits() {
-            self.change(|p| p.set_parameter(WIRING, id, 1, selected));
+        if let Some(input) = input {
+            let outcome = if selected == value.to_bits() {
+                Disposition::NoOp
+            } else {
+                self.apply_change(|p| p.set_parameter(WIRING, id, 1, selected))
+            };
+            diagnostics::action(
+                EditorAction::ParameterNumber {
+                    slot: WIRING,
+                    parameter: id,
+                    old: value.is_finite().then_some(value),
+                    new: f32::from_bits(selected),
+                    gesture: NumericGesture::Choice,
+                    input,
+                },
+                outcome,
+            );
         }
     }
 }

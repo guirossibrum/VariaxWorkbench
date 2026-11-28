@@ -11,6 +11,17 @@ pub(super) struct Attachment {
 }
 
 impl Attachment {
+    pub(super) fn diagnostic_route(&self) -> variax_workbench::session_log::ConnectionRoute {
+        use variax_workbench::session_log::ConnectionRoute;
+        if self.key.attachment.usb_registry_id().is_some() {
+            ConnectionRoute::MacVariaxViaPodxtUsb
+        } else if cfg!(target_os = "linux") {
+            ConnectionRoute::LinuxVariaxViaPodxtUsb
+        } else {
+            ConnectionRoute::Unspecified
+        }
+    }
+
     pub(super) fn current_for_companion(&self) -> bool {
         #[cfg(any(test, target_os = "linux", target_os = "macos"))]
         if let Some(companion) = &self.companion {

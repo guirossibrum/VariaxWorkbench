@@ -1,3 +1,6 @@
+use super::diagnostics::{
+    self, Decision, Dialog, Disposition, EditorAction, Transfer, TransferBuffer, WidgetInput,
+};
 use super::{EditorServices, VariaxEditor, egui};
 use variax_workbench::document::SlotBuffer;
 
@@ -49,7 +52,28 @@ impl VariaxEditor {
             } else {
                 response
             };
-            if response.clicked() {
+            if let Some(input) = variax_workbench::ui::interaction::button_input(&response) {
+                let action = if exchange {
+                    Transfer::Swap
+                } else if paste {
+                    Transfer::Paste
+                } else {
+                    Transfer::Copy
+                };
+                let buffer_scope = match buffer {
+                    SlotBuffer::ModelClipboard => TransferBuffer::ModelClipboard,
+                    SlotBuffer::ModelSwap => TransferBuffer::ModelSwap,
+                    SlotBuffer::BankClipboard => TransferBuffer::BankClipboard,
+                    SlotBuffer::BankSwap => TransferBuffer::BankSwap,
+                };
+                diagnostics::action(
+                    EditorAction::Transfer {
+                        action,
+                        buffer: buffer_scope,
+                        input,
+                    },
+                    Disposition::Accepted,
+                );
                 if paste {
                     self.stage_slot_transfer(buffer, exchange);
                 } else {
@@ -146,12 +170,19 @@ impl VariaxEditor {
                         .prompt_buttons
                         .insert("confirm-transfer", confirm.rect);
                 }
-                (cancel.clicked(), confirm.clicked())
+                (
+                    diagnostics::decision(&cancel, Dialog::SlotTransfer, Decision::Cancel),
+                    diagnostics::decision(&confirm, Dialog::SlotTransfer, Decision::Confirm),
+                )
             })
             .inner
         });
         let (cancel, confirm) = modal.inner;
-        if cancel || modal.should_close() {
+        if cancel {
+            return;
+        }
+        if modal.should_close() {
+            diagnostics::decision_input(Dialog::SlotTransfer, Decision::Cancel, WidgetInput::Other);
             return;
         }
         if !confirm {

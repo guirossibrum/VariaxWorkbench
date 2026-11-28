@@ -9,6 +9,7 @@ use crate::session_log::WidgetInput;
 pub enum Command {
     Preferences,
     OpenArtworkFolder,
+    OpenBodyDefinitions,
     OpenFactoryArchive,
     OpenLibraryBackup,
     OpenFile,
@@ -27,6 +28,14 @@ pub enum Command {
     LoadSlot,
     NewModel,
     NewLibrary,
+    NewCollection,
+    AddDefaultModel,
+    ExportHtml,
+    ReturnToLibrary,
+    PlaceModel,
+    WriteToDevice,
+    ReadUnmodified,
+    OpenNewFileMenu,
     RenameBank,
     FactoryReference,
     RefreshRepository,
@@ -52,6 +61,7 @@ pub enum Dialog {
     SlotTransfer,
     PickupPositions,
     TuningPresets,
+    FactoryReference,
     Download,
     Sync,
     StringVolume,
@@ -82,6 +92,7 @@ pub enum TextField {
     ModelName,
     Author,
     Notes,
+    DefaultAuthor,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -102,9 +113,27 @@ pub struct Position {
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NumericGesture {
+    Dial,
     Choice,
     Slider,
     Reset,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Transfer {
+    Copy,
+    Paste,
+    Swap,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransferBuffer {
+    ModelClipboard,
+    ModelSwap,
+    BankClipboard,
+    BankSwap,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -178,9 +207,42 @@ pub enum EditorAction {
         gesture: NumericGesture,
         input: WidgetInput,
     },
+    SlotCommand {
+        command: Command,
+        previous: Option<Position>,
+        position: Position,
+        input: WidgetInput,
+    },
+    Transfer {
+        action: Transfer,
+        buffer: TransferBuffer,
+        input: WidgetInput,
+    },
     Selection {
         old: Option<Position>,
         new: Position,
+        input: WidgetInput,
+    },
+    PickupPosition {
+        slot: u32,
+        old: usize,
+        new: usize,
+        input: WidgetInput,
+    },
+    TuningSelection {
+        old: Option<usize>,
+        new: usize,
+        input: WidgetInput,
+    },
+    TuningShifts {
+        old: [i32; 6],
+        new: [i32; 6],
+        input: WidgetInput,
+    },
+    StringLevel {
+        string: u8,
+        old: f64,
+        new: f64,
         input: WidgetInput,
     },
     TextEdited {
