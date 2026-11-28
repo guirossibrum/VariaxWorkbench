@@ -27,8 +27,8 @@ Scoped transport observations add the typed route and logical request and reply 
 
 ### Build 591 paired shell regression
 
-The Linux headless fixture runs Workbench's normal shell with scripted PODxt
-and Variax links. The two-process regression reads each process's JSONL from
+The Linux all-features headless fixture runs Workbench's normal shell with
+scripted PODxt and Variax links. The two-process regression reads each process's JSONL from
 the same data directory. Each launch must start its own session and acquire a
 fresh library. Within a launch, the regression requires one startup operation,
 distinct child attempts, two incomplete preflight retries with reasons, a

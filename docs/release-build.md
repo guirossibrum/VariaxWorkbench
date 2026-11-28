@@ -27,8 +27,8 @@ with `--log-default-level`, which exits before starting logging, the GUI, or
 device discovery. The macOS verifier also checks both architecture slices.
 Public packages must report WARN. Each platform's verification report and
 `release-manifest.json` entry record the observed `default_log_level`.
-Use `--revision COMMIT` to select a master commit that includes
-the unified build.
+Use `--revision COMMIT` to select a master commit that includes the unified
+build and its compiled log-level metadata.
 
 The command waits for the exact run and returns its result. Open the run URL
 it prints and download the
