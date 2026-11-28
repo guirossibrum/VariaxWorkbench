@@ -1,0 +1,160 @@
+//! Serialize payload-free observations from the shared device crate.
+
+use std::rc::Rc;
+
+use line6_devices::session::{
+    self, Observation, Outcome, ReplyKind, RequestKind, RouteClass, Stage,
+};
+use serde::ser::{SerializeStruct, Serializer};
+
+use super::{ConnectionRoute, Operation, millis};
+
+impl From<RouteClass> for ConnectionRoute {
+    fn from(route: RouteClass) -> Self {
+        match route {
+            RouteClass::Unspecified => Self::Unspecified,
+            RouteClass::LinuxUsbInterrupt => Self::LinuxUsbInterrupt,
+            RouteClass::LinuxVariaxViaPodxtUsb => Self::LinuxVariaxViaPodxtUsb,
+            RouteClass::LinuxPodxtRawMidi => Self::LinuxPodxtRawMidi,
+            RouteClass::LinuxVariaxViaPodxtRawMidi => Self::LinuxVariaxViaPodxtRawMidi,
+            RouteClass::MacUsbInterrupt => Self::MacUsbInterrupt,
+            RouteClass::MacVariaxViaPodxtUsb => Self::MacVariaxViaPodxtUsb,
+            RouteClass::MacPodxtInterrupt => Self::MacPodxtInterrupt,
+            RouteClass::MacVariaxViaPodxtInterrupt => Self::MacVariaxViaPodxtInterrupt,
+            RouteClass::WindowsWinMm => Self::WindowsWinMm,
+        }
+    }
+}
+
+impl Operation {
+    /// Observe calls made by this closure on the current worker thread.
+    pub fn observe_device<T>(&self, run: impl FnOnce() -> T) -> T {
+        if !self.sink.as_ref().is_some_and(super::SessionLog::accepting) {
+            return run();
+        }
+        let operation = self.clone();
+        session::with_observer(
+            Rc::new(move |observation| {
+                if !idle_poll(&observation) {
+                    operation.transport(observation);
+                }
+            }),
+            run,
+        )
+    }
+}
+
+fn idle_poll(observation: &Observation) -> bool {
+    observation.stage == Stage::Poll
+        && matches!(observation.outcome, Outcome::Started | Outcome::NoPacket)
+        && observation.request.is_none()
+        && observation.request_kind.is_none()
+        && observation.sequence.is_none()
+}
+
+/// Exhaustive over the unit variants. A producer cannot add payload data
+/// here by extending a Debug implementation.
+macro_rules! label {
+    ($value:expr, $kind:ident, $($variant:ident),+ $(,)?) => {
+        match $value {
+            $($kind::$variant => stringify!($variant)),+
+        }
+    };
+}
+
+fn stage_name(stage: Stage) -> &'static str {
+    label!(
+        stage,
+        Stage,
+        Send,
+        WaitForReply,
+        Poll,
+        Reply,
+        Retry,
+        Continuity,
+        Cleanup,
+        Open,
+        Release
+    )
+}
+
+fn request_name(kind: RequestKind) -> &'static str {
+    label!(
+        kind,
+        RequestKind,
+        Identity,
+        VariaxSessionOn,
+        VariaxSessionOff,
+        VariaxMetadataFirst,
+        VariaxMetadataSecond,
+        VariaxBridgeEnable,
+        VariaxBridgeDisable,
+        ProgramChange,
+        Controller,
+        VariaxBankName,
+        VariaxPresetSpan,
+        VariaxSlotRead,
+        PodxtTone,
+        PodxtStoredTone,
+        PodxtGlobal,
+        PodxtPacks,
+        FamilyCommand
+    )
+}
+
+fn reply_name(kind: ReplyKind) -> &'static str {
+    label!(
+        kind,
+        ReplyKind,
+        Identity,
+        VariaxSysEx,
+        PodxtSysEx,
+        PodxtTone,
+        PodxtGlobal,
+        PodxtStoreAck,
+        OtherSysEx,
+        ProgramChange,
+        Controller,
+        OtherMidi,
+        Multiple
+    )
+}
+
+fn outcome_name(outcome: Outcome) -> &'static str {
+    label!(
+        outcome,
+        Outcome,
+        Started,
+        Sent,
+        Reply,
+        Packet,
+        NoPacket,
+        Timeout,
+        Incomplete,
+        OrphanQuiet,
+        Rejected,
+        Blocked,
+        Failed,
+        Succeeded
+    )
+}
+
+pub(super) fn serialize_observation<S: Serializer>(
+    observation: &Observation,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let mut record = serializer.serialize_struct("TransportObservation", 8)?;
+    record.serialize_field("stage", stage_name(observation.stage))?;
+    // The legacy gate operation ID is a closed, fieldless enum.
+    record.serialize_field(
+        "request",
+        &observation.request.map(|request| format!("{request:?}")),
+    )?;
+    record.serialize_field("outcome", outcome_name(observation.outcome))?;
+    record.serialize_field("duration_ms", &observation.duration.map(millis))?;
+    record.serialize_field("route", &ConnectionRoute::from(observation.route))?;
+    record.serialize_field("request_kind", &observation.request_kind.map(request_name))?;
+    record.serialize_field("reply_kind", &observation.reply_kind.map(reply_name))?;
+    record.serialize_field("sequence", &observation.sequence)?;
+    record.end()
+}

@@ -486,3 +486,86 @@ fn distinct_processes_get_distinct_session_ids_in_the_same_folder() {
     assert_eq!(sessions.len(), 2);
     assert_ne!(sessions[0], sessions[1]);
 }
+
+#[test]
+fn scoped_observer_keeps_requested_packets_and_release_without_idle_poll_noise() {
+    use line6_devices::{
+        family::podxt::PodxtRequest,
+        gate::{GatePolicy, Operation as GateOperation},
+        session::{Quiet, RouteClass, Session, Stage, observe_boundary},
+    };
+
+    struct ReadOnly;
+    impl GatePolicy for ReadOnly {
+        fn allows(&self, operation: GateOperation) -> bool {
+            operation == GateOperation::PodxtRead
+        }
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let (log, guard) = SessionLog::open(Some(directory.path().into()), Severity::Trace);
+    let root = Operation::with_log(&log, Endpoint::Workbench);
+    let operation = root.child(Endpoint::Podxt);
+    operation.observe_device(|| {
+        let request = PodxtRequest::EditBuffer;
+        let mut quiet = Quiet;
+        let mut idle = Session::new(
+            ScriptedLink::new(request.path(), [] as [(PodxtRequest, _); 0]),
+            &ReadOnly,
+            &mut quiet,
+        );
+        for _ in 0..2_000 {
+            assert!(idle.poll(Duration::from_millis(100)).unwrap().is_none());
+        }
+        idle.link.assert_finished();
+
+        let mut quiet = Quiet;
+        let mut active = Session::new(
+            ScriptedLink::new(
+                request.path(),
+                [(request, Some(vec![0xf0, 0, 1, 0x0c, 3, 0x74, 0xf7]))],
+            ),
+            &ReadOnly,
+            &mut quiet,
+        );
+        active.send(request).unwrap();
+        assert_eq!(
+            active
+                .poll(Duration::from_millis(100))
+                .unwrap()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(active.poll(Duration::from_millis(100)).unwrap().is_none());
+        active.link.assert_finished();
+
+        observe_boundary(RouteClass::LinuxPodxtRawMidi, Stage::Release, || {
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+    });
+    drop(guard);
+    let contents = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let rows: Vec<Value> = contents
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|row| row["category"] == "transport")
+        .collect();
+    assert_eq!(rows.len(), 8, "{rows:?}");
+    assert!(!contents.contains("queue_overflow"));
+    for row in &rows {
+        assert_eq!(row["operation"], json!(operation.id()));
+        assert_eq!(row["parent_operation"], json!(root.id()));
+    }
+    let packet = &rows[3]["observation"];
+    assert_eq!(packet["stage"], "Poll");
+    assert_eq!(packet["outcome"], "Packet");
+    assert_eq!(packet["request_kind"], "PodxtTone");
+    assert_eq!(packet["reply_kind"], "PodxtTone");
+    assert_eq!(packet["sequence"], rows[1]["observation"]["sequence"]);
+    assert_eq!(rows[5]["observation"]["outcome"], "NoPacket");
+    assert_eq!(rows[7]["observation"]["stage"], "Release");
+    assert_eq!(rows[7]["observation"]["outcome"], "Succeeded");
+    assert_eq!(rows[7]["observation"]["route"], "linux_podxt_raw_midi");
+}

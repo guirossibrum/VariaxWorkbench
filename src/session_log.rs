@@ -6,6 +6,7 @@ mod profile;
 mod sink;
 #[cfg(test)]
 pub(crate) mod tests;
+mod transport;
 mod widget;
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -15,6 +16,7 @@ use line6_devices::family::podxt::LiveControl;
 use serde::Serialize;
 
 use crate::device_probe::{Consent, Stage, StageStatus};
+use transport::serialize_observation;
 
 pub use connection::{
     CompletedVariaxFetch, ConnectionOutcome, ConnectionReason, ConnectionRoute, ConnectionStage,
@@ -567,24 +569,6 @@ enum Event {
     GuiStartupFailed,
 }
 
-fn serialize_observation<S: serde::Serializer>(
-    observation: &line6_devices::session::Observation,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    use serde::ser::SerializeStruct;
-
-    let mut record = serializer.serialize_struct("TransportObservation", 4)?;
-    // The upstream enum variants are closed and carry no arguments or payloads.
-    record.serialize_field("stage", &format!("{:?}", observation.stage))?;
-    record.serialize_field(
-        "request",
-        &observation.request.map(|request| format!("{request:?}")),
-    )?;
-    record.serialize_field("outcome", &format!("{:?}", observation.outcome))?;
-    record.serialize_field("duration_ms", &observation.duration.map(millis))?;
-    record.end()
-}
-
 #[derive(Clone, Copy, Serialize)]
 struct Record {
     unix_ms: u64,
@@ -824,7 +808,9 @@ impl Operation {
         use line6_devices::session::Outcome;
         let severity = match observation.outcome {
             Outcome::Failed => Severity::Error,
-            Outcome::Timeout | Outcome::OrphanQuiet => Severity::Warn,
+            Outcome::Timeout | Outcome::Incomplete | Outcome::OrphanQuiet | Outcome::Rejected => {
+                Severity::Warn
+            }
             _ => Severity::Trace,
         };
         self.record(severity, Event::Transport { observation });
