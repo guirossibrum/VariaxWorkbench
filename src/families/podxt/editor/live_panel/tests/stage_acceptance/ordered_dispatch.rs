@@ -835,11 +835,14 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            output.status.success() && stdout.contains("1 passed"),
-            "{stdout}\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        if !output.status.success() || !stdout.contains("1 passed") {
+            let evidence = runtime.keep();
+            panic!(
+                "Paired fixture evidence retained at {}\n{stdout}\n{}",
+                evidence.display(),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
         return;
     }
     assert_eq!(std::env::var_os(CHILD), std::env::var_os("XDG_RUNTIME_DIR"));
@@ -897,6 +900,18 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
             assert!(Instant::now() < deadline, "POD-only startup did not verify");
             render_stage(&ctx, &mut app, vec![]);
         }
+        // The current-tone read must finish on its script before the
+        // ordered receiver offers the separate stored-tone bank script.
+        let deadline = Instant::now() + WAIT;
+        while app.podxt().live.playing_channel() != Some(a) {
+            assert!(
+                Instant::now() < deadline,
+                "startup current tone did not finish"
+            );
+            render_stage(&ctx, &mut app, vec![]);
+            std::thread::yield_now();
+        }
+        assert!(steps.lock().unwrap().is_empty());
         ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-shell-variax-download"), true));
         let panel = &app.podxt().live;
         let parent = panel.device.clone().unwrap().attachment;
@@ -1231,10 +1246,24 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
 }
 
 fn check_build_591_trace(text: &str) {
-    let events: Vec<serde_json::Value> = text
+    let records: Vec<serde_json::Value> = text
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
-        .filter(|record: &serde_json::Value| record["endpoint"] == "variax")
+        .collect();
+    for overflow in records
+        .iter()
+        .filter(|record| record["category"] == "queue_overflow")
+    {
+        for level in ["info", "warn", "error", "critical"] {
+            assert_eq!(
+                overflow["dropped_by_severity"][level], 0,
+                "the paired log dropped protected {level} records: {overflow}"
+            );
+        }
+    }
+    let events: Vec<_> = records
+        .into_iter()
+        .filter(|record| record["endpoint"] == "variax")
         .collect();
     let index = |stage, outcome| {
         events
@@ -1293,11 +1322,15 @@ fn check_build_591_trace(text: &str) {
         .expect("checked result published");
     assert_eq!(verified["session_id"], events[fresh]["session_id"]);
     for stage in ["PresetReturn", "LibrarySweep"] {
-        assert!(events[..fresh].iter().any(|event| {
-            event["operation"] == events[fresh]["operation"]
-                && event["observation"]["variax"]["operation"] == stage
-                && event["observation"]["outcome"] == "Succeeded"
-        }));
+        assert!(
+            events[..fresh].iter().any(|event| {
+                event["operation"] == events[fresh]["operation"]
+                    && event["observation"]["variax"]["operation"] == stage
+                    && event["observation"]["outcome"] == "Succeeded"
+            }),
+            "missing successful {stage} before fresh library {}",
+            events[fresh]["operation"]
+        );
     }
 
     let fetch_observations = events[..fresh]
