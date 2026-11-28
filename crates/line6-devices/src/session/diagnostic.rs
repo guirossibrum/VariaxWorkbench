@@ -53,8 +53,35 @@ pub enum Stage {
     Cleanup,
     Open,
     Release,
+    Boundary(Boundary),
     Podxt(crate::family::podxt::diagnostic::Observation),
     Variax(crate::family::variax::diagnostic::Observation),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Boundary {
+    ForegroundAdmission,
+    PassiveAdmission,
+    FollowAdmission,
+    InheritedAdmission,
+    ActiveIntentWait,
+    RigWait,
+    DownloadWait,
+    FollowHandoff,
+    RecoveryOpen,
+    UsbDriverCheck,
+    UsbDriverDetach,
+    UsbClaim,
+    UsbAlternate,
+    UsbInterfaceRelease,
+    UsbDriverAttach,
+    UsbDriverRetry,
+    RawInputRead,
+    InterruptSubmit,
+    InterruptRearm,
+    InterruptCancel,
+    InterruptDrain,
+    InterruptQuarantine,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,6 +98,10 @@ pub enum Outcome {
     Blocked,
     Failed,
     Succeeded,
+    Cancelled,
+    Busy,
+    Yielded,
+    Quarantined,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
