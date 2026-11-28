@@ -1054,7 +1054,7 @@ fn read_on_companion(
     #[cfg(test)]
     let fixture = Arc::clone(companion);
     #[cfg(test)]
-    let route = attachment.diagnostic_route();
+    let route = attachment.route_class();
     let trace = trace.clone();
     let submitted = companion.submit(
         &attachment.key.attachment,
