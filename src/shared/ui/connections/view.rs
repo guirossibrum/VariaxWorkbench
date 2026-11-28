@@ -68,7 +68,18 @@ pub fn show(
     ctx: &egui::Context,
     connections: &mut Connections,
     now: Instant,
+    paint_artwork: impl FnMut(&egui::Ui, &'static str, Rect) -> bool,
+) -> Option<Action> {
+    show_observing_close(ctx, connections, now, paint_artwork, || {})
+}
+
+/// Render progress and notify the caller when the enabled Close button is activated.
+pub fn show_observing_close(
+    ctx: &egui::Context,
+    connections: &mut Connections,
+    now: Instant,
     mut paint_artwork: impl FnMut(&egui::Ui, &'static str, Rect) -> bool,
+    on_close: impl FnOnce(),
 ) -> Option<Action> {
     let was_hidden = connections.progress_hidden();
     if let Some(delay) = connections.advance(now) {
@@ -147,6 +158,9 @@ pub fn show(
     let (action, close) = rendered.inner?;
     if close || action == Some(Action::EditOffline) {
         connections.dismiss();
+    }
+    if close {
+        on_close();
     }
     action
 }

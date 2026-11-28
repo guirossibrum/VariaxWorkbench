@@ -21,13 +21,30 @@ The worker discards events when the queue is full and records the drop count whe
 
 | Area | Recorded now | Coverage pending |
 | --- | --- | --- |
-| Buttons | HD500X Open HD Edit file, plus the normal PODxt editor action inventory below | Other family editors, shell commands and dialogs, Home, connection controls and Rig Check |
-| Switches | HD500X effect enable offline and individually identified PODxt Live, staged and file stage switches | Other switches and toggles in the family editors, shell and tools |
+| Buttons | HD500X Open HD Edit file plus the PODxt and Workbench command inventories below | Other family editor controls and Rig Check |
+| Switches | HD500X effect enable offline and individually identified PODxt Live, staged and file stage switches | Other switches and toggles in the family editors and tools |
 | Dials and sliders | HD500X Effect slot slider and individually identified PODxt Live, staged and file stage dials and choices. Live batches correlate queued values, coalescing, dispatch and checked outcomes | Other editor dials and sliders |
 | Device | Variax portion of Device check step 3 on Linux and macOS. Logs logical sends, packet polls, identity reply or timeout, orphan-tail outcomes, and separate read and checked interface release outcomes | UI-to-worker correlation for Device check, connection/open/verification stages, individual native USB transfers, reply subtypes and final metadata timeout classification, explicit retry reasons, other device operations and release sites, and Rig Check |
 | PODxt edit and recall | Live sidebar recall, consent and cancellation, current-tone toolbar read, Live entry, manual Apply and Undo. Correlation covers requests, outcomes and checked release in the existing editor worker | Native owner verification and transport correlation for draft replay, store, Follow, tuner and library operations |
 
 PODxt recall records zero-based Program Change indices and uses the saved-slot reply read on the checked link as evidence. A mismatch can include a name-change flag, bounded CC numbers and values with their classification, and opaque offsets with XOR masks. The editor records device-buffer draft provenance after checked release and before attempting continuation. Preset names and draft bytes stay in the editor. Live control values use the existing PODxt encoding and report the verified value after release. Repeated input for an identical pending value adds no queue event.
+
+### Workbench shell action inventory
+
+Shell events use TRACE, `category: "ui"`, `control: "shell_command"`, and an action object with `kind: "shell_command"`, a fixed `id` from the table, and `input` of `button`, `shortcut`, `window`, or `dialog`. Button means activation of a rendered control, including keyboard activation through egui. Shortcut means a recognized shell keyboard command. Window identifies a close control or a native close request. Dialog identifies a modal dismissal or a close cancellation returned by the editor. Single-family actions use the typed endpoint where known. General and multi-editor commands use `workbench`.
+
+| Surface | Action IDs |
+| --- | --- |
+| File toolbar and shortcuts | `open_in_editor`, `open_file` (Open in new tab or shortcut routing to the global picker), `save`, `save_as`, `save_copy`, `undo`, `redo` |
+| Shell navigation and close | `home`, `select_tab`, `close_tab`, `quit`, `cancel_close` (the editor close prompt returns cancellation) |
+| Offline entry | `open_file` (Home), `offline_menu`, `new_offline_tab` (menu or Home card), `edit_offline`, `open_offline_editor` (connection screen) |
+| Home and connection rows | `open_connected_editor` (Home or startup), `open_connected_editors`, `allow_download`, `skip_download`, `cancel_download`, `retry_download` |
+| Detection and progress | `detect_devices`, `confirm_detection`, `retry_guitar`, `confirm_guitar_recovery`, `cancel_editor_read`, `show_sync_progress`, `hide_sync_progress`, `close_sync_progress` |
+| Help and tools | `help`, `diagnostics`, `open_log_folder`, `export_session_log`, `tools_menu`, `open_device_check`, `open_recording` |
+
+Accepted means the shell routed or admitted the command. Applied means it observed the local change, such as opening a tab or changing progress visibility. Blocked means the shell recognized the action but existing admission rules prevented it. Queued, cancelled and failed capture the observed admission, cancellation or local failure. Shell-owned picker completions reuse the invoking operation ID and input. A selected path for a delegated action counts as accepted at the picker boundary. Editor save and async export results have their own handling. For global file open, the shell records whether it opened a tab or encountered an error. Editor dialogs that open a picker later and underlying family and transport events have their own operation boundaries.
+
+No widget labels, document names, tab or attachment identifiers, paths, free-form errors, input text or key codes are serialized. Passive discovery, automatic entrance to Workbench after startup, automatic dismissal of sync progress, and repainting produce no shell command events. Disabled widgets that suppress activation produce no records. Family modal choices, recording controls, Device Check stages and native transport outcomes remain pending.
 
 ### PODxt normal editor action inventory
 
@@ -48,8 +65,8 @@ Staged and file value events use the same control IDs where the editor and Live 
 
 The separate `podxt_file_control` IDs cover file-only linked Variax controls, other known file parameters without a matching Live ID, and local Load amp defaults and model pack preview switches. These records contain typed numeric or switch values. Bulk EQ reset, Undo and Redo retain their command records. The value records describe the selected control and omit automatically updated companion fields.
 
-Still pending are drag-and-drop and presentation-only expanders, disabled widget gestures suppressed by the UI, full outcomes for Locker file actions, and correlation from Tap or store/tuner/library buttons through transport. The shell, Variax editor, Device Check, and native route discovery/open/transfer/retry/release coverage remain separate, along with packaged desktop and owner-rig acceptance.
+Still pending are drag-and-drop and presentation-only expanders, disabled widget gestures suppressed by the UI, full outcomes for Locker file actions, and correlation from Tap or store/tuner/library buttons through transport. Variax editor, Device Check, and native route discovery/open/transfer/retry/release coverage remain separate, along with packaged desktop and owner-rig acceptance.
 
 The Variax step 3 fixture exercises the existing identity retry and expected-reply logic with a scripted link. PODxt headless editor tests exercise the actual sidebar, confirmation controls, Drive knob and amp switch through scripted transactions. Normal toolbar tests exercise Edit, file copy, picker cancellation, return to the playing tone, one checked read and a separate offline disk save. They verify no device requests for the local actions, the exact fake read exchange, shared operation IDs, filename and tone-name omission, and no repaint events. File and staged headless tests cover pointer and keyboard value commits, mixed-input and ambiguous provenance, canceled controls, file Undo, staged discard and zero device traffic for local edits.
 
-The headless Help → Diagnostics checks exercise the normal toolbar and panel controls with offline log sinks and the app-owned picker. Native picker and file-manager acceptance remains pending.
+Headless shell frames exercise the Home Open file button, shortcut admission and blocking, in-editor Open and Save As cancellation, Help → Diagnostics export cancellation, manual detection refusal, startup download Skip, opening a completed device editor, and hiding, restoring, and manually closing sync progress. They also exercise the disabled Close button while busy and timed dismissal after completion. They verify operation IDs, bounded JSON records, route and file privacy, and silence on repaints. The scripted sources verify that the same identity and download counts hold and that detection refusal adds no scan. Native picker and file-manager acceptance remains pending.

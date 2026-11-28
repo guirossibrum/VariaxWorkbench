@@ -868,7 +868,7 @@ fn painted_text(output: &egui::FullOutput) -> Vec<(String, egui::Rect)> {
 }
 
 #[path = "session_log_tests.rs"]
-mod session_log;
+pub(super) mod session_log;
 
 fn text_overlaps(left: egui::Rect, right: egui::Rect) -> bool {
     let shared = left.intersect(right);

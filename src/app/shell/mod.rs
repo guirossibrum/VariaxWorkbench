@@ -6,9 +6,12 @@ use variax_workbench::ui::{assets, chrome, connections, theme};
 mod connection_inventory;
 mod detect;
 mod device_check_stage;
+mod events;
 mod session_log_panel;
 pub(super) use connection_inventory::ConnectionInventory;
 pub(super) use device_check_stage::DeviceCheckStage;
+pub(super) use events::ShellInvocation;
+use events::{Disposition, ShellAction, ShellInput};
 pub(super) use session_log_panel::SessionLogPanel;
 #[cfg(test)]
 mod detection_tests;
@@ -38,6 +41,7 @@ impl Workbench {
             #[cfg(test)]
             dialogs: Box::new(FakeDialogs::default()),
             picker: Picker::default(),
+            shell_picker: None,
             help: false,
             session_log_panel: SessionLogPanel::new(),
             permit_close: false,
@@ -145,28 +149,7 @@ impl Workbench {
             .open(family, &self.defaults, TabSource::File(path, bytes))
     }
 
-    fn request_editor_open(&mut self, ctx: &egui::Context) {
-        let mut handled = false;
-        self.with_active(|entry, services| {
-            let editor = &mut *entry.editor as &mut dyn std::any::Any;
-            if let Some(editor) = editor.downcast_mut::<VariaxEditor>() {
-                handled = true;
-                if !services.picker.is_open() && !editor.busy() && !editor.blocking_prompt() {
-                    editor.open_dialog(ctx, services);
-                }
-            } else if let Some(editor) = editor.downcast_mut::<super::podxt_panel::PodxtEditor>() {
-                handled = true;
-                if !services.picker.is_open() && !editor.busy() && !editor.blocking_prompt() {
-                    editor.open_dialog(ctx, services);
-                }
-            }
-        });
-        if !handled {
-            self.request_open_file(ctx);
-        }
-    }
-
-    pub(super) fn request_open_file(&mut self, ctx: &egui::Context) {
+    pub(super) fn request_open_file(&mut self, ctx: &egui::Context) -> bool {
         let filters = registry::FAMILIES
             .iter()
             .map(|family| {
@@ -181,7 +164,7 @@ impl Workbench {
             ctx,
             PickRequest::OpenEditorFile(filters),
             PickerAction::OpenFile,
-        );
+        )
     }
 
     // Existing editor-lane tests still use their immediate fake dialogs.
@@ -211,10 +194,22 @@ impl Workbench {
         let Some((action, path)) = self.picker.poll(ctx) else {
             return;
         };
+        let invocation = self.shell_picker.take();
+        let selected = path.is_some();
+        let mut disposition = if selected {
+            Disposition::Accepted
+        } else {
+            Disposition::Cancelled
+        };
         match action {
             PickerAction::OpenFile => {
                 if let Some(path) = path {
                     self.shell_error = self.open_file(path).err();
+                    disposition = if self.shell_error.is_none() {
+                        Disposition::Applied
+                    } else {
+                        Disposition::Failed
+                    };
                 }
             }
             PickerAction::ExportSessionLog => self.session_log_panel.export_to(ctx, path),
@@ -245,6 +240,9 @@ impl Workbench {
                     self.apply_tab_close_result(id, result, ctx);
                 }
             }
+        }
+        if let Some(invocation) = invocation {
+            invocation.record(disposition);
         }
     }
 
@@ -327,7 +325,19 @@ impl Workbench {
     ) {
         match result {
             Some(CloseResult::Pending) => {}
-            Some(CloseResult::Cancelled) => self.cancel_close(),
+            Some(CloseResult::Cancelled) => {
+                let family = self
+                    .tabs
+                    .index(id)
+                    .map(|index| self.tabs.entries[index].family.info().id);
+                self.shell_invocation(
+                    ShellAction::CancelClose,
+                    ShellInput::Dialog,
+                    family.unwrap_or_default(),
+                )
+                .record(Disposition::Cancelled);
+                self.cancel_close();
+            }
             Some(CloseResult::Ready) | None => {
                 self.closing_tab = None;
                 match &mut self.close_request {
@@ -531,13 +541,7 @@ impl Workbench {
         }
         self.poll_connection_sync(ctx);
         if self.startup_connection {
-            if ctx.input(|input| {
-                input.viewport().close_requested()
-                    || input.key_pressed(egui::Key::Q)
-                        && input.modifiers.matches_exact(egui::Modifiers::CTRL)
-            }) {
-                self.request_close(ctx);
-            }
+            self.shell_quit_input(ctx);
             let action = connections::show_startup(
                 ctx,
                 &mut self.connections,
@@ -576,64 +580,8 @@ impl Workbench {
                 }
             }
         }
-        let wants_keyboard_input = ctx.wants_keyboard_input();
-        let (open, save, save_as, undo, redo, quit, help) = ctx.input(|i| {
-            (
-                i.key_pressed(egui::Key::O) && i.modifiers.command,
-                i.key_pressed(egui::Key::S) && i.modifiers.command,
-                i.modifiers.shift,
-                i.key_pressed(egui::Key::Z) && i.modifiers.command && !i.modifiers.shift,
-                i.key_pressed(egui::Key::Z) && i.modifiers.command && i.modifiers.shift,
-                i.key_pressed(egui::Key::Q) && i.modifiers.matches_exact(egui::Modifiers::CTRL),
-                i.key_pressed(egui::Key::Questionmark) && !wants_keyboard_input,
-            )
-        });
-        if !self.close_blocks_active_editor() && !self.has_other_prompt() {
-            if open {
-                self.request_editor_open(ctx);
-            }
-            self.with_active(|entry, services| {
-                if services.picker.is_open()
-                    || entry.editor.busy()
-                    || entry.editor.blocking_prompt()
-                {
-                    return;
-                }
-                if save {
-                    if !save_as
-                        && let Some(editor) = (&mut *entry.editor as &mut dyn std::any::Any)
-                            .downcast_mut::<VariaxEditor>()
-                    {
-                        editor.save_file(ctx, services, false);
-                    } else {
-                        entry.editor.save_copy(ctx, services);
-                    }
-                }
-                // The focused text edit owns its keyboard history.
-                if (undo || redo)
-                    && ctx
-                        .memory(|memory| memory.focused())
-                        .is_none_or(|id| egui::TextEdit::load_state(ctx, id).is_none())
-                {
-                    if undo {
-                        entry.editor.undo();
-                    } else {
-                        entry.editor.redo();
-                    }
-                }
-            });
-        }
-        if help {
-            self.help = !self.help;
-        }
-        if quit || ctx.input(|i| i.viewport().close_requested()) {
-            self.request_close(ctx);
-        }
-        let active_family = self
-            .tabs
-            .active
-            .and_then(|id| self.tabs.index(id))
-            .map(|index| self.tabs.entries[index].family.info().id);
+        self.shell_shortcuts(ctx);
+        let active_family = self.active_family();
         let variax_active = active_family == Some("variax");
         // The first frame needs room for wrapped commands before the panel has a saved height.
         egui::TopBottomPanel::top("header")
@@ -671,12 +619,14 @@ impl Workbench {
                         #[cfg(test)]
                         self.recording_buttons
                             .insert("tools-menu", tools.response.rect);
-                        #[cfg(not(test))]
-                        let _ = tools;
+                        if tools.response.clicked() {
+                            self.shell_button(ShellAction::ToolsMenu, "", Disposition::Accepted);
+                        }
                     } else {
                         self.tool_commands(ui);
                     }
                     if toolbar_command(ui, "Help", true).clicked() {
+                        self.shell_button(ShellAction::Help, "", Disposition::Accepted);
                         self.help = true;
                     }
                 });
@@ -723,17 +673,31 @@ impl Workbench {
                         if self.connections.progress_hidden()
                             && command_button(ui, "Show sync progress", true).clicked()
                         {
+                            self.shell_button(
+                                ShellAction::ShowSyncProgress,
+                                "",
+                                Disposition::Applied,
+                            );
                             self.connections.show_progress();
                         }
+                        let mut cancelled_read = None;
                         self.with_active(|entry, _| {
                             if entry.editor.shows_operation_progress() {
                                 ui.spinner();
                                 status_line(ui, "Reading model settings…", theme::TEXT);
                                 if command_button(ui, "Cancel read", true).clicked() {
                                     entry.editor.cancel_operation();
+                                    cancelled_read = Some(entry.family.info().id);
                                 }
                             }
                         });
+                        if let Some(family) = cancelled_read {
+                            self.shell_button(
+                                ShellAction::CancelEditorRead,
+                                family,
+                                Disposition::Cancelled,
+                            );
+                        }
                         if let Some(index) = self.tabs.active.and_then(|id| self.tabs.index(id)) {
                             let (status, error) = self.tabs.entries[index].editor.status();
                             if !status.is_empty() {
@@ -894,6 +858,7 @@ impl Workbench {
             }
         });
         if self.help {
+            let mut open_diagnostics = false;
             egui::Window::new(format!("Workbench Help · {}", crate::APP_VERSION))
                 .open(&mut self.help)
                 .collapsible(false)
@@ -911,7 +876,8 @@ impl Workbench {
                             .size(theme::BODY)
                             .color(theme::TEXT),
                     );
-                    if ui.button("Diagnostics…").clicked() {
+                    open_diagnostics = ui.button("Diagnostics…").clicked();
+                    if open_diagnostics {
                         self.session_log_panel.open();
                     }
                     ui.separator();
@@ -922,6 +888,13 @@ impl Workbench {
                         family.help(ui);
                     }
                 });
+            if open_diagnostics {
+                self.shell_button(ShellAction::Diagnostics, "", Disposition::Applied);
+            }
+            if !self.help {
+                self.shell_invocation(ShellAction::Help, ShellInput::Window, "")
+                    .record(Disposition::Applied);
+            }
         }
         self.show_session_log_panel(ctx);
         self.pending_dialog(ctx);
@@ -949,10 +922,11 @@ impl Workbench {
                 .on_hover_text("Open a file in this editor")
                 .clicked()
             {
-                self.request_editor_open(ctx);
+                self.request_editor_open(ctx, ShellInput::Button);
             }
         }
         if variax_active {
+            let mut save_action = None;
             self.with_active(|entry, services| {
                 let Some(editor) =
                     (&mut *entry.editor as &mut dyn std::any::Any).downcast_mut::<VariaxEditor>()
@@ -964,18 +938,25 @@ impl Workbench {
                 let can_save = enabled && editor.has_document();
                 if toolbar_command(ui, "Save", can_save).clicked() {
                     editor.save_file(ctx, services, false);
+                    save_action = Some(ShellAction::Save);
                 }
                 if toolbar_command(ui, "Save As…", can_save).clicked() {
                     editor.save_copy(ctx, services);
+                    save_action = Some(ShellAction::SaveAs);
                 }
             });
+            if let Some(action) = save_action {
+                let invocation = self.shell_invocation(action, ShellInput::Button, "variax");
+                self.observe_shell_picker(invocation);
+            }
         }
         if family.is_some()
             && toolbar_command(ui, "Open in new tab…", !self.picker.is_open()).clicked()
         {
-            self.request_open_file(ctx);
+            self.open_file_command(ctx, ShellInput::Button);
         }
         self.open_commands(ui, false);
+        let mut save_copy = None;
         self.with_active(|entry, services| {
             let enabled = !services.picker.is_open()
                 && !entry.editor.busy()
@@ -988,6 +969,7 @@ impl Workbench {
                 if family != Some("podxt") && toolbar_command(ui, "Save copy…", enabled).clicked()
                 {
                     entry.editor.save_copy(ctx, services);
+                    save_copy = Some((entry.family.info().id, services.picker.is_open()));
                 }
                 // Keep the other family editors' actions together.
                 if ui.available_size_before_wrap().x < 340.0 {
@@ -996,6 +978,15 @@ impl Workbench {
             }
             ui.add_enabled_ui(enabled, |ui| entry.editor.actions(ui, services));
         });
+        if let Some((family, opened_picker)) = save_copy {
+            let invocation =
+                self.shell_invocation(ShellAction::SaveCopy, ShellInput::Button, family);
+            if opened_picker {
+                self.observe_shell_picker(invocation);
+            } else {
+                invocation.record(Disposition::Accepted);
+            }
+        }
     }
 
     fn tool_commands(&mut self, ui: &mut egui::Ui) -> bool {
@@ -1004,6 +995,7 @@ impl Workbench {
         self.device_check_buttons.insert("open", response.rect);
         let device_check = response.clicked();
         if device_check {
+            self.shell_button(ShellAction::OpenDeviceCheck, "", Disposition::Applied);
             self.device_check_open = true;
         }
         let response = toolbar_command(ui, "Test recording…", true);
@@ -1011,33 +1003,48 @@ impl Workbench {
         self.recording_buttons
             .insert("open-recording", response.rect);
         if response.clicked() {
+            self.shell_button(ShellAction::OpenRecording, "", Disposition::Applied);
             self.recording_open = true;
         }
         device_check || response.clicked()
     }
 
     fn open_commands(&mut self, ui: &mut egui::Ui, start_panel: bool) {
-        ui.menu_button(
+        let menu = ui.menu_button(
             egui::RichText::new("New offline tab").size(theme::BODY),
             |ui| {
                 for &family in registry::FAMILIES {
                     if command_button(ui, family.info().new_label, true).clicked() {
-                        self.new_tab(family);
+                        self.new_offline_command(family, ShellAction::NewOfflineTab);
                         ui.close();
                     }
                 }
             },
         );
+        if menu.response.clicked() {
+            self.shell_button(ShellAction::OfflineMenu, "", Disposition::Accepted);
+        }
         self.detect_button(ui, start_panel);
     }
 
     fn connection_window(&mut self, ctx: &egui::Context) {
-        let action = connections::show(
+        let was_hidden = self.connections.progress_hidden();
+        let mut closed = false;
+        let action = connections::show_observing_close(
             ctx,
             &mut self.connections,
             Instant::now(),
             connection_artwork,
+            || closed = true,
         );
+        if closed {
+            self.shell_button(ShellAction::CloseSyncProgress, "", Disposition::Applied);
+        }
+        // Only the Hide progress button can set this flag. Automatic
+        // completion and dismissals clear it and produce no UI event.
+        if !was_hidden && self.connections.progress_hidden() {
+            self.shell_button(ShellAction::HideSyncProgress, "", Disposition::Applied);
+        }
         self.apply_connection_action(action, ctx);
     }
 
@@ -1072,16 +1079,32 @@ impl Workbench {
                     self.startup_connection = false;
                     self.connections.continue_in_background();
                     ctx.request_repaint();
+                    self.shell_button(
+                        ShellAction::OpenConnectedEditor,
+                        self.active_family().unwrap_or_default(),
+                        Disposition::Applied,
+                    );
+                } else {
+                    self.shell_button(
+                        ShellAction::OpenConnectedEditor,
+                        self.connection_family(attachment),
+                        Disposition::Blocked,
+                    );
                 }
             }
             Action::EnterWorkbench => {}
-            Action::EditOffline => self.tabs.active = None,
+            Action::EditOffline => {
+                self.tabs.active = None;
+                self.shell_button(ShellAction::EditOffline, "", Disposition::Applied);
+            }
             Action::OpenOfflineEditor(editor) => {
                 if let Some(family) = registry::FAMILIES
                     .iter()
                     .find(|family| family.info().id == editor)
                 {
-                    self.new_tab(*family);
+                    self.new_offline_command(*family, ShellAction::OpenOfflineEditor);
+                } else {
+                    self.shell_button(ShellAction::OpenOfflineEditor, "", Disposition::Blocked);
                 }
             }
             action => self.connection_sync_action(action, ctx),
@@ -1097,7 +1120,7 @@ impl Workbench {
                     ui.add_space(theme::SPACE_16);
                     self.connected_home(ui);
                     if command_button(ui, "Open file…", true).clicked() {
-                        self.request_open_file(ui.ctx());
+                        self.open_file_command(ui.ctx(), ShellInput::Button);
                     }
                     ui.add_space(theme::SPACE_16);
                     ui.label(
@@ -1125,7 +1148,7 @@ impl Workbench {
                         });
                     }
                     if let Some(family) = chosen {
-                        self.new_tab(family);
+                        self.new_offline_command(family, ShellAction::NewOfflineTab);
                     }
                 });
             });
@@ -1158,7 +1181,16 @@ impl Workbench {
                             data.insert_temp(egui::Id::new(("test-connected-open", key)), open.id);
                         });
                         if open.clicked() {
-                            self.open_connected_editor(key);
+                            let opened = self.open_connected_editor(key).is_some();
+                            self.shell_button(
+                                ShellAction::OpenConnectedEditor,
+                                key.family_id,
+                                if opened {
+                                    Disposition::Applied
+                                } else {
+                                    Disposition::Failed
+                                },
+                            );
                             ui.ctx().request_repaint();
                         }
                         if devices.iter().filter(|(_, model)| model == name).count() > 1 {
@@ -1176,6 +1208,15 @@ impl Workbench {
                     first = first.or(opened);
                 }
                 self.tabs.active = first;
+                self.shell_button(
+                    ShellAction::OpenConnectedEditors,
+                    "",
+                    if first.is_some() {
+                        Disposition::Applied
+                    } else {
+                        Disposition::Failed
+                    },
+                );
                 ui.ctx().request_repaint();
             }
             ui.add_space(theme::SPACE_16);
@@ -1201,6 +1242,7 @@ impl Workbench {
 
     fn tab_strip(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let mut close = None;
+        let log = self.session_log_panel.log();
         let navigating_during_release = matches!(
             self.close_request,
             Some(CloseRequest::ReleaseTab { quit: false, .. })
@@ -1216,6 +1258,13 @@ impl Workbench {
                 #[cfg(test)]
                 self.tab_buttons.insert("home", home.rect);
                 if home.clicked() {
+                    ShellInvocation::new(
+                        log,
+                        events::endpoint(""),
+                        ShellAction::Home,
+                        ShellInput::Button,
+                    )
+                    .record(Disposition::Applied);
                     self.tabs.active = None;
                 }
                 egui::ScrollArea::horizontal()
@@ -1245,10 +1294,17 @@ impl Workbench {
                                         });
                                     }
                                     if output.response.clicked() {
+                                        ShellInvocation::new(
+                                            log,
+                                            events::endpoint(family_id),
+                                            ShellAction::SelectTab,
+                                            ShellInput::Button,
+                                        )
+                                        .record(Disposition::Applied);
                                         self.tabs.active = Some(tab_id);
                                     }
                                     if output.close.clicked() {
-                                        close = Some(tab_id);
+                                        close = Some((tab_id, family_id));
                                     }
                                 });
                             }
@@ -1256,7 +1312,13 @@ impl Workbench {
                     });
             });
         });
-        if let Some(id) = close {
+        if let Some((id, family)) = close {
+            let disposition = if self.close_request.is_some() || self.picker.is_open() {
+                Disposition::Blocked
+            } else {
+                Disposition::Accepted
+            };
+            self.shell_button(ShellAction::CloseTab, family, disposition);
             self.close_tab(id, ctx);
         }
     }
