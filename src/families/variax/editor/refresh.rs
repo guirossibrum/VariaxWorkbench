@@ -881,9 +881,9 @@ fn read_library_on(
     match run_if_unlocked(Gate::FullBackupRead, || {
         Ok(native::open(rig, attachment, cancelled))
     }) {
-        Ok(Ok(link)) => {
-            read_sweep_exchange(rig, link, progress, cancelled, |link| link.finish().err())
-        }
+        Ok(Ok(link)) => read_sweep_exchange(rig, link, progress, cancelled, |mut link| {
+            link.finish().err()
+        }),
         Ok(Err(error)) => (Err(error.into()), true),
         Err(error) => (Err(error.into()), false),
     }
