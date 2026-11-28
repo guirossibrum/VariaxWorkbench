@@ -262,6 +262,8 @@ fn absent_invalid_future_and_stale_samples_never_keep_an_old_pitch() {
 #[test]
 fn keyboard_cycles_activates_and_returns_focus_after_stop() {
     let mut gui = Harness::new(vec2(740.0, 460.0));
+    let log = LogCapture::new(Severity::Trace);
+    log.attach(&gui.ctx);
     let starting = TunerState::Starting;
     assert_labels(&gui.open(starting), &["Starting tuner…"]);
     assert_eq!(gui.focus_index(), Some(0));
@@ -292,6 +294,19 @@ fn keyboard_cycles_activates_and_returns_focus_after_stop() {
     gui.open(TunerState::Stopped);
     gui.key(TunerState::Stopped, Key::Escape, Modifiers::NONE);
     assert_eq!(gui.action, Some(TunerAction::Dismiss));
+
+    let (_, rows) = log.finish();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for (row, (old, new)) in rows
+        .iter()
+        .zip([("digital", "analog"), ("analog", "digital")])
+    {
+        assert_eq!(row["action"]["id"], "tuner_view");
+        assert_eq!(row["action"]["input"], "keyboard");
+        assert_eq!(row["action"]["old"], old);
+        assert_eq!(row["action"]["new"], new);
+        assert_eq!(row["disposition"], "applied");
+    }
 }
 
 #[test]
