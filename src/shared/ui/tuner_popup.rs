@@ -136,7 +136,8 @@ impl TunerPopup {
         target.request_focus();
     }
 
-    fn show_at(
+    /// Render using the supplied monotonic time for sample freshness.
+    pub fn show_at(
         &mut self,
         ctx: &egui::Context,
         state: TunerState<'_>,

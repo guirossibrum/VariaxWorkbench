@@ -42,6 +42,8 @@ pub(super) struct Tuner {
     log: Option<CommandLog>,
     popup: TunerPopup,
     state: State,
+    #[cfg(test)]
+    pub(super) presentation_time: Option<Instant>,
 }
 
 /// Only ordinary cancellation is quiet. An error that also reports failed
@@ -125,6 +127,12 @@ impl Tuner {
         let Some(state) = Self::presentation(&self.state, worker) else {
             return;
         };
+        #[cfg(test)]
+        let action = match self.presentation_time {
+            Some(now) => self.popup.show_at(ctx, state, now),
+            None => self.popup.show(ctx, state),
+        };
+        #[cfg(not(test))]
         let action = self.popup.show(ctx, state);
         match action {
             Some(TunerAction::Stop) => {
