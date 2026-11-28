@@ -214,17 +214,21 @@ impl Workbench {
             }
             PickerAction::ExportSessionLog => self.session_log_panel.export_to(ctx, path),
             PickerAction::Backup(choice, target) => self.start_backup_in(choice, target, path),
-            PickerAction::SaveReport { restart } => {
-                if let Some(path) = path {
+            PickerAction::SaveReport { restart, operation } => {
+                let outcome = if let Some(path) = path {
                     if restart {
-                        self.save_step_two_report_then_restart(&path);
+                        self.save_step_two_report_then_restart(&path)
                     } else {
-                        self.note_sanitized_report_save(&path);
+                        self.note_sanitized_report_save(&path)
                     }
-                } else if restart && self.device_check().identification_timed_out() {
-                    self.device_check_notice =
-                        "Report save canceled. Device Check is still stopped at step 2.".into();
-                }
+                } else {
+                    if restart && self.device_check().identification_timed_out() {
+                        self.device_check_notice =
+                            "Report save canceled. Device Check is still stopped at step 2.".into();
+                    }
+                    Disposition::Cancelled
+                };
+                operation.device_check(DeviceCheckIntent::SaveReport { restart }, outcome);
             }
             PickerAction::LoadRecording => self.load_recording_from(path),
             PickerAction::SaveRecording { aiff, quit } => {

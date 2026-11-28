@@ -17,6 +17,7 @@ use variax_workbench::hardware_gates::Gate;
 use variax_workbench::pod_preset;
 use variax_workbench::recording;
 use variax_workbench::rig::{ProductProfile, Rejection, RoleKind, Session};
+use variax_workbench::session_log::{DeviceCheckIntent, Disposition, Operation};
 use variax_workbench::{document::EditorDocument, preset::PresetFile};
 
 #[path = "families/variax/editor/mod.rs"]
@@ -181,6 +182,7 @@ enum PickerAction {
     Backup(BackupChoice, Option<detection::DeviceKey>),
     SaveReport {
         restart: bool,
+        operation: Operation,
     },
     LoadRecording,
     SaveRecording {
@@ -496,16 +498,20 @@ impl Workbench {
 
     /// Saves the sanitized report only. A failure is shown as a fixed phrase
     /// and does not answer or rerun a stage.
-    fn note_sanitized_report_save(&mut self, path: &Path) {
-        self.device_check_notice = match self.device_check().save_sanitized_report(path) {
+    fn note_sanitized_report_save(&mut self, path: &Path) -> Disposition {
+        match self.device_check().save_sanitized_report(path) {
             Ok(()) => {
                 if self.device_check().identification_answered() {
                     self.device_check_step_two_saved = true;
                 }
-                "Steps 1–2 report saved.".into()
+                self.device_check_notice = "Steps 1–2 report saved.".into();
+                Disposition::Applied
             }
-            Err(error) => error.to_string(),
-        };
+            Err(error) => {
+                self.device_check_notice = error.to_string();
+                Disposition::Failed
+            }
+        }
     }
 
     fn poll_backup(&mut self, ctx: &egui::Context) {
@@ -1183,6 +1189,8 @@ impl Workbench {
                     .clicked()
                 {
                     ui.ctx().copy_text(report.clone());
+                    app.device_check_operation()
+                        .device_check(DeviceCheckIntent::CopyReport, Disposition::Applied);
                 }
             });
             let reports_note = device_probe::reports_panel_note();
@@ -1259,6 +1267,12 @@ impl Workbench {
         }
         // Close and Quit take precedence over consent in the same frame.
         if !open {
+            self.device_check_operation().device_check(
+                DeviceCheckIntent::Close {
+                    stage: self.device_check().awaiting(),
+                },
+                Disposition::Applied,
+            );
             self.finish_device_check_close();
         } else if !self.has_prompt() && !self.permit_close && !self.picker.is_open() {
             if let Some(consent) = answer {
@@ -1270,36 +1284,56 @@ impl Workbench {
                 return;
             }
             if verify_g1 || save_report {
-                self.request_picker(
+                let operation = self.device_check_operation();
+                if self.request_picker(
                     ctx,
                     PickRequest::SaveWorkbenchFile {
                         name: variax_workbench::probe_report::report_file_name_now(),
                         extension: "txt".into(),
                     },
-                    PickerAction::SaveReport { restart: verify_g1 },
-                );
+                    PickerAction::SaveReport {
+                        restart: verify_g1,
+                        operation: operation.clone(),
+                    },
+                ) {
+                    operation.device_check(
+                        DeviceCheckIntent::SaveReport { restart: verify_g1 },
+                        Disposition::Queued,
+                    );
+                }
             } else if restart {
-                if self.device_check().identification_answered()
+                let intent = DeviceCheckIntent::Restart {
+                    stage: self.device_check().awaiting(),
+                };
+                let disposition = if self.device_check().identification_answered()
                     && !self.device_check_step_two_saved
                 {
                     self.device_check_notice = device_probe::SAVE_BEFORE_RESTART.into();
+                    Disposition::Blocked
                 } else {
                     self.restart_device_check();
-                }
+                    Disposition::Applied
+                };
+                self.device_check_operation()
+                    .device_check(intent, disposition);
             }
         }
     }
 
     /// Write the step 2 report, then start a fresh step 1. A failed or
     /// cancelled save leaves the current check in place.
-    fn save_step_two_report_then_restart(&mut self, path: &Path) {
+    fn save_step_two_report_then_restart(&mut self, path: &Path) -> Disposition {
         match self.device_check().save_sanitized_report(path) {
             Ok(()) => {
                 self.device_check_step_two_saved = true;
                 self.restart_device_check();
                 self.device_check_notice = "Steps 1–2 report saved. Step 1 is ready again.".into();
+                Disposition::Applied
             }
-            Err(error) => self.device_check_notice = error.to_string(),
+            Err(error) => {
+                self.device_check_notice = error.to_string();
+                Disposition::Failed
+            }
         }
     }
 }
@@ -1890,6 +1924,91 @@ mod tests {
         (context, app)
     }
 
+    fn capture_device_check_log(
+        app: &mut Workbench,
+        folder: &Path,
+    ) -> (
+        variax_workbench::session_log::SessionLog,
+        variax_workbench::session_log::SessionGuard,
+    ) {
+        use variax_workbench::session_log::{SessionLog, Severity};
+
+        let (log, guard) = SessionLog::open(Some(folder.to_owned()), Severity::Trace);
+        app.session_log_panel.use_log(log.clone());
+        (log, guard)
+    }
+
+    fn device_check_log_records(
+        log: variax_workbench::session_log::SessionLog,
+        guard: variax_workbench::session_log::SessionGuard,
+    ) -> (String, Vec<serde_json::Value>) {
+        drop(guard);
+        let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+        let records = text
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|record| {
+                record["control"] == "device_check" || record["category"] == "device_check_stage"
+            })
+            .collect();
+        (text, records)
+    }
+
+    fn assert_stage_events(
+        records: &[serde_json::Value],
+        stage: &str,
+        queued_action: Option<&str>,
+        status: &str,
+    ) {
+        use serde_json::json;
+
+        assert_eq!(records.len(), 3 + usize::from(queued_action.is_some()));
+        let consent = &records[0];
+        let operation = consent["operation"].as_u64().unwrap();
+        assert_eq!(consent["category"], "ui");
+        assert_eq!(consent["disposition"], "queued");
+        assert_eq!(
+            consent["action"],
+            json!({"kind": "device_check", "id": "consent", "stage": stage, "choice": "yes"})
+        );
+        assert_eq!(records[1]["phase"], "started");
+        let completed = records.last().unwrap();
+        assert_eq!(completed["phase"], "completed");
+        assert_eq!(completed["status"], status);
+        for event in [&records[1], completed] {
+            assert_eq!(event["category"], "device_check_stage");
+            assert_eq!(event["stage"], stage);
+        }
+        if let Some(action) = queued_action {
+            assert_eq!(records[2]["disposition"], "queued");
+            assert_eq!(
+                records[2]["action"],
+                json!({"kind": "device_check", "id": action, "stage": stage})
+            );
+        }
+        for event in records {
+            assert_eq!(event["endpoint"], "workbench");
+            assert_eq!(event["operation"], operation);
+        }
+    }
+
+    fn assert_report_events(records: &[serde_json::Value], restart: bool, outcomes: &[&str]) {
+        assert_eq!(records.len(), outcomes.len() * 2, "{records:?}");
+        let mut operations = HashSet::new();
+        for (pair, outcome) in records.as_chunks::<2>().0.iter().zip(outcomes) {
+            for event in pair {
+                assert_eq!(
+                    event["action"],
+                    serde_json::json!({"kind": "device_check", "id": "save_report", "restart": restart})
+                );
+            }
+            assert_eq!(pair[0]["disposition"], "queued");
+            assert_eq!(pair[1]["disposition"], *outcome);
+            assert!(operations.insert(pair[0]["operation"].as_u64().unwrap()));
+            assert_eq!(pair[0]["operation"], pair[1]["operation"]);
+        }
+    }
+
     #[cfg(target_os = "linux")]
     fn inject_device_check_tree(app: &mut Workbench, tree: &tempfile::TempDir) {
         app.device_check = Some(ProbeSession::new(RigBackend::ThisComputer(HostRig::new(
@@ -1906,9 +2025,16 @@ mod tests {
         let calls = app.device_check().backend().calls();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("SECRET-USER-report.txt");
-        app.note_sanitized_report_save(&path);
-        app.note_sanitized_report_save(&path);
-        recording_frame(&context, &mut app, vec![]);
+        let (log, guard) = capture_device_check_log(&mut app, &dir.path().join("logs"));
+        app.dialogs = Box::new(FakeDialogs {
+            save: [Some(path.clone()), Some(path.clone())].into(),
+            ..FakeDialogs::default()
+        });
+        click_device_check(&context, &mut app, "copy");
+        click_device_check(&context, &mut app, "save-report");
+        let saved = fs::read(&path).unwrap();
+        click_device_check(&context, &mut app, "save-report");
+        assert_eq!(fs::read(&path).unwrap(), saved);
         assert!(
             app.device_check_visible
                 .contains("report with that name already exists")
@@ -1916,6 +2042,76 @@ mod tests {
         assert!(!app.device_check_visible.contains("SECRET"));
         assert!(!app.device_check_notice.contains("SECRET"));
         assert_eq!(app.device_check().backend().calls(), calls);
+
+        let (text, records) = device_check_log_records(log, guard);
+        assert!(!text.contains("SECRET-USER"));
+        assert!(!text.contains("report with that name already exists"));
+        assert_eq!(
+            records[0]["action"],
+            serde_json::json!({"kind": "device_check", "id": "copy_report"})
+        );
+        assert_eq!(records[0]["disposition"], "applied");
+        assert_report_events(&records[1..], false, &["applied", "failed"]);
+    }
+
+    #[test]
+    fn device_check_discarded_report_picker_is_logged_once_and_does_not_save() {
+        use std::{cell::Cell, rc::Rc, task::Poll};
+
+        let (context, mut app) = scripted_device_check_app(device_probe::Scenario::Connected);
+        let dir = tempfile::tempdir().unwrap();
+        let (log, guard) = capture_device_check_log(&mut app, &dir.path().join("logs"));
+        let path = dir.path().join("PRIVATE-discarded.txt");
+        let ready = Rc::new(Cell::new(false));
+        let select = ready.clone();
+        let selected = path.clone();
+        app.dialogs = Box::new(FakeDialogs {
+            next_picker: Some(Box::pin(std::future::poll_fn(move |_| {
+                if select.get() {
+                    Poll::Ready(Some(selected.clone()))
+                } else {
+                    Poll::Pending
+                }
+            }))),
+            ..FakeDialogs::default()
+        });
+
+        click_device_check(&context, &mut app, "save-report");
+        assert!(app.picker.is_open());
+        click_device_check(&context, &mut app, "yes");
+        click_device_check(&context, &mut app, "restart");
+        click_device_check(&context, &mut app, "save-report");
+        let window = context
+            .memory(|memory| memory.area_rect(egui::Id::new("Device check")))
+            .unwrap();
+        click_recording_frame(
+            &context,
+            &mut app,
+            Pos2::new(window.right() - 20.0, window.top() + 18.0),
+        );
+        assert!(!app.device_check_open);
+        assert!(app.picker.is_open(), "the picker still owns the slot");
+        ready.set(true);
+        recording_frame(&context, &mut app, vec![]);
+        recording_frame(&context, &mut app, vec![]);
+        assert!(!app.picker.is_open());
+        assert!(!path.exists());
+        assert_eq!(app.device_check().backend().calls(), Default::default());
+
+        let (text, records) = device_check_log_records(log, guard);
+        assert!(!text.contains("PRIVATE-discarded"));
+        assert_eq!(records.len(), 3, "{records:?}");
+        assert_eq!(
+            records[1]["action"],
+            serde_json::json!({"kind": "device_check", "id": "close", "stage": "usb_recognition"})
+        );
+        assert_eq!(records[1]["disposition"], "applied");
+        assert_ne!(records[0]["operation"], records[1]["operation"]);
+        assert_report_events(
+            &[records[0].clone(), records[2].clone()],
+            false,
+            &["cancelled"],
+        );
     }
 
     #[test]
@@ -2093,7 +2289,8 @@ mod tests {
         assert_eq!(calls.identity_requests, 1);
 
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("step2-timeout.txt");
+        let (log, guard) = capture_device_check_log(&mut app, &dir.path().join("logs"));
+        let path = dir.path().join("PRIVATE-step2-timeout.txt");
         app.dialogs = Box::new(FakeDialogs {
             save: [None, Some(path.clone())].into(),
             ..FakeDialogs::default()
@@ -2141,7 +2338,7 @@ mod tests {
         assert!(!path.exists());
 
         click_retry(&mut app);
-        let report = std::fs::read_to_string(path).unwrap();
+        let report = std::fs::read_to_string(&path).unwrap();
         assert!(report.contains("stop=timed-out"), "{report}");
         assert!(report.contains("cleanup=ok"), "{report}");
         assert_eq!(app.device_check().awaiting(), Some(Stage::UsbRecognition));
@@ -2152,6 +2349,10 @@ mod tests {
             context.memory(|memory| memory.focused()),
             Some(app.device_check_button_ids["no"]),
         );
+
+        let (text, records) = device_check_log_records(log, guard);
+        assert!(!text.contains("PRIVATE-step2-timeout"));
+        assert_report_events(&records, true, &["cancelled", "applied"]);
     }
 
     fn dispatch_device_check_yes(context: &egui::Context, app: &mut Workbench) {
@@ -2171,11 +2372,13 @@ mod tests {
 
     fn delayed_identity(
         fail_release: bool,
+        log: &variax_workbench::session_log::SessionLog,
     ) -> (egui::Context, Workbench, std::sync::mpsc::Sender<()>) {
         use std::sync::mpsc;
         use variax_workbench::identity_stage::happy_script;
 
         let (context, mut app) = scripted_device_check_app(device_probe::Scenario::Connected);
+        app.session_log_panel.use_log(log.clone());
         let (at_release, reached_release) = mpsc::channel();
         let (release, resume) = mpsc::channel();
         let script = happy_script().with_release_pause(at_release, resume);
@@ -2198,7 +2401,11 @@ mod tests {
 
     #[test]
     fn device_check_yes_keeps_normal_frames_responsive_and_rejects_duplicate_input() {
-        let (context, mut app, release) = delayed_identity(false);
+        use variax_workbench::session_log::{SessionLog, Severity};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (log, guard) = SessionLog::open(Some(dir.path().join("logs")), Severity::Trace);
+        let (context, mut app, release) = delayed_identity(false, &log);
         recording_frame(&context, &mut app, vec![]);
         assert!(app.device_check_visible.contains("Step 2 is running"));
         assert!(!app.device_check_buttons.contains_key("yes"));
@@ -2233,6 +2440,7 @@ mod tests {
         let check = app.device_check();
         assert_eq!(check.status(Stage::Identification), StageStatus::Passed);
         assert_eq!(check.awaiting(), Some(Stage::SettingsRead));
+        assert_eq!(check.backend().calls().os_reads, 1);
         assert_eq!(check.backend().calls().identity_requests, 1);
         assert!(check.sanitized_report().contains("cleanup=ok"));
 
@@ -2260,6 +2468,21 @@ mod tests {
             Some((Stage::SettingsRead, device_probe::StopReason::Declined))
         );
         assert_eq!(app.device_check().backend().calls().settings_reads, 0);
+
+        let (text, records) = device_check_log_records(log, guard);
+        assert!(!text.contains("Variax 600"));
+        assert!(!text.contains("cleanup=ok"));
+        assert_eq!(records.len(), 7, "{records:?}");
+        assert_stage_events(&records[..3], "usb_recognition", None, "passed");
+        assert_stage_events(&records[3..6], "identification", None, "passed");
+        assert_ne!(records[0]["operation"], records[3]["operation"]);
+        assert_eq!(records[6]["disposition"], "cancelled");
+        assert_eq!(
+            records[6]["action"],
+            serde_json::json!({
+                "kind": "device_check", "id": "consent", "stage": "settings_read", "choice": "no"
+            })
+        );
     }
 
     #[test]
@@ -2267,6 +2490,8 @@ mod tests {
         use std::sync::mpsc;
 
         let (context, mut app) = scripted_device_check_app(device_probe::Scenario::TwoPods);
+        let dir = tempfile::tempdir().unwrap();
+        let (log, guard) = capture_device_check_log(&mut app, &dir.path().join("logs"));
         let (release, held) = mpsc::channel();
         app.device_check_before_stage = Some(Box::new(move || {
             let _ = held.recv_timeout(Duration::from_secs(5));
@@ -2284,11 +2509,19 @@ mod tests {
             context.memory(|memory| memory.focused()),
             Some(app.device_check_button_ids["no"]),
         );
+
+        let (text, records) = device_check_log_records(log, guard);
+        assert!(!text.contains("2 PODxt Live devices"));
+        assert_stage_events(&records, "usb_recognition", Some("restart"), "stopped");
     }
 
     #[test]
     fn device_check_close_waits_for_checked_cleanup_and_withdraws_next_consent() {
-        let (context, mut app, release) = delayed_identity(false);
+        use variax_workbench::session_log::{SessionLog, Severity};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (log, guard) = SessionLog::open(Some(dir.path().join("logs")), Severity::Trace);
+        let (context, mut app, release) = delayed_identity(false, &log);
         recording_frame(&context, &mut app, vec![]);
         let window = context
             .memory(|memory| memory.area_rect(egui::Id::new("Device check")))
@@ -2298,6 +2531,9 @@ mod tests {
         assert!(app.device_check_open);
         assert!(app.device_check_stage.is_some());
         assert!(app.device_check_visible.contains("before closing"));
+
+        click_recording_frame(&context, &mut app, close_at);
+        assert!(app.device_check_stage.is_some());
 
         release.send(()).unwrap();
         finish_device_check_stage(&context, &mut app);
@@ -2311,12 +2547,21 @@ mod tests {
         assert!(app.device_check_open);
         assert!(!app.device_check_buttons.contains_key("yes"));
         assert_eq!(app.device_check().backend().calls().settings_reads, 0);
+
+        let (_, records) = device_check_log_records(log, guard);
+        assert_eq!(records.len(), 7, "{records:?}");
+        assert_stage_events(&records[..3], "usb_recognition", None, "passed");
+        assert_stage_events(&records[3..], "identification", Some("close"), "passed");
     }
 
     #[test]
     fn device_check_quit_waits_and_keeps_worker_failure_from_checked_release() {
+        use variax_workbench::session_log::{SessionLog, Severity};
+
         for native_close in [false, true] {
-            let (context, mut app, release) = delayed_identity(true);
+            let dir = tempfile::tempdir().unwrap();
+            let (log, guard) = SessionLog::open(Some(dir.path().join("logs")), Severity::Trace);
+            let (context, mut app, release) = delayed_identity(true, &log);
             let mut input = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 8000.0))),
                 ..Default::default()
@@ -2364,6 +2609,12 @@ mod tests {
                     .unwrap()
                     .contains("Release")
             );
+
+            let (text, records) = device_check_log_records(log, guard);
+            assert!(!text.contains("cleanup=failed"));
+            assert_eq!(records.len(), 6, "{records:?}");
+            assert_stage_events(&records[..3], "usb_recognition", None, "passed");
+            assert_stage_events(&records[3..], "identification", None, "stopped");
         }
     }
 
@@ -2431,9 +2682,19 @@ mod tests {
         assert!(app.device_check_visible.contains("2 PODxt Live devices"));
         assert!(!app.device_check_visible.contains("waiting for your answer"));
         assert_eq!(app.device_check().backend().calls().identity_requests, 0);
+        let dir = tempfile::tempdir().unwrap();
+        let (log, guard) = capture_device_check_log(&mut app, &dir.path().join("logs"));
         click_device_check(&context, &mut app, "restart");
         assert_eq!(app.device_check().awaiting(), Some(Stage::UsbRecognition));
         assert_eq!(app.device_check().backend().calls(), Default::default());
+
+        let (_, records) = device_check_log_records(log, guard);
+        assert_eq!(records.len(), 1, "{records:?}");
+        assert_eq!(records[0]["disposition"], "applied");
+        assert_eq!(
+            records[0]["action"],
+            serde_json::json!({"kind": "device_check", "id": "restart", "stage": null})
+        );
     }
 
     /// A temporary fake `/sys` + `/proc` tree with `units` PODxt Live devices.

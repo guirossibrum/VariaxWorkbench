@@ -12,6 +12,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use line6_devices::family::podxt::LiveControl;
 use serde::Serialize;
 
+use crate::device_probe::{Consent, Stage, StageStatus};
+
 pub use profile::{DEFAULT_LEVEL, Severity};
 pub use sink::{
     Export, LogStatus, SessionGuard, SessionLog, SinkState, current, export_current, start, status,
@@ -49,6 +51,7 @@ pub enum Control {
     PodxtFileControl,
     PodxtCommand,
     ShellCommand,
+    DeviceCheck,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -58,6 +61,10 @@ pub enum UiAction {
     ShellCommand {
         id: ShellAction,
         input: ShellInput,
+    },
+    DeviceCheck {
+        #[serde(flatten)]
+        intent: DeviceCheckIntent,
     },
     Switch {
         old: bool,
@@ -77,6 +84,75 @@ pub enum UiAction {
         old: Option<PodxtEditValue>,
         new: PodxtEditValue,
     },
+}
+
+/// Normal Device Check actions. Stage refers to the pending or running step.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(tag = "id", rename_all = "snake_case")]
+pub enum DeviceCheckIntent {
+    Consent {
+        #[serde(with = "DeviceCheckStageName")]
+        stage: Stage,
+        #[serde(with = "DeviceCheckConsentName")]
+        choice: Consent,
+    },
+    Close {
+        #[serde(serialize_with = "optional_device_check_stage")]
+        stage: Option<Stage>,
+    },
+    Restart {
+        #[serde(serialize_with = "optional_device_check_stage")]
+        stage: Option<Stage>,
+    },
+    CopyReport,
+    SaveReport {
+        restart: bool,
+    },
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(tag = "phase", rename_all = "snake_case")]
+enum DeviceCheckStageEvent {
+    Started,
+    Completed {
+        #[serde(with = "DeviceCheckStatusName")]
+        status: StageStatus,
+    },
+}
+
+#[derive(Serialize)]
+#[serde(remote = "Stage", rename_all = "snake_case")]
+enum DeviceCheckStageName {
+    UsbRecognition,
+    Identification,
+    SettingsRead,
+    ChangeCheck,
+}
+
+fn optional_device_check_stage<S: serde::Serializer>(
+    stage: &Option<Stage>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match stage {
+        Some(stage) => DeviceCheckStageName::serialize(stage, serializer),
+        None => serializer.serialize_none(),
+    }
+}
+
+#[derive(Serialize)]
+#[serde(remote = "Consent", rename_all = "snake_case")]
+enum DeviceCheckConsentName {
+    No,
+    Yes,
+    Cancel,
+}
+
+#[derive(Serialize)]
+#[serde(remote = "StageStatus", rename_all = "snake_case")]
+enum DeviceCheckStatusName {
+    NotRun,
+    Passed,
+    Stopped,
 }
 
 /// Logical commands accepted by the shell and connection UI.
@@ -433,6 +509,12 @@ enum Event {
         podxt_action: Option<PodxtAction>,
         disposition: Disposition,
     },
+    DeviceCheckStage {
+        #[serde(with = "DeviceCheckStageName")]
+        stage: Stage,
+        #[serde(flatten)]
+        lifecycle: DeviceCheckStageEvent,
+    },
     PodxtSync {
         source: Option<PodxtChannel>,
         target: PodxtChannel,
@@ -540,6 +622,37 @@ impl Operation {
                 podxt_file_control: None,
                 podxt_action: None,
                 disposition,
+            },
+        );
+    }
+
+    pub fn device_check(&self, intent: DeviceCheckIntent, disposition: Disposition) {
+        self.ui(
+            Control::DeviceCheck,
+            UiAction::DeviceCheck { intent },
+            disposition,
+        );
+    }
+
+    pub fn device_check_stage_started(&self, stage: Stage) {
+        self.record(
+            Severity::Trace,
+            Event::DeviceCheckStage {
+                stage,
+                lifecycle: DeviceCheckStageEvent::Started,
+            },
+        );
+    }
+
+    pub fn device_check_stage_completed(&self, stage: Stage, status: StageStatus) {
+        self.record(
+            match status {
+                StageStatus::Passed => Severity::Info,
+                StageStatus::Stopped | StageStatus::NotRun => Severity::Warn,
+            },
+            Event::DeviceCheckStage {
+                stage,
+                lifecycle: DeviceCheckStageEvent::Completed { status },
             },
         );
     }
