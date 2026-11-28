@@ -740,7 +740,7 @@ fn with_checked_edit_link(
         })
         .map_err(|error| error.to_string())?;
         let result = run(&mut link);
-        match checked_edit_release(log, || link.finish()) {
+        match checked_release(log, || link.finish()) {
             Ok(()) => result,
             Err(close) => Err(match result {
                 Ok(_) => close.to_string(),
@@ -753,19 +753,6 @@ fn with_checked_edit_link(
         let _ = stop;
         with_verified_platform_link(device, rig, reply_pending, log, run)
     }
-}
-
-#[cfg(any(test, target_os = "linux"))]
-fn checked_edit_release<T>(
-    log: Option<&SessionOperation>,
-    finish: impl FnOnce() -> Result<(), T>,
-) -> Result<(), T> {
-    let started = Instant::now();
-    let result = finish();
-    if let Some(log) = log {
-        log.checked_release(result.is_ok(), started.elapsed());
-    }
-    result
 }
 
 #[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]

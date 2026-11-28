@@ -250,15 +250,15 @@ fn check_session_admission(
 
 /// The guard outlives the scoped link, including cleanup on errors.
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
-fn with_session<'a, G, T>(
+fn with_session<'a, G, T, R>(
     cancelled: impl Fn() -> bool,
     reply_pending: &AtomicBool,
     lock: impl FnOnce() -> Result<G, String>,
-    with_link: impl FnOnce(&G, RunOnLink<'a, T>) -> Result<T, String>,
+    with_link: impl FnOnce(&G, RunOnLink<'a, T>) -> Result<R, String>,
     policy: impl GatePolicy + 'a,
     log: Option<variax_workbench::session_log::Operation>,
     run: impl FnOnce(&mut MidiSession<'_, &mut dyn Link>) -> Result<T, String> + 'a,
-) -> Result<T, String> {
+) -> Result<R, String> {
     hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
         hardware_gates::run_if_unlocked(Gate::CurrentSettingsRead, || {
             check_session_admission(&cancelled, reply_pending)?;
@@ -369,18 +369,45 @@ fn open_platform(
 
 #[cfg(any(test, target_os = "linux"))]
 fn with_owned_linux_link<L: Link, T, E: std::fmt::Display>(
-    mut link: L,
+    link: L,
     reply_pending: &AtomicBool,
     run: RunOnLink<'_, T>,
     finish: impl FnOnce(L) -> Result<(), E>,
 ) -> Result<T, String> {
-    let result = run(&mut link);
-    if let Err(release) = finish(link) {
-        reply_pending.store(true, Ordering::Release);
+    let (result, release) = run_owned_linux_link(link, reply_pending, run, finish);
+    if let Err(release) = release {
         return Err(match result {
             Ok(_) => format!("Device release failed: {release}"),
             Err(error) => format!("{error} Cleanup also failed: {release}"),
         });
+    }
+    result
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn run_owned_linux_link<L: Link, T, E>(
+    mut link: L,
+    reply_pending: &AtomicBool,
+    run: RunOnLink<'_, T>,
+    finish: impl FnOnce(L) -> Result<(), E>,
+) -> (Result<T, String>, Result<(), E>) {
+    let result = run(&mut link);
+    let release = finish(link);
+    if release.is_err() {
+        reply_pending.store(true, Ordering::Release);
+    }
+    (result, release)
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn checked_release<T>(
+    log: Option<&TraceOperation>,
+    finish: impl FnOnce() -> Result<(), T>,
+) -> Result<(), T> {
+    let started = Instant::now();
+    let result = finish();
+    if let Some(log) = log {
+        log.checked_release(result.is_ok(), started.elapsed());
     }
     result
 }

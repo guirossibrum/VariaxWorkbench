@@ -218,7 +218,10 @@ impl Locker {
             }
             Err(()) if self.awaiting.is_some() => {
                 self.end_sync(store, Disposition::Failed);
-                self.status = "Sync stopped. Unverified slots are still staged.".into();
+                self.status = match store.status() {
+                    Some(status) => format!("Sync stopped. {status}"),
+                    None => "Sync stopped. Unverified slots are still staged.".into(),
+                };
             }
             Err(()) => {}
         }

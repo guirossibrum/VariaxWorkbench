@@ -305,7 +305,7 @@ impl Fixture {
                     );
                     // The script whitelists each request, including every write.
                     // A store or any extra upload fails the test.
-                    checked_edit_release(job.operation(), release)?;
+                    checked_release(job.operation(), release)?;
                     result
                 },
             );

@@ -1,6 +1,8 @@
 use super::*;
 use diagnostics::{PodxtCommandInput, PodxtSelection};
 use podxt::{ConfirmedStore, PreparedStore, StoreControl, StoreResult, StoreSource};
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+use variax_workbench::session_log::PodxtStoreOutcome;
 
 // #222 implements this path offline. The owner's separate store decision
 // is required before the native entry point can open the rig.
@@ -63,15 +65,51 @@ pub(super) type TestStore = Box<
             &StoreControl,
             &AtomicBool,
             &TraceOperation,
-        ) -> Result<StoreResult, String>
+        ) -> Result<StoreCompletion, String>
         + Send,
 >;
+
+#[derive(Debug)]
+pub(super) struct StoreCompletion {
+    outcome: StoreResult,
+    release_failure: Option<String>,
+}
+
+impl StoreCompletion {
+    #[cfg(any(test, target_os = "macos"))]
+    fn released(outcome: StoreResult) -> Self {
+        Self {
+            outcome,
+            release_failure: None,
+        }
+    }
+
+    fn status(&self) -> String {
+        let mut status = match &self.outcome {
+            StoreResult::Verified { slot, .. } => format!(
+                "Slot {} acknowledged and verified byte for byte.",
+                slot.slot_name()
+            ),
+            StoreResult::SlotStateUnknown { reason, .. } if self.release_failure.is_some() => {
+                format!("Slot state unknown. {reason}")
+            }
+            StoreResult::SlotStateUnknown { slot, reason } => {
+                format!("Slot {} state unknown. {reason}", slot.slot_name())
+            }
+        };
+        if let Some(release) = &self.release_failure {
+            status.push(' ');
+            status.push_str(release);
+        }
+        status
+    }
+}
 
 struct StoreWorker {
     log: CommandLog,
     device: detection::DeviceKey,
     control: Arc<StoreControl>,
-    thread: Option<std::thread::JoinHandle<Result<StoreResult, String>>>,
+    thread: Option<std::thread::JoinHandle<Result<StoreCompletion, String>>>,
 }
 
 impl Drop for StoreWorker {
@@ -101,9 +139,9 @@ fn store_transaction<'a, G>(
     control: &'a StoreControl,
     reply_pending: &AtomicBool,
     lock: impl FnOnce() -> Result<G, String>,
-    with_link: impl FnOnce(&G, RunOnLink<'a, StoreResult>) -> Result<StoreResult, String>,
+    with_link: impl FnOnce(&G, RunOnLink<'a, StoreResult>) -> Result<StoreCompletion, String>,
     log: Option<variax_workbench::session_log::Operation>,
-) -> Result<StoreResult, String> {
+) -> Result<StoreCompletion, String> {
     hardware_gates::run_if_unlocked(Gate::StoreRestore, || {
         hardware_gates::run_if_unlocked(Gate::FullBackupRead, || {
             with_session(
@@ -112,8 +150,22 @@ fn store_transaction<'a, G>(
                 lock,
                 with_link,
                 StorePolicy,
-                log,
-                move |session| podxt::store_tone(session, confirmation, control),
+                log.clone(),
+                move |session| {
+                    let outcome = podxt::store_tone(session, confirmation, control);
+                    if let Some(log) = log {
+                        match &outcome {
+                            Ok(StoreResult::Verified { slot, .. }) => {
+                                log.podxt_store(*slot, PodxtStoreOutcome::Verified);
+                            }
+                            Ok(StoreResult::SlotStateUnknown { slot, .. }) => {
+                                log.podxt_store(*slot, PodxtStoreOutcome::SlotStateUnknown);
+                            }
+                            Err(_) => {}
+                        }
+                    }
+                    outcome
+                },
             )
         })
     })
@@ -127,7 +179,7 @@ fn platform_store(
     control: &StoreControl,
     reply_pending: &AtomicBool,
     log: &variax_workbench::session_log::Operation,
-) -> Result<StoreResult, String> {
+) -> Result<StoreCompletion, String> {
     if !stage.approved() {
         return Err("This PODxt store stage awaits separate owner approval.".into());
     }
@@ -137,10 +189,55 @@ fn platform_store(
             control,
             reply_pending,
             || line6_devices::device_lock::DeviceLock::acquire().map_err(|error| error.to_string()),
-            |rig, run| with_platform_link(device, rig, reply_pending, Some(log), run),
+            |rig, run| {
+                #[cfg(target_os = "linux")]
+                {
+                    let _ = rig;
+                    with_owned_store_link(
+                        open_platform(device)?,
+                        reply_pending,
+                        run,
+                        log,
+                        line6_devices::transport::rawmidi::RawMidiLink::finish,
+                    )
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    with_platform_link(device, rig, reply_pending, Some(log), run)
+                        .map(StoreCompletion::released)
+                }
+            },
             Some(log.clone()),
         )
     })
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn with_owned_store_link<L: Link, E: std::fmt::Display>(
+    link: L,
+    reply_pending: &AtomicBool,
+    run: RunOnLink<'_, StoreResult>,
+    log: &TraceOperation,
+    finish: impl FnOnce(L) -> Result<(), E>,
+) -> Result<StoreCompletion, String> {
+    let (outcome, release) = run_owned_linux_link(link, reply_pending, run, |link| {
+        checked_release(Some(log), || finish(link))
+    });
+    let release_failure = release.err().map(|error| {
+        format!(
+            "Device release failed: {error}. Reconnect the PODxt Live before using device actions."
+        )
+    });
+    match outcome {
+        Ok(outcome) => Ok(StoreCompletion {
+            outcome,
+            release_failure,
+        }),
+        Err(error) => match release_failure {
+            Some(release) => Err(format!("{error} {release}")),
+            None => Err(error),
+        },
+    }
 }
 
 #[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
@@ -151,7 +248,7 @@ fn platform_store(
     _control: &StoreControl,
     _reply_pending: &AtomicBool,
     _log: &variax_workbench::session_log::Operation,
-) -> Result<StoreResult, String> {
+) -> Result<StoreCompletion, String> {
     Err("PODxt store is unavailable in this build.".into())
 }
 
@@ -167,6 +264,10 @@ fn admitted(stage: StoreStage) -> bool {
 impl StorePanel {
     pub(super) fn busy(&self) -> bool {
         self.worker.is_some()
+    }
+
+    pub(super) fn status(&self) -> Option<&str> {
+        self.status.as_deref()
     }
 
     pub(super) fn cancel(&self) {
@@ -339,13 +440,7 @@ impl StorePanel {
         let mut worker = self.worker.take().expect("finished store worker");
         let result = worker.thread.take().expect("store worker").join();
         self.status = Some(match &result {
-            Ok(Ok(StoreResult::Verified { slot, .. })) => format!(
-                "Slot {} acknowledged and verified byte for byte.",
-                slot.slot_name()
-            ),
-            Ok(Ok(StoreResult::SlotStateUnknown { slot, reason })) => {
-                format!("Slot {} state unknown. {reason}", slot.slot_name())
-            }
+            Ok(Ok(completion)) => completion.status(),
             Ok(Err(error)) if worker.control.started() => {
                 format!("Slot state unknown. {error}")
             }
@@ -360,7 +455,10 @@ impl StorePanel {
                 error.as_str(), "PODxt Live operation cancelled." | "The PODxt store was cancelled or already dispatched."
             ));
         let outcome = match result {
-            Ok(Ok(StoreResult::Verified { slot, tone })) => Ok(podxt::StoredTone {
+            Ok(Ok(StoreCompletion {
+                outcome: StoreResult::Verified { slot, tone },
+                release_failure: None,
+            })) => Ok(podxt::StoredTone {
                 location: slot,
                 tone,
             }),
