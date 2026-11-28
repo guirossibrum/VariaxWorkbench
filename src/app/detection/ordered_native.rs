@@ -4,10 +4,7 @@ use super::{
     ordered::{Companion, Receiver},
     variax_companion::Dispatch,
 };
-use line6_devices::{
-    device_lock::FollowDeviceLock,
-    transport::rawmidi::ScopedRawMidiLink,
-};
+use line6_devices::{device_lock::FollowDeviceLock, transport::rawmidi::ScopedRawMidiLink};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(super) fn run(

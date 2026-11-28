@@ -7,6 +7,10 @@ use linux_guitar_watch::LinuxGuitarWatch;
 mod notice;
 #[cfg(all(feature = "usb", target_os = "linux"))]
 pub(in crate::editor) mod ordered;
+#[cfg(all(feature = "usb", target_os = "linux", not(test)))]
+mod ordered_native;
+#[cfg(all(feature = "usb", any(test, target_os = "linux")))]
+pub(in crate::editor) mod variax_companion;
 #[cfg(feature = "usb")]
 pub(super) use notice::PodxtSaveIngress;
 #[cfg(feature = "usb")]
@@ -120,6 +124,8 @@ pub(super) struct DetectedDevice {
     pub podxt_program: Option<PodxtProgram>,
     #[cfg(feature = "usb")]
     pub podxt_saves: Arc<PodxtSaveIngress>,
+    #[cfg(all(feature = "usb", any(test, target_os = "linux")))]
+    pub variax_companion: Option<Arc<variax_companion::Dispatch>>,
     pub model: &'static str,
     pub support: DeviceSupport,
     pub guitar_status: Option<String>,
@@ -350,6 +356,10 @@ struct Bridge {
     suspended: bool,
     driver_unbound: bool,
     linux_guitar_watch: Arc<LinuxGuitarWatch>,
+    #[cfg(all(feature = "usb", any(test, target_os = "linux")))]
+    companion: Arc<variax_companion::Dispatch>,
+    #[cfg(all(feature = "usb", any(test, target_os = "linux")))]
+    companion_identity: Option<(Job, std::sync::mpsc::Receiver<Outcome>)>,
 }
 
 impl Bridge {
@@ -375,6 +385,10 @@ impl Bridge {
             suspended: false,
             driver_unbound: false,
             linux_guitar_watch: Arc::default(),
+            #[cfg(all(feature = "usb", any(test, target_os = "linux")))]
+            companion: Arc::default(),
+            #[cfg(all(feature = "usb", any(test, target_os = "linux")))]
+            companion_identity: None,
         }
     }
 
@@ -595,6 +609,14 @@ impl Bridge {
             return;
         }
         self.linux_guitar_watch.invalidate();
+        #[cfg(all(feature = "usb", any(test, target_os = "linux")))]
+        {
+            self.companion.cancel_identity();
+            self.running_guitar_invalidated |= self.companion_identity.is_some();
+            if notice == Notice::Disconnected {
+                self.companion.register(None);
+            }
+        }
         match notice {
             Notice::Disconnected => {
                 self.guitar = None;
@@ -812,11 +834,17 @@ impl DetectionService {
         let listed = match snapshot {
             Ok(listed) => listed,
             Err(error) => {
-                for attachment in self.attachments.values() {
+                for attachment in self.attachments.values_mut() {
                     #[cfg(feature = "usb")]
                     attachment.podxt_saves.interrupt();
-                    if let Some(bridge) = &attachment.bridge {
+                    if let Some(bridge) = &mut attachment.bridge {
                         bridge.linux_guitar_watch.invalidate();
+                        #[cfg(all(feature = "usb", any(test, target_os = "linux")))]
+                        {
+                            bridge.companion.stop();
+                            bridge.running_guitar_invalidated |=
+                                bridge.companion_identity.is_some();
+                        }
                     }
                 }
                 if let Some(worker) = &mut self.worker
@@ -857,6 +885,22 @@ impl DetectionService {
         }
         #[cfg(all(feature = "usb", target_os = "linux"))]
         {
+            let presence: Vec<_> = self
+                .attachments
+                .values()
+                .map(|attachment| {
+                    (
+                        attachment.key.clone(),
+                        attachment
+                            .podxt_saves
+                            .ordered
+                            .take_presence(&attachment.key),
+                    )
+                })
+                .collect();
+            for (key, notices) in presence {
+                self.apply_linux_notices(&key, notices);
+            }
             let programs: Vec<_> = self
                 .attachments
                 .values()
@@ -875,7 +919,11 @@ impl DetectionService {
         }
         let waiting_for_other_process = self.finish_worker(now);
         self.collect_linux_guitar_watch(now);
+        #[cfg(all(feature = "usb", any(test, target_os = "linux")))]
+        self.collect_companion_identity(now);
         if matches!(scan, Scan::Automatic) && !waiting_for_other_process {
+            #[cfg(all(feature = "usb", any(test, target_os = "linux")))]
+            self.schedule_companion_identity(now);
             self.start_queued(now);
         }
         self.rebuild_devices(scan, profiles);
@@ -911,6 +959,12 @@ impl DetectionService {
                     if let Some(bridge) = &mut existing.bridge {
                         if !open_candidate {
                             bridge.linux_guitar_watch.invalidate();
+                            #[cfg(all(feature = "usb", any(test, target_os = "linux")))]
+                            {
+                                bridge.companion.stop();
+                                bridge.running_guitar_invalidated |=
+                                    bridge.companion_identity.is_some();
+                            }
                             // Withdraw the connection while readiness is uncertain.
                             // Ignore an in-flight result even if readiness returns
                             // before its worker has given the interface back.
@@ -987,13 +1041,19 @@ impl DetectionService {
                     && (worker.job.attachment.registry_id.is_some()
                         || matches!(worker.job.kind, JobKind::Listen | JobKind::PollLinuxGuitar))
             {
-                if let Some(attachment) = self.attachments.get(&worker.job.attachment.path)
+                if let Some(attachment) = self.attachments.get_mut(&worker.job.attachment.path)
                     && attachment.key == worker.job.attachment
                 {
                     #[cfg(feature = "usb")]
                     attachment.podxt_saves.interrupt();
-                    if let Some(bridge) = &attachment.bridge {
+                    if let Some(bridge) = &mut attachment.bridge {
                         bridge.linux_guitar_watch.invalidate();
+                        #[cfg(all(feature = "usb", any(test, target_os = "linux")))]
+                        {
+                            bridge.companion.stop();
+                            bridge.running_guitar_invalidated |=
+                                bridge.companion_identity.is_some();
+                        }
                     }
                 }
                 worker.revoke_observation();
@@ -1105,6 +1165,10 @@ impl DetectionService {
         } else {
             JobKind::RefreshGuitar
         });
+        #[cfg(all(feature = "usb", any(test, target_os = "linux")))]
+        if !reattach && bridge.companion.owns(key) {
+            return true;
+        }
         self.cancel_listener();
         true
     }
@@ -1362,7 +1426,139 @@ impl DetectionService {
         (bridge.pod == Some("3.01")).then_some(&attachment.key)
     }
 
+    #[cfg(all(feature = "usb", any(test, target_os = "linux")))]
+    fn collect_companion_identity(&mut self, now: Instant) {
+        use std::sync::mpsc::TryRecvError;
+        for attachment in self.attachments.values_mut() {
+            let Some(bridge) = &mut attachment.bridge else {
+                continue;
+            };
+            let Some((_, result)) = &bridge.companion_identity else {
+                continue;
+            };
+            let outcome = match result.try_recv() {
+                Ok(outcome) => outcome,
+                Err(TryRecvError::Empty) => continue,
+                Err(TryRecvError::Disconnected) => Outcome::Deferred,
+            };
+            let (job, _) = bridge
+                .companion_identity
+                .take()
+                .expect("checked companion result");
+            if bridge.suspended || !attachment.open_candidate {
+                bridge.running = None;
+                bridge.running_guitar_invalidated = false;
+                continue;
+            }
+            bridge.complete_linux_poll(&job, outcome, &mut self.generation, now);
+        }
+    }
+
+    #[cfg(all(feature = "usb", any(test, target_os = "linux")))]
+    fn schedule_companion_identity(&mut self, now: Instant) {
+        use variax_companion::{Completed, Operation};
+        let Some(key) = self
+            .only_linux_relay()
+            .map(|attachment| attachment.key.clone())
+        else {
+            return;
+        };
+        let bridge = self
+            .attachments
+            .get_mut(&key.path)
+            .and_then(|attachment| attachment.bridge.as_mut())
+            .expect("current relay");
+        if bridge.suspended
+            || bridge.driver_unbound
+            || bridge.running.is_some()
+            || !bridge.companion.owns(&key)
+        {
+            return;
+        }
+        let kind = match bridge.queued {
+            Some(kind @ (JobKind::RefreshGuitar | JobKind::VerifyGuitarOnReturn)) => kind,
+            Some(_) => return,
+            None if bridge
+                .linux_guitar_watch
+                .deadline()
+                .is_some_and(|deadline| now >= deadline) =>
+            {
+                JobKind::PollLinuxGuitar
+            }
+            None => return,
+        };
+        let job = Job {
+            attachment: key.clone(),
+            kind,
+        };
+        #[cfg(test)]
+        let Some(simulated) = self
+            .source
+            .inline_fixture()
+            .and_then(|source| source.simulated_identity(&job))
+        else {
+            return;
+        };
+        #[cfg(not(test))]
+        let operation_job = job.clone();
+        let submitted = bridge.companion.submit(
+            &key,
+            None,
+            Operation::Identity,
+            Arc::default(),
+            move |rig, stop, cancelled| {
+                #[cfg(not(test))]
+                let outcome = identity::identify_borrowed(rig, &operation_job, stop, cancelled);
+                #[cfg(test)]
+                let outcome = {
+                    let _ = (rig, stop);
+                    if cancelled() {
+                        Outcome::Deferred
+                    } else {
+                        simulated
+                    }
+                };
+                Completed {
+                    cleanup_failed: linux_guitar_watch::needs_cleanup(&outcome),
+                    result: outcome,
+                }
+            },
+        );
+        match submitted {
+            Ok(Some(result)) => {
+                bridge.queued = None;
+                bridge.running = Some(kind);
+                bridge.companion_identity = Some((job, result));
+            }
+            Ok(None) => {}
+            Err(_) => {
+                bridge.queued = None;
+                bridge.linux_guitar_watch.schedule(None);
+            }
+        }
+    }
+
+    #[cfg(all(feature = "usb", any(test, target_os = "linux")))]
+    #[cfg(test)]
+    pub fn variax_companion_for_test(
+        &self,
+        key: &AttachmentKey,
+    ) -> Arc<variax_companion::Dispatch> {
+        let attachment = &self.attachments[&key.path];
+        assert_eq!(&attachment.key, key);
+        Arc::clone(&attachment.bridge.as_ref().unwrap().companion)
+    }
+
     fn start_queued(&mut self, now: Instant) {
+        #[cfg(all(feature = "usb", any(test, target_os = "linux")))]
+        if self.only_linux_relay().is_some_and(|attachment| {
+            attachment
+                .bridge
+                .as_ref()
+                .is_some_and(|bridge| bridge.companion.owns(&attachment.key))
+        }) {
+            return;
+        }
         if self.worker.is_some() {
             return;
         }
@@ -1447,6 +1643,13 @@ impl DetectionService {
                 (
                     Arc::clone(&attachment.podxt_saves),
                     Arc::clone(&attachment.podxt_reply_pending),
+                    Arc::clone(
+                        &attachment
+                            .bridge
+                            .as_ref()
+                            .expect("verified bridge")
+                            .companion,
+                    ),
                 )
             });
         match Worker::start(job.clone(), move |job, cancel| {
@@ -1574,6 +1777,8 @@ impl DetectionService {
                         podxt_reply_pending: Arc::clone(&attachment.podxt_reply_pending),
                         #[cfg(feature = "usb")]
                         podxt_saves: Arc::clone(&attachment.podxt_saves),
+                        #[cfg(all(feature = "usb", any(test, target_os = "linux")))]
+                        variax_companion: (!mac).then(|| bridge.map(|bridge| Arc::clone(&bridge.companion))).flatten(),
                         #[cfg(feature = "usb")]
                         podxt_program: (info.id == "podxt" && !mac && attachment.open_candidate)
                             .then(|| bridge.and_then(|bridge| bridge.podxt_program))
@@ -1605,6 +1810,23 @@ impl DetectionService {
                         refresh_guitar: refresh,
                     },
                 );
+            }
+        }
+        #[cfg(all(feature = "usb", any(test, target_os = "linux")))]
+        for attachment in self.attachments.values() {
+            if let Some(bridge) = &attachment.bridge {
+                let linked = current
+                    .values()
+                    .find(|device| {
+                        device.key.attachment == attachment.key
+                            && device.key.family_id == "variax"
+                            && matches!(
+                                device.support,
+                                DeviceSupport::Verified(_) | DeviceSupport::Refreshing(_)
+                            )
+                    })
+                    .map(|device| device.key.clone());
+                bridge.companion.register(linked);
             }
         }
         self.known = current;

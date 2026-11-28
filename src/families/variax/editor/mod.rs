@@ -227,6 +227,11 @@ pub(super) struct VariaxEditor {
 }
 
 impl VariaxEditor {
+    #[cfg(test)]
+    pub(in crate::editor) fn fixture_selection(&self) -> Option<(usize, usize)> {
+        self.document.as_ref()?.selection()
+    }
+
     fn new(defaults: &EditorDefaults) -> Self {
         let (artwork, error) = preferences::startup_artwork(defaults);
         Self {

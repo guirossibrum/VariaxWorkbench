@@ -192,7 +192,9 @@ impl Refresh {
 
     fn accepts(&self, attempt: &Attempt) -> bool {
         self.active.as_ref() == Some(attempt)
-            && self.attachment.as_ref().map(|a| &a.key) == Some(&attempt.attachment)
+            && self.attachment.as_ref().is_some_and(|attachment| {
+                attachment.key == attempt.attachment && attachment.current_for_companion()
+            })
     }
 
     pub(super) fn busy(&self) -> bool {
@@ -237,6 +239,16 @@ impl Refresh {
         let thread = std::thread::Builder::new()
             .name("variax-refresh".into())
             .spawn(move || {
+                #[cfg(any(test, target_os = "linux"))]
+                if let Some(result) = read_on_companion(
+                    &attachment,
+                    &worker_stop,
+                    &worker_progress,
+                    &worker_acquired,
+                    read,
+                ) {
+                    return result;
+                }
                 if let Some(acquired) = worker_acquired.as_deref() {
                     #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
                     return read_library_with_wait(
@@ -773,6 +785,63 @@ fn combine_releases(bridge: Option<String>, usb: Option<String>) -> Option<Strin
     }
 }
 
+#[cfg(any(test, target_os = "linux"))]
+fn read_on_companion(
+    attachment: &Attachment,
+    stop: &Arc<AtomicBool>,
+    progress: &Arc<AtomicUsize>,
+    acquired: &Option<Arc<AtomicBool>>,
+    _read: ReadLibrary,
+) -> Option<ReadResult> {
+    use crate::editor::detection::variax_companion::{Completed, Operation};
+    let companion = attachment.companion.as_ref()?;
+    let request = attachment.clone();
+    let progress = Arc::clone(progress);
+    let acquired = acquired.clone();
+    let submitted = companion.submit(
+        &attachment.key.attachment,
+        Some(&attachment.key),
+        Operation::Sweep,
+        Arc::clone(stop),
+        move |rig, stop, cancelled| {
+            if let Some(acquired) = acquired {
+                acquired.store(true, Ordering::Release);
+            }
+            #[cfg(not(test))]
+            let (result, cleanup_failed) = read_library_on(rig, &request, &progress, cancelled);
+            #[cfg(test)]
+            let (result, cleanup_failed) = {
+                let _ = rig;
+                if cancelled() {
+                    (Err("Guitar download cancelled.".into()), false)
+                } else {
+                    let result = _read(&request, stop, &progress);
+                    let failed = result
+                        .as_ref()
+                        .is_ok_and(|capture| capture.release_error.is_some());
+                    (result, failed)
+                }
+            };
+            #[cfg(not(test))]
+            let _ = stop;
+            Completed {
+                result,
+                cleanup_failed,
+            }
+        },
+    );
+    match submitted {
+        Ok(Some(result)) => Some(result.recv().unwrap_or_else(|_| {
+            Err("The shared Variax download was cancelled before opening.".into())
+        })),
+        Ok(None) if companion.owns(&attachment.key.attachment) => {
+            Some(Err("The shared Variax interface is busy.".into()))
+        }
+        Ok(None) => None,
+        Err(error) => Some(Err(error.into())),
+    }
+}
+
 #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
 fn read_library(attachment: &Attachment, stop: &AtomicBool, progress: &AtomicUsize) -> ReadResult {
     read_library_with_wait(attachment, stop, progress, None)
@@ -785,8 +854,23 @@ fn read_library_with_wait(
     progress: &AtomicUsize,
     acquired: Option<&AtomicBool>,
 ) -> ReadResult {
+    use line6_devices::device_lock::DeviceLock;
+    let cancelled = || stop.load(Ordering::Relaxed);
+    let rig = match acquired {
+        Some(acquired) => DeviceLock::acquire_for_download(cancelled, acquired),
+        None => DeviceLock::acquire().map_err(|error| error.to_string()),
+    }?;
+    read_library_on(&rig, attachment, progress, &cancelled).0
+}
+
+#[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
+fn read_library_on(
+    rig: &line6_devices::device_lock::DeviceLock,
+    attachment: &Attachment,
+    progress: &AtomicUsize,
+    cancelled: &dyn Fn() -> bool,
+) -> (ReadResult, bool) {
     use line6_devices::{
-        device_lock::DeviceLock,
         family::variax::backup::refresh_library,
         gate::{GatePolicy, Operation},
         session::{Quiet, Session},
@@ -809,34 +893,42 @@ fn read_library_with_wait(
         }
     }
 
-    let cancelled = || stop.load(Ordering::Relaxed);
-    for gate in REFRESH_PREREQUISITES {
-        run_if_unlocked(gate, || Ok(()))?;
-    }
-    run_if_unlocked(Gate::FullBackupRead, || {
-        if cancelled() {
-            return Err("Guitar refresh cancelled before opening the attachment.".into());
+    let mut cleanup_failed = false;
+    let result = (|| {
+        for gate in REFRESH_PREREQUISITES {
+            run_if_unlocked(gate, || Ok(()))?;
         }
-        let rig = match acquired {
-            Some(acquired) => DeviceLock::acquire_for_download(cancelled, acquired),
-            None => DeviceLock::acquire().map_err(|error| error.to_string()),
-        }?;
-        if cancelled() {
-            return Err("Guitar refresh cancelled before opening the attachment.".into());
-        }
-        let link = native::open(&rig, attachment)?;
-        let mut log = Quiet;
-        let mut session = Session::new(link, &Policy, &mut log);
-        session.log_packets = false;
-        let result = refresh_library(&rig, &mut session, cancelled, |_| {
-            progress.fetch_add(1, Ordering::Relaxed);
-        });
-        let usb_release = session.link.finish().err();
-        Ok(match result {
-            Err(error) => Err(read_failure(error, usb_release)),
-            Ok(refreshed) => {
-                let release_error = combine_releases(refreshed.release_error, usb_release);
-                BundleFile::from_refreshed_variax(refreshed.library, &refreshed.identified.reply)
+        run_if_unlocked(Gate::FullBackupRead, || {
+            if cancelled() {
+                return Err("Guitar refresh cancelled before opening the attachment.".into());
+            }
+            let link = native::open(rig, attachment)?;
+            let mut log = Quiet;
+            let mut session = Session::new(link, &Policy, &mut log);
+            session.log_packets = false;
+            let result = refresh_library(rig, &mut session, cancelled, |_| {
+                progress.fetch_add(1, Ordering::Relaxed);
+            });
+            let usb_release = session.link.finish().err();
+            Ok(match result {
+                Err(error) => {
+                    cleanup_failed = usb_release.is_some()
+                        || matches!(
+                            &error,
+                            variax::backup::RefreshError::Incomplete {
+                                release_error: Some(_),
+                                ..
+                            }
+                        );
+                    Err(read_failure(error, usb_release))
+                }
+                Ok(refreshed) => {
+                    let release_error = combine_releases(refreshed.release_error, usb_release);
+                    cleanup_failed = release_error.is_some();
+                    BundleFile::from_refreshed_variax(
+                        refreshed.library,
+                        &refreshed.identified.reply,
+                    )
                     .map_err(|error| ReadFailure {
                         diagnostic: cleanup_diagnostic(
                             &refreshed.restore,
@@ -849,9 +941,11 @@ fn read_library_with_wait(
                         restore: refreshed.restore,
                         release_error,
                     })
-            }
-        })
-    })?
+                }
+            })
+        })?
+    })();
+    (result, cleanup_failed)
 }
 
 #[cfg(any(not(any(target_os = "linux", target_os = "macos")), test))]

@@ -9,7 +9,7 @@ pub(in crate::editor) struct LinuxGuitarWatch(Mutex<State>);
 struct State {
     deadline: Option<Instant>,
     revision: u64,
-    #[cfg(any(test, all(feature = "usb", target_os = "linux")))]
+    #[cfg(test)]
     running: bool,
     completed: Option<Outcome>,
 }
@@ -45,7 +45,7 @@ impl LinuxGuitarWatch {
 
     /// Use the listener's existing rig lease. The caller keeps observing
     /// and validating the ordered MIDI stream around this checked exchange.
-    #[cfg(any(test, all(feature = "usb", target_os = "linux")))]
+    #[cfg(test)]
     pub(in crate::editor) fn poll(
         &self,
         now: Instant,
