@@ -903,6 +903,9 @@ impl HdEditor {
                                             target,
                                             target.label(),
                                         );
+                                        #[cfg(test)]
+                                        self.hd_buttons
+                                            .insert(target.label(), option.response.rect);
                                         self.record_hd_option(
                                             &option,
                                             Hd500xEdit::Select,
@@ -911,6 +914,9 @@ impl HdEditor {
                                         );
                                     }
                                 });
+                        #[cfg(test)]
+                        self.hd_buttons
+                            .insert("hd-reverb-default-target", menu.response.rect);
                         self.record_hd_menu(&menu.response, field, menu.inner.is_some());
                         if let Some(input) = self.hd_button(
                             ui,
@@ -937,6 +943,11 @@ impl HdEditor {
             let state = egui::collapsing_header::CollapsingState::load(
                 ui.ctx(),
                 reverb_defaults.header_response.id,
+            );
+            #[cfg(test)]
+            self.hd_buttons.insert(
+                "hd-reverb-defaults-panel",
+                reverb_defaults.header_response.rect,
             );
             if let Some(state) = state {
                 self.record_hd_menu(
