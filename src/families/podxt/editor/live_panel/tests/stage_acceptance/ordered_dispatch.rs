@@ -983,6 +983,88 @@ fn late_guitar_sweep_and_preset_follow_keep_the_shared_sidebar_bank() {
         assert_eq!(app.podxt().live.save_ingress.revision(), baseline);
 
         if announced {
+            let old_guitar = app
+                .tabs
+                .entries
+                .iter()
+                .find(|entry| entry.family.info().id == "variax")
+                .unwrap()
+                .device
+                .as_ref()
+                .unwrap()
+                .device
+                .key
+                .clone();
+            assert!(companion.is_current(&old_guitar));
+            let after_round_trip = receiver.wire_writes.load(Ordering::Acquire);
+
+            // No wire notice arrives, and the empty Follow reads remain
+            // healthy. A due identity check must retire the guitar itself.
+            presence.guitar_verified.set(false);
+            app.detection
+                .as_mut()
+                .unwrap()
+                .make_linux_guitar_poll_due(&parent);
+            let deadline = Instant::now() + WAIT;
+            loop {
+                assert!(Instant::now() < deadline, "the old guitar remained live");
+                app.next_detection = Instant::now();
+                render_stage(&ctx, &mut app, vec![]);
+                let old_tab_is_live = app.tabs.entries.iter().any(|entry| {
+                    entry.device.as_ref().is_some_and(|tab| {
+                        tab.device.key == old_guitar && tab.verified_attachment().is_some()
+                    })
+                });
+                if !old_tab_is_live && !companion.is_current(&old_guitar) {
+                    break;
+                }
+                std::thread::yield_now();
+            }
+            assert_eq!(&companion.fixture_writes()[setup.len()..], &follow_stop);
+            assert_eq!(app.podxt().live.save_ingress.revision(), baseline);
+            assert!(!app.podxt().live.library_needs_verification());
+
+            // Identity on the same relay admits a fresh generation and the
+            // checked RAM library. Only the Follow setup may send anything.
+            presence.guitar_verified.set(true);
+            app.detection
+                .as_mut()
+                .unwrap()
+                .make_linux_guitar_poll_due(&parent);
+            let mut expected = setup.clone();
+            expected.extend_from_slice(&follow_stop);
+            expected.extend_from_slice(&follow_start);
+            let deadline = Instant::now() + WAIT;
+            loop {
+                assert!(
+                    Instant::now() < deadline,
+                    "the known guitar did not return with its RAM library"
+                );
+                app.next_detection = Instant::now();
+                render_stage(&ctx, &mut app, vec![]);
+                let recovered = app.tabs.entries.iter().any(|entry| {
+                    entry.family.info().id == "variax"
+                        && entry.has_session_library()
+                        && entry.device.as_ref().is_some_and(|tab| {
+                            tab.reuses_session_library()
+                                && tab.device.key != old_guitar
+                                && companion.is_current(&tab.device.key)
+                        })
+                });
+                if recovered && companion.fixture_writes().ends_with(&follow_start) {
+                    break;
+                }
+                std::thread::yield_now();
+            }
+            assert_eq!(companion.fixture_writes(), expected);
+            assert!(!companion.is_current(&old_guitar));
+            assert_eq!(app.podxt().live.save_ingress.revision(), baseline);
+            assert!(!app.podxt().live.library_needs_verification());
+            assert_eq!(
+                receiver.wire_writes.load(Ordering::Acquire),
+                after_round_trip
+            );
+
             // The real lock API requests a foreground handoff in the isolated
             // directory. Both fake interfaces must close before it acquires.
             let foreground = std::thread::spawn(|| {
@@ -996,7 +1078,7 @@ fn late_guitar_sweep_and_preset_follow_keep_the_shared_sidebar_bank() {
             receiver.closed.recv_timeout(WAIT).unwrap();
             let _rig = foreground.join().unwrap().unwrap();
             assert_eq!(
-                &companion.fixture_writes()[setup.len()..],
+                &companion.fixture_writes()[expected.len()..],
                 &follow_stop,
                 "the rig was handed out before checked Follow shutdown"
             );
