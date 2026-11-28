@@ -3005,6 +3005,24 @@ fn linux_watcher_downloads_once_then_reuses_the_library_on_vdi_and_usb_return() 
     assert!(!app.variax().is_reading());
     assert_ne!(entries(&app)[1].2.device.key, original);
 
+    source.finish(relay.clone(), SimulatedGuitar::CleanupFailed);
+    due(&mut app, &relay);
+    tick(&ctx, &mut app);
+    assert_eq!(
+        entries(&app)[1].2.device.support,
+        DeviceSupport::GuitarControlBlocked
+    );
+    assert!(entries(&app)[1].2.verified_attachment().is_none());
+    assert!(
+        entries(&app)[0]
+            .2
+            .device
+            .guitar_status
+            .as_deref()
+            .unwrap()
+            .contains("cleanup failed")
+    );
+
     // The independent fixture is already verified by the time USB is removed.
     source.usb_paths(&["8-2.1", "8-4"], false);
     tick(&ctx, &mut app);

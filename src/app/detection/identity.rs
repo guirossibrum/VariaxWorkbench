@@ -48,6 +48,11 @@ pub(in crate::editor) enum Guitar {
     )]
     Silent,
     #[cfg_attr(
+        not(all(feature = "usb", any(test, target_os = "macos"))),
+        allow(dead_code)
+    )]
+    Incomplete,
+    #[cfg_attr(
         not(any(
             test,
             all(feature = "usb", any(target_os = "linux", target_os = "macos"))

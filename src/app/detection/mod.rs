@@ -112,6 +112,7 @@ pub(super) enum DeviceSupport {
     IdentityPending,
     UsbOnly,
     PresenceUncertain,
+    GuitarControlBlocked,
     Verified(&'static str),
     Refreshing(&'static str),
     UnverifiedGuitarFirmware(FirmwareNotice),
@@ -417,6 +418,7 @@ impl Bridge {
     fn can_retry_guitar(&self) -> bool {
         self.can_refresh()
             && (self.guitar_verification_uncertain
+                || self.driver_unbound
                 || !matches!(self.guitar, Some((_, GuitarIdentity::Verified(_)))))
     }
 
@@ -437,7 +439,7 @@ impl Bridge {
                         .schedule(Some(now + LINUX_GUITAR_PRESENT_INTERVAL));
                 }
                 Outcome::Finished {
-                    guitar: Guitar::Silent,
+                    guitar: Guitar::Silent | Guitar::Incomplete,
                     ..
                 } => {
                     self.linux_guitar_watch
@@ -522,6 +524,14 @@ impl Bridge {
                 }
                 self.driver_unbound = matches!(guitar, Guitar::DriverUnbound(_));
                 match guitar {
+                    Guitar::Incomplete => {
+                        if self.guitar.is_some() {
+                            self.mark_guitar_uncertain();
+                        } else {
+                            self.status =
+                                "Guitar identity reply incomplete; checking again.".into();
+                        }
+                    }
                     Guitar::Silent => {
                         if self.guitar.is_some() {
                             self.mark_guitar_uncertain();
@@ -569,7 +579,9 @@ impl Bridge {
                         };
                     }
                     other => {
-                        self.guitar = None;
+                        if !matches!(other, Guitar::CleanupFailed | Guitar::DriverUnbound(_)) {
+                            self.guitar = None;
+                        }
                         self.guitar_verification_uncertain = false;
                         self.status = match other {
                             Guitar::Unavailable(reason) | Guitar::DriverUnbound(reason) => reason,
@@ -586,7 +598,10 @@ impl Bridge {
                                     "USB cleanup failed. Guitar identity is suspended until USB reconnects.".into()
                                 }
                             }
-                            Guitar::Verified(_) | Guitar::Unverified(_) | Guitar::Silent => {
+                            Guitar::Verified(_)
+                            | Guitar::Unverified(_)
+                            | Guitar::Silent
+                            | Guitar::Incomplete => {
                                 unreachable!()
                             }
                         };
@@ -638,7 +653,7 @@ impl Bridge {
             self.companion.cancel_identity();
             self.running_guitar_invalidated |= self.companion_identity.is_some();
             if notice == Notice::Disconnected {
-                self.companion.register(None);
+                self.companion.observe_presence(notice);
             }
         }
         match notice {
@@ -1214,9 +1229,15 @@ impl DetectionService {
         let bridge = self.bridge_mut(&key.attachment)?;
         if !matches!(bridge.guitar, Some((linked, GuitarIdentity::Verified(_))) if linked == generation)
             || bridge.suspended
+            || bridge.driver_unbound
         {
             return None;
         }
+        // A pending result from before the Follow miss cannot restore proof.
+        bridge.linux_guitar_watch.invalidate();
+        bridge.running_guitar_invalidated |= bridge.running.is_some();
+        #[cfg(all(feature = "usb", any(test, target_os = "linux", target_os = "macos")))]
+        bridge.companion.cancel_identity();
         bridge.mark_guitar_uncertain();
         bridge.status = match reason {
             line6_devices::family::variax::FollowIdentityMiss::Silent => {
@@ -1323,7 +1344,7 @@ impl DetectionService {
                     (Outcome::MacPodSilent, JobKind::Initial) => Some(JobKind::Initial),
                     (
                         Outcome::Finished {
-                            guitar: Guitar::Silent,
+                            guitar: Guitar::Silent | Guitar::Incomplete,
                             ..
                         },
                         JobKind::Initial | JobKind::DiscoverGuitar,
@@ -1384,7 +1405,6 @@ impl DetectionService {
                     bridge.linux_guitar_watch.schedule(None);
                     bridge.queued = None;
                     bridge.suspended = true;
-                    bridge.guitar = None;
                     bridge.status = if job.attachment.registry_id.is_some() {
                         "Paired USB cleanup failed. Quit and reopen Workbench before using the rig."
                             .into()
@@ -1459,7 +1479,7 @@ impl DetectionService {
             | Outcome::MacCancelled { .. }
             | Outcome::MacPodSilent
             | Outcome::Finished {
-                guitar: Guitar::Silent | Guitar::Verified(_),
+                guitar: Guitar::Silent | Guitar::Incomplete | Guitar::Verified(_),
                 ..
             } if revoked
                 && !bridge.suspended
@@ -1723,7 +1743,7 @@ impl DetectionService {
                 if matches!(
                     &outcome,
                     Outcome::Finished {
-                        guitar: Guitar::Silent,
+                        guitar: Guitar::Silent | Guitar::Incomplete,
                         ..
                     }
                 ) && !cancelled()
@@ -1977,6 +1997,9 @@ impl DetectionService {
                         };
                         key.linked_generation = Some(generation);
                         let (support, refresh) = match identity {
+                            _ if bridge.suspended || bridge.driver_unbound => {
+                                (DeviceSupport::GuitarControlBlocked, false)
+                            }
                             _ if !attachment.open_candidate
                                 || bridge.guitar_verification_uncertain =>
                             {

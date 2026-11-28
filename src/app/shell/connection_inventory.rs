@@ -584,7 +584,8 @@ impl ConnectionInventory {
                 connections.presence_uncertain(row.attachment);
                 continue;
             };
-            if !matches!(verification, Verification::Verified) && !matches!(row.sync, Sync::Skipped)
+            if !matches!(verification, Verification::Verified)
+                && !matches!(row.sync, Sync::Skipped | Sync::Running(_))
             {
                 row.sync = Sync::Pending;
             }
@@ -617,6 +618,12 @@ fn verification(device: &DetectedDevice) -> Option<Verification> {
         DeviceSupport::UnverifiedGuitarFirmware(notice) => {
             Verification::UnverifiedFirmware(notice.message())
         }
+        DeviceSupport::GuitarControlBlocked => Verification::Unverified(
+            device
+                .guitar_status
+                .clone()
+                .unwrap_or_else(|| "Guitar control unavailable.".into()),
+        ),
         DeviceSupport::UsbOnly => match device.pod_warning {
             Some(notice) => Verification::UnverifiedFirmware(notice.message()),
             None => Verification::Unverified(device.guitar_status.clone().unwrap_or_else(|| {

@@ -89,7 +89,7 @@ impl EditorServices<'_> {
 pub(super) enum DeviceEvent {
     #[cfg_attr(not(any(feature = "usb", test)), allow(dead_code))]
     GuitarDisconnected(DeviceKey),
-    #[cfg_attr(not(any(feature = "usb", test)), allow(dead_code))]
+    #[cfg_attr(not(feature = "usb"), allow(dead_code))]
     FollowIdentityMiss(DeviceKey, line6_devices::family::variax::FollowIdentityMiss),
     #[cfg_attr(not(any(feature = "usb", test)), allow(dead_code))]
     GuitarCleanupWarning {
@@ -273,6 +273,7 @@ impl DeviceTab {
                 DeviceSupport::IdentityPending => "USB detected · identity pending".into(),
                 DeviceSupport::UsbOnly => "USB detected · identity unverified".into(),
                 DeviceSupport::PresenceUncertain => "USB connection temporarily unverified".into(),
+                DeviceSupport::GuitarControlBlocked => "Guitar control unavailable".into(),
                 DeviceSupport::Verified(firmware) => {
                     format!("Identity verified · firmware {firmware}")
                 }

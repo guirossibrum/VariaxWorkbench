@@ -212,11 +212,22 @@ pub fn identify_if_present_cancellable<L: Link>(
     silence_delay: Option<Duration>,
     stopping: &dyn Fn() -> bool,
 ) -> Result<Option<Identified>, String> {
-    session.require_expected_sysex();
-    identify_exchange(session, silence_delay, true, Some(stopping)).map_err(String::from)
+    identify_if_present_cancellable_classified(session, silence_delay, stopping)
+        .map_err(String::from)
 }
 
-enum IdentityExchangeError {
+/// The same checked exchange, with missing replies distinguishable from hard errors.
+pub fn identify_if_present_cancellable_classified<L: Link>(
+    session: &mut Session<L>,
+    silence_delay: Option<Duration>,
+    stopping: &dyn Fn() -> bool,
+) -> Result<Option<Identified>, IdentityExchangeError> {
+    session.require_expected_sysex();
+    identify_exchange(session, silence_delay, true, Some(stopping))
+}
+
+#[derive(Debug)]
+pub enum IdentityExchangeError {
     IncompleteReply,
     IncompleteSecondReply,
     Other(String),
