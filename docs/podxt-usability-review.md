@@ -102,8 +102,9 @@ Paired Linux startup completes its guitar sweep before starting the PODxt
 bank. The exact ordered receiver runs the periodic VDI identity check under
 its existing rig lease without closing ALSA. After a healthy check it
 revalidates the attachment and samples the enabled loss counter. The
-combined script advances that deadline between ordinary sidebar selections
-and verifies the same receiver still covers both switches. Preset Follow
+combined script advances two idle deadlines before the first ordinary
+sidebar selection and one between selections. The same receiver covers
+both switches. Preset Follow
 waits during the startup handoff and contends passively afterward. An
 independent foreground operation can still take the shared rig after
 checked close. Any real release or loss ends coverage.

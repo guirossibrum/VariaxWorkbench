@@ -651,7 +651,24 @@ fn paired_linux_startup_and_due_guitar_watch_preserve_clean_normal_sidebar_round
     app.connections.dismiss();
     app.tabs.active = Some(app.test_editor_id::<crate::editor::PodxtEditor>());
     let revision = app.podxt().live.save_ingress.revision();
+    let check_due_probe = |app: &mut Workbench| {
+        app.detection
+            .as_mut()
+            .unwrap()
+            .make_linux_guitar_poll_due(&attachment);
+        // The retained receiver handles the due deadline. A normal frame
+        // then collects the outcome and schedules the next check.
+        outcome.recv_timeout(WAIT).unwrap();
+        app.next_detection = Instant::now();
+        render_stage(&ctx, app, vec![]);
+        assert!(guitar(app).unwrap().has_session_library());
+        assert_eq!(app.podxt().live.save_ingress.revision(), revision);
+        assert!(!app.podxt().live.library_needs_verification());
+    };
 
+    check_due_probe(&mut app);
+    check_due_probe(&mut app);
+    assert_eq!(app.podxt().live.playing_channel(), Some(a));
     click_text(&ctx, &mut app, "2B  Saved 2B");
     finish_action(&ctx, &mut app, &steps);
     assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&saved_b));
@@ -664,18 +681,7 @@ fn paired_linux_startup_and_due_guitar_watch_preserve_clean_normal_sidebar_round
             .defer_variax_follow
     );
 
-    app.detection
-        .as_mut()
-        .unwrap()
-        .make_linux_guitar_poll_due(&attachment);
-    // The retained receiver handles the due deadline before the synthetic
-    // inventory frame consumes the posted outcome.
-    outcome.recv_timeout(WAIT).unwrap();
-    app.next_detection = Instant::now();
-    render_stage(&ctx, &mut app, vec![]);
-    assert!(guitar(&app).unwrap().has_session_library());
-    assert_eq!(app.podxt().live.save_ingress.revision(), revision);
-    assert!(!app.podxt().live.library_needs_verification());
+    check_due_probe(&mut app);
 
     click_text(&ctx, &mut app, "2A  Saved 2A");
     finish_action(&ctx, &mut app, &steps);
