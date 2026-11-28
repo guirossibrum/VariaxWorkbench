@@ -12,18 +12,21 @@ mod launcher;
 #[cfg(feature = "gui")]
 pub(crate) use launcher::{APP_VERSION, BUILD_NUMBER};
 
-use std::{env, ffi::OsStr, process::ExitCode};
+use std::{env, ffi::OsString, process::ExitCode};
+use variax_workbench::cli_actions::{Command, WorkbenchCommand};
 
 fn main() -> ExitCode {
-    let result = if env::args_os().nth(1).as_deref() == Some(OsStr::new("gui")) {
-        launch_gui()
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    let command = Command::resolve(&args);
+    let result = if command == Some(Command::Workbench(WorkbenchCommand::Gui)) {
+        launch_gui(args.into_iter().skip(1))
     } else {
         // The debug coefficient/parser frames exceed the Windows main-thread stack.
         // Keep the CLI's bounded workspace independent of the platform default.
         std::thread::Builder::new()
             .name("variax-offline-command".into())
             .stack_size(8 * 1024 * 1024)
-            .spawn(cli::run)
+            .spawn(move || cli::run(command, args))
             .map_err(|error| format!("cannot start command worker: {error}"))
             .and_then(|worker| worker.join().map_err(|_| "command worker panicked".into()))
             .and_then(|result| result)
@@ -38,11 +41,11 @@ fn main() -> ExitCode {
 }
 
 #[cfg(feature = "gui")]
-fn launch_gui() -> Result<(), String> {
-    launcher::launch(env::args().skip(2)).map_err(|error| error.to_string())
+fn launch_gui(args: impl Iterator<Item = OsString>) -> Result<(), String> {
+    launcher::launch(args.map(|arg| arg.into_string().unwrap())).map_err(|error| error.to_string())
 }
 
 #[cfg(not(feature = "gui"))]
-fn launch_gui() -> Result<(), String> {
+fn launch_gui(_args: impl Iterator<Item = OsString>) -> Result<(), String> {
     Err("GUI unavailable in this build. Build with the gui feature to use this command.".into())
 }

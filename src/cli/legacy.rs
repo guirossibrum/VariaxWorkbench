@@ -1,4 +1,5 @@
-use std::{env, fs, io::Read, path::Path};
+use std::{ffi::OsString, fs, io::Read, path::Path};
+use variax_workbench::cli_actions::LegacyCommand;
 use variax_workbench::preset::PresetFile;
 use variax_workbench::{PODXT_ROUTING_ENABLE, PresetMetadata, metadata_requests, midi_enable};
 
@@ -23,22 +24,25 @@ fn parse_id(value: &str) -> Result<u32, String> {
         .map_err(|_| format!("invalid hexadecimal ID: {value}"))
 }
 
-pub(super) fn run() -> Result<(), String> {
-    let args: Vec<_> = env::args().skip(1).collect();
-    match args.first().map(String::as_str) {
-        Some("math-profile") if args.len() == 1 => {
+pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result<(), String> {
+    let args: Vec<_> = args
+        .into_iter()
+        .map(|arg| arg.into_string().unwrap())
+        .collect();
+    match command {
+        Some(LegacyCommand::MathProfile) if args.len() == 1 => {
             println!("{}", variax_workbench::math::PROFILE);
         }
-        Some("audio-capabilities") if args.len() == 1 => {
+        Some(LegacyCommand::AudioCapabilities) if args.len() == 1 => {
             variax_workbench::rig::audio::Registry::frozen()?
                 .write_tsv(std::io::stdout().lock())
                 .map_err(|e| e.to_string())?;
         }
-        Some("audio-route-declarations") if args.len() == 1 => {
+        Some(LegacyCommand::AudioRouteDeclarations) if args.len() == 1 => {
             variax_workbench::rig::audio::write_declaration_tsv(std::io::stdout().lock())
                 .map_err(|e| e.to_string())?;
         }
-        Some("preview") if args.len() == 1 => {
+        Some(LegacyCommand::Preview) if args.len() == 1 => {
             println!("Offline byte preview; no device opened. Live access is locked.");
             println!("PODxt routing enable: {}", hex(&PODXT_ROUTING_ENABLE));
             println!("Variax MIDI enable:   {}", hex(&midi_enable()));
@@ -46,13 +50,13 @@ pub(super) fn run() -> Result<(), String> {
                 println!("Metadata block {}:    {}", i + 1, hex(request));
             }
         }
-        Some("decode") if args.len() == 3 => {
+        Some(LegacyCommand::Decode) if args.len() == 3 => {
             let first = fs::read(&args[1]).map_err(|e| format!("{}: {e}", args[1]))?;
             let second = fs::read(&args[2]).map_err(|e| format!("{}: {e}", args[2]))?;
             println!("{:#?}", PresetMetadata::from_replies(&first, &second)?);
         }
         #[cfg(feature = "usb")]
-        Some("read-current") if args.len() == 2 => {
+        Some(LegacyCommand::ReadCurrent) if args.len() == 2 => {
             let current =
                 variax_workbench::usb::read_current(&std::sync::atomic::AtomicBool::new(false))?;
             let preset = PresetFile::from_metadata(
@@ -69,7 +73,7 @@ pub(super) fn run() -> Result<(), String> {
                 args[1]
             );
         }
-        Some("render-preset") if matches!(args.len(), 4 | 5) => {
+        Some(LegacyCommand::RenderPreset) if matches!(args.len(), 4 | 5) => {
             let preset = read_preset(&args[1])?;
             let parameters = variax_workbench::host::HostParameters::from_preset(&preset)?;
             let settings = parameters.map(variax_workbench::host::HostOptions {
@@ -91,7 +95,7 @@ pub(super) fn run() -> Result<(), String> {
             let output = parameters.finish(preset.name(), &settings, generated.packed());
             write_new(&args[3], &output)?;
         }
-        Some("host-generate-batch") if args.len() == 4 => {
+        Some(LegacyCommand::HostGenerateBatch) if args.len() == 4 => {
             let raw = fs::read(&args[1]).map_err(|e| e.to_string())?;
             if raw.is_empty() || !raw.len().is_multiple_of(192) || raw.len() > 192 * 4096 {
                 return Err("expected 1..4096 complete 192-byte native input records".into());
@@ -112,7 +116,7 @@ pub(super) fn run() -> Result<(), String> {
             }
             write_new(&args[3], &packed)?;
         }
-        Some("host-generate") if args.len() == 4 => {
+        Some(LegacyCommand::HostGenerate) if args.len() == 4 => {
             let raw = fs::read(&args[1]).map_err(|e| e.to_string())?;
             let native = raw
                 .try_into()
@@ -128,10 +132,10 @@ pub(super) fn run() -> Result<(), String> {
             )?;
             write_new(&args[3], &output.packed())?;
         }
-        Some("inspect") if args.len() == 2 => {
+        Some(LegacyCommand::Inspect) if args.len() == 2 => {
             print!("{}", read_preset(&args[1])?.summary());
         }
-        Some("inspect-workbench-asset") if args.len() == 2 => {
+        Some(LegacyCommand::InspectWorkbenchAsset) if args.len() == 2 => {
             let file = fs::File::open(&args[1]).map_err(|e| format!("{}: {e}", args[1]))?;
             let mut bytes = Vec::new();
             file.take((variax_workbench::workbench_asset::MAX_ASSET_FILE_BYTES + 1) as u64)
@@ -143,7 +147,10 @@ pub(super) fn run() -> Result<(), String> {
             print!("{}", inspection.summary());
         }
         Some(
-            command @ ("dsp-block" | "dsp-filter-block" | "dsp-resonance-block" | "dsp-eq-block"),
+            command @ (LegacyCommand::DspBlock
+            | LegacyCommand::DspFilterBlock
+            | LegacyCommand::DspResonanceBlock
+            | LegacyCommand::DspEqBlock),
         ) if args.len() == 4 => {
             let mut seed = u32::from_str_radix(&args[1], 16).map_err(|e| e.to_string())?;
             let mut patch = variax_workbench::dsp::NativePatch::default();
@@ -152,11 +159,11 @@ pub(super) fn run() -> Result<(), String> {
                 *word = seed;
             }
             let bytes = fs::read(&args[3]).map_err(|e| e.to_string())?;
-            if command == "dsp-block" {
+            if command == LegacyCommand::DspBlock {
                 variax_workbench::dsp::write_simple_analysis(&mut patch, &args[2], &bytes)?;
-            } else if command == "dsp-filter-block" {
+            } else if command == LegacyCommand::DspFilterBlock {
                 variax_workbench::dsp::write_filter_analysis(&mut patch, &args[2], &bytes)?;
-            } else if command == "dsp-resonance-block" {
+            } else if command == LegacyCommand::DspResonanceBlock {
                 variax_workbench::dsp::write_resonance_analysis(&mut patch, &args[2], &bytes)?;
             } else {
                 variax_workbench::dsp::write_eq_analysis(&mut patch, &args[2], &bytes)?;
@@ -171,7 +178,7 @@ pub(super) fn run() -> Result<(), String> {
                     .join(" ")
             );
         }
-        Some("dsp-body-variant") if args.len() == 4 => {
+        Some(LegacyCommand::DspBodyVariant) if args.len() == 4 => {
             let body = variax_workbench::body::BodyDefinition::parse(
                 &fs::read(&args[1]).map_err(|e| e.to_string())?,
             )?;
@@ -194,7 +201,7 @@ pub(super) fn run() -> Result<(), String> {
                     .collect::<Vec<_>>(),
             )?;
         }
-        Some("dsp-equalizer") if args.len() == 7 => {
+        Some(LegacyCommand::DspEqualizer) if args.len() == 7 => {
             let values = args[1..]
                 .iter()
                 .map(|v| u32::from_str_radix(v, 16))
@@ -216,7 +223,7 @@ pub(super) fn run() -> Result<(), String> {
                     .join(" ")
             );
         }
-        Some("dsp-biquad") if args.len() == 5 => {
+        Some(LegacyCommand::DspBiquad) if args.len() == 5 => {
             let values = args[1..]
                 .iter()
                 .map(|v| u32::from_str_radix(v, 16))
@@ -237,7 +244,7 @@ pub(super) fn run() -> Result<(), String> {
                     .join(" ")
             );
         }
-        Some("dsp-response") if args.len() == 3 => {
+        Some(LegacyCommand::DspResponse) if args.len() == 3 => {
             let mut seed = u32::from_str_radix(&args[1], 16).map_err(|e| e.to_string())?;
             let (response, controls) = variax_workbench::dsp::response_from_analysis(
                 &fs::read(&args[2]).map_err(|e| e.to_string())?,
@@ -258,7 +265,7 @@ pub(super) fn run() -> Result<(), String> {
                     .join(" ")
             );
         }
-        Some("dsp-geometry") if args.len() == 3 => {
+        Some(LegacyCommand::DspGeometry) if args.len() == 3 => {
             let mut seed = u32::from_str_radix(&args[1], 16).map_err(|e| e.to_string())?;
             let input = variax_workbench::pickup::GeometryInput::parse(
                 &fs::read(&args[2]).map_err(|e| e.to_string())?,
@@ -279,7 +286,9 @@ pub(super) fn run() -> Result<(), String> {
                     .join(" ")
             );
         }
-        Some(command @ ("dsp-scalar" | "dsp-coefficient")) if args.len() >= 3 => {
+        Some(command @ (LegacyCommand::DspScalar | LegacyCommand::DspCoefficient))
+            if args.len() >= 3 =>
+        {
             let mut seed = u32::from_str_radix(&args[1], 16).map_err(|e| e.to_string())?;
             let mut patch = variax_workbench::dsp::NativePatch::default();
             for word in &mut patch.words {
@@ -291,7 +300,7 @@ pub(super) fn run() -> Result<(), String> {
                 .map(|v| u32::from_str_radix(v, 16))
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| e.to_string())?;
-            if command == "dsp-scalar" {
+            if command == LegacyCommand::DspScalar {
                 patch.apply_scalar(&args[2], &values)?;
             } else {
                 patch.apply_coefficient(&args[2], &values)?;
@@ -306,12 +315,12 @@ pub(super) fn run() -> Result<(), String> {
                     .join(" ")
             );
         }
-        Some("vx-float") if args.len() == 2 => {
+        Some(LegacyCommand::VxFloat) if args.len() == 2 => {
             let bits = u32::from_str_radix(&args[1], 16).map_err(|e| e.to_string())?;
             let result = variax_workbench::dsp::vx_float_words(f32::from_bits(bits));
             println!("{:08x} {:08x}", result[0], result[1]);
         }
-        Some("pickup-levels") if args.len() == 9 => {
+        Some(LegacyCommand::PickupLevels) if args.len() == 9 => {
             use variax_workbench::pickup::{BalancedLevels, PickupLevel};
             let value = |i: usize| -> Result<f32, String> {
                 Ok(f32::from_bits(
@@ -351,7 +360,7 @@ pub(super) fn run() -> Result<(), String> {
                 r.trim_db.to_bits()
             );
         }
-        Some("pickup-place") if args.len() == 7 => {
+        Some(LegacyCommand::PickupPlace) if args.len() == 7 => {
             let pickup = variax_workbench::models::PickupDefinition::parse(
                 &fs::read(&args[1]).map_err(|e| e.to_string())?,
             )?;
@@ -390,7 +399,7 @@ pub(super) fn run() -> Result<(), String> {
                     .join(" ")
             );
         }
-        Some("pickup-project") if args.len() == 2 => {
+        Some(LegacyCommand::PickupProject) if args.len() == 2 => {
             let input = variax_workbench::pickup::GeometryInput::parse(
                 &fs::read(&args[1]).map_err(|e| e.to_string())?,
             )?;
@@ -405,7 +414,7 @@ pub(super) fn run() -> Result<(), String> {
                     .join(" ")
             );
         }
-        Some("body-pole-offsets") if args.len() == 3 => {
+        Some(LegacyCommand::BodyPoleOffsets) if args.len() == 3 => {
             let body = variax_workbench::body::BodyDefinition::parse(
                 &fs::read(&args[1]).map_err(|e| e.to_string())?,
             )?;
@@ -420,9 +429,10 @@ pub(super) fn run() -> Result<(), String> {
                     .join(" ")
             );
         }
-        Some(command @ ("pickup-tables" | "pickup-calculated"))
-            if (command == "pickup-tables" && (6..=7).contains(&args.len()))
-                || (command == "pickup-calculated" && (7..=8).contains(&args.len())) =>
+        Some(command @ (LegacyCommand::PickupTables | LegacyCommand::PickupCalculated))
+            if (command == LegacyCommand::PickupTables && (6..=7).contains(&args.len()))
+                || (command == LegacyCommand::PickupCalculated
+                    && (7..=8).contains(&args.len())) =>
         {
             use variax_workbench::{
                 models::{PickupCircuit, PickupDefinition, PickupWiring},
@@ -453,7 +463,11 @@ pub(super) fn run() -> Result<(), String> {
                 volume_resistance: 500000.,
                 tone_capacitance: 2.2e-8,
             };
-            let extra = if command == "pickup-calculated" { 7 } else { 6 };
+            let extra = if command == LegacyCommand::PickupCalculated {
+                7
+            } else {
+                6
+            };
             let wiring = if let Some(path) = args.get(extra) {
                 let raw = fs::read(path).map_err(|e| e.to_string())?;
                 if raw.len() != 40 {
@@ -470,7 +484,7 @@ pub(super) fn run() -> Result<(), String> {
             } else {
                 wiring
             };
-            if command == "pickup-calculated" {
+            if command == LegacyCommand::PickupCalculated {
                 let mut wiring = wiring;
                 wiring.tone_capacitance =
                     f64::from_bits(u64::from_str_radix(&args[6], 16).map_err(|e| e.to_string())?);
@@ -517,7 +531,7 @@ pub(super) fn run() -> Result<(), String> {
                 None => println!("inactive"),
             }
         }
-        Some("pickup-filter2") if args.len() == 9 => {
+        Some(LegacyCommand::PickupFilter2) if args.len() == 9 => {
             let definition = variax_workbench::models::PickupDefinition::parse(
                 &fs::read(&args[1]).map_err(|e| e.to_string())?,
             )?;
@@ -555,7 +569,7 @@ pub(super) fn run() -> Result<(), String> {
                 result.gain.to_bits()
             );
         }
-        Some("pickup-bandpass") if args.len() == 5 => {
+        Some(LegacyCommand::PickupBandpass) if args.len() == 5 => {
             let rate =
                 f32::from_bits(u32::from_str_radix(&args[1], 16).map_err(|e| e.to_string())?);
             let values = args[2..]
@@ -581,7 +595,7 @@ pub(super) fn run() -> Result<(), String> {
                     .join(" ")
             );
         }
-        Some("pickup-biquad-response") if args.len() == 8 => {
+        Some(LegacyCommand::PickupBiquadResponse) if args.len() == 8 => {
             let rate =
                 f32::from_bits(u32::from_str_radix(&args[1], 16).map_err(|e| e.to_string())?);
             let values = args[2..]
@@ -599,9 +613,9 @@ pub(super) fn run() -> Result<(), String> {
                 response.imaginary.to_bits()
             );
         }
-        Some(command @ ("pickup-response" | "pickup-filter1"))
-            if (command == "pickup-response" && args.len() == 5)
-                || (command == "pickup-filter1" && args.len() == 4) =>
+        Some(command @ (LegacyCommand::PickupResponse | LegacyCommand::PickupFilter1))
+            if (command == LegacyCommand::PickupResponse && args.len() == 5)
+                || (command == LegacyCommand::PickupFilter1 && args.len() == 4) =>
         {
             use variax_workbench::{
                 models::{PickupCircuit, PickupDefinition},
@@ -622,7 +636,7 @@ pub(super) fn run() -> Result<(), String> {
                 volume_resistance: 500000.0,
                 tone_capacitance: 2.2e-8,
             };
-            if command == "pickup-filter1" {
+            if command == LegacyCommand::PickupFilter1 {
                 let filter = pickup.fit_primary_filter(wiring, value(2)?, value(3)?)?;
                 println!(
                     "{:016x} {:016x} {:016x}",
@@ -639,7 +653,7 @@ pub(super) fn run() -> Result<(), String> {
                 );
             }
         }
-        Some("combine-pickups") if args.len() == 4 => {
+        Some(LegacyCommand::CombinePickups) if args.len() == 4 => {
             use variax_workbench::models::{PickupCircuit, PickupDefinition, PickupWiring};
             let load = |path: &str| -> Result<PickupCircuit, String> {
                 Ok(PickupCircuit::from(&PickupDefinition::parse(
@@ -662,7 +676,7 @@ pub(super) fn run() -> Result<(), String> {
                 c.capacitance.to_bits()
             );
         }
-        Some("blend-body") if args.len() == 6 => {
+        Some(LegacyCommand::BlendBody) if args.len() == 6 => {
             let body = variax_workbench::body::BodyDefinition::parse(
                 &fs::read(&args[1]).map_err(|e| e.to_string())?,
             )?;
@@ -683,7 +697,7 @@ pub(super) fn run() -> Result<(), String> {
             let result = left.interpolate_with(right, f32::from_bits(parse_id(&args[5])?))?;
             write_new(&args[2], &result.canonical_bytes())?;
         }
-        Some("interpolate-body") if args.len() == 5 => {
+        Some(LegacyCommand::InterpolateBody) if args.len() == 5 => {
             let body = variax_workbench::body::BodyDefinition::parse(
                 &fs::read(&args[1]).map_err(|e| e.to_string())?,
             )?;
@@ -693,13 +707,13 @@ pub(super) fn run() -> Result<(), String> {
             )?;
             write_new(&args[2], &variant.canonical_bytes())?;
         }
-        Some("body-roundtrip") if args.len() == 3 => {
+        Some(LegacyCommand::BodyRoundtrip) if args.len() == 3 => {
             let body = variax_workbench::body::BodyDefinition::parse(
                 &fs::read(&args[1]).map_err(|e| e.to_string())?,
             )?;
             write_new(&args[2], &body.canonical_bytes())?;
         }
-        Some("normalize-body") if args.len() == 3 => {
+        Some(LegacyCommand::NormalizeBody) if args.len() == 3 => {
             let body = variax_workbench::body::BodyDefinition::parse(
                 &fs::read(&args[1]).map_err(|e| e.to_string())?,
             )?;
@@ -707,7 +721,7 @@ pub(super) fn run() -> Result<(), String> {
                 body.normalized_pickup_position(f32::from_bits(parse_id(&args[2])?))?;
             println!("{:08x}", normalized.to_bits());
         }
-        Some("body-plan") if args.len() == 4 => {
+        Some(LegacyCommand::BodyPlan) if args.len() == 4 => {
             let mode = args[1]
                 .parse::<u32>()
                 .map_err(|_| "expected numeric interpolation mode")?;
@@ -718,13 +732,13 @@ pub(super) fn run() -> Result<(), String> {
             )?;
             println!("{plan}");
         }
-        Some("inspect-bundle") if args.len() == 2 => {
+        Some(LegacyCommand::InspectBundle) if args.len() == 2 => {
             let bundle = variax_workbench::bundle::BundleFile::parse(
                 fs::read(&args[1]).map_err(|e| e.to_string())?,
             )?;
             print!("{}", bundle.summary());
         }
-        Some("extract-preset") if args.len() == 5 => {
+        Some(LegacyCommand::ExtractPreset) if args.len() == 5 => {
             let bundle = variax_workbench::bundle::BundleFile::parse(
                 fs::read(&args[1]).map_err(|e| e.to_string())?,
             )?;
@@ -741,7 +755,7 @@ pub(super) fn run() -> Result<(), String> {
                 .ok_or("bank/preset index is out of range")?;
             write_new(&args[2], preset.as_bytes())?;
         }
-        Some("replace-preset") if args.len() == 6 => {
+        Some(LegacyCommand::ReplacePreset) if args.len() == 6 => {
             let mut bundle = variax_workbench::bundle::BundleFile::parse(
                 fs::read(&args[1]).map_err(|e| e.to_string())?,
             )?;
@@ -755,16 +769,16 @@ pub(super) fn run() -> Result<(), String> {
             bundle.replace(bank, index, &preset)?;
             write_new(&args[3], bundle.as_bytes())?;
         }
-        Some("roundtrip") if args.len() == 3 => {
+        Some(LegacyCommand::Roundtrip) if args.len() == 3 => {
             let preset = read_preset(&args[1])?;
             write_new(&args[2], preset.as_bytes())?;
         }
-        Some("rename") if args.len() == 4 => {
+        Some(LegacyCommand::Rename) if args.len() == 4 => {
             let mut preset = read_preset(&args[1])?;
             preset.rename(&args[3])?;
             write_new(&args[2], preset.as_bytes())?;
         }
-        Some("set") if args.len() == 7 => {
+        Some(LegacyCommand::Set) if args.len() == 7 => {
             let mut preset = read_preset(&args[1])?;
             let (kind, bits) = match args[5].as_str() {
                 "int" => (

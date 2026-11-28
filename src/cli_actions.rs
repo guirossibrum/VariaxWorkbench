@@ -1,0 +1,236 @@
+//! Command admission, help and coverage for the Workbench CLI. Coverage is
+//! descriptive and cannot unlock a gate or admit any device operation.
+
+mod commands;
+mod devices;
+mod inventory;
+
+pub use commands::{Command, CommandSpec, LegacyCommand, Section, WorkbenchCommand};
+pub use devices::{Unit, UnitSelectionError, device_help, family_id, resolve_unit};
+
+use std::fmt::Write as _;
+
+use crate::rig::{Operation, ProductProfile};
+
+#[derive(Clone, Copy)]
+enum Split {
+    OfflineFile,
+    Shell,
+    RigCheck,
+    DeviceReads,
+    LiveEdits,
+    Recall,
+    Stores,
+    CatalogueOnly,
+}
+
+impl Split {
+    const fn anchor(self) -> &'static str {
+        match self {
+            Self::OfflineFile => "offline-files-and-libraries",
+            Self::Shell => "shell-and-diagnostics",
+            Self::RigCheck => "rig-check",
+            Self::DeviceReads => "device-reads",
+            Self::LiveEdits => "live-edits",
+            Self::Recall => "recall",
+            Self::Stores => "stores",
+            Self::CatalogueOnly => "catalogue-only-capabilities",
+        }
+    }
+
+    const fn pending(self) -> Coverage {
+        // The Gatekeeper will file the proposed children. The parent is the
+        // live tracker until each split has its own issue number.
+        Coverage::Pending {
+            issue: 316,
+            split: self,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Coverage {
+    Implemented(Command),
+    Pending { issue: u16, split: Split },
+}
+
+impl Coverage {
+    fn plain(self) -> String {
+        match self {
+            Self::Implemented(command) => format!("implemented: {}", command.spec().path.join(" ")),
+            Self::Pending { issue, split } => format!("pending: #{issue} ({})", split.anchor()),
+        }
+    }
+
+    fn markdown(self) -> String {
+        match self {
+            Self::Implemented(command) => {
+                format!("Implemented · `{}`", command.spec().path.join(" "))
+            }
+            Self::Pending { issue, split } => format!(
+                "Pending · [#{issue}](https://github.com/guirossibrum/VariaxWorkbench/issues/{issue}) · [{}](./cli-coverage.md#{})",
+                split.anchor().replace('-', " "),
+                split.anchor(),
+            ),
+        }
+    }
+}
+
+const fn workbench(command: WorkbenchCommand) -> Coverage {
+    Coverage::Implemented(Command::Workbench(command))
+}
+
+const fn legacy(command: LegacyCommand) -> Coverage {
+    Coverage::Implemented(Command::Legacy(command))
+}
+
+/// Render the coverage inventory using the same command specifications as help.
+pub fn inventory_markdown() -> String {
+    let mut output = String::from(
+        "# Workbench CLI action inventory\n\n        See the [tracking splits](./cli-coverage.md). Pending indicates tracked work or a catalogue capability awaiting product scope.\n\n        | GUI action or capability | CLI coverage |\n| --- | --- |\n",
+    );
+    for (name, coverage) in inventory_rows() {
+        writeln!(output, "| {name} | {} |", coverage.markdown()).unwrap();
+    }
+    output
+}
+
+fn inventory_rows() -> Vec<(String, Coverage)> {
+    use line6_devices::family::podxt::{Control, LiveControl, Setting};
+
+    let mut rows = Vec::new();
+    for group in inventory::GROUPS {
+        rows.extend(
+            group
+                .iter()
+                .map(|(name, coverage)| (format!("`{name}`"), *coverage)),
+        );
+    }
+    for control in Control::ALL
+        .into_iter()
+        .map(LiveControl::Basic)
+        .chain(Setting::ALL.into_iter().map(LiveControl::Additional))
+    {
+        rows.push((
+            format!("PODxt control/{} (offline file)", control.name()),
+            Split::OfflineFile.pending(),
+        ));
+        rows.push((
+            format!("PODxt control/{} (staged or live)", control.name()),
+            Split::LiveEdits.pending(),
+        ));
+    }
+    for step in crate::rig_check::catalogue::STEPS {
+        rows.push((
+            format!("Rig Check {} {}", step.id, step.title),
+            Split::RigCheck.pending(),
+        ));
+    }
+    for profile in ProductProfile::ALL {
+        let id = family_id(profile.family());
+        let label = profile.label();
+        rows.push((
+            format!("Family `{id}` · {label}"),
+            devices::profile_coverage(profile),
+        ));
+        for operation in Operation::ALL {
+            rows.push((
+                format!("`{id}/{operation:?}` · {label}"),
+                devices::capability_coverage(profile, operation),
+            ));
+        }
+    }
+    rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+    use std::ffi::OsString;
+
+    #[test]
+    fn registry_paths_are_unique_and_resolve_to_the_advertised_command() {
+        let mut paths = BTreeSet::new();
+        for command in Command::all() {
+            let path = command.spec().path;
+            assert!(paths.insert(path), "duplicate CLI path {path:?}");
+            let args: Vec<_> = path.iter().map(OsString::from).collect();
+            assert_eq!(Command::resolve(&args), Some(command));
+        }
+    }
+
+    #[test]
+    fn action_and_capability_inventory_rows_have_a_command_or_a_tracking_issue() {
+        fn validate(coverage: Coverage) {
+            match coverage {
+                Coverage::Implemented(command) => {
+                    assert!(Command::all().any(|item| item == command))
+                }
+                Coverage::Pending { issue, split } => {
+                    assert_ne!(issue, 0, "missing issue for {}", split.anchor());
+                    let guide = include_str!("../docs/cli-coverage.md");
+                    assert!(
+                        guide.lines().any(|line| line
+                            .strip_prefix("### ")
+                            .is_some_and(|title| title.to_ascii_lowercase().replace(' ', "-")
+                                == split.anchor())),
+                        "missing tracking split {}",
+                        split.anchor()
+                    );
+                }
+            }
+        }
+
+        let mut actions = BTreeSet::new();
+        for (name, coverage) in inventory_rows() {
+            assert!(actions.insert(name.clone()), "duplicate mapping for {name}");
+            validate(coverage);
+        }
+        for profile in ProductProfile::ALL {
+            assert!(device_help(Some(family_id(profile.family()))).is_some());
+        }
+    }
+
+    #[test]
+    fn select_eligible_logical_unit_in_family() {
+        use crate::rig::DeviceFamily::{PodXt, VariaxWorkbench};
+        use ProductProfile::{PodxtLive, Variax600};
+        use UnitSelectionError::{DuplicateUnitId, NoMatch, UnitIdRequired};
+
+        let units = [
+            Unit {
+                id: "host-1/pod",
+                profile: PodxtLive,
+            },
+            Unit {
+                id: "host-1/variax",
+                profile: Variax600,
+            },
+            Unit {
+                id: "host-2/pod",
+                profile: PodxtLive,
+            },
+            Unit {
+                id: "host-2/pod",
+                profile: PodxtLive,
+            },
+        ];
+        assert_eq!(resolve_unit(&units[..2], PodXt, None), Ok(&units[0]));
+        assert_eq!(resolve_unit(&units, VariaxWorkbench, None), Ok(&units[1]));
+        assert_eq!(resolve_unit(&units[..3], PodXt, None), Err(UnitIdRequired));
+        assert_eq!(
+            resolve_unit(&units[..3], PodXt, Some("host-2/pod")),
+            Ok(&units[2])
+        );
+        assert_eq!(
+            resolve_unit(&units, PodXt, Some("host-2/pod")),
+            Err(DuplicateUnitId)
+        );
+        assert_eq!(
+            resolve_unit(&units, PodXt, Some("host-1/variax")),
+            Err(NoMatch)
+        );
+        assert_eq!(resolve_unit(&[], PodXt, None), Err(NoMatch));
+    }
+}

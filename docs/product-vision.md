@@ -81,6 +81,19 @@ only where the available OS transport needs one. Test the same family workflow
 with fake links across platforms and verify each native route separately on an
 approved rig.
 
+Device-onboarding checklist for CLI parity:
+
+- Register the family and model in the shared declarations used by the GUI
+  and CLI. Describe firmware and route-dependent capabilities using the
+  existing evidence and admission rules.
+- Ship a mapped CLI command for each new capability and user action. Update
+  the [coverage inventory and offline checks](cli-coverage.md). An exemption
+  requires the owner's explicit acceptance and reason.
+- Exercise help and unit selection offline, including multiple eligible units
+  in the same family and linked logical units. Test device command behavior
+  with the same gates, consent, confirmations, Rig Check prerequisites and
+  session logging on fake transports.
+
 ## Future families under the same roof
 
 Future targets explicitly include:

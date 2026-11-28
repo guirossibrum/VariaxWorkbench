@@ -1,64 +1,148 @@
 mod legacy;
 mod preset;
 
-use std::{env, ffi::OsString, path::Path};
+use std::{ffi::OsString, path::Path};
+use variax_workbench::cli_actions::{self, Command, Section, WorkbenchCommand};
 
-const HELP: &str = "Usage: variax-workbench <COMMAND>
+fn section_commands(section: Section) -> impl Iterator<Item = cli_actions::CommandSpec> {
+    Command::all()
+        .map(Command::spec)
+        .filter(move |spec| spec.section == section)
+}
 
-Workbench commands:
-  gui [OPTIONS]                  Launch the desktop app (requires the gui feature)
-  preset inspect FILE            Show an offline preset's family, name and metadata
-  preset rename INPUT OUTPUT NAME
-                                 Save a renamed preset copy to a new file
-  preset --help                  Show preset formats and supported families
-  help, -h, --help                Show this help
-
-Legacy file commands:
-  inspect PRESET.vwm | inspect-bundle BANK.vwb | inspect-workbench-asset FILE.ast
-  roundtrip INPUT OUTPUT | rename INPUT OUTPUT NAME
-  set INPUT OUTPUT SLOT_HEX PARAM_HEX int|float VALUE
-  extract-preset BANK OUTPUT BANK_INDEX PRESET_INDEX
-  replace-preset BANK PRESET NEW_BANK BANK_INDEX PRESET_INDEX
-  render-preset INPUT.vwm MODELS.tsv NEW.packed [muted]
-
-Legacy offline analysis commands:
-  preview, decode, math-profile, audio-capabilities, audio-route-declarations
-  host-generate, host-generate-batch, vx-float
-  dsp-block, dsp-filter-block, dsp-resonance-block, dsp-eq-block, dsp-body-variant
-  dsp-equalizer, dsp-biquad, dsp-response, dsp-geometry, dsp-scalar, dsp-coefficient
-  pickup-levels, pickup-place, pickup-project, pickup-tables, pickup-calculated
-  pickup-response, pickup-filter1, pickup-filter2, pickup-bandpass
-  pickup-biquad-response, combine-pickups
-  body-pole-offsets, blend-body, interpolate-body, body-roundtrip, normalize-body, body-plan";
-
-pub(super) fn run() -> Result<(), String> {
-    let args: Vec<_> = env::args_os().skip(1).collect();
-    match args.first().and_then(|arg| arg.to_str()) {
-        Some("help" | "-h" | "--help") if args.len() == 1 => {
-            println!("{HELP}");
-            #[cfg(feature = "usb")]
-            println!("\nLegacy hardware command (USB builds):\n  read-current OUTPUT.vwm");
-            Ok(())
+fn print_commands(commands: impl Iterator<Item = cli_actions::CommandSpec>) {
+    for spec in commands {
+        let usage = spec.usage();
+        if spec.description.is_empty() {
+            println!("  {usage}");
+        } else {
+            println!("  {usage:<32} {}", spec.description);
         }
-        Some("preset") => run_preset(&args[1..]),
-        _ => legacy::run(),
     }
 }
 
-fn run_preset(args: &[OsString]) -> Result<(), String> {
-    match args {
-        [help] if help == "--help" || help == "-h" => {
-            preset::print_help();
+fn print_help() {
+    println!("Usage: variax-workbench <COMMAND>\n\nWorkbench commands:");
+    print_commands(WorkbenchCommand::ALL.iter().map(|command| command.spec()));
+    for section in [Section::Preset, Section::Device, Section::Diagnostics] {
+        let group = section_commands(section)
+            .next()
+            .expect("nonempty command group")
+            .path[0];
+        println!("  {group} --help");
+    }
+    for (section, heading) in [
+        (Section::LegacyFiles, "Legacy file commands"),
+        (Section::LegacyAnalysis, "Legacy offline analysis commands"),
+        (
+            Section::LegacyHardware,
+            "Legacy hardware command (USB builds)",
+        ),
+    ] {
+        let mut commands = section_commands(section).peekable();
+        if commands.peek().is_some() {
+            println!("\n{heading}:");
+            print_commands(commands);
+        }
+    }
+}
+
+fn print_group_help(section: Section) {
+    println!("Usage:");
+    for spec in section_commands(section) {
+        println!("  variax-workbench {}", spec.usage());
+    }
+}
+
+fn invalid_usage(section: Section) -> String {
+    let usages = section_commands(section)
+        .map(|spec| spec.usage())
+        .collect::<Vec<_>>();
+    format!(
+        "Usage: variax-workbench {}\nRun 'variax-workbench {} --help' for details.",
+        usages.join(" | "),
+        section_commands(section)
+            .next()
+            .expect("nonempty command group")
+            .path[0]
+    )
+}
+
+pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), String> {
+    use WorkbenchCommand as W;
+    if let Some(Command::Workbench(command)) = command {
+        let spec = command.spec();
+        let values = &args[spec.path.len()..];
+        return match (command, values) {
+            (W::Gui, _) => unreachable!("GUI requests run on the main thread"),
+            (W::Help, []) => {
+                print_help();
+                Ok(())
+            }
+            (W::Help, _) => legacy::run(None, args),
+            (W::Coverage, []) => {
+                print!("{}", cli_actions::inventory_markdown());
+                Ok(())
+            }
+            (W::PresetInspect, [input]) => preset::inspect(Path::new(input)),
+            (W::PresetRename, [input, output, name]) => preset::rename(
+                Path::new(input),
+                Path::new(output),
+                name.to_str().ok_or("preset name must be valid Unicode")?,
+            ),
+            (W::DeviceCapabilities, []) => print_device_capabilities(None),
+            (W::DeviceCapabilities, [family]) => print_device_capabilities(Some(
+                family.to_str().ok_or("family must be valid Unicode")?,
+            )),
+            (W::LogDefaultLevel, []) => {
+                println!("{}", variax_workbench::session_log::DEFAULT_LEVEL.label());
+                Ok(())
+            }
+            (W::Coverage, _) => Err(format!("Usage: variax-workbench {}", spec.usage())),
+            (
+                W::PresetInspect | W::PresetRename | W::DeviceCapabilities | W::LogDefaultLevel,
+                _,
+            ) => Err(invalid_usage(spec.section)),
+        };
+    }
+    if let Some(Command::Legacy(command)) = command {
+        return legacy::run(Some(command), args);
+    }
+
+    if let Some(section) = [Section::Preset, Section::Device, Section::Diagnostics]
+        .into_iter()
+        .find(|section| {
+            args.first().is_some_and(|arg| {
+                section_commands(*section)
+                    .next()
+                    .is_some_and(|spec| arg == spec.path[0])
+            })
+        })
+    {
+        if matches!(args.as_slice(), [_, help] if help == "--help" || help == "-h") {
+            print_group_help(section);
+            match section {
+                Section::Preset => preset::print_formats(),
+                Section::Device => println!(
+                    "\nOffline catalogue only. Run 'variax-workbench device capabilities' to list family IDs."
+                ),
+                _ => (),
+            }
+            return Ok(());
+        }
+        return Err(invalid_usage(section));
+    }
+    legacy::run(None, args)
+}
+
+fn print_device_capabilities(family: Option<&str>) -> Result<(), String> {
+    match cli_actions::device_help(family) {
+        Some(help) => {
+            print!("{help}");
             Ok(())
         }
-        [command, input] if command == "inspect" => {
-            preset::inspect(Path::new(input))
-        }
-        [command, input, output, name] if command == "rename" => preset::rename(
-            Path::new(input),
-            Path::new(output),
-            name.to_str().ok_or("preset name must be valid Unicode")?,
+        None => Err(
+            "Unknown family. Run 'variax-workbench device capabilities' to list family IDs.".into(),
         ),
-        _ => Err("Usage: variax-workbench preset inspect FILE | preset rename INPUT OUTPUT NAME\nRun 'variax-workbench preset --help' for supported formats.".into()),
     }
 }

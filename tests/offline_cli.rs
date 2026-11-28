@@ -371,3 +371,51 @@ fn preset_subcommands_accept_non_unicode_paths() {
     success(rename(&input, &output, "Renamed"));
     assert!(success(inspect(&output)).contains("Renamed"));
 }
+
+#[test]
+fn offline_capability_help_shows_shared_profiles_without_selecting_a_device() {
+    let help = success(cli(["device", "--help"]));
+    assert!(help.contains("device capabilities [FAMILY]"));
+    let all = success(cli(["device", "capabilities"]));
+    for profile in variax_workbench::rig::ProductProfile::ALL {
+        assert!(all.contains(profile.label()), "{all}");
+    }
+    let pod = success(cli(["device", "capabilities", "podxt"]));
+    assert!(pod.contains("podxt  PODxt Live"));
+    assert!(pod.contains("Archived firmware 3.01 (0x03010000)"), "{pod}");
+    assert!(pod.contains("OpenPodPreset  [offline]  implemented: preset inspect"));
+    assert!(pod.contains("SendControl  [no live route in static matrix]  pending: #316"));
+    assert!(!pod.contains("Variax 600"));
+    failure(cli(["device", "capabilities", "absent"]), "Unknown family");
+}
+
+#[test]
+fn diagnostics_reports_the_compiled_default_without_starting_a_session() {
+    let data = tempfile::tempdir().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_variax-workbench"))
+        .args(["diagnostics", "log-default-level"])
+        .env("VARIAX_WORKBENCH_DATA_DIR", data.path())
+        .output()
+        .unwrap();
+    assert_eq!(
+        success(output),
+        format!("{}\n", variax_workbench::session_log::DEFAULT_LEVEL.label())
+    );
+    assert!(data.path().read_dir().unwrap().next().is_none());
+}
+
+#[test]
+fn coverage_lists_gui_controls_and_capabilities() {
+    let coverage = success(cli(["coverage"]));
+    for item in [
+        "`ShellAction::Help` | Implemented",
+        "`PodxtAction::SwapToneSettings` | Pending",
+        "`RigCheckControl::ChooseReport` | Pending",
+        "`VariaxCommand::WriteToDevice` | Pending",
+        "`hd500x/EditPodPreset` · POD HD500X | Pending",
+        "PODxt control/",
+    ] {
+        assert!(coverage.contains(item), "missing {item}");
+    }
+    assert!(coverage.contains("issues/316"));
+}

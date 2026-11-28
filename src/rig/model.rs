@@ -126,7 +126,7 @@ impl VersionKnowledge {
     }
 }
 
-pub(crate) fn version(profile: ProductProfile, component: Component) -> VersionKnowledge {
+pub fn version(profile: ProductProfile, component: Component) -> VersionKnowledge {
     match (profile, component) {
         (ProductProfile::Variax600, Component::ArchivedContainer) => {
             VersionKnowledge::ArchivedDeclaration {
