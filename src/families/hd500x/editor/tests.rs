@@ -3746,7 +3746,11 @@ fn hd_editor_explicit_default_replacements_stages_reverts_saves_and_guards_quit(
 
 #[test]
 fn hd_editor_numeric_control_updates_only_its_traced_value_offline() {
-    let (_context, mut app) = app();
+    let (context, mut app) = app();
+    let temp = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        session_log::SessionLog::open(Some(temp.path().into()), session_log::Severity::Trace);
+    app.hd_mut().session_log = Some(log.clone());
     let source_document = app.variax().document.as_ref().unwrap().as_bytes().to_vec();
     let mut bytes = sample_hd_editor_preset();
     let body = pod_preset::H5EP_HEADER_BYTES;
@@ -3779,7 +3783,7 @@ fn hd_editor_numeric_control_updates_only_its_traced_value_offline() {
     assert_eq!(control.label(), "80Hz");
     assert_eq!(app.hd().hd_numeric_value, 120);
     app.hd_mut().hd_numeric_value = 180;
-    app.hd_mut().apply_hd_numeric_control(index);
+    click_hd_editor(&context, &mut app, "apply-hd-numeric-control");
     assert!(app.hd().hd_library.is_dirty(index));
     assert_eq!(
         app.variax().document.as_ref().unwrap().as_bytes(),
@@ -3793,8 +3797,22 @@ fn hd_editor_numeric_control_updates_only_its_traced_value_offline() {
         &0.75f32.to_bits().to_be_bytes()
     );
     assert_eq!(&edited[value_at + 4..], &original[value_at + 4..]);
-    assert!(app.variax().read_worker.is_none());
+    assert_hd_offline(&mut app);
     assert!(!hardware_gates::is_locked(Gate::CurrentSettingsRead));
+
+    drop(guard);
+    let (_, rows) = hd_log_rows(&log);
+    assert_hd_action(
+        &rows,
+        serde_json::json!({
+            "kind": "hd500x_editor", "id": "edit", "edit": "apply", "input": "pointer",
+            "surface": "editor", "field": "parameter", "slot": 0,
+            "parameter": { "kind": "numeric", "catalog_index": 0 },
+            "old": { "kind": "integer", "value": 120 },
+            "new": { "kind": "integer", "value": 180 },
+        }),
+        "applied",
+    );
 }
 
 #[test]
@@ -3886,7 +3904,11 @@ fn hd_editor_vintage_pre_type1b_value_patches_through_gui_save_and_quit_offline(
 
 #[test]
 fn hd_editor_mapped_type1_control_updates_its_traced_value_offline() {
-    let (_context, mut app) = app();
+    let (context, mut app) = app();
+    let temp = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        session_log::SessionLog::open(Some(temp.path().into()), session_log::Severity::Trace);
+    app.hd_mut().session_log = Some(log.clone());
     let control = pod_preset::HD_TYPE1_MAPPED_CONTROLS[0];
     let mut bytes = sample_hd_editor_preset();
     let body = pod_preset::H5EP_HEADER_BYTES;
@@ -3903,7 +3925,7 @@ fn hd_editor_mapped_type1_control_updates_its_traced_value_offline() {
     assert_eq!(app.hd().hd_control_percent, 50);
 
     app.hd_mut().hd_control_percent = 75;
-    app.hd_mut().apply_hd_mapped_control(index);
+    click_hd_editor(&context, &mut app, "apply-hd-mapped-type1-control");
     assert_eq!(
         app.hd().hd_library.file(index).and_then(|file| match file {
             HdEditFile::H5ep(preset) => {
@@ -3920,7 +3942,21 @@ fn hd_editor_mapped_type1_control_updates_its_traced_value_offline() {
         expected
     );
     assert!(app.hd().hd_library.is_dirty(index));
-    assert!(app.variax().read_worker.is_none());
+    assert_hd_offline(&mut app);
+
+    drop(guard);
+    let (_, rows) = hd_log_rows(&log);
+    assert_hd_action(
+        &rows,
+        serde_json::json!({
+            "kind": "hd500x_editor", "id": "edit", "edit": "apply", "input": "pointer",
+            "surface": "editor", "field": "parameter", "slot": 0,
+            "parameter": { "kind": "mapped", "catalog_index": 0 },
+            "old": { "kind": "percent", "value": 50 },
+            "new": { "kind": "percent", "value": 75 },
+        }),
+        "applied",
+    );
 }
 
 #[test]

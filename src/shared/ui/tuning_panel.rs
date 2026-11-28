@@ -890,6 +890,7 @@ fn lane_input(
         .interact_pointer_pos()
         .or_else(|| ui.input(|input| input.pointer.press_origin()));
     if let Some(mut drag) = ui.data(|data| data.get_temp::<LaneDrag>(id)) {
+        // Later pointer motion in this frame can move the hover position.
         let sample = if response.drag_stopped_by(egui::PointerButton::Primary) {
             ui.input(|input| {
                 input.events.iter().rev().find_map(|event| match event {
