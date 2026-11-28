@@ -32,12 +32,27 @@ pub trait Request: Copy + Debug {
     fn operation(self) -> Operation;
 }
 
+/// A transport receive step. A terminal gap can carry bytes the transport
+/// has already received and can account for.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Receive {
+    Deadline,
+    Packet(Vec<u8>),
+    Gap { prefix: Vec<u8>, reason: String },
+}
+
 /// Raw byte transport. Only [`Session::send`] calls `write`.
 pub trait Link {
     fn path(&self) -> Path;
     fn write(&mut self, bytes: &[u8]) -> Result<(), String>;
     /// One packet or chunk, or `None` when `wait` passes with nothing.
     fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String>;
+    /// Report a counted prefix and a terminal gap together. Links without
+    /// this distinction can use the default packet/deadline mapping.
+    fn receive(&mut self, wait: Duration) -> Result<Receive, String> {
+        self.read(wait)
+            .map(|packet| packet.map_or(Receive::Deadline, Receive::Packet))
+    }
     /// Check for transport-reported input loss on a link with ordered coverage.
     fn check_receive_continuity(&mut self) -> Result<(), String> {
         Err("This link cannot check for MIDI input loss.".into())
@@ -58,6 +73,9 @@ impl<L: Link + ?Sized> Link for &mut L {
     }
     fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
         (**self).read(wait)
+    }
+    fn receive(&mut self, wait: Duration) -> Result<Receive, String> {
+        (**self).receive(wait)
     }
     fn check_receive_continuity(&mut self) -> Result<(), String> {
         (**self).check_receive_continuity()
@@ -397,11 +415,26 @@ impl<'a, L: Link> Session<'a, L> {
         wait: Duration,
         validate_packet: impl FnOnce(&[u8]) -> Result<(), String>,
     ) -> Result<Option<Vec<Event>>, String> {
-        let packet = match self.link.read(wait.max(Duration::from_millis(1))) {
-            Ok(packet) => packet,
+        let received = match self.link.receive(wait.max(Duration::from_millis(1))) {
+            Ok(received) => received,
             Err(error) => {
                 self.receive_gap();
                 return Err(error);
+            }
+        };
+        let packet = match received {
+            Receive::Deadline => None,
+            Receive::Packet(packet) => Some(packet),
+            Receive::Gap { prefix, reason } => {
+                if !prefix.is_empty() {
+                    self.packets_in += 1;
+                    // A complete notice may precede the missing bytes, but
+                    // a reply on this boundary cannot complete the exchange.
+                    let _ = self.assembler.feed_observed(&prefix, self.receive_observer);
+                }
+                self.receive_gap();
+                self.assembler = Assembler::default();
+                return Err(reason);
             }
         };
         self.check_receive_continuity()?;
@@ -665,6 +698,81 @@ mod tests {
     use super::*;
     use crate::family::{podxt::PodxtRequest, variax::VariaxRequest};
     use crate::gate::AllClosed;
+
+    #[test]
+    fn counted_terminal_prefix_is_observed_but_cannot_complete_a_reply() {
+        use std::{cell::RefCell, collections::VecDeque};
+
+        struct Observed(RefCell<Vec<Option<Event>>>);
+        impl ReceiveObserver for Observed {
+            fn event(&self, event: &Event) {
+                self.0.borrow_mut().push(Some(event.clone()));
+            }
+            fn gap(&self) {
+                self.0.borrow_mut().push(None);
+            }
+        }
+
+        struct Ingress(VecDeque<Receive>);
+        impl Link for Ingress {
+            fn path(&self) -> Path {
+                Path::new("scripted terminal receive")
+            }
+            fn write(&mut self, _: &[u8]) -> Result<(), String> {
+                panic!("the pure receive script must not write")
+            }
+            fn read(&mut self, _: Duration) -> Result<Option<Vec<u8>>, String> {
+                panic!("the borrowed link must forward the ordered receive contract")
+            }
+            fn receive(&mut self, _: Duration) -> Result<Receive, String> {
+                Ok(self.0.pop_front().expect("scripted receive"))
+            }
+            fn elapsed(&self) -> Duration {
+                Duration::ZERO
+            }
+            fn pause(&mut self, _: Duration) {}
+        }
+
+        let observed = Observed(RefCell::default());
+        let mut link = Ingress(VecDeque::from([
+            Receive::Packet(vec![0xf0, 1]),
+            Receive::Deadline,
+            Receive::Gap {
+                prefix: vec![2, 0xf7, 0xf0, 3],
+                reason: "interrupt ended with a receive gap".into(),
+            },
+            Receive::Packet(vec![4, 0xf7]),
+            Receive::Packet(vec![0xf0, 5, 0xf7]),
+        ]));
+        let wait = Duration::from_millis(20);
+        let mut log = Quiet;
+        let mut session =
+            Session::new(&mut link, &AllowAll, &mut log).with_receive_observer(&observed);
+
+        assert_eq!(session.poll(wait), Ok(Some(Vec::new())));
+        assert_eq!(session.poll(wait), Ok(None));
+        assert_eq!(
+            session
+                .wait_for(
+                    wait,
+                    |_| panic!("a terminal gap cannot accept a reply"),
+                    false
+                )
+                .err()
+                .as_deref(),
+            Some("interrupt ended with a receive gap")
+        );
+        assert_eq!(
+            *observed.0.borrow(),
+            [Some(Event::Sysex(vec![0xf0, 1, 2, 0xf7])), None]
+        );
+        assert_eq!(session.poll(wait), Ok(Some(Vec::new())));
+        assert_eq!(
+            session.poll(wait),
+            Ok(Some(vec![Event::Sysex(vec![0xf0, 5, 0xf7])]))
+        );
+        assert_eq!(observed.0.borrow().len(), 2);
+    }
 
     #[test]
     fn requests_are_refused_on_the_wrong_path() {
