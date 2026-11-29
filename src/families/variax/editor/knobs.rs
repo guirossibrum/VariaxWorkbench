@@ -129,7 +129,12 @@ impl VariaxEditor {
             },
             ValueFormat::Percent(1.0),
         );
-        self.boolean_control(ui, WIRING, 0x200005, "Save tone-knob position");
+        self.boolean_control(
+            ui,
+            WIRING,
+            0x200005,
+            variax_workbench::variax_inspection::SAVE_TONE_POSITION,
+        );
         let mut auto = self.auto_select_controls;
         let response = ui
             .checkbox(

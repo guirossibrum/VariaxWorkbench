@@ -1960,12 +1960,9 @@ impl PodxtEditor {
                         );
                     }
                     ui.menu_button("Model packs", |ui| {
-                        for (mask, name, control) in [
-                            (1, "Metal Shop", PodxtFileControl::MetalShop),
-                            (2, "Collector Classics", PodxtFileControl::CollectorClassics),
-                            (4, "FX Junkie", PodxtFileControl::FxJunkie),
-                            (8, "Bass Expansion", PodxtFileControl::BassExpansion),
-                        ] {
+                        for (mask, name, control) in
+                            variax_workbench::shell_inspection::PODXT_MODEL_PACKS
+                        {
                             let mut set = self.parameter_panel.packs & mask != 0;
                             let response = ui.checkbox(&mut set, name);
                             if response.changed() {

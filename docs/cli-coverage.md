@@ -120,9 +120,9 @@ or action position shown by the command help to exit before opening inputs.
 Use the [offline editor session](#offline-editor-sessions) for document
 history, clipboard and swap, and dirty-document choices. Variax session edits
 accept the same tuning and pickup edit options, one per command.
-The [shell and diagnostics follow-up under #316](#shell-and-diagnostics)
-covers desktop-only inspector focus, pickup foreground and persistent editor
-preferences. The [device reads follow-up under #316](#device-reads) covers
+The [shell and diagnostics commands](#shell-and-diagnostics) cover inspector
+views and persistent editor preferences. Desktop pickup foreground remains
+pending a decision on #366. The [device reads follow-up under #316](#device-reads) covers
 selecting and reopening a download retained by a device session. An explicitly
 saved `.vwb` can already be opened by path with `variax inspect`.
 
@@ -363,6 +363,65 @@ Canceling leaves the filesystem untouched.
 
 [Offline editor sessions](#offline-editor-sessions) cover tab close and Quit
 decisions.
+
+[#366](https://github.com/guirossibrum/VariaxWorkbench/issues/366) adds these
+offline views and actions.
+
+```sh
+variax-workbench variax preferences --json
+variax-workbench variax preferences --author 'Ana'
+variax-workbench variax folder artwork --open
+variax-workbench variax folder body-definitions --set DIRECTORY
+variax-workbench variax panel pickups MODEL.vwm --json
+variax-workbench variax panel controls LIBRARY.vwb --slot 1 0
+variax-workbench variax factory-archive --set ARCHIVE.vxf
+variax-workbench variax factory-reference 1 --json
+variax-workbench podxt model-packs
+variax-workbench diagnostics help-links
+variax-workbench diagnostics repository CHECKOUT --json
+variax-workbench diagnostics device-check-report SAVED.txt --output NEW-COPY.txt
+variax-workbench device firmware variax ARCHIVE.vxf
+variax-workbench hd500x device-descriptor DESCRIPTOR.bin
+variax-workbench gui --preset MODEL.vwm --tab pickups --screenshot NEW.png
+```
+
+- Preferences, folder choices and the factory archive use the desktop's
+  settings and validation. Pass `--data-dir DIR` before the action to use a
+  different Workbench data directory. `--cancel` exits without changing it.
+  Pass an empty author to clear the default. Folder commands print the
+  resolved artwork or body-definition path. Body definitions are bundled
+  when no override is configured. `--open` uses the desktop file-manager
+  opener. Model packs is a menu of flags in the PODxt editor. The CLI prints
+  that menu's masks for use with `podxt edit --packs`.
+- `panel body|pickups|controls` uses the editor's catalogue, slots and
+  availability rules. It reports stored values and preserves their raw bits.
+  A bank selection uses zero-based indices. The factory view covers banks
+  1–10 from bridge to neck. It uses the remembered verified 3.10 archive or
+  an explicit `--archive FILE`.
+- Repository details are read from local Git, and Help links print their
+  destinations. Supply a saved sanitized Device Check report to print its
+  exact text or save a new copy. Reports and screenshots refuse an existing
+  destination. The screenshot uses the desktop GUI build with a display and
+  skips its startup connection flow.
+- Firmware inspection accepts local Variax 600 and PODxt Live archives and
+  checks their declared product and version. The HD500X selector inspects
+  FORM/L6FF structure with physical applicability unknown. The HD500X
+  descriptor command accepts a single complete offline Windows driver device
+  descriptor. Workbench HD and JTV-69 remain catalogue-only. The recording
+  session's `route` command already selects the offline PODxt record route.
+- To open an offline editor from the terminal, choose `session` and use
+  `new` or `open` with the relevant family.
+
+#### Proposed exemptions awaiting owner decision (#366)
+
+| Pending row | Reason |
+| --- | --- |
+| `ShellAction::Home`, `ShellAction::EditOffline` | These select the desktop Home view and clear tab focus. CLI operations select the desired workflow directly, and offline session tabs and drafts remain accessible. |
+| `ShellAction::OfflineMenu`, `ShellAction::ToolsMenu` | These expand desktop menus. CLI help lists the direct commands for the choices. |
+| `Control::ShellCommand`, `UiAction::ShellCommand` | These carry a concrete shell action and its input gesture in the log. The typed shell actions have their own coverage rows. |
+| `UiAction::Button` | This generic log event records button activation. The action it carries is tracked through the control and workflow rows. |
+| `EditorAction::FrontPickup` | This changes which pickup sprite is painted on top for desktop interaction. The preset's pickup settings are independent of the foreground sprite. |
+| `VariaxCommand::CopyFollowError` | This copies transient text from a running desktop Follow panel to the GUI clipboard. The panel's free-form error is absent from saved diagnostics. CLI Follow surfaces its own failure text under #363, which can be captured directly. |
 
 ### Recording
 

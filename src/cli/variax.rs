@@ -369,7 +369,7 @@ pub(super) fn index(value: &str) -> Result<usize, String> {
         .map_err(|_| format!("invalid zero-based index: {value:?}"))
 }
 
-fn take_selection(
+pub(super) fn take_selection(
     options: &mut slice::Iter<'_, OsString>,
 ) -> Result<Option<(usize, usize)>, String> {
     if options

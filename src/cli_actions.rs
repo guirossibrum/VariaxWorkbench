@@ -41,7 +41,10 @@ impl Split {
     const fn pending(self) -> Coverage {
         // Keep using the parent when a split has no assigned issue.
         Coverage::Pending {
-            issue: 316,
+            issue: match self {
+                Self::Shell => 366,
+                _ => 316,
+            },
             split: self,
         }
     }

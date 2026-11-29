@@ -8,7 +8,10 @@ use super::{
 };
 #[cfg(test)]
 use super::{EditorDocument, PICKUP1, PICKUP2, PresetFile, Tab, WIRING};
-use std::{collections::HashSet, path::Path, process::Command as ProcessCommand};
+use std::{collections::HashSet, path::Path};
+use variax_workbench::shell_inspection::SourceCheckout;
+#[cfg(test)]
+use variax_workbench::shell_inspection::readable_origin;
 use variax_workbench::variax_tuning::{
     MIX, PITCH, STRINGS, TUNINGS, set_shifts, stored_shifts, transpose_shifts, tuning_note,
 };
@@ -80,29 +83,13 @@ pub(in crate::editor) fn milestones(ui: &mut egui::Ui) {
          reads the stored tones and does not change the current tone on purpose. Backup files \
          are ordinary files you can move or delete. Step 4 stays off. No is still the default.",
     );
-    for (link, label, url) in [
-        (
-            HelpLink::G1Procedure,
-            "G1 procedure and authorization record (#131)",
-            "https://github.com/guirossibrum/VariaxWorkbench/issues/131",
-        ),
-        (
-            HelpLink::G1Test,
-            "Your G1 test (#125)",
-            "https://github.com/guirossibrum/VariaxWorkbench/issues/125",
-        ),
-        (
-            HelpLink::PhaseTwoReview,
-            "Phase 2 exit review (#149)",
-            "https://github.com/guirossibrum/VariaxWorkbench/issues/149",
-        ),
-        (
-            HelpLink::PhaseThreeReview,
-            "Phase 3 exit review (#150)",
-            "https://github.com/guirossibrum/VariaxWorkbench/issues/150",
-        ),
+    for link in [
+        HelpLink::G1Procedure,
+        HelpLink::G1Test,
+        HelpLink::PhaseTwoReview,
+        HelpLink::PhaseThreeReview,
     ] {
-        help_link(ui, link, label, url);
+        help_link(ui, link);
     }
     ui.separator();
     ui.heading("Later phases · before sound checks and device writes");
@@ -110,33 +97,25 @@ pub(in crate::editor) fn milestones(ui: &mut egui::Ui) {
         "These do not block USB recognition, identification or settings reads (delivery reset, \
          2026-11-20).",
     );
-    for (link, label, url, status) in [
+    for (link, status) in [
         (
             HelpLink::CompletePresets,
-            "Compare complete presets with original Workbench (#6)",
-            "https://github.com/guirossibrum/VariaxWorkbench/issues/6",
             "Open. Broader matching across models, wiring and tuning is pending.",
         ),
         (
             HelpLink::CustomTunings,
-            "Expand tests for custom tunings, bends and sustain (#33)",
-            "https://github.com/guirossibrum/VariaxWorkbench/issues/33",
             "Open. Audio checks need reference recordings tracked in #128.",
         ),
         (
             HelpLink::OfflineResults,
-            "Review the offline results and remaining gaps (#22)",
-            "https://github.com/guirossibrum/VariaxWorkbench/issues/22",
             "Open. The write review waits for validation and backups.",
         ),
         (
             HelpLink::CalculationReference,
-            "Check the original Workbench calculation reference (#5)",
-            "https://github.com/guirossibrum/VariaxWorkbench/issues/5",
             "Open. A rounding difference is documented. Further research follows the first rig milestone.",
         ),
     ] {
-        help_link(ui, link, label, url);
+        help_link(ui, link);
         ui.label(status);
         ui.add_space(4.0);
     }
@@ -160,28 +139,14 @@ pub(in crate::editor) fn milestones(ui: &mut egui::Ui) {
          priorities, assignments, and issue status.",
     );
     ui.horizontal(|ui| {
-        help_link(
-            ui,
-            HelpLink::ProjectBoard,
-            "Project board",
-            "https://github.com/users/guirossibrum/projects/17",
-        );
-        help_link(
-            ui,
-            HelpLink::Issues,
-            "All issues",
-            "https://github.com/guirossibrum/VariaxWorkbench/issues",
-        );
-        help_link(
-            ui,
-            HelpLink::PullRequests,
-            "Pull requests",
-            "https://github.com/guirossibrum/VariaxWorkbench/pulls",
-        );
+        help_link(ui, HelpLink::ProjectBoard);
+        help_link(ui, HelpLink::Issues);
+        help_link(ui, HelpLink::PullRequests);
     });
 }
 
-fn help_link(ui: &mut egui::Ui, link: HelpLink, label: &str, url: &str) {
+fn help_link(ui: &mut egui::Ui, link: HelpLink) {
+    let (label, url) = link.details();
     let response = ui.hyperlink_to(label, url);
     if let Some(input) = variax_workbench::ui::interaction::button_input(&response)
         .or_else(|| response.middle_clicked().then_some(WidgetInput::Pointer))
@@ -243,76 +208,6 @@ fn show_source_checkout(ui: &mut egui::Ui) {
         "files"
     };
     ui.label(format!("{} uncommitted {file_label}", status.changed_files));
-}
-
-#[derive(Clone)]
-struct SourceCheckout {
-    commit: String,
-    branch: String,
-    origin: Option<String>,
-    changed_files: usize,
-}
-
-impl SourceCheckout {
-    fn read(checkout: &Path) -> Option<Self> {
-        let git = || {
-            let mut command = ProcessCommand::new("git");
-            command.args(["--no-optional-locks", "-C"]).arg(checkout);
-            command
-        };
-        let output = git()
-            .args([
-                "status",
-                "--porcelain=v2",
-                "--branch",
-                "--no-ahead-behind",
-                "--untracked-files=all",
-            ])
-            .output()
-            .ok()?;
-        if !output.status.success() {
-            return None;
-        }
-        let mut status = Self::parse_status(&String::from_utf8_lossy(&output.stdout))?;
-        status.origin = git()
-            .args(["config", "--local", "--get", "remote.origin.url"])
-            .output()
-            .ok()
-            .filter(|output| output.status.success())
-            .map(|output| readable_origin(String::from_utf8_lossy(&output.stdout).trim()))
-            .filter(|origin| !origin.is_empty());
-        Some(status)
-    }
-
-    fn parse_status(status: &str) -> Option<Self> {
-        let commit = status
-            .lines()
-            .find_map(|line| line.strip_prefix("# branch.oid "))?
-            .to_owned();
-        let branch = status
-            .lines()
-            .find_map(|line| line.strip_prefix("# branch.head "))?
-            .to_owned();
-        // Porcelain v2 quotes filenames containing line breaks and emits one row per change.
-        let changed_files = status.lines().filter(|line| !line.starts_with('#')).count();
-        Some(Self {
-            commit,
-            branch,
-            origin: None,
-            changed_files,
-        })
-    }
-}
-
-fn readable_origin(origin: &str) -> String {
-    if let Some((scheme, rest)) = origin.split_once("://") {
-        // Remote URLs can contain credentials in the user info, query, or fragment.
-        let rest = rest.split(['?', '#']).next().unwrap_or(rest);
-        let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
-        let host = authority.rsplit('@').next().unwrap_or(authority);
-        return format!("{scheme}://{host}{path}");
-    }
-    origin.to_owned()
 }
 
 enum SlotCommand {

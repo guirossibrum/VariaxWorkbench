@@ -60,7 +60,23 @@ pub(super) fn capability_coverage(profile: ProductProfile, op: Operation) -> Cov
         | EditPodPreset
         | ApplyFamilyMath
         | TransformOfflineRecord => Split::OfflineFile,
-        InspectFirmware | InspectOfflineDeviceDescriptor | SelectRecordRoute => Split::Shell,
+        InspectFirmware
+            if matches!(
+                profile,
+                ProductProfile::Variax600 | ProductProfile::PodxtLive | ProductProfile::PodHd500x
+            ) =>
+        {
+            return workbench(W::DeviceFirmware);
+        }
+        InspectOfflineDeviceDescriptor if profile == ProductProfile::PodHd500x => {
+            return workbench(W::HdDescriptor);
+        }
+        SelectRecordRoute if profile == ProductProfile::PodxtLive => {
+            return workbench(W::RecordingSession);
+        }
+        InspectFirmware | InspectOfflineDeviceDescriptor | SelectRecordRoute => {
+            Split::CatalogueOnly
+        }
         EnumerateUsb | ReadInstalledUsbComponent | OpenMidi | BindDriver => Split::DeviceReads,
         SendControl if profile == ProductProfile::Variax600 => return workbench(W::Session),
         SendControl => Split::LiveEdits,

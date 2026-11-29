@@ -1490,16 +1490,7 @@ fn editor_preferences_path(data_root: Option<&Path>) -> PathBuf {
 }
 
 #[cfg(not(test))]
-fn absolute_env(key: &str) -> Option<PathBuf> {
-    std::env::var_os(key)
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-}
-
-#[cfg(not(test))]
-fn default_data_root() -> PathBuf {
-    absolute_env("VARIAX_WORKBENCH_DATA_DIR").unwrap_or_else(|| platform_data_root(absolute_env))
-}
+use variax_workbench::variax_preferences::{absolute_env, default_data_root};
 
 #[cfg(test)]
 fn default_data_root() -> PathBuf {
@@ -1595,34 +1586,7 @@ fn default_artwork() -> PathBuf {
     default_data_root().join("artwork")
 }
 
-fn default_artwork_from_checkout(installed: PathBuf, checkout: &Path) -> PathBuf {
-    // A launcher can start the binary from outside the source checkout.
-    let extracted = checkout.join("assets/original-ui/modules/variax/editor/images");
-    if !installed.is_dir() && extracted.is_dir() {
-        return extracted;
-    }
-    installed
-}
-
-#[cfg(not(test))]
-fn platform_data_root(absolute_env: impl Fn(&str) -> Option<PathBuf>) -> PathBuf {
-    #[cfg(target_os = "windows")]
-    if let Some(path) = absolute_env("LOCALAPPDATA") {
-        return path.join("VariaxWorkbench");
-    }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    if let Some(path) = absolute_env("XDG_DATA_HOME") {
-        return path.join("variax-workbench");
-    }
-    if let Some(home) = absolute_env("HOME") {
-        #[cfg(target_os = "macos")]
-        return home.join("Library/Application Support/VariaxWorkbench");
-        #[cfg(not(target_os = "macos"))]
-        return home.join(".local/share/variax-workbench");
-    }
-    // This is only an optional artwork lookup; never create or write this path.
-    std::env::temp_dir().join("variax-workbench")
-}
+use variax_workbench::variax_preferences::default_artwork_from_checkout;
 
 pub(crate) fn run(title: &str, arguments: impl IntoIterator<Item = String>) -> eframe::Result {
     let arguments: Vec<_> = arguments

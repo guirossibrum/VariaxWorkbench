@@ -1,68 +1,13 @@
 use super::diagnostics::{self, Command, Decision, Dialog, Disposition};
 use super::{EditorDefaults, EditorServices, Path, PathBuf, PickRequest, VariaxEditor, egui};
-use serde::{Deserialize, Serialize};
-use std::{ffi::OsString, fs, io::Write};
-use variax_workbench::preset::legacy_text_issue;
-
-#[derive(Default, Serialize, Deserialize)]
-#[serde(default)]
-struct Preferences {
-    default_author: String,
-    artwork: Option<OsString>,
-    body_definitions: Option<OsString>,
-}
-
-fn settings_path(editor_preferences: &Path) -> PathBuf {
-    editor_preferences.with_file_name("variax-preferences.json")
-}
-
-fn load(path: &Path) -> Result<Preferences, String> {
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(Preferences::default());
-        }
-        Err(error) => return Err(format!("Could not read Variax preferences: {error}")),
-    };
-    let preferences: Preferences = serde_json::from_slice(&bytes)
-        .map_err(|error| format!("Could not read Variax preferences: {error}"))?;
-    if let Some(error) = legacy_text_issue(&preferences.default_author, false) {
-        return Err(format!("Invalid Variax default author. {error}"));
-    }
-    Ok(preferences)
-}
-
-fn update(path: &Path, change: impl FnOnce(&mut Preferences)) -> Result<(), String> {
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    // Lock a separate file so replacing the settings file cannot release
-    // another window's lock halfway through a read-modify-write.
-    let lock = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(path.with_extension("lock"))
-        .map_err(|error| error.to_string())?;
-    lock.try_lock().map_err(|error| error.to_string())?;
-    let mut preferences = load(path)?;
-    change(&mut preferences);
-    let mut temporary =
-        tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
-    serde_json::to_writer_pretty(&mut temporary, &preferences)
-        .map_err(|error| error.to_string())?;
-    temporary
-        .write_all(b"\n")
-        .and_then(|()| temporary.as_file().sync_all())
-        .map_err(|error| error.to_string())?;
-    temporary
-        .persist(path)
-        .map_err(|error| error.error.to_string())?;
-    Ok(())
-}
-
+#[cfg(test)]
+use std::fs;
+use variax_workbench::{
+    preset::legacy_text_issue,
+    variax_preferences::{
+        load, remember_artwork, remember_body_definitions, save_author, settings_path,
+    },
+};
 pub(super) fn startup_artwork(defaults: &EditorDefaults) -> (PathBuf, Option<String>) {
     let Some(path) = defaults.preferences.as_deref() else {
         return (defaults.artwork.clone(), None);
@@ -109,9 +54,7 @@ impl VariaxEditor {
             return Err("Choose the Workbench body definitions folder.".into());
         }
         if let Some(path) = self.preferences_path.as_deref() {
-            update(&settings_path(path), |prefs| {
-                prefs.body_definitions = Some(folder.as_os_str().to_os_string());
-            })?;
+            remember_body_definitions(path, folder)?;
         }
         self.body_definitions = Some(folder.to_owned());
         self.error = None;
@@ -134,9 +77,7 @@ impl VariaxEditor {
             return Err(error.into());
         }
         if let Some(path) = self.preferences_path.as_deref() {
-            update(&settings_path(path), |prefs| {
-                prefs.default_author.clone_from(&author)
-            })?;
+            save_author(path, &author)?;
         }
         self.default_author = author;
         Ok(())
@@ -144,9 +85,7 @@ impl VariaxEditor {
 
     pub(super) fn choose_artwork(&mut self, folder: PathBuf) {
         if let Some(path) = self.preferences_path.as_deref()
-            && let Err(error) = update(&settings_path(path), |prefs| {
-                prefs.artwork = Some(folder.clone().into_os_string());
-            })
+            && let Err(error) = remember_artwork(path, &folder)
         {
             self.error = Some(format!("Could not remember the artwork folder: {error}"));
             return;

@@ -107,6 +107,17 @@ command_specs! { WorkbenchCommand {
     DevicePodxtStage => ["device", "stage"], "podxt CONTROL VALUE --yes --confirm [--unit ID] [--json] | --cancel", "Validate and preview a PODxt Live control against the playing tone", Device;
     DevicePodxtEdit => ["device", "edit"], "podxt CONTROL VALUE --yes --confirm [--unit ID] [--json] | --cancel", "Send one checked PODxt Live working-buffer edit and verify read-back", Device;
     DeviceCapabilities => ["device", "capabilities"], "[FAMILY]", "List declared models, firmware and capabilities offline", Device;
+    HelpLinks => ["diagnostics", "help-links"], "", "Print the desktop Help links without opening them", Diagnostics;
+    RepositoryStatus => ["diagnostics", "repository"], "[CHECKOUT] [--json]", "Refresh local Git details without fetching", Diagnostics;
+    CheckReportCopy => ["diagnostics", "device-check-report"], "REPORT [--output NEW_FILE] | --cancel", "Print a sanitized Device Check report or save an atomic copy", Diagnostics;
+    DeviceFirmware => ["device", "firmware"], "variax|podxt|hd500x ARCHIVE", "Inspect a local firmware container without contacting a device", Device;
+    HdDescriptor => ["hd500x", "device-descriptor"], "FILE", "Inspect an offline HD500X Windows driver device descriptor", Hd500x;
+    VariaxPreferences => ["variax", "preferences"], "[--data-dir DIR] [--author AUTHOR | --json | --cancel]", "Show Variax preferences or set the default author", Variax;
+    VariaxFolder => ["variax", "folder"], "artwork|body-definitions [--data-dir DIR] [--open | --set FOLDER | --cancel]", "Inspect, open or remember an editor folder", Variax;
+    VariaxFactory => ["variax", "factory-reference"], "BANK [--archive FILE | --data-dir DIR] [--json]", "Inspect the Variax 3.10 factory selector positions from a local archive", Variax;
+    VariaxFactoryArchive => ["variax", "factory-archive"], "[--data-dir DIR] [--set FILE | --cancel]", "Inspect or remember the factory firmware archive", Variax;
+    VariaxPanel => ["variax", "panel"], "body|pickups|controls FILE [--slot BANK SLOT] [--json]", "Show a Variax editor inspector panel as text or JSON", Variax;
+    PodxtPacks => ["podxt", "model-packs"], "", "List the model pack names and masks used by the offline editor", Podxt;
     DiagnosticsStatus => ["diagnostics", "status"], "[--log FILE]", "Show CLI logging status or inspect a selected session log", Diagnostics;
     LogFolder => ["diagnostics", "log-folder"], "[--data-dir DIR] [--open]", "Print the log folder and optionally open it in the file manager", Diagnostics;
     LogList => ["diagnostics", "logs"], "[--data-dir DIR]", "List existing session logs for explicit selection", Diagnostics;

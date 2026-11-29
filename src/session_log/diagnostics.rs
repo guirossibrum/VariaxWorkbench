@@ -27,7 +27,7 @@ pub fn open_folder(folder: &Path) -> io::Result<()> {
 
     let folder = std::path::absolute(folder)?;
     if !folder.metadata()?.is_dir() {
-        return Err(io::Error::other("The log folder is not a directory."));
+        return Err(io::Error::other("The selected path is not a directory."));
     }
     #[cfg(target_os = "windows")]
     let program = "explorer.exe";

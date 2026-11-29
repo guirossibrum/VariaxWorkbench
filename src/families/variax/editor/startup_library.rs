@@ -1,7 +1,7 @@
 use super::diagnostics::{self, Command, Disposition};
 use super::{
     EditorDefaults, EditorDocument, EditorServices, FileFilter, GuitarPending, OpenDestination,
-    Path, PathBuf, PickRequest, VariaxEditor, egui, tabs,
+    Path, PathBuf, PickRequest, VariaxEditor, egui,
 };
 #[cfg(test)]
 use super::{FAMILY, ProductFamily};
@@ -18,8 +18,7 @@ use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 use variax_workbench::{
     bundle::{BackupBundle, BundleFile},
-    factory_reference::FactoryReference,
-    firmware::MAX_CONTAINER_BYTES,
+    variax_inspection::factory_bundle,
     variax_library::{
         BackupSource, CompletedVariaxBackup, LibraryPreferences, open_verified_backup,
     },
@@ -164,21 +163,6 @@ fn latest_library(preferences: &Path) -> Result<Option<(BundleFile, LibraryOrigi
         bundle.into_bundle(),
         LibraryOrigin::Backup(backup.source, backup.completed_at),
     )))
-}
-
-pub(super) fn factory_bundle(path: &Path) -> Result<BundleFile, String> {
-    let bytes = factory_archive_bytes(path)?;
-    factory_bundle_from_bytes(&bytes)
-}
-
-pub(super) fn factory_archive_bytes(path: &Path) -> Result<Vec<u8>, String> {
-    tabs::open_candidate(path, MAX_CONTAINER_BYTES as u64)
-}
-
-pub(super) fn factory_bundle_from_bytes(bytes: &[u8]) -> Result<BundleFile, String> {
-    let reference = FactoryReference::parse(bytes)
-        .map_err(|error| format!("Could not open Variax factory presets: {error}"))?;
-    BundleFile::from_variax_factory(&reference)
 }
 
 pub(super) struct LibraryImport {

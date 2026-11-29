@@ -67,7 +67,6 @@ impl BundleFile {
         Self::create(true, DEFAULT_BANKS.map(|name| (name, models)))
     }
 
-    #[cfg(feature = "gui")]
     pub fn from_variax_factory(
         reference: &crate::factory_reference::FactoryReference,
     ) -> Result<Self, String> {
@@ -79,7 +78,6 @@ impl BundleFile {
         Self::from_factory_slots(&models)
     }
 
-    #[cfg(feature = "gui")]
     fn from_factory_slots(models: &[PresetFile]) -> Result<Self, String> {
         let (banks, remainder) = models.as_chunks::<5>();
         if !remainder.is_empty() || banks.len() != DEFAULT_BANKS.len() {
