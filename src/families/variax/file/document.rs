@@ -17,6 +17,20 @@ mod transfers;
 pub use transfers::SlotBuffer;
 use transfers::SlotBuffers;
 
+pub fn with_file_extension(path: PathBuf, extension: &str) -> PathBuf {
+    if path
+        .extension()
+        .is_some_and(|current| current.eq_ignore_ascii_case(extension))
+    {
+        path
+    } else {
+        let mut name = path.into_os_string();
+        name.push(".");
+        name.push(extension);
+        name.into()
+    }
+}
+
 #[derive(Clone)]
 struct SelectedBundle {
     file: Arc<BundleFile>,
@@ -39,7 +53,6 @@ impl DocumentState {
         )
     }
 
-    #[cfg(feature = "gui")]
     fn bank_name(&self, bank: usize) -> Option<&str> {
         self.bundle
             .as_ref()?
@@ -67,7 +80,6 @@ pub struct EditorDocument {
     redo: Vec<DocumentState>,
     saved: DocumentState,
     library_baseline: Option<Arc<BundleFile>>,
-    #[cfg(feature = "gui")]
     verified_guitar_positions: BTreeSet<(usize, usize)>,
     group_base: Option<DocumentState>,
     pub source: PathBuf,
@@ -151,7 +163,6 @@ impl EditorDocument {
         Self {
             saved: state.clone(),
             library_baseline: state.bundle.as_ref().map(|bundle| Arc::clone(&bundle.file)),
-            #[cfg(feature = "gui")]
             verified_guitar_positions: BTreeSet::new(),
             state,
             undo: vec![],
@@ -286,12 +297,10 @@ impl EditorDocument {
         self.state.slot_bytes(bank, slot) != baseline
     }
 
-    #[cfg(feature = "gui")]
     pub fn has_pending_slot_pastes(&self) -> bool {
         !self.state.pasted_positions.is_empty()
     }
 
-    #[cfg(feature = "gui")]
     pub fn slot_has_unsaved_changes(&self, bank: usize, slot: usize) -> bool {
         let position = (bank, slot);
         let file_dirty = self.slot_is_dirty(bank, slot);
@@ -308,12 +317,10 @@ impl EditorDocument {
         }
     }
 
-    #[cfg(feature = "gui")]
     pub fn bank_name_is_dirty(&self, bank: usize) -> bool {
         self.state.bank_name(bank) != self.saved.bank_name(bank)
     }
 
-    #[cfg(feature = "gui")]
     pub fn bundle_layout_is_dirty(&self) -> bool {
         match (&self.state.bundle, &self.saved.bundle) {
             (Some(current), Some(saved)) => {
@@ -363,7 +370,6 @@ impl EditorDocument {
                 state.pasted_positions.remove(&(*bank, *slot));
             }
         }
-        #[cfg(feature = "gui")]
         self.verified_guitar_positions
             .extend(models.iter().map(|&(bank, slot, _)| (bank, slot)));
         self.library_baseline = Some(Arc::new(baseline));
@@ -419,6 +425,37 @@ impl EditorDocument {
         next.preset = Some(model);
         self.commit_state(next);
         Ok(())
+    }
+
+    /// Describe edits that would be lost if the editor closed now.
+    pub fn pending_changes(&self) -> Vec<String> {
+        let mut pending = Vec::new();
+        if !self.is_dirty() && !self.has_pending_slot_pastes() {
+            return pending;
+        }
+        if let Some(banks) = self.banks() {
+            for (bank, entry) in banks.iter().enumerate() {
+                if self.bank_name_is_dirty(bank) {
+                    pending.push(format!("Bank {} name: {}", bank + 1, entry.name));
+                }
+                for (slot, preset) in entry.presets().iter().enumerate() {
+                    if self.slot_has_unsaved_changes(bank, slot) {
+                        pending.push(format!(
+                            "Position {}-{}: {}",
+                            bank + 1,
+                            slot + 1,
+                            preset.name()
+                        ));
+                    }
+                }
+            }
+            if self.bundle_layout_is_dirty() {
+                pending.push("Variax bank or collection layout".into());
+            }
+        } else if self.is_dirty() {
+            pending.push(format!("Variax model: {}", self.preset().name()));
+        }
+        pending
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -496,6 +533,14 @@ impl EditorDocument {
         self.end_gesture();
         save_new(path, self.as_bytes())?;
         self.mark_saved();
+        Ok(())
+    }
+
+    /// Publish a new file and use it as the source for subsequent Save actions.
+    pub fn save_as(&mut self, path: &Path) -> Result<(), String> {
+        let path = with_file_extension(path.to_owned(), self.extension());
+        self.save_copy(&path)?;
+        self.source = path;
         Ok(())
     }
 

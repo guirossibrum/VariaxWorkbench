@@ -171,6 +171,18 @@ pub enum TransferBuffer {
     BankSwap,
 }
 
+impl From<crate::document::SlotBuffer> for TransferBuffer {
+    fn from(buffer: crate::document::SlotBuffer) -> Self {
+        use crate::document::SlotBuffer;
+        match buffer {
+            SlotBuffer::ModelClipboard => Self::ModelClipboard,
+            SlotBuffer::ModelSwap => Self::ModelSwap,
+            SlotBuffer::BankClipboard => Self::BankClipboard,
+            SlotBuffer::BankSwap => Self::BankSwap,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HelpLink {
@@ -190,6 +202,8 @@ pub enum HelpLink {
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(tag = "id", rename_all = "snake_case")]
 pub enum EditorAction {
+    OfflineEdit,
+    OfflineInspect,
     Command {
         command: Command,
         input: WidgetInput,

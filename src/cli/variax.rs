@@ -1,4 +1,4 @@
-use std::{ffi::OsString, path::Path, slice};
+use std::{ffi::OsString, fmt::Write as _, path::Path, slice};
 use variax_workbench::{
     bundle::BundleFile,
     cli_actions::WorkbenchCommand as W,
@@ -73,32 +73,48 @@ fn inspect(path: &Path, selection: Option<(usize, usize)>) -> Result<(), String>
     let mut document = EditorDocument::open(path)?;
     if let Some((bank, slot)) = selection {
         document.select(bank, slot)?;
-    } else if let Some(bundle) = document.bundle() {
-        print!("{}", bundle.summary());
-        return Ok(());
     }
-    let preset = document.preset();
-    print!("{}", preset.summary());
+    print!("{}", describe(&document, selection.is_some()));
+    Ok(())
+}
+
+pub(super) fn describe(document: &EditorDocument, show_slot: bool) -> String {
+    if !show_slot && let Some(bundle) = document.bundle() {
+        return bundle.summary();
+    }
+    let Some(preset) = document.selected_preset() else {
+        return "No model is selected.\n".into();
+    };
+    let mut output = preset.summary();
     for (label, field) in [("author", PresetText::Author), ("notes", PresetText::Notes)] {
         if let Ok(value) = preset.metadata(field) {
-            println!("{label}\t{value:?}");
+            writeln!(output, "{label}\t{value:?}").unwrap();
         }
     }
-    Ok(())
+    output
 }
 
 fn create(kind: &OsString, output: &OsString, author: &str) -> Result<(), String> {
     let kind = unicode(kind, "document kind")?;
+    validate_new(kind, author)?;
+    if output == "--cancel" {
+        return cancelled();
+    }
+    create_new(kind, Path::new(output), author)
+}
+
+fn validate_new(kind: &str, author: &str) -> Result<(), String> {
     if !matches!(kind, "model" | "bank" | "collection") {
         return Err("Choose model, bank or collection.".into());
     }
     if kind == "collection" && !author.is_empty() {
         return Err("An empty collection has no model author.".into());
     }
-    if output == "--cancel" {
-        return cancelled();
-    }
-    let output = Path::new(output);
+    Ok(())
+}
+
+pub(super) fn create_new(kind: &str, output: &Path, author: &str) -> Result<(), String> {
+    validate_new(kind, author)?;
     match kind {
         "model" => save_new(
             output,
@@ -119,7 +135,7 @@ enum Destination<'a> {
     Cancel,
 }
 
-enum ModelEdit<'a> {
+pub(super) enum ModelEdit<'a> {
     Name(&'a str),
     Text(PresetText, &'a str),
     Model(u32, u32),
@@ -139,7 +155,7 @@ impl ModelEdit<'_> {
     }
 }
 
-enum Edit<'a> {
+pub(super) enum Edit<'a> {
     Model(ModelEdit<'a>),
     BankName(usize, &'a str),
     AppendDefault(usize, &'a str),
@@ -215,19 +231,7 @@ fn edit(input: &Path, options: &[OsString]) -> Result<(), String> {
         return Err("Select a model in the bank or collection with --slot BANK SLOT.".into());
     }
     for edit in edits {
-        match edit {
-            Edit::Model(edit) => document.apply(|preset| edit.apply(preset, auto_controls))?,
-            Edit::BankName(bank, name) => {
-                document.select_bank(bank)?;
-                document.rename_selected_bank(name)?;
-            }
-            Edit::AppendDefault(bank, author) => {
-                document.select_bank(bank)?;
-                document.append_collection_model(PresetFile::default_legacy_model_with_author(
-                    author,
-                )?)?;
-            }
-        }
+        edit.apply(&mut document, auto_controls)?;
     }
     match destination {
         Destination::Copy(output) => document.save_copy(output),
@@ -236,7 +240,31 @@ fn edit(input: &Path, options: &[OsString]) -> Result<(), String> {
     }
 }
 
-fn parse_edit<'a>(option: &str, args: &mut slice::Iter<'a, OsString>) -> Result<Edit<'a>, String> {
+impl Edit<'_> {
+    pub(super) fn apply(
+        self,
+        document: &mut EditorDocument,
+        auto_controls: bool,
+    ) -> Result<(), String> {
+        match self {
+            Self::Model(edit) => document.apply(|preset| edit.apply(preset, auto_controls)),
+            Self::BankName(bank, name) => {
+                document.select_bank(bank)?;
+                document.rename_selected_bank(name)
+            }
+            Self::AppendDefault(bank, author) => {
+                document.select_bank(bank)?;
+                document
+                    .append_collection_model(PresetFile::default_legacy_model_with_author(author)?)
+            }
+        }
+    }
+}
+
+pub(super) fn parse_edit<'a>(
+    option: &str,
+    args: &mut slice::Iter<'a, OsString>,
+) -> Result<Edit<'a>, String> {
     let mut text = |label| next(args, label).and_then(|arg| unicode(arg, label));
     let edit = match option {
         "--name" => ModelEdit::Name(text("model name")?),
@@ -310,7 +338,7 @@ fn position(bank: &OsString, slot: &OsString) -> Result<(usize, usize), String> 
     ))
 }
 
-fn index(value: &str) -> Result<usize, String> {
+pub(super) fn index(value: &str) -> Result<usize, String> {
     value
         .parse()
         .map_err(|_| format!("invalid zero-based index: {value:?}"))

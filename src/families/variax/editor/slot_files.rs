@@ -1,6 +1,7 @@
 use super::diagnostics::{self, Command, Decision, Dialog, Disposition, EditorAction, Position};
 use super::{EditorDocument, EditorServices, PathBuf, PickRequest, PresetFile, VariaxEditor, egui};
 use variax_workbench::document::save_new;
+pub(super) use variax_workbench::document::with_file_extension;
 
 pub(super) struct SlotReplacement {
     selection: (usize, usize),
@@ -441,20 +442,6 @@ impl VariaxEditor {
             Err(error) => self.error = Some(error),
         }
         self.record_preset_edit(&trace, action, outcome);
-    }
-}
-
-pub(super) fn with_file_extension(path: PathBuf, extension: &str) -> PathBuf {
-    if path
-        .extension()
-        .is_some_and(|current| current.eq_ignore_ascii_case(extension))
-    {
-        path
-    } else {
-        let mut name = path.into_os_string();
-        name.push(".");
-        name.push(extension);
-        name.into()
     }
 }
 

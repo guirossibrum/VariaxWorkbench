@@ -2,6 +2,12 @@
 
 Workbench writes one local JSON Lines file per desktop session under the configured application data folder. Each line carries the schema version, Unix timestamp in milliseconds, application version, build, revision, severity, platform, endpoint and event category. Every line also carries an opaque session ID. Related events share a process-local operation ID. A distinct child phase names its immediate parent operation. When a connection outcome has typed causal evidence from a different operation, it names that operation separately. A Variax reuse outcome can reference a completed live fetch only within the same log session. Package builds use the pinned source revision. Local builds record the Git checkout's commit when available.
 
+The offline editor command `variax-workbench session` uses the same local
+sink and compiled log level. Shell and family actions share a session
+operation, with child operations for commands and affected tabs. The log
+records typed actions and outcomes. Script text, paths, edited preset
+values and recovery files stay outside the log.
+
 | Platform | Log folder |
 | --- | --- |
 | Linux with an absolute `XDG_DATA_HOME` | `$XDG_DATA_HOME/variax-workbench/logs/` |

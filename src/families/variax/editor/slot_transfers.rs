@@ -1,6 +1,4 @@
-use super::diagnostics::{
-    self, Decision, Dialog, Disposition, EditorAction, Operation, Transfer, TransferBuffer,
-};
+use super::diagnostics::{self, Decision, Dialog, Disposition, EditorAction, Operation, Transfer};
 use super::{EditorServices, VariaxEditor, egui};
 use variax_workbench::document::SlotBuffer;
 
@@ -61,12 +59,6 @@ impl VariaxEditor {
                 } else {
                     Transfer::Copy
                 };
-                let buffer_scope = match buffer {
-                    SlotBuffer::ModelClipboard => TransferBuffer::ModelClipboard,
-                    SlotBuffer::ModelSwap => TransferBuffer::ModelSwap,
-                    SlotBuffer::BankClipboard => TransferBuffer::BankClipboard,
-                    SlotBuffer::BankSwap => TransferBuffer::BankSwap,
-                };
                 let trace = diagnostics::begin();
                 let outcome = if paste {
                     self.stage_slot_transfer(buffer, exchange, trace.clone())
@@ -76,7 +68,7 @@ impl VariaxEditor {
                 trace.variax_editor(
                     EditorAction::Transfer {
                         action,
-                        buffer: buffer_scope,
+                        buffer: buffer.into(),
                         input,
                     },
                     outcome,

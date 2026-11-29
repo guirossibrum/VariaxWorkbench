@@ -76,6 +76,8 @@ rfd = { version = "0.18", optional = true }
 
 [dependencies]
 libm = { version = "=0.2.16", optional = true, default-features = false, features = ["force-soft-floats"] }
+# Tokenize UTF-8 session commands without invoking a shell.
+shlex = "=2.0.1"
 tempfile = "3"
 rusb = { version = "=0.9.4", path = "third_party/usb/rusb-0.9.4", optional = true }
 line6-devices = { path = "crates/line6-devices", default-features = false }
