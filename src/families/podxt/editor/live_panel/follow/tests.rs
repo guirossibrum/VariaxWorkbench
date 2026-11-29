@@ -194,7 +194,7 @@ fn physical_controls_mark_local_drafts_and_a_tone_save_synchronizes_the_destinat
         .insert(amp.address(), valid_dump("Amp name"));
     panel.editor.accept_follow(initial.clone());
     panel.accept_editor_read(initial.clone(), &ctx);
-    panel.startup = None;
+    panel.initial_refresh = false;
 
     let listener = panel.save_ingress.begin();
     listener.observe_follow(podxt::FollowNotice::Controller(7, 66), Instant::now());
@@ -256,7 +256,7 @@ fn rapid_short_programs_discard_superseded_controls_without_dropping_wrapped_not
     let initial = buffer("Initial", 0);
     panel.editor.accept_follow(initial.clone());
     panel.accept_editor_read(initial, &ctx);
-    panel.startup = None;
+    panel.initial_refresh = false;
     let slots = [buffer("A", 1), buffer("B", 2), buffer("C", 3)];
     for slot in &slots {
         panel
@@ -400,13 +400,13 @@ fn startup_and_foreground_work_take_priority_and_stale_results_are_discarded() {
     panel.accept_editor_read(initial, &ctx);
     assert!(panel.live_editing);
     assert!(!panel.busy());
-    panel.startup = Some(Startup::Tones);
+    panel.initial_refresh = true;
     completion(&mut panel, program(buffer("Stale during startup", 11)));
     assert!(!panel.busy(), "Follow cannot block startup admission");
     panel.poll_follow(&ctx);
     assert_eq!(panel.playing_channel(), Location::tone_from_label("1A"));
 
-    panel.startup = None;
+    panel.initial_refresh = false;
     completion(&mut panel, Outcome::Yielded);
     panel.poll_follow(&ctx);
     assert!(panel.follow.reconcile);
@@ -419,7 +419,7 @@ fn startup_and_foreground_work_take_priority_and_stale_results_are_discarded() {
     panel.poll_follow(&ctx);
     assert!(panel.snapshot.tone.is_none());
     assert!(!panel.live_editing);
-    assert_eq!(panel.startup, Some(Startup::Current));
+    assert!(panel.initial_refresh);
 }
 
 #[test]
@@ -431,7 +431,7 @@ fn revoked_observation_discards_a_checked_follow_result_on_the_same_attachment()
     let initial = buffer("Initial", 0);
     panel.editor.accept_follow(initial.clone());
     panel.accept_editor_read(initial.clone(), &ctx);
-    panel.startup = None;
+    panel.initial_refresh = false;
     completion(&mut panel, program(buffer("Revoked", 127)));
     panel.save_ingress.interrupt();
     assert!(panel.follow.worker.is_some());
@@ -446,7 +446,7 @@ fn save_during_a_download_rejects_the_superseded_result() {
     let (app, _) = connected_fixture(&ctx);
     let mut panel = LivePanel::default();
     assert!(panel.set_device(app.tabs.entries[0].device.as_ref()));
-    panel.startup = None;
+    panel.initial_refresh = false;
     let slot = Location::tone_from_label("1B").unwrap();
     let original = valid_dump("Previous library");
     panel
@@ -521,7 +521,7 @@ fn physical_follow_moves_the_library_view_to_the_verified_playing_channel() {
     let (mut app, _) = connected_fixture(&ctx);
     let panel = &mut app.podxt_mut().live;
     panel.resume_live = true;
-    panel.startup = None;
+    panel.initial_refresh = false;
     let initial = buffer("Initial 1A", 0);
     panel.editor.accept_follow(initial.clone());
     panel.accept_editor_read(initial, &ctx);
@@ -572,7 +572,7 @@ fn library_click_routes_to_checked_recall_in_live_and_scroll_never_recalls() {
     let (mut app, _) = connected_fixture(&ctx);
     let panel = &mut app.podxt_mut().live;
     panel.resume_live = true;
-    panel.startup = None;
+    panel.initial_refresh = false;
     let playing = buffer("Initial", 0);
     panel.editor.accept_follow(playing.clone());
     panel.accept_editor_read(playing, &ctx);
@@ -639,7 +639,7 @@ fn linux_program_reuses_detection_and_waits_for_the_managed_startup_download() {
     panel.accept_editor_read(initial, &ctx);
     let observed_at = Instant::now();
     panel.live_since = Some(observed_at - Duration::from_secs(1));
-    panel.startup = Some(Startup::Tones);
+    panel.initial_refresh = true;
     let previous_requests = panel.device_requests;
     presence
         .notices
@@ -678,7 +678,7 @@ fn linux_program_reuses_detection_and_waits_for_the_managed_startup_download() {
             .library
             .insert(location.address(), valid_dump("Managed download"));
     }
-    panel.startup = None;
+    panel.initial_refresh = false;
     panel.worker = Some(super::super::Worker {
         log: None,
         command: ReadCommand::ToneBank,

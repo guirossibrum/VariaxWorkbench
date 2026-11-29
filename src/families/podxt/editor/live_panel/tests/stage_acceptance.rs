@@ -165,7 +165,7 @@ fn playing_tone_read_uses_one_command_for_pointer_recovery_and_keyboard_read() {
     let ctx = egui::Context::default();
     let (mut app, _) = connected_fixture(&ctx);
     let live = &mut app.podxt_mut().live;
-    live.startup = None;
+    live.initial_refresh = false;
     live.resume_live = false;
     live.editor.use_fake_get();
     assert!(live.editor.needs_refresh());
@@ -208,7 +208,7 @@ fn playing_tone_read_refuses_unavailable_route_staged_edits_and_pending_reply() 
     let ctx = egui::Context::default();
     let (mut app, _) = connected_fixture(&ctx);
     let live = &mut app.podxt_mut().live;
-    live.startup = None;
+    live.initial_refresh = false;
     live.resume_live = false;
     assert!(!live.can_refresh_current());
     let requests = live.device_requests;
@@ -518,7 +518,7 @@ fn playing_channel_update_reveals_the_row_and_live_click_uses_checked_recall() {
     );
 
     let live = &mut app.podxt_mut().live;
-    live.startup = None;
+    live.initial_refresh = false;
     live.editor.set_live(true);
     live.editor.use_fake_recall();
     let requests = live.device_requests;
@@ -577,7 +577,7 @@ fn live_sidebar_protects_unsaved_tone_after_an_unobserved_device_save() {
     panel.update_playing(playing.clone());
     panel.editor.accept_follow(playing);
     assert!(panel.editor.recall_ready());
-    panel.startup = None;
+    panel.initial_refresh = false;
     panel.live_editing = true;
     panel.editor.set_live(true);
     panel.editor.use_fake_recall_with_changed_source();
@@ -1005,12 +1005,15 @@ fn connection_sync_adopts_only_a_complete_released_result() {
 }
 
 #[test]
-fn same_verified_attachment_recovers_current_without_downloading_the_completed_bank() {
+fn same_verified_attachment_keeps_the_current_display_and_sends_no_refresh() {
     let ctx = egui::Context::default();
     let (mut app, _) = current_fixture(&ctx);
     let mut panel = std::mem::take(&mut app.podxt_mut().live);
     let device = app.tabs.entries[0].device.as_ref();
     let saved = panel.snapshot.library.clone();
+    let tone = panel.snapshot.tone.clone();
+    let selection = panel.playing_channel();
+    assert!(tone.is_some());
 
     assert!(panel.has_session_library());
     assert!(!panel.set_device(None));
@@ -1021,30 +1024,18 @@ fn same_verified_attachment_recovers_current_without_downloading_the_completed_b
     assert!(panel.has_session_library());
     assert_eq!(panel.snapshot.library, saved);
     assert!(panel.historical_library.is_empty());
-    assert!(!panel.has_current());
-    assert!(matches!(
-        panel.connection_sync_admission(),
-        SyncAdmission::Busy
-    ));
+    assert_eq!(panel.snapshot.tone, tone);
+    assert_eq!(panel.playing_channel(), selection);
+    assert!(panel.playing_unverified());
 
-    panel.editor.use_fake_get();
     let requests = panel.device_requests;
     panel.poll(&ctx);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while panel.editor.busy() {
-        assert!(Instant::now() < deadline, "current read did not finish");
-        std::thread::yield_now();
-        panel.poll(&ctx);
-    }
-    assert_eq!(panel.device_requests, requests + 1);
-    assert!(panel.has_current());
-    assert!(panel.live_editing);
+    assert_eq!(panel.device_requests, requests);
     assert!(matches!(
         panel.connection_sync_admission(),
         SyncAdmission::Complete
     ));
-    assert_eq!(panel.next_startup(), None);
-    assert_eq!(panel.snapshot.library, saved);
+    assert!(!panel.initial_refresh);
 }
 
 #[test]
@@ -1086,6 +1077,8 @@ fn home_reopen_checks_the_current_tone_before_checked_recall() {
     click_text(&ctx, &mut app, "Open PODxt Live");
     assert_eq!(app.tabs.active, Some(tab));
     render_stage(&ctx, &mut app, vec![]);
+    assert_eq!(app.podxt().live.device_requests, requests);
+    click_text(&ctx, &mut app, "Read playing tone");
     finish_playing_read(&ctx, &mut app, requests + 1);
     let panel = &app.podxt().live;
     assert!(panel.live_editing);
@@ -1136,7 +1129,7 @@ fn unconfirmed_return_keeps_failed_and_cancelled_downloads_out_of_the_live_sideb
         SyncAdmission::Complete
     ));
 
-    assert_ne!(app.podxt().live.startup, Some(Startup::Tones));
+    assert!(app.podxt().live.initial_refresh);
 
     for (result, cancelled) in [(Err("failed read".into()), false), (Ok(()), true)] {
         let panel = &mut app.podxt_mut().live;
@@ -1210,18 +1203,15 @@ fn known_podxt_return_reuses_addresses_and_checks_new_generation_by_sidebar() {
     app.next_detection = Instant::now();
     render_stage(&ctx, &mut app, vec![]);
     let requests = app.podxt().live.device_requests;
-    let mut get = recall_source(source, &saved_a);
-    get.extend([recall_packs(), recall_channel(source)]);
-    expect_action(&steps, None, get, || Ok(()));
     presence.attached.set(true);
     app.next_detection = Instant::now();
     render_stage(&ctx, &mut app, vec![]);
-    finish_action(&ctx, &mut app, &steps);
 
     let panel = &app.podxt().live;
     assert_ne!(panel.device.as_ref(), Some(&original));
     assert_eq!(app.tabs.active, Some(id));
-    assert_eq!(panel.device_requests, requests + 1, "no reconnect download");
+    assert_eq!(panel.device_requests, requests, "no reconnect reads");
+    assert_eq!(panel.playing_channel(), Some(source));
     assert!(panel.has_historical_addresses());
     assert!(panel.snapshot.recall_bank.is_none());
     assert!(panel.stored_tone(target).is_none());
@@ -1236,7 +1226,7 @@ fn known_podxt_return_reuses_addresses_and_checks_new_generation_by_sidebar() {
     assert_eq!(app.podxt().live.playing_channel(), Some(target));
     assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&actual_b));
     assert!(app.podxt().stage_is_current());
-    assert_eq!(app.podxt().live.device_requests, requests + 2);
+    assert_eq!(app.podxt().live.device_requests, requests + 1);
 
     // A verified device on an unknown route opens its own tab. The original
     // RAM names stay on the offline tab and are not offered by the new one.
@@ -1353,11 +1343,12 @@ fn recall_startup(ctx: &egui::Context, playing: &EditBuffer) -> (Workbench, Pres
     panel.snapshot = Snapshot::default();
     let steps = RecallSteps::default();
     panel.editor.use_scripted_actions(Arc::clone(&steps));
-    panel.startup = Some(Startup::Current);
+    panel.initial_refresh = false;
     panel.resume_live = true;
     let mut requests = recall_source(a, playing);
     requests.extend([recall_packs(), recall_channel(a)]);
     expect_action(&steps, None, requests, || Ok(()));
+    panel.refresh_current(ctx);
     render_stage(ctx, &mut app, vec![]);
     finish_action(ctx, &mut app, &steps);
     assert!(app.podxt().live.live_editing);
@@ -1379,10 +1370,9 @@ fn recall_fixture_with_observer(
     let (a, b) = recall_pair();
     let saved_b = valid_dump("Saved 2B");
 
-    // Take the startup Current -> ToneBank handoff using the real read
-    // transaction and the managed worker completion path.
+    // Seed the legacy tone-bank reader through the real managed worker completion path.
     let panel = &mut app.podxt_mut().live;
-    assert_eq!(panel.next_startup(), Some(Startup::Tones));
+    assert!(!panel.initial_refresh);
     if observed {
         panel.recall_observer = Some(recall_cache::Observer {
             listener: Arc::new(panel.save_ingress.begin()),

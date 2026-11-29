@@ -1,7 +1,7 @@
 use crate::session_log::podxt_ui::BankName;
 use line6_devices::family::podxt::{
     BankKind,
-    diagnostic::{Observation, Read, RecallPhase, RetryReason, Verification},
+    diagnostic::{Observation, Read, RecallPhase, RefreshPhase, RetryReason, Verification},
 };
 use serde::{Serialize, Serializer};
 
@@ -32,6 +32,10 @@ enum Fact {
     Bank {
         #[serde(with = "BankName")]
         kind: BankKind,
+    },
+    Refresh {
+        #[serde(with = "RefreshPhaseName")]
+        phase: RefreshPhase,
     },
     RecallPhase {
         #[serde(with = "RecallPhaseName")]
@@ -74,4 +78,14 @@ enum RecallPhaseName {
     Send,
     ProgramEcho,
     ControllerEcho,
+}
+
+#[derive(Serialize)]
+#[serde(remote = "RefreshPhase", rename_all = "snake_case")]
+enum RefreshPhaseName {
+    InstalledPacks,
+    Library,
+    CurrentProgram,
+    EditedState,
+    EditBuffer,
 }

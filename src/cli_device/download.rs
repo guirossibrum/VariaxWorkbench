@@ -19,6 +19,7 @@ pub(super) enum Kind {
     EditBuffer,
     ToneBank,
     PodxtLibrary,
+    PodxtRefresh { initial: bool },
     StartupTone,
     RetryGuitar,
     RecoverDriver,
@@ -46,6 +47,7 @@ pub(super) struct Request {
     choice: Choice,
     json: bool,
     output: Option<PathBuf>,
+    edited_output: Option<PathBuf>,
 }
 
 impl Request {
@@ -72,6 +74,7 @@ impl Request {
             choice: Choice::Decline,
             json: false,
             output: None,
+            edited_output: None,
         };
         let mut kind = None;
         let mut args = args.iter();
@@ -95,8 +98,16 @@ impl Request {
                             .into(),
                     );
                 }
-                Some("--output") if request.output.is_none() => {
-                    request.output = Some(
+                Some("--output" | "--edited-output") => {
+                    let target = if arg == "--output" {
+                        &mut request.output
+                    } else {
+                        &mut request.edited_output
+                    };
+                    if target.is_some() {
+                        return Err(usage());
+                    }
+                    *target = Some(
                         args.next()
                             .filter(|path| {
                                 !path.is_empty() && !path.as_encoded_bytes().starts_with(b"-")
@@ -122,6 +133,12 @@ impl Request {
                             Kind::RecoverDriver
                         }
                         (DeviceFamily::PodXt, Some("--tone-bank")) => Kind::ToneBank,
+                        (DeviceFamily::PodXt, Some("--startup-refresh")) => {
+                            Kind::PodxtRefresh { initial: true }
+                        }
+                        (DeviceFamily::PodXt, Some("--refresh")) => {
+                            Kind::PodxtRefresh { initial: false }
+                        }
                         (DeviceFamily::PodXt, Some("--startup-tone")) => Kind::StartupTone,
                         _ => return Err(usage()),
                     });
@@ -132,6 +149,10 @@ impl Request {
         request.kind = kind.unwrap_or(default_kind);
         if (request.retry && request.kind != Kind::VariaxLibrary)
             || (request.output.is_some() && !request.kind.has_document())
+            || (request.edited_output.is_some()
+                && (!matches!(request.kind, Kind::PodxtRefresh { initial: true })
+                    || request.output == request.edited_output
+                    || request.choice != Choice::Yes))
             || (matches!(request.choice, Choice::Skip | Choice::Cancel)
                 && (request.retry || request.output.is_some()))
         {
@@ -146,6 +167,7 @@ pub struct Download {
     pub family: DeviceFamily,
     pub bytes: Vec<u8>,
     pub selection: Option<(usize, usize)>,
+    pub edited_tone: Option<Vec<u8>>,
 }
 
 #[derive(Default)]
@@ -235,7 +257,7 @@ pub(super) fn shell(trace: &Operation, id: ShellAction, disposition: Disposition
 
 pub fn print_download_help() -> Result<(), CommandError> {
     outputln!(
-        "{}\nProvide --output FILE for a standalone capture, or use device download within session and open-downloaded FAMILY.\nVariax library reads select presets and verify return to the original. --retry retries only preflight misses after checked release.\n--recover-driver explicitly allows Linux guitar-interface recovery before verification.\n--skip and --cancel exit before discovery. Ctrl+C cancels an active read and allows checked release.",
+        "{}\nProvide --output FILE for a standalone capture, or use device download within session and open-downloaded FAMILY.\nPODxt --startup-refresh reads the saved bundle and imports a working-buffer copy only if edited. Use --edited-output FILE to export that copy. --refresh reads the saved bundle.\nVariax library reads select presets and verify return to the original. --retry retries only preflight misses after checked release.\n--recover-driver explicitly allows Linux guitar-interface recovery before verification.\n--skip and --cancel exit before discovery. Ctrl+C cancels an active read and allows checked release.",
         WorkbenchCommand::DeviceDownload.spec().usage()
     )?;
     Ok(())
@@ -329,7 +351,10 @@ impl Downloads {
                 "Use --output FILE to save the capture, or use device download within session.",
             ));
         }
-        if let Some(path) = &request.output {
+        for path in [&request.output, &request.edited_output]
+            .into_iter()
+            .flatten()
+        {
             match std::fs::symlink_metadata(path) {
                 Ok(_) => return Err(format!("Output already exists: {}", path.display()).into()),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => (),
@@ -354,19 +379,46 @@ impl Downloads {
                 &super::native::Native,
                 |progress| emit(progress, output),
             )?;
-            if let Some(capture) = &result.download
-                && let Some(path) = &request.output
-                && let Err(error) = crate::document::save_new(path, &capture.bytes)
-            {
-                emit(
-                    Progress::new("save_failed", result.count, result.count, Some(&error))
-                        .with_outcome(Status::Failed),
-                    output,
-                )?;
-                return Err(CommandError::from(error).reported());
+            if let Some(capture) = &result.download {
+                let library = request
+                    .output
+                    .as_ref()
+                    .map(|path| (path, capture.bytes.as_slice()));
+                let edited = request
+                    .edited_output
+                    .as_ref()
+                    .zip(capture.edited_tone.as_deref());
+                for (path, bytes) in library.into_iter().chain(edited) {
+                    if let Err(error) = crate::document::save_new(path, bytes) {
+                        emit(
+                            Progress::new("save_failed", result.count, result.count, Some(&error))
+                                .with_outcome(Status::Failed),
+                            output,
+                        )?;
+                        return Err(CommandError::from(error).reported());
+                    }
+                }
             }
+            let detail = match &result.download {
+                Some(capture) if matches!(request.kind, Kind::PodxtRefresh { initial: true }) => {
+                    capture.selection.map(|(_, index)| {
+                        let channel = line6_devices::family::podxt::Location::new(
+                            line6_devices::family::podxt::BankKind::Tones,
+                            index.try_into().expect("PODxt channel index"),
+                        )
+                        .expect("valid PODxt channel");
+                        let state = if capture.edited_tone.is_some() {
+                            " · working-buffer copy imported"
+                        } else {
+                            ""
+                        };
+                        format!("Playing channel {}{state}", channel.label())
+                    })
+                }
+                _ => None,
+            };
             emit(
-                Progress::new("complete", result.count, result.count, None),
+                Progress::new("complete", result.count, result.count, detail.as_deref()),
                 output,
             )?;
             Ok(result.download)

@@ -271,7 +271,7 @@ impl Link for RetainedWire<'_> {
 
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
         // Hold the first Program Change before it is sent.
-        let outcome = if self.link.writes.get() == 129
+        let outcome = if bytes.first() == Some(&0xc0)
             && let Some((reached, resume)) = self.acknowledge.take()
         {
             reached.send(()).unwrap();
@@ -470,7 +470,8 @@ fn startup_library(a: &EditBuffer, b: &EditBuffer) -> Requests {
         PodxtRequest::Identity,
         variax_workbench::identity_stage::bridge_reply(),
     ))
-    .chain(Location::all(&[BankKind::Tones]).map(|slot| {
+    .chain([recall_packs()])
+    .chain(Location::all(&BankKind::ALL).map(|slot| {
         let tone = if slot == source {
             a
         } else if slot == target {
@@ -480,6 +481,13 @@ fn startup_library(a: &EditBuffer, b: &EditBuffer) -> Requests {
         };
         (PodxtRequest::Stored(slot), tone.raw.clone())
     }))
+    .chain([
+        recall_channel(source),
+        (
+            PodxtRequest::QueryGlobal(podxt::Global::Edited),
+            vec![0xf0, 0, 1, 0x0c, 3, 0x56, 28, 0, 0, 0, 0, 0xf7],
+        ),
+    ])
     .collect()
 }
 
@@ -490,7 +498,7 @@ fn download_startup_bank(
 ) -> variax_workbench::session_log::OperationId {
     let panel = &mut app.podxt_mut().live;
     panel.test_ordered_bank = true;
-    assert_eq!(panel.next_startup(), Some(Startup::Tones));
+    panel.initial_refresh = true;
     let trace = diagnostics::operation(ctx);
     panel.start_connection_sync(ctx, &trace).unwrap();
     let deadline = Instant::now() + WAIT;
@@ -510,9 +518,94 @@ fn download_startup_bank(
         panel.message
     );
     assert!(steps.lock().unwrap().is_empty());
-    assert_eq!(panel.snapshot.library_count, Some(128));
+    assert_eq!(panel.snapshot.library_count, Some(299));
     assert!(!panel.library_needs_verification());
     trace.id()
+}
+
+#[test]
+fn initial_refresh_imports_edited_controls_as_an_unsynchronized_copy() {
+    use crate::editor::podxt_panel::locker::tests::HeadlessLocker;
+
+    let ctx = egui::Context::default();
+    let (mut app, _) = connected_fixture(&ctx);
+    let (source, _) = recall_pair();
+    let saved = valid_dump("Saved tone");
+    let other = valid_dump("Other saved tone");
+    let mut edited = valid_dump("Working-buffer name");
+    let drive = 39 + usize::from(Control::Drive.cc());
+    edited.raw[drive] = (saved.raw[drive] + 1) & 0x7f;
+    let mut script = startup_library(&saved, &other);
+    script.last_mut().unwrap().1[10] = 1;
+    script.push((PodxtRequest::EditBuffer, edited.raw.clone()));
+    let mut manual = startup_library(&saved, &other);
+    manual.truncate(manual.len() - 2);
+    script.extend(manual);
+    let panel = &mut app.podxt_mut().live;
+    panel.snapshot = Snapshot::default();
+    panel.resume_live = true;
+    let receiver = RetainedReceiver::start(panel, script, None);
+    let log = EditorLog::attach(&ctx, &mut app);
+    let op = download_startup_bank(&ctx, &mut app, &RecallSteps::default());
+
+    let panel = &app.podxt().live;
+    assert_eq!(panel.playing_channel(), Some(source));
+    assert_eq!(panel.stored_tone(source), Some(&saved));
+    let playing = panel.snapshot.tone.as_ref().unwrap();
+    assert_eq!(playing.name(), "Saved tone");
+    assert_eq!(playing.raw[drive], edited.raw[drive]);
+    assert_eq!(
+        panel.channel_draft(source),
+        podxt::TonePayload::from_dump(playing).ok().as_ref()
+    );
+    assert!(panel.channel_draft_is_imported(source));
+    assert!(!panel.initial_refresh);
+    assert!(panel.live_editing);
+    let before = receiver.wire_writes.load(Ordering::Acquire);
+
+    let locker = HeadlessLocker::new(&ctx);
+    locker.click(&ctx, &mut app, false, "Tone Locker");
+    locker.click(&ctx, &mut app, true, "Refresh");
+    assert!(app.podxt().live.confirm_refresh.is_some());
+    locker.click(&ctx, &mut app, true, "No");
+    assert!(app.podxt().live.channel_draft_is_imported(source));
+    assert_eq!(receiver.wire_writes.load(Ordering::Acquire), before);
+
+    locker.click(&ctx, &mut app, true, "Refresh");
+    locker.click(&ctx, &mut app, true, "Yes");
+    let deadline = Instant::now() + WAIT;
+    while app.podxt().live.busy() {
+        assert!(Instant::now() < deadline, "manual refresh did not finish");
+        locker.render(&ctx, &mut app, vec![]);
+        std::thread::yield_now();
+    }
+    let panel = &app.podxt().live;
+    assert!(panel.channel_draft(source).is_none());
+    assert_eq!(panel.snapshot.tone.as_ref(), Some(&saved));
+    assert_eq!(receiver.wire_writes.load(Ordering::Acquire), before + 301);
+    receiver.finish();
+
+    let id = serde_json::to_value(op).unwrap();
+    let rows = log.read(&["Saved tone", "Working-buffer name"]);
+    let phases: Vec<_> = rows
+        .iter()
+        .filter(|row| row["operation"] == id && row["observation"]["podxt"]["event"] == "refresh")
+        .map(|row| {
+            row["observation"]["podxt"]["phase"]
+                .as_str()
+                .expect("phase")
+        })
+        .collect();
+    assert_eq!(
+        phases,
+        [
+            "installed_packs",
+            "library",
+            "current_program",
+            "edited_state",
+            "edit_buffer"
+        ]
+    );
 }
 
 #[test]
@@ -567,7 +660,7 @@ fn linux_sidebar_uses_one_receiver_from_startup_bank_through_clean_round_trip() 
 
     let rows = log.read(&["Saved 2A", "Saved 2B"]);
     let bank = position(&rows, |row| {
-        row["podxt_action"] == "refresh_tone_bank" && row["disposition"] == "applied"
+        row["podxt_action"] == "refresh_library" && row["disposition"] == "applied"
     });
     let bank_id = &rows[bank]["operation"];
     assert_eq!(*bank_id, serde_json::to_value(startup_operation).unwrap());
@@ -593,7 +686,7 @@ fn linux_sidebar_uses_one_receiver_from_startup_bank_through_clean_round_trip() 
                 .filter(|row| row["observation"]["stage"] == stage
                     && row["observation"]["outcome"] == outcome)
                 .count(),
-            128
+            299
         );
     }
     assert!(!stored.iter().any(|row| matches!(
@@ -795,9 +888,6 @@ fn paired_linux_startup_and_due_guitar_watch_preserve_clean_normal_sidebar_round
         editor.live.test_ordered_bank = true;
         editor.live.editor.use_scripted_actions(Arc::clone(&steps));
     }
-    let mut startup = recall_source(a, &saved_a);
-    startup.extend([recall_packs(), recall_channel(a)]);
-    expect_action(&steps, None, startup, || Ok(()));
     presence.identified.set(true);
     app.next_detection = Instant::now();
 
@@ -808,18 +898,16 @@ fn paired_linux_startup_and_due_guitar_watch_preserve_clean_normal_sidebar_round
             .iter()
             .find(|entry| entry.family.info().id == "variax")
     }
-    while app.podxt().live.playing_channel() != Some(a) {
+    while !app.podxt().live.connected() || guitar(&app).is_none() {
         render_stage(&ctx, &mut app, vec![]);
         assert!(
             guitar(&app).is_none_or(|entry| !entry.has_session_library()),
-            "the guitar swept during the initial POD tone read"
+            "the guitar swept before PODxt Model Sync"
         );
-        assert!(
-            Instant::now() < deadline,
-            "startup current tone did not finish"
-        );
+        assert!(Instant::now() < deadline, "startup devices did not verify");
         std::thread::yield_now();
     }
+    assert!(app.podxt().live.playing_channel().is_none());
 
     assert!(
         guitar(&app)
@@ -857,6 +945,9 @@ fn paired_linux_startup_and_due_guitar_watch_preserve_clean_normal_sidebar_round
             "the paired POD bank did not complete"
         );
         render_stage(&ctx, &mut app, vec![]);
+        if app.podxt().live.snapshot.complete_tone_bank().is_none() {
+            assert!(!guitar(&app).unwrap().has_session_library());
+        }
         std::thread::yield_now();
     }
     while !guitar(&app).is_some_and(|entry| entry.has_session_library()) {
@@ -1035,9 +1126,6 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
             editor.live.test_ordered_bank = true;
             editor.live.editor.use_scripted_actions(Arc::clone(&steps));
         }
-        let mut current = recall_source(a, &saved_a);
-        current.extend([recall_packs(), recall_channel(a)]);
-        expect_action(&steps, None, current, || Ok(()));
         presence.identified.set(true);
         app.next_detection = Instant::now();
         let deadline = Instant::now() + WAIT;
@@ -1045,18 +1133,7 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
             assert!(Instant::now() < deadline, "POD-only startup did not verify");
             render_stage(&ctx, &mut app, vec![]);
         }
-        // The current-tone read must finish on its script before the
-        // ordered receiver offers the separate stored-tone bank script.
-        let deadline = Instant::now() + WAIT;
-        while app.podxt().live.playing_channel() != Some(a) {
-            assert!(
-                Instant::now() < deadline,
-                "startup current tone did not finish"
-            );
-            render_stage(&ctx, &mut app, vec![]);
-            std::thread::yield_now();
-        }
-        assert!(steps.lock().unwrap().is_empty());
+        assert!(app.podxt().live.playing_channel().is_none());
         ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-shell-variax-download"), true));
         let panel = &app.podxt().live;
         let parent = panel.device.clone().unwrap().attachment;
@@ -1156,7 +1233,7 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
         }
         let setup = companion.fixture_writes();
         let pod_writes = receiver.wire_writes.load(Ordering::Acquire);
-        assert_eq!(pod_writes, 129);
+        assert_eq!(pod_writes, 303);
         assert_ne!(app.variax().fixture_selection(), Some((4, 2)));
         companion.fixture_packet(vec![0xc0, 77]);
         let deadline = Instant::now() + WAIT;

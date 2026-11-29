@@ -67,8 +67,10 @@ pub(super) struct LivePanel {
     historical_library: std::collections::BTreeMap<u16, EditBuffer>,
     historical_bank: Option<(detection::DeviceKey, usize)>,
     historical_addresses: bool,
+    historical_playing: Option<podxt::EditorBuffer>,
     show_values: bool,
-    startup: Option<Startup>,
+    initial_refresh: bool,
+    confirm_refresh: Option<CommandLog>,
     sync_result: Option<Result<(), String>>,
     pub(super) live_editing: bool,
     advanced_edits: bool,
@@ -85,12 +87,6 @@ pub(super) struct LivePanel {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum StagePanel {
     Store,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Startup {
-    Current,
-    Tones,
 }
 
 struct Worker {
@@ -141,6 +137,7 @@ struct Snapshot {
     library: std::collections::BTreeMap<u16, EditBuffer>,
     library_count: Option<usize>,
     library_save_baseline: u64,
+    refresh_selection: Option<(Location, Option<EditBuffer>)>,
     recall_bank: Option<Arc<recall_cache::Bank>>,
     packs: Option<Packs>,
     globals: Option<GlobalValues>,
@@ -172,6 +169,9 @@ impl Snapshot {
                 if let Some(count) = &mut self.library_count {
                     *count = self.library.len();
                 }
+            }
+            ReadUpdate::RefreshSelection { channel, edited } => {
+                self.refresh_selection = Some((channel, edited));
             }
             ReadUpdate::Packs(packs) => self.packs = Some(packs),
             ReadUpdate::Globals(values) => self.globals = Some(values),
@@ -226,7 +226,10 @@ impl Snapshot {
 }
 
 fn requires_library(command: ReadCommand) -> bool {
-    matches!(command, ReadCommand::Library | ReadCommand::ToneBank)
+    matches!(
+        command,
+        ReadCommand::Library | ReadCommand::ToneBank | ReadCommand::Refresh { .. }
+    )
 }
 
 fn platform_available() -> bool {
@@ -545,7 +548,7 @@ fn platform_read(
 fn library_total(command: ReadCommand) -> usize {
     match command {
         ReadCommand::ToneBank => usize::from(BankKind::Tones.size()),
-        ReadCommand::Library => BankKind::ALL
+        ReadCommand::Library | ReadCommand::Refresh { .. } => BankKind::ALL
             .into_iter()
             .map(|bank| usize::from(bank.size()))
             .sum(),
@@ -615,7 +618,7 @@ impl LivePanel {
             self.editor.reply_pending = Arc::clone(&tab.device.podxt_reply_pending);
         }
         let previous_device = std::mem::replace(&mut self.device, key.cloned());
-        self.startup = self.device.as_ref().map(|_| Startup::Current);
+        self.initial_refresh = self.device.is_some();
         self.sync_result = None;
         self.live_editing = false;
         self.live_since = None;
@@ -627,6 +630,15 @@ impl LivePanel {
         self.editor.set_live(false);
         let mut previous = std::mem::take(&mut self.snapshot);
         if let Some((device, count)) = previous_device.zip(previous.complete_tone_bank()) {
+            self.historical_playing =
+                previous
+                    .channel
+                    .zip(previous.tone.clone())
+                    .map(|(channel, tone)| podxt::EditorBuffer {
+                        channel,
+                        tone,
+                        packs: previous.packs.unwrap_or(Packs(0)),
+                    });
             self.historical_library = std::mem::take(&mut previous.library);
             self.historical_bank = Some((device, count));
         } else if self.historical_bank.is_none() {
@@ -639,10 +651,23 @@ impl LivePanel {
             self.snapshot.library_count = Some(*count);
             self.historical_bank = None;
         }
-        // A known return restores the address list only. Cached tone proof
-        // belongs to the earlier receiver and never crosses a generation.
+        // A known return keeps its prior display. Cached tone proof belongs
+        // to the earlier receiver and never crosses a generation.
         self.historical_addresses = self.historical_bank.is_some()
             && verified.is_some_and(|tab| tab.reuses_session_library());
+        if self.snapshot.complete_tone_bank().is_some() || self.historical_addresses {
+            self.initial_refresh = false;
+            if let Some(buffer) = self.historical_playing.as_ref().cloned() {
+                self.update_playing(buffer);
+                // The earlier receiver's playing record is useful for display only.
+                self.editor.invalidate_follow_selection();
+                self.live_editing = std::mem::take(&mut self.resume_live);
+                if self.live_editing {
+                    self.live_since = Some(Instant::now());
+                    self.editor.set_live(true);
+                }
+            }
+        }
         if self.editor.has_pending() {
             self.snapshot.tone = previous.tone;
             self.snapshot.channel = previous.channel;
@@ -706,7 +731,9 @@ impl LivePanel {
 
     pub(super) fn cancel(&mut self) {
         self.cancel_queued_recalls();
-        self.startup = None;
+        if let Some(log) = self.confirm_refresh.take() {
+            log.finish(Disposition::Cancelled);
+        }
         self.resume_live = false;
         self.cancel_pending_follow();
         self.clear_follow_notices();
@@ -720,6 +747,17 @@ impl LivePanel {
 
     fn start(&mut self, command: ReadCommand, ctx: &egui::Context, input: PodxtCommandInput) {
         let log = CommandLog::begin(ctx, diagnostics::read_action(command)).with_input(input);
+        let command = if matches!(command, ReadCommand::Refresh { .. }) {
+            if self.editor.draft_counts().0 != 0 || self.locker.dirty() || self.editor.has_pending()
+            {
+                log.record(Disposition::Queued);
+                self.confirm_refresh = Some(log);
+                return;
+            }
+            self.refresh_command()
+        } else {
+            command
+        };
         if let Err(error) = self.queue_read(command, ctx, false, &log) {
             self.message = Some(error);
         }
@@ -764,6 +802,7 @@ impl LivePanel {
         previous.tuner_mode = false;
         if requires_library(command) {
             previous.library_count = None;
+            previous.refresh_selection = None;
             previous.library_save_baseline = self.save_ingress.revision();
         }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -842,8 +881,10 @@ impl LivePanel {
                                             )
                                         })?;
                                         let mut captured = captured.lock().expect("snapshot mutex");
-                                        captured.recall_bank =
-                                            bank.and_then(|bank| bank.finish(&captured));
+                                        if !pending.load(Ordering::Acquire) {
+                                            captured.recall_bank =
+                                                bank.and_then(|bank| bank.finish(&captured));
+                                        }
                                         use detection::ordered::AfterExchange;
                                         Ok(if captured.recall_bank.is_some() {
                                             AfterExchange::Retain(())
@@ -903,15 +944,10 @@ impl LivePanel {
             && (!requires_library(command) || !hardware_gates::is_locked(Gate::FullBackupRead))
     }
 
-    fn next_startup(&mut self) -> Option<Startup> {
-        if self.busy() || !self.device_ready() {
-            return None;
+    fn refresh_command(&self) -> ReadCommand {
+        ReadCommand::Refresh {
+            initial: self.initial_refresh,
         }
-        let request = self.startup.take()?;
-        if request == Startup::Current && !self.has_session_library() {
-            self.startup = Some(Startup::Tones);
-        }
-        Some(request)
     }
 
     pub(super) fn has_session_library(&self) -> bool {
@@ -922,19 +958,19 @@ impl LivePanel {
         if let Some(reason) = self.pending_reply_message() {
             return SyncAdmission::Blocked(reason);
         }
-        if self.busy() || self.startup == Some(Startup::Current) {
+        if self.busy() {
             return SyncAdmission::Busy;
         }
         if self.snapshot.complete_tone_bank().is_some() {
             return SyncAdmission::Complete;
         }
-        if !self.admitted(ReadCommand::ToneBank) {
+        if !self.admitted(self.refresh_command()) {
             return SyncAdmission::Unavailable(
                 "PODxt library download is unavailable in this build.",
             );
         }
         SyncAdmission::Ready(
-            library_total(ReadCommand::ToneBank)
+            library_total(self.refresh_command())
                 .try_into()
                 .expect("PODxt tones"),
         )
@@ -945,14 +981,13 @@ impl LivePanel {
         ctx: &egui::Context,
         trace: &TraceOperation,
     ) -> Result<(), String> {
-        self.startup = None;
         self.sync_result = None;
         let log = CommandLog {
             operation: trace.clone(),
-            action: PodxtAction::RefreshToneBank,
+            action: PodxtAction::RefreshLibrary,
             input: None,
         };
-        self.queue_read(ReadCommand::ToneBank, ctx, true, &log)
+        self.queue_read(self.refresh_command(), ctx, true, &log)
     }
 
     pub(super) fn connection_sync_update(&mut self) -> Option<SyncUpdate> {
@@ -1167,9 +1202,7 @@ impl LivePanel {
             && !self.editor.busy()
             && self.worker.is_none()
             && !self.store.busy()
-            && (self.startup.is_none()
-                || self.startup == Some(Startup::Tones)
-                    && hardware_gates::is_locked(Gate::FullBackupRead))
+            && (!self.initial_refresh || hardware_gates::is_locked(Gate::FullBackupRead))
             && !hardware_gates::is_locked(Gate::CurrentSettingsRead);
         if eligible || !self.live_editing {
             let mut incoming = self.save_ingress.take_follow();
@@ -1343,7 +1376,7 @@ impl LivePanel {
         ) {
             let buffer = buffer.clone();
             self.accept_editor_read(buffer, ctx);
-        } else if !self.editor.busy() && self.startup != Some(Startup::Current) {
+        } else if !self.editor.busy() && !self.initial_refresh {
             self.resume_live = false;
         }
         if !self.busy()
@@ -1353,12 +1386,6 @@ impl LivePanel {
             self.start_recall(slot, ctx, log);
         }
         let Some(worker) = &self.worker else {
-            // The shell owns ToneBank admission and Retry. Keep the current
-            // tone's existing editor read and its separate gate.
-            if self.startup == Some(Startup::Current) && self.next_startup().is_some() {
-                self.refresh_current(ctx);
-                ctx.request_repaint();
-            }
             return;
         };
         if self.device.as_ref() == Some(&worker.device)
@@ -1397,7 +1424,6 @@ impl LivePanel {
             if let Some(log) = &worker.log {
                 log.finish(Disposition::Cancelled);
             }
-            return;
         } else if requires_library(command) {
             let cancelled = stopped && (result.is_ok() || tuner::read_cancelled(&result));
             let result = if stopped {
@@ -1419,12 +1445,16 @@ impl LivePanel {
                         "A PODxt save superseded this library read. Read the library again.".into(),
                     );
                 }
-                if command == ReadCommand::Library {
+                if matches!(command, ReadCommand::Library | ReadCommand::Refresh { .. }) {
                     self.snapshot.library.clear();
                 }
                 self.snapshot.library.append(&mut captured.library);
                 self.snapshot.library_count = Some(count);
                 self.snapshot.recall_bank = captured.recall_bank.take();
+                if let ReadCommand::Refresh { initial } = command {
+                    self.accept_refresh(&mut captured, initial, worker.acquired.is_some(), ctx);
+                    self.initial_refresh = false;
+                }
                 Ok(())
             });
             if let Some(log) = &worker.log {
@@ -1438,6 +1468,12 @@ impl LivePanel {
                 self.sync_result = Some(result.clone());
             }
             self.message = Some(match result {
+                Ok(())
+                    if matches!(command, ReadCommand::Refresh { .. })
+                        && self.snapshot.warning.is_some() =>
+                {
+                    self.snapshot.warning.clone().expect("refresh warning")
+                }
                 Ok(()) => format!("Library read complete. {count} entries."),
                 Err(error) => error,
             });
@@ -1450,9 +1486,47 @@ impl LivePanel {
                 Err(error) => error,
             });
         }
-        if !self.device_ready() {
-            self.startup = None;
+    }
+
+    fn accept_refresh(
+        &mut self,
+        captured: &mut Snapshot,
+        initial: bool,
+        managed: bool,
+        ctx: &egui::Context,
+    ) {
+        self.snapshot.packs = captured.packs;
+        self.snapshot.warning = captured.warning.take();
+        if !managed {
+            self.editor.discard_attached_drafts();
+            self.editor.discard_staged();
+            if self.locker.dirty() {
+                self.locker.discard(&mut self.store);
+            }
         }
+        let selection = if initial {
+            captured.refresh_selection.take()
+        } else {
+            self.snapshot.channel.map(|channel| (channel, None))
+        };
+        if let Some((channel, edited)) = selection
+            && let Some(saved) = self.snapshot.library.get(&channel.address()).cloned()
+        {
+            let buffer = podxt::EditorBuffer {
+                channel,
+                tone: saved,
+                packs: captured.packs.unwrap_or(Packs(0)),
+            };
+            let edited = edited
+                .as_ref()
+                .map(|edited| buffer.tone.with_refreshed_models(edited));
+            if !self.editor.has_pending() {
+                let updated = self.editor.accept_library_refresh(buffer, edited);
+                self.accept_editor_read(updated, ctx);
+            }
+            self.reveal_playing |= initial;
+        }
+        self.resume_live = false;
     }
 
     pub(super) fn connected(&self) -> bool {
@@ -1567,11 +1641,52 @@ impl LivePanel {
         self.historical_library.get(&slot.address())
     }
 
+    fn refresh_button(&mut self, ui: &mut egui::Ui, enabled: bool) {
+        let command = self.refresh_command();
+        let button = ui
+            .add_enabled(
+                enabled && self.admitted(command) && !self.locker.syncing(),
+                egui::Button::new("Refresh"),
+            )
+            .on_hover_text(
+                "Reload the stored tones, amp setups and FX setups from the PODxt Live.",
+            );
+        if let Some(input) = diagnostics::click_input(&button) {
+            self.start(command, ui.ctx(), input.into());
+        }
+        if self.confirm_refresh.is_some() {
+            let response = egui::Modal::new(egui::Id::new("podxt-refresh-overwrite"))
+                .show(ui.ctx(), |ui| {
+                    ui.heading("Overwrite");
+                    ui.label("This will overwrite all modified tones with the content of the PODxt Live. Are you sure you want to continue?");
+                    ui.horizontal(|ui| {
+                        if ui.button("Yes").podxt_clicked(PodxtAction::RefreshLibrary)
+                            && let Some(log) = self.confirm_refresh.take()
+                            && let Err(error) = self.queue_read(self.refresh_command(), ui.ctx(), false, &log)
+                        {
+                            self.message = Some(error);
+                        }
+                        if ui.button("No").podxt_cancelled(PodxtAction::RefreshLibrary)
+                            && let Some(log) = self.confirm_refresh.take()
+                        {
+                            log.finish(Disposition::Cancelled);
+                        }
+                    });
+                });
+            if response.should_close()
+                && let Some(log) = self.confirm_refresh.take()
+            {
+                log.finish(Disposition::Cancelled);
+            }
+        }
+    }
+
     fn can_refresh_current(&self) -> bool {
         !self.busy() && self.device_ready() && self.editor.can_get()
     }
 
-    pub(super) fn refresh_current(&mut self, ctx: &egui::Context) {
+    #[cfg(test)]
+    fn refresh_current(&mut self, ctx: &egui::Context) {
         let log = self.editor.command_log(PodxtAction::ReadStartupTone);
         self.refresh_current_logged(ctx, log);
     }
@@ -1981,6 +2096,9 @@ impl LivePanel {
         editor_tone: Option<&pod_preset::PodTone>,
     ) -> Option<super::locker::Document> {
         let ready = self.device_ready();
+        if self.connected() {
+            self.refresh_button(ui, ready && !self.busy());
+        }
         let idle = !self.busy() && !self.editor.has_pending();
         let actions = self.locker.show(
             ui,
@@ -2008,11 +2126,16 @@ impl LivePanel {
             );
         }
         if let Some(worker) = &self.worker
-            && worker.command == ReadCommand::Library
+            && requires_library(worker.command)
         {
             let count = worker.library_progress().unwrap_or(0);
             let total = library_total(worker.command);
-            ui.weak(format!("Reading full library · {count}/{total}"));
+            let label = if matches!(worker.command, ReadCommand::Refresh { .. }) {
+                "Refreshing library"
+            } else {
+                "Reading full library"
+            };
+            ui.weak(format!("{label} · {count}/{total}"));
             if ui
                 .add_enabled(
                     !worker.stop.load(Ordering::Acquire),
@@ -2153,9 +2276,7 @@ impl LivePanel {
                 if let Some(input) = diagnostics::click_input(&button) {
                     let action = match worker.command {
                         ReadCommand::Tuner => PodxtAction::StopTuner,
-                        ReadCommand::Library | ReadCommand::ToneBank => {
-                            PodxtAction::CancelLibraryRead
-                        }
+                        command if requires_library(command) => PodxtAction::CancelLibraryRead,
                         _ => PodxtAction::CancelDiagnosticRead,
                     };
                     worker.cancel_action(action, Some(input.into()));

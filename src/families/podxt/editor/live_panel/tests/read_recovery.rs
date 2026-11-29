@@ -614,7 +614,10 @@ fn tab_close_and_reopen_keep_quarantine_until_a_new_verified_attachment() {
     assert_eq!(live.device.as_ref(), Some(&key));
     assert!(Arc::ptr_eq(&live.editor.reply_pending, &pending));
     assert!(!live.device_ready());
-    assert_eq!(live.next_startup(), None);
+    assert!(matches!(
+        live.connection_sync_admission(),
+        SyncAdmission::Blocked(_)
+    ));
     assert!(text.contains(PENDING_REPLY));
     assert!(!text.contains("Reading the playing tone…"));
 

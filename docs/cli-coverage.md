@@ -806,6 +806,8 @@ variax-workbench device download variax --recover-driver --yes
 variax-workbench device download podxt --tone-bank --yes --output channels.l6c
 variax-workbench device download podxt --library --yes --output library.l6b
 variax-workbench device download podxt --startup-tone --yes --output current.l6t
+variax-workbench device download podxt --startup-refresh --yes --output saved.l6b --edited-output playing.l6t
+variax-workbench device download podxt --refresh --yes --output refreshed.l6b
 ```
 
 - Supply `--yes` for the selected read and `--unit ID` from `device list`
@@ -822,7 +824,13 @@ variax-workbench device download podxt --startup-tone --yes --output current.l6t
   `--recover-driver` is explicit consent to recover an unbound Linux guitar
   interface before verification. Get Edit Buffer is available on Linux.
 - The PODxt editor reads the playing tone and its channel and packs with
-  `--startup-tone`. The default PODxt download refreshes 128 saved channels
+  `--startup-tone`. The PODxt editor's initial refresh is `--startup-refresh`,
+  and its manual refresh is `--refresh`. Both refresh modes read installed
+  packs and all 299 stored tones and setups. The initial mode selects the
+  playing channel from the post-refresh globals and reads the working buffer
+  only when the edited flag is set. `--edited-output` saves that copy separately
+  if the device provides it. The bundle keeps the stored slot. The default
+  legacy PODxt download reads 128 saved channels
   as a collection. `--library` reads all 299 tones and setups in device order
   into a fixed bank. Reconnect the PODxt before retrying if a reply may still
   be pending.

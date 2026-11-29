@@ -167,6 +167,8 @@ fn sidebar_replacement_rejects_old_attachment_proof() {
     presence.attached.set(true);
     app.next_detection = Instant::now();
     render_stage(&ctx, &mut app, vec![]);
+    app.podxt_mut().live.resume_live = true;
+    app.podxt_mut().live.refresh_current(&ctx);
     finish_action(&ctx, &mut app, &steps);
     let panel = &mut app.podxt_mut().live;
     assert_ne!(panel.device, old);

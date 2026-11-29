@@ -35,7 +35,9 @@ pub(in crate::cli_device) struct Completed {
 impl Kind {
     fn profile(self) -> ProductProfile {
         match self {
-            Self::ToneBank | Self::PodxtLibrary | Self::StartupTone => ProductProfile::PodxtLive,
+            Self::ToneBank | Self::PodxtLibrary | Self::PodxtRefresh { .. } | Self::StartupTone => {
+                ProductProfile::PodxtLive
+            }
             _ => ProductProfile::Variax600,
         }
     }
@@ -47,7 +49,9 @@ impl Kind {
         }
         match self {
             Self::VariaxLibrary => gates.extend([Gate::FullBackupRead, Gate::StoreRestore]),
-            Self::ToneBank | Self::PodxtLibrary => gates.push(Gate::FullBackupRead),
+            Self::ToneBank | Self::PodxtLibrary | Self::PodxtRefresh { .. } => {
+                gates.push(Gate::FullBackupRead)
+            }
             Self::EditBuffer | Self::RecoverDriver if !cfg!(target_os = "linux") => {
                 return Err(Failure::refused(VARIAX_EDITOR_REQUIRES_LINUX));
             }
@@ -62,7 +66,9 @@ impl Kind {
     fn total(self) -> usize {
         match self {
             Self::VariaxLibrary => variax::Preset::all().count(),
-            Self::PodxtLibrary => podxt::Location::all(&BankKind::ALL).count(),
+            Self::PodxtLibrary | Self::PodxtRefresh { .. } => {
+                podxt::Location::all(&BankKind::ALL).count()
+            }
             Self::ToneBank => usize::from(BankKind::Tones.size()),
             _ => 1,
         }
@@ -86,6 +92,7 @@ impl Kind {
             _ => trace.podxt_command(
                 match self {
                     Self::ToneBank => PodxtAction::RefreshToneBank,
+                    Self::PodxtRefresh { .. } => PodxtAction::RefreshLibrary,
                     Self::PodxtLibrary => PodxtAction::ReadLibrary,
                     _ => PodxtAction::ReadStartupTone,
                 },
@@ -99,6 +106,12 @@ impl Kind {
 impl GatePolicy for Kind {
     fn allows(&self, operation: Operation) -> bool {
         let gate = match (*self, operation) {
+            (Self::PodxtRefresh { initial }, _) => {
+                return crate::device_stream::PodxtEditorReadPolicy(ReadCommand::Refresh {
+                    initial,
+                })
+                .allows(operation);
+            }
             (Self::StartupTone, _) => return PodxtEditorRead.allows(operation),
             (Self::ToneBank | Self::PodxtLibrary, Operation::PodxtIdentity) => {
                 Gate::CurrentSettingsRead
@@ -207,7 +220,10 @@ pub(in crate::cli_device) fn run<B: Backend>(
     match capture {
         Ok(download) => {
             let outcome = match kind {
-                Kind::VariaxLibrary | Kind::PodxtLibrary | Kind::ToneBank => Outcome::FreshLibrary,
+                Kind::VariaxLibrary
+                | Kind::PodxtLibrary
+                | Kind::ToneBank
+                | Kind::PodxtRefresh { .. } => Outcome::FreshLibrary,
                 _ => Outcome::Verified,
             };
             trace.connection(route, ConnectionStage::Publication, outcome);
@@ -247,7 +263,10 @@ pub(in crate::cli_device) fn run<B: Backend>(
                 if kind == Kind::EditBuffer {
                     shell(trace, ShellAction::CancelEditorRead, disposition);
                 }
-                if matches!(kind, Kind::ToneBank | Kind::PodxtLibrary) {
+                if matches!(
+                    kind,
+                    Kind::ToneBank | Kind::PodxtLibrary | Kind::PodxtRefresh { .. }
+                ) {
                     trace.podxt_command(
                         PodxtAction::CancelLibraryRead,
                         PodxtCommandInput::Cli,
@@ -579,9 +598,9 @@ impl Link for ObserveLink<'_> {
                     variax::decode_follow_event(&event),
                     Some(FollowUpdate::Disconnected)
                 ),
-                Kind::ToneBank | Kind::PodxtLibrary => matches!(&event,
+                Kind::ToneBank | Kind::PodxtLibrary | Kind::PodxtRefresh { .. } => matches!(&event,
                     Event::Sysex(bytes) if podxt::save_notification(bytes).is_some_and(|slot|
-                        self.kind == Kind::PodxtLibrary || slot.kind() == BankKind::Tones)),
+                        self.kind != Kind::ToneBank || slot.kind() == BankKind::Tones)),
                 _ => false,
             };
         }
@@ -655,6 +674,7 @@ fn read_variax<L: Link>(
     Ok(Download {
         family: DeviceFamily::VariaxWorkbench,
         bytes: bundle.as_bytes().to_vec(),
+        edited_tone: None,
         selection: Some((usize::from(to.bank()), usize::from(to.slot()))),
     })
 }
@@ -674,6 +694,7 @@ fn read_edit_buffer<L: Link>(
         family: DeviceFamily::VariaxWorkbench,
         bytes: model.as_bytes().to_vec(),
         selection: None,
+        edited_tone: None,
     })
 }
 
@@ -684,8 +705,11 @@ fn read_podxt<L: Link>(
     outstanding: &mut bool,
     mut entry: impl FnMut(),
 ) -> Result<Download, Failure> {
-    let tone =
-        |dump, bank| podxt_tone_from_dump(dump, bank).map_err(|error| incomplete(error.detail()));
+    let tone = |dump: &podxt::EditBuffer, bank| {
+        podxt_tone_from_dump(dump, bank).map_err(|error| incomplete(error.detail()))
+    };
+    let mut selection = None;
+    let mut edited_tone = None;
     let bytes = if kind == Kind::StartupTone {
         let current = podxt::get_editor_buffer_tracking_reply(session, stopping, outstanding)
             .map_err(incomplete)?;
@@ -698,15 +722,22 @@ fn read_podxt<L: Link>(
             &BankKind::ALL[..]
         };
         let mut stored = Vec::new();
-        let command = if kind == Kind::ToneBank {
-            ReadCommand::ToneBank
-        } else {
-            ReadCommand::Library
+        let command = match kind {
+            Kind::ToneBank => ReadCommand::ToneBank,
+            Kind::PodxtRefresh { initial } => ReadCommand::Refresh { initial },
+            _ => ReadCommand::Library,
         };
+        let mut playing = None;
         podxt::read_live_tracking_reply(session, command, stopping, outstanding, |update| {
-            if let ReadUpdate::Stored(tone) = update {
-                stored.push(tone);
-                entry();
+            match update {
+                ReadUpdate::Stored(tone) => {
+                    stored.push(tone);
+                    entry();
+                }
+                ReadUpdate::RefreshSelection { channel, edited } => {
+                    playing = Some((channel, edited));
+                }
+                _ => {}
             }
         })
         .map_err(incomplete)?;
@@ -719,6 +750,14 @@ fn read_podxt<L: Link>(
                 "The PODxt library did not contain every expected slot in order.",
             ));
         }
+        if let Some((channel, edited)) = playing {
+            let index = usize::from(channel.index());
+            selection = Some((0, index));
+            if let Some(edited) = edited {
+                let merged = stored[index].tone.with_refreshed_models(&edited);
+                edited_tone = Some(tone(&merged, BankKind::Tones)?.as_bytes().to_vec());
+            }
+        }
         let mut files: Vec<(&str, Vec<PodTone>)> = Vec::new();
         let mut stored = stored.iter();
         for bank in banks {
@@ -729,7 +768,7 @@ fn read_podxt<L: Link>(
                 .collect::<Result<_, _>>()?;
             files.push((bank.name(), entries));
         }
-        pod_bundle_from_tones(kind == Kind::PodxtLibrary, &files)
+        pod_bundle_from_tones(kind != Kind::ToneBank, &files)
             .map_err(|error| incomplete(error.detail()))?
             .as_bytes()
             .to_vec()
@@ -737,6 +776,7 @@ fn read_podxt<L: Link>(
     Ok(Download {
         family: DeviceFamily::PodXt,
         bytes,
-        selection: None,
+        selection,
+        edited_tone,
     })
 }

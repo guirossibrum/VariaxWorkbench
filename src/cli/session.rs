@@ -810,6 +810,7 @@ mod download_tests {
         session.captures.insert(
             1,
             Download {
+                edited_tone: None,
                 family: DeviceFamily::VariaxWorkbench,
                 bytes,
                 selection: None,

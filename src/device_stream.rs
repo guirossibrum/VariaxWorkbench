@@ -32,16 +32,24 @@ impl GatePolicy for PodxtEditorReadPolicy {
         match operation {
             Operation::PodxtIdentity => !hardware_gates::is_locked(Gate::CurrentSettingsRead),
             Operation::PodxtRead => {
-                matches!(self.0, ReadCommand::Current | ReadCommand::Follow)
-                    && !hardware_gates::is_locked(Gate::CurrentSettingsRead)
+                matches!(
+                    self.0,
+                    ReadCommand::Current
+                        | ReadCommand::Follow
+                        | ReadCommand::Refresh { initial: true }
+                ) && !hardware_gates::is_locked(Gate::CurrentSettingsRead)
             }
             Operation::PodxtPackQuery => {
-                self.0 == ReadCommand::Packs
+                matches!(self.0, ReadCommand::Packs | ReadCommand::Refresh { .. })
                     && !hardware_gates::is_locked(Gate::CurrentSettingsRead)
             }
             Operation::PodxtGlobalRead => {
-                matches!(self.0, ReadCommand::Globals | ReadCommand::Tuner)
-                    && !hardware_gates::is_locked(Gate::CurrentSettingsRead)
+                matches!(
+                    self.0,
+                    ReadCommand::Globals
+                        | ReadCommand::Tuner
+                        | ReadCommand::Refresh { initial: true }
+                ) && !hardware_gates::is_locked(Gate::CurrentSettingsRead)
             }
             Operation::PodxtTunerMode => {
                 self.0 == ReadCommand::Tuner
@@ -50,7 +58,10 @@ impl GatePolicy for PodxtEditorReadPolicy {
             Operation::PodxtLibraryRead => {
                 matches!(
                     self.0,
-                    ReadCommand::Library | ReadCommand::ToneBank | ReadCommand::Follow
+                    ReadCommand::Library
+                        | ReadCommand::ToneBank
+                        | ReadCommand::Follow
+                        | ReadCommand::Refresh { .. }
                 ) && !hardware_gates::is_locked(Gate::FullBackupRead)
             }
             _ => false,

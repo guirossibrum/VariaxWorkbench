@@ -249,7 +249,10 @@ fn pod_event(update: ReadUpdate) -> Option<Event> {
             label: channel.label(),
         },
         ReadUpdate::FollowWarning(detail) => Event::Warning { detail },
-        ReadUpdate::LibraryStarted | ReadUpdate::Packs(_) | ReadUpdate::Globals(_) => return None,
+        ReadUpdate::LibraryStarted
+        | ReadUpdate::RefreshSelection { .. }
+        | ReadUpdate::Packs(_)
+        | ReadUpdate::Globals(_) => return None,
     })
 }
 

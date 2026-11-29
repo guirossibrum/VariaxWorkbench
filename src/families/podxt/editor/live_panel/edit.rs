@@ -871,6 +871,33 @@ impl LiveEditor {
         self.needs_get = true;
     }
 
+    pub(super) fn discard_attached_drafts(&mut self) {
+        self.drafts.attached.clear();
+    }
+
+    pub(super) fn accept_library_refresh(
+        &mut self,
+        saved: EditorBuffer,
+        edited: Option<EditBuffer>,
+    ) -> EditorBuffer {
+        self.accept_follow(saved.clone());
+        let active = self.session.as_mut().expect("refreshed editor session");
+        active.original = saved;
+        if let Some(tone) = edited {
+            if let Ok(payload) = TonePayload::from_dump(&tone) {
+                self.drafts.attached.insert(
+                    active.current.channel.address(),
+                    SessionDraft {
+                        payload,
+                        imported: true,
+                    },
+                );
+            }
+            active.current.tone = tone;
+        }
+        active.current.clone()
+    }
+
     pub(super) fn accept_follow_edit(&mut self, buffer: EditorBuffer, affects_sync: bool) {
         if affects_sync
             && let Some(active) = &self.session
