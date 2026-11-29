@@ -385,7 +385,11 @@ impl PodxtEditor {
         self.request_stage_document_logged(bytes, StageSource::File, None, Some(log));
     }
 
-    pub(super) fn open_locker_document(&mut self, document: locker::Document) {
+    pub(super) fn open_locker_document(
+        &mut self,
+        document: locker::Document,
+        #[cfg(feature = "usb")] ctx: &egui::Context,
+    ) {
         let (source, bytes, path, log) = match document {
             locker::Document::File(path, bytes, log) => (StageSource::File, bytes, Some(path), log),
             locker::Document::LibraryTone(tone, log) => {
@@ -400,6 +404,11 @@ impl PodxtEditor {
             #[cfg(feature = "usb")]
             locker::Document::Device(slot, tone, log) => {
                 (StageSource::DeviceCopy(slot), tone.into_bytes(), None, log)
+            }
+            #[cfg(feature = "usb")]
+            locker::Document::ApplySetup { tone, log, .. } => {
+                self.apply_locker_setup(ctx, tone, log);
+                return;
             }
         };
         self.request_stage_document_logged(bytes, source, path, Some(log));

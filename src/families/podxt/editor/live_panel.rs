@@ -1056,7 +1056,12 @@ impl LivePanel {
         if let Some((slot, current)) = self.patch_models.take()
             && slot == buffer.channel
             && let Ok(payload) = podxt::TonePayload::from_dump(&buffer.tone)
-            && let Ok(updated) = variax_workbench::podxt_edit_buffer::merge(&current, &payload)
+            && let Ok(updated) =
+                if variax_workbench::podxt_edit_buffer::encode(&current).as_ref() == Ok(&payload) {
+                    Ok(current)
+                } else {
+                    variax_workbench::podxt_edit_buffer::merge(&current, &payload)
+                }
         {
             self.patch_models = Some((slot, updated));
         }
@@ -1620,6 +1625,13 @@ impl LivePanel {
             .editor
             .stage_payload(edit_dump.as_ref().unwrap_or(dump))
             .ok_or_else(|| format!("{} · The edit buffer could not be decoded.", dump.name()))?;
+        let packs = self.snapshot.packs.map_or(0, |packs| packs.0);
+        if let Some(local) = local
+            && let Some(edit_dump) = &edit_dump
+            && podxt::TonePayload::from_dump(edit_dump)?.as_bytes() == &payload
+        {
+            return Ok(Some((local.clone(), packs)));
+        }
         let decoded =
             pod_preset::PodTone::from_podxt_payload(&payload, pod_preset::ContainerKind::L6pa)
                 .map_err(|error| format!("{} · {}", dump.name(), error.detail()))?;
@@ -1629,7 +1641,7 @@ impl LivePanel {
                 .map_err(|error| error.detail())?,
             None => decoded,
         };
-        Ok(Some((tone, self.snapshot.packs.map_or(0, |packs| packs.0))))
+        Ok(Some((tone, packs)))
     }
 
     pub(super) fn stage_footer(&self) -> &str {

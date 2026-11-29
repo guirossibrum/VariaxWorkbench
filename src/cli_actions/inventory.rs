@@ -348,6 +348,7 @@ gui_inventory! {
         SendCurrentPatchTo,
         SaveAmpSetup,
         SaveFxSetup,
+        ApplyLockerSetup,
         ConfirmPatchTransfer,
         CancelPatchTransfer,
         ConfirmAmpOverwrite,

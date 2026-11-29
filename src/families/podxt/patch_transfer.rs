@@ -112,8 +112,6 @@ pub fn plan(
             let payload = edit_buffer::encode(&tone)?;
             Ok(Change::Current { tone, payload })
         }
-        // Locker integration point for SetPatchData's file-only metadata.
-        // Its current draft representation carries just the Sync payload.
         Action::Send => Ok(Change::Slot(current.clone())),
         Action::SaveAmp | Action::SaveFx => {
             let mut setup = models(cached, current)?;
@@ -131,6 +129,29 @@ pub fn plan(
             Ok(Change::Slot(setup))
         }
     }
+}
+
+pub struct SetupApplication {
+    pub tone: PodTone,
+    pub payload: TonePayload,
+    pub unavailable_models: Vec<&'static str>,
+}
+
+pub fn apply_librarian_setup(
+    current: &PodTone,
+    mut setup: PodTone,
+    packs: Option<podxt::Packs>,
+) -> Result<SetupApplication, String> {
+    let unavailable_models = edit_buffer::check_installed_models(&mut setup, packs)?;
+    let tone = current
+        .with_librarian_setup(&setup)
+        .map_err(|error| error.detail())?;
+    let payload = edit_buffer::encode(&tone)?;
+    Ok(SetupApplication {
+        tone,
+        payload,
+        unavailable_models,
+    })
 }
 
 pub fn buffer_admission() -> Result<(), String> {

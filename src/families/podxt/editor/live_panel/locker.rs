@@ -332,23 +332,10 @@ impl Locker {
                     if slot.kind() == BankKind::Tones {
                         action.audition = Some((slot, raise));
                     } else {
-                        let command = if raise {
-                            PodxtAction::OpenDeviceCopy
-                        } else {
-                            PodxtAction::AuditionDeviceCopy
-                        };
-                        let log = diagnostics::CommandLog::begin(columns[1].ctx(), command)
+                        let log = CommandLog::begin(columns[1].ctx(), PodxtAction::ApplyLockerSetup)
                             .with_input(PodxtCommandInput::Pointer);
-                        match self
-                            .payload(slot, snapshot)
-                            .and_then(|payload| decode(&payload, slot))
-                        {
-                            Ok(tone) => action.open = Some(Document::Device(slot, tone, log)),
-                            Err(error) => {
-                                log.result(false);
-                                self.status = error;
-                            }
-                        }
+                        log.record(Disposition::Accepted);
+                        action.open = self.setup_action(slot, snapshot, raise, log);
                     }
                 }
             });
@@ -638,6 +625,23 @@ impl Locker {
         }
     }
 
+    fn setup_action(
+        &mut self,
+        slot: Location,
+        snapshot: &Snapshot,
+        raise_editor: bool,
+        log: CommandLog,
+    ) -> Option<Document> {
+        match self.tone(slot, snapshot) {
+            Ok(tone) => Some(Document::ApplySetup { tone, raise_editor, log }),
+            Err(error) => {
+                self.status = error;
+                log.result(false);
+                None
+            }
+        }
+    }
+
     fn selection(
         &mut self,
         ui: &mut egui::Ui,
@@ -661,6 +665,13 @@ impl Locker {
             pod_variax_link(payload.as_bytes()).label
         ));
         ui.horizontal_wrapped(|ui| {
+            if slot.kind() != BankKind::Tones
+                && let Some(log) = ui
+                    .button("Apply setup to current tone")
+                    .podxt_command(PodxtAction::ApplyLockerSetup)
+            {
+                action.open = self.setup_action(slot, snapshot, true, log);
+            }
             if let Some(log) = ui
                 .button("Open PODxt copy in editor")
                 .podxt_command(PodxtAction::OpenDeviceCopy)

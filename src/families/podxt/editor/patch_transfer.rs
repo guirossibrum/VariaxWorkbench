@@ -28,6 +28,7 @@ enum Completion {
         device: bool,
         tone: Box<pod_preset::PodTone>,
         payload: TonePayload,
+        unavailable_models: Vec<&'static str>,
     },
     Flash {
         slot: Location,
@@ -42,6 +43,46 @@ impl TargetedTransfers {
 }
 
 impl PodxtEditor {
+    pub(super) fn apply_locker_setup(
+        &mut self,
+        ctx: &egui::Context,
+        setup: pod_preset::PodTone,
+        log: CommandLog,
+    ) {
+        if let Err(error) = transfer::buffer_admission() {
+            log.finish(Disposition::Blocked);
+            self.live.patch_error(error);
+            return;
+        }
+        let result = (|| {
+            if self.edit_buffer.pending()
+                || self.targeted_transfers.pending()
+                || !self.live.can_exchange_patch()
+            {
+                return Err("The PODxt Live is busy or unavailable.".into());
+            }
+            let device = self.stage_is_current();
+            let current = if device {
+                self.live.stage_tone()?.map(|(tone, _)| tone)
+            } else {
+                self.pod_selected
+                    .and_then(|index| self.pod_library.tone(index))
+                    .cloned()
+            }
+            .ok_or("Select a current tone first.")?;
+            let transfer::SetupApplication {
+                tone,
+                payload,
+                unavailable_models,
+            } = transfer::apply_librarian_setup(&current, setup, self.live.cached_packs())?;
+            self.queue_targeted_buffer(ctx, device, tone, payload, unavailable_models, &log)
+        })();
+        if let Err(error) = result {
+            log.result(false);
+            self.live.patch_error(error);
+        }
+    }
+
     pub(super) fn patch_transfer_commands(&mut self, ui: &mut egui::Ui) {
         if !self.live.connected() {
             return;
@@ -263,19 +304,14 @@ impl PodxtEditor {
             Change::Unchanged => dialog.log.finish(Disposition::NoOp),
             Change::Current { tone, payload } => {
                 transfer::buffer_admission()?;
-                self.live.start_patch(
+                self.queue_targeted_buffer(
                     ctx,
-                    PatchExchange::TargetedSend(payload.clone()),
+                    dialog.device_tone,
+                    tone,
+                    payload,
+                    Vec::new(),
                     &dialog.log,
                 )?;
-                self.targeted_transfers.pending = Some((
-                    Completion::Current {
-                        device: dialog.device_tone,
-                        tone: Box::new(tone),
-                        payload,
-                    },
-                    dialog.log.clone(),
-                ));
             }
             Change::Slot(candidate) => {
                 self.live
@@ -309,6 +345,29 @@ impl PodxtEditor {
         Ok(())
     }
 
+    fn queue_targeted_buffer(
+        &mut self,
+        ctx: &egui::Context,
+        device: bool,
+        tone: pod_preset::PodTone,
+        payload: TonePayload,
+        unavailable_models: Vec<&'static str>,
+        log: &CommandLog,
+    ) -> Result<(), String> {
+        self.live
+            .start_patch(ctx, PatchExchange::TargetedSend(payload.clone()), log)?;
+        self.targeted_transfers.pending = Some((
+            Completion::Current {
+                device,
+                tone: Box::new(tone),
+                payload,
+                unavailable_models,
+            },
+            log.clone(),
+        ));
+        Ok(())
+    }
+
     pub(super) fn poll_patch_transfer(&mut self) {
         if self.targeted_transfers.pending.is_none() {
             return;
@@ -330,9 +389,16 @@ impl PodxtEditor {
                 device,
                 tone,
                 payload,
+                unavailable_models,
             } => {
                 self.live.patch_send_attempted();
                 let applied = self.apply_patch_models(device, *tone, payload);
+                if !unavailable_models.is_empty() && result.is_ok() && applied.is_ok() {
+                    self.live.patch_error(format!(
+                        "Replaced unavailable setup models: {}.",
+                        unavailable_models.join(", ")
+                    ));
+                }
                 result.map(|_| ()).and(applied)
             }
             Completion::Flash { slot, attachment } => result.and_then(|ack| {

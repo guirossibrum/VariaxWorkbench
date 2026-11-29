@@ -199,6 +199,11 @@ impl Locker {
         editor: impl FnOnce() -> Result<PodTone, String>,
         trace: &Operation,
     ) -> Result<Output, String> {
+        if let [command, args @ ..] = args
+            && command == "apply-setup"
+        {
+            return self.apply_locker_setup(args, editor, trace);
+        }
         if let Some((command, args)) = args.split_first()
             && let Some(action) = patch_transfer::action(command)
         {

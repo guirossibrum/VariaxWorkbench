@@ -24,6 +24,7 @@ pub(super) const HELP: &str = "  get-current-patch CHANNEL --yes --confirm [--un
   save-amp-setup --confirm --stage
   save-amp-setup --confirm --write --yes [--unit ID]
   save-fx-setup fx:N [NAME] --confirm
+  apply-setup amp:N|fx:N --yes --confirm [--unit ID]
   ACTION --cancel                          Cancel a patch transfer or setup save
 
 Targeted Get uses a cached Tone slot and sends the working buffer. Targeted
@@ -42,6 +43,41 @@ pub(super) fn action(command: &str) -> Option<Action> {
 }
 
 impl Locker {
+    pub(super) fn apply_locker_setup(
+        &mut self,
+        args: &[String],
+        current: impl FnOnce() -> Result<PodTone, String>,
+        trace: &Operation,
+    ) -> Result<Output, String> {
+        let action = PodxtAction::ApplyLockerSetup;
+        let [label, flags @ ..] = args else {
+            return Err(HELP.into());
+        };
+        let unit = consent(flags)?;
+        self.idle()?;
+        let slot = self.slot(label)?;
+        if slot.kind() == BankKind::Tones {
+            return Err("Choose an Amp Setup or FX Setup slot.".into());
+        }
+        if let Err(error) = transfer::buffer_admission() {
+            trace.podxt_command(action, INPUT, Disposition::Blocked);
+            return Err(error);
+        }
+        trace.podxt_command(action, INPUT, Disposition::Accepted);
+        let result = (|| {
+            self.check_transfer_attachment()?;
+            let plan = transfer::apply_librarian_setup(&current()?, self.tone(slot)?, None)?;
+            let sent = self.transfer_buffer(&plan.payload, unit, trace);
+            Ok(Output::ApplyPatch(plan.tone, sent))
+        })();
+        let disposition = match &result {
+            Ok(Output::ApplyPatch(_, Ok(()))) => Disposition::Applied,
+            _ => Disposition::Failed,
+        };
+        trace.podxt_command(action, INPUT, disposition);
+        result
+    }
+
     pub(super) fn patch_transfer(
         &mut self,
         action: Action,
@@ -160,7 +196,7 @@ impl Locker {
                     let confirmed = transfer::prepare_flash(backup, slot, payload)?;
                     let acknowledged = self.transfer_flash(confirmed, unit, trace)?;
                     self.library.insert(slot.address(), acknowledged);
-                    self.staging.discard_slot(slot);
+                    self.staging.accept_stored(slot);
                     Ok(Output::Text(format!(
                         "{} acknowledged.\n",
                         slot.slot_name()

@@ -1,5 +1,6 @@
 use super::{iff_edit::*, *};
 use serde::Deserialize;
+mod setup;
 mod wire;
 use std::{borrow::Cow, collections::BTreeMap, sync::OnceLock};
 pub use wire::*;
@@ -820,6 +821,16 @@ impl PodTone {
         definition: Option<&Definition>,
         bits: u32,
     ) -> Result<(), ToneError> {
+        self.write_table_bits_inner(row, definition, bits, false)
+    }
+
+    fn write_table_bits_inner(
+        &mut self,
+        row: &PodParameter,
+        definition: Option<&Definition>,
+        bits: u32,
+        retype: bool,
+    ) -> Result<(), ToneError> {
         let index = match self.table_model(&row.slots)? {
             Some(index) => index,
             None => self.create_table_model(row)?,
@@ -840,20 +851,25 @@ impl PodTone {
             }
             Some(FileField::Parameter) => {
                 let id = row.parm.expect("PARM id");
-                let is_float = definition.expect("PARM definition").host_type == HostType::Float32;
+                let is_float =
+                    definition.is_some_and(|definition| definition.host_type == HostType::Float32);
                 if let Some(position) = self.find_table_parm(index, id)? {
                     let ModelParameter::Recorded { value, .. } =
                         self.models[index].parameters[position]
                     else {
                         unreachable!()
                     };
-                    if is_float != matches!(value, ParameterValue::Float { .. }) {
+                    if !retype && is_float != matches!(value, ParameterValue::Float { .. }) {
                         return Err(ToneError::format(
                             "Parameter record has an unexpected value type",
                         ));
                     }
                     let offset =
                         self.parameter_value_offsets[index][position].expect("recorded PARM");
+                    if retype {
+                        next[offset - 4..offset]
+                            .copy_from_slice(&u32::from(is_float).to_be_bytes());
+                    }
                     next[offset..offset + 4].copy_from_slice(&bits.to_be_bytes());
                 } else {
                     let mut data = Vec::from((0x3f00_0000 | id).to_be_bytes());
