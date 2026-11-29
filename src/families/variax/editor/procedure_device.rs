@@ -6,13 +6,13 @@ use super::{
     live_attachment::Attachment,
     live_edit::{EditBaseline, EditBufferDevice, ProgramSend},
 };
-use line6_devices::{
-    family::variax::{Preset, procedures::Image},
-    session::Session,
-};
+use line6_devices::family::variax::{Preset, procedures::Image};
+#[cfg(any(target_os = "linux", test))]
+use line6_devices::session::Session;
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(test)]
 use variax_workbench::variax_device_sync::{Report, Target, sync_on};
+#[cfg(any(target_os = "linux", test))]
 use {
     line6_devices::family::variax::procedures,
     variax_workbench::variax_device_sync::model_from_metadata,
@@ -138,6 +138,7 @@ impl EditBufferDevice for EditorDevice {
         })
     }
 
+    #[cfg(target_os = "linux")]
     fn get(&self, attachment: &Attachment, cancel: &Arc<AtomicBool>) -> Result<PresetFile, String> {
         attachment.held.as_ref().ok_or(RECONNECTING)?.exchange(
             variax_workbench::device_stream::VariaxFollowPolicy,
@@ -147,6 +148,11 @@ impl EditBufferDevice for EditorDevice {
                 model_from_metadata(procedures::read_editor_patch(session, None, stopping)?)
             },
         )
+    }
+
+    #[cfg(target_os = "macos")]
+    fn get(&self, _: &Attachment, _: &Arc<AtomicBool>) -> Result<PresetFile, String> {
+        Err("Variax working-buffer reads are unavailable on macOS.".into())
     }
 }
 

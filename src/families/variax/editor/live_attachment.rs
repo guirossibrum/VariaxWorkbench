@@ -39,7 +39,7 @@ impl Attachment {
         true
     }
 
-    #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
+    #[cfg(all(target_os = "linux", not(test)))]
     pub(super) fn open_checked<'rig>(
         &self,
         rig: &'rig line6_devices::device_lock::DeviceLock,
