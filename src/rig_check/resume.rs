@@ -59,6 +59,15 @@ struct SavedReport {
     prior_attempts: Vec<SavedStep>,
 }
 
+impl SavedReport {
+    fn mode(&self) -> Result<Mode, String> {
+        [Mode::Practice, Mode::Real]
+            .into_iter()
+            .find(|mode| mode.label() == self.mode)
+            .ok_or_else(|| "Unknown mode in the report.".into())
+    }
+}
+
 #[derive(Clone, Deserialize)]
 struct SavedStep {
     id: String,
@@ -1003,6 +1012,51 @@ fn original_report_path(
     Err("The report and companion checkpoint do not match. Keep the original report name and its matching .state file and evidence folder together.".into())
 }
 
+fn parse_report(text: &str) -> Result<SavedReport, String> {
+    serde_json::from_str(
+        super::report::json_block(text).ok_or("No complete Rig Check report found.")?,
+    )
+    .map_err(|error| format!("Invalid Rig Check report: {error}"))
+}
+
+/// Read a report for offline display or copying. Continuation additionally
+/// validates the catalogue, checkpoint and rig state in `open`.
+pub fn review_report(path: &Path) -> Result<String, String> {
+    let text = super::report::read_text(path)?;
+    let saved = parse_report(&text)?;
+    if saved.report_format != super::report::REPORT_FORMAT {
+        return Err("Unsupported Rig Check report format.".into());
+    }
+    saved.mode()?;
+    Ok(text)
+}
+
+/// Find the newest readable report in a folder, including Practice runs and copies.
+pub fn review_latest(dir: &Path) -> Result<String, String> {
+    let entries = std::fs::read_dir(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
+    let mut candidates: Vec<_> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let path = entry.path();
+            (path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("txt"))
+                && path.is_file())
+            .then(|| {
+                (
+                    entry.metadata().ok().and_then(|meta| meta.modified().ok()),
+                    path,
+                )
+            })
+        })
+        .collect();
+    candidates.sort_unstable_by(|a, b| b.cmp(a));
+    candidates
+        .into_iter()
+        .find_map(|(_, path)| review_report(&path).ok())
+        .ok_or_else(|| format!("No valid Rig Check report found in {}.", dir.display()))
+}
+
 /// Load and validate the original local report and its companion files.
 /// No port is opened while previewing. A legacy report is accepted only from
 /// the known build, with the exact old order of stable IDs and legacy hashes.
@@ -1011,12 +1065,8 @@ pub fn open(path: &Path) -> Result<Plan, String> {
         .canonicalize()
         .map_err(|error| format!("Cannot open {}: {error}", path.display()))?;
     let path = source.as_path();
-    let text = std::fs::read_to_string(path)
-        .map_err(|error| format!("Cannot open {}: {error}", path.display()))?;
-    let saved: SavedReport = serde_json::from_str(
-        super::report::json_block(&text).ok_or("No complete Rig Check report found.")?,
-    )
-    .map_err(|error| format!("Invalid Rig Check report: {error}"))?;
+    let text = super::report::read_text(path)?;
+    let saved = parse_report(&text)?;
     let legacy = saved.catalogue_version == "1.5"
         && matches!(saved.git_commit.as_deref(), Some("f13eaf7" | LEGACY_BUILD));
     if saved.report_format != super::report::REPORT_FORMAT
@@ -1028,10 +1078,7 @@ pub fn open(path: &Path) -> Result<Plan, String> {
     if saved.continuation_pending {
         return Err("This continuation never finished verifying the starting rig. Open its source report. If the source already names this continuation, verify the starting rig by hand and choose Start new.".into());
     }
-    let mode = [Mode::Practice, Mode::Real]
-        .into_iter()
-        .find(|mode| mode.label() == saved.mode)
-        .ok_or("Unknown mode in the report.")?;
+    let mode = saved.mode()?;
     let checkpoint = std::fs::read_to_string(path.with_extension("state"))
         .map_err(|_| "The report's companion checkpoint is missing or invalid.")?;
     let state = RigState::parse(&checkpoint)

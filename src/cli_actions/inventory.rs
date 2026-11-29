@@ -715,26 +715,34 @@ gui_inventory! {
       ];
     }
     RigCheckControl {
-      Split::RigCheck.pending() => [
+      workbench(W::RigCheckPractice) => [
         StartNew,
         Mode,
-        OpenLastReport,
-        ChooseReport,
-        BrowseLegacyReports,
-        PreviewReport,
-        ResumeReport,
-        OpenSourceReport,
-        StartFresh,
         ReviewResult,
         ReturnToCurrentStep,
         RunSkippedCheck,
         OpenSkippedCheck,
         ReportDifference,
+      ];
+      workbench(W::RigCheckReportLast) => [
+        OpenLastReport,
+      ];
+      workbench(W::RigCheckReportShow) => [
+        ChooseReport,
+        BrowseLegacyReports,
+        PreviewReport,
+      ];
+      workbench(W::RigCheckReportCopy) => [
         SaveReport,
+      ];
+      Split::RigCheckReal.pending() => [
+        ResumeReport,
+        OpenSourceReport,
+        StartFresh,
       ];
     }
     RigCheckPrompt {
-      Split::RigCheck.pending() => [
+      workbench(W::RigCheckPractice) => [
         Start,
         Stage,
         Result,
@@ -747,15 +755,19 @@ gui_inventory! {
         Listen,
         History,
         RecoverSkipped,
-        Resume,
         Stop,
         ListeningNote,
+      ];
+      workbench(W::RigCheckReportCopy) => [
         ReportCopy,
+      ];
+      Split::RigCheckReal.pending() => [
+        Resume,
         BeforeRun,
       ];
     }
     RigCheckChoice {
-      Split::RigCheck.pending() => [
+      workbench(W::RigCheckPractice) => [
         Accept,
         Decline,
         Run,

@@ -16,7 +16,7 @@ use crate::rig::{Operation, ProductProfile};
 enum Split {
     OfflineFile,
     Shell,
-    RigCheck,
+    RigCheckReal,
     DeviceReads,
     LiveEdits,
     Recall,
@@ -29,7 +29,7 @@ impl Split {
         match self {
             Self::OfflineFile => "offline-files-and-libraries",
             Self::Shell => "shell-and-diagnostics",
-            Self::RigCheck => "rig-check",
+            Self::RigCheckReal => "rig-check-real-continuation",
             Self::DeviceReads => "device-reads",
             Self::LiveEdits => "live-edits",
             Self::Recall => "recall",
@@ -126,8 +126,12 @@ fn inventory_rows() -> Vec<(String, Coverage)> {
     }
     for step in crate::rig_check::catalogue::STEPS {
         rows.push((
-            format!("Rig Check {} {}", step.id, step.title),
-            Split::RigCheck.pending(),
+            format!("Rig Check {} {} (Practice)", step.id, step.title),
+            workbench(WorkbenchCommand::RigCheckPractice),
+        ));
+        rows.push((
+            format!("Rig Check {} {} (Real)", step.id, step.title),
+            Split::RigCheckReal.pending(),
         ));
     }
     for profile in ProductProfile::ALL {
