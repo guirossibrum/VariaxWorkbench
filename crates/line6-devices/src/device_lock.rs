@@ -136,6 +136,28 @@ impl DeviceLock {
     }
 }
 
+/// Retry busy foreground admission before a PODxt editor read.
+pub fn wait_for_edit_lock<T>(
+    stopping: impl Fn() -> bool,
+    mut acquire: impl FnMut() -> Result<T, LockError>,
+    mut pause: impl FnMut(Duration),
+) -> Result<T, String> {
+    for attempt in 0..5 {
+        if stopping() {
+            break;
+        }
+        match acquire() {
+            Ok(guard) if !stopping() => return Ok(guard),
+            Ok(_) => break,
+            Err(LockError::Busy | LockError::BusyHere) if attempt < 4 => {
+                pause(Duration::from_millis(500));
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    Err("PODxt Live operation cancelled before opening the connection.".into())
+}
+
 fn wait_for_download<T>(
     cancelled: impl Fn() -> bool,
     acquired: &AtomicBool,

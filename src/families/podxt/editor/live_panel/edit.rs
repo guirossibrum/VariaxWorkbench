@@ -480,30 +480,6 @@ fn edit_on_session<'a>(
     }
 }
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
-fn wait_for_edit_lock<T>(
-    stop: &AtomicBool,
-    mut acquire: impl FnMut() -> Result<T, line6_devices::device_lock::LockError>,
-    mut pause: impl FnMut(Duration),
-) -> Result<T, String> {
-    use line6_devices::device_lock::LockError;
-
-    for attempt in 0..5 {
-        if stop.load(Ordering::Acquire) {
-            break;
-        }
-        match acquire() {
-            Ok(guard) if !stop.load(Ordering::Acquire) => return Ok(guard),
-            Ok(_) => break,
-            Err(LockError::Busy | LockError::BusyHere) if attempt < 4 => {
-                pause(Duration::from_millis(500));
-            }
-            Err(error) => return Err(error.to_string()),
-        }
-    }
-    Err("PODxt Live operation cancelled before opening the connection.".into())
-}
-
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn ordered_edit(
     device: &detection::DeviceKey,
@@ -584,8 +560,8 @@ fn platform_edit(
             job,
             stop,
             || {
-                wait_for_edit_lock(
-                    stop,
+                line6_devices::device_lock::wait_for_edit_lock(
+                    || stop.load(Ordering::Acquire),
                     line6_devices::device_lock::DeviceLock::acquire,
                     |wait| {
                         if let Some(log) = job.operation() {

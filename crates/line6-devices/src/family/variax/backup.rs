@@ -445,7 +445,9 @@ pub fn refresh_library<L: Link>(
     refresh_on(session, cancelled, progress)
 }
 
-fn refresh_on<L: Link>(
+/// Link-level sweep shared with callers that hold the rig lock for the entire
+/// checked exchange. The caller must verify and release that link.
+pub fn refresh_on<L: Link>(
     session: &mut Session<L>,
     cancelled: impl Fn() -> bool,
     mut progress: impl FnMut(variax::Preset),

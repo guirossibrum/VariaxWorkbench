@@ -13,6 +13,7 @@ use std::{
 use variax_workbench::{
     cli_actions::WorkbenchCommand,
     cli_device::locker::{self, Locker},
+    cli_device::{Download, Downloads},
     document::save_new,
     open_regular_file,
     pod_preset::PodTone,
@@ -24,6 +25,8 @@ use variax_workbench::{
 const HELP: &str = "One UTF-8 command per line. Use quotes for spaces and # for comments.
 Paths are relative to the working directory. Use single quotes around Windows paths.
 
+  device download FAMILY ...            Capture a checked editor document
+  open-downloaded FAMILY [CAPTURE]      Open an in-memory capture as a new tab
   open FAMILY FILE                      Open a new tab
   new FAMILY KIND FILE [OPTIONS]        Create and open a new file
   tab [ID]                              List tabs or select one
@@ -180,6 +183,8 @@ struct Session {
     active: Option<TabId>,
     last_id: TabId,
     device_locker: Locker,
+    downloads: Downloads,
+    captures: BTreeMap<u64, Download>,
 }
 
 #[derive(Clone, Copy)]
@@ -267,7 +272,7 @@ impl Session {
             let command = operation.child(Endpoint::Workbench);
             let mut quit = false;
             let result = match words {
-                Some(words) => self.command(&words, &command, &mut quit),
+                Some(words) => self.command(&words, &command, &mut quit, &mut output),
                 None => Err("Invalid quoting or trailing escape.".into()),
             };
             command.finished(result.is_ok());
@@ -321,6 +326,7 @@ impl Session {
         words: &[String],
         operation: &Operation,
         quit: &mut bool,
+        output: &mut impl Write,
     ) -> Result<String, String> {
         let args = &words[1..];
         match (words[0].as_str(), args) {
@@ -328,6 +334,27 @@ impl Session {
                 record_shell(operation, ShellAction::Help, Disposition::Applied);
                 Ok(help())
             }
+            ("device", [command, args @ ..]) if command == "download" => {
+                if let Some(capture) = self.downloads.run(args, operation, output)? {
+                    let id = self
+                        .captures
+                        .last_key_value()
+                        .map_or(1, |(last, _)| last + 1);
+                    self.captures.insert(id, capture);
+                    if !args.iter().any(|arg| arg == "--json") {
+                        return Ok(format!(
+                            "Retained capture {id}. Use open-downloaded FAMILY {id}.\n"
+                        ));
+                    }
+                }
+                Ok(String::new())
+            }
+            ("open-downloaded", [family]) => self.open_downloaded(family, None, operation),
+            ("open-downloaded", [family, id]) => self.open_downloaded(
+                family,
+                Some(id.parse().map_err(|_| "Expected a capture number.")?),
+                operation,
+            ),
             ("open", [family, path]) => self.open(family, Path::new(path), None, operation),
             ("new", [family, kind, path, options @ ..]) => {
                 self.open(family, output_path(path)?, Some((kind, options)), operation)
@@ -408,6 +435,57 @@ impl Session {
                 ))
             }
         }
+    }
+
+    fn open_downloaded(
+        &mut self,
+        family: &str,
+        id: Option<u64>,
+        operation: &Operation,
+    ) -> Result<String, String> {
+        let family = Family::find(family)?;
+        let operation = operation.child(family.endpoint());
+        let result = (|| {
+            let (id, capture) = self
+                .captures
+                .iter()
+                .rev()
+                .find(|(number, capture)| {
+                    id.is_none_or(|id| **number == id)
+                        && variax_workbench::cli_actions::family_id(capture.family) == family.id()
+                })
+                .ok_or("No completed capture for that family in this session.")?;
+            // Keep the synthetic source extensionless for the normal Save policy.
+            let label = format!("Downloaded {} capture {id}", family.id());
+            let path = Path::new(&label);
+            let document = match family {
+                Family::Variax => variax::downloaded(path, &capture.bytes, capture.selection),
+                Family::Podxt => podxt::downloaded(path, &capture.bytes),
+                Family::Hd500x => return Err("HD500X connected downloads are unavailable.".into()),
+            }?;
+            self.last_id += 1;
+            self.tabs.insert(self.last_id, document);
+            self.active = Some(self.last_id);
+            Ok(format!(
+                "Opened tab {} ({}) from capture {id}.\n",
+                self.last_id,
+                family.id()
+            ))
+        })();
+        let disposition = outcome(&result);
+        record_shell(&operation, ShellAction::OpenConnectedEditor, disposition);
+        if family == Family::Variax {
+            use variax_workbench::session_log::{Command, EditorAction, WidgetInput};
+            operation.variax_editor(
+                EditorAction::Command {
+                    command: Command::OpenDownloadedLibrary,
+                    input: WidgetInput::Other,
+                },
+                disposition,
+            );
+        }
+        operation.finished(result.is_ok());
+        result
     }
 
     fn open(
@@ -688,5 +766,54 @@ fn finish(failures: usize) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("{failures} session command(s) failed."))
+    }
+}
+
+#[cfg(test)]
+mod download_tests {
+    use super::*;
+    use variax_workbench::rig::DeviceFamily;
+
+    #[test]
+    fn retained_capture_is_a_separate_editable_document_with_save_as() {
+        let bytes = include_bytes!("../../tests/fixtures/editor-preset.vwm").to_vec();
+        let mut session = Session::default();
+        session.captures.insert(
+            1,
+            Download {
+                family: DeviceFamily::VariaxWorkbench,
+                bytes,
+                selection: None,
+            },
+        );
+        let directory = tempfile::tempdir().unwrap();
+        let saved = directory.path().join("captured.vwm");
+        let commands = format!(
+            "open-downloaded variax 1\nvariax edit --name 'Retained edit'\nundo\nredo\nsave-as '{}'\nquit\n",
+            saved.display()
+        );
+        let trace = Operation::begin(Endpoint::Workbench);
+        let mut output = Vec::new();
+        let mut errors = Vec::new();
+        session
+            .run(commands.as_bytes(), &mut output, &mut errors, &trace)
+            .unwrap();
+        assert!(errors.is_empty(), "{:?}", String::from_utf8_lossy(&errors));
+        assert_eq!(
+            variax_workbench::document::EditorDocument::open(&saved)
+                .unwrap()
+                .preset()
+                .name(),
+            "Retained edit"
+        );
+        assert!(
+            String::from_utf8(output)
+                .unwrap()
+                .contains("Opened tab 1 (variax) from capture 1")
+        );
+        assert!(session.captures.contains_key(&1));
+        session.open_downloaded("variax", Some(1), &trace).unwrap();
+        let error = session.save(None, &trace).unwrap_err();
+        assert!(error.contains("Use Save As"), "{error}");
     }
 }

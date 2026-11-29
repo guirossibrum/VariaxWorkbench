@@ -154,17 +154,21 @@ gui_inventory! {
       ];
       workbench(W::DeviceCheck) => [OpenDeviceCheck,];
       Split::Presentation.pending() => [ToggleUsbDetails,];
-      Split::DeviceReads.pending() => [
+      workbench(W::DeviceDownload) => [
         RetryGuitar,
         ConfirmGuitarRecovery,
         CancelEditorRead,
-        OpenConnectedEditor,
-        OpenConnectedEditors,
         AllowDownload,
         SkipDownload,
         CancelDownload,
         RetryDownload,
         ShowSyncProgress,
+      ];
+      workbench(W::Session) => [
+        OpenConnectedEditor,
+      ];
+      Split::DeviceReads.pending() => [
+        OpenConnectedEditors,
         HideSyncProgress,
         CloseSyncProgress,
       ];
@@ -357,18 +361,20 @@ gui_inventory! {
       workbench(W::DeviceFollow) => [
         FollowPlayingTone,
       ];
-      Split::DeviceReads.pending() => [
+      workbench(W::DeviceDownload) => [
         ReadPlayingTone,
         ReadLibrary,
         CancelLibraryRead,
         SaveDeviceBackup,
+        ReadStartupTone,
+        RefreshToneBank,
+        RetryEditorLock,
+      ];
+      Split::DeviceReads.pending() => [
         CancelDiagnosticRead,
         ReadDiagnosticGlobals,
         ReadDiagnosticPacks,
         ReadDiagnosticTone,
-        ReadStartupTone,
-        RefreshToneBank,
-        RetryEditorLock,
       ];
       workbench(W::DeviceRecall) => [
         CancelChannelSwitch,
@@ -622,11 +628,15 @@ gui_inventory! {
       Split::Stores.pending() => [
         StringVolume,
       ];
-      Split::DeviceReads.pending() => [
+      workbench(W::Session) => [
         OpenDownloadedLibrary,
-        OpenGuitarMenu,
+      ];
+      workbench(W::DeviceDownload) => [
         GetEditBuffer,
         Download,
+      ];
+      Split::DeviceReads.pending() => [
+        OpenGuitarMenu,
       ];
       workbench(W::Session) => [
         LiveEditUpdate,
@@ -662,7 +672,7 @@ gui_inventory! {
       ];
       workbench(W::VariaxPreferences) => [Preferences,];
       workbench(W::VariaxFactory) => [FactoryReference,];
-      Split::DeviceReads.pending() => [
+      workbench(W::DeviceDownload) => [
         Download,
       ];
       workbench(W::DeviceVariaxSync) => [

@@ -166,9 +166,9 @@ history, clipboard and swap, and dirty-document choices. Variax session edits
 accept the same tuning and pickup edit options, one per command.
 The [shell and diagnostics commands](#shell-and-diagnostics) cover inspector
 views and persistent editor preferences. Desktop pickup foreground remains
-pending a decision on #366. The [device reads follow-up under #316](#device-reads) covers
-selecting and reopening a download retained by a device session. An explicitly
-saved `.vwb` can already be opened by path with `variax inspect`.
+pending a decision on #366. Use `open-downloaded variax` to reopen a
+[download retained by a device session](#device-reads). An explicitly saved
+`.vwb` can be opened by path with `variax inspect`.
 
 PODxt [#345](https://github.com/guirossibrum/VariaxWorkbench/issues/345) and
 HD500X [#346](https://github.com/guirossibrum/VariaxWorkbench/issues/346)
@@ -737,8 +737,58 @@ variax-workbench device backup variax --full --output BACKUP_ROOT --json --yes
   completed files in an `-INCOMPLETE` folder and reports how many full
   programs it captured. Nothing is stored on the guitar.
 
-Step 4 (change check) stays unavailable on a real rig. Editor-specific
-device reads remain on [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316).
+Step 4 (change check) stays unavailable on a real rig.
+
+[#368](https://github.com/guirossibrum/VariaxWorkbench/issues/368) adds
+checked editor downloads on supported USB routes.
+
+```sh
+variax-workbench device download variax --yes --output guitar.vwb --json
+variax-workbench device download variax --edit-buffer --yes --output current.vwm
+variax-workbench device download variax --retry-guitar --yes
+variax-workbench device download variax --recover-driver --yes
+variax-workbench device download podxt --tone-bank --yes --output channels.l6c
+variax-workbench device download podxt --library --yes --output library.l6b
+variax-workbench device download podxt --startup-tone --yes --output current.l6t
+```
+
+- Supply `--yes` for the selected read and `--unit ID` from `device list`
+  when there is more than one candidate. `--skip` and `--cancel` exit before
+  discovery. Ctrl+C requests a stop and checked cleanup. Text or JSON lines
+  report the read count and outcome. A partial, stale or stopped read produces
+  no editor document.
+- Variax library download reads 60 sets of preset settings and all 12 bank
+  names. It selects presets during the sweep and requires verified return to
+  the original preset. No edits or stores are sent. `--retry` repeats only
+  silent or incomplete preflight attempts after checked release, with the
+  desktop's 750 ms delay. Retry a failed sweep explicitly after checking the
+  device state. `--retry-guitar` verifies the guitar connection.
+  `--recover-driver` is explicit consent to recover an unbound Linux guitar
+  interface before verification. Get Edit Buffer is available on Linux.
+- The PODxt editor reads the playing tone and its channel and packs with
+  `--startup-tone`. The default PODxt download refreshes 128 saved channels
+  as a collection. `--library` reads all 299 tones and setups in device order
+  into a fixed bank. Reconnect the PODxt before retrying if a reply may still
+  be pending.
+
+In an editor session, omit `--output` to keep a completed capture in memory.
+
+```text
+device download variax --yes
+open-downloaded variax
+variax inspect
+save-as 'guitar library.vwb'
+quit
+```
+
+`open-downloaded FAMILY [CAPTURE]` opens the most recent capture for that
+family or a numbered capture in a new tab. The session keeps earlier captures
+and existing tabs through cancelled and failed reads. Use Save As to keep a
+downloaded document. Standalone captures require a new output path and use
+atomic, non-overwriting saves. The owner runs the first native checks.
+Standalone PODxt diagnostic packs, globals and diagnostic tone reads, and the
+remaining connection-window actions are tracked on
+[#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316).
 
 ### Follow and tuner
 

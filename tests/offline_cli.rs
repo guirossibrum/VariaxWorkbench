@@ -5,6 +5,14 @@ use std::{
     process::{Command, Output},
 };
 
+// Exercise the in-memory session handoff in the CLI's integration harness.
+#[path = "../src/cli/mod.rs"]
+mod cli;
+const _: fn(
+    Option<variax_workbench::cli_actions::Command>,
+    Vec<std::ffi::OsString>,
+) -> Result<(), String> = cli::run;
+
 const VARIAX: &[u8] = include_bytes!("fixtures/editor-preset.vwm");
 
 fn cli<I, S>(args: I) -> Output
@@ -542,6 +550,10 @@ fn coverage_lists_gui_controls_and_capabilities() {
         "`Device Check · PODxt Live current tone` | Implemented · `device read-current`",
         "`DeviceCheckAuxAction::VariaxBackup` | Implemented · `device backup`",
         "`DeviceCheckAuxAction::PodxtBackup` | Implemented · `device backup`",
+        "`PodxtAction::RefreshToneBank` | Implemented · `device download`",
+        "`ShellAction::RetryDownload` | Implemented · `device download`",
+        "`VariaxCommand::GetEditBuffer` | Implemented · `device download`",
+        "`VariaxCommand::OpenDownloadedLibrary` | Implemented · `session`",
         "`ShellAction::OpenDeviceCheck` | Implemented · `device check`",
         "`DeviceCheckIntent::Consent` | Implemented · `device check`",
         "`DeviceCheckStage::UsbRecognition` | Implemented · `device check`",
@@ -690,4 +702,22 @@ fn live_edit_help_and_local_decisions_dispatch_without_device_access() {
     let output = success(session.wait_with_output().unwrap());
     assert!(output.contains("Staged tempo at 120.0 BPM."));
     assert!(output.contains("PODxt edit session ended."));
+}
+
+#[test]
+fn connected_editor_download_requires_consent_and_has_offline_choices() {
+    for (option, state) in [("--skip", "skipped"), ("--cancel", "cancelled")] {
+        let output = success(cli(["device", "download", "variax", option, "--json"]));
+        let event: serde_json::Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(event["state"], state);
+    }
+    let denied = cli(["device", "download", "podxt", "--json"]);
+    assert!(!denied.status.success());
+    let event: serde_json::Value = serde_json::from_slice(&denied.stdout).unwrap();
+    assert_eq!(event["state"], "refused");
+    assert!(event["detail"].as_str().unwrap().contains("--yes"));
+    failure(
+        cli(["device", "download", "podxt", "--yes"]),
+        "Use --output FILE",
+    );
 }

@@ -10,6 +10,7 @@ struct CaptureBackend {
     state: Fake,
     scripts: RefCell<VecDeque<ScriptedLink>>,
     reopened: Cell<usize>,
+    detach_after_release: Option<usize>,
 }
 
 impl CaptureBackend {
@@ -35,6 +36,12 @@ impl Backend for CaptureBackend {
 
     fn stopping(&self) -> bool {
         self.state.cancelled.get()
+    }
+
+    fn attachment_present(&self, _: &Location) -> Result<bool, String> {
+        Ok(self
+            .detach_after_release
+            .is_none_or(|limit| self.state.closed.get() < limit))
     }
 
     fn before_variax_reopen(&self) {
@@ -621,3 +628,5 @@ fn full_variax_backup_requires_its_settings_gate_and_a_supported_family() {
         .is_err()
     );
 }
+
+mod downloads;
