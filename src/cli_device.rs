@@ -52,6 +52,7 @@ enum Action {
     PodxtReview(PodxtReview),
     CancelPodxt(PodxtAction),
     RecallVariax(variax::Preset),
+    SelectVariax(variax::Preset),
     RecallLinked(podxt::Location),
     FullBackup,
     Follow,
@@ -210,7 +211,7 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
                 podxt_edit::Request::parse(args, command == W::DevicePodxtStage, usage)?;
             (Action::PodxtEdit(edit), Some(DeviceFamily::PodXt), rest)
         }
-        W::DeviceRecallVariax => {
+        W::DeviceRecallVariax | W::DeviceSelectVariax => {
             let [bank, slot, rest @ ..] = args else {
                 return Err(usage());
             };
@@ -227,11 +228,13 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
                 .and_then(|slot| slot.parse::<u8>().ok())
                 .and_then(|slot| slot.checked_sub(1))
                 .ok_or_else(usage)?;
-            (
-                Action::RecallVariax(variax::Preset::new(bank as u8, slot).ok_or_else(usage)?),
-                Some(DeviceFamily::VariaxWorkbench),
-                rest,
-            )
+            let target = variax::Preset::new(bank as u8, slot).ok_or_else(usage)?;
+            let action = if command == W::DeviceSelectVariax {
+                Action::SelectVariax(target)
+            } else {
+                Action::RecallVariax(target)
+            };
+            (action, Some(DeviceFamily::VariaxWorkbench), rest)
         }
         W::DeviceRecallLinked => {
             let [channel, rest @ ..] = args else {
@@ -250,7 +253,11 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
     };
     let confirmed_action = matches!(
         action,
-        Action::Recall(_) | Action::PodxtEdit(_) | Action::Store(..) | Action::PodxtReview(_)
+        Action::Recall(_)
+            | Action::PodxtEdit(_)
+            | Action::Store(..)
+            | Action::PodxtReview(_)
+            | Action::SelectVariax(_)
     ) || action.is_variax_recall();
     let mut request = Request::new(action, family);
     let mut args = args.iter().map(|arg| {
@@ -337,6 +344,11 @@ enum State {
         all(feature = "usb", any(target_os = "linux", target_os = "macos"))
     ))]
     Staged,
+    #[cfg(any(
+        test,
+        all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+    ))]
+    Sent,
     #[cfg(any(
         test,
         all(feature = "usb", any(target_os = "linux", target_os = "macos"))
@@ -795,6 +807,18 @@ pub fn print_recall_help() -> Result<(), CommandError> {
 
 const VARIAX_RECALL_CONSENT: &str = "Recall declined by default. Use --yes to allow device access and --confirm to select the stored sound.";
 
+const VARIAX_SELECT_CONSENT: &str = "Selection declined by default. Use --yes for device access and --confirm to select the stored preset on your verified Variax 600 and PODxt Live rig.";
+
+pub fn print_variax_select_help() -> Result<(), CommandError> {
+    outputln!("{VARIAX_SELECT_CONSENT}")?;
+    outputln!("Use a guitar bank name and slot 1–5. Quote bank names containing spaces.")?;
+    outputln!("Banks: {}", variax::BANKS.join(", "))?;
+    outputln!(
+        "Verify the rig using Device Check before selecting. The command sends one Program Change and reports transport success. This path is closed pending its first owner rig test."
+    )?;
+    Ok(())
+}
+
 pub fn print_variax_recall_help(command: WorkbenchCommand) -> Result<(), CommandError> {
     outputln!("{VARIAX_RECALL_CONSENT}\nPress Ctrl+C to stop and allow checked cleanup.")?;
     if command == WorkbenchCommand::DeviceRecallVariax {
@@ -1050,6 +1074,25 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
                         podxt_review_refusal(&request, action)
                             .unwrap_or("PODxt Live review requires a supported USB build.")
                     }
+                    Action::SelectVariax(_) => {
+                        use crate::{
+                            hardware_gates::run_variax_preset_select,
+                            session_log::{Disposition, Endpoint},
+                        };
+                        let trace = trace.child(Endpoint::Variax);
+                        record_variax_select(&trace, Disposition::Blocked);
+                        trace.finished(false);
+                        let error = if request.yes && request.confirm {
+                            run_variax_preset_select::<()>(|| {
+                                Err("Variax preset selection requires a supported USB build."
+                                    .into())
+                            })
+                            .unwrap_err()
+                        } else {
+                            VARIAX_SELECT_CONSENT.into()
+                        };
+                        return output(Report::failed(CommandError::refused(error)), request.json);
+                    }
                     action if action.is_variax_recall() => {
                         if request.yes && request.confirm {
                             "Variax recall requires a supported USB build."
@@ -1077,6 +1120,19 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
         }
     };
     output(report, request.json)
+}
+
+fn record_variax_select(
+    trace: &crate::session_log::Operation,
+    outcome: crate::session_log::Disposition,
+) {
+    use crate::session_log::{Command, EditorAction};
+    trace.variax_editor(
+        EditorAction::CommandResult {
+            command: Command::SelectDevicePreset,
+        },
+        outcome,
+    );
 }
 
 fn output(report: Report, json: bool) -> Result<(), CommandError> {

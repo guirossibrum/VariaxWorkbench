@@ -1,40 +1,62 @@
 //! Attachment-scoped adapter for the shared Workbench procedures.
+use super::PresetFile;
+#[cfg(not(test))]
 use super::{
-    PresetFile,
-    diagnostics::RecallFallback,
-    live_edit::{Recall, RecallOutcome},
+    live_attachment::Attachment,
+    live_edit::{EditBufferDevice, ProgramSend},
 };
 use line6_devices::{
-    family::variax::procedures::{self, Image},
-    session::{Link, Session},
+    family::variax::{Preset, procedures::Image},
+    session::Session,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
-use variax_workbench::variax_device_sync::decode_model;
 #[cfg(test)]
 use variax_workbench::variax_device_sync::{Report, StoreImages, Target, sync_on};
+#[cfg(any(target_os = "linux", test))]
+use {
+    line6_devices::family::variax::procedures, variax_workbench::variax_device_sync::decode_model,
+};
 
-fn recall_on<L: Link>(
-    session: &mut Session<L>,
-    request: &Recall,
+#[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
+fn program_native(
+    attachment: &Attachment,
+    preset: Preset,
     cancel: &AtomicBool,
-) -> Result<RecallOutcome, String> {
-    procedures::recall_saved(
-        session,
-        request.target,
-        &request.starting_image,
-        &request.target_image,
-        || request.current.validate(),
-        || cancel.load(Ordering::Relaxed),
-    )
-    .map(|outcome| match outcome {
-        procedures::SavedRecall::Verified(image) => RecallOutcome::Verified(image),
-        procedures::SavedRecall::EvidenceLost(reason) => RecallOutcome::Local(reason),
-        procedures::SavedRecall::ChangedBuffer => RecallOutcome::Local(RecallFallback::StaleProof),
+) -> Result<ProgramSend, String> {
+    use line6_devices::{device_lock::DeviceLock, family::variax, session::Quiet};
+    use variax_workbench::hardware_gates::{VariaxPresetSelectPolicy, run_variax_preset_select};
+
+    run_variax_preset_select(|| {
+        let cancelled = || cancel.load(Ordering::Relaxed);
+        if cancelled() {
+            return Err("Guitar preset switch cancelled.".into());
+        }
+        let rig = DeviceLock::acquire().map_err(|error| error.to_string())?;
+        let link = match attachment.open_checked(&rig, &cancelled) {
+            Ok(link) => link,
+            Err(error) if error.cleanup_uncertain => {
+                return Ok(ProgramSend {
+                    send: Err(error.message),
+                    release: Err("USB release could not be confirmed.".into()),
+                });
+            }
+            Err(error) => return Err(error.message),
+        };
+        let mut log = Quiet;
+        let mut session = Session::new(link, &VariaxPresetSelectPolicy, &mut log);
+        session.log_packets = false;
+        let send = if cancelled() || !attachment.current_for_companion() {
+            Err("The verified Variax attachment changed before selection.".into())
+        } else {
+            variax::select_preset(&mut session, preset)
+        };
+        let release = session.link.finish();
+        Ok(ProgramSend { send, release })
     })
-    .map_err(|error| format!("{error} The active guitar model could not be verified."))
 }
 
-fn get_on<L: Link>(
+#[cfg(any(target_os = "linux", test))]
+fn get_on<L: line6_devices::session::Link>(
     session: &mut Session<L>,
     cancel: &AtomicBool,
 ) -> Result<(PresetFile, Image), String> {
@@ -46,12 +68,7 @@ fn get_on<L: Link>(
 #[cfg(all(target_os = "linux", not(test)))]
 mod linux {
     use super::*;
-    use crate::editor::variax_panel::{
-        PresetFile,
-        device_sync::{Action, Report, Target},
-        live_attachment::Attachment,
-        live_edit::EditBufferDevice,
-    };
+    use crate::editor::variax_panel::device_sync::{Action, Report, Target};
     use line6_devices::{
         device_lock::DeviceLock,
         gate::{GatePolicy, Operation},
@@ -63,7 +80,7 @@ mod linux {
         sync::mpsc::Sender,
     };
     use variax_workbench::{
-        hardware_gates::{Gate, is_locked, run_if_unlocked, variax_recall_allows},
+        hardware_gates::{Gate, is_locked, run_if_unlocked},
         variax_device_sync::{prepare_stores, sync_on},
         variax_library::CompletedVariaxBackup,
         variax_live_buffer::{BufferWrite, Previous, prepare_send, require_backup},
@@ -85,15 +102,11 @@ mod linux {
     enum Mode {
         BufferRead,
         BufferWrite,
-        Recall,
         Library(Action),
     }
 
     impl GatePolicy for Mode {
         fn allows(&self, operation: Operation) -> bool {
-            if matches!(self, Self::Recall) {
-                return variax_recall_allows(operation);
-            }
             if let Self::Library(action) = self {
                 return action.allows(operation);
             }
@@ -123,7 +136,7 @@ mod linux {
             run_if_unlocked(gate, || Ok(()))?;
         }
         match policy {
-            Mode::BufferWrite | Mode::Recall => run_if_unlocked(Gate::EditBufferWrite, || Ok(()))?,
+            Mode::BufferWrite => run_if_unlocked(Gate::EditBufferWrite, || Ok(()))?,
             Mode::Library(action) => action.check_gates()?,
             Mode::BufferRead => {}
         }
@@ -232,29 +245,13 @@ mod linux {
             })
         }
 
-        fn recall(
+        fn program(
             &self,
             attachment: &Attachment,
-            request: &Recall,
+            preset: Preset,
             cancel: &AtomicBool,
-        ) -> Result<RecallOutcome, String> {
-            let rig = lock(cancel, Mode::Recall)?;
-            check_cancel(cancel)?;
-            // The current native Follow source closes before the foreground
-            // lease is granted. A matching image cannot bridge that gap.
-            if let Err(reason) = request.current.validate() {
-                return Ok(RecallOutcome::Local(reason));
-            }
-            let preferences = self
-                .preferences
-                .as_deref()
-                .ok_or("Variax live recall requires a local app data directory.")?;
-            require_backup(preferences)?;
-            let outcome = session_on(&rig, attachment, cancel, Mode::Recall, |session| {
-                recall_on(session, request, cancel)
-            })?;
-            check_cancel(cancel)?;
-            Ok(outcome)
+        ) -> Result<ProgramSend, String> {
+            program_native(attachment, preset, cancel)
         }
 
         fn get(
@@ -274,3 +271,43 @@ pub(super) use linux::{EditorDevice, sync};
 
 #[cfg(test)]
 pub(super) mod tests;
+
+#[cfg(all(target_os = "macos", not(test)))]
+pub(super) struct EditorDevice;
+
+#[cfg(all(target_os = "macos", not(test)))]
+impl EditorDevice {
+    pub(super) fn new(_: Option<&std::path::Path>) -> Self {
+        Self
+    }
+}
+
+#[cfg(all(target_os = "macos", not(test)))]
+impl EditBufferDevice for EditorDevice {
+    fn supports_buffer(&self) -> bool {
+        false
+    }
+
+    fn program(
+        &self,
+        attachment: &Attachment,
+        preset: Preset,
+        cancel: &AtomicBool,
+    ) -> Result<ProgramSend, String> {
+        program_native(attachment, preset, cancel)
+    }
+
+    fn send(
+        &self,
+        _: &Attachment,
+        _: &PresetFile,
+        _: Option<&variax_workbench::variax_live_buffer::Previous>,
+        _: &AtomicBool,
+    ) -> Result<Image, String> {
+        Err("Variax working-buffer edits are unavailable on macOS.".into())
+    }
+
+    fn get(&self, _: &Attachment, _: &AtomicBool) -> Result<(PresetFile, Image), String> {
+        Err("Variax working-buffer reads are unavailable on macOS.".into())
+    }
+}

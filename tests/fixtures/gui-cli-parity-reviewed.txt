@@ -106,7 +106,6 @@ src/families/variax/editor/diagnostics.rs keyboard_input any_pressed key_pressed
 src/families/variax/editor/diagnostics.rs modal_dismissal button_input clicked should_close*2
 src/families/variax/editor/factory_selector.rs VariaxEditor::factory_selector_reference Popup::from_toggle_button_response button key_pressed
 src/families/variax/editor/follow.rs Follow::show Checkbox::new Popup::menu Sense::click button changed
-src/families/variax/editor/follow.rs ObservedSlot::validate field:changed
 src/families/variax/editor/guitar.rs VariaxEditor::bank_strip Button::new*2 Button::selectable ComboBox::from_id_salt button button_input*4 context_menu secondary_clicked
 src/families/variax/editor/guitar.rs VariaxEditor::limited_text changed*2
 src/families/variax/editor/guitar.rs VariaxEditor::metadata_field TextEdit::multiline TextEdit::singleline changed

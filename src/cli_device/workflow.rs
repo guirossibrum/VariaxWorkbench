@@ -38,6 +38,7 @@ use line6_devices::{
 #[cfg(feature = "usb")]
 mod backup;
 mod variax_recall;
+mod variax_select;
 
 #[derive(Debug)]
 pub(super) struct Failure {
@@ -354,6 +355,9 @@ pub(super) fn run<B: Backend>(
                 units: vec![],
                 error: None,
             };
+        }
+        Action::SelectVariax(preset) => {
+            return variax_select::run(request, *preset, trace, inventory, backend);
         }
         Action::Store(slot, backup) => {
             return store::run(request, *slot, backup, trace, inventory, backend);

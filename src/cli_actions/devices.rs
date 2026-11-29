@@ -112,7 +112,7 @@ pub(super) fn capability_coverage(profile: ProductProfile, op: Operation) -> Cov
         SendControl => Split::LiveEdits,
         SwitchBank if profile == ProductProfile::PodxtLive => return workbench(W::DeviceRecall),
         SwitchBank if profile == ProductProfile::Variax600 => {
-            return workbench(W::DeviceRecallVariax);
+            return workbench(W::DeviceSelectVariax);
         }
         SwitchBank => Split::Recall,
         StartAudioCapture | StopAudioCapture | OpenAudioStream | FlashFirmware | ResetDevice

@@ -51,6 +51,7 @@ pub enum Command {
     Sync,
     LiveEditUpdate,
     RecallDeviceModel,
+    SelectDevicePreset,
     SendEditBuffer,
     GetEditBuffer,
     Download,

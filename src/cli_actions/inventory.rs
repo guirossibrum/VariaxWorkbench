@@ -649,6 +649,9 @@ gui_inventory! {
       workbench(W::DeviceRecallVariax) => [
         RecallDeviceModel,
       ];
+      workbench(W::DeviceSelectVariax) => [
+        SelectDevicePreset,
+      ];
       workbench(W::VariaxInspectBackup) => [
         OpenLibraryBackup,
       ];

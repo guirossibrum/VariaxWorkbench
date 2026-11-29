@@ -1087,6 +1087,20 @@ the confirmation before switching. If they change, the decision expires. Use
 `--cancel` by itself to dismiss the review or keep the playing tone before
 discovery. Each invocation ends after checked release.
 
+The desktop preset buttons use single-message selection from
+[#388](https://github.com/guirossibrum/VariaxWorkbench/issues/388). The
+matching command takes a bank name and slot 1–5.
+
+```sh
+variax-workbench device select variax "T-Model" 1 --unit variax:… --yes --confirm --json
+```
+
+Complete Device Check on the supported Variax 600 and PODxt Live first. On
+the selected USB route the command sends one Program Change and checks
+release. It reports `sent` after a successful transfer and release. Before
+USB access it requires consent, explicit confirmation and the same
+compile-time approval as the desktop. [Owner test card](variax-preset-select-test-card.md).
+
 [#358](https://github.com/guirossibrum/VariaxWorkbench/issues/358) adds
 stored-guitar recall and checked PODxt-linked model recall.
 
@@ -1097,7 +1111,7 @@ variax-workbench device recall variax-linked 1B --yes --confirm --json
 
 - Use the `variax:…` unit ID when multiple guitars are listed. Both commands
   require `--yes` for access and `--confirm` for selection before discovery.
-- Stored recall uses the editor's Live switch and exact program-image
+- Checked stored recall uses the working-buffer Live switch and exact program-image
   comparisons. It requires a verified backup, continuous same-attachment
   evidence for the starting slot, and exact synchronized images of both slots.
   The current native Follow handoff loses selector evidence and the Live

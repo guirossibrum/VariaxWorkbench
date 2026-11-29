@@ -38,6 +38,7 @@ struct Fake {
     store: Option<store::Scenario>,
     unverified_guitar: bool,
     guitar_script: RefCell<Option<Vec<Exchange>>>,
+    preset_select: Option<(u8, bool)>,
     guitar_script_active: Cell<bool>,
     pauses: RefCell<Vec<Duration>>,
     upload_ended: Cell<Option<Duration>>,
@@ -75,6 +76,9 @@ impl Link for Script<'_> {
         let (expected, reply) = self.steps.pop_front().expect("unexpected device request");
         assert_eq!(bytes, expected);
         self.queued = reply;
+        if matches!(self.fake.preset_select, Some((_, true))) {
+            return Err("Fake Program Change failed.".into());
+        }
         if self.path == Path::VariaxViaPodxt && self.fake.guitar_script_active.get() {
             if bytes.len() > 8 && bytes.last() == Some(&0xf7) {
                 self.fake.upload_ended.set(Some(self.elapsed));
@@ -111,6 +115,7 @@ impl Link for Script<'_> {
         Ok(())
     }
     fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
+        assert!(self.fake.preset_select.is_none(), "selection must not read");
         self.elapsed += wait;
         Ok(self.queued.take())
     }
@@ -118,6 +123,7 @@ impl Link for Script<'_> {
         self.elapsed
     }
     fn pause(&mut self, duration: Duration) {
+        assert!(self.fake.preset_select.is_none(), "selection must not wait");
         self.elapsed += duration;
         self.fake.pauses.borrow_mut().push(duration);
     }
@@ -170,6 +176,8 @@ impl Backend for Fake {
                 vec![(podxt::PodxtRequest::Identity.bytes(), Some(identity))]
             };
             (Path::PodxtMidi, steps)
+        } else if let Some((program, _)) = self.preset_select {
+            (Path::VariaxViaPodxt, vec![(vec![0xc0, program], None)])
         } else {
             let mut identity = crate::identity_stage::guitar_reply();
             if self.unverified_guitar {
@@ -214,7 +222,10 @@ impl Backend for Fake {
                 link.fake.closed.set(link.fake.closed.get() + 1);
                 #[cfg(feature = "usb")]
                 let release_fails = link.fake.release_fails == Some(profile)
-                    && (profile == ProductProfile::PodxtLive || read_settings || guitar_script);
+                    && (profile == ProductProfile::PodxtLive
+                        || read_settings
+                        || guitar_script
+                        || self.preset_select.is_some());
                 #[cfg(not(feature = "usb"))]
                 let release_fails = link.fake.release_fails == Some(profile);
                 if release_fails {
@@ -261,6 +272,67 @@ fn invoke(
         || Ok(inventory()),
         fake,
     )
+}
+
+#[test]
+fn variax_select_requires_consent_and_refuses_the_closed_switch_before_discovery() {
+    use crate::hardware_gates::VARIAX_PRESET_SELECT_LOCK_REASON;
+
+    for (flags, expected) in [
+        (&["--yes"][..], VARIAX_SELECT_CONSENT),
+        (&["--confirm"][..], VARIAX_SELECT_CONSENT),
+        (
+            &["--yes", "--confirm"][..],
+            VARIAX_PRESET_SELECT_LOCK_REASON,
+        ),
+    ] {
+        let args = ["Custom 1", "3"]
+            .into_iter()
+            .chain(flags.iter().copied())
+            .collect::<Vec<_>>();
+        let fake = Fake::default();
+        let report = invoke(W::DeviceSelectVariax, &args, &fake, || {
+            panic!("must stop before discovery")
+        });
+        assert_eq!(report.error.unwrap().to_string(), expected);
+        assert!(fake.opened.borrow().is_empty());
+    }
+}
+
+#[test]
+fn variax_select_reports_send_and_release_outcomes_after_one_pc() {
+    let args = ["Custom 1", "3", "--yes", "--confirm"].map(OsString::from);
+    let request = parse(W::DeviceSelectVariax, &args).unwrap();
+    let Action::SelectVariax(preset) = request.action else {
+        panic!("expected preset selection");
+    };
+    assert_eq!(preset, variax::Preset::new(0, 2).unwrap());
+    for (send_fails, release_fails, expected) in [
+        (false, false, State::Sent),
+        (true, false, State::Incomplete),
+        (false, true, State::CleanupFailed),
+    ] {
+        let fake = Fake {
+            preset_select: Some((2, send_fails)),
+            release_fails: release_fails.then_some(ProductProfile::Variax600),
+            ..Fake::default()
+        };
+        let report = variax_select::select_on(
+            &request,
+            preset,
+            &Trace::begin(Endpoint::Variax),
+            || Ok(fixture()),
+            &fake,
+        )
+        .unwrap();
+        assert_eq!(report.units[0].state, expected);
+        assert_eq!(report.error.is_none(), expected == State::Sent);
+        assert_eq!(
+            fake.opened.borrow().as_slice(),
+            [("8-2.1".into(), ProductProfile::Variax600)]
+        );
+        assert_eq!(fake.closed.get(), 1);
+    }
 }
 
 #[test]

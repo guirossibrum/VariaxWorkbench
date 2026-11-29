@@ -21,7 +21,7 @@ mod live_attachment;
 #[cfg(feature = "usb")]
 mod live_edit;
 mod new_files;
-#[cfg(all(feature = "usb", any(target_os = "linux", test)))]
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos", test)))]
 mod procedure_device;
 #[cfg(feature = "usb")]
 mod refresh;
@@ -1436,13 +1436,11 @@ impl VariaxEditor {
             });
             return;
         }
-        #[cfg(feature = "usb")]
-        let selection_available = available && !self.live_edit.selecting();
-        #[cfg(not(feature = "usb"))]
-        let selection_available = available;
-        if let Some(trace) = self.guitar_header(ui, selection_available) {
+        if let Some(trace) = self.guitar_header(ui, available) {
             Self::with_operation(&trace, || self.choose_library_backup(ui.ctx(), services));
         }
+        #[cfg(feature = "usb")]
+        let available = available && !self.live_edit.selecting();
         self.slot_file_actions(services, ui, available);
         let editable = self
             .document

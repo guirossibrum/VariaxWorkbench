@@ -897,7 +897,8 @@ fn read_stored<L: Link>(session: &mut Session<L>, preset: Preset) -> Result<Stor
     })
 }
 
-fn select_preset<L: Link>(session: &mut Session<L>, preset: Preset) -> Result<(), String> {
+/// Send one Program Change on the open Variax route without waiting for a reply.
+pub fn select_preset<L: Link>(session: &mut Session<L>, preset: Preset) -> Result<(), String> {
     Trace::PresetSelect.event().preset(preset).send(
         session,
         VariaxRequest::Program(preset),
