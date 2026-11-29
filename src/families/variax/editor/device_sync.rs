@@ -119,7 +119,7 @@ impl Drop for DeviceSync {
 }
 
 #[cfg(any(not(target_os = "linux"), test))]
-pub(super) fn unavailable(
+fn execute(
     _: Action,
     _: &Attachment,
     _: (Option<&std::path::Path>, Option<&std::path::Path>),
@@ -673,8 +673,6 @@ impl VariaxEditor {
 
 #[cfg(all(target_os = "linux", not(test)))]
 use super::procedure_device::sync as execute;
-#[cfg(any(not(target_os = "linux"), test))]
-use unavailable as execute;
 
 #[cfg(test)]
 mod tests {

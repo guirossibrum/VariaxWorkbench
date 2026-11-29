@@ -1,5 +1,6 @@
 //! Payload-free diagnostics shared by protocol sessions and native links.
 
+#[cfg(any(feature = "usb", target_os = "linux"))]
 use super::Path;
 use crate::gate::Operation;
 use crate::midi::Event;
