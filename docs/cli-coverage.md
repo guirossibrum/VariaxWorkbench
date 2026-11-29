@@ -1054,9 +1054,50 @@ a stop before dispatch. The receipt and read-back finish after dispatch.
 Use `--cancel` by itself on `review-current-store` or `store-current` to close
 the review before discovery. The first native checks await the owner.
 
-PODxt setup stores and remaining store actions are tracked under
-[#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316). Tone Locker
-multi-slot Sync has its own issue [#370](https://github.com/guirossibrum/VariaxWorkbench/issues/370).
+PODxt original setup stores remain under
+[#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316).
+
+[#370](https://github.com/guirossibrum/VariaxWorkbench/issues/370) adds
+PODxt Tone Locker staging and per-slot Sync to `variax-workbench session`.
+Use `session --help` for the Locker command list.
+
+```text
+podxt device-locker load-backup ./podxt-backup
+open podxt Rehearsal.l6t
+podxt device-locker stage-editor 1A
+podxt device-locker rename 1B "Second tone"
+podxt device-locker queue sync
+podxt device-locker backup ./podxt-backup
+podxt device-locker prepare 1A
+podxt device-locker store 1A --yes --confirm
+podxt device-locker prepare 1B
+podxt device-locker store 1B --yes --confirm
+```
+
+Use an offline backup or explicitly read the slots with
+`podxt device-locker read 1A 1B --yes --confirm`. Add `--unit ID` from
+`device list` to each device command when several units match. The first
+connection binds the session's Locker to that attachment. Use slots 1A–32D,
+`amp:N` and `fx:N` (one-based). A fixed L6BA stages the changed slots against
+a complete three-bank baseline. File drops, device copies and the clipboard
+stage changes against the addressed slot, preserving unassigned device bytes.
+`open SLOT` opens a separate editor tab. Use `save-as FILE` for a file copy.
+
+`select SLOT` and `queue selected` queue one staged slot. `status` shows
+the next slot after queueing. Prepare verifies the complete #222 backup and
+compares the slot against the staged baseline. Store takes a separate
+confirmation for each explicitly named slot, checks the unit's stored bytes
+before dispatch and advances the queue only after byte-for-byte read-back and
+checked release. Both store approval switches are closed and the command
+reports the desktop's refusal. Ctrl+C before dispatch cancels. Once dispatched,
+receipt and read-back finish first, then the remaining queue is cancelled on
+Ctrl+C. A silent or uncertain store stops further device access in that session
+and retains the unverified edits. There is no automatic resend.
+
+`cancel` clears preparation and queue, leaving the changes staged.
+`revert selected --confirm` and `revert staged --confirm` discard local
+changes. Staged changes live in the session. Resolve or explicitly discard
+them before quitting.
 
 [#364](https://github.com/guirossibrum/VariaxWorkbench/issues/364) adds
 Variax Write to device, Read unmodified, Revert, and Sync on the supported

@@ -965,3 +965,77 @@ fn variax_render_writes_only_a_new_file_and_matches_the_shared_renderer() {
     assert_eq!(fs::read(fixture.path("rendered.bin")).unwrap(), expected);
     assert_eq!(fs::read(fixture.path("original model.vwm")).unwrap(), MODEL);
 }
+
+#[test]
+fn device_locker_scripts_stage_open_prepare_and_refuse_closed_store() {
+    use line6_devices::{
+        backup::{BackupFolder, podxt_entry_name},
+        family::podxt::{BankKind, EDIT_BUFFER_LEN, Location},
+    };
+    let fixture = Fixture::new();
+    let mut folder = BackupFolder::create(fixture.dir.path(), "locker-backup").unwrap();
+    folder.record("PODxt Live library backup at 2024-01-01 00:00:00 UTC.".into());
+    folder
+        .file(
+            "identity.syx",
+            &variax_workbench::identity_stage::bridge_reply(),
+        )
+        .unwrap();
+    let mut raw = [0; EDIT_BUFFER_LEN];
+    raw[..7].copy_from_slice(&[0xf0, 0, 1, 0x0c, 3, 0x74, 0x0a]);
+    raw[7..39].fill(b' ');
+    raw[7..13].copy_from_slice(b"Before");
+    raw[167] = 0xf7;
+    for slot in Location::all(&BankKind::ALL) {
+        folder.file(&podxt_entry_name(slot), &raw).unwrap();
+    }
+    let backup = folder.finish(true).unwrap();
+    let path = backup.file_name().unwrap().to_str().unwrap();
+    // Keep the CLI integration test offline if the owner later approves stores.
+    let store_closed = !variax_workbench::hardware_gates::podxt_replacement_store_approved();
+    let closed_store = if store_closed {
+        "podxt device-locker store 1A --yes --confirm"
+    } else {
+        ""
+    };
+    let output = fixture.script(&format!(
+        r#"
+podxt device-locker load-backup "{path}"
+new podxt tone initial.l6t Initial
+podxt edit --name 'Editor draft'
+podxt device-locker stage-editor 1A
+podxt device-locker open 1A
+save-as copy.l6t
+podxt device-locker select 1A
+podxt device-locker queue selected
+podxt device-locker backup "{path}"
+podxt device-locker prepare 1A
+podxt device-locker store 1A --yes
+{closed_store}
+podxt device-locker cancel
+podxt device-locker revert staged --confirm
+quit --discard --confirm
+"#
+    ));
+    let errors = failure(&output);
+    assert!(
+        errors.contains("supply both --yes and --confirm"),
+        "{errors}"
+    );
+    if store_closed {
+        assert!(errors.contains("PODxt store is not approved"), "{errors}");
+    }
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.contains("Prepared 1A: \"Before\" → \"Editor draft\"."),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("Sync cancelled. Staged edits retained."),
+        "{stdout}"
+    );
+    let copy = PodTone::parse(fs::read(fixture.path("copy.l6t")).unwrap()).unwrap();
+    assert_eq!(copy.name(), "Editor draft");
+    let original = PodTone::parse(fs::read(fixture.path("initial.l6t")).unwrap()).unwrap();
+    assert_eq!(original.name(), "Initial");
+}

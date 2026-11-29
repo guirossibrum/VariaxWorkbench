@@ -12,8 +12,10 @@ use std::{
 };
 use variax_workbench::{
     cli_actions::WorkbenchCommand,
+    cli_device::locker::{self, Locker},
     document::save_new,
     open_regular_file,
+    pod_preset::PodTone,
     session_log::{
         self, Control, Disposition, Endpoint, Operation, ShellAction, ShellInput, UiAction,
     },
@@ -41,6 +43,9 @@ Dirty EOF is an error and reports the location of private recovery copies.
 
 trait Document {
     fn family(&self) -> Family;
+    fn podxt_tone(&self) -> Result<PodTone, String> {
+        Err("Select a PODxt editor tab first.".into())
+    }
     fn source(&self) -> &Path;
     fn pending_changes(&self) -> Vec<String>;
     fn save(&mut self, destination: Option<&Path>) -> Result<(), String>;
@@ -159,10 +164,11 @@ pub(super) fn run(args: &[OsString]) -> Result<(), String> {
 
 fn help() -> String {
     format!(
-        "{HELP}\n{}\n{}\n{}",
+        "{HELP}\n{}\n{}\n{}\n{}",
         variax::HELP,
         podxt::HELP,
-        hd500x::HELP
+        hd500x::HELP,
+        locker::HELP
     )
 }
 
@@ -173,6 +179,7 @@ struct Session {
     tabs: BTreeMap<TabId, Box<dyn Document>>,
     active: Option<TabId>,
     last_id: TabId,
+    device_locker: Locker,
 }
 
 #[derive(Clone, Copy)]
@@ -284,16 +291,17 @@ impl Session {
 
         let final_check = operation.child(Endpoint::Workbench);
         let pending = self.pending(&self.tabs.keys().copied().collect::<Vec<_>>());
+        let locker_dirty = self.device_locker.dirty();
         record_shell(
             &final_check,
             ShellAction::Quit,
-            if pending.is_empty() {
+            if pending.is_empty() && !locker_dirty {
                 Disposition::Applied
             } else {
                 Disposition::Blocked
             },
         );
-        final_check.finished(pending.is_empty() && input_error.is_none());
+        final_check.finished(pending.is_empty() && !locker_dirty && input_error.is_none());
         if !pending.is_empty() {
             return Err(format!(
                 "{}\n{}\n{}",
@@ -301,6 +309,9 @@ impl Session {
                 Self::describe_pending(&pending),
                 self.recover(&pending)
             ));
+        }
+        if self.device_locker.dirty() {
+            return Err("End of session with volatile Tone Locker edits. Finish Sync or explicitly revert them before Quit.".into());
         }
         input_error.map_or_else(|| finish(failures), Err)
     }
@@ -335,7 +346,23 @@ impl Session {
             ("quit", _) => {
                 let result = self.close(true, args, operation);
                 *quit = result.is_ok() && self.tabs.is_empty() && args != ["--cancel"];
+                if *quit {
+                    self.device_locker.discard();
+                }
                 result
+            }
+            ("podxt", [command, args @ ..]) if command == "device-locker" => {
+                let trace = operation.child(Endpoint::Podxt);
+                let result = self.device_locker_command(args, &trace);
+                trace.finished(result.is_ok());
+                result
+            }
+            ("variax", [command, rest @ ..])
+                if command == "live-edit"
+                    && rest != ["--cancel"]
+                    && self.device_locker.device_blocker().is_some() =>
+            {
+                Err(self.device_locker.device_blocker().unwrap().into())
             }
             (family, _) => {
                 let family = Family::find(family).map_err(|_| {
@@ -349,6 +376,36 @@ impl Session {
                 let result = document.command(args, &operation);
                 operation.finished(result.is_ok());
                 result
+            }
+        }
+    }
+
+    fn device_locker_command(
+        &mut self,
+        args: &[String],
+        trace: &Operation,
+    ) -> Result<String, String> {
+        let active = self.active.and_then(|id| self.tabs.get(&id));
+        match self.device_locker.command(
+            args,
+            || {
+                active
+                    .ok_or("Open or select a PODxt editor tab first.")?
+                    .podxt_tone()
+            },
+            trace,
+        )? {
+            locker::Output::Text(text) => Ok(text),
+            locker::Output::Open(slot, tone) => {
+                let document = podxt::device_copy(slot, tone)?;
+                self.last_id += 1;
+                self.tabs.insert(self.last_id, document);
+                self.active = Some(self.last_id);
+                Ok(format!(
+                    "Opened tab {} (podxt device copy {}).\n",
+                    self.last_id,
+                    slot.slot_name()
+                ))
             }
         }
     }
@@ -518,6 +575,13 @@ impl Session {
                 "Close cancelled.\n"
             }
             .into());
+        }
+        if all_tabs && self.device_locker.dirty() && !matches!(resolution, Resolution::Discard) {
+            record_shell(operation, action, Disposition::Blocked);
+            return Err(
+                "The Tone Locker has staged edits. Revert them or use quit --discard --confirm."
+                    .into(),
+            );
         }
         let pending = self.pending(&ids);
         match resolution {

@@ -266,21 +266,10 @@ impl StorePanel {
         self.typed.clear();
     }
 
-    pub(super) fn prepare_replacement(
-        &mut self,
-        directory: &std::path::Path,
-        slot: Location,
-        tone: podxt::TonePayload,
-        original: &podxt::TonePayload,
-    ) -> Result<(), String> {
+    pub(super) fn prepare_sync(&mut self, prepared: PreparedStore) {
         self.clear_preparation();
-        let prepared = podxt::prepare_tone_store(directory, slot, StoreSource::Replacement(tone))?;
-        if !prepared.original_matches(original) {
-            return Err("The verified backup and the slot used to stage this edit differ.".into());
-        }
         self.prepared = Some((StoreStage::Sync, prepared));
         self.status = None;
-        Ok(())
     }
 
     pub(super) fn prepare_current(

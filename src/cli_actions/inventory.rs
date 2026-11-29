@@ -229,6 +229,19 @@ gui_inventory! {
         SaveDroppedDeviceCopy,
         DropLockerTone,
         StageDroppedLockerTone,
+        StoreSyncSlot,
+        SelectDeviceSlot,
+        OpenDeviceCopy,
+        CopyDeviceTone,
+        StageClipboardTone,
+        StageEditorTone,
+        StageSlotRename,
+        QueueSync,
+        QueueSelectedSlot,
+        ChooseSyncBackup,
+        PrepareSyncSlot,
+        CancelSync,
+        SelectStoreBank,
         FileActions,
         RevertFileEdits,
         ConfirmFileRevert,
@@ -384,21 +397,6 @@ gui_inventory! {
       workbench(W::DeviceVerifyWholeToneBackup) => [
         VerifyWholeToneBackup,
       ];
-      Split::Stores.pending() => [
-        StoreSyncSlot,
-        SelectDeviceSlot,
-        OpenDeviceCopy,
-        CopyDeviceTone,
-        StageClipboardTone,
-        StageEditorTone,
-        StageSlotRename,
-        QueueSync,
-        QueueSelectedSlot,
-        ChooseSyncBackup,
-        PrepareSyncSlot,
-        CancelSync,
-        SelectStoreBank,
-      ];
     }
     PodxtFileControl {
       workbench(W::PodxtEdit) => [
@@ -450,7 +448,7 @@ gui_inventory! {
       workbench(W::DeviceStore) => [
         StoreSlot,
       ];
-      Split::Stores.pending() => [
+      workbench(W::Session) => [
         StoreBank,
         DeviceSlot,
       ];

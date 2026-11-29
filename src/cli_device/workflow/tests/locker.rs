@@ -1,0 +1,350 @@
+use super::*;
+use crate::cli_device::locker::{Locker, Output};
+use crate::pod_preset::PodTone;
+use line6_devices::family::podxt::{BankKind, Location as Slot, PodxtRequest};
+use std::path::Path as FilePath;
+
+fn slot(index: u16) -> Slot {
+    Slot::new(BankKind::Tones, index).unwrap()
+}
+
+fn renamed(name: &str) -> Vec<u8> {
+    let mut dump = store::tone();
+    // The original name occupies twelve bytes. Staging preserves the raw
+    // padding beyond those bytes when the canonical file values are equal.
+    dump[7..19].fill(b' ');
+    dump[7..7 + name.len()].copy_from_slice(name.as_bytes());
+    dump
+}
+
+fn words(args: &[&str]) -> Vec<String> {
+    args.iter().map(|arg| (*arg).to_owned()).collect()
+}
+
+fn command(locker: &mut Locker, trace: &Trace, args: &[&str]) -> Result<String, String> {
+    locker
+        .command(&words(args), || panic!("unexpected editor tone"), trace)
+        .map(|output| {
+            let Output::Text(text) = output else {
+                panic!("unexpected open")
+            };
+            text
+        })
+}
+
+fn cmd(locker: &mut Locker, trace: &Trace, args: &[&str]) -> String {
+    command(locker, trace, args).unwrap()
+}
+
+fn queue(locker: &mut Locker, trace: &Trace, backup: &FilePath) {
+    cmd(locker, trace, &["load-backup", backup.to_str().unwrap()]);
+    cmd(locker, trace, &["rename", "1B", "Second"]);
+    cmd(locker, trace, &["rename", "1A", "First"]);
+    assert!(cmd(locker, trace, &["queue", "sync"]).contains("Next: 1A"));
+    cmd(locker, trace, &["backup", backup.to_str().unwrap()]);
+}
+
+fn script(fake: &Fake, slot: Slot, readback: Vec<u8>, ack: bool) {
+    let mut write = vec![
+        0xf0,
+        0,
+        1,
+        0x0c,
+        3,
+        0x71,
+        0x0a,
+        (slot.address() >> 7) as u8,
+        (slot.address() & 0x7f) as u8,
+    ];
+    write.extend_from_slice(&readback[7..]);
+    let read = PodxtRequest::Stored(slot).bytes();
+    let mut steps = vec![
+        (
+            PodxtRequest::Identity.bytes(),
+            Some(crate::identity_stage::bridge_reply()),
+        ),
+        (read.clone(), Some(store::tone())),
+        (write, None),
+        (
+            vec![0xf0, 0, 1, 0x0c, 3, 0x72, 0xf7],
+            ack.then(|| vec![0xf0, 0, 1, 0x0c, 3, 0x50, 0xf7]),
+        ),
+    ];
+    if ack {
+        steps.push((read, Some(readback)));
+    }
+    *fake.pod_script.borrow_mut() = Some(steps);
+}
+
+#[test]
+fn sync_verifies_two_slots_in_queue_order_and_logs_checked_release() {
+    use crate::session_log::{SessionLog, Severity};
+    let root = tempfile::tempdir().unwrap();
+    let backup = store::backup(root.path());
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(root.path().into()), Severity::Trace);
+    let trace = Trace::with_log(&log, Endpoint::Podxt);
+    let mut locker = Locker::default();
+    let fake = Fake::default();
+    queue(&mut locker, &trace, &backup);
+    assert!(command(&mut locker, &trace, &["prepare", "1B"]).is_err());
+    for (index, label, name) in [(0, "1A", "First"), (1, "1B", "Second")] {
+        cmd(&mut locker, &trace, &["prepare", label]);
+        let slot = slot(index);
+        script(&fake, slot, renamed(name), true);
+        let text = locker
+            .store_with(slot, None, &trace, || Ok(fixture()), &fake)
+            .unwrap();
+        assert!(text.contains("verified byte for byte"));
+        let Output::Open(location, tone) = locker
+            .command(&words(&["open", label]), || unreachable!(), &trace)
+            .unwrap()
+        else {
+            panic!("expected editor copy")
+        };
+        assert_eq!(location, slot);
+        assert_eq!(tone.name(), name);
+    }
+    assert!(!locker.dirty());
+    assert_eq!(fake.closed.get(), 2);
+    drop(guard);
+    let content = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    assert!(!content.contains("private-backup"));
+    let rows: Vec<serde_json::Value> = content
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let stores: Vec<_> = rows
+        .iter()
+        .filter(|row| row["category"] == "podxt_store")
+        .collect();
+    assert_eq!(stores.len(), 2);
+    assert!(stores.iter().all(|store| store["outcome"] == "verified"
+        && rows.iter().any(|row| {
+            row["category"] == "checked_release"
+                && row["success"] == true
+                && row["operation_id"] == store["operation_id"]
+        })));
+}
+
+#[test]
+fn uncertain_slot_stops_every_later_device_command_and_retains_staging() {
+    let root = tempfile::tempdir().unwrap();
+    let trace = Trace::begin(Endpoint::Podxt);
+    let fake = Fake::default();
+    let mut locker = Locker::default();
+    queue(&mut locker, &trace, &store::backup(root.path()));
+    cmd(&mut locker, &trace, &["prepare", "1A"]);
+    script(&fake, slot(0), renamed("First"), false);
+    let error = locker
+        .store_with(slot(0), None, &trace, || Ok(fixture()), &fake)
+        .unwrap_err();
+    assert!(error.contains("state unknown"));
+    assert!(error.contains("2 unverified slots remain staged"));
+    assert!(locker.device_blocker().is_some());
+    cmd(&mut locker, &trace, &["queue", "sync"]);
+    cmd(&mut locker, &trace, &["prepare", "1A"]);
+    assert!(
+        locker
+            .store_with(
+                slot(0),
+                None,
+                &trace,
+                || panic!("discovery after uncertainty"),
+                &fake
+            )
+            .is_err()
+    );
+    assert!(
+        locker
+            .read_with(
+                &[slot(1)],
+                None,
+                &trace,
+                || panic!("read after uncertainty"),
+                &fake
+            )
+            .is_err()
+    );
+    assert_eq!(fake.closed.get(), 1);
+    cmd(&mut locker, &trace, &["cancel"]);
+    cmd(&mut locker, &trace, &["revert", "staged", "--confirm"]);
+    assert!(!locker.dirty());
+    assert!(locker.device_blocker().is_some());
+}
+
+#[test]
+fn live_reads_require_explicit_selection_with_two_units_and_bind_staging() {
+    let trace = Trace::begin(Endpoint::Podxt);
+    let mut locker = Locker::default();
+    let fake = Fake::default();
+    let inventory = || {
+        let mut bridges = fixture();
+        bridges.push(Bridge {
+            id: "8-2.2".into(),
+            location: Some(Location {
+                path: "8-2.2".into(),
+                address: 8,
+            }),
+            detail: None,
+        });
+        Ok(bridges)
+    };
+    let error = locker
+        .read_with(&[slot(0)], None, &trace, inventory, &fake)
+        .unwrap_err();
+    assert!(error.contains("--unit ID"));
+    assert!(fake.opened.borrow().is_empty());
+    *fake.pod_script.borrow_mut() = Some(vec![
+        (
+            PodxtRequest::Identity.bytes(),
+            Some(crate::identity_stage::bridge_reply()),
+        ),
+        (PodxtRequest::Stored(slot(0)).bytes(), Some(store::tone())),
+    ]);
+    locker
+        .read_with(&[slot(0)], Some("podxt:8-2.2"), &trace, inventory, &fake)
+        .unwrap();
+    assert_eq!(&fake.opened.borrow()[0].0, "8-2.2");
+    let error = locker
+        .read_with(&[slot(0)], Some("podxt:8-2.1"), &trace, inventory, &fake)
+        .unwrap_err();
+    assert!(error.contains("different attachment"));
+    assert_eq!(fake.closed.get(), 1);
+
+    cmd(&mut locker, &trace, &["rename", "1A", "Edited"]);
+    *fake.pod_script.borrow_mut() = Some(vec![
+        (
+            PodxtRequest::Identity.bytes(),
+            Some(crate::identity_stage::bridge_reply()),
+        ),
+        (
+            PodxtRequest::Stored(slot(0)).bytes(),
+            Some(renamed("Changed")),
+        ),
+    ]);
+    locker
+        .read_with(&[slot(0)], Some("podxt:8-2.2"), &trace, inventory, &fake)
+        .unwrap();
+    cmd(&mut locker, &trace, &["queue", "sync"]);
+    cmd(&mut locker, &trace, &["backup", "unused-backup"]);
+    let error = command(&mut locker, &trace, &["prepare", "1A"]).unwrap_err();
+    assert!(error.contains("slot baseline changed"));
+}
+
+#[test]
+fn cancelling_after_dispatch_verifies_that_slot_and_clears_the_rest_of_the_queue() {
+    let temp = tempfile::tempdir().unwrap();
+    let trace = Trace::begin(Endpoint::Podxt);
+    let fake = Fake {
+        cancel_on: Some(vec![0xf0, 0, 1, 0x0c, 3, 0x72, 0xf7]),
+        ..Fake::default()
+    };
+    let mut locker = Locker::default();
+    queue(&mut locker, &trace, &store::backup(temp.path()));
+    cmd(&mut locker, &trace, &["prepare", "1A"]);
+    script(&fake, slot(0), renamed("First"), true);
+    let result = locker
+        .store_with(slot(0), None, &trace, || Ok(fixture()), &fake)
+        .unwrap();
+    assert!(result.contains("verified byte for byte"));
+    assert!(result.contains("Sync cancelled"));
+    assert!(cmd(&mut locker, &trace, &["status"]).contains("1 staged, 0 queued."));
+    assert_eq!(fake.closed.get(), 1);
+}
+
+#[test]
+fn stage_editor_file_clipboard_and_device_copy_then_revert_and_cancel() {
+    let temp = tempfile::tempdir().unwrap();
+    let trace = Trace::begin(Endpoint::Podxt);
+    let mut locker = Locker::default();
+    let backup = store::backup(temp.path());
+    cmd(
+        &mut locker,
+        &trace,
+        &["load-backup", backup.to_str().unwrap()],
+    );
+    let tone = PodTone::new_podxt_tone("Edited").unwrap();
+    locker
+        .command(&words(&["stage-editor", "1A"]), || Ok(tone.clone()), &trace)
+        .unwrap();
+    cmd(&mut locker, &trace, &["copy", "1A"]);
+    cmd(&mut locker, &trace, &["stage-clipboard", "1B"]);
+    cmd(&mut locker, &trace, &["drop-device", "1B", "1C"]);
+    let path = temp.path().join("file.l6t");
+    tone.save_copy(&path).unwrap();
+    cmd(
+        &mut locker,
+        &trace,
+        &["drop-file", path.to_str().unwrap(), "1D"],
+    );
+    assert!(cmd(&mut locker, &trace, &["status"]).contains("4 staged, 0 queued."));
+    cmd(&mut locker, &trace, &["select", "1C"]);
+    assert!(cmd(&mut locker, &trace, &["queue", "selected"]).contains("Next: 1C"));
+    assert!(command(&mut locker, &trace, &["revert", "selected", "--confirm"]).is_err());
+    cmd(&mut locker, &trace, &["cancel"]);
+    cmd(&mut locker, &trace, &["revert", "selected", "--confirm"]);
+    assert!(cmd(&mut locker, &trace, &["status"]).contains("3 staged, 0 queued."));
+    cmd(&mut locker, &trace, &["bank", "fx-setups"]);
+    cmd(&mut locker, &trace, &["rename", "2", "FX setup"]);
+    assert!(cmd(&mut locker, &trace, &["status"]).contains("FX 2 · staged"));
+    cmd(&mut locker, &trace, &["revert", "staged", "--confirm"]);
+    assert!(!locker.dirty());
+}
+
+#[test]
+fn fixed_device_bundle_stages_only_its_changed_slots() {
+    use crate::pod_preset::{ContainerKind, pod_bundle_from_tones};
+    use line6_devices::family::podxt::{EditBuffer, TonePayload};
+
+    let temp = tempfile::tempdir().unwrap();
+    let trace = Trace::begin(Endpoint::Podxt);
+    let mut locker = Locker::default();
+    let backup = store::backup(temp.path());
+    cmd(
+        &mut locker,
+        &trace,
+        &["load-backup", backup.to_str().unwrap()],
+    );
+    let original = TonePayload::from_dump(&EditBuffer::parse(store::tone()).unwrap()).unwrap();
+    let banks: Vec<_> = BankKind::ALL
+        .into_iter()
+        .zip([
+            ContainerKind::L6pa,
+            ContainerKind::L6as,
+            ContainerKind::L6fs,
+        ])
+        .map(|(kind, container)| {
+            let tone = PodTone::from_podxt_payload(original.as_bytes(), container).unwrap();
+            (kind.name(), vec![tone; usize::from(kind.size())])
+        })
+        .collect();
+    let mut bundle = pod_bundle_from_tones(true, &banks).unwrap();
+    bundle
+        .edit_tone(2, 1, |tone| tone.rename("Bundle FX"))
+        .unwrap();
+    let path = temp.path().join("edits.l6b");
+    bundle.save_copy(&path).unwrap();
+    assert_eq!(
+        cmd(
+            &mut locker,
+            &trace,
+            &["stage-bundle", path.to_str().unwrap()]
+        ),
+        "1 changed slots staged.\n"
+    );
+    assert!(cmd(&mut locker, &trace, &["queue", "sync"]).contains("Next: FX 2"));
+    cmd(&mut locker, &trace, &["backup", backup.to_str().unwrap()]);
+    assert!(cmd(&mut locker, &trace, &["prepare", "fx:2"]).contains("Bundle FX"));
+    let wrong = locker
+        .store_with(
+            slot(0),
+            None,
+            &trace,
+            || panic!("discovery for another slot"),
+            &Fake::default(),
+        )
+        .unwrap_err();
+    assert!(wrong.contains("explicitly named next queued slot"));
+    cmd(&mut locker, &trace, &["cancel"]);
+}

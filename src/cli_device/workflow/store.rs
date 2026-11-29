@@ -76,7 +76,7 @@ pub(super) fn run_admitted<B: Backend>(
     });
 
     let error = match result {
-        Ok(()) => {
+        Ok(_) => {
             row.state = State::Verified;
             row.firmware = Some(crate::identity_stage::BRIDGE_VERSION.into());
             row.detail = Some(format!(
@@ -111,14 +111,17 @@ pub(super) fn store_on(
     control: &StoreControl,
     stopping: impl Fn() -> bool,
     trace: &Trace,
-) -> Result<(), Failure> {
+) -> Result<podxt::StoredTone, Failure> {
     let mut log = trace.clone();
     let mut session = Session::new(link, &PodxtStorePolicy, &mut log);
     session.log_packets = false;
     match podxt::store_tone_cancellable(&mut session, confirmation, control, stopping) {
-        Ok(StoreResult::Verified { slot, .. }) => {
+        Ok(StoreResult::Verified { slot, tone }) => {
             trace.podxt_store(slot, PodxtStoreOutcome::Verified);
-            Ok(())
+            Ok(podxt::StoredTone {
+                location: slot,
+                tone,
+            })
         }
         Ok(StoreResult::SlotStateUnknown { slot, reason }) => {
             trace.podxt_store(slot, PodxtStoreOutcome::SlotStateUnknown);

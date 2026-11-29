@@ -1,0 +1,564 @@
+//! Stateful PODxt Tone Locker commands for the tabbed editor CLI.
+
+use crate::{
+    hardware_gates::{PODXT_STORE_APPROVAL_REQUIRED, podxt_replacement_store_approved},
+    pod_preset::{PodBundleLibrary, PodTone, load_complete_podxt_backup, read_podxt_file},
+    podxt_live_drafts::{LockerDrafts, decode, stage_bundle},
+    session_log::{
+        Disposition, Operation, PodxtAction, PodxtCommandInput, PodxtDropDirection, PodxtSelection,
+    },
+};
+use line6_devices::family::podxt::{BankKind, EditBuffer, Location as Slot, PreparedStore};
+use std::{
+    collections::BTreeMap,
+    fmt::Write as _,
+    path::{Path, PathBuf},
+};
+
+#[cfg(any(
+    test,
+    all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+))]
+mod device;
+
+pub const HELP: &str = "PODxt Tone Locker in an editor session (podxt device-locker COMMAND):
+
+  read SLOT... --yes --confirm [--unit ID]  Read explicitly named slots
+  load-backup DIRECTORY                    Load an offline library baseline
+  status                                   List loaded, staged and queued slots
+  bank tones|amp-setups|fx-setups            Select the store bank
+  select SLOT                              Select a loaded device slot
+  stage-editor SLOT                        Stage the active editor tone
+  stage-clipboard SLOT                     Stage a copied device tone
+  drop-file PATH SLOT                      Stage a tone file at a destination
+  drop-device SOURCE DESTINATION           Stage a copy between slots
+  stage-bundle PATH                        Stage changed slots from a fixed L6BA
+  rename SLOT NAME                         Stage the slot name
+  copy SLOT                                Copy the slot to the Locker clipboard
+  open SLOT                                Open a device copy in a new editor tab
+  queue selected | queue sync               Queue one selected slot or all staged slots
+  revert selected --confirm | revert staged --confirm
+  backup DIRECTORY                         Choose the Sync backup
+  prepare SLOT                             Verify backup and prepare the next slot
+  store SLOT --yes --confirm [--unit ID]     Confirm and store the prepared slot
+  cancel                                   Cancel Sync and retain staged edits
+
+Use 1A–32D, amp:N or fx:N. After bank selection, bare positive numbers select
+positions in that setup bank. Each store needs its own explicit slot and flags.
+";
+
+const INPUT: PodxtCommandInput = PodxtCommandInput::Cli;
+const CONSENT: &str = "Name the device slots and supply both --yes and --confirm.";
+const STOPPED: &str =
+    "Tone Locker device access stopped. Check the device before starting a new session.";
+
+#[derive(Default)]
+pub struct Locker {
+    library: BTreeMap<u16, EditBuffer>,
+    staging: LockerDrafts,
+    selected: Option<Slot>,
+    bank: Option<BankKind>,
+    clipboard: Option<PodTone>,
+    backup: Option<PathBuf>,
+    prepared: Option<(Slot, PreparedStore)>,
+    batch: Option<(Operation, PodxtAction)>,
+    stopped: bool,
+    #[cfg(any(
+        test,
+        all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+    ))]
+    attachment: Option<(String, super::Location)>,
+}
+
+pub enum Output {
+    Text(String),
+    Open(Slot, PodTone),
+}
+
+impl Locker {
+    pub fn device_blocker(&self) -> Option<&'static str> {
+        self.stopped.then_some(STOPPED)
+    }
+
+    pub fn dirty(&self) -> bool {
+        !self.staging.slots.is_empty()
+    }
+
+    pub fn discard(&mut self) {
+        self.end(Disposition::Cancelled);
+        self.staging.revert(None);
+    }
+
+    fn idle(&self) -> Result<(), String> {
+        if self.staging.queue.is_empty() {
+            Ok(())
+        } else {
+            Err("Finish or cancel the queued Sync first.".into())
+        }
+    }
+
+    fn end(&mut self, disposition: Disposition) {
+        self.prepared = None;
+        self.staging.cancel();
+        if let Some((batch, action)) = self.batch.take() {
+            batch.podxt_command(action, INPUT, disposition);
+            batch.finished(disposition == Disposition::Applied);
+        }
+    }
+
+    fn slot(&self, label: &str) -> Result<Slot, String> {
+        let setup = |bank, value: &str| Slot::new(bank, value.parse::<u16>().ok()?.checked_sub(1)?);
+        let slot = match label.split_once(':') {
+            Some(("amp", n)) => setup(BankKind::AmpSetups, n),
+            Some(("fx", n)) => setup(BankKind::FxSetups, n),
+            _ => crate::families::podxt::parse_channel(label)
+                .ok()
+                .or_else(|| {
+                    self.bank
+                        .filter(|bank| *bank != BankKind::Tones)
+                        .and_then(|bank| setup(bank, label))
+                }),
+        };
+        slot.ok_or_else(|| format!("Invalid PODxt slot {label:?}. Use 1A–32D, amp:N or fx:N."))
+    }
+
+    fn tone(&self, slot: Slot) -> Result<PodTone, String> {
+        decode(&self.staging.payload(slot, &self.library)?, slot)
+    }
+
+    fn stage(&mut self, slot: Slot, tone: &PodTone) -> Result<String, String> {
+        self.staging.revise(slot, tone, &self.library)?;
+        Ok(format!(
+            "{} reviewed. {} staged.\n",
+            slot.slot_name(),
+            self.staging.slots.len()
+        ))
+    }
+
+    fn status(&self) -> String {
+        let mut output = String::new();
+        for slot in
+            Slot::all(&BankKind::ALL).filter(|slot| self.library.contains_key(&slot.address()))
+        {
+            let selected = if self.selected == Some(slot) {
+                ">"
+            } else {
+                " "
+            };
+            let staged = if self.staging.slots.contains_key(&slot.address()) {
+                " · staged"
+            } else {
+                ""
+            };
+            let name = self
+                .staging
+                .payload(slot, &self.library)
+                .map(|payload| payload.name())
+                .unwrap_or_else(|_| "Unreadable tone".into());
+            writeln!(output, "{selected} {}{staged} · {name:?}", slot.slot_name()).unwrap();
+        }
+        writeln!(
+            output,
+            "{} staged, {} queued.",
+            self.staging.slots.len(),
+            self.staging.queue.len()
+        )
+        .unwrap();
+        if let Some(slot) = self.staging.queue.front() {
+            writeln!(output, "Next queued slot: {}.", slot.slot_name()).unwrap();
+        }
+        if self.stopped {
+            writeln!(output, "{STOPPED}").unwrap();
+        }
+        output
+    }
+
+    pub fn command(
+        &mut self,
+        args: &[String],
+        editor: impl FnOnce() -> Result<PodTone, String>,
+        trace: &Operation,
+    ) -> Result<Output, String> {
+        match args {
+            [cmd] if cmd == "status" => return Ok(Output::Text(self.status())),
+            [cmd, label] if cmd == "bank" => {
+                let bank = BankKind::ALL
+                    .into_iter()
+                    .find(|bank| bank.slug() == label)
+                    .ok_or("Use tones, amp-setups or fx-setups.")?;
+                let old = self.bank.replace(bank);
+                trace.podxt_selection(
+                    PodxtSelection::StoreBank {
+                        old,
+                        new: Some(bank),
+                    },
+                    INPUT,
+                    changed(old != Some(bank)),
+                );
+                return Ok(Output::Text(format!("Selected {}.\n", bank.name())));
+            }
+            [cmd, label] if cmd == "select" => {
+                let slot = self.slot(label)?;
+                self.staging.payload(slot, &self.library)?;
+                let old = self.selected.replace(slot);
+                trace.podxt_selection(
+                    PodxtSelection::DeviceSlot {
+                        old,
+                        new: Some(slot),
+                    },
+                    INPUT,
+                    changed(old != Some(slot)),
+                );
+                return Ok(Output::Text(format!("Selected {}.\n", slot.slot_name())));
+            }
+            [cmd, label] if cmd == "open" => {
+                return logged(trace, PodxtAction::OpenDeviceCopy, || {
+                    let slot = self.slot(label)?;
+                    Ok(Output::Open(slot, self.tone(slot)?))
+                });
+            }
+            [cmd, label, dest] if cmd == "drop-file" || cmd == "drop-device" => {
+                let direction = if cmd == "drop-file" {
+                    PodxtDropDirection::FileToDevice
+                } else {
+                    PodxtDropDirection::DeviceToDevice
+                };
+                trace.podxt_drop(direction, INPUT, Disposition::Accepted);
+                let result = (|| {
+                    self.idle()?;
+                    let dest = self.slot(dest)?;
+                    let tone = if cmd == "drop-file" {
+                        file_tone(label)?
+                    } else {
+                        self.tone(self.slot(label)?)?
+                    };
+                    self.stage(dest, &tone)
+                })();
+                trace.podxt_drop(direction, INPUT, outcome(&result));
+                return result.map(Output::Text);
+            }
+            [cmd, labels @ ..] if cmd == "read" => {
+                self.idle()?;
+                return self.read(labels, trace).map(Output::Text);
+            }
+            [cmd, label, flags @ ..] if cmd == "store" => {
+                let slot = self.slot(label)?;
+                return self.store(slot, flags, trace).map(Output::Text);
+            }
+            _ => {}
+        }
+        let result = match args {
+            [cmd, path] if cmd == "load-backup" => self.load_backup(Path::new(path)),
+            [cmd, label] if cmd == "copy" => logged(trace, PodxtAction::CopyDeviceTone, || {
+                let slot = self.slot(label)?;
+                self.clipboard = Some(self.tone(slot)?);
+                Ok(format!("Copied {}.\n", slot.slot_name()))
+            }),
+            [cmd, label] if cmd == "stage-editor" => {
+                logged(trace, PodxtAction::StageEditorTone, || {
+                    self.idle()?;
+                    self.stage(self.slot(label)?, &editor()?)
+                })
+            }
+            [cmd, label] if cmd == "stage-clipboard" => {
+                logged(trace, PodxtAction::StageClipboardTone, || {
+                    self.idle()?;
+                    let tone = self.clipboard.clone().ok_or("Copy a device tone first.")?;
+                    self.stage(self.slot(label)?, &tone)
+                })
+            }
+            [cmd, path] if cmd == "stage-bundle" => {
+                logged(trace, PodxtAction::StageDeviceBundle, || {
+                    self.idle()?;
+                    if self.dirty() {
+                        return Err(
+                            "Revert existing staged changes before staging a bundle.".into()
+                        );
+                    }
+                    let bytes = read_podxt_file(Path::new(path)).map_err(|error| error.detail())?;
+                    let bundle = PodBundleLibrary::parse(bytes).map_err(|error| error.detail())?;
+                    self.staging.slots = stage_bundle(&bundle, &self.library)?;
+                    Ok(format!(
+                        "{} changed slots staged.\n",
+                        self.staging.slots.len()
+                    ))
+                })
+            }
+            [cmd, label, name] if cmd == "rename" => {
+                logged(trace, PodxtAction::StageSlotRename, || {
+                    self.idle()?;
+                    self.staging
+                        .rename(self.slot(label)?, name, &self.library)?;
+                    Ok(format!("{} staged.\n", self.staging.slots.len()))
+                })
+            }
+            [cmd, target] if cmd == "queue" && matches!(target.as_str(), "selected" | "sync") => {
+                self.queue(target == "selected", trace)
+            }
+            [cmd, target, confirm]
+                if cmd == "revert"
+                    && confirm == "--confirm"
+                    && matches!(target.as_str(), "selected" | "staged") =>
+            {
+                let selected = target == "selected";
+                let action = if selected {
+                    PodxtAction::RevertSelectedSlot
+                } else {
+                    PodxtAction::RevertStagedSlots
+                };
+                logged(trace, action, || {
+                    self.idle()?;
+                    let slot = if selected {
+                        Some(self.selected.ok_or("Select a device slot first.")?)
+                    } else {
+                        None
+                    };
+                    self.staging.revert(slot);
+                    Ok(format!(
+                        "{} slots still staged.\n",
+                        self.staging.slots.len()
+                    ))
+                })
+            }
+            [cmd, path] if cmd == "backup" => {
+                let trace = self.step()?;
+                let result = logged(&trace, PodxtAction::ChooseSyncBackup, || {
+                    self.backup = Some(PathBuf::from(path));
+                    self.prepared = None;
+                    Ok("Sync backup selected.\n".into())
+                });
+                trace.finished(result.is_ok());
+                result
+            }
+            [cmd, label] if cmd == "prepare" => {
+                let trace = self.step()?;
+                let result = logged(&trace, PodxtAction::PrepareSyncSlot, || {
+                    let slot = self.slot(label)?;
+                    let backup = self
+                        .backup
+                        .as_deref()
+                        .ok_or("Choose the Sync backup first.")?;
+                    let prepared = self.staging.prepare(backup, slot, &self.library)?;
+                    let summary = format!(
+                        "Prepared {}: {:?} → {:?}.\n",
+                        slot.slot_name(),
+                        prepared.original_name(),
+                        prepared.candidate_name()
+                    );
+                    self.prepared = Some((slot, prepared));
+                    Ok(summary)
+                });
+                trace.finished(result.is_ok());
+                result
+            }
+            [cmd] if cmd == "cancel" => {
+                let trace = self.step()?;
+                trace.podxt_command(PodxtAction::CancelSync, INPUT, Disposition::Cancelled);
+                trace.finished(false);
+                self.end(Disposition::Cancelled);
+                Ok("Sync cancelled. Staged edits retained.\n".into())
+            }
+            _ => Err("Invalid Tone Locker command. Enter help for the command list.".into()),
+        };
+        result.map(Output::Text)
+    }
+
+    fn load_backup(&mut self, path: &Path) -> Result<String, String> {
+        self.idle()?;
+        if self.dirty() {
+            return Err("Revert staged changes before replacing the library baseline.".into());
+        }
+        let library = load_complete_podxt_backup(path)?;
+        self.library = library
+            .entries
+            .into_iter()
+            .map(|tone| (tone.location.address(), tone.tone))
+            .collect();
+        self.selected = None;
+        Ok(format!(
+            "Loaded {} slots from backup.\n",
+            self.library.len()
+        ))
+    }
+
+    fn queue(&mut self, selected: bool, trace: &Operation) -> Result<String, String> {
+        let action = if selected {
+            PodxtAction::QueueSelectedSlot
+        } else {
+            PodxtAction::QueueSync
+        };
+        let batch = trace.child(crate::session_log::Endpoint::Podxt);
+        let result = (|| {
+            let slot = if selected {
+                Some(self.selected.ok_or("Select a device slot first.")?)
+            } else {
+                None
+            };
+            self.staging.enqueue(slot)?;
+            Ok(format!(
+                "{} queued. Next: {}.\n",
+                self.staging.queue.len(),
+                self.staging
+                    .queue
+                    .front()
+                    .expect("non-empty queue")
+                    .slot_name()
+            ))
+        })();
+        batch.podxt_command(
+            action,
+            INPUT,
+            if result.is_ok() {
+                Disposition::Queued
+            } else {
+                Disposition::Blocked
+            },
+        );
+        if result.is_ok() {
+            self.batch = Some((batch, action));
+        } else {
+            batch.finished(false);
+        }
+        result
+    }
+
+    fn step(&self) -> Result<Operation, String> {
+        self.batch
+            .as_ref()
+            .map(|(batch, _)| batch.child(crate::session_log::Endpoint::Podxt))
+            .ok_or_else(|| "Queue the staged slots first.".into())
+    }
+
+    fn read(&mut self, args: &[String], trace: &Operation) -> Result<String, String> {
+        let split = args
+            .iter()
+            .position(|arg| arg.starts_with("--"))
+            .unwrap_or(args.len());
+        let (labels, flags) = args.split_at(split);
+        let unit = consent(flags)?;
+        if self.stopped {
+            return Err(STOPPED.into());
+        }
+        let mut slots = Vec::new();
+        for label in labels {
+            let slot = self.slot(label)?;
+            if slots.contains(&slot) {
+                return Err(format!("Duplicate slot {}.", slot.slot_name()));
+            }
+            slots.push(slot);
+        }
+        if slots.is_empty() {
+            return Err(CONSENT.into());
+        }
+        self.read_native(&slots, unit, trace)
+    }
+
+    fn store(&mut self, slot: Slot, flags: &[String], trace: &Operation) -> Result<String, String> {
+        let result: Result<_, String> = (|| {
+            let unit = consent(flags)?;
+            if self.stopped {
+                return Err(STOPPED.into());
+            }
+            if !podxt_replacement_store_approved() {
+                return Err(PODXT_STORE_APPROVAL_REQUIRED.into());
+            }
+            Ok(unit)
+        })();
+        let step = self.step();
+        let store_trace = step.as_ref().unwrap_or(trace);
+        let result = match result {
+            Ok(unit) => self.store_native(slot, unit, store_trace),
+            Err(reason) => {
+                store_trace.podxt_command(PodxtAction::StoreSyncSlot, INPUT, Disposition::Blocked);
+                Err(reason)
+            }
+        };
+        if step.is_ok() {
+            store_trace.finished(result.is_ok());
+        }
+        result
+    }
+
+    #[cfg(not(all(
+        not(test),
+        feature = "usb",
+        any(target_os = "linux", target_os = "macos")
+    )))]
+    fn read_native(
+        &mut self,
+        _: &[Slot],
+        _: Option<&str>,
+        _: &Operation,
+    ) -> Result<String, String> {
+        Err("Tone Locker device reads require a supported USB build.".into())
+    }
+
+    #[cfg(not(all(
+        not(test),
+        feature = "usb",
+        any(target_os = "linux", target_os = "macos")
+    )))]
+    fn store_native(&mut self, _: Slot, _: Option<&str>, _: &Operation) -> Result<String, String> {
+        Err("Tone Locker device stores require a supported USB build.".into())
+    }
+}
+
+fn consent(flags: &[String]) -> Result<Option<&str>, String> {
+    let mut yes = false;
+    let mut confirm = false;
+    let mut unit = None;
+    let mut flags = flags.iter().map(String::as_str);
+    while let Some(flag) = flags.next() {
+        match flag {
+            "--yes" if !yes => yes = true,
+            "--confirm" if !confirm => confirm = true,
+            "--unit" if unit.is_none() => {
+                unit = Some(
+                    flags
+                        .next()
+                        .filter(|id| !id.is_empty() && !id.starts_with("--"))
+                        .ok_or("Supply --unit ID.")?,
+                );
+            }
+            _ => return Err(format!("Unexpected device argument {flag:?}.")),
+        }
+    }
+    if yes && confirm {
+        Ok(unit)
+    } else {
+        Err(CONSENT.into())
+    }
+}
+
+fn file_tone(path: &str) -> Result<PodTone, String> {
+    read_podxt_file(Path::new(path))
+        .and_then(PodTone::parse)
+        .map_err(|error| error.detail())
+}
+
+fn changed(changed: bool) -> Disposition {
+    if changed {
+        Disposition::Applied
+    } else {
+        Disposition::NoOp
+    }
+}
+
+fn outcome<T>(result: &Result<T, String>) -> Disposition {
+    if result.is_ok() {
+        Disposition::Applied
+    } else {
+        Disposition::Failed
+    }
+}
+
+fn logged<T>(
+    trace: &Operation,
+    action: PodxtAction,
+    run: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    trace.podxt_command(action, INPUT, Disposition::Accepted);
+    let result = run();
+    trace.podxt_command(action, INPUT, outcome(&result));
+    result
+}
