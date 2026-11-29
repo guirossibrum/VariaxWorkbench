@@ -145,7 +145,7 @@ fn follow_labels_all_sixty_programs_and_ignores_unmapped_values() {
     {
         for position in 0..5 {
             assert_eq!(
-                decode(&Event::Short(vec![0xc0, highest - position])),
+                decode_follow_event(&Event::Short(vec![0xc0, highest - position])),
                 Some(FollowUpdate::ProgramChange(
                     Preset::new(bank as u8, position).unwrap()
                 ))
@@ -153,7 +153,10 @@ fn follow_labels_all_sixty_programs_and_ignores_unmapped_values() {
         }
     }
     for unmapped in (5..55).chain(110..128) {
-        assert_eq!(decode(&Event::Short(vec![0xc0, unmapped])), None);
+        assert_eq!(
+            decode_follow_event(&Event::Short(vec![0xc0, unmapped])),
+            None
+        );
     }
 }
 

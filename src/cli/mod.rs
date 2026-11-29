@@ -117,6 +117,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                     variax_workbench::cli_device::print_variax_recall_help(command);
                 }
                 W::DeviceCheck => variax_workbench::cli_device::print_check_help(),
+                W::DeviceDownload => variax_workbench::cli_device::print_download_help(),
                 W::DeviceBackup => variax_workbench::cli_device::print_backup_help(),
                 W::DeviceStatus | W::DeviceReadCurrent => {
                     variax_workbench::cli_device::print_help_notes();
@@ -203,6 +204,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 | W::DeviceReadCurrent
                 | W::DeviceCheck
                 | W::DeviceTryCurrentTone
+                | W::DeviceDownload
                 | W::DeviceBackup
                 | W::DeviceFollow
                 | W::DeviceTuner

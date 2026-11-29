@@ -19,6 +19,7 @@ use std::{
     thread::JoinHandle,
     time::{Duration, SystemTime},
 };
+use variax_workbench::editor_download::variax_restore_notice as restore_notice;
 use variax_workbench::session_log::{
     CompletedVariaxFetch, ConnectionOutcome, ConnectionReason, ConnectionRoute, ConnectionStage,
 };
@@ -951,23 +952,6 @@ impl VariaxEditor {
             Disposition::Blocked
         };
         diagnostics::command_result(Command::OpenDownloadedLibrary, outcome);
-    }
-}
-
-fn restore_notice(restore: &Restore) -> String {
-    match restore {
-        Restore::Switched { to, verified } => {
-            let preset = format!("{} {}", to.bank_name(), to.slot() + 1);
-            if *verified {
-                format!("Reselected and verified {preset}.")
-            } else {
-                format!("Reselected {preset}, but read-back did not verify it.")
-            }
-        }
-        Restore::NoUniqueMatch { matches } => format!(
-            "Found {matches} matches for the original guitar preset. No preset was reselected."
-        ),
-        Restore::Failed(error) => format!("Could not restore the original guitar preset: {error}"),
     }
 }
 

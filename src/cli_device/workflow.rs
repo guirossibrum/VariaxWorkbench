@@ -3,6 +3,8 @@ pub(super) mod podxt_session;
 
 use super::*;
 
+#[cfg(feature = "usb")]
+pub(super) mod downloads;
 pub(super) mod locker;
 mod podxt_review;
 mod recall;
@@ -87,6 +89,27 @@ pub(super) trait Backend {
     type Lease;
     fn begin(&self) -> Result<Self::Lease, Failure>;
     fn stopping(&self) -> bool;
+    #[cfg(feature = "usb")]
+    fn begin_download(
+        &self,
+        _kind: super::download::Kind,
+        _trace: &Trace,
+    ) -> Result<Self::Lease, Failure> {
+        self.begin()
+    }
+
+    #[cfg(feature = "usb")]
+    fn attachment_present(&self, _location: &Location) -> Result<bool, String> {
+        Ok(true)
+    }
+
+    #[cfg(feature = "usb")]
+    fn recover_guitar(&self, _lease: &Self::Lease, _location: &Location) -> Result<(), Failure> {
+        Err(Failure::refused(
+            "Guitar driver recovery is available only on Linux.",
+        ))
+    }
+
     #[cfg(feature = "usb")]
     fn before_variax_reopen(&self) {}
     fn with_link<T>(

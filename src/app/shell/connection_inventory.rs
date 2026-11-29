@@ -6,7 +6,7 @@ use super::{Workbench, card_icon, egui, registry};
 use std::{
     collections::{BTreeMap, BTreeSet},
     num::NonZeroU32,
-    time::{Duration, Instant},
+    time::Instant,
 };
 use variax_workbench::session_log::{
     ConnectionOutcome, ConnectionReason, ConnectionRoute, ConnectionStage, Operation,
@@ -15,7 +15,7 @@ use variax_workbench::ui::connections::{
     Action, Attachment, Connections, Device, Read, Verification,
 };
 
-const VARIAX_STARTUP_RETRY_DELAY: Duration = Duration::from_millis(750);
+use variax_workbench::editor_download::VARIAX_RETRY_DELAY;
 
 type RowKey = (String, &'static str);
 
@@ -533,13 +533,13 @@ impl Row {
                         ConnectionStage::Sweep,
                         reason_for_log,
                         NonZeroU32::new(self.attempts.saturating_add(1)).expect("positive attempt"),
-                        VARIAX_STARTUP_RETRY_DELAY,
+                        VARIAX_RETRY_DELAY,
                     );
                 }
                 self.trace = None;
                 connections.retrying(read, reason.reason());
-                self.sync = Sync::RetryAt(Instant::now() + VARIAX_STARTUP_RETRY_DELAY);
-                ctx.request_repaint_after(VARIAX_STARTUP_RETRY_DELAY);
+                self.sync = Sync::RetryAt(Instant::now() + VARIAX_RETRY_DELAY);
+                ctx.request_repaint_after(VARIAX_RETRY_DELAY);
             }
             SyncUpdate::Retry(reason) => {
                 self.record_sync(ConnectionOutcome::Failed);

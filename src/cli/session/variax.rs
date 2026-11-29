@@ -54,6 +54,23 @@ pub(super) fn open(path: &Path) -> Result<Box<dyn Document>, String> {
     }))
 }
 
+pub(super) fn downloaded(
+    path: &Path,
+    bytes: &[u8],
+    selection: Option<(usize, usize)>,
+) -> Result<Box<dyn Document>, String> {
+    let mut document = EditorDocument::from_file_bytes(bytes.to_vec(), path)?;
+    if let Some((bank, slot)) = selection {
+        document.select(bank, slot)?;
+    }
+    Ok(Box::new(VariaxDocument {
+        document,
+        live_edit: VariaxLiveEdit::default(),
+        parked_library: None,
+        model_collision: false,
+    }))
+}
+
 pub(super) fn create(kind: &str, path: &Path, options: &[String]) -> Result<(), String> {
     let author = match options {
         [] => "",

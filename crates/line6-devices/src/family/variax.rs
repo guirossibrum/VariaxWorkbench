@@ -13,7 +13,7 @@ pub mod firmware_read;
 mod follow;
 pub mod procedures;
 pub use follow::{
-    FollowIdentityMiss, FollowUpdate, follow, follow_action, follow_on_link,
+    FollowIdentityMiss, FollowUpdate, decode_follow_event, follow, follow_action, follow_on_link,
     follow_reporting_cleanup, follow_reporting_preflight, follow_window,
 };
 pub mod slot_read;
@@ -615,8 +615,13 @@ pub fn listen<L: Link>(
 
 // ---- full library (G5 + preset switching) ----
 
+/// Release request to the relay, independent of whether the downstream guitar still answers.
+pub const RELEASE_LIBRARY_BRIDGE: [u8; 8] = [0xf0, 0, 1, 0x0c, 3, 0x23, 0, 0xf7];
+
 fn bridge_message(enabled: bool) -> Vec<u8> {
-    vec![0xf0, 0, 1, 0x0c, 3, 0x23, u8::from(enabled), 0xf7]
+    let mut bytes = RELEASE_LIBRARY_BRIDGE;
+    bytes[6] = u8::from(enabled);
+    bytes.to_vec()
 }
 
 #[derive(Clone, Copy, Debug)]

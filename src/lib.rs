@@ -107,6 +107,8 @@ pub const fn offline_device_notice() -> Option<&'static str> {
     }
 }
 
+#[doc(hidden)]
+pub mod editor_download;
 pub mod host;
 pub mod identity_stage;
 #[cfg(feature = "usb")]

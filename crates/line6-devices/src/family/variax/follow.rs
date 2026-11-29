@@ -282,7 +282,7 @@ fn listen_updates<L: Link>(
                             .record(session, Outcome::Succeeded);
                         return Ok(());
                     }
-                    match decode(&event) {
+                    match decode_follow_event(&event) {
                         Some(FollowUpdate::Connected) if reported_connected => {}
                         Some(update) => {
                             observation(update).record(session, Outcome::Reply);
@@ -334,7 +334,7 @@ fn observation(update: FollowUpdate) -> Observation {
     event.reply(reply)
 }
 
-fn decode(event: &Event) -> Option<FollowUpdate> {
+pub fn decode_follow_event(event: &Event) -> Option<FollowUpdate> {
     match event {
         Event::Short(message) => match message.as_slice() {
             [status, 7, value] if status & 0xf0 == 0xb0 => Some(FollowUpdate::Volume(*value)),

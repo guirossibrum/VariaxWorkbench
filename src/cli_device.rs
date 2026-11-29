@@ -22,7 +22,9 @@ mod native;
 mod workflow;
 
 mod check;
+mod download;
 pub mod locker;
+pub use download::{Download, Downloads, print_download_help};
 mod podxt_edit;
 mod podxt_session;
 mod try_tone;
@@ -784,6 +786,10 @@ pub fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), String> {
         let trace = crate::session_log::Operation::begin(crate::session_log::Endpoint::Workbench);
         println!("{}", try_tone::run(args, &trace)?);
         return Ok(());
+    }
+
+    if command == WorkbenchCommand::DeviceDownload {
+        return download::standalone(args);
     }
     let request = if command == WorkbenchCommand::DeviceCheck {
         #[cfg(test)]

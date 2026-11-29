@@ -79,6 +79,12 @@ struct Locker {
     files: Vec<PathBuf>,
 }
 
+pub(super) fn downloaded(path: &Path, bytes: &[u8]) -> Result<Box<dyn Document>, String> {
+    Draft::from_bytes(path, bytes.to_vec())
+        .map(|draft| Box::new(draft) as Box<dyn Document>)
+        .map_err(|error| error.detail())
+}
+
 impl Draft {
     fn open(path: &Path) -> Result<Self, ToneError> {
         Self::from_bytes(path, read_podxt_file(path)?)

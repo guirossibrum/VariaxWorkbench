@@ -1,0 +1,333 @@
+use super::*;
+use crate::{
+    cli_device::download::{Downloads, Request},
+    pod_preset::PodBundleLibrary,
+};
+use podxt::{BankKind, PodxtRequest};
+
+fn download(
+    downloads: &mut Downloads,
+    args: &[&str],
+    backend: &CaptureBackend,
+    inventory: impl FnOnce() -> Vec<Bridge>,
+    mut report: impl FnMut(&str, usize, usize),
+) -> Result<crate::cli_device::workflow::downloads::Completed, String> {
+    let args = args.iter().map(OsString::from).collect::<Vec<_>>();
+    crate::cli_device::workflow::downloads::run(
+        downloads,
+        &Request::parse(&args).unwrap(),
+        &Trace::begin(Endpoint::Workbench),
+        || Ok(inventory()),
+        backend,
+        |event| {
+            report(event.state, event.read, event.total);
+            Ok(())
+        },
+    )
+}
+
+fn stored(slot: podxt::Location, reply: Option<Vec<u8>>) -> Step {
+    (PodxtRequest::Stored(slot).bytes(), reply)
+}
+
+#[test]
+fn one_checked_link_downloads_each_podxt_bank_in_order() {
+    for (option, banks, tag, count) in [
+        ("--tone-bank", &BankKind::ALL[..1], b"L6CO", 128),
+        ("--library", &BankKind::ALL[..], b"L6BA", 299),
+    ] {
+        let backend = CaptureBackend::new(vec![pod(std::iter::once(pod_identity())
+            .chain(podxt::Location::all(banks).map(|slot| stored(slot, Some(tone_reply()))))
+            .collect())]);
+        let result = download(
+            &mut Downloads::default(),
+            &["podxt", option, "--yes"],
+            &backend,
+            fixture,
+            |_, read, total| assert!(read <= total && total == count),
+        )
+        .unwrap();
+        backend.assert_finished(1);
+        assert_eq!(result.count, count);
+        let bytes = result.download.unwrap().bytes;
+        assert_eq!(&bytes[8..12], tag);
+        let draft = PodBundleLibrary::parse(bytes).unwrap();
+        assert_eq!(draft.entry_count(), count);
+        assert_eq!(draft.bank_count(), banks.len());
+    }
+}
+
+#[test]
+fn podxt_cancel_and_partial_timeout_release_without_publishing() {
+    for cancelled in [false, true] {
+        let slots = podxt::Location::all(&[BankKind::Tones])
+            .take(2)
+            .collect::<Vec<_>>();
+        let mut script = vec![pod_identity(), stored(slots[0], Some(tone_reply()))];
+        if !cancelled {
+            script.extend((0..3).map(|_| stored(slots[1], None)));
+        }
+        let backend = CaptureBackend::new(vec![pod(script)]);
+        let mut downloads = Downloads::default();
+        let mut events = Vec::new();
+        let error = download(
+            &mut downloads,
+            &["podxt", "--yes"],
+            &backend,
+            fixture,
+            |state, read, total| {
+                events.push((state.to_owned(), read, total));
+                if cancelled && state == "reading" && read == 1 {
+                    backend.state.cancelled.set(true);
+                }
+            },
+        )
+        .err()
+        .unwrap();
+        backend.assert_finished(1);
+        assert_eq!(events[events.len() - 2], ("partial".into(), 1, 128));
+        let state = if cancelled { "cancelled" } else { "incomplete" };
+        assert_eq!(events.last().unwrap().0, state);
+        if cancelled {
+            assert!(error.contains("cancelled"), "{error}");
+        } else {
+            assert!(error.contains("pending"), "{error}");
+            backend.state.cancelled.set(false);
+            let error = download(
+                &mut downloads,
+                &["podxt", "--yes"],
+                &backend,
+                fixture,
+                |_, _, _| {},
+            )
+            .err()
+            .unwrap();
+            assert!(error.contains("route uncertain"), "{error}");
+            backend.assert_finished(1);
+        }
+    }
+}
+
+#[test]
+fn save_notice_retires_the_podxt_read_before_the_next_slot() {
+    let slots = podxt::Location::all(&[BankKind::Tones])
+        .take(2)
+        .collect::<Vec<_>>();
+    let mut reply = tone_reply();
+    reply.extend([0xf0, 0, 1, 0x0c, 3, 0x24, 1, 1, 0xf7]);
+    let backend = CaptureBackend::new(vec![pod(vec![
+        pod_identity(),
+        stored(slots[0], Some(tone_reply())),
+        stored(slots[1], Some(reply)),
+    ])]);
+    let mut partial = 0;
+    let error = download(
+        &mut Downloads::default(),
+        &["podxt", "--yes"],
+        &backend,
+        fixture,
+        |state, read, _| {
+            if state == "partial" {
+                partial = read;
+            }
+        },
+    )
+    .err()
+    .unwrap();
+    backend.assert_finished(1);
+    assert_eq!(partial, 1);
+    assert!(error.contains("save superseded"), "{error}");
+}
+
+#[test]
+fn complete_variax_download_retries_checked_preflight_and_restores_original() {
+    let missed = (VariaxRequest::Identity.bytes(), None);
+    let backend = CaptureBackend::new(vec![
+        pod(vec![pod_identity()]),
+        guitar(vec![missed.clone(), missed]),
+        pod(vec![pod_identity()]),
+        guitar(guitar_sweep(false)),
+    ]);
+    let mut retries = 0;
+    let result = download(
+        &mut Downloads::default(),
+        &["variax", "--yes", "--retry"],
+        &backend,
+        fixture,
+        |state, read, _| {
+            if state == "retry_wait" {
+                assert_eq!(backend.state.closed.get(), 2);
+                assert_eq!(read, 0);
+                retries += 1;
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(retries, 1);
+    assert_eq!(result.count, 60);
+    let captured = result.download.unwrap();
+    assert_eq!(captured.selection, Some((0, 0)));
+    let bundle = crate::bundle::BundleFile::parse(captured.bytes).unwrap();
+    assert_eq!(bundle.banks().len(), 12);
+    assert!(bundle.banks().iter().all(|bank| bank.presets().len() == 5));
+    backend.assert_finished(4);
+}
+
+#[test]
+fn variax_notice_mid_read_disarms_an_obsolete_sweep() {
+    let detach = vec![0xf0, 0, 1, 0x0c, 3, 0x11, 0, 0, 0, 0, 0xf7];
+    let mut steps = guitar_sweep(true);
+    steps.truncate(8);
+    steps[7].1 = Some(detach);
+    steps.push((variax::RELEASE_LIBRARY_BRIDGE.to_vec(), None));
+    let backend = CaptureBackend::new(vec![pod(vec![pod_identity()]), guitar(steps)]);
+    let error = download(
+        &mut Downloads::default(),
+        &["variax", "--yes", "--retry"],
+        &backend,
+        fixture,
+        |state, _, _| assert_ne!(state, "retry_wait"),
+    )
+    .err()
+    .unwrap();
+    assert!(error.contains("disconnected"), "{error}");
+    backend.assert_finished(2);
+}
+
+#[test]
+fn ambiguous_selection_never_opens_a_link_and_explicit_selection_uses_one_route() {
+    let backend = CaptureBackend::default();
+    let mut downloads = Downloads::default();
+    let error = download(
+        &mut downloads,
+        &["variax", "--yes", "--retry-guitar"],
+        &backend,
+        fixture_multiple,
+        |_, _, _| {},
+    )
+    .err()
+    .unwrap();
+    assert!(error.contains("--unit ID"), "{error}");
+    backend.assert_finished(0);
+
+    let backend = CaptureBackend::new(vec![
+        pod(vec![pod_identity()]),
+        guitar(vec![variax_identity()]),
+    ]);
+    let candidates = fixture_multiple();
+    let id = candidates[1].report(ProductProfile::Variax600).id;
+    let path = candidates[1].location.as_ref().unwrap().path.clone();
+    let result = download(
+        &mut downloads,
+        &["variax", "--yes", "--retry-guitar", "--unit", &id],
+        &backend,
+        || candidates,
+        |_, _, _| {},
+    )
+    .unwrap();
+    assert!(result.download.is_none());
+    assert_eq!(result.count, 1);
+    assert_eq!(
+        *backend.state.opened.borrow(),
+        [
+            (path.clone(), ProductProfile::PodxtLive),
+            (path, ProductProfile::Variax600),
+        ]
+    );
+    backend.assert_finished(2);
+}
+
+fn fixture_multiple() -> Vec<Bridge> {
+    let mut bridges = fixture();
+    bridges.push(Bridge {
+        id: "8-2.2".into(),
+        location: Some(Location {
+            path: "8-2.2".into(),
+            address: 11,
+        }),
+        detail: None,
+    });
+    bridges
+}
+
+#[test]
+fn startup_tone_needs_checked_release_and_a_current_attachment_after_the_last_reply() {
+    use podxt::Global;
+    let channel = (
+        PodxtRequest::QueryGlobal(Global::CurrentChannel).bytes(),
+        Some(vec![0xf0, 0, 1, 0x0c, 3, 0x56, 17, 0, 0, 1, 1, 0xf7]),
+    );
+    let script = vec![
+        pod_identity(),
+        channel.clone(),
+        tone(),
+        (
+            PodxtRequest::InstalledPacks.bytes(),
+            Some(vec![0xf0, 0, 1, 0x0c, 3, 0x0e, 0x0a, 4, 0xf7]),
+        ),
+        channel,
+    ];
+    for state in ["complete", "disconnected", "cleanup_failed"] {
+        let mut backend = CaptureBackend::new(vec![pod(script.clone())]);
+        if state == "disconnected" {
+            backend.detach_after_release = Some(1);
+        } else if state == "cleanup_failed" {
+            backend.state.release_fails = Some(ProductProfile::PodxtLive);
+        }
+        let mut last = String::new();
+        let result = download(
+            &mut Downloads::default(),
+            &["podxt", "--startup-tone", "--yes"],
+            &backend,
+            fixture,
+            |event, _, _| last = event.to_owned(),
+        );
+        if state == "complete" {
+            let loaded = result.unwrap().download.unwrap();
+            let tone = crate::pod_preset::PodTone::parse(loaded.bytes).unwrap();
+            assert_eq!(tone.name(), "Stage");
+        } else {
+            assert!(result.is_err());
+            assert_eq!(last, state);
+        }
+        backend.assert_finished(1);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn edit_buffer_opens_only_after_every_span_and_release() {
+    use variax::procedures;
+    let mut steps = vec![
+        variax_identity(),
+        (vec![0xf0, 0, 1, 0x0c, 3, 0x23, 1, 0xf7], None),
+        (VariaxRequest::SessionOn.bytes(), None),
+    ];
+    let mut settings = [0; variax::span_read::BUFFER_WORDS as usize];
+    settings[procedures::METADATA.start / 3] = 0x0044_7261;
+    settings[procedures::METADATA.start / 3 + 1] = 0x0066_7400;
+    for span in procedures::chunks() {
+        let mut reply = vec![0xf0, 0, 1, 0x0c, 7, 4, 0x3c];
+        for index in span.start()..span.start() + span.count() {
+            reply.extend(crate::encode_word(settings[usize::from(index)]).unwrap());
+        }
+        reply.push(0xf7);
+        steps.push((span.bytes(), Some(reply)));
+    }
+    steps.extend([
+        (VariaxRequest::SessionOff.bytes(), None),
+        (vec![0xf0, 0, 1, 0x0c, 3, 0x23, 0, 0xf7], None),
+    ]);
+    let backend = CaptureBackend::new(vec![pod(vec![pod_identity()]), guitar(steps)]);
+    let result = download(
+        &mut Downloads::default(),
+        &["variax", "--edit-buffer", "--yes"],
+        &backend,
+        fixture,
+        |_, _, _| {},
+    )
+    .unwrap();
+    let model = crate::preset::PresetFile::parse(result.download.unwrap().bytes).unwrap();
+    assert_eq!(model.name(), "Draft");
+    backend.assert_finished(2);
+}

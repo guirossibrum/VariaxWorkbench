@@ -801,13 +801,13 @@ fn undo_is_available_only_for_changes_the_session_can_restore() {
 
 #[test]
 fn edit_lock_retries_only_busy_and_stops_before_open_on_cancel() {
-    use line6_devices::device_lock::LockError;
+    use line6_devices::device_lock::{LockError, wait_for_edit_lock};
     let stop = AtomicBool::new(false);
     let mut script = VecDeque::from([Err(LockError::Busy), Err(LockError::BusyHere), Ok(42)]);
     let mut delays = Vec::new();
     assert_eq!(
         wait_for_edit_lock(
-            &stop,
+            || stop.load(Ordering::Acquire),
             || script.pop_front().unwrap(),
             |delay| delays.push(delay)
         ),
@@ -815,7 +815,7 @@ fn edit_lock_retries_only_busy_and_stops_before_open_on_cancel() {
     );
     assert_eq!(delays, [Duration::from_millis(500); 2]);
     let result: Result<(), _> = wait_for_edit_lock(
-        &stop,
+        || stop.load(Ordering::Acquire),
         || {
             Err(LockError::Unavailable(
                 "Variax Follow could not cleanly release the rig".into(),
@@ -826,7 +826,7 @@ fn edit_lock_retries_only_busy_and_stops_before_open_on_cancel() {
     assert!(result.unwrap_err().contains("could not cleanly release"));
     let attempts = Cell::new(0);
     let result: Result<(), _> = wait_for_edit_lock(
-        &stop,
+        || stop.load(Ordering::Acquire),
         || {
             attempts.set(attempts.get() + 1);
             Err(LockError::Busy)

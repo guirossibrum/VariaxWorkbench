@@ -51,7 +51,7 @@ impl Drop for Cancellation {
 
 pub(super) struct NativeLease {
     rig: DeviceLock,
-    _cancellation: Cancellation,
+    _cancellation: Option<Cancellation>,
 }
 
 impl Backend for Native {
@@ -62,8 +62,79 @@ impl Backend for Native {
         let rig = DeviceLock::acquire().map_err(|error| Failure::refused(error.to_string()))?;
         Ok(NativeLease {
             rig,
-            _cancellation: cancellation,
+            _cancellation: Some(cancellation),
         })
+    }
+
+    fn begin_download(
+        &self,
+        kind: super::download::Kind,
+        trace: &Trace,
+    ) -> Result<Self::Lease, Failure> {
+        use super::download::Kind;
+        let stopped = || self.stopping();
+        let acquire = || match kind {
+            Kind::StartupTone => line6_devices::device_lock::wait_for_edit_lock(
+                stopped,
+                DeviceLock::acquire,
+                |delay| {
+                    trace.podxt_action(
+                        crate::session_log::PodxtAction::RetryEditorLock,
+                        crate::session_log::Disposition::Queued,
+                    );
+                    std::thread::sleep(delay);
+                },
+            ),
+            Kind::VariaxLibrary | Kind::ToneBank | Kind::PodxtLibrary => {
+                DeviceLock::acquire_for_download(stopped, &AtomicBool::new(false))
+            }
+            _ => DeviceLock::acquire().map_err(|error| error.to_string()),
+        };
+        let rig = trace.observe_device(acquire).map_err(|error| {
+            if stopped() {
+                Failure::cancelled()
+            } else {
+                Failure::refused(error)
+            }
+        })?;
+        Ok(NativeLease {
+            rig,
+            _cancellation: None,
+        })
+    }
+
+    fn attachment_present(&self, location: &Location) -> Result<bool, String> {
+        #[cfg(target_os = "linux")]
+        {
+            crate::device_probe::LinuxSysfs::new()
+                .checked_usb_device_address(&location.path)
+                .map(|address| address == Some(location.address))
+        }
+        #[cfg(target_os = "macos")]
+        {
+            use line6_devices::transport::usb::macos_inventory::{assess_candidate, inventory};
+            let records = inventory()?;
+            let Some(index) = records
+                .iter()
+                .position(|record| record.registry_id == location.registry_id)
+            else {
+                return Ok(false);
+            };
+            let attachment = assess_candidate(&records, index)
+                .map_err(|_| "The selected macOS route is temporarily unverified.")?;
+            Ok(attachment.path == location.path && attachment.address == location.address)
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn recover_guitar(&self, lease: &Self::Lease, location: &Location) -> Result<(), Failure> {
+        line6_devices::transport::usb::reattach_variax_driver(
+            &lease.rig,
+            &location.path,
+            location.address,
+            &STOP,
+        )
+        .map_err(|error| open_failure(error, self.stopping()))
     }
 
     fn stopping(&self) -> bool {

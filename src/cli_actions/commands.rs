@@ -109,6 +109,7 @@ command_specs! { WorkbenchCommand {
     DeviceReadCurrent => ["device", "read-current"], "variax|podxt [--unit ID] [--json] [--yes]", "Read verified Variax settings or the PODxt Live current tone", Device;
     DeviceCheck => ["device", "check"], "[--report] [--save-report FILE]", "Run the guided Device Check with separate consent for each step", Device;
     DeviceTryCurrentTone => ["device", "try-current-tone"], "[--unit ID] --yes --confirm | --cancel", "Try temporary PODxt Live control changes and verify restoration", Device;
+    DeviceDownload => ["device", "download"], "variax|podxt [--library|--tone-bank|--startup-tone|--edit-buffer|--retry-guitar|--recover-driver] (--yes [--unit ID] [--output FILE] [--retry] | --skip | --cancel) [--json]", "Read a connected editor document or verify guitar recovery", Device;
     DeviceBackup => ["device", "backup"], "variax|podxt --output DIRECTORY [--full] [--unit ID] [--json] [--yes]", "Back up a device library into a new folder. Variax changes presets while reading", Device;
     DevicePodxtStage => ["device", "stage"], "podxt CONTROL VALUE --yes --confirm [--unit ID] [--json] | --cancel", "Validate and preview a PODxt Live control against the playing tone", Device;
     DevicePodxtEdit => ["device", "edit"], "podxt CONTROL VALUE --yes --confirm [--unit ID] [--json] | --cancel", "Send one checked PODxt Live working-buffer edit and verify read-back", Device;

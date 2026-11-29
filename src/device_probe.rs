@@ -520,23 +520,33 @@ impl LinuxSysfs {
     /// Cached Linux USB enumeration address at a detected bus and port path.
     /// A new address on the same port means the previous attachment is stale.
     pub fn usb_device_address(&self, path: &str) -> Option<u8> {
+        self.checked_usb_device_address(path).ok().flatten()
+    }
+
+    /// Keep an unreadable address distinct from an observed removal.
+    pub(crate) fn checked_usb_device_address(&self, path: &str) -> Result<Option<u8>, String> {
         if !path.split_once('-').is_some_and(|(bus, ports)| {
             let number = |part: &str| part.parse::<u8>().is_ok_and(|n| n != 0);
             number(bus) && ports.split('.').all(number)
         }) {
-            return None;
+            return Err("Invalid USB port path.".into());
         }
         hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
-            read_attribute(
+            let address = read_attribute(
                 &self.root.join(SYS_USB_DEVICES).join(path).join("devnum"),
                 path,
             )
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string())?;
+            address
+                .map(|text| {
+                    text.trim()
+                        .parse::<u8>()
+                        .ok()
+                        .filter(|address| (1..=127).contains(address))
+                        .ok_or_else(|| "Invalid USB enumeration address.".into())
+                })
+                .transpose()
         })
-        .ok()
-        .flatten()
-        .and_then(|text| text.trim().parse::<u8>().ok())
-        .filter(|address| (1..=127).contains(address))
     }
 
     pub fn root(&self) -> &Path {
