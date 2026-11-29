@@ -350,9 +350,6 @@ impl VariaxEditor {
         let cancel = Arc::new(AtomicBool::new(false));
         let stopping = Arc::clone(&cancel);
         self.live_edit.stop();
-        if action.writes() {
-            self.live_edit.forget_stored_images();
-        }
         let worker_trace = trace.clone();
         #[cfg(test)]
         let fixture = self.device_sync.fixture;
@@ -469,10 +466,6 @@ impl VariaxEditor {
             if let Err(error) = document.accept_guitar_models(&report.verified, !action.writes()) {
                 self.error = Some(error);
                 return;
-            }
-            if !action.writes() && report.error.is_none() {
-                self.live_edit
-                    .remember_stored_images(report.images, &report.verified);
             }
             self.clear_text_drafts();
         }

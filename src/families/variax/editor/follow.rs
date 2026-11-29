@@ -101,37 +101,19 @@ struct WorkerProgress {
     slot_program: Result<(Preset, Instant), RecallFallback>,
 }
 
-/// A selector event from the listener handing the rig to foreground work.
-pub(super) struct ObservedSlot {
+/// Test observation of the selector's continuity through a foreground handoff.
+#[cfg(test)]
+struct ObservedSlot {
     pub(super) preset: Preset,
     changed: Instant,
     stop: Arc<AtomicBool>,
+    #[cfg(test)]
     continuous: Arc<AtomicBool>,
     progress: Arc<Mutex<WorkerProgress>>,
 }
 
+#[cfg(test)]
 impl ObservedSlot {
-    #[cfg(test)]
-    pub(super) fn fake(preset: Preset) -> Self {
-        let changed = Instant::now();
-        Self {
-            preset,
-            changed,
-            stop: Arc::new(AtomicBool::new(false)),
-            continuous: Arc::new(AtomicBool::new(true)),
-            progress: Arc::new(Mutex::new(WorkerProgress {
-                snapshot: Snapshot::default(),
-                state: ListenProgress::Listening,
-                slot_program: Ok((preset, changed)),
-            })),
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn interrupt(&self) {
-        self.continuous.store(false, Ordering::Release);
-    }
-
     pub(super) fn validate(&self) -> Result<(), RecallFallback> {
         let progress = self
             .progress
@@ -151,6 +133,7 @@ struct Worker {
     attachment: Attachment,
     trace: Operation,
     stop: Arc<AtomicBool>,
+    #[cfg(test)]
     continuous: Arc<AtomicBool>,
     retry_allowed: Arc<AtomicBool>,
     progress: Arc<Mutex<WorkerProgress>>,
@@ -212,33 +195,6 @@ impl Follow {
     pub(super) fn test_program(&mut self, preset: Preset, at: Instant) {
         self.snapshot
             .receive(FollowUpdate::ProgramChange(preset), at);
-    }
-
-    #[cfg(test)]
-    pub(super) fn listen_for_test_slot<const SLOT: u8>(&mut self, ctx: &egui::Context) {
-        self.start(
-            |_, stop, _, ready, publish| {
-                ready();
-                publish(
-                    FollowUpdate::ProgramChange(Preset::new(0, SLOT).unwrap()),
-                    Instant::now() - Duration::from_secs(2),
-                );
-                while !stop.load(Ordering::Relaxed) {
-                    std::thread::sleep(Duration::from_millis(1));
-                }
-                Ok(ListenEnd::Stopped)
-            },
-            ctx,
-        )
-        .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while self
-            .observed_slot(self.attachment.as_ref().unwrap())
-            .is_err()
-        {
-            assert!(Instant::now() < deadline);
-            std::thread::yield_now();
-        }
     }
 
     #[cfg(test)]
@@ -335,10 +291,8 @@ impl Follow {
         self.wants_follow()
     }
 
-    pub(super) fn observed_slot(
-        &self,
-        attachment: &Attachment,
-    ) -> Result<ObservedSlot, RecallFallback> {
+    #[cfg(test)]
+    fn observed_slot(&self, attachment: &Attachment) -> Result<ObservedSlot, RecallFallback> {
         if self.attachment.as_ref() != Some(attachment) {
             return Err(RecallFallback::StaleProof);
         }
@@ -585,6 +539,7 @@ impl Follow {
             attachment,
             trace,
             stop,
+            #[cfg(test)]
             continuous,
             retry_allowed,
             progress,
@@ -1019,6 +974,7 @@ impl VariaxEditor {
             && !self.is_reading()
             && !self.blocking_prompt()
             && !self.live_edit.busy()
+            && !self.live_edit.selecting()
     }
 
     pub(super) fn observe_follow(&mut self, ctx: &egui::Context) {
@@ -1040,6 +996,7 @@ impl VariaxEditor {
         if self.is_reading()
             || self.has_historical_guitar_library()
             || self.live_edit.busy()
+            || self.live_edit.selecting()
             || self.blocking_prompt()
             || self.name_draft.is_some()
             || self.author_draft.is_some()

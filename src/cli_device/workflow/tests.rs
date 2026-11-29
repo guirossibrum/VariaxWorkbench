@@ -37,7 +37,10 @@ struct Fake {
     pod_script: RefCell<Option<Vec<Exchange>>>,
     store: Option<store::Scenario>,
     unverified_guitar: bool,
+    guitar_identity_read_fails: bool,
     guitar_script: RefCell<Option<Vec<Exchange>>>,
+    preset_select: Option<(u8, bool)>,
+    preset_sent: Cell<bool>,
     guitar_script_active: Cell<bool>,
     pauses: RefCell<Vec<Duration>>,
     upload_ended: Cell<Option<Duration>>,
@@ -75,6 +78,15 @@ impl Link for Script<'_> {
         let (expected, reply) = self.steps.pop_front().expect("unexpected device request");
         assert_eq!(bytes, expected);
         self.queued = reply;
+        if let Some((program, fails)) = self.fake.preset_select
+            && self.path == Path::VariaxViaPodxt
+            && bytes == [0xc0, program]
+        {
+            self.fake.preset_sent.set(true);
+            if fails {
+                return Err("Fake Program Change failed.".into());
+            }
+        }
         if self.path == Path::VariaxViaPodxt && self.fake.guitar_script_active.get() {
             if bytes.len() > 8 && bytes.last() == Some(&0xf7) {
                 self.fake.upload_ended.set(Some(self.elapsed));
@@ -111,6 +123,13 @@ impl Link for Script<'_> {
         Ok(())
     }
     fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
+        assert!(
+            !self.fake.preset_sent.get(),
+            "selection must not read after sending"
+        );
+        if self.path == Path::VariaxViaPodxt && self.fake.guitar_identity_read_fails {
+            return Err("Fake guitar identity read failed.".into());
+        }
         self.elapsed += wait;
         Ok(self.queued.take())
     }
@@ -118,6 +137,10 @@ impl Link for Script<'_> {
         self.elapsed
     }
     fn pause(&mut self, duration: Duration) {
+        assert!(
+            !self.fake.preset_sent.get(),
+            "selection must not wait after sending"
+        );
         self.elapsed += duration;
         self.fake.pauses.borrow_mut().push(duration);
     }
@@ -193,10 +216,13 @@ impl Backend for Fake {
                 }
                 steps
             };
-            let steps = match self.guitar_script.borrow_mut().take() {
-                Some(script) => steps.into_iter().chain(script).collect(),
-                None => steps,
-            };
+            let mut steps = steps;
+            if let Some(script) = self.guitar_script.borrow_mut().take() {
+                steps.extend(script);
+            }
+            if let Some((program, _)) = self.preset_select {
+                steps.push((vec![0xc0, program], None));
+            }
             (Path::VariaxViaPodxt, steps)
         };
         checked_link(
@@ -214,7 +240,10 @@ impl Backend for Fake {
                 link.fake.closed.set(link.fake.closed.get() + 1);
                 #[cfg(feature = "usb")]
                 let release_fails = link.fake.release_fails == Some(profile)
-                    && (profile == ProductProfile::PodxtLive || read_settings || guitar_script);
+                    && (profile == ProductProfile::PodxtLive
+                        || read_settings
+                        || guitar_script
+                        || self.preset_select.is_some());
                 #[cfg(not(feature = "usb"))]
                 let release_fails = link.fake.release_fails == Some(profile);
                 if release_fails {
@@ -261,6 +290,144 @@ fn invoke(
         || Ok(inventory()),
         fake,
     )
+}
+
+#[test]
+fn variax_select_requires_consent_and_refuses_the_closed_switch_before_discovery() {
+    use crate::hardware_gates::VARIAX_PRESET_SELECT_LOCK_REASON;
+
+    for (flags, expected) in [
+        (&["--yes"][..], VARIAX_SELECT_CONSENT),
+        (&["--confirm"][..], VARIAX_SELECT_CONSENT),
+        (
+            &["--yes", "--confirm"][..],
+            VARIAX_PRESET_SELECT_LOCK_REASON,
+        ),
+    ] {
+        let args = ["Custom 1", "3"]
+            .into_iter()
+            .chain(flags.iter().copied())
+            .collect::<Vec<_>>();
+        let fake = Fake::default();
+        let report = invoke(W::DeviceSelectVariax, &args, &fake, || {
+            panic!("must stop before discovery")
+        });
+        assert_eq!(report.error.unwrap().to_string(), expected);
+        assert!(fake.opened.borrow().is_empty());
+    }
+}
+
+#[test]
+fn variax_select_verifies_both_identities_then_sends_one_pc_and_reports_release() {
+    let args = ["Custom 1", "3", "--yes", "--confirm"].map(OsString::from);
+    let request = parse(W::DeviceSelectVariax, &args).unwrap();
+    let Action::SelectVariax(preset) = request.action else {
+        panic!("expected preset selection");
+    };
+    assert_eq!(preset, variax::Preset::new(0, 2).unwrap());
+    for (send_fails, release_fails, expected) in [
+        (false, false, State::Sent),
+        (true, false, State::Incomplete),
+        (false, true, State::CleanupFailed),
+    ] {
+        let fake = Fake {
+            preset_select: Some((2, send_fails)),
+            release_fails: release_fails.then_some(ProductProfile::Variax600),
+            ..Fake::default()
+        };
+        let report = variax_select::select_on(
+            &request,
+            preset,
+            &Trace::begin(Endpoint::Variax),
+            || Ok(fixture()),
+            &fake,
+        )
+        .unwrap();
+        assert_eq!(report.units[0].state, expected);
+        assert_eq!(report.error.is_none(), expected == State::Sent);
+        assert_eq!(
+            fake.opened.borrow().as_slice(),
+            [
+                ("8-2.1".into(), ProductProfile::PodxtLive),
+                ("8-2.1".into(), ProductProfile::Variax600),
+            ]
+        );
+        assert_eq!(report.units[0].firmware.as_deref(), Some("3.10"));
+        assert_eq!(fake.closed.get(), 2);
+    }
+}
+
+#[test]
+fn variax_select_refuses_unverified_bridge_without_opening_guitar() {
+    let args = ["Custom 1", "3", "--yes", "--confirm"].map(OsString::from);
+    let request = parse(W::DeviceSelectVariax, &args).unwrap();
+    let Action::SelectVariax(preset) = request.action else {
+        panic!("expected preset selection");
+    };
+    let fake = Fake {
+        unverified_pod: true,
+        ..Fake::default()
+    };
+    let report = variax_select::select_on(
+        &request,
+        preset,
+        &Trace::begin(Endpoint::Variax),
+        || Ok(fixture()),
+        &fake,
+    )
+    .unwrap();
+    assert!(report.error.is_some());
+    assert_eq!(report.units[0].state, State::Unverified);
+    assert!(
+        report.units[0]
+            .detail
+            .as_deref()
+            .unwrap()
+            .contains("Bridge identity is unverified")
+    );
+    assert_eq!(
+        fake.opened.borrow().as_slice(),
+        [("8-2.1".into(), ProductProfile::PodxtLive)]
+    );
+    assert_eq!(fake.closed.get(), 1);
+}
+
+#[test]
+fn variax_select_refuses_failed_or_unverified_guitar_identity_without_sending_pc() {
+    let args = ["Custom 1", "3", "--yes", "--confirm"].map(OsString::from);
+    let request = parse(W::DeviceSelectVariax, &args).unwrap();
+    let Action::SelectVariax(preset) = request.action else {
+        panic!("expected preset selection");
+    };
+    for (failed, expected, detail) in [
+        (true, State::Incomplete, "Fake guitar identity read failed"),
+        (false, State::Unverified, "reports firmware 3.11"),
+    ] {
+        let fake = Fake {
+            guitar_identity_read_fails: failed,
+            unverified_guitar: !failed,
+            ..Fake::default()
+        };
+        let report = variax_select::select_on(
+            &request,
+            preset,
+            &Trace::begin(Endpoint::Variax),
+            || Ok(fixture()),
+            &fake,
+        )
+        .unwrap();
+        assert!(report.error.is_some());
+        assert_eq!(report.units[0].state, expected);
+        assert!(report.units[0].detail.as_deref().unwrap().contains(detail));
+        assert_eq!(
+            fake.opened.borrow().as_slice(),
+            [
+                ("8-2.1".into(), ProductProfile::PodxtLive),
+                ("8-2.1".into(), ProductProfile::Variax600),
+            ]
+        );
+        assert_eq!(fake.closed.get(), 2);
+    }
 }
 
 #[test]

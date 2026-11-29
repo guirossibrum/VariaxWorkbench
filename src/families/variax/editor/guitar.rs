@@ -251,6 +251,8 @@ impl VariaxEditor {
                 let import = self.bank_strip(ui, available);
                 ui.spacing_mut().interact_size.y = 22.0;
                 ui.spacing_mut().button_padding.y = 2.0;
+                #[cfg(feature = "usb")]
+                let available = available && !self.live_edit.selecting();
                 self.model_details(ui, available);
                 import
             })
@@ -260,6 +262,10 @@ impl VariaxEditor {
     fn bank_strip(&mut self, ui: &mut egui::Ui, available: bool) -> Option<Operation> {
         #[cfg(test)]
         self.bank_slots.clear();
+        #[cfg(feature = "usb")]
+        let slot_actions_available = available && !self.live_edit.selecting();
+        #[cfg(not(feature = "usb"))]
+        let slot_actions_available = available;
         let artwork_paths = self
             .document
             .as_ref()
@@ -346,8 +352,8 @@ impl VariaxEditor {
                                 if let Some(input) =
                                     variax_workbench::ui::interaction::button_input(&response)
                                 {
-                                    selection_input = Some(input);
                                     if index != bank_index {
+                                        selection_input = Some(input);
                                         next = Some((index, selected.min(count - 1)));
                                     }
                                     ui.close();
@@ -384,9 +390,7 @@ impl VariaxEditor {
                             variax_workbench::ui::interaction::button_input(&response)
                         {
                             selection_input = Some(input);
-                            if !active {
-                                next = Some((bank_index, index));
-                            }
+                            next = Some((bank_index, index));
                         }
                         if response.secondary_clicked() {
                             diagnostics::action(
@@ -404,13 +408,13 @@ impl VariaxEditor {
                             for (label, action, enabled) in [
                                 ("Edit", SlotCommand::Select, available),
                                 ("Load", SlotCommand::Select, available),
-                                ("Rename", SlotCommand::Rename, available),
+                                ("Rename", SlotCommand::Rename, slot_actions_available),
                                 ("", SlotCommand::Select, false),
-                                ("Copy", SlotCommand::Copy, available),
+                                ("Copy", SlotCommand::Copy, slot_actions_available),
                                 (
                                     "Paste",
                                     SlotCommand::Paste,
-                                    available
+                                    slot_actions_available
                                         && document
                                             .slot_buffer_label(SlotBuffer::ModelClipboard)
                                             .is_some(),
@@ -445,7 +449,7 @@ impl VariaxEditor {
                                     if let Some(input) =
                                         variax_workbench::ui::interaction::button_input(
                                             &ui.add_enabled(
-                                                available && ready,
+                                                slot_actions_available && ready,
                                                 egui::Button::new(label),
                                             ),
                                         )
@@ -507,7 +511,21 @@ impl VariaxEditor {
             next = Some(*position);
             selection_input = Some(*input);
         }
-        let switched = if next != document.selection()
+        let selection_trace = diagnostics::begin();
+        #[cfg(feature = "usb")]
+        let deferred =
+            if let (Some(position), Some(input @ (WidgetInput::Pointer | WidgetInput::Keyboard))) =
+                (next, selection_input)
+                && !matches!(command, Some((_, SlotCommand::Rename, _, _)))
+            {
+                self.live_select_explicit(position, input, selection_trace.clone())
+            } else {
+                false
+            };
+        #[cfg(not(feature = "usb"))]
+        let deferred = false;
+        let switched = if !deferred
+            && next != previous
             && let Some((bank, slot)) = next
             && let Some(document) = &mut self.document
         {
@@ -525,12 +543,13 @@ impl VariaxEditor {
             None
         };
         let selection_result = match &switched {
+            _ if deferred => Disposition::Queued,
             Some(Ok(_)) => Disposition::Applied,
             Some(Err(_)) => Disposition::Failed,
             None => Disposition::NoOp,
         };
-        let selection_trace = diagnostics::begin();
-        if let Some(input) = selection_input
+        if !deferred
+            && let Some(input) = selection_input
             && let Some(position) = next
         {
             selection_trace.variax_editor(
@@ -549,15 +568,7 @@ impl VariaxEditor {
                 self.error = None;
                 self.status = status;
                 #[cfg(feature = "usb")]
-                if matches!(
-                    selection_input,
-                    Some(WidgetInput::Pointer | WidgetInput::Keyboard)
-                ) && !matches!(command, Some((_, SlotCommand::Rename, _, _)))
-                {
-                    self.live_select_explicit(selection_trace.clone());
-                } else {
-                    self.live_selection_followed();
-                }
+                self.live_selection_followed();
             }
             Some(Err(error)) => self.error = Some(error),
             None => {}

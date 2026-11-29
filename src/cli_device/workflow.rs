@@ -38,6 +38,7 @@ use line6_devices::{
 #[cfg(feature = "usb")]
 mod backup;
 mod variax_recall;
+mod variax_select;
 
 #[derive(Debug)]
 pub(super) struct Failure {
@@ -212,11 +213,19 @@ fn verify_on(
 ) -> Result<Identity, Failure> {
     let mut log = Quiet;
     let mut session = Session::new(link, &IdentityOnly, &mut log);
+    verify_in(&mut session, profile, stopping)
+}
+
+fn verify_in<L: Link>(
+    session: &mut Session<L>,
+    profile: ProductProfile,
+    stopping: &dyn Fn() -> bool,
+) -> Result<Identity, Failure> {
     let result = if profile == ProductProfile::PodxtLive {
-        verify_podxt(&mut session, stopping)
+        verify_podxt(session, stopping)
     } else {
         let delay = cfg!(target_os = "macos").then_some(std::time::Duration::from_secs(2));
-        variax::identify_if_present_cancellable(&mut session, delay, stopping)
+        variax::identify_if_present_cancellable(session, delay, stopping)
             .map(|answer| answer.map(|device| device.identity))
     };
     match result {
@@ -354,6 +363,9 @@ pub(super) fn run<B: Backend>(
                 units: vec![],
                 error: None,
             };
+        }
+        Action::SelectVariax(preset) => {
+            return variax_select::run(request, *preset, trace, inventory, backend);
         }
         Action::Store(slot, backup) => {
             return store::run(request, *slot, backup, trace, inventory, backend);
