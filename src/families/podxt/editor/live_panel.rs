@@ -1414,6 +1414,7 @@ impl LivePanel {
             };
             if let Ok(stored) = result {
                 self.editor.reconcile_stored(&stored);
+                self.locker.accept_read(stored.location);
                 self.snapshot
                     .library
                     .insert(stored.location.address(), stored.tone);
@@ -1502,6 +1503,11 @@ impl LivePanel {
                 }
                 if matches!(command, ReadCommand::Library | ReadCommand::Refresh { .. }) {
                     self.snapshot.library.clear();
+                }
+                for slot in Location::all(&BankKind::ALL) {
+                    if captured.library.contains_key(&slot.address()) {
+                        self.locker.accept_read(slot);
+                    }
                 }
                 self.snapshot.library.append(&mut captured.library);
                 self.snapshot.library_count = Some(count);

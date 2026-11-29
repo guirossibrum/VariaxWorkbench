@@ -6,7 +6,7 @@ use crate::{
         PodBundleLibrary, PodTone, load_complete_podxt_backup, read_podxt_file,
         save_selected_podxt_tones,
     },
-    podxt_live_drafts::{LockerDrafts, decode, stage_bundle},
+    podxt_live_drafts::{LockerDrafts, stage_bundle},
     session_log::{
         Disposition, Operation, PodxtAction, PodxtCommandInput, PodxtDropDirection, PodxtSelection,
     },
@@ -37,7 +37,7 @@ pub const HELP: &str = "PODxt Tone Locker in an editor session (podxt device-loc
   stage-clipboard SLOT                     Stage a copied device tone
   drop-file PATH SLOT                      Stage a tone file at a destination
   drop-device SOURCE DESTINATION           Stage a copy between slots
-  stage-bundle PATH --confirm              Stage changed slots from a fixed L6BA
+  stage-bundle PATH --confirm              Stage every slot from a fixed L6BA
   send-file PATH SLOT                      Stage a selected tone file
   send-browser PATH BANK[:TONE] SLOT|BANK  Stage a browser tone or fixed bank
   get-browser SLOT|BANK INPUT OUTPUT [BANK[:TONE]] --confirm
@@ -144,7 +144,7 @@ impl Locker {
     }
 
     fn tone(&self, slot: Slot) -> Result<PodTone, String> {
-        decode(&self.staging.payload(slot, &self.library)?, slot)
+        self.staging.tone(slot, &self.library)
     }
 
     fn stage(&mut self, slot: Slot, tone: &PodTone) -> Result<String, String> {
@@ -173,9 +173,8 @@ impl Locker {
             };
             let name = self
                 .staging
-                .payload(slot, &self.library)
-                .map(|payload| payload.name())
-                .unwrap_or_else(|_| "Unreadable tone".into());
+                .cached_name(slot)
+                .map_or_else(|| self.library[&slot.address()].name(), str::to_owned);
             writeln!(output, "{selected} {}{staged} · {name:?}", slot.slot_name()).unwrap();
         }
         writeln!(
@@ -344,10 +343,7 @@ impl Locker {
                     let bytes = read_podxt_file(Path::new(path)).map_err(|error| error.detail())?;
                     let bundle = PodBundleLibrary::parse(bytes).map_err(|error| error.detail())?;
                     self.staging.slots = stage_bundle(&bundle, &self.library)?;
-                    Ok(format!(
-                        "{} changed slots staged.\n",
-                        self.staging.slots.len()
-                    ))
+                    Ok(format!("{} slots staged.\n", self.staging.slots.len()))
                 })
             }
             [cmd, path, slot] if cmd == "send-file" => {
@@ -562,6 +558,7 @@ impl Locker {
             .into_iter()
             .map(|tone| (tone.location.address(), tone.tone))
             .collect();
+        self.staging.clear_retained();
         self.selected = None;
         Ok(format!(
             "Loaded {} slots from backup.\n",

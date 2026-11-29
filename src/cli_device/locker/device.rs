@@ -74,8 +74,10 @@ impl Locker {
                 let count = tones.len();
                 if revert.is_some() || result.is_ok() {
                     for tone in tones {
-                        if revert.is_some() {
-                            self.staging.revert(Some(tone.location));
+                        if revert.is_some() || slots.len() == 299 {
+                            self.staging.accept_read(tone.location);
+                        } else {
+                            self.staging.forget_retained(tone.location);
                         }
                         self.library.insert(tone.location.address(), tone.tone);
                     }

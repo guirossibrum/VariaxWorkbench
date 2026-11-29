@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use variax_workbench::pod_preset::{
     PodBundleLibrary, PodTone, pod_variax_link, podxt_channel_link_warning,
 };
-use variax_workbench::podxt_live_drafts::{LockerDrafts, decode, stage_bundle};
+use variax_workbench::podxt_live_drafts::{LockerDrafts, stage_bundle};
 use variax_workbench::session_log::PodxtDropDirection;
 
 mod device;
@@ -171,8 +171,10 @@ impl Locker {
             for stored in completion.entries {
                 if worker.log.action == PodxtAction::StoreSyncSlot {
                     editor.reconcile_stored(&stored);
+                    self.accept_stored(stored.location);
+                } else {
+                    self.accept_read(stored.location);
                 }
-                self.accept_stored(stored.location);
                 snapshot
                     .library
                     .insert(stored.location.address(), stored.tone);
@@ -221,6 +223,7 @@ impl Locker {
     }
 
     pub(super) fn detach(&mut self, store: &mut store::StorePanel) {
+        self.staging.clear_retained();
         self.selected = None;
         self.selected_slots.clear();
         self.selected_bank = None;
@@ -250,7 +253,11 @@ impl Locker {
     }
 
     pub(super) fn accept_stored(&mut self, slot: Location) {
-        self.staging.discard_slot(slot);
+        self.staging.accept_stored(slot);
+    }
+
+    pub(super) fn accept_read(&mut self, slot: Location) {
+        self.staging.accept_read(slot);
     }
 
     fn payload(&self, slot: Location, snapshot: &Snapshot) -> Result<TonePayload, String> {
@@ -488,8 +495,10 @@ impl Locker {
                                 continue;
                             };
                             let staged = self.staging.slots.get(&slot.address());
-                            let name =
-                                staged.map_or_else(|| raw.name(), |tone| tone.candidate.name());
+                            let name = self
+                                .staging
+                                .cached_name(slot)
+                                .map_or_else(|| raw.name(), str::to_owned);
                             let suffix = if staged.is_some() { " ! · staged" } else { "" };
                             let linked = staged
                                 .map(|tone| tone.candidate.clone())
@@ -646,7 +655,9 @@ impl Locker {
         ui.label(format!(
             "PODxt Live slot: {} · {} · {}",
             slot.slot_name(),
-            payload.name(),
+            self.staging
+                .cached_name(slot)
+                .map_or_else(|| payload.name(), str::to_owned),
             pod_variax_link(payload.as_bytes()).label
         ));
         ui.horizontal_wrapped(|ui| {
@@ -654,7 +665,7 @@ impl Locker {
                 .button("Open PODxt copy in editor")
                 .podxt_command(PodxtAction::OpenDeviceCopy)
             {
-                match decode(&payload, slot) {
+                match self.tone(slot, snapshot) {
                     Ok(tone) => action.open = Some(Document::Device(slot, tone, log)),
                     Err(error) => {
                         log.result(false);
@@ -666,7 +677,7 @@ impl Locker {
                 .button("Copy device tone")
                 .podxt_command(PodxtAction::CopyDeviceTone)
             {
-                let result = decode(&payload, slot);
+                let result = self.tone(slot, snapshot);
                 log.result(result.is_ok());
                 match result {
                     Ok(tone) => files.clipboard = Some(tone),
@@ -773,12 +784,9 @@ impl Locker {
             match result {
                 Ok(staged) => {
                     self.staging.slots = staged;
-                    self.offer_bundle_sync = !self.staging.slots.is_empty();
-                    self.status = if self.staging.slots.is_empty() {
-                        "Bundle matches the current library.".into()
-                    } else {
-                        "Bundle staged. Use Sync modified slots to write the changes.".into()
-                    };
+                    self.offer_bundle_sync = true;
+                    self.status =
+                        "Bundle staged. Use Sync modified slots to write the changes.".into();
                 }
                 Err(error) => self.status = error,
             }

@@ -1,5 +1,8 @@
 use super::*;
-use variax_workbench::pod_preset::ContainerKind;
+use variax_workbench::{
+    pod_preset::{ContainerKind, PodMetadata},
+    podxt_live_drafts::decode,
+};
 
 fn fixture(name: &str, link: u8) -> EditBuffer {
     let mut bytes = vec![0; podxt::EDIT_BUFFER_LEN];
@@ -13,7 +16,7 @@ fn fixture(name: &str, link: u8) -> EditBuffer {
 }
 
 #[test]
-fn send_bundle_stages_only_changes_and_preserves_unassigned_device_bytes() {
+fn send_bundle_marks_every_slot_and_preserves_unassigned_device_bytes() {
     let snapshot = Snapshot {
         library: Location::all(&BankKind::ALL)
             .map(|slot| (slot.address(), fixture("Before", 10)))
@@ -21,22 +24,30 @@ fn send_bundle_stages_only_changes_and_preserves_unassigned_device_bytes() {
         ..Default::default()
     };
     let mut bundle = backup_bundle(&snapshot).unwrap();
-    assert!(stage_bundle(&bundle, &snapshot.library).unwrap().is_empty());
+    let identical = stage_bundle(&bundle, &snapshot.library).unwrap();
+    assert_eq!(identical.len(), snapshot.library.len());
+    assert!(
+        identical
+            .values()
+            .all(|stage| stage.candidate == stage.original)
+    );
     bundle
         .edit_tone(2, 0, |tone| tone.rename("New name"))
         .unwrap();
 
-    let (address, stage) = stage_bundle(&bundle, &snapshot.library)
-        .unwrap()
-        .into_iter()
-        .next()
-        .unwrap();
+    let staged = stage_bundle(&bundle, &snapshot.library).unwrap();
     let target = Location::new(BankKind::FxSetups, 0).unwrap();
-    assert_eq!(address, target.address());
+    let stage = &staged[&target.address()];
     assert_eq!(stage.candidate.name(), "New name");
     assert_eq!(stage.candidate.as_bytes()[32 + 2], 64);
     assert_eq!(stage.original.name(), "Before");
-    assert_eq!(stage_bundle(&bundle, &snapshot.library).unwrap().len(), 1);
+    assert_eq!(
+        staged
+            .values()
+            .filter(|stage| stage.candidate != stage.original)
+            .count(),
+        1
+    );
     assert!(stage_bundle(&bundle, &BTreeMap::new()).is_err());
 }
 
@@ -85,4 +96,35 @@ fn channel_review_warns_only_for_a_different_linked_model() {
     assert!(link_warning(&snapshot, slot).is_none());
     snapshot.library.insert(slot.address(), fixture("Keep", 0));
     assert!(link_warning(&snapshot, slot).is_none());
+}
+
+#[test]
+fn locker_retains_the_full_document_through_acknowledgement_until_a_device_read() {
+    let slot = Location::new(BankKind::FxSetups, 0).unwrap();
+    let mut snapshot = Snapshot {
+        library: BTreeMap::from([(slot.address(), fixture("Before", 0))]),
+        ..Default::default()
+    };
+    let mut locker = Locker::default();
+    let mut document = locker.tone(slot, &snapshot).unwrap();
+    let name = "12345678901234567890123456789012";
+    document.rename(name).unwrap();
+    document
+        .set_metadata(PodMetadata::Notes, "File-only notes")
+        .unwrap();
+    locker.revise_marked(slot, &document, &snapshot).unwrap();
+    assert_eq!(locker.tone(slot, &snapshot).unwrap(), document);
+
+    let written = locker.staged(slot).unwrap().clone();
+    assert_eq!(&written.as_bytes()[..32], name.as_bytes());
+    assert_eq!(decode(&written, slot).unwrap().name(), &name[..16]);
+    locker.accept_stored(slot);
+    snapshot.library.insert(slot.address(), written.edit_dump());
+    assert!(!locker.dirty());
+    assert_eq!(locker.tone(slot, &snapshot).unwrap(), document);
+
+    locker.accept_read(slot);
+    let refreshed = locker.tone(slot, &snapshot).unwrap();
+    assert_eq!(refreshed.name(), &name[..16]);
+    assert_eq!(refreshed.metadata(PodMetadata::Notes).unwrap(), None);
 }
