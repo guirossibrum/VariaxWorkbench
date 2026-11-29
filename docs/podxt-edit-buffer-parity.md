@@ -9,6 +9,15 @@ from owner-run verification.
 
 ## Original behavior
 
+`L6EditorApp.AppMenuBar` exposes Get and Send in its Editor and Transfer
+menus. The three Swap Buffer commands are visible in the Editor menu.
+`L6EditorApp.UpdateCommandsEnabled` gates Get and Send on an idle,
+connected editor. Merge has no menu item. `L6SharcToneEditor.OnTapTempo`,
+`OnFXSetup` and `OnParamChange` invoke it from visible workflows.
+Randomize and Mutate have handlers, but their menu flag is disabled in
+the shipped build. They are post-1.0 work under #396.
+
+
 | Action | Order, fields and synchronization | Successful action traffic on an established link |
 | --- | --- | --- |
 | Get Edit Buffer | `L6EditorApp.OnAction` requests the live tone first. `L6Editor.SetCurrentPatch` calls `L6SharcToneEditor.OnSetCurrentPatch` for model checks, then `L6Editor.AskSave`. A dirty file or manual tone offers Yes, No and Cancel. Yes must save successfully. A dirty device-library entry in normal device edit mode does not trigger this file/manual prompt. On acceptance, the reply's name and models become a clean manual tone with no file or device-library location. The local bank's sync flags stay as they were. On Cancel or failed Save, the outgoing tone stays selected. Both branches send before the editor paints the result. | `03 75` → `03 74 0A` reply → one `03 74 0A` send of the accepted tone or the outgoing tone. A failed request stops before AskSave. |
@@ -38,7 +47,7 @@ through the editor's selection and AskSave flow. Merge is triggered,
 for example, by `L6SharcToneEditor.OnFXSetup` and `OnTapTempo`.
 Notification timing and dispatch are tracked in #390 and #391.
 
-## Current Workbench comparison
+## Workbench before #393
 
 | Path | Current behavior |
 | --- | --- |
@@ -47,10 +56,24 @@ Notification timing and dispatch are tracked in #390 and #391.
 | Session draft replay | Uses the whole-tone procedure and requires its separate replay approval. Replay is separate from the user-triggered original Swap Buffer commands. |
 | File Swap Buffer | `PodxtToneHistory::swap` captures or exchanges model data locally, retaining the current tone's name and tags. There is one combined command, an equal-settings no-op, and local undo. There are no distinct connected Copy, Paste and Exchange actions. |
 
-Owner disposition is required on which existing backup, pack, channel
-and read-back checks belong exclusively to the #222 test and which
-belong in the 1.0 editor. Attachment identity, framed reply ownership
-and checked release are separate from that decision. An eventual
-connected Get, Send or Swap must preserve the current switches until
-its owner-run acceptance. CLI coverage must accompany any newly exposed
-action.
+## Workbench editor action
+
+The owner kept the #222 checks on the separate verified test procedure.
+The desktop File actions → Edit Buffer menu and
+`device edit-session podxt` use the original successful traffic in the
+table. Workbench establishes matching attachment identity, frames replies,
+isolates late data after read timeouts, and checks transport release.
+Editor Get can reopen the same attachment after AskSave when the prompt
+outlives the read lease. Get uses cached model packs, when available,
+for the original substitutions and warning without sending a pack query.
+Merge retains a separate local librarian draft
+and does not replace the saved-slot image. The send switch for #393
+remains closed for Get, Send and applying Swap. The #222 and replay
+switches keep their separate approval.
+
+The [terminal command and choice mapping](cli-coverage.md#podxt-editor-edit-buffer-393)
+covers the five menu commands and the event paths that trigger Merge. Offline fixtures distinguish a saved slot
+from the working tone, verify the original frame and successful request
+counts, preserve destination metadata in both Swap directions, and
+check the closed switch before discovery. Native rig acceptance remains
+pending.

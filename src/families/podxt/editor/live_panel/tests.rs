@@ -768,3 +768,33 @@ fn tone_locker_keeps_staged_destination_without_device_requests() {
 }
 
 mod tuner_popup;
+
+#[test]
+fn notification_merge_keeps_the_current_name_and_marks_an_equal_tone_unsynchronized() {
+    let ctx = egui::Context::default();
+    let (mut app, _) = connected_fixture(&ctx);
+    let panel = &mut app.podxt_mut().live;
+    let channel = panel.snapshot.channel.unwrap();
+    let current = panel.snapshot.tone.clone().unwrap();
+    let saved = panel.stored_tone(channel).unwrap().clone();
+    let packs = Packs(0);
+    panel.snapshot.packs = Some(packs);
+    panel.editor.accept_follow(podxt::EditorBuffer {
+        channel,
+        tone: current.clone(),
+        packs,
+    });
+    assert!(panel.channel_draft(channel).is_none());
+
+    let mut incoming = current.clone();
+    incoming.raw[7..23].fill(b' ');
+    incoming.raw[7..11].copy_from_slice(b"Wire");
+    panel.apply_follow_update(ReadUpdate::Current(incoming), Instant::now());
+
+    assert_eq!(panel.snapshot.tone.as_ref(), Some(&current));
+    assert_eq!(panel.stored_tone(channel), Some(&saved));
+    assert_eq!(
+        panel.channel_draft(channel),
+        Some(&podxt::TonePayload::from_dump(&current).unwrap())
+    );
+}

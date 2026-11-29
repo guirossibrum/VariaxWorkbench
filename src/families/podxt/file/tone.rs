@@ -313,6 +313,15 @@ impl PodTone {
                 "Swap Buffer settings belong to a different tone or setup type.",
             ));
         }
+        self.replace_models(settings)
+    }
+
+    /// Replace the model data from another patch, keeping the destination format.
+    pub fn with_patch_models(&self, source: &Self) -> Result<Self, ToneError> {
+        self.replace_models(&source.settings())
+    }
+
+    fn replace_models(&self, settings: &PodToneSettings) -> Result<Self, ToneError> {
         let mut models = settings.model_chunks.iter();
         let mut children = Vec::new();
         let mut start = self.patch_children.start;

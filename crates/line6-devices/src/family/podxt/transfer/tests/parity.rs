@@ -104,3 +104,59 @@ fn checked_resend_verifies_the_distinct_saved_slot_and_sends_the_working_tone() 
     assert_eq!(TonePayload::from_dump(&stored.unwrap()).unwrap(), saved);
     session.link.assert_finished();
 }
+
+#[test]
+fn editor_read_and_send_use_only_the_original_edit_buffer_messages() {
+    let (working, saved) = distinguishable_tones();
+    let sent = events("edit", "out ").remove(0);
+    let slot = Location::new(BankKind::Tones, 64).unwrap();
+    for send in [false, true] {
+        let mut script = vec![(
+            vec![0xf0, 0, 1, 0x0c, 3, 0x75, 0xf7],
+            vec![working.edit_dump().raw],
+        )];
+        if send {
+            script.push((sent.clone(), vec![]));
+        }
+        // This addressed read is the test's final assertion, not part of either action.
+        script.push(reply(PodxtRequest::Stored(slot), saved.edit_dump().raw));
+        let mut quiet = Quiet;
+        let mut session = Session::new(
+            Fake::from_bytes(Path::PodxtMidi, script),
+            &AllowAll,
+            &mut quiet,
+        );
+        let mut outstanding = false;
+        let observed = request_editor_patch(&mut session, || false, &mut outstanding).unwrap();
+        assert_eq!(observed, working);
+        assert!(!outstanding);
+        if send {
+            send_editor_patch(&mut session, &observed).unwrap();
+        }
+        assert_eq!(
+            TonePayload::from_dump(&read_stored_tone(&mut session, slot).unwrap().unwrap())
+                .unwrap(),
+            saved,
+        );
+        session.link.assert_finished();
+    }
+}
+
+#[test]
+fn unanswered_editor_request_stops_after_three_one_second_windows() {
+    let mut quiet = Quiet;
+    let mut session = Session::new(
+        Fake::from_bytes(
+            Path::PodxtMidi,
+            vec![(vec![0xf0, 0, 1, 0x0c, 3, 0x75, 0xf7], vec![]); 3],
+        ),
+        &AllowAll,
+        &mut quiet,
+    );
+    let mut outstanding = false;
+    assert!(request_editor_patch(&mut session, || false, &mut outstanding).is_err());
+    assert!(outstanding);
+    assert_eq!(session.link.elapsed(), Duration::from_millis(3_600));
+    assert!(request_editor_patch(&mut session, || false, &mut outstanding).is_err());
+    session.link.assert_finished();
+}

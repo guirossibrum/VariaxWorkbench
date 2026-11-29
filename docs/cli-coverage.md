@@ -1009,6 +1009,37 @@ Quit still require a save or explicit discard for a dirty draft. The
 shared live-edit switch remains closed pending the first owner test.
 Stored-preset workflows are covered under [Stores](#stores).
 
+#### PODxt editor edit buffer (#393)
+
+Use `device edit-session podxt` for the desktop File actions → Edit
+Buffer commands. Use `help` in the session to list the actions.
+
+| Desktop action | Session command |
+| --- | --- |
+| Get Edit Buffer | `get-edit-buffer --yes --confirm` |
+| Send Edit Buffer | `send-edit-buffer --yes --confirm` |
+| Copy Current Tone to Swap Buffer | `copy-to-swap` |
+| Paste Swap Buffer to Current Tone | `paste-from-swap --yes --confirm` |
+| Swap Current Tone with Swap Buffer | `exchange-swap --yes --confirm` |
+
+For a dirty manual tone, put `--discard`, `--keep-current`, or
+`--save-to FILE` directly after `get-edit-buffer`. Save creates a new
+file. Cancel, failed Save, or omission of a decision for a dirty manual
+tone resends the outgoing tone. The reply arrives before the decision is
+applied. When the session already knows the installed packs, Get reports
+any model substitutions and prints the original Model Packs link.
+Copy and an empty Swap Buffer act locally and require no flags.
+A local edit-buffer draft is reported by `pending` and may be discarded
+with `discard manual --confirm`.
+
+The same attachment identity, checked release and closed #393 switch
+apply in both interfaces. Connected Get, Send and applying Swap await
+the owner rig test. Merge runs through the original notification and direct-gesture paths
+in Follow and the `direct` session commands. It copies the working
+models locally and marks the associated librarian slot unsynchronized. The
+backup-bound #222 test and automatic draft replay retain their separate
+procedures and approvals. [Message trace](podxt-edit-buffer-parity.md).
+
 #### PODxt session modes, tone recovery and Device Check
 
 [#373](https://github.com/guirossibrum/VariaxWorkbench/issues/373) adds these

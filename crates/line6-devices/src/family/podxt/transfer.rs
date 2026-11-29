@@ -39,7 +39,7 @@ impl TonePayload {
             .to_owned()
     }
 
-    pub(super) fn edit_dump(&self) -> EditBuffer {
+    pub fn edit_dump(&self) -> EditBuffer {
         EditBuffer {
             raw: EditFrame(self).bytes(),
         }
@@ -72,6 +72,34 @@ impl Request for EditFrame<'_> {
     fn operation(self) -> Operation {
         Operation::PodxtEditBufferWrite
     }
+}
+
+/// Request the playing patch on an exclusively held, verified PODxt link.
+pub fn request_editor_patch<L: Link>(
+    session: &mut Session<L>,
+    stopped: impl Fn() -> bool,
+    outstanding: &mut bool,
+) -> Result<TonePayload, String> {
+    let tone = current_read::read_current_tone_in_window(
+        session,
+        || live_edit::check_stop(&stopped),
+        None,
+        outstanding,
+        |_, _, _| Ok(ToneReadEvent::Ignore),
+        Duration::from_secs(1),
+    )?;
+    TonePayload::from_dump(&tone)
+}
+
+/// Send one working-buffer frame on an exclusively held, verified PODxt link.
+pub fn send_editor_patch<L: Link>(
+    session: &mut Session<L>,
+    tone: &TonePayload,
+) -> Result<(), String> {
+    if !session.allows(Operation::PodxtKeepEditBufferChanges) {
+        return Err("The PODxt edit-buffer send is closed.".into());
+    }
+    session.send(EditFrame(tone))
 }
 
 pub enum WholeToneSource<'a> {

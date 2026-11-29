@@ -55,7 +55,9 @@ pub use store_backup::{
     ConfirmedStore, PreparedStore, StoreSource, VerifiedToneBackup, prepare_tone_store,
     verify_tone_backup,
 };
-pub use transfer::{TonePayload, WholeToneSource, send_whole_tone};
+pub use transfer::{
+    TonePayload, WholeToneSource, request_editor_patch, send_editor_patch, send_whole_tone,
+};
 
 use crate::gate::Operation;
 use crate::identity::{self, Identity};

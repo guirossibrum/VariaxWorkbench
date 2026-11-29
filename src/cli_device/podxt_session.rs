@@ -1,6 +1,8 @@
 use super::podxt_edit::parse_target;
 use crate::{
+    pod_preset::PodTone,
     pod_preset::{PodBundleLibrary, load_complete_podxt_backup, read_podxt_file},
+    podxt_edit_buffer::{self as patch, Command as PatchCommand, SwapAction, SwapBuffer},
     podxt_live_actions::{tapped_bpm, whole_tone_admission},
     podxt_live_drafts::{self, Drafts, LockerDrafts},
     session_log::{
@@ -31,13 +33,21 @@ pub const HELP: &str = "One command per line. Use quotes for paths and # for com
   direct tap INTERVAL_MS --yes --confirm
   direct eq-band BAND FREQUENCY GAIN --yes --confirm
   direct reset-eq --yes --confirm
+  get-edit-buffer [--discard | --keep-current | --save-to FILE] --yes --confirm
+  send-edit-buffer --yes --confirm
+  copy-to-swap
+  paste-from-swap [--yes --confirm]
+  exchange-swap [--yes --confirm]
   resend-whole-tone VERIFIED_BACKUP --yes --confirm
   replay-draft VERIFIED_BACKUP --yes --confirm
   locker-stage BUNDLE VERIFIED_BACKUP
   pending
-  discard staged|drafts|locker --confirm
+  discard staged|drafts|locker|manual --confirm
   discard locker-slot SLOT --confirm
   quit
+Get takes the reply before applying the selected save decision. A dirty
+manual tone without a decision stays selected. --save-to creates a new file.
+Copy to Swap and an empty Swap Buffer need no device connection.
 Use device edit --help for control names and values. Control sends in Live mode.
 Tap uses the interval between two taps. In Edit mode it stages tempo locally.
 Direct gestures use one editor event and the current model and pack selection.
@@ -48,6 +58,14 @@ Discard drops local work. Undo restores the playing buffer.
 Use Ctrl+C during device activity to stop and allow checked release.";
 
 #[derive(Clone, Copy)]
+pub(super) enum SaveDecision<'a> {
+    Default,
+    Discard,
+    Keep,
+    SaveTo(&'a str),
+}
+
+#[derive(Clone, Copy)]
 pub(super) enum Send<'a> {
     Apply,
     Undo,
@@ -56,6 +74,7 @@ pub(super) enum Send<'a> {
     Control { target: LiveTarget, tap: bool },
     Direct(DirectInput<'a>),
     WholeTone { backup: &'a str, replay: bool },
+    Patch(PatchCommand, SaveDecision<'a>),
 }
 
 #[cfg_attr(
@@ -77,6 +96,7 @@ pub(super) enum DirectInput<'a> {
 impl Send<'_> {
     fn action(self) -> Option<PodxtAction> {
         Some(match self {
+            Self::Patch(command, _) => command.action(),
             Self::Apply => PodxtAction::ApplyStagedEdits,
             Self::Undo => PodxtAction::UndoLiveEdits,
             Self::EnterLive => PodxtAction::EnterLive,
@@ -115,6 +135,16 @@ impl Send<'_> {
                     ));
                 }
             }
+            Self::Patch(command, decision) => {
+                if let SaveDecision::SaveTo(path) = decision
+                    && path.is_empty()
+                {
+                    return Err(blocked("Supply a path after --save-to."));
+                }
+                if command.sends(&editor.swap) {
+                    patch::send_admission().map_err(blocked)?;
+                }
+            }
             Self::WholeTone { backup, replay } => {
                 if backup.is_empty() || backup.starts_with('-') {
                     return Err(blocked("Supply a verified backup folder."));
@@ -149,6 +179,9 @@ impl Send<'_> {
 #[derive(Default)]
 pub(super) struct Session {
     pub(super) targets: Vec<LiveTarget>,
+    pub(super) swap: SwapBuffer,
+    pub(super) manual: Option<PodTone>,
+    pub(super) manual_dirty: bool,
     pub(super) drafts: Drafts,
     locker: LockerDrafts,
     live: bool,
@@ -239,11 +272,15 @@ pub fn run(args: &[OsString]) -> Result<(), super::CommandError> {
 
 impl Session {
     fn pending(&self) -> Vec<String> {
-        podxt_live_drafts::pending_changes(
+        let mut changes = podxt_live_drafts::pending_changes(
             !self.locker.slots.is_empty(),
             !self.targets.is_empty(),
             self.drafts.counts(),
-        )
+        );
+        if self.manual_dirty {
+            changes.push("Unsaved manual PODxt tone".into());
+        }
+        changes
     }
 
     fn run(
@@ -455,6 +492,54 @@ impl Session {
                 };
                 self.send(Send::Direct(input), flags, trace, execute)
             }
+            ["get-edit-buffer", args @ ..] => {
+                let (decision, flags) = match args {
+                    ["--discard", flags @ ..] => (SaveDecision::Discard, flags),
+                    ["--keep-current", flags @ ..] => (SaveDecision::Keep, flags),
+                    ["--save-to", path, flags @ ..] => (SaveDecision::SaveTo(path), flags),
+                    _ => (SaveDecision::Default, args),
+                };
+                self.send(
+                    Send::Patch(PatchCommand::Get, decision),
+                    flags,
+                    trace,
+                    execute,
+                )
+            }
+            ["send-edit-buffer", flags @ ..] => self.send(
+                Send::Patch(PatchCommand::Send, SaveDecision::Default),
+                flags,
+                trace,
+                execute,
+            ),
+            [
+                verb @ ("copy-to-swap" | "paste-from-swap" | "exchange-swap"),
+                flags @ ..,
+            ] => {
+                let action = match *verb {
+                    "copy-to-swap" => SwapAction::Copy,
+                    "paste-from-swap" => SwapAction::Paste,
+                    _ => SwapAction::Exchange,
+                };
+                let command = PatchCommand::Swap(action);
+                if command.sends(&self.swap) || *flags == ["--cancel"] {
+                    self.send(
+                        Send::Patch(command, SaveDecision::Default),
+                        flags,
+                        trace,
+                        execute,
+                    )
+                } else {
+                    let trace = trace.child(Endpoint::Podxt);
+                    let result = if flags.is_empty() {
+                        self.local_swap(action)
+                    } else {
+                        Err(blocked("This local Swap Buffer action takes no flags."))
+                    };
+                    record(&trace, command.action(), &result);
+                    result
+                }
+            }
             [verb @ ("resend-whole-tone" | "replay-draft"), rest @ ..] => {
                 let replay = *verb == "replay-draft";
                 match rest {
@@ -478,6 +563,11 @@ impl Session {
             ["discard", "locker-slot", slot, flags @ ..] => {
                 self.discard("locker-slot", Some(slot), flags, trace)
             }
+            ["discard", "manual", "--confirm"] => {
+                self.manual = None;
+                self.manual_dirty = false;
+                Ok("Manual editor tone discarded.".into())
+            }
             ["discard", area, flags @ ..] => self.discard(area, None, flags, trace),
             ["quit"] => Err(blocked(format!(
                 "Pending PODxt changes: {}. Use confirmed discard or Undo before quitting.",
@@ -487,6 +577,32 @@ impl Session {
                 "Unknown PODxt session command or arguments. Use help.",
             )),
         }
+    }
+
+    fn local_swap(&mut self, action: SwapAction) -> Result<String, CommandError> {
+        if action == SwapAction::Paste {
+            return Ok("The PODxt Swap Buffer is empty.".into());
+        }
+        let tone = self
+            .current_patch()
+            .map_err(blocked)?
+            .ok_or_else(|| blocked("Read or enter a PODxt tone first."))?;
+        self.swap.apply(action, &tone).map_err(blocked)?;
+        Ok("Copied the current tone to the PODxt Swap Buffer.".into())
+    }
+
+    pub(super) fn current_patch(&self) -> Result<Option<PodTone>, String> {
+        if let Some(tone) = &self.manual {
+            return Ok(Some(tone.clone()));
+        }
+        #[cfg(any(
+            test,
+            all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+        ))]
+        if let Some(playing) = &self.playing {
+            return playing.current_patch().map(Some);
+        }
+        Ok(None)
     }
 
     fn stage_locker(&mut self, bundle: &Path, backup: &Path) -> Result<String, CommandError> {

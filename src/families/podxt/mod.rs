@@ -1,4 +1,5 @@
 pub mod current_store;
+pub mod edit_buffer;
 pub(crate) mod file;
 #[doc(hidden)]
 pub mod live_actions;

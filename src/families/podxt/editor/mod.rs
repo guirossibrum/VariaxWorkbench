@@ -3,6 +3,8 @@ use variax_workbench::{pod_preset::Library, session_log::Disposition};
 
 mod diagnostics;
 #[cfg(feature = "usb")]
+mod edit_buffer;
+#[cfg(feature = "usb")]
 mod live_panel;
 use diagnostics::{PodxtAction, PodxtClick};
 mod locker;
@@ -122,6 +124,8 @@ impl PodBlock {
 pub(super) struct PodxtEditor {
     #[cfg(feature = "usb")]
     live: live_panel::LivePanel,
+    #[cfg(feature = "usb")]
+    edit_buffer: edit_buffer::EditorTransfers,
     locker: locker::LockerWindow,
     parameter_panel: ParameterPanel,
     stage: stage::Stage,
@@ -237,6 +241,8 @@ impl PodxtEditor {
             #[cfg(feature = "usb")]
             live: live_panel::LivePanel::default(),
             locker: locker::LockerWindow::default(),
+            #[cfg(feature = "usb")]
+            edit_buffer: edit_buffer::EditorTransfers::default(),
             parameter_panel: ParameterPanel::default(),
             stage: stage::Stage::default(),
             #[cfg(test)]
@@ -3906,9 +3912,20 @@ impl FamilyTab for PodxtEditor {
     }
     fn local_prompt(&mut self, ctx: &egui::Context, services: &mut EditorServices<'_>) {
         self.stage_document_prompt(ctx, services);
+        #[cfg(feature = "usb")]
+        self.edit_buffer_prompt(ctx, services);
     }
     fn blocking_prompt(&self) -> bool {
-        self.stage_has_pending_document()
+        self.stage_has_pending_document() || {
+            #[cfg(feature = "usb")]
+            {
+                self.edit_buffer.pending()
+            }
+            #[cfg(not(feature = "usb"))]
+            {
+                false
+            }
+        }
     }
     fn undo(&mut self) {
         if !self.stage_is_current() {
@@ -4035,6 +4052,7 @@ impl FamilyTab for PodxtEditor {
             let was_live = self.live.live_editing;
             let before = self.live.playing_channel();
             self.live.poll(_ctx);
+            self.poll_edit_buffer(_ctx);
             let reveal = self.live.take_playing_reveal();
             if self.live.live_editing
                 && (reveal || !was_live || before != self.live.playing_channel())
