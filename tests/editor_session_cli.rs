@@ -7,8 +7,10 @@ use std::{
 
 use variax_workbench::{
     document::EditorDocument,
+    edit::TUNING,
     preset::{PresetFile, PresetText},
     session_log::{DEFAULT_LEVEL, Severity},
+    variax_tuning::PITCH,
 };
 
 const MODEL: &[u8] = include_bytes!("fixtures/synthetic-host-preset.vwm");
@@ -130,6 +132,7 @@ fn script_edits_multiple_tabs_undoes_and_redoes_paste_and_saves() {
 # This file uses shell-style quoting, with no expansion or shell execution.
 open variax library.l6c
 variax edit --slot 1 0 --name 'Studio Draft'
+variax edit --slot 1 0 --tuning-preset 'Drop D'
 variax copy model
 open variax "original model.vwm"
 variax edit --author 'Offline Author'
@@ -164,6 +167,8 @@ quit
     let pasted = model(&fixture.path("redone.vwm"));
     assert_eq!(edited.preset().as_bytes(), pasted.as_bytes());
     assert_eq!(pasted.name(), "Studio Draft");
+    assert!(pasted.model(TUNING).unwrap().enabled);
+    assert_eq!(pasted.parameter(TUNING, PITCH).unwrap().bits as i32, -2);
     edited.select(1, 0).unwrap();
     assert_eq!(edited.preset().as_bytes(), pasted.as_bytes());
     assert_eq!(fs::read(fixture.path("library.l6c")).unwrap(), COLLECTION);

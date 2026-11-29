@@ -1,12 +1,7 @@
 use super::diagnostics::{Disposition, EditorAction, NumberEdit, NumericGesture};
-use super::{
-    Color32, Rect, TUNING, VariaxEditor, egui,
-    guitar::STRINGS,
-    theme,
-    tuning_presets::{DETUNE, MIX, set_tuning_values},
-    value_format::ValueFormat,
-};
+use super::{Color32, Rect, TUNING, VariaxEditor, egui, theme, value_format::ValueFormat};
 use variax_workbench::ui::{editor_layout::TWELVE_STRING_COLUMN, tuning_panel::TuningOutput};
+use variax_workbench::variax_tuning::{DETUNE, MIX, STRINGS, set_tuning_values};
 
 #[derive(Clone, Copy)]
 enum Control {

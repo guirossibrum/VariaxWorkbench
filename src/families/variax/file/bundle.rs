@@ -2,12 +2,10 @@
 use crate::preset::{PresetFile, chunks, container, legacy_text_issue, unique, word};
 use std::ops::Range;
 
-#[cfg(any(feature = "usb", feature = "gui"))]
 mod backup_import;
-#[cfg(any(feature = "usb", feature = "gui"))]
 pub use backup_import::BackupBundle;
 
-#[cfg(all(test, any(feature = "usb", feature = "gui")))]
+#[cfg(test)]
 pub(crate) mod synthetic_backup;
 
 #[derive(Clone, Debug)]

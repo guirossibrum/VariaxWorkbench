@@ -1,11 +1,15 @@
 //! Convert a Device check Variax settings backup without changing the source.
 use super::{BundleFile, PresetFile};
 use crate::{ParameterValue, PresetMetadata, midi::Identity};
-use line6_devices::family::variax::{
-    self,
-    backup::{LoadedVariax, ValidatedSnapshot, load_variax_library},
+use line6_devices::{
+    backup::verified_manifest_entries,
+    family::variax::{
+        self,
+        backup::{LoadedVariax, ValidatedSnapshot, load_variax_library, variax_preset_stem},
+    },
 };
 use std::{
+    collections::BTreeSet,
     fs,
     io::Read,
     path::{Path, PathBuf},
@@ -31,6 +35,7 @@ impl BackupBundle {
             identity.version.unwrap_or_default(),
             false,
         )?;
+        verify_converted_entries(&directory, &loaded)?;
         Ok(Self {
             bundle,
             directory,
@@ -91,6 +96,27 @@ impl BundleFile {
             true,
         )
     }
+}
+
+fn verify_converted_entries(directory: &Path, loaded: &LoadedVariax) -> Result<(), String> {
+    let entries: BTreeSet<_> = verified_manifest_entries(directory)?.into_iter().collect();
+    let used = std::iter::once("identity.syx".to_owned())
+        .chain(loaded.presets.iter().flat_map(|(slot, _)| {
+            let stem = variax_preset_stem(*slot);
+            [format!("{stem}-1.syx"), format!("{stem}-2.syx")]
+        }))
+        .chain(
+            loaded
+                .bank_names
+                .iter()
+                .map(|(bank, _)| format!("bank-names/{bank:02}.syx")),
+        );
+    for name in used {
+        if !entries.contains(&name) {
+            return Err(format!("The Variax backup manifest is missing {name}."));
+        }
+    }
+    Ok(())
 }
 
 fn library_bundle(

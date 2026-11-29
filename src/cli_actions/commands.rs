@@ -72,6 +72,14 @@ command_specs! { WorkbenchCommand {
     VariaxReplace => ["variax", "replace"], "INPUT BANK SLOT MODEL (OUTPUT --confirm | --cancel)", "Replace a model slot in a new copy of a bank or collection", Variax;
     VariaxEdit => ["variax", "edit"], "INPUT [--slot BANK SLOT] [EDIT...] (--output FILE | --save --confirm | --cancel)", "Edit a Variax document and save the requested result", Variax;
     VariaxNew => ["variax", "new"], "model|bank|collection (OUTPUT | --cancel) [--author AUTHOR]", "Create a default Workbench model, bank or collection", Variax;
+    VariaxModels => ["variax", "models"], "", "List supported body and pickup model IDs and names", Variax;
+    VariaxTunings => ["variax", "tunings"], "[LIBRARY_DIR | --cancel]", "List built-in and optionally saved tuning presets", Variax;
+    VariaxSaveTuning => ["variax", "save-tuning"], "INPUT [--slot BANK SLOT] (LIBRARY_DIR NAME [--confirm] | --cancel)", "Save a model's tuning, with confirmation for replacement", Variax;
+    VariaxDeleteTuning => ["variax", "delete-tuning"], "LIBRARY_DIR NAME (--confirm | --cancel)", "Delete a saved tuning by publishing a new library revision", Variax;
+    VariaxInspectBackup => ["variax", "inspect-backup"], "BACKUP_DIR | --cancel", "Open a verified Variax backup and list its saved models", Variax;
+    VariaxImportBackup => ["variax", "import-backup"], "BACKUP_DIR (OUTPUT.vwb | --cancel)", "Import a complete verified Variax backup to a new editor bank", Variax;
+    VariaxConvertBackup => ["variax", "convert-backup"], "BACKUP_DIR (OUTPUT.vwb | --cancel)", "Convert a verified 60-slot settings backup, allowing missing bank names", Variax;
+    VariaxExportHtml => ["variax", "export-html"], "INPUT (OUTPUT.html | --cancel)", "Export a Variax model, bank or collection as an HTML model list", Variax;
     PodxtInspect => ["podxt", "inspect"], "INPUT [BANK:TONE]", "Inspect a tone, bank, collection or selected entry", Podxt;
     PodxtControls => ["podxt", "controls"], "INPUT [BANK:TONE] [--packs MASK] [--block BLOCK]", "List available edit keys, values, ranges and choices", Podxt;
     PodxtNewTone => ["podxt", "new-tone"], "OUTPUT [NAME]", "Create the editor's initial tone in a new file", Podxt;

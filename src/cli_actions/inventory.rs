@@ -21,11 +21,6 @@ use crate::{
 
 use super::{Coverage, PODXT_OFFLINE_PENDING, Split, WorkbenchCommand as W, workbench};
 
-const VARIAX_FILES: Coverage = Coverage::Pending {
-    issue: 344,
-    split: Split::OfflineFile,
-};
-
 macro_rules! gui_inventory {
     ($($ty:ident { $($coverage:expr => [$($variant:ident,)+];)+ })+) => {
         $(
@@ -70,7 +65,7 @@ gui_inventory! {
       Split::OfflineFile.pending() => [
         SharedWidget,
       ];
-      VARIAX_FILES => [
+      Split::OfflineFile.pending() => [
         VariaxEditor,
       ];
       workbench(W::PodxtEdit) => [
@@ -500,26 +495,23 @@ gui_inventory! {
         OfflineInspect,
         Transfer,
       ];
-      VARIAX_FILES => [
+      Split::OfflineFile.pending() => [
         Command,
         PickerAdmission,
         PickerResult,
         CommandResult,
         Decision,
-        AutoSelectControls,
-        Inspector,
-        FrontPickup,
         SlotCommand,
-        PickupPosition,
-        TuningSelection,
-        TuningShifts,
-        ResetDetune,
         TextEdited,
       ];
       workbench(W::VariaxInspect) => [
         Selection,
       ];
       workbench(W::VariaxEdit) => [
+        AutoSelectControls,
+        PickupPosition,
+        TuningShifts,
+        ResetDetune,
         TuningShift,
         Model,
         ModelEnabled,
@@ -535,6 +527,8 @@ gui_inventory! {
         SavedRecallLocal,
       ];
       Split::Shell.pending() => [
+        Inspector,
+        FrontPickup,
         HelpLink,
       ];
       Split::DeviceReads.pending() => [
@@ -543,6 +537,9 @@ gui_inventory! {
       Split::Stores.pending() => [
         StringPreview,
         StringLevel,
+      ];
+      workbench(W::VariaxTunings) => [
+        TuningSelection,
       ];
     }
     VariaxCommand {
@@ -561,19 +558,11 @@ gui_inventory! {
         RefreshRepository,
         CopyFollowError,
       ];
-      VARIAX_FILES => [
-        OpenLibraryBackup,
-        ConvertLibraryBackup,
-        OpenDownloadedLibrary,
-        ExportHtml,
+      Split::OfflineFile.pending() => [
         ReturnToLibrary,
-        OpenNewFileMenu,
         OpenModelMenu,
         OpenLibraryMenu,
         OpenSlotMenu,
-        ManageTuningPresets,
-        ResetTwelveString,
-        PickupPositions,
       ];
       workbench(W::VariaxInspect) => [
         OpenFile,
@@ -581,6 +570,8 @@ gui_inventory! {
         LoadSlot,
       ];
       workbench(W::VariaxEdit) => [
+        ResetTwelveString,
+        PickupPositions,
         Save,
         SaveAs,
         RenameSlot,
@@ -588,6 +579,7 @@ gui_inventory! {
         AddDefaultModel,
       ];
       workbench(W::VariaxNew) => [
+        OpenNewFileMenu,
         NewModel,
         NewLibrary,
         NewCollection,
@@ -605,6 +597,7 @@ gui_inventory! {
         Sync,
       ];
       Split::DeviceReads.pending() => [
+        OpenDownloadedLibrary,
         ReadUnmodified,
         RevertSlot,
         OpenGuitarMenu,
@@ -618,18 +611,26 @@ gui_inventory! {
       Split::Recall.pending() => [
         RecallDeviceModel,
       ];
+      workbench(W::VariaxInspectBackup) => [
+        OpenLibraryBackup,
+      ];
+      workbench(W::VariaxConvertBackup) => [
+        ConvertLibraryBackup,
+      ];
+      workbench(W::VariaxExportHtml) => [
+        ExportHtml,
+      ];
+      workbench(W::VariaxTunings) => [
+        ManageTuningPresets,
+      ];
     }
     VariaxDialog {
       workbench(W::Session) => [
         UnsavedChanges,
         SlotTransfer,
       ];
-      VARIAX_FILES => [
-        NewModelCollision,
-        PickupPositions,
-        TuningPresets,
-      ];
       workbench(W::VariaxEdit) => [
+        PickupPositions,
         BankRename,
       ];
       workbench(W::VariaxReplace) => [
@@ -646,9 +647,15 @@ gui_inventory! {
         Sync,
         StringVolume,
       ];
+      workbench(W::VariaxTunings) => [
+        TuningPresets,
+      ];
+      workbench(W::VariaxNew) => [
+        NewModelCollision,
+      ];
     }
     VariaxDecision {
-      VARIAX_FILES => [
+      Split::OfflineFile.pending() => [
         Discard,
         Cancel,
         Confirm,
@@ -656,11 +663,9 @@ gui_inventory! {
         ReplaceDocument,
         Retry,
         Acknowledge,
-        Add,
-        Delete,
-        Load,
       ];
       workbench(W::VariaxEdit) => [
+        Load,
         Save,
         SaveAs,
       ];
@@ -670,6 +675,12 @@ gui_inventory! {
       Split::Stores.pending() => [
         Write,
       ];
+      workbench(W::VariaxSaveTuning) => [
+        Add,
+      ];
+      workbench(W::VariaxDeleteTuning) => [
+        Delete,
+      ];
     }
     VariaxTextField {
       workbench(W::VariaxEdit) => [
@@ -678,22 +689,22 @@ gui_inventory! {
         Notes,
         BankName,
       ];
-      VARIAX_FILES => [
-        TuningName,
-      ];
       Split::Shell.pending() => [
         DefaultAuthor,
       ];
+      workbench(W::VariaxSaveTuning) => [
+        TuningName,
+      ];
     }
     VariaxInspector {
-      VARIAX_FILES => [
+      Split::Shell.pending() => [
         Body,
         Pickups,
         Controls,
       ];
     }
     VariaxNumericGesture {
-      VARIAX_FILES => [
+      workbench(W::VariaxEdit) => [
         Dial,
         Choice,
         Slider,
@@ -732,6 +743,13 @@ gui_inventory! {
     }
     SharedWidget {
       workbench(W::VariaxEdit) => [
+        TuningMixLock,
+        TuningReset,
+        TuningFlatten,
+        TuningSharpen,
+        TuningMix,
+        BodySelect,
+        PickupSelect,
         TuningEnable,
         TuningShiftField,
         TuningShiftLane,
@@ -740,18 +758,11 @@ gui_inventory! {
         PickupPosition,
         PickupAngle,
       ];
-      VARIAX_FILES => [
-        TuningPresets,
-        TuningMixLock,
-        TuningReset,
-        TuningFlatten,
-        TuningSharpen,
-        TuningMix,
-        BodySelect,
-        PickupSelect,
-      ];
       Split::DeviceReads.pending() => [
         TunerView,
+      ];
+      workbench(W::VariaxTunings) => [
+        TuningPresets,
       ];
     }
     RecordingAction {

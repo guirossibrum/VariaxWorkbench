@@ -13,7 +13,7 @@ pub(super) const HELP: &str = "Variax commands for the active tab (BANK and SLOT
 
   variax inspect [--slot BANK SLOT]     Inspect the document or a model
   variax select BANK SLOT               Select a model without editing
-  variax edit [--slot BANK SLOT] [--keep-controls] EDIT
+  variax edit [--slot BANK SLOT] [--keep-controls] [--body-definitions DIR] EDIT
                                         Apply one edit option from variax edit --help
   variax extract BANK SLOT FILE         Save a model to a new file
   variax replace BANK SLOT FILE --confirm
@@ -214,6 +214,12 @@ fn edit(document: &mut EditorDocument, options: &[String]) -> Result<String, Str
         [flag, rest @ ..] if flag == "--keep-controls" => (false, rest),
         _ => (true, options),
     };
+    let (definitions, options) = match options {
+        [flag, directory, rest @ ..] if flag == "--body-definitions" => {
+            (Some(Path::new(directory)), rest)
+        }
+        _ => (None, options),
+    };
     let (option, args) = options.split_first().ok_or("Supply one edit option.")?;
     let args: Vec<_> = args.iter().map(OsString::from).collect();
     let mut args = args.iter();
@@ -227,7 +233,7 @@ fn edit(document: &mut EditorDocument, options: &[String]) -> Result<String, Str
         }
         document.select(bank, slot)?;
     }
-    edit.apply(document, auto_controls)?;
+    edit.apply(document, auto_controls, definitions)?;
     Ok("Edited document.\n".into())
 }
 

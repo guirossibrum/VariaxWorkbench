@@ -1,9 +1,7 @@
 use super::diagnostics::{
     self, Command, Disposition, EditorAction, HelpLink, Operation, Position, TextField, WidgetInput,
 };
-#[cfg(test)]
-use super::tuning_presets::DETUNE;
-use super::tuning_presets::{MIX, PITCH, TUNINGS, TuningDialog, set_tuning_values};
+use super::tuning_presets::TuningDialog;
 use super::{
     BODY, Color32, FRET_MARKER, GUITAR_SURFACE, Pos2, Rect, SYSTEM, Sense, TUNING, TextureHandle,
     ValueFormat, VariaxEditor, egui,
@@ -11,8 +9,14 @@ use super::{
 #[cfg(test)]
 use super::{EditorDocument, PICKUP1, PICKUP2, PresetFile, Tab, WIRING};
 use std::{collections::HashSet, path::Path, process::Command as ProcessCommand};
+use variax_workbench::variax_tuning::{
+    MIX, PITCH, STRINGS, TUNINGS, set_shifts, stored_shifts, transpose_shifts, tuning_note,
+};
 #[cfg(test)]
-use variax_workbench::bundle::BundleFile;
+use variax_workbench::{
+    bundle::BundleFile,
+    variax_tuning::{DETUNE, set_tuning_values},
+};
 use variax_workbench::{
     preset::PresetText,
     ui::{
@@ -23,25 +27,6 @@ use variax_workbench::{
 
 #[cfg(test)]
 const SPREAD: u32 = 0x200012;
-
-pub(super) const STRINGS: [(&str, i32); 6] = [
-    ("Low E", 4),
-    ("A", 9),
-    ("D", 2),
-    ("G", 7),
-    ("B", 11),
-    ("High E", 4),
-];
-const NOTES: [&str; 12] = [
-    "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B",
-];
-
-pub(super) fn tuning_note(string: usize, offset: i32) -> Option<&'static str> {
-    let (_, pitch_class) = *STRINGS.get(string)?;
-    (-12..=12)
-        .contains(&offset)
-        .then(|| NOTES[(pitch_class + offset).rem_euclid(12) as usize])
-}
 
 pub(in crate::editor) fn milestones(ui: &mut egui::Ui) {
     show_source_checkout(ui);
@@ -1155,14 +1140,12 @@ impl VariaxEditor {
                 }
                 TuningEvent::Lock(value) => self.link_tuning_mix = value,
                 TuningEvent::Reset => self.change_tuning_offsets(|_| [0; 6], enabled),
-                TuningEvent::FlattenAll => self.change_tuning_offsets(
-                    |old| old.map(|n| n.saturating_add(-1).clamp(-12, 12)),
-                    enabled,
-                ),
-                TuningEvent::SharpenAll => self.change_tuning_offsets(
-                    |old| old.map(|n| n.saturating_add(1).clamp(-12, 12)),
-                    enabled,
-                ),
+                TuningEvent::FlattenAll => {
+                    self.change_tuning_offsets(|old| transpose_shifts(old, -1), enabled)
+                }
+                TuningEvent::SharpenAll => {
+                    self.change_tuning_offsets(|old| transpose_shifts(old, 1), enabled)
+                }
                 TuningEvent::Shift { id, semitones } => {
                     // The shared neck can include a final sample immediately
                     // before DragFinished. Apply the release in one place.
@@ -1301,17 +1284,18 @@ impl VariaxEditor {
     }
 
     pub(super) fn apply_tuning(&mut self, offsets: [i32; 6], enable: bool) -> Disposition {
-        self.apply_change(|preset| {
-            set_tuning_values(preset, PITCH, 0, offsets.map(|offset| offset as u32))?;
-            if enable {
-                preset.set_enabled(TUNING, true)?;
-            }
-            Ok(())
-        })
+        self.apply_change(|preset| set_shifts(preset, offsets, enable))
     }
 
     fn change_tuning_offsets(&mut self, offsets: impl FnOnce([i32; 6]) -> [i32; 6], enabled: bool) {
-        let old = std::array::from_fn(|idx| self.integer(TUNING, PITCH + idx as u32).unwrap_or(0));
+        let Some(preset) = self
+            .document
+            .as_ref()
+            .and_then(|document| document.selected_preset())
+        else {
+            return;
+        };
+        let old = stored_shifts(preset).map(|value| value.unwrap_or(0));
         let new = offsets(old);
         let outcome = self.apply_tuning(new, false);
         self.record_edit(

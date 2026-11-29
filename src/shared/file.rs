@@ -39,6 +39,26 @@ pub fn open_regular_file(path: &Path) -> std::io::Result<std::fs::File> {
     Ok(file)
 }
 
+pub fn open_candidate(path: &Path, ceiling: u64) -> Result<Vec<u8>, String> {
+    let facts = path_facts(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    if !facts.regular_file {
+        return Err("Choose a regular preset, bank, or collection file.".into());
+    }
+    if facts.len > ceiling {
+        return Err("File exceeds the offline open size limit.".into());
+    }
+    let mut file = open_regular_file(path)
+        .map_err(|error| format!("{}: {error}", path.display()))?
+        .take(ceiling.saturating_add(1));
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    if bytes.len() as u64 > ceiling {
+        return Err("File exceeds the offline open size limit.".into());
+    }
+    Ok(bytes)
+}
+
 pub(crate) fn read_bounded_file<R: Read>(
     mut reader: R,
     ceiling: u64,

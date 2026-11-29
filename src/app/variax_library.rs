@@ -1,10 +1,7 @@
 //! Verified Variax backup receipts and their local startup preferences.
 
-#[cfg(any(feature = "gui", all(feature = "usb", target_os = "linux")))]
 use line6_devices::backup::{variax_preset_stem, verified_manifest_entries};
-#[cfg(any(feature = "gui", all(feature = "usb", target_os = "linux")))]
 use line6_devices::family::variax::{BANKS, Preset};
-#[cfg(any(feature = "gui", all(feature = "usb", target_os = "linux")))]
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -66,7 +63,6 @@ impl CompletedVariaxBackup {
 
     /// Admit an existing complete backup as read-only input. A legacy
     /// capture does not identify the original USB path in its identity reply.
-    #[cfg(feature = "gui")]
     pub fn import(folder: &Path) -> Result<Self, String> {
         use std::{fs, io::Read};
         let folder = folder.canonicalize().map_err(|error| error.to_string())?;
@@ -121,7 +117,6 @@ impl CompletedVariaxBackup {
     }
 }
 
-#[cfg(any(feature = "gui", all(feature = "usb", target_os = "linux")))]
 fn verify_complete_manifest(folder: &Path, source: BackupSource) -> Result<Vec<String>, String> {
     if folder
         .file_name()
@@ -158,6 +153,15 @@ fn verify_complete_manifest(folder: &Path, source: BackupSource) -> Result<Vec<S
         return Err("The full Variax backup manifest is missing program files.".into());
     }
     Ok(entries)
+}
+
+/// Open a complete verified backup as an offline library and retain its provenance.
+pub fn open_verified_backup(
+    folder: &Path,
+) -> Result<(CompletedVariaxBackup, crate::bundle::BackupBundle), String> {
+    let receipt = CompletedVariaxBackup::import(folder)?;
+    let bundle = crate::bundle::BackupBundle::load(receipt.folder())?;
+    Ok((receipt, bundle))
 }
 
 #[derive(Debug)]

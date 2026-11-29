@@ -145,7 +145,15 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 | W::VariaxExtract
                 | W::VariaxReplace
                 | W::VariaxEdit
-                | W::VariaxNew,
+                | W::VariaxNew
+                | W::VariaxModels
+                | W::VariaxTunings
+                | W::VariaxSaveTuning
+                | W::VariaxDeleteTuning
+                | W::VariaxInspectBackup
+                | W::VariaxImportBackup
+                | W::VariaxConvertBackup
+                | W::VariaxExportHtml,
                 _,
             ) => variax::run(command, values),
             (
