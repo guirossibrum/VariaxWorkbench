@@ -1,7 +1,8 @@
 use super::*;
 use crate::{
     PresetMetadata,
-    device_probe::{BackendCalls, OsMetadataSource, ProbeMode, ReadPass, Scenario, SimulatedRig},
+    cli_output::Status,
+    device_probe::{BackendCalls, OsMetadataSource, ReadPass, Scenario, SimulatedRig},
     identity_stage::{IdentifyError, IdentifyStop, IdentityFailure, IdentityPair},
     session_log::{Endpoint, SessionLog, Severity},
 };
@@ -19,8 +20,8 @@ impl ProbeBackend for FakeRig {
         ProbeMode::ThisComputer
     }
 
-    fn can_run(&self, _: Stage) -> bool {
-        true
+    fn can_run(&self, stage: Stage) -> bool {
+        stage != Stage::ChangeCheck
     }
 
     fn os_metadata(&mut self) -> &dyn OsMetadataSource {
@@ -128,8 +129,10 @@ fn refusal_at_any_step_stops_before_the_next_consent() {
             None,
             &Trace::begin(Endpoint::Workbench),
         );
+        let error = result.unwrap_err();
+        assert_eq!(error.status, Status::Incomplete);
         assert_eq!(
-            result.unwrap_err().detail,
+            error.detail,
             format!("Device Check stopped at step {}.", stage.number())
         );
         assert_eq!(
@@ -152,10 +155,9 @@ fn enter_explicit_no_and_end_of_input_all_decline_the_pending_step() {
     for answers in [b"yes\n\n".as_slice(), b"yes\nno\nyes\n", b"yes\n"] {
         let (result, terminal, session) =
             replay(answers, None, None, &Trace::begin(Endpoint::Workbench));
-        assert_eq!(
-            result.unwrap_err().detail,
-            "Device Check stopped at step 2."
-        );
+        let error = result.unwrap_err();
+        assert_eq!(error.status, Status::Refused);
+        assert_eq!(error.detail, "Device Check stopped at step 2.");
         assert_eq!(terminal.matches("[y/N]").count(), 2);
         assert!(terminal.contains("You chose No."));
         assert_eq!(session.backend().rig.identity_calls(), 0);
@@ -171,8 +173,45 @@ fn cancellation_after_the_identity_exchange_does_not_offer_or_read_settings() {
         Some(Stage::Identification),
         &Trace::begin(Endpoint::Workbench),
     );
-    assert_eq!(result.unwrap_err().detail, "Device Check cancelled.");
+    let error = result.unwrap_err();
+    assert_eq!(error.status, Status::Cancelled);
+    assert_eq!(error.detail, "Device Check cancelled.");
     assert_eq!(terminal.matches("[y/N]").count(), 2);
     assert_eq!(session.status(Stage::Identification), StageStatus::Passed);
     assert_eq!(session.backend().rig.calls().settings_reads, 0);
+}
+
+#[test]
+fn simulated_change_check_compares_the_second_read_after_separate_consent() {
+    let trace = Trace::begin(Endpoint::Workbench);
+    for (scenario, fourth_answer, expected, reads) in [
+        (Scenario::Connected, "yes", "changed from", 2),
+        (Scenario::NoChange, "yes", "stayed", 2),
+        (Scenario::Connected, "no", "You chose No", 1),
+    ] {
+        let mut session = ProbeSession::new(SimulatedRig::new(scenario));
+        let input = format!("yes\nyes\nyes\n{fourth_answer}\n");
+        let mut terminal = Vec::new();
+        let result = guide(
+            &mut session,
+            &trace,
+            &mut input.as_bytes(),
+            &mut terminal,
+            || false,
+        );
+        if reads == 2 {
+            result.unwrap();
+        } else {
+            assert_eq!(result.unwrap_err().status, Status::Refused);
+        }
+        assert_eq!(session.backend().calls().settings_reads, reads);
+        let terminal = String::from_utf8(terminal).unwrap();
+        assert_eq!(terminal.matches("[y/N]").count(), 4);
+        assert!(terminal.contains(expected), "{terminal}");
+        assert!(
+            terminal.contains("Read the later synthetic settings"),
+            "{terminal}"
+        );
+        assert!(session.sanitized_report().contains("mode=simulation"));
+    }
 }

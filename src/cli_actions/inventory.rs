@@ -203,8 +203,6 @@ gui_inventory! {
         UsbRecognition,
         Identification,
         SettingsRead,
-      ];
-      Split::DeviceReads.pending() => [
         ChangeCheck,
       ];
     }
@@ -368,7 +366,7 @@ gui_inventory! {
         RefreshToneBank,
         RetryEditorLock,
       ];
-      Split::DeviceReads.pending() => [
+      workbench(W::DevicePodxtDiagnostic) => [
         CancelDiagnosticRead,
         ReadDiagnosticGlobals,
         ReadDiagnosticPacks,
@@ -556,7 +554,7 @@ gui_inventory! {
       workbench(W::DeviceFollow) => [
         Follow,
       ];
-      Split::Stores.pending() => [
+      workbench(W::DeviceStringVolume) => [
         StringPreview,
         StringLevel,
       ];
@@ -631,7 +629,7 @@ gui_inventory! {
       workbench(W::DeviceVariaxRevert) => [
         RevertSlot,
       ];
-      Split::Stores.pending() => [
+      workbench(W::DeviceStringVolume) => [
         StringVolume,
       ];
       workbench(W::Session) => [
@@ -684,7 +682,7 @@ gui_inventory! {
       workbench(W::DeviceVariaxSync) => [
         Sync,
       ];
-      Split::Stores.pending() => [
+      workbench(W::DeviceStringVolume) => [
         StringVolume,
       ];
       workbench(W::VariaxTunings) => [

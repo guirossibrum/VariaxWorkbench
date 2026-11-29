@@ -115,7 +115,9 @@ command_specs! { WorkbenchCommand {
     DeviceRecallVariax => ["device", "recall", "variax"], "BANK SLOT [--unit ID] [--json] [--yes] [--confirm]", "Recall a verified stored Variax preset", Device;
     DeviceRecallLinked => ["device", "recall", "variax-linked"], "CHANNEL [--unit ID] [--json] [--yes] [--confirm]", "Recall a stored PODxt Live channel and verify its linked Variax model", Device;
     DeviceReadCurrent => ["device", "read-current"], "variax|podxt [--unit ID] [--json] [--yes]", "Read verified Variax settings or the PODxt Live current tone", Device;
-    DeviceCheck => ["device", "check"], "[--report] [--save-report FILE]", "Run the guided Device Check with separate consent for each step", Device;
+    DevicePodxtDiagnostic => ["device", "podxt-diagnostic"], "globals|packs|tone [--unit ID] [--json] [--yes] | --cancel [--json]", "Read a verified PODxt Live diagnostic snapshot", Device;
+    DeviceStringVolume => ["device", "string-volume"], "preview|store BACKUP_DIR LOW_E A D G B HIGH_E [--unit ID] [--yes] [--confirm] | --cancel", "Preview or request storage of Variax global string levels", Device;
+    DeviceCheck => ["device", "check"], "[--simulation changed|unchanged] [--report] [--save-report FILE]", "Run the guided Device Check with separate consent for each step", Device;
     DeviceTryCurrentTone => ["device", "try-current-tone"], "[--unit ID] --yes --confirm | --cancel", "Try temporary PODxt Live control changes and verify restoration", Device;
     DeviceDownload => ["device", "download"], "variax|podxt [--library|--tone-bank|--startup-tone|--edit-buffer|--retry-guitar|--recover-driver] (--yes [--unit ID] [--output FILE] [--retry] | --skip | --cancel) [--json]", "Read a connected editor document or verify guitar recovery", Device;
     DeviceBackup => ["device", "backup"], "variax|podxt --output DIRECTORY [--full] [--unit ID] [--json] [--yes]", "Back up a device library into a new folder. Variax changes presets while reading", Device;

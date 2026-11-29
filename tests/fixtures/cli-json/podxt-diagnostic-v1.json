@@ -1,0 +1,294 @@
+{
+  "globals": {
+    "error": null,
+    "schema": 1,
+    "status": "ok",
+    "units": [
+      {
+        "diagnostic": {
+          "kind": "globals",
+          "values": [
+            [
+              "version",
+              4660
+            ],
+            [
+              "clip status",
+              null
+            ],
+            [
+              "USB mix",
+              4660
+            ],
+            [
+              "USB mode",
+              4660
+            ],
+            [
+              "MIDI channel",
+              4660
+            ],
+            [
+              "current channel (patch number)",
+              4660
+            ],
+            [
+              "UI mode",
+              4660
+            ],
+            [
+              "tuner mode",
+              4660
+            ],
+            [
+              "tuner level",
+              4660
+            ],
+            [
+              "tuner reference",
+              4660
+            ],
+            [
+              "tuner note",
+              4660
+            ],
+            [
+              "tuner deviation",
+              4660
+            ],
+            [
+              "program change scheme",
+              4660
+            ],
+            [
+              "MIDI thru",
+              4660
+            ],
+            [
+              "edited (unsaved changes)",
+              4660
+            ],
+            [
+              "favorite channel",
+              4660
+            ],
+            [
+              "LCD contrast",
+              4660
+            ],
+            [
+              "output mode",
+              4660
+            ],
+            [
+              "FX setup",
+              4660
+            ],
+            [
+              "pots (knob) mode",
+              4660
+            ],
+            [
+              "input select",
+              4660
+            ]
+          ]
+        },
+        "family": "podxt",
+        "firmware": "3.01",
+        "id": "podxt:8-2.1",
+        "model": "PODxt Live",
+        "operations": [],
+        "route": "Linux ALSA raw MIDI via PODxt Live USB",
+        "state": "verified"
+      }
+    ]
+  },
+  "packs": {
+    "error": null,
+    "schema": 1,
+    "status": "ok",
+    "units": [
+      {
+        "diagnostic": {
+          "kind": "packs",
+          "mask": 4,
+          "names": [
+            "FX Junkie"
+          ]
+        },
+        "family": "podxt",
+        "firmware": "3.01",
+        "id": "podxt:8-2.1",
+        "model": "PODxt Live",
+        "operations": [],
+        "route": "Linux ALSA raw MIDI via PODxt Live USB",
+        "state": "verified"
+      }
+    ]
+  },
+  "tone": {
+    "error": null,
+    "schema": 1,
+    "status": "ok",
+    "units": [
+      {
+        "family": "podxt",
+        "firmware": "3.01",
+        "id": "podxt:8-2.1",
+        "model": "PODxt Live",
+        "operations": [],
+        "route": "Linux ALSA raw MIDI via PODxt Live USB",
+        "state": "verified",
+        "tone": {
+          "controller_values": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            82,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            10,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "name": "Snapshot",
+          "summary": [
+            "Tone name : Snapshot",
+            "Amp       : No Amp (index 0, id 0x20000)  amp on",
+            "            drive 64.6%  bass 0.0%  mid 0.0%  treble 0.0%  presence 0.0%  channel volume 0.0%",
+            "Cab       : No Cab (index 0, id 0x1020000)  mic 0  room 0.0%",
+            "Gate      : off  threshold raw 0  decay 0.0%",
+            "Comp      : off  threshold raw 0  gain raw 0",
+            "Stomp     : off  Facial Fuzz (index 0, id 0x2050000)",
+            "Mod       : off  Sine Chorus (index 0, id 0x2030004)  mix 0.0%",
+            "Delay     : off  Analog Delay (index 0, id 0x2020002)  mix 0.0%  time raw 0/0",
+            "Reverb    : off  Lux Spring (index 0, id 0x2040002)  mix 0.0%  decay 0.0%  tone 0.0%",
+            "Wah       : off  Vetta Wah (index 0, id 0x2060000)   EQ off   FX loop off",
+            "Pedals    : volume pedal level 0.0%  wah position 0.0%  pedal assign raw 0  volume pedal pre/post raw 0",
+            "Tempo     : 0.0 BPM (raw 0/0)"
+          ]
+        }
+      }
+    ]
+  }
+}

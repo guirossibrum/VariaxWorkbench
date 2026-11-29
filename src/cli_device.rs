@@ -24,6 +24,8 @@ mod workflow;
 
 mod check;
 mod download;
+mod string_volume;
+pub use string_volume::print_help as print_string_volume_help;
 pub mod locker;
 pub use download::{Download, Downloads, print_download_help};
 mod podxt_edit;
@@ -41,6 +43,7 @@ enum Action {
     List,
     Status,
     ReadCurrent,
+    PodxtDiagnostic(podxt::ReadCommand),
     Recall(podxt::Location),
     Backup,
     PodxtEdit(podxt_edit::Request),
@@ -121,6 +124,7 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
         |slot: &OsString| crate::families::podxt::parse_channel(slot.to_str().ok_or_else(usage)?);
     let is_path = |path: &OsString| !path.is_empty() && !path.as_encoded_bytes().starts_with(b"-");
     let cancel = match command {
+        W::DevicePodxtDiagnostic => Some(PodxtAction::CancelDiagnosticRead),
         W::DeviceRecall => Some(PodxtAction::CancelChannelSwitch),
         W::DeviceReviewLockerChannel => Some(PodxtAction::DismissLockerChannelReview),
         W::DeviceReviewCurrentStore | W::DeviceStoreCurrent => Some(PodxtAction::CloseCurrentStore),
@@ -138,6 +142,22 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
         W::DeviceList => (Action::List, None, args),
         W::DeviceStatus => (Action::Status, None, args),
         W::DeviceReadCurrent => (Action::ReadCurrent, None, args),
+        W::DevicePodxtDiagnostic => {
+            let [kind, rest @ ..] = args else {
+                return Err(usage());
+            };
+            let command = match kind.to_str() {
+                Some("globals") => podxt::ReadCommand::Globals,
+                Some("packs") => podxt::ReadCommand::Packs,
+                Some("tone") => podxt::ReadCommand::Current,
+                _ => return Err(usage()),
+            };
+            (
+                Action::PodxtDiagnostic(command),
+                Some(DeviceFamily::PodXt),
+                rest,
+            )
+        }
         W::DeviceBackup => (Action::Backup, None, args),
         W::DeviceRecall => match args {
             [family, channel, rest @ ..] if family == "podxt" => (
@@ -366,6 +386,8 @@ struct UnitReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     tone: Option<ToneReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    diagnostic: Option<DiagnosticReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     backup: Option<BackupReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     edit: Option<podxt_edit::ResultRow>,
@@ -404,6 +426,23 @@ struct Settings {
     scope: &'static str,
     name: String,
     parameters: std::collections::BTreeMap<&'static str, serde_json::Value>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum DiagnosticReport {
+    #[cfg(any(
+        test,
+        all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+    ))]
+    Packs { mask: u8, names: Vec<&'static str> },
+    #[cfg(any(
+        test,
+        all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+    ))]
+    Globals {
+        values: Vec<(&'static str, Option<u16>)>,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -518,6 +557,35 @@ impl Report {
                     writeln!(output, "  {line}").unwrap();
                 }
             }
+            if let Some(diagnostic) = &unit.diagnostic {
+                #[cfg(any(
+                    test,
+                    all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+                ))]
+                match diagnostic {
+                    DiagnosticReport::Packs { mask, names } => {
+                        writeln!(
+                            output,
+                            "  Installed packs (0x{mask:02x}): {}",
+                            names.join(", ")
+                        )
+                        .unwrap();
+                    }
+                    DiagnosticReport::Globals { values } => {
+                        for (name, value) in values {
+                            match value {
+                                Some(value) => writeln!(output, "  {name}: {value}").unwrap(),
+                                None => writeln!(output, "  {name}: no reply").unwrap(),
+                            }
+                        }
+                    }
+                }
+                #[cfg(not(any(
+                    test,
+                    all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+                )))]
+                let _ = diagnostic;
+            }
             if let Some(backup) = &unit.backup {
                 let status = if backup.complete {
                     "Complete"
@@ -631,6 +699,7 @@ impl Bridge {
             settings: None,
             recall: None,
             tone: None,
+            diagnostic: None,
             backup: None,
             edit: None,
             stored_slot: None,
@@ -767,12 +836,22 @@ fn podxt_review_refusal(request: &Request, action: &PodxtReview) -> Option<&'sta
     }
 }
 
+fn diagnostic_action(command: podxt::ReadCommand) -> PodxtAction {
+    match command {
+        podxt::ReadCommand::Current => PodxtAction::ReadDiagnosticTone,
+        podxt::ReadCommand::Packs => PodxtAction::ReadDiagnosticPacks,
+        podxt::ReadCommand::Globals => PodxtAction::ReadDiagnosticGlobals,
+        _ => unreachable!("only PODxt diagnostic snapshots"),
+    }
+}
+
 fn cancel_podxt(action: PodxtAction, trace: &crate::session_log::Operation) -> &'static str {
     use crate::session_log::{Disposition, Endpoint};
     let trace = trace.child(Endpoint::Podxt);
     trace.podxt_action(action, Disposition::Cancelled);
     trace.finished(true);
     match action {
+        PodxtAction::CancelDiagnosticRead => "Diagnostic read cancelled.",
         PodxtAction::CancelChannelSwitch => "Kept the playing tone.",
         PodxtAction::DismissLockerChannelReview => "Channel review dismissed.",
         PodxtAction::CloseCurrentStore => "Current-tone store review closed.",
@@ -851,6 +930,9 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
             | W::DeviceVariaxSync
     ) {
         return variax_sync::run(command, args);
+    }
+    if command == W::DeviceStringVolume {
+        return string_volume::run(args);
     }
     if command == W::DeviceTryCurrentTone {
         let _guard = crate::session_log::start(crate::session_log::default_data_root());
@@ -968,6 +1050,17 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
                             "Variax recall requires a supported USB build."
                         } else {
                             VARIAX_RECALL_CONSENT
+                        }
+                    }
+                    Action::PodxtDiagnostic(command) => {
+                        use crate::session_log::{Disposition, Endpoint};
+                        let trace = trace.child(Endpoint::Podxt);
+                        trace.podxt_action(diagnostic_action(*command), Disposition::Blocked);
+                        trace.finished(false);
+                        if request.yes {
+                            "Live reads are unavailable in this build."
+                        } else {
+                            CONSENT
                         }
                     }
                     _ if request.yes => {

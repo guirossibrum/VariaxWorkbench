@@ -81,6 +81,28 @@ pub(super) fn capability_coverage(profile: ProductProfile, op: Operation) -> Cov
         InspectFirmware | InspectOfflineDeviceDescriptor | SelectRecordRoute => {
             Split::CatalogueOnly
         }
+        ReadInstalledUsbComponent if profile == ProductProfile::Variax600 => {
+            return Coverage::CatalogueOnly(
+                "The bridged guitar has no separate USB firmware component.",
+            );
+        }
+        ReadInstalledUsbComponent if profile == ProductProfile::PodxtLive => {
+            return Coverage::CatalogueOnly(
+                "The installed USB firmware component is unknown (#20).",
+            );
+        }
+        OpenMidi if profile == ProductProfile::PodxtLive => return workbench(W::DeviceStatus),
+        OpenMidi if profile == ProductProfile::Variax600 => {
+            return Coverage::CatalogueOnly(
+                "The guitar uses its own bridged USB route in device status.",
+            );
+        }
+        BindDriver if profile == ProductProfile::Variax600 => return workbench(W::DeviceCheck),
+        BindDriver if profile == ProductProfile::PodxtLive => {
+            return Coverage::CatalogueOnly(
+                "Device Check inspects the existing PODxt driver binding. The app does not install or bind that driver.",
+            );
+        }
         EnumerateUsb | ReadInstalledUsbComponent | OpenMidi | BindDriver => Split::DeviceReads,
         SendControl if profile == ProductProfile::Variax600 => return workbench(W::Session),
         SendControl if profile == ProductProfile::PodxtLive => {

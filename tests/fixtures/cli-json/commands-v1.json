@@ -31,6 +31,12 @@
     "status": "failed",
     "units": []
   },
+  "device podxt-diagnostic": {
+    "error": "Device access declined by default. Use --yes to let Workbench open the selected route and send read-only requests.",
+    "schema": 1,
+    "status": "refused",
+    "units": []
+  },
   "device read-current": {
     "error": "Device access declined by default. Use --yes to let Workbench open the selected route and send read-only requests.",
     "schema": 1,

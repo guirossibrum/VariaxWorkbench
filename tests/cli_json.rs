@@ -91,6 +91,7 @@ fn every_registered_json_command_has_a_golden_result_from_the_binary() {
         (W::DeviceStatus, &["--json"][..]),
         (W::DeviceDownload, &["podxt", "--json"]),
         (W::DeviceReadCurrent, &["variax", "--json"]),
+        (W::DevicePodxtDiagnostic, &["packs", "--json"]),
         (W::DeviceBackup, &["podxt", "--output", "backup", "--json"]),
         (W::DeviceRecall, &["podxt", "1B", "--json"]),
         (W::DeviceStore, &["podxt", "1B", "backup", "--json"]),
@@ -137,6 +138,23 @@ fn every_registered_json_command_has_a_golden_result_from_the_binary() {
 }
 
 #[test]
+fn diagnostic_cancel_has_a_single_schema_one_envelope() {
+    let root = tempfile::tempdir().unwrap();
+    let actual = json(
+        root.path(),
+        &["device", "podxt-diagnostic", "--cancel", "--json"],
+        130,
+    );
+    assert_eq!(
+        actual,
+        serde_json::from_str::<Value>(include_str!(
+            "fixtures/cli-json/podxt-diagnostic-cancel-v1.json"
+        ))
+        .unwrap()
+    );
+}
+
+#[test]
 fn factory_bank_success_has_the_versioned_shape_without_a_vendor_archive() {
     let positions = ["Bridge", "Middle", "Neck"].map(str::to_owned);
     let fields = FactoryBankView {
@@ -165,6 +183,24 @@ fn exit_codes_are_independent_of_the_output_format() {
         (&["device", "status"][..], 3),
         (&["file", "copy", "missing", "--cancel"][..], 130),
         (&["device", "recall", "--cancel"][..], 130),
+        (&["device", "podxt-diagnostic", "--cancel"][..], 130),
+        (&["device", "string-volume", "--cancel"][..], 130),
+        (
+            &[
+                "device",
+                "string-volume",
+                "preview",
+                "backup",
+                "1",
+                "1",
+                "1",
+                "1",
+                "1",
+                "1",
+            ][..],
+            3,
+        ),
+        (&["device", "string-volume", "preview"][..], 2),
     ] {
         let out = cli(path, args);
         assert_eq!(out.status.code(), Some(code), "{args:?}: {out:?}");

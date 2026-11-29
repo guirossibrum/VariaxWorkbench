@@ -6,10 +6,13 @@ use super::*;
 #[cfg(feature = "usb")]
 pub(super) mod downloads;
 pub(super) mod locker;
+mod podxt_diagnostic;
 mod podxt_review;
 mod recall;
 mod store;
 pub(super) mod stream;
+#[cfg(any(test, target_os = "linux"))]
+pub(super) mod string_volume;
 #[cfg(feature = "usb")]
 pub(super) mod try_tone;
 #[cfg(any(test, target_os = "linux"))]
@@ -338,6 +341,9 @@ pub(super) fn run<B: Backend>(
     backend: &B,
 ) -> Report {
     match &request.action {
+        Action::PodxtDiagnostic(command) => {
+            return podxt_diagnostic::run(request, *command, trace, inventory, backend);
+        }
         Action::Recall(target) => return recall::run(request, *target, trace, inventory, backend),
         Action::PodxtReview(action) => {
             return podxt_review::run(request, action, trace, inventory, backend);

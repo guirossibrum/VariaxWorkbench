@@ -20,7 +20,6 @@ enum Split {
     DeviceReads,
     LiveEdits,
     Recall,
-    Stores,
     CatalogueOnly,
 }
 
@@ -33,7 +32,6 @@ impl Split {
             Self::DeviceReads => "device-reads",
             Self::LiveEdits => "live-edits",
             Self::Recall => "recall",
-            Self::Stores => "stores",
             Self::CatalogueOnly => "catalogue-only-capabilities",
         }
     }
@@ -54,6 +52,7 @@ impl Split {
 #[derive(Clone, Copy)]
 enum Coverage {
     Implemented(Command),
+    CatalogueOnly(&'static str),
     Pending { issue: u16, split: Split },
 }
 
@@ -61,6 +60,7 @@ impl Coverage {
     fn plain(self) -> String {
         match self {
             Self::Implemented(command) => format!("implemented: {}", command.spec().path.join(" ")),
+            Self::CatalogueOnly(reason) => format!("catalogue only: {reason}"),
             Self::Pending { issue, split } => format!("pending: #{issue} ({})", split.anchor()),
         }
     }
@@ -70,6 +70,7 @@ impl Coverage {
             Self::Implemented(command) => {
                 format!("Implemented · `{}`", command.spec().path.join(" "))
             }
+            Self::CatalogueOnly(reason) => format!("Catalogue only · {reason}"),
             Self::Pending { issue, split } => format!(
                 "Pending · [#{issue}](https://github.com/guirossibrum/VariaxWorkbench/issues/{issue}) · [{}](./cli-coverage.md#{})",
                 split.anchor().replace('-', " "),
@@ -187,6 +188,7 @@ mod tests {
                 Coverage::Implemented(command) => {
                     assert!(Command::all().any(|item| item == command))
                 }
+                Coverage::CatalogueOnly(reason) => assert!(!reason.is_empty()),
                 Coverage::Pending { issue, split } => {
                     assert_ne!(issue, 0, "missing issue for {}", split.anchor());
                     let guide = include_str!("../docs/cli-coverage.md");

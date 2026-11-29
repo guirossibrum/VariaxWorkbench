@@ -227,6 +227,7 @@ their evidence is unavailable.
 | `device list`, `device status` | Use the common unit fields. |
 | `device read-current variax` | `settings` has string `scope` and `name`, and a `parameters` object whose keys identify controls and whose values are numbers or booleans. |
 | `device read-current podxt` | `tone` has string `name`, `summary` array of strings and `controller_values` array of byte integers. |
+| `device podxt-diagnostic` | `tone` uses the same fields as the PODxt current-tone read. For packs, `diagnostic` has `kind: "packs"`, integer `mask` and a `names` array of strings. For globals, `diagnostic` has `kind: "globals"` and `values`, an array of pairs `[name, value]` with a string name and an integer or null value. Null means no reply for the field. |
 | `device backup` | `backup` has string `path`, boolean `complete` and integer `captured_entries`. |
 | `device recall podxt` | `recall` has strings `channel`, `tone` and `linked_variax`. |
 | `device recall variax` | `variax_recall` has `kind: "stored"`, string `bank` and integer `slot` starting at 1. |
