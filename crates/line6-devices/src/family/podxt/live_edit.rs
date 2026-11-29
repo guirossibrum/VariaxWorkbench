@@ -24,6 +24,30 @@ impl EditorBuffer {
                 .next()
                 .is_some()
     }
+
+    /// Draft evidence from a verified read-back on the same tone channel.
+    /// A no-op leaves any existing draft in place.
+    pub fn changed_draft_from(&self, before: &Self) -> Option<TonePayload> {
+        if self.channel != before.channel || self.channel.kind() != BankKind::Tones {
+            return None;
+        }
+        let before = TonePayload::from_dump(&before.tone).ok()?;
+        let after = TonePayload::from_dump(&self.tone).ok()?;
+        (before != after).then_some(after)
+    }
+
+    /// Validate one staged target against the verified playing tone and packs.
+    pub fn preview_control(&self, target: LiveTarget) -> Result<(u16, u16), String> {
+        let (control, requested) = editor_changes(&self.tone, &[target])?[0];
+        let current = control.read(&self.tone);
+        if let LiveControl::Additional(setting) = control
+            && setting.model_list().is_some()
+        {
+            setting.check_model(current, self.packs, "starting")?;
+            setting.check_model(requested, self.packs, "requested")?;
+        }
+        Ok((current, requested))
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -421,21 +445,26 @@ fn select_editor_channel<L: Link>(
     })
 }
 
+pub fn check_editor_write(allowed: impl Fn(Operation) -> bool) -> Result<(), String> {
+    for operation in [
+        Operation::PodxtEditBufferWrite,
+        Operation::PodxtAdditionalEditBufferWrite,
+        Operation::PodxtKeepEditBufferChanges,
+    ] {
+        if !allowed(operation) {
+            return Err("PODxt Live editor writes are closed. No edit was sent.".into());
+        }
+    }
+    Ok(())
+}
+
 pub fn edit_editor_buffer<L: Link>(
     session: &mut Session<L>,
     expected: &EditorBuffer,
     edit: EditorEdit<'_>,
     cancelled: impl Fn() -> bool,
 ) -> Result<EditorBuffer, String> {
-    for operation in [
-        Operation::PodxtEditBufferWrite,
-        Operation::PodxtAdditionalEditBufferWrite,
-        Operation::PodxtKeepEditBufferChanges,
-    ] {
-        if !session.allows(operation) {
-            return Err("PODxt Live editor writes are closed. No edit was sent.".into());
-        }
-    }
+    check_editor_write(|operation| session.allows(operation))?;
     validate_editor_tone(&expected.tone)?;
     if let EditorEdit::Undo(snapshot) = edit {
         validate_editor_tone(&snapshot.tone)?;

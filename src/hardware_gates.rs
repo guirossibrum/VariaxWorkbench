@@ -133,6 +133,46 @@ fn run_unless_locked<T>(
     operation()
 }
 
+/// Shared transport admission for the PODxt Live panel and its CLI controls.
+pub struct PodxtEditorRead;
+
+impl line6_devices::gate::GatePolicy for PodxtEditorRead {
+    fn allows(&self, operation: line6_devices::gate::Operation) -> bool {
+        use line6_devices::gate::Operation::*;
+        matches!(
+            operation,
+            PodxtIdentity | PodxtRead | PodxtGlobalRead | PodxtPackQuery
+        ) && !is_locked(Gate::CurrentSettingsRead)
+    }
+}
+
+pub struct PodxtEditorWrite;
+
+impl PodxtEditorWrite {
+    pub fn admitted() -> bool {
+        !is_locked(Gate::EditBufferWrite) && !is_locked(Gate::KeepLiveEdit)
+    }
+
+    pub fn run<T>(operation: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+        run_if_unlocked(Gate::EditBufferWrite, || {
+            run_if_unlocked(Gate::KeepLiveEdit, operation)
+        })
+    }
+}
+
+impl line6_devices::gate::GatePolicy for PodxtEditorWrite {
+    fn allows(&self, operation: line6_devices::gate::Operation) -> bool {
+        use line6_devices::gate::Operation::*;
+        match operation {
+            PodxtEditBufferWrite | PodxtAdditionalEditBufferWrite => {
+                !is_locked(Gate::EditBufferWrite)
+            }
+            PodxtKeepEditBufferChanges => !is_locked(Gate::KeepLiveEdit),
+            _ => PodxtEditorRead.allows(operation),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

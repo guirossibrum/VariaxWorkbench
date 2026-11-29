@@ -115,29 +115,22 @@ impl Drafts {
 
     fn record_edit(&mut self, active: &ActiveEdit, observed: &EditorBuffer) {
         let slot = observed.channel;
-        if active.current.channel != slot || slot.kind() != BankKind::Tones {
-            return;
-        }
-        let (Ok(before), Ok(after), Ok(original)) = (
-            TonePayload::from_dump(&active.current.tone),
-            TonePayload::from_dump(&observed.tone),
+        let (Some(after), Ok(original)) = (
+            observed.changed_draft_from(&active.current),
             TonePayload::from_dump(&active.original.tone),
         ) else {
             return;
         };
-        // A readback of a no-op must leave a previously retained draft alone.
-        if before != after {
-            if after == original {
-                self.attached.remove(&slot.address());
-            } else {
-                self.attached.insert(
-                    slot.address(),
-                    SessionDraft {
-                        payload: after,
-                        imported: false,
-                    },
-                );
-            }
+        if after == original {
+            self.attached.remove(&slot.address());
+        } else {
+            self.attached.insert(
+                slot.address(),
+                SessionDraft {
+                    payload: after,
+                    imported: false,
+                },
+            );
         }
     }
 }
@@ -293,32 +286,13 @@ impl GatePolicy for EditPolicy {
             Operation::PodxtLibraryRead => {
                 self.0.is_whole_tone_send() && !hardware_gates::is_locked(Gate::FullBackupRead)
             }
-            Operation::PodxtEditBufferWrite | Operation::PodxtAdditionalEditBufferWrite => {
-                !self.0.is_read() && !hardware_gates::is_locked(Gate::EditBufferWrite)
-            }
-            Operation::PodxtKeepEditBufferChanges => {
-                !self.0.is_read() && !hardware_gates::is_locked(Gate::KeepLiveEdit)
-            }
-            _ => false,
+            _ => !self.0.is_read() && hardware_gates::PodxtEditorWrite.allows(operation),
         }
     }
 }
 
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
-pub(super) struct ReadBufferPolicy;
-
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
-impl GatePolicy for ReadBufferPolicy {
-    fn allows(&self, operation: Operation) -> bool {
-        matches!(
-            operation,
-            Operation::PodxtIdentity
-                | Operation::PodxtRead
-                | Operation::PodxtGlobalRead
-                | Operation::PodxtPackQuery
-        ) && !hardware_gates::is_locked(Gate::CurrentSettingsRead)
-    }
-}
+pub(super) use hardware_gates::PodxtEditorRead as ReadBufferPolicy;
 
 struct DraftReplay {
     attachment_session: Arc<()>,
@@ -551,14 +525,12 @@ fn edit_on_session<'a>(
     match job.action {
         Action::Get | Action::Follow(_) => run(),
         Action::Recall(_) => hardware_gates::run_podxt_recall(run),
-        _ => hardware_gates::run_if_unlocked(Gate::EditBufferWrite, || {
-            hardware_gates::run_if_unlocked(Gate::KeepLiveEdit, || {
-                if job.action.is_whole_tone_send() {
-                    hardware_gates::run_if_unlocked(Gate::FullBackupRead, run)
-                } else {
-                    run()
-                }
-            })
+        _ => hardware_gates::PodxtEditorWrite::run(|| {
+            if job.action.is_whole_tone_send() {
+                hardware_gates::run_if_unlocked(Gate::FullBackupRead, run)
+            } else {
+                run()
+            }
         }),
     }
 }
@@ -1085,10 +1057,7 @@ impl LiveEditor {
                     !hardware_gates::is_locked(Gate::DeviceCheckChannel)
                         && !hardware_gates::is_locked(Gate::FullBackupRead)
                 }
-                _ => {
-                    !hardware_gates::is_locked(Gate::EditBufferWrite)
-                        && !hardware_gates::is_locked(Gate::KeepLiveEdit)
-                }
+                _ => hardware_gates::PodxtEditorWrite::admitted(),
             }
     }
 
