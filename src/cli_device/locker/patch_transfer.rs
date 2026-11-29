@@ -84,6 +84,34 @@ impl Locker {
         })
     }
 
+    pub(super) fn audition_bundle(
+        &mut self,
+        path: &str,
+        playing: &str,
+        flags: &[String],
+        trace: &Operation,
+    ) -> Result<Output, String> {
+        self.idle()?;
+        let unit = consent(flags)?;
+        let playing = crate::families::podxt::parse_channel(playing)?;
+        logged(trace, PodxtAction::StageDeviceBundle, || {
+            self.staging.slots = stage_bundle(&bundle_file(path)?, &self.library)?;
+            Ok(())
+        })?;
+        let action = PodxtAction::AuditionConnectedLockerTone;
+        if let Err(error) = podxt_edit_buffer::send_admission() {
+            trace.podxt_command(action, INPUT, Disposition::Blocked);
+            return Err(format!("Bundle staged. Working-buffer audition: {error}"));
+        }
+        let payload = self.staging.payload(playing, &self.library)?;
+        logged(trace, action, || {
+            self.audition_buffer(&payload, unit, trace)?;
+            Ok(Output::Text(
+                "Bundle staged and its playing tone sent to the working buffer.\n".into(),
+            ))
+        })
+    }
+
     #[cfg(all(
         not(test),
         feature = "usb",
@@ -436,6 +464,31 @@ impl Locker {
 mod tests {
     use super::*;
     use crate::{pod_preset::PodTone, session_log::Endpoint};
+
+    #[test]
+    fn locker_connected_audition_requires_confirmation_and_stops_at_the_send_switch() {
+        let trace = Operation::begin(Endpoint::Podxt);
+        let mut locker = Locker::default();
+        let args = |words: &[&str]| {
+            words
+                .iter()
+                .map(|word| (*word).to_owned())
+                .collect::<Vec<_>>()
+        };
+        let blocked = locker.audition_locker_tone(
+            false,
+            &args(&["missing.l6t", "--yes", "--confirm"]),
+            &trace,
+        );
+        assert!(matches!(blocked, Err(error) if error == podxt_edit_buffer::SEND_LOCK_REASON));
+        assert!(
+            locker
+                .audition_locker_tone(true, &args(&["missing.l6c", "1:1", "--yes"]), &trace)
+                .is_err()
+        );
+        assert!(locker.attachment.is_none());
+        assert!(!locker.dirty());
+    }
 
     #[test]
     fn cli_setup_apply_checks_consent_type_and_shared_switch_before_touching_the_tone() {

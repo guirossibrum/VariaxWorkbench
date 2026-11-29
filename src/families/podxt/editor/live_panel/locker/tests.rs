@@ -16,6 +16,37 @@ fn fixture(name: &str, link: u8) -> EditBuffer {
 }
 
 #[test]
+fn grouped_device_drop_uses_successive_positions_and_leaves_the_baseline_untouched() {
+    let bank = BankKind::Tones;
+    let slot = |index| Location::new(bank, index).unwrap();
+    let library = [("A", 0), ("B", 1), ("C", 2), ("D", 3), ("E", 4)]
+        .into_iter()
+        .map(|(name, index)| (slot(index).address(), fixture(name, 0)))
+        .collect();
+    let mut edits = LockerDrafts::default();
+    edits
+        .swap_group(&[slot(0), slot(1)], slot(2), &library)
+        .unwrap();
+    for (index, name) in ["C", "D", "A", "B", "E"].into_iter().enumerate() {
+        assert_eq!(
+            edits.tone(slot(index as u16), &library).unwrap().name(),
+            name
+        );
+    }
+    edits
+        .reorder_group(&[slot(0), slot(2)], slot(4), true, &library)
+        .unwrap();
+    for (index, name) in ["D", "B", "E", "C", "A"].into_iter().enumerate() {
+        assert_eq!(
+            edits.tone(slot(index as u16), &library).unwrap().name(),
+            name
+        );
+    }
+    assert!(edits.queue.is_empty());
+    assert_eq!(library[&slot(0).address()].name(), "A");
+}
+
+#[test]
 fn send_bundle_marks_every_slot_and_preserves_unassigned_device_bytes() {
     let snapshot = Snapshot {
         library: Location::all(&BankKind::ALL)

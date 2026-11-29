@@ -18,7 +18,8 @@ impl EditorTransfers {
 
 enum AfterSend {
     Report,
-    Locker(stage::StageDocument),
+    Locker(Box<stage::StageDocument>),
+    LockerBundle,
     Select(Option<pod_preset::PodTone>),
     ApplyModels {
         device_tone: bool,
@@ -196,10 +197,33 @@ impl PodxtEditor {
         self.live
             .start_patch(ctx, PatchExchange::Send(payload), &log)?;
         self.edit_buffer.pending = Some(Pending::Sending {
-            after: AfterSend::Locker(document),
+            after: AfterSend::Locker(Box::new(document)),
             log: log.child(PodxtAction::AuditionConnectedLockerTone),
         });
         Ok(())
+    }
+
+    pub(super) fn send_locker_bundle_audition(
+        &mut self,
+        ctx: &egui::Context,
+        payload: TonePayload,
+        log: CommandLog,
+    ) {
+        match self
+            .live
+            .start_patch(ctx, PatchExchange::Send(payload), &log)
+        {
+            Ok(()) => {
+                self.edit_buffer.pending = Some(Pending::Sending {
+                    after: AfterSend::LockerBundle,
+                    log,
+                })
+            }
+            Err(error) => {
+                log.result(false);
+                self.live.finish_bundle_audition(Err(error));
+            }
+        }
     }
 
     fn finish_get(
@@ -271,12 +295,17 @@ impl PodxtEditor {
             }
             Pending::Sending { after, log } => {
                 self.live.patch_send_attempted();
+                if matches!(after, AfterSend::LockerBundle) {
+                    log.result(result.is_ok());
+                    self.live.finish_bundle_audition(result.map(|_| ()));
+                    return;
+                }
                 let cancelled = matches!(after, AfterSend::Select(None));
                 // The original updates the controls after returning from the
                 // send. An I/O failure still leaves the chosen tone in memory.
                 let adopted = match after {
                     AfterSend::Locker(document) => {
-                        self.adopt_stage_document(document);
+                        self.adopt_stage_document(*document);
                         Ok(())
                     }
                     AfterSend::Select(Some(tone)) => self.adopt_edit_buffer(tone),

@@ -24,6 +24,11 @@ pub(super) enum Document {
     #[cfg(feature = "usb")]
     Device(Location, PodTone, diagnostics::CommandLog),
     #[cfg(feature = "usb")]
+    BundleAudition(
+        line6_devices::family::podxt::TonePayload,
+        diagnostics::CommandLog,
+    ),
+    #[cfg(feature = "usb")]
     ApplySetup {
         tone: PodTone,
         raise_editor: bool,
@@ -37,6 +42,8 @@ impl Document {
             Self::File(_, _, log) | Self::LibraryTone(_, log) | Self::Backup(_, _, log) => log,
             #[cfg(feature = "usb")]
             Self::Device(_, _, log) => log,
+            #[cfg(feature = "usb")]
+            Self::BundleAudition(..) => return false,
             #[cfg(feature = "usb")]
             Self::ApplySetup { raise_editor, .. } => return *raise_editor,
         };
@@ -87,14 +94,14 @@ impl LockerWindow {
         #[cfg(feature = "usb")] editor_tone: Option<&PodTone>,
         document_pending: bool,
     ) -> Option<Document> {
-        let detached_document = if document_pending {
-            None
-        } else {
-            self.files.show_detached(ui, services)
-        };
         if !self.open {
-            self.files.show_selected_export(ui.ctx(), services);
-            return detached_document;
+            return ui
+                .add_enabled_ui(!document_pending, |ui| {
+                    let document = self.files.show_detached(ui, services);
+                    self.files.show_selected_export(ui.ctx(), services);
+                    document
+                })
+                .inner;
         }
         let id = egui::Id::new(("podxt-tone-locker", services.tab));
         let focus = std::mem::take(&mut self.focus);
@@ -176,6 +183,8 @@ impl LockerWindow {
                                     }
                                 });
                             });
+                        let detached = self.files.show_detached(ui, services);
+                        document = detached.or(document.take());
                     });
                 };
                 if embedded {
@@ -225,7 +234,7 @@ impl LockerWindow {
             }
             ui.ctx().request_repaint();
         }
-        document.or(detached_document)
+        document
     }
 
     #[cfg(feature = "usb")]
@@ -434,6 +443,16 @@ impl Drag {
     }
 }
 
+pub(super) fn release_payload<T: std::any::Any + Send + Sync>(
+    response: &egui::Response,
+) -> Option<std::sync::Arc<T>> {
+    if egui::DragAndDrop::has_payload_of_type::<T>(&response.ctx) {
+        response.dnd_release_payload::<T>()
+    } else {
+        None
+    }
+}
+
 #[cfg(feature = "usb")]
 fn write_file_name(slot: Location) -> String {
     format!("{}.l6t", slot.slot_name().replace(' ', "-"))
@@ -469,6 +488,7 @@ impl FileBrowser {
     }
 
     fn open_library(&mut self, source: Option<PathBuf>, log: diagnostics::CommandLog) {
+        let source = source.map(|path| path.canonicalize().unwrap_or(path));
         if let Some(path) = &source {
             let existing = self
                 .browsers()

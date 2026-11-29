@@ -35,14 +35,14 @@ impl TreeDrag {
 }
 
 #[derive(Clone, Copy)]
-enum DropPosition {
+pub(in super::super) enum DropPosition {
     Before,
     On,
     After,
 }
 
 impl DropPosition {
-    fn of(response: &egui::Response) -> Self {
+    pub(in super::super) fn of(response: &egui::Response) -> Self {
         let Some(pointer) = response.ctx.pointer_latest_pos() else {
             return Self::On;
         };
@@ -194,19 +194,20 @@ impl Browser {
                             library: self.library.clone(),
                         });
                     }
-                    if let Some(source) = response.dnd_release_payload::<TreeDrag>() {
-                        drop = Some((source, item, DropPosition::of(&response)));
+                    if let Some(source) = release_payload::<TreeDrag>(&response) {
+                        let copy = ui.input(|input| input.modifiers.command);
+                        drop = Some((source, item, DropPosition::of(&response), copy));
                     }
                     #[cfg(feature = "usb")]
-                    if let Some(source) = response.dnd_release_payload::<Drag>() {
+                    if let Some(source) = release_payload::<Drag>(&response) {
                         device_drop = Some((source, item, DropPosition::of(&response)));
                     }
                 }
             });
-        if let Some((from, to, position)) = drop {
+        if let Some((from, to, position, copy)) = drop {
             let log = CommandLog::begin(ui.ctx(), PodxtAction::MoveLibraryItem)
                 .with_input(PodxtCommandInput::Pointer);
-            let result = self.apply_drop(&from, to, position);
+            let result = self.apply_drop(&from, to, position, copy);
             if self.report(result, log).is_some() {
                 self.selection.clear();
                 self.anchor = None;
@@ -259,13 +260,14 @@ impl Browser {
         from: &TreeDrag,
         (bank, slot): Item,
         position: DropPosition,
+        copy: bool,
     ) -> Result<(), ToneError> {
         let tones: Vec<_> = from
             .items
             .iter()
             .filter_map(|&(bank, slot)| Some((bank, slot?)))
             .collect();
-        let internal = self.id == from.browser;
+        let internal = self.id == from.browser && !copy;
         if !tones.is_empty() {
             if !internal {
                 let tones = tones
@@ -345,11 +347,15 @@ impl Browser {
         let mut document = None;
         let mut open = true;
         let mut close = false;
+        let mut close_input = PodxtCommandInput::Pointer;
         let id = egui::Id::new(("podxt-library-browser", services.tab, self.id));
         let title = self.title();
         if self.detached {
             let focus = std::mem::take(&mut self.focus);
-            let window = egui::Window::new(title).id(id).open(&mut open);
+            let window = egui::Window::new(title)
+                .id(id)
+                .open(&mut open)
+                .enabled(ui.is_enabled());
             if let Some(response) = window.show(ui.ctx(), |ui| {
                 self.content(ui, services, clipboard, export, &mut document);
             }) && focus
@@ -368,10 +374,8 @@ impl Browser {
                         self.focus = true;
                         log.result(true);
                     }
-                    if ui
-                        .button("Close browser")
-                        .podxt_clicked(PodxtAction::CloseLibraryBrowser)
-                    {
+                    if let Some(input) = diagnostics::click_input(&ui.button("Close browser")) {
+                        close_input = input.into();
                         open = false;
                     }
                 });
@@ -380,7 +384,7 @@ impl Browser {
         }
         if !open && self.confirm.is_none() {
             let log = CommandLog::begin(ui.ctx(), PodxtAction::CloseLibraryBrowser)
-                .with_input(PodxtCommandInput::Pointer);
+                .with_input(close_input);
             if self.dirty() {
                 self.confirm = Some((Confirm::Close, log));
             } else {

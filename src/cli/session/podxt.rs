@@ -396,7 +396,7 @@ impl Draft {
                 let result = self
                     .browsers
                     .get_mut(&id)
-                    .ok_or("That library browser is closed.");
+                    .ok_or_else(|| "That library browser is closed.".to_owned());
                 record(
                     operation,
                     action,

@@ -410,6 +410,11 @@ impl PodxtEditor {
                 (StageSource::DeviceCopy(slot), tone.into_bytes(), None, log)
             }
             #[cfg(feature = "usb")]
+            locker::Document::BundleAudition(payload, log) => {
+                self.send_locker_bundle_audition(ctx, payload, log);
+                return;
+            }
+            #[cfg(feature = "usb")]
             locker::Document::ApplySetup { tone, log, .. } => {
                 self.apply_locker_setup(ctx, tone, log);
                 return;

@@ -290,6 +290,38 @@ impl LockerDrafts {
         Ok(())
     }
 
+    pub fn reorder_group(
+        &mut self,
+        sources: &[Location],
+        target: Location,
+        after: bool,
+        library: &BTreeMap<u16, EditBuffer>,
+    ) -> Result<(), String> {
+        let bank = target.kind();
+        if bank == BankKind::AmpSetups || sources.iter().any(|source| source.kind() != bank) {
+            return Err("Only tones or FX setups in the same bank can be reordered.".into());
+        }
+        let positions: std::collections::BTreeSet<_> =
+            sources.iter().map(|slot| slot.index()).collect();
+        let boundary = target.index() + u16::from(after);
+        let start = usize::from(boundary) - positions.range(..boundary).count();
+        let mut order: Vec<_> = (0..bank.size())
+            .filter(|position| !positions.contains(position))
+            .collect();
+        order.splice(start..start, positions);
+        let mut next = self.clone();
+        for (destination, source) in (0..bank.size()).zip(order) {
+            if source != destination {
+                let tone =
+                    self.tone(Location::new(bank, source).expect("bank position"), library)?;
+                let slot = Location::new(bank, destination).expect("bank position");
+                next.stage_locker_patch_marked(slot, &tone, library)?;
+            }
+        }
+        *self = next;
+        Ok(())
+    }
+
     pub fn drop_tones(
         &mut self,
         tones: &[PodTone],

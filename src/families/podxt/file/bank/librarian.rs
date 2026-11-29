@@ -202,10 +202,39 @@ impl PodBundleLibrary {
         target: usize,
         boundary: usize,
     ) -> Result<(), ToneError> {
-        if boundary > self.folder(target)?.entry_ranges.len() {
+        let count = self
+            .preset_count(target)
+            .ok_or_else(|| ToneError::format("Bank is outside the library."))?;
+        if boundary > count {
             return Err(ToneError::format("Tone boundary is outside the folder."));
         }
         let positions: std::collections::BTreeSet<_> = selection.iter().copied().collect();
+        if !self.membership_editable(target) {
+            let mut order: Vec<_> = (0..count)
+                .filter(|&slot| !positions.contains(&(target, slot)))
+                .collect();
+            for &(bank, slot) in &positions {
+                if bank != target || slot >= count {
+                    return Err(ToneError::format(
+                        "Reorder entries within the same fixed bank.",
+                    ));
+                }
+            }
+            let start = boundary - positions.range((target, 0)..(target, boundary)).count();
+            order.splice(start..start, positions.into_iter().map(|(_, slot)| slot));
+            let mut next = self.clone();
+            for (destination, source) in order.into_iter().enumerate() {
+                if destination != source {
+                    let tone = self.tone(target, source)?;
+                    if tone.container() == ContainerKind::L6as {
+                        return Err(ToneError::format("Amp setups cannot be reordered."));
+                    }
+                    next.copy_tone_to(target, destination, &tone)?;
+                }
+            }
+            *self = next;
+            return Ok(());
+        }
         let tones = positions
             .iter()
             .map(|&(bank, slot)| {
@@ -519,6 +548,59 @@ pub fn save_selected_podxt_tones(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grouped_folders_swap_or_insert_in_tree_order_and_copy_without_mutating_source() {
+        let mut collection = pod_bundle_from_tones(
+            false,
+            &[("A", vec![]), ("B", vec![]), ("C", vec![]), ("D", vec![])],
+        )
+        .unwrap();
+        let source = collection.clone();
+        let original = source.as_bytes().to_vec();
+        collection.swap_selected_folders(&[0, 1], 2).unwrap();
+        let names = |library: &PodBundleLibrary| {
+            (0..library.bank_count())
+                .map(|bank| library.bank_name(bank).unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&collection), ["C", "D", "A", "B"]);
+        collection.move_selected_folders(&[1, 3], 0).unwrap();
+        assert_eq!(names(&collection), ["D", "B", "C", "A"]);
+        collection
+            .drop_external_banks(2, true, &source, &[0, 1])
+            .unwrap();
+        assert_eq!(names(&collection), ["D", "B", "A", "B"]);
+        collection
+            .drop_external_banks(4, false, &source, &[2, 3])
+            .unwrap();
+        assert_eq!(names(&collection), ["D", "B", "A", "B", "C", "D"]);
+        assert_eq!(
+            PodBundleLibrary::parse(collection.as_bytes().to_vec())
+                .unwrap()
+                .bank_count(),
+            6
+        );
+        assert_eq!(source.as_bytes(), original);
+    }
+
+    #[test]
+    fn grouped_tone_drop_supports_fixed_reorder_and_truncates_copy_at_the_boundary() {
+        let tones =
+            ["One", "Two", "Three", "Four"].map(|name| PodTone::new_podxt_tone(name).unwrap());
+        let mut bundle = pod_bundle_from_tones(true, &[("Tones", tones.to_vec())]).unwrap();
+        let names = |bundle: &PodBundleLibrary| {
+            (0..4)
+                .map(|slot| bundle.tone(0, slot).unwrap().name().to_owned())
+                .collect::<Vec<_>>()
+        };
+        bundle
+            .insert_selected_tones(&[(0, 0), (0, 2)], 0, 4)
+            .unwrap();
+        assert_eq!(names(&bundle), ["Two", "Four", "One", "Three"]);
+        bundle.drop_external_tones(0, 3, true, &tones[..2]).unwrap();
+        assert_eq!(names(&bundle), ["Two", "Four", "One", "One"]);
+    }
 
     #[test]
     fn collection_browsing_preserves_native_forms_and_selected_source_bytes() {

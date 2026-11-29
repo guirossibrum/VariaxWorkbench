@@ -38,6 +38,8 @@ pub const HELP: &str = "PODxt Tone Locker in an editor session (podxt device-loc
   drop-file PATH SLOT                      Stage a tone file at a destination
   drop-device SOURCE DESTINATION           Stage a swap between slots
   drop-device-group DESTINATION SOURCE...  Swap with successive destination slots
+  drop-device-reorder before|after DESTINATION SOURCE...
+  drop-device-copy DESTINATION SOURCE...   Copy into successive destination slots
   drop-browser-tones PATH SLOT BANK:TONE...
   drop-browser-banks PATH BANK SOURCE_BANK...
                                            Stage a grouped browser drop
@@ -47,6 +49,8 @@ pub const HELP: &str = "PODxt Tone Locker in an editor session (podxt device-loc
   audition-file PATH --yes --confirm [--unit ID]
   audition-browser PATH BANK:TONE --yes --confirm [--unit ID]
   stage-bundle PATH --confirm              Stage every slot from a fixed L6BA
+  replace-bundle PATH PLAYING --yes --confirm [--unit ID]
+                                           Stage the bundle and audition its playing tone
   send-file PATH SLOT                      Stage a selected tone file
   send-browser PATH BANK[:TONE] SLOT|BANK  Stage a browser tone or fixed bank
   get-browser SLOT|BANK INPUT OUTPUT [BANK[:TONE]] --confirm
@@ -298,6 +302,45 @@ impl Locker {
                 trace.podxt_drop(direction, INPUT, outcome(&result));
                 return result.map(|()| Output::Text("Changes staged for Sync.\n".into()));
             }
+            [cmd, args @ ..]
+                if matches!(cmd.as_str(), "drop-device-copy" | "drop-device-reorder") =>
+            {
+                let (edge, target, sources) = match (cmd.as_str(), args) {
+                    ("drop-device-copy", [target, sources @ ..]) if !sources.is_empty() => {
+                        (None, target, sources)
+                    }
+                    ("drop-device-reorder", [edge, target, sources @ ..])
+                        if !sources.is_empty() && matches!(edge.as_str(), "before" | "after") =>
+                    {
+                        (Some(edge.as_str()), target, sources)
+                    }
+                    _ => return Err(HELP.into()),
+                };
+                let direction = PodxtDropDirection::DeviceToDevice;
+                trace.podxt_drop(direction, INPUT, Disposition::Accepted);
+                let result = (|| {
+                    self.idle()?;
+                    let target = self.slot(target)?;
+                    let mut sources = sources
+                        .iter()
+                        .map(|slot| self.slot(slot))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    sources.sort_by_key(|slot| slot.address());
+                    sources.dedup();
+                    if let Some(edge) = edge {
+                        self.staging
+                            .reorder_group(&sources, target, edge == "after", &self.library)
+                    } else {
+                        let tones = sources
+                            .iter()
+                            .map(|&slot| self.tone(slot))
+                            .collect::<Result<Vec<_>, _>>()?;
+                        self.staging.drop_tones(&tones, target, &self.library)
+                    }
+                })();
+                trace.podxt_drop(direction, INPUT, outcome(&result));
+                return result.map(|()| Output::Text("Changes staged for Sync.\n".into()));
+            }
             [cmd, path, target, sources @ ..]
                 if matches!(cmd.as_str(), "drop-browser-tones" | "drop-browser-banks")
                     && !sources.is_empty() =>
@@ -379,6 +422,9 @@ impl Locker {
             }
             [cmd, args @ ..] if matches!(cmd.as_str(), "audition-file" | "audition-browser") => {
                 return self.audition_locker_tone(cmd == "audition-browser", args, trace);
+            }
+            [cmd, path, playing, flags @ ..] if cmd == "replace-bundle" => {
+                return self.audition_bundle(path, playing, flags, trace);
             }
             [cmd, labels @ ..] if cmd == "read" => {
                 self.idle()?;

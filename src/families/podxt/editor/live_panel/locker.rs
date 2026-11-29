@@ -1,5 +1,7 @@
 use super::super::locker::{
-    Document, Drag, FileBrowser, bank_group, browser::TreeDrag, list_height, read_file,
+    Document, Drag, FileBrowser, bank_group,
+    browser::{DropPosition, TreeDrag},
+    list_height, read_file, release_payload,
 };
 use super::*;
 use diagnostics::{PodxtCommandInput, PodxtSelection};
@@ -352,7 +354,9 @@ impl Locker {
             if self.offer_bundle_sync {
                 self.confirm_bundle_sync(ui.ctx());
             } else {
-                self.confirm_bundle(ui.ctx(), snapshot);
+                if let Some(document) = self.confirm_bundle(ui.ctx(), snapshot) {
+                    action.open = Some(document);
+                }
             }
             self.sync(
                 ui,
@@ -592,7 +596,7 @@ impl Locker {
                                     old != self.selected || modifiers.command || modifiers.shift,
                                 );
                             }
-                            if let Some(payload) = response.dnd_release_payload::<Drag>() {
+                            if let Some(payload) = release_payload::<Drag>(&response) {
                                 let operation = diagnostics::operation(ui.ctx());
                                 let input = PodxtCommandInput::Pointer;
                                 let direction = match payload.as_ref() {
@@ -606,19 +610,38 @@ impl Locker {
                                     continue;
                                 }
                                 operation.podxt_drop(direction, input, Disposition::Accepted);
-                                let result = match payload.as_ref() {
-                                    Drag::Device(from, _) => {
-                                        self.staging.swap_group(from, slot, &snapshot.library)
-                                    }
-                                    Drag::DeviceBank(_) => {
-                                        Err("Drop a bank onto a bank heading.".into())
-                                    }
-                                    Drag::File(path) => read_file(path)
-                                        .and_then(|bytes| {
-                                            PodTone::parse(bytes).map_err(|error| error.detail())
-                                        })
-                                        .and_then(|tone| self.revise(slot, &tone, snapshot)),
-                                };
+                                let result =
+                                    match payload.as_ref() {
+                                        Drag::Device(from, tones) => {
+                                            let copy = ui.input(|input| input.modifiers.command);
+                                            match (DropPosition::of(&response), copy) {
+                                                (DropPosition::On, false) => self
+                                                    .staging
+                                                    .swap_group(from, slot, &snapshot.library),
+                                                (DropPosition::On, true) => self
+                                                    .staging
+                                                    .drop_tones(tones, slot, &snapshot.library),
+                                                (edge, false) => self.staging.reorder_group(
+                                                    from,
+                                                    slot,
+                                                    matches!(edge, DropPosition::After),
+                                                    &snapshot.library,
+                                                ),
+                                                (_, true) => {
+                                                    Err("Drop copies onto a device row.".into())
+                                                }
+                                            }
+                                        }
+                                        Drag::DeviceBank(_) => {
+                                            Err("Drop a bank onto a bank heading.".into())
+                                        }
+                                        Drag::File(path) => read_file(path)
+                                            .and_then(|bytes| {
+                                                PodTone::parse(bytes)
+                                                    .map_err(|error| error.detail())
+                                            })
+                                            .and_then(|tone| self.revise(slot, &tone, snapshot)),
+                                    };
                                 operation.podxt_drop(
                                     direction,
                                     input,
@@ -633,7 +656,7 @@ impl Locker {
                                     &format!("Changes staged for {}.", slot.slot_name()),
                                 );
                             }
-                            if let Some(payload) = response.dnd_release_payload::<TreeDrag>() {
+                            if let Some(payload) = release_payload::<TreeDrag>(&response) {
                                 let log = CommandLog::begin(
                                     ui.ctx(),
                                     PodxtAction::SendDeviceSelectionFromBrowser,
@@ -669,7 +692,7 @@ impl Locker {
                             Err(error) => self.remember(Err(error), ""),
                         }
                     }
-                    if let Some(payload) = heading.dnd_release_payload::<TreeDrag>() {
+                    if let Some(payload) = release_payload::<TreeDrag>(&heading) {
                         let log = CommandLog::begin(
                             ui.ctx(),
                             PodxtAction::SendDeviceSelectionFromBrowser,
@@ -861,10 +884,8 @@ impl Locker {
         }
     }
 
-    fn confirm_bundle(&mut self, ctx: &egui::Context, snapshot: &Snapshot) {
-        let Some((bundle, log)) = self.bundle_pending.take() else {
-            return;
-        };
+    fn confirm_bundle(&mut self, ctx: &egui::Context, snapshot: &Snapshot) -> Option<Document> {
+        let (bundle, log) = self.bundle_pending.take()?;
         let modal = egui::Modal::new(egui::Id::new("podxt-replace-bundle")).show(ctx, |ui| {
             ui.heading("Replace bundle?");
             ui.label("Load all tones from the selected bundle?");
@@ -888,15 +909,37 @@ impl Locker {
             match result {
                 Ok(staged) => {
                     self.staging.slots = staged;
-                    self.offer_bundle_sync = true;
-                    self.status =
-                        "Bundle staged. Use Sync modified slots to write the changes.".into();
+                    if let Some(slot) = snapshot.channel
+                        && let Some(tone) = self.staging.slots.get(&slot.address())
+                    {
+                        let log = log.child(PodxtAction::AuditionConnectedLockerTone);
+                        match variax_workbench::podxt_edit_buffer::send_admission() {
+                            Ok(()) => {
+                                return Some(Document::BundleAudition(tone.candidate.clone(), log));
+                            }
+                            Err(reason) => {
+                                log.finish(Disposition::Blocked);
+                                self.finish_bundle_audition(Err(reason.into()));
+                                return None;
+                            }
+                        }
+                    }
+                    self.finish_bundle_audition(Ok(()));
                 }
                 Err(error) => self.status = error,
             }
         } else {
             self.bundle_pending = Some((bundle, log));
         }
+        None
+    }
+
+    pub(super) fn finish_bundle_audition(&mut self, result: Result<(), String>) {
+        self.offer_bundle_sync = true;
+        self.status = match result {
+            Ok(()) => "Bundle staged. Use Sync modified slots to write the changes.".into(),
+            Err(error) => format!("Bundle staged. Working-buffer audition: {error}"),
+        };
     }
 
     fn confirm_bundle_sync(&mut self, ctx: &egui::Context) {
