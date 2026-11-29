@@ -29,8 +29,9 @@ Earlier captures from floating windows using test presets with device discovery 
   presets, convert verified backups, and export HTML model lists.
   Use `variax-workbench podxt --help` to edit and copy PODxt Live tones,
   manage banks and collections, browse verified backups, and export tone lists.
-  Run `variax-workbench session` to edit Variax files across tabs with undo,
-  redo, clipboard and explicit close decisions.
+  Run `variax-workbench session` to edit Variax and PODxt Live files across
+  tabs with undo, redo, Variax clipboard, PODxt settings swaps and explicit
+  close decisions.
   List declared device capabilities, check the version and build, or inspect
   and export a selected session log. `variax-workbench gui` opens the desktop
   app in builds with GUI support. [CLI coverage](docs/cli-coverage.md).

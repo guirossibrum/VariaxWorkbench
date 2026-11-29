@@ -10,7 +10,7 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 - [ ] [#349](https://github.com/guirossibrum/VariaxWorkbench/issues/349) awaits the owner's first CLI rig check. Further family reads, the combined Device Check settings step and backups need follow-up children.
 - [ ] [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316) tracks the remaining CLI parity work. See the [generated inventory instructions and proposed implementation splits](cli-coverage.md) for pending actions and capabilities.
 - [ ] Variax desktop inspector state, persistent preferences, and reopening a download retained by a device session remain under [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316). [Variax CLI coverage](cli-coverage.md#offline-files-and-libraries).
-- [ ] [PODxt offline session adoption](cli-coverage.md#podxt-offline-session-adoption) and [HD500X offline session adoption](cli-coverage.md#hd500x-offline-session-adoption) remain follow-up children of [#351](https://github.com/guirossibrum/VariaxWorkbench/issues/351).
+- [ ] [HD500X offline session adoption](cli-coverage.md#hd500x-offline-session-adoption) remains a follow-up to [#351](https://github.com/guirossibrum/VariaxWorkbench/issues/351).
 - [ ] The owner’s first Real Rig Check CLI run and continuation on the supported rig remain pending. [#350](https://github.com/guirossibrum/VariaxWorkbench/issues/350) · [Rig Check real continuation](cli-coverage.md#rig-check-real-continuation).
 
 - [ ] Saved-library PODxt startup preferences remain on [#345](https://github.com/guirossibrum/VariaxWorkbench/issues/345). [PODxt file commands](cli-coverage.md#podxt-live-files-and-libraries-345).

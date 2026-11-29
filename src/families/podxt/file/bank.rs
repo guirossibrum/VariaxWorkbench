@@ -464,6 +464,10 @@ impl PodBundleLibrary {
         None
     }
 
+    pub fn entry_index(&self, bank: usize, preset: usize) -> Option<usize> {
+        (preset < self.preset_count(bank)?).then(|| self.flat_index(bank, preset))
+    }
+
     pub fn preset_count(&self, bank: usize) -> Option<usize> {
         self.banks.get(bank).map(|entry| entry.entry_ranges.len())
     }

@@ -11,6 +11,7 @@ pub enum PodxtCommandInput {
     Pointer,
     Keyboard,
     Native,
+    Cli,
     Other,
 }
 
@@ -34,7 +35,7 @@ impl From<PodxtInput> for PodxtCommandInput {
     }
 }
 
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PodxtStageBlock {
     Gate,
@@ -47,6 +48,36 @@ pub enum PodxtStageBlock {
     Mod,
     Delay,
     Reverb,
+}
+
+impl PodxtStageBlock {
+    pub const ALL: [Self; 10] = [
+        Self::Gate,
+        Self::Wah,
+        Self::Stomp,
+        Self::Amp,
+        Self::Comp,
+        Self::Eq,
+        Self::Vol,
+        Self::Mod,
+        Self::Delay,
+        Self::Reverb,
+    ];
+
+    pub const fn group(self) -> &'static str {
+        match self {
+            Self::Gate => "gate",
+            Self::Wah => "wah",
+            Self::Stomp => "stomp",
+            Self::Amp => "amp",
+            Self::Comp => "compressor",
+            Self::Eq => "eq",
+            Self::Vol => "volume pedal",
+            Self::Mod => "mod",
+            Self::Delay => "delay",
+            Self::Reverb => "reverb",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]

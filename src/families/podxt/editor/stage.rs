@@ -57,18 +57,7 @@ impl Block {
     }
 
     fn group(self) -> &'static str {
-        match self {
-            Self::Gate => "gate",
-            Self::Wah => "wah",
-            Self::Stomp => "stomp",
-            Self::Amp => "amp",
-            Self::Comp => "compressor",
-            Self::Eq => "eq",
-            Self::Vol => "volume pedal",
-            Self::Mod => "mod",
-            Self::Delay => "delay",
-            Self::Reverb => "reverb",
-        }
+        self.diagnostic().group()
     }
 
     fn enable(self) -> Option<&'static str> {
@@ -182,18 +171,7 @@ impl StageDocument {
         source: StageSource,
         path: Option<PathBuf>,
     ) -> Result<Self, pod_preset::ToneError> {
-        let mut library = Library::default();
-        let bundle = if matches!(bytes.get(8..12), Some(b"L6BA" | b"L6CO")) {
-            let bundle = pod_preset::PodBundleLibrary::parse(bytes)?;
-            for index in 0..bundle.entry_count() {
-                let (bank, slot) = bundle.entry_location(index).expect("entry index in range");
-                library.import_bytes(bundle.tone(bank, slot)?.into_bytes())?;
-            }
-            Some(bundle)
-        } else {
-            library.import_bytes(bytes)?;
-            None
-        };
+        let (library, bundle) = pod_preset::parse_podxt_draft(bytes)?;
         Ok(Self {
             library,
             bundle,
@@ -744,7 +722,7 @@ impl PodxtEditor {
             .podxt_clicked(PodxtAction::FileActions);
             let file_actions = !self.stage_is_current();
             if file_actions {
-                let (action, help) = if self.parameter_panel.swap_buffer.is_some() {
+                let (action, help) = if self.parameter_panel.history.swap_buffer.is_some() {
                     (
                         PodxtAction::SwapToneSettings,
                         "Exchange this tone's settings with the local buffer.",
@@ -1702,6 +1680,7 @@ impl PodxtEditor {
         };
         let unknown = self
             .parameter_panel
+            .history
             .unknown
             .get(&index)
             .is_some_and(|rows| rows.contains(&selector));

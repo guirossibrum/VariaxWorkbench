@@ -181,8 +181,8 @@ The PODxt editor's Save Copy policy applies to CLI writes. Use `--cancel` as
 the output argument to cancel before input is opened. Removal and EQ reset
 require `--confirm`.
 
-[PODxt offline session adoption](#podxt-offline-session-adoption) tracks
-stateful file history, swap settings and draft decisions.
+[PODxt offline sessions](#podxt-offline-session-adoption) provide
+stateful file history, settings swaps and draft decisions.
 The imported backup commands take a directory per invocation. Persistence
 of the selected startup library remains on
 [#345](https://github.com/guirossibrum/VariaxWorkbench/issues/345).
@@ -194,6 +194,7 @@ Run `variax-workbench session` to read commands from stdin, or
 `variax-workbench session --help` or `help` within a session.
 [#351](https://github.com/guirossibrum/VariaxWorkbench/issues/351) adds
 the shared session and its first family, Variax.
+[#356](https://github.com/guirossibrum/VariaxWorkbench/issues/356) adds PODxt Live.
 
 ```text
 # Example session script
@@ -229,13 +230,14 @@ empty arguments, escapes, comments and malformed input.
 `close` targets the active tab. `quit` checks every open tab. Both report
 which changes would be lost, and leave the tabs available for further
 commands. Use `--cancel` to keep editing, `--discard --confirm` to discard,
-or `--save --confirm` to save pending edits. For Quit, the saves run in tab
-order and a failure keeps every tab open, including earlier tabs whose
-saves succeeded. `close --save-as FILE` saves to a new path before closing.
-You can also select individual tabs to use `save-as FILE`, then retry Quit.
-Save As appends the document extension when needed and adopts the new path.
-In-place Save shares the Variax editor's protected-path and external-change
-checks.
+or `--save --confirm` to save pending Variax edits to their source files.
+For Quit, those saves run in tab order and a failure keeps every tab open,
+including earlier tabs whose saves succeeded. `close --save-as FILE` saves
+the active tab to a new path before closing. `quit --save-as FILE` saves a
+sole dirty tab to a new path and closes the session. With multiple dirty
+tabs, select each tab and use `save-as FILE` before retrying Quit. Save As
+adopts the new path. Variax Save As appends the extension when needed, and
+in-place Save shares the Variax editor's protected-path and external-change checks.
 
 A rejected command reports its line and the session accepts later commands,
 so a script can resolve a refusal. The invocation exits unsuccessfully if
@@ -250,9 +252,44 @@ or file contents.
 
 ### PODxt offline session adoption
 
-Proposed child of #351. Adopt the shared session with PODxt file history,
-swap/clipboard, and pending file, locker and text-draft decisions. Track these rows on [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316)
-until the child is filed.
+Run a PODxt Live session with one-based bank and tone positions.
+
+```text
+open podxt Set.l6c
+podxt select 1:1
+podxt edit --name 'Opening tone'
+podxt edit --set TEMPO 132
+podxt swap-settings
+podxt duplicate
+podxt edit --set TEMPO 140
+podxt swap-settings --confirm
+undo
+redo
+close --save-as 'Rehearsal Set.l6c'
+quit
+```
+
+`podxt inspect` lists bank or collection entries. `podxt inspect selected`
+shows the selected entry. `podxt block BLOCK` narrows `podxt controls` to a
+control group. Use one edit option per line. Undo and redo work on the
+selected tone. Entry membership or order changes clear tone histories,
+as in the desktop editor. The first `podxt swap-settings` captures model
+settings. Later exchanges require `--confirm` and preserve tone names and
+metadata. Capture and selection leave the saved-file baseline alone.
+
+PODxt Save Copy takes an explicit new path. Use `save-as FILE` to keep
+editing or save a copy as part of Close or Quit. `podxt revert --confirm`
+restores the current saved baseline. `open podxt FILE` opens a separate tab.
+`podxt open FILE` replaces the active document and checks the same pending-file
+evidence as Close. With edits pending, supply `--save-as FILE`,
+`--discard --confirm`, or `--cancel`. The replacement must parse before
+any pending work is saved or discarded. `podxt locker DIRECTORY` lists
+offline file candidates. `podxt locker-open INDEX` follows the same open
+decisions, and `podxt locker-close` closes the list.
+
+Terminal edit commands apply validated text on submission. The desktop's
+pre-Apply text draft action remains tracked on [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316).
+Live Tone Locker and working-buffer drafts are tracked under [Live edits](#live-edits).
 
 ### HD500X offline session adoption
 

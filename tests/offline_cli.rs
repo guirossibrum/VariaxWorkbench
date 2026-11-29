@@ -431,7 +431,7 @@ fn coverage_lists_gui_controls_and_capabilities() {
     );
     for item in [
         "`ShellAction::Help` | Implemented",
-        "`PodxtAction::SwapToneSettings` | Pending",
+        "`PodxtAction::SwapToneSettings` | Implemented · `session`",
         "`RigCheckControl::ChooseReport` | Implemented · `rig-check report-show`",
         "`RigCheckControl::ResumeReport` | Implemented · `rig-check continue`",
         "`RigCheckControl::OpenSourceReport` | Implemented · `rig-check report-show`",

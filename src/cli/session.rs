@@ -1,3 +1,4 @@
+mod podxt;
 mod variax;
 
 use std::{
@@ -22,16 +23,17 @@ Paths are relative to the working directory. Use single quotes around Windows pa
   open FAMILY FILE                      Open a new tab
   new FAMILY KIND FILE [OPTIONS]        Create and open a new file
   tab [ID]                              List tabs or select one
-  save --confirm                        Save to the active tab's source
+  save --confirm                        Save an active Variax tab to its source
   save-as FILE                          Save to a new path and adopt it
   undo | redo                           Use the active tab's history
   close [--cancel | --discard --confirm | --save --confirm | --save-as FILE]
-  quit  [--cancel | --discard --confirm | --save --confirm]
+  quit  [--cancel | --discard --confirm | --save --confirm | --save-as FILE]
   help
 
 Close affects the active tab. Quit checks every tab. With pending changes,
 use the listed evidence to decide how to save or explicitly discard them.
 For different decisions per tab, use tab ID and close on each affected tab.
+PODxt uses Save Copy. Quit with --save-as FILE requires exactly one dirty tab.
 Dirty EOF is an error and reports the location of private recovery copies.
 ";
 
@@ -40,7 +42,14 @@ trait Document {
     fn source(&self) -> &Path;
     fn pending_changes(&self) -> Vec<String>;
     fn save(&mut self, destination: Option<&Path>) -> Result<(), String>;
-    fn history(&mut self, redo: bool) -> Disposition;
+    fn history(&mut self, redo: bool, operation: &Operation) -> Result<Disposition, String>;
+    fn close_trace(
+        &self,
+        _operation: &Operation,
+        _resolution: Resolution<'_>,
+        _result: Disposition,
+    ) {
+    }
     fn recovery(&self) -> (&str, &[u8]);
     fn command(&mut self, words: &[String], operation: &Operation) -> Result<String, String>;
 }
@@ -48,14 +57,16 @@ trait Document {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Family {
     Variax,
+    Podxt,
 }
 
 impl Family {
     fn find(id: &str) -> Result<Self, String> {
         match id {
             "variax" => Ok(Self::Variax),
+            "podxt" => Ok(Self::Podxt),
             _ => Err(format!(
-                "Family {id:?} is unavailable in offline sessions. Use variax."
+                "Family {id:?} is unavailable in offline sessions. Use variax or podxt."
             )),
         }
     }
@@ -63,35 +74,39 @@ impl Family {
     fn id(self) -> &'static str {
         match self {
             Self::Variax => "variax",
+            Self::Podxt => "podxt",
         }
     }
 
     fn endpoint(self) -> Endpoint {
         match self {
             Self::Variax => Endpoint::Variax,
+            Self::Podxt => Endpoint::Podxt,
         }
     }
 
     fn open(self, path: &Path) -> Result<Box<dyn Document>, String> {
         match self {
             Self::Variax => variax::open(path),
+            Self::Podxt => podxt::open(path),
         }
     }
 
     fn create(self, kind: &str, path: &Path, options: &[String]) -> Result<(), String> {
         match self {
             Self::Variax => variax::create(kind, path, options),
+            Self::Podxt => podxt::create(kind, path, options),
         }
     }
 }
 
 pub(super) fn run(args: &[OsString]) -> Result<(), String> {
     match args {
-        [help] if help == "--help" || help == "-h" => {
+        [flag] if flag == "--help" || flag == "-h" => {
             println!(
-                "Usage: variax-workbench {}\n\n{HELP}\n{}",
+                "Usage: variax-workbench {}\n\n{}",
                 WorkbenchCommand::Session.spec().usage(),
-                variax::HELP
+                help()
             );
             return Ok(());
         }
@@ -120,6 +135,10 @@ pub(super) fn run(args: &[OsString]) -> Result<(), String> {
     result
 }
 
+fn help() -> String {
+    format!("{HELP}\n{}\n{}", variax::HELP, podxt::HELP)
+}
+
 type TabId = u64;
 
 #[derive(Default)]
@@ -138,16 +157,16 @@ enum Resolution<'a> {
 }
 
 impl<'a> Resolution<'a> {
-    fn parse(args: &'a [String], all_tabs: bool) -> Result<Self, String> {
+    fn parse(args: &'a [String]) -> Result<Self, String> {
         match args {
             [] => Ok(Self::Report),
             [option] if option == "--cancel" => Ok(Self::Cancel),
             [option, confirm] if option == "--discard" && confirm == "--confirm" => Ok(Self::Discard),
             [option, confirm] if option == "--save" && confirm == "--confirm" => Ok(Self::Save(None)),
-            [option, path] if option == "--save-as" && !all_tabs => {
+            [option, path] if option == "--save-as" => {
                 Ok(Self::Save(Some(output_path(path)?)))
             }
-            _ => Err("Use --cancel, --discard --confirm or --save --confirm. Close also accepts --save-as FILE.".into()),
+            _ => Err("Use --cancel, --discard --confirm or --save --confirm. You can also use --save-as FILE.".into()),
         }
     }
 }
@@ -269,7 +288,7 @@ impl Session {
         match (words[0].as_str(), args) {
             ("help", []) => {
                 record_shell(operation, ShellAction::Help, Disposition::Applied);
-                Ok(format!("{HELP}\n{}\n", variax::HELP))
+                Ok(help())
             }
             ("open", [family, path]) => self.open(family, Path::new(path), None, operation),
             ("new", [family, kind, path, options @ ..]) => {
@@ -403,12 +422,14 @@ impl Session {
         } else {
             ShellAction::Undo
         };
-        let disposition = document.history(redo);
+        let trace = operation.child(document.family().endpoint());
+        let result = document.history(redo, &trace);
         record_shell(
-            &operation.child(document.family().endpoint()),
+            &trace,
             action,
-            disposition,
+            result.as_ref().copied().unwrap_or(Disposition::Failed),
         );
+        let disposition = result?;
         Ok(match (redo, disposition) {
             (true, Disposition::NoOp) => "Nothing to redo.\n",
             (false, Disposition::NoOp) => "Nothing to undo.\n",
@@ -447,11 +468,16 @@ impl Session {
                 Disposition::Accepted,
             );
         }
-        let resolution = Resolution::parse(args, all_tabs).inspect_err(|_| {
+        let resolution = Resolution::parse(args).inspect_err(|_| {
             record_shell(operation, action, Disposition::Blocked);
         })?;
         if let Resolution::Cancel = resolution {
             record_shell(operation, ShellAction::CancelClose, Disposition::Cancelled);
+            for (id, trace) in &targets {
+                if !self.tabs[id].pending_changes().is_empty() {
+                    self.tabs[id].close_trace(trace, resolution, Disposition::Cancelled);
+                }
+            }
             return Ok(if all_tabs {
                 "Quit cancelled.\n"
             } else {
@@ -466,15 +492,17 @@ impl Session {
                 return Err(Self::describe_pending(&pending));
             }
             Resolution::Save(destination) => {
+                if destination.is_some() && all_tabs && pending.len() != 1 {
+                    record_shell(operation, action, Disposition::Blocked);
+                    return Err("Quit with --save-as requires exactly one dirty tab. Save each dirty tab with save-as FILE, then quit.".into());
+                }
                 for (id, trace) in &targets {
-                    if destination.is_none() && !pending.contains_key(id) {
+                    if (destination.is_none() || all_tabs) && !pending.contains_key(id) {
                         continue;
                     }
-                    let result = self
-                        .tabs
-                        .get_mut(id)
-                        .expect("close target exists")
-                        .save(destination);
+                    let document = self.tabs.get_mut(id).expect("close target exists");
+                    let result = document.save(destination);
+                    document.close_trace(trace, resolution, outcome(&result));
                     record_target(trace, *id, ShellAction::SaveClose, outcome(&result));
                     result.map_err(|error| format!("Tab {id}: {error}"))?;
                 }
@@ -488,6 +516,7 @@ impl Session {
                 for (id, trace) in &targets {
                     if pending.contains_key(id) {
                         record_target(trace, *id, ShellAction::DiscardClose, Disposition::Applied);
+                        self.tabs[id].close_trace(trace, resolution, Disposition::Applied);
                     }
                 }
             }
