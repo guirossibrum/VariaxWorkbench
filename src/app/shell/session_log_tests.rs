@@ -795,9 +795,12 @@ fn deferred_variax_open_keeps_the_shell_operation_when_its_picker_is_discarded()
     drop(guard);
     let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
     let shell = shell_records(&text);
-    assert_eq!(shell.len(), 1, "{text}");
+    assert_eq!(shell.len(), 2, "{text}");
     assert_eq!(shell[0]["action"]["id"], "open_in_editor");
-    assert_eq!(shell[0]["disposition"], "accepted");
+    assert_eq!(shell[0]["disposition"], "queued");
+    assert_eq!(shell[1]["action"]["id"], "open_in_editor");
+    assert_eq!(shell[1]["disposition"], "cancelled");
+    assert_eq!(shell[0]["operation"], shell[1]["operation"]);
     let family: Vec<_> = text
         .lines()
         .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
