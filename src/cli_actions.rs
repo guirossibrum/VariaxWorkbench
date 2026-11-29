@@ -15,6 +15,8 @@ use crate::rig::{Operation, ProductProfile};
 #[derive(Clone, Copy)]
 enum Split {
     OfflineFile,
+    PodxtSession,
+    Hd500xSession,
     Shell,
     RigCheckReal,
     DeviceReads,
@@ -28,6 +30,8 @@ impl Split {
     const fn anchor(self) -> &'static str {
         match self {
             Self::OfflineFile => "offline-files-and-libraries",
+            Self::PodxtSession => "podxt-offline-session-adoption",
+            Self::Hd500xSession => "hd500x-offline-session-adoption",
             Self::Shell => "shell-and-diagnostics",
             Self::RigCheckReal => "rig-check-real-continuation",
             Self::DeviceReads => "device-reads",

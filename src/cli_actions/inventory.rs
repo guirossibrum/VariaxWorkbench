@@ -42,11 +42,6 @@ macro_rules! gui_inventory {
     };
 }
 
-const PENDING_SHELL_CLOSE: Coverage = Coverage::Pending {
-    issue: 347,
-    split: Split::Shell,
-};
-
 // Launcher actions without a session-log control ID.
 const DESKTOP_METADATA: &[(&str, Coverage)] = &[
     ("Atomic file copy", workbench(W::FileCopy)),
@@ -63,15 +58,9 @@ const DESKTOP_METADATA: &[(&str, Coverage)] = &[
     ),
 ];
 
-const PODXT_SESSION_PENDING: Coverage = Coverage::Pending {
-    issue: 351,
-    split: Split::OfflineFile,
-};
+const PODXT_SESSION_PENDING: Coverage = Split::PodxtSession.pending();
 
-const HD500X_SESSION_PENDING: Coverage = Coverage::Pending {
-    issue: 351,
-    split: Split::OfflineFile,
-};
+const HD500X_SESSION_PENDING: Coverage = Split::Hd500xSession.pending();
 
 gui_inventory! {
     Control {
@@ -110,7 +99,7 @@ gui_inventory! {
         Recording,
         ShellCommand,
       ];
-      PENDING_SHELL_CLOSE => [
+      workbench(W::Session) => [
         ShellCloseTab,
       ];
       workbench(W::HdInspect) => [Hd500xEditor,];
@@ -134,7 +123,7 @@ gui_inventory! {
       ];
     }
     ShellAction {
-      Split::OfflineFile.pending() => [
+      workbench(W::Session) => [
         OpenInEditor,
         OpenFile,
         Save,
@@ -143,11 +132,8 @@ gui_inventory! {
         Undo,
         Redo,
         NewOfflineTab,
-        EditOffline,
-        OpenOfflineEditor,
-      ];
-      PENDING_SHELL_CLOSE => [
         Quit,
+        SelectTab,
         CloseTab,
         CancelClose,
         CloseAffectedTab,
@@ -156,7 +142,8 @@ gui_inventory! {
       ];
       Split::Shell.pending() => [
         Home,
-        SelectTab,
+        EditOffline,
+        OpenOfflineEditor,
         OfflineMenu,
         ToolsMenu,
         OpenRecording,
@@ -508,6 +495,11 @@ gui_inventory! {
       workbench(W::HdChoice) => [Type8, Type9, Type10, Type11, Type12, Type13, Type19,];
     }
     EditorAction {
+      workbench(W::Session) => [
+        OfflineEdit,
+        OfflineInspect,
+        Transfer,
+      ];
       VARIAX_FILES => [
         Command,
         PickerAdmission,
@@ -518,7 +510,6 @@ gui_inventory! {
         Inspector,
         FrontPickup,
         SlotCommand,
-        Transfer,
         PickupPosition,
         TuningSelection,
         TuningShifts,
@@ -555,6 +546,12 @@ gui_inventory! {
       ];
     }
     VariaxCommand {
+      workbench(W::Session) => [
+        Undo,
+        Redo,
+        CopySlot,
+        PasteSlot,
+      ];
       Split::Shell.pending() => [
         Preferences,
         OpenArtworkFolder,
@@ -568,11 +565,6 @@ gui_inventory! {
         OpenLibraryBackup,
         ConvertLibraryBackup,
         OpenDownloadedLibrary,
-        RevertSlot,
-        Undo,
-        Redo,
-        CopySlot,
-        PasteSlot,
         ExportHtml,
         ReturnToLibrary,
         OpenNewFileMenu,
@@ -614,6 +606,7 @@ gui_inventory! {
       ];
       Split::DeviceReads.pending() => [
         ReadUnmodified,
+        RevertSlot,
         OpenGuitarMenu,
         GetEditBuffer,
         Download,
@@ -627,10 +620,12 @@ gui_inventory! {
       ];
     }
     VariaxDialog {
-      VARIAX_FILES => [
+      workbench(W::Session) => [
         UnsavedChanges,
-        NewModelCollision,
         SlotTransfer,
+      ];
+      VARIAX_FILES => [
+        NewModelCollision,
         PickupPositions,
         TuningPresets,
       ];
@@ -706,14 +701,14 @@ gui_inventory! {
       ];
     }
     VariaxTransfer {
-      VARIAX_FILES => [
+      workbench(W::Session) => [
         Copy,
         Paste,
         Swap,
       ];
     }
     VariaxTransferBuffer {
-      VARIAX_FILES => [
+      workbench(W::Session) => [
         ModelClipboard,
         ModelSwap,
         BankClipboard,

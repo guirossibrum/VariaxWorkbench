@@ -61,6 +61,7 @@ command_specs! { WorkbenchCommand {
     Gui => ["gui"], "[OPTIONS]", "Launch the desktop app (requires the gui feature)", Workbench;
     Help => ["help"], "", "Show this help (also -h and --help)", Workbench;
     Version => ["version"], "", "Print the Workbench version and build (also --version)", Workbench;
+    Session => ["session"], "[SCRIPT]", "Run an offline tabbed editor session from stdin or a script", Workbench;
     Coverage => ["coverage"], "", "Print the CLI action coverage inventory as Markdown", Workbench;
     PresetInspect => ["preset", "inspect"], "FILE", "Show an offline preset's family, name and metadata", Preset;
     PresetRename => ["preset", "rename"], "INPUT OUTPUT NAME", "Save a renamed preset copy to a new file", Preset;

@@ -86,7 +86,9 @@ fn reports_version_build_and_registry_help_in_core_and_gui_profiles() {
         "DiscardClose",
         "SaveClose",
     ] {
-        assert!(inventory.contains(&format!("`ShellAction::{action}` | Pending · [#347]")));
+        assert!(inventory.contains(&format!(
+            "`ShellAction::{action}` | Implemented · `session`"
+        )));
     }
 }
 

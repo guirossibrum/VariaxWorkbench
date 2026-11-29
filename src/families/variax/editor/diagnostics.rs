@@ -1,7 +1,6 @@
 pub(super) use variax_workbench::session_log::{
     Command, Decision, Dialog, Disposition, EditorAction, Endpoint, HelpLink, Inspector,
-    NumericGesture, Operation, PickerStage, Position, TextField, Transfer, TransferBuffer,
-    WidgetInput,
+    NumericGesture, Operation, PickerStage, Position, TextField, Transfer, WidgetInput,
 };
 #[cfg(feature = "usb")]
 pub(super) use variax_workbench::session_log::{LiveStage, RecallFallback};

@@ -703,10 +703,8 @@ impl VariaxEditor {
                 Some(pending) => pending.destination(&path)?,
                 None => path,
             };
-            let path = slot_files::with_file_extension(path, document.extension());
-            document.save_copy(&path)?;
-            document.source = path.clone();
-            Ok(path)
+            document.save_as(&path)?;
+            Ok(document.source.clone())
         })();
         match result {
             Ok(path) => {
@@ -1718,36 +1716,6 @@ pub(super) enum OpenDestination {
     EditBuffer,
 }
 
-fn document_pending_changes(document: &EditorDocument) -> crate::editor::tabs::PendingChanges {
-    let mut pending = Vec::new();
-    if !document.is_dirty() && !document.has_pending_slot_pastes() {
-        return pending;
-    }
-    if let Some(banks) = document.banks() {
-        for (bank, entry) in banks.iter().enumerate() {
-            if document.bank_name_is_dirty(bank) {
-                pending.push(format!("Bank {} name: {}", bank + 1, entry.name));
-            }
-            for (slot, preset) in entry.presets().iter().enumerate() {
-                if document.slot_has_unsaved_changes(bank, slot) {
-                    pending.push(format!(
-                        "Position {}-{}: {}",
-                        bank + 1,
-                        slot + 1,
-                        preset.name()
-                    ));
-                }
-            }
-        }
-        if document.bundle_layout_is_dirty() {
-            pending.push("Variax bank or collection layout".into());
-        }
-    } else if document.is_dirty() {
-        pending.push(format!("Variax model: {}", document.preset().name()));
-    }
-    pending
-}
-
 impl FamilyTab for VariaxEditor {
     fn show(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>) {
         self.guitar_workspace(services, ui);
@@ -1756,10 +1724,12 @@ impl FamilyTab for VariaxEditor {
         let mut summary = self
             .document
             .as_ref()
-            .map_or_else(Vec::new, document_pending_changes);
+            .map_or_else(Vec::new, EditorDocument::pending_changes);
         if let Some(parked) = &self.parked_library {
             summary.extend(
-                document_pending_changes(&parked.document)
+                parked
+                    .document
+                    .pending_changes()
                     .into_iter()
                     .map(|item| format!("Library · {item}")),
             );

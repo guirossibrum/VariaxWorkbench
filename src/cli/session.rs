@@ -1,0 +1,561 @@
+mod variax;
+
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    fmt::Write as _,
+    io::{self, BufRead, BufReader, Write},
+    path::Path,
+};
+use variax_workbench::{
+    cli_actions::WorkbenchCommand,
+    document::save_new,
+    open_regular_file,
+    session_log::{
+        self, Control, Disposition, Endpoint, Operation, ShellAction, ShellInput, UiAction,
+    },
+};
+
+const HELP: &str = "One UTF-8 command per line. Use quotes for spaces and # for comments.
+Paths are relative to the working directory. Use single quotes around Windows paths.
+
+  open FAMILY FILE                      Open a new tab
+  new FAMILY KIND FILE [OPTIONS]        Create and open a new file
+  tab [ID]                              List tabs or select one
+  save --confirm                        Save to the active tab's source
+  save-as FILE                          Save to a new path and adopt it
+  undo | redo                           Use the active tab's history
+  close [--cancel | --discard --confirm | --save --confirm | --save-as FILE]
+  quit  [--cancel | --discard --confirm | --save --confirm]
+  help
+
+Close affects the active tab. Quit checks every tab. With pending changes,
+use the listed evidence to decide how to save or explicitly discard them.
+For different decisions per tab, use tab ID and close on each affected tab.
+Dirty EOF is an error and reports the location of private recovery copies.
+";
+
+trait Document {
+    fn family(&self) -> Family;
+    fn source(&self) -> &Path;
+    fn pending_changes(&self) -> Vec<String>;
+    fn save(&mut self, destination: Option<&Path>) -> Result<(), String>;
+    fn history(&mut self, redo: bool) -> Disposition;
+    fn recovery(&self) -> (&str, &[u8]);
+    fn command(&mut self, words: &[String], operation: &Operation) -> Result<String, String>;
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Family {
+    Variax,
+}
+
+impl Family {
+    fn find(id: &str) -> Result<Self, String> {
+        match id {
+            "variax" => Ok(Self::Variax),
+            _ => Err(format!(
+                "Family {id:?} is unavailable in offline sessions. Use variax."
+            )),
+        }
+    }
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::Variax => "variax",
+        }
+    }
+
+    fn endpoint(self) -> Endpoint {
+        match self {
+            Self::Variax => Endpoint::Variax,
+        }
+    }
+
+    fn open(self, path: &Path) -> Result<Box<dyn Document>, String> {
+        match self {
+            Self::Variax => variax::open(path),
+        }
+    }
+
+    fn create(self, kind: &str, path: &Path, options: &[String]) -> Result<(), String> {
+        match self {
+            Self::Variax => variax::create(kind, path, options),
+        }
+    }
+}
+
+pub(super) fn run(args: &[OsString]) -> Result<(), String> {
+    match args {
+        [help] if help == "--help" || help == "-h" => {
+            println!(
+                "Usage: variax-workbench {}\n\n{HELP}\n{}",
+                WorkbenchCommand::Session.spec().usage(),
+                variax::HELP
+            );
+            return Ok(());
+        }
+        [] | [_] => {}
+        _ => return Err("Usage: variax-workbench session [SCRIPT]".into()),
+    }
+    let input = args
+        .first()
+        .map(|path| {
+            open_regular_file(Path::new(path))
+                .map(BufReader::new)
+                .map_err(|error| format!("Cannot open session script {path:?}: {error}"))
+        })
+        .transpose()?;
+    let _log = session_log::start(session_log::default_data_root());
+    let mut session = Session::default();
+    let operation = Operation::begin(Endpoint::Workbench);
+    let output = io::stdout().lock();
+    let errors = io::stderr().lock();
+    let result = if let Some(input) = input {
+        session.run(input, output, errors, &operation)
+    } else {
+        session.run(io::stdin().lock(), output, errors, &operation)
+    };
+    operation.finished(result.is_ok());
+    result
+}
+
+type TabId = u64;
+
+#[derive(Default)]
+struct Session {
+    tabs: BTreeMap<TabId, Box<dyn Document>>,
+    active: Option<TabId>,
+    last_id: TabId,
+}
+
+#[derive(Clone, Copy)]
+enum Resolution<'a> {
+    Report,
+    Cancel,
+    Discard,
+    Save(Option<&'a Path>),
+}
+
+impl<'a> Resolution<'a> {
+    fn parse(args: &'a [String], all_tabs: bool) -> Result<Self, String> {
+        match args {
+            [] => Ok(Self::Report),
+            [option] if option == "--cancel" => Ok(Self::Cancel),
+            [option, confirm] if option == "--discard" && confirm == "--confirm" => Ok(Self::Discard),
+            [option, confirm] if option == "--save" && confirm == "--confirm" => Ok(Self::Save(None)),
+            [option, path] if option == "--save-as" && !all_tabs => {
+                Ok(Self::Save(Some(output_path(path)?)))
+            }
+            _ => Err("Use --cancel, --discard --confirm or --save --confirm. Close also accepts --save-as FILE.".into()),
+        }
+    }
+}
+
+pub(super) fn output_path(value: &str) -> Result<&Path, String> {
+    if value.is_empty() || value.starts_with("--") {
+        return Err("Expected an output path. Use ./ for filenames starting with --.".into());
+    }
+    Ok(Path::new(value))
+}
+
+fn record_shell(operation: &Operation, id: ShellAction, disposition: Disposition) {
+    operation.ui(
+        Control::ShellCommand,
+        UiAction::ShellCommand {
+            id,
+            input: ShellInput::Cli,
+        },
+        disposition,
+    );
+}
+
+fn record_target(operation: &Operation, tab: TabId, id: ShellAction, disposition: Disposition) {
+    operation.ui(
+        Control::ShellCommand,
+        UiAction::ShellCloseTab { id, tab },
+        disposition,
+    );
+}
+
+fn outcome<T>(result: &Result<T, String>) -> Disposition {
+    if result.is_ok() {
+        Disposition::Applied
+    } else {
+        Disposition::Failed
+    }
+}
+
+impl Session {
+    fn run(
+        &mut self,
+        input: impl BufRead,
+        mut output: impl Write,
+        mut errors: impl Write,
+        operation: &Operation,
+    ) -> Result<(), String> {
+        let mut failures = 0;
+        let mut input_error = None;
+        for (index, line) in input.lines().enumerate() {
+            let line = match line {
+                Ok(line) => line,
+                Err(error) => {
+                    input_error = Some(format!(
+                        "Cannot read command on line {}: {error}",
+                        index + 1
+                    ));
+                    break;
+                }
+            };
+            let words = shlex::split(&line);
+            if matches!(&words, Some(words) if words.is_empty()) {
+                continue;
+            }
+            let command = operation.child(Endpoint::Workbench);
+            let mut quit = false;
+            let result = match words {
+                Some(words) => self.command(&words, &command, &mut quit),
+                None => Err("Invalid quoting or trailing escape.".into()),
+            };
+            command.finished(result.is_ok());
+            let displayed = match result {
+                Ok(text) => output
+                    .write_all(text.as_bytes())
+                    .and_then(|()| output.flush()),
+                Err(error) => {
+                    failures += 1;
+                    writeln!(errors, "Line {}: {error}", index + 1)
+                }
+            };
+            if let Err(error) = displayed {
+                input_error = Some(format!("Cannot display the session result: {error}"));
+                break;
+            }
+            if quit {
+                return finish(failures);
+            }
+        }
+
+        let final_check = operation.child(Endpoint::Workbench);
+        let pending = self.pending(&self.tabs.keys().copied().collect::<Vec<_>>());
+        record_shell(
+            &final_check,
+            ShellAction::Quit,
+            if pending.is_empty() {
+                Disposition::Applied
+            } else {
+                Disposition::Blocked
+            },
+        );
+        final_check.finished(pending.is_empty() && input_error.is_none());
+        if !pending.is_empty() {
+            return Err(format!(
+                "{}\n{}\n{}",
+                input_error.as_deref().unwrap_or("End of input."),
+                Self::describe_pending(&pending),
+                self.recover(&pending)
+            ));
+        }
+        input_error.map_or_else(|| finish(failures), Err)
+    }
+
+    fn command(
+        &mut self,
+        words: &[String],
+        operation: &Operation,
+        quit: &mut bool,
+    ) -> Result<String, String> {
+        let args = &words[1..];
+        match (words[0].as_str(), args) {
+            ("help", []) => {
+                record_shell(operation, ShellAction::Help, Disposition::Applied);
+                Ok(format!("{HELP}\n{}\n", variax::HELP))
+            }
+            ("open", [family, path]) => self.open(family, Path::new(path), None, operation),
+            ("new", [family, kind, path, options @ ..]) => {
+                self.open(family, output_path(path)?, Some((kind, options)), operation)
+            }
+            ("tab", []) => {
+                record_shell(operation, ShellAction::SelectTab, Disposition::NoOp);
+                Ok(self.list_tabs())
+            }
+            ("tab", [id]) => self.select_tab(id, operation),
+            ("save", [flag]) if flag == "--confirm" => self.save(None, operation),
+            ("save", _) => Err("Save requires --confirm.".into()),
+            ("save-as", [path]) => self.save(Some(output_path(path)?), operation),
+            ("undo", []) => self.history(false, operation),
+            ("redo", []) => self.history(true, operation),
+            ("close", _) => self.close(false, args, operation),
+            ("quit", _) => {
+                let result = self.close(true, args, operation);
+                *quit = result.is_ok() && self.tabs.is_empty() && args != ["--cancel"];
+                result
+            }
+            (family, _) => {
+                let family = Family::find(family).map_err(|_| {
+                    "Unknown session command. Enter help for the command list.".to_string()
+                })?;
+                let document = self.active_document()?;
+                if family != document.family() {
+                    return Err("Select a tab of the requested family first.".into());
+                }
+                let operation = operation.child(family.endpoint());
+                let result = document.command(args, &operation);
+                operation.finished(result.is_ok());
+                result
+            }
+        }
+    }
+
+    fn open(
+        &mut self,
+        family: &str,
+        path: &Path,
+        new: Option<(&str, &[String])>,
+        operation: &Operation,
+    ) -> Result<String, String> {
+        let action = if new.is_some() {
+            ShellAction::NewOfflineTab
+        } else {
+            ShellAction::OpenFile
+        };
+        let family = Family::find(family)?;
+        let operation = operation.child(family.endpoint());
+        let result = (|| {
+            if let Some((kind, options)) = new {
+                family.create(kind, path, options)?;
+            }
+            let document = family.open(path)?;
+            self.last_id += 1;
+            self.tabs.insert(self.last_id, document);
+            self.active = Some(self.last_id);
+            Ok(format!(
+                "Opened tab {} ({}) {path:?}\n",
+                self.last_id,
+                family.id()
+            ))
+        })();
+        record_shell(&operation, action, outcome(&result));
+        result
+    }
+
+    fn list_tabs(&self) -> String {
+        let mut output = String::new();
+        for (&id, document) in &self.tabs {
+            let active = if self.active == Some(id) { ">" } else { " " };
+            let dirty = if document.pending_changes().is_empty() {
+                " "
+            } else {
+                "*"
+            };
+            writeln!(
+                output,
+                "{active}{dirty} {id} {} {:?}",
+                document.family().id(),
+                document.source()
+            )
+            .unwrap();
+        }
+        output
+    }
+
+    fn select_tab(&mut self, id: &str, operation: &Operation) -> Result<String, String> {
+        let id = id.parse::<TabId>().map_err(|_| "Expected a tab ID.")?;
+        let result = if self.tabs.contains_key(&id) {
+            self.active = Some(id);
+            Ok(self.list_tabs())
+        } else {
+            Err(format!("Tab {id} is closed or unknown."))
+        };
+        record_shell(operation, ShellAction::SelectTab, outcome(&result));
+        result
+    }
+
+    fn active_document(&mut self) -> Result<&mut dyn Document, String> {
+        let id = self.active.ok_or("Open a document first.")?;
+        Ok(self.tabs.get_mut(&id).expect("active tab exists").as_mut())
+    }
+
+    fn save(
+        &mut self,
+        destination: Option<&Path>,
+        operation: &Operation,
+    ) -> Result<String, String> {
+        let action = if destination.is_some() {
+            ShellAction::SaveAs
+        } else {
+            ShellAction::Save
+        };
+        let document = self.active_document()?;
+        let result = document.save(destination);
+        record_shell(
+            &operation.child(document.family().endpoint()),
+            action,
+            outcome(&result),
+        );
+        result.map(|()| format!("Saved {:?}\n", document.source()))
+    }
+
+    fn history(&mut self, redo: bool, operation: &Operation) -> Result<String, String> {
+        let document = self.active_document()?;
+        let action = if redo {
+            ShellAction::Redo
+        } else {
+            ShellAction::Undo
+        };
+        let disposition = document.history(redo);
+        record_shell(
+            &operation.child(document.family().endpoint()),
+            action,
+            disposition,
+        );
+        Ok(match (redo, disposition) {
+            (true, Disposition::NoOp) => "Nothing to redo.\n",
+            (false, Disposition::NoOp) => "Nothing to undo.\n",
+            (true, _) => "Redo applied.\n",
+            (false, _) => "Undo applied.\n",
+        }
+        .into())
+    }
+
+    fn close(
+        &mut self,
+        all_tabs: bool,
+        args: &[String],
+        operation: &Operation,
+    ) -> Result<String, String> {
+        let action = if all_tabs {
+            ShellAction::Quit
+        } else {
+            ShellAction::CloseTab
+        };
+        record_shell(operation, action, Disposition::Accepted);
+        let ids: Vec<_> = if all_tabs {
+            self.tabs.keys().copied().collect()
+        } else {
+            vec![self.active.ok_or("Open a document first.")?]
+        };
+        let targets: Vec<_> = ids
+            .iter()
+            .map(|id| (*id, operation.child(self.tabs[id].family().endpoint())))
+            .collect();
+        for (id, trace) in &targets {
+            record_target(
+                trace,
+                *id,
+                ShellAction::CloseAffectedTab,
+                Disposition::Accepted,
+            );
+        }
+        let resolution = Resolution::parse(args, all_tabs).inspect_err(|_| {
+            record_shell(operation, action, Disposition::Blocked);
+        })?;
+        if let Resolution::Cancel = resolution {
+            record_shell(operation, ShellAction::CancelClose, Disposition::Cancelled);
+            return Ok(if all_tabs {
+                "Quit cancelled.\n"
+            } else {
+                "Close cancelled.\n"
+            }
+            .into());
+        }
+        let pending = self.pending(&ids);
+        match resolution {
+            Resolution::Report if !pending.is_empty() => {
+                record_shell(operation, action, Disposition::Blocked);
+                return Err(Self::describe_pending(&pending));
+            }
+            Resolution::Save(destination) => {
+                for (id, trace) in &targets {
+                    if destination.is_none() && !pending.contains_key(id) {
+                        continue;
+                    }
+                    let result = self
+                        .tabs
+                        .get_mut(id)
+                        .expect("close target exists")
+                        .save(destination);
+                    record_target(trace, *id, ShellAction::SaveClose, outcome(&result));
+                    result.map_err(|error| format!("Tab {id}: {error}"))?;
+                }
+                let pending = self.pending(&ids);
+                if !pending.is_empty() {
+                    record_shell(operation, action, Disposition::Blocked);
+                    return Err(Self::describe_pending(&pending));
+                }
+            }
+            Resolution::Discard => {
+                for (id, trace) in &targets {
+                    if pending.contains_key(id) {
+                        record_target(trace, *id, ShellAction::DiscardClose, Disposition::Applied);
+                    }
+                }
+            }
+            _ => {}
+        }
+        for id in &ids {
+            self.tabs.remove(id);
+        }
+        self.active = self.tabs.last_key_value().map(|(&id, _)| id);
+        record_shell(operation, action, Disposition::Applied);
+        Ok(if all_tabs {
+            "Session closed.\n".into()
+        } else {
+            format!("Closed tab {}.\n", ids[0])
+        })
+    }
+
+    fn pending(&self, ids: &[TabId]) -> BTreeMap<TabId, Vec<String>> {
+        ids.iter()
+            .filter_map(|id| {
+                let items = self.tabs[id].pending_changes();
+                (!items.is_empty()).then_some((*id, items))
+            })
+            .collect()
+    }
+
+    fn describe_pending(pending: &BTreeMap<TabId, Vec<String>>) -> String {
+        let mut description = String::from("Unsaved changes require a Save or confirmed Discard.");
+        for (id, items) in pending {
+            for item in items {
+                write!(description, "\n  Tab {id}: {item:?}").unwrap();
+            }
+        }
+        description
+    }
+
+    fn recover(&self, pending: &BTreeMap<TabId, Vec<String>>) -> String {
+        let directory = match tempfile::Builder::new()
+            .prefix("variax-workbench-recovery-")
+            .tempdir()
+        {
+            Ok(directory) => directory,
+            Err(error) => return format!("Cannot create the private recovery directory: {error}"),
+        };
+        let mut report = String::new();
+        let mut saved = false;
+        for id in pending.keys() {
+            let (extension, bytes) = self.tabs[id].recovery();
+            let path = directory.path().join(format!("tab-{id}.{extension}"));
+            match save_new(&path, bytes) {
+                Ok(()) => {
+                    saved = true;
+                    writeln!(report, "Recovered tab {id} to {path:?}").unwrap();
+                }
+                Err(error) => writeln!(report, "Cannot recover tab {id}: {error}").unwrap(),
+            }
+        }
+        if saved {
+            let _ = directory.keep();
+        }
+        report
+    }
+}
+
+fn finish(failures: usize) -> Result<(), String> {
+    if failures == 0 {
+        Ok(())
+    } else {
+        Err(format!("{failures} session command(s) failed."))
+    }
+}

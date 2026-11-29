@@ -76,8 +76,6 @@ arguments to exit without opening the inputs. Existing scripts that use
 
 Pending Variax file actions remain on #344 until these next children are filed:
 
-- **Variax document session workflows** for undo/redo, revert, dirty-document
-  decisions, and model and bank clipboard/swap.
 - **Variax tuning and pickup workflows** for saved tuning presets, multi-string
   operations, pickup-position presets, and editor selections and preferences.
 - **Variax library import and export** for opening or converting verified
@@ -109,10 +107,8 @@ Each invocation opens the input and validates it afresh. Every output path
 must be new. Pass `--cancel` alone after any subcommand to cancel before
 opening the input.
 
-HD500X will adopt the shared CLI session from
-[#351](https://github.com/guirossibrum/VariaxWorkbench/issues/351). This covers retaining multiple staged choices and dirty entries across actions,
-the close dialog's Save and Close, Discard Unsaved and Keep Editing decisions,
-and retained menu and panel state.
+[HD500X offline session adoption](#hd500x-offline-session-adoption) tracks
+the remaining stateful editor workflows.
 
 #### PODxt Live files and libraries (#345)
 
@@ -140,12 +136,86 @@ The PODxt editor's Save Copy policy applies to CLI writes. Use `--cancel` as
 the output argument to cancel before input is opened. Removal and EQ reset
 require `--confirm`.
 
-PODxt adoption of the shared CLI session is tracked in
-[#351](https://github.com/guirossibrum/VariaxWorkbench/issues/351). It covers
-undo, redo, swap settings, and open and close decisions for an active draft.
+[PODxt offline session adoption](#podxt-offline-session-adoption) tracks
+stateful file history, swap settings and draft decisions.
 The imported backup commands take a directory per invocation. Persistence
 of the selected startup library remains on
 [#345](https://github.com/guirossibrum/VariaxWorkbench/issues/345).
+
+### Offline editor sessions
+
+Run `variax-workbench session` to read commands from stdin, or
+`variax-workbench session FILE` to run a UTF-8 script. Get the full list from
+`variax-workbench session --help` or `help` within a session.
+[#351](https://github.com/guirossibrum/VariaxWorkbench/issues/351) adds
+the shared session and its first family, Variax.
+
+```text
+# Example session script
+open variax "my library.l6c"
+variax edit --slot 1 0 --name Studio
+variax copy model
+variax select 2 1
+variax paste model --confirm
+undo
+redo
+close --save-as "studio library.l6c"
+quit
+```
+
+Each line is one command. Quote spaces and use single quotes around Windows
+paths. The CLI does no shell expansion. Relative paths are resolved against
+the process working directory. `open` and `new` select the new tab. Use `tab`
+to list tab IDs and dirty markers and `tab ID` to select a tab. Variax
+selection, history and the model, bank, model-swap and bank-swap buffers
+belong to each document. Use one `variax edit` option per line.
+
+Session tokenization uses `shlex::split`, pinned to `=2.0.1` and recorded
+in both Cargo lockfiles. It handles quoting, escapes, comments and malformed
+input consistently on Linux, macOS and Windows. The tokenizer is pure Rust
+with no dependencies or native build tools. Workbench passes its tokens
+directly to the command parser. The upstream changelog records tokenizer
+fixes and maintenance releases, including the 2.0.1 documentation build
+fix. Review the changelog and run the session fixtures before changing the
+pin. If upstream maintenance stops, replace the single call with a local
+tokenizer and preserve the command grammar with cases for quoted paths,
+empty arguments, escapes, comments and malformed input.
+
+`close` targets the active tab. `quit` checks every open tab. Both report
+which changes would be lost, and leave the tabs available for further
+commands. Use `--cancel` to keep editing, `--discard --confirm` to discard,
+or `--save --confirm` to save pending edits. For Quit, the saves run in tab
+order and a failure keeps every tab open, including earlier tabs whose
+saves succeeded. `close --save-as FILE` saves to a new path before closing.
+You can also select individual tabs to use `save-as FILE`, then retry Quit.
+Save As appends the document extension when needed and adopts the new path.
+In-place Save shares the Variax editor's protected-path and external-change
+checks.
+
+A rejected command reports its line and the session accepts later commands,
+so a script can resolve a refusal. The invocation exits unsuccessfully if
+any command failed. Explicit Quit ends the script once resolved. Clean EOF
+needs no decision. Dirty EOF reports the pending items and exits
+unsuccessfully. The session attempts to preserve each dirty document in an
+ordinary recovery file under a new private system temporary directory and
+prints the path or the recovery failure. Open those copies to recover the
+file edits. A reopened copy starts a new history and clipboard. The session
+log contains typed outcomes and no recovery paths
+or file contents.
+
+### PODxt offline session adoption
+
+Proposed child of #351. Adopt the shared session with PODxt file history,
+swap/clipboard, and pending file, locker and text-draft decisions. Track these rows on [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316)
+until the child is filed.
+
+### HD500X offline session adoption
+
+Proposed child of #351. Adopt the shared session with multiple staged
+choices, dirty library entries and their close decisions, and retained
+editor state. Track these rows on
+[#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316) until the
+child is filed.
 
 ### Shell and diagnostics
 
@@ -172,13 +242,9 @@ use the desktop Diagnostics export so the writer can take the snapshot.
 CLI export publishes a new copy atomically and refuses existing destinations.
 Canceling leaves the filesystem untouched.
 
-Stateful editor close and quit decisions remain on
-[#347](https://github.com/guirossibrum/VariaxWorkbench/issues/347). The current
-CLI runs one operation per invocation and has no open editor tabs or pending
-drafts. A focused follow-up should reuse the GUI's dirty-item checks and family
-save paths in a scriptable editor session. It should cover Keep editing,
-explicit discard confirmation, Save and Save As, and Quit across affected tabs.
-Recording simulation and report tools can follow as separate bounded work.
+[Offline editor sessions](#offline-editor-sessions) cover tab close and Quit
+decisions. Recording simulation and report tools can follow as separate
+bounded work.
 
 ### Rig Check
 

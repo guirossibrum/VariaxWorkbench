@@ -5,6 +5,7 @@ mod legacy;
 mod podxt;
 mod preset;
 mod rig_check;
+mod session;
 mod variax;
 
 use std::{ffi::OsString, path::Path};
@@ -122,6 +123,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 Ok(())
             }
             (W::Help, _) => legacy::run(None, args),
+            (W::Session, _) => session::run(values),
             (W::Coverage, []) => {
                 print!("{}", cli_actions::inventory_markdown());
                 Ok(())
