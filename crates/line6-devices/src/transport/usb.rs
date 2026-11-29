@@ -400,7 +400,7 @@ pub fn variax_driver_binding(path: &str, address: u8) -> Result<VariaxDriverBind
     crate::family::variax::driver::linux::check(std::path::Path::new("/"), path, address)
 }
 
-/// Claim and release a still-unbound Variax interface after explicit consent.
+/// Claim and release a still-unbound Variax interface when recovery is authorized.
 /// Recovery never detaches a driver or sends device messages. The caller
 /// retains the rig lock through checked release and driver return.
 #[cfg(target_os = "linux")]

@@ -536,6 +536,10 @@ impl eframe::App for Workbench {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        #[cfg(all(feature = "usb", target_os = "linux"))]
+        if !self.permit_close {
+            self.release_variax_on_exit();
+        }
         if self.permit_close
             && let Some(window) = &self.window_preferences
             && let Err(error) = window.save()

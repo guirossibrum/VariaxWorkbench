@@ -528,7 +528,7 @@ impl Workbench {
             let identity_busy = self
                 .detection
                 .as_mut()
-                .is_some_and(DetectionService::cancel_for_quit);
+                .is_some_and(DetectionService::cancel_identity_for_quit);
             let check_busy = self.close_running_device_check();
             let was_waiting = self.waiting_for_hardware;
             self.waiting_for_hardware =
@@ -600,7 +600,11 @@ impl Workbench {
             if tab.is_none_or(|id| id == entry.id) {
                 entry.closing = true;
                 entry.close_started = Some(Instant::now());
-                entry.editor.begin_close();
+                if tab.is_some() {
+                    entry.editor.begin_close();
+                } else {
+                    entry.editor.begin_quit();
+                }
             }
         }
         self.poll_close_release(ctx);
@@ -609,7 +613,13 @@ impl Workbench {
     fn poll_close_release(&mut self, ctx: &egui::Context) {
         use std::task::Poll;
 
-        let mut pending = false;
+        // Stop the paired parent after its guitar editor has requested release,
+        // and keep both alive until their checked releases have returned.
+        let mut pending = matches!(self.close_request, Some(CloseRequest::ReleaseQuit))
+            && self
+                .detection
+                .as_mut()
+                .is_some_and(DetectionService::cancel_for_quit);
         for entry in &mut self.tabs.entries {
             let Some(start) = entry.close_started else {
                 continue;
@@ -665,6 +675,19 @@ impl Workbench {
             }
             _ => {}
         }
+    }
+
+    #[cfg(all(feature = "usb", target_os = "linux"))]
+    pub(super) fn release_variax_on_exit(&mut self) {
+        // The OS can end the event loop without going through the window close
+        // command. Keep the session log alive while both owners are joined.
+        for entry in &mut self.tabs.entries {
+            if entry.family.info().id == "variax" {
+                entry.editor.begin_quit();
+            }
+        }
+        drop(self.detection.take());
+        drop(std::mem::take(&mut self.tabs));
     }
 
     pub(super) fn request_close(&mut self, ctx: &egui::Context) {

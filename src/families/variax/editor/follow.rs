@@ -90,21 +90,11 @@ enum ListenEnd {
     IdentityMiss(line6_devices::family::variax::FollowIdentityMiss),
 }
 
-#[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
 type Source = fn(
     &Attachment,
     &AtomicBool,
     &AtomicBool,
-    &mut dyn FnMut(),
-    &mut dyn FnMut(FollowUpdate, Instant),
-) -> Result<ListenEnd, String>;
-
-#[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
-type Source = fn(
-    &Attachment,
-    &AtomicBool,
-    &AtomicBool,
-    &super::held::Held,
+    &WorkerConnection,
     &mut dyn FnMut(),
     &mut dyn FnMut(FollowUpdate, Instant),
 ) -> Result<ListenEnd, String>;
@@ -150,6 +140,57 @@ impl ObservedSlot {
     }
 }
 
+/// Follow and the held editor commands share one interface and release owner.
+struct WorkerConnection {
+    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+    held: Arc<super::held::Held>,
+    #[cfg(test)]
+    held_fixture: bool,
+    reason: Mutex<Option<ConnectionReason>>,
+    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+    trace: Operation,
+    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+    route: line6_devices::session::RouteClass,
+}
+
+impl WorkerConnection {
+    fn stopping(&self, reason: ConnectionReason) {
+        self.reason
+            .lock()
+            .expect("Variax release reason")
+            .get_or_insert(reason);
+    }
+
+    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+    fn finish_interface(
+        &self,
+        fallback: ConnectionReason,
+        finish: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let reason = self
+            .reason
+            .lock()
+            .expect("Variax release reason")
+            .unwrap_or(fallback);
+        let record = |outcome| {
+            self.trace.connection_reason(
+                self.route.into(),
+                ConnectionStage::Release,
+                outcome,
+                reason,
+            )
+        };
+        record(ConnectionOutcome::Started);
+        let result = finish();
+        record(if result.is_ok() {
+            ConnectionOutcome::Verified
+        } else {
+            ConnectionOutcome::CleanupFailed
+        });
+        result
+    }
+}
+
 struct Worker {
     attachment: Attachment,
     trace: Operation,
@@ -157,8 +198,7 @@ struct Worker {
     #[cfg(test)]
     continuous: Arc<AtomicBool>,
     retry_allowed: Arc<AtomicBool>,
-    #[cfg(any(target_os = "linux", target_os = "macos", test))]
-    held: Arc<super::held::Held>,
+    connection: Arc<WorkerConnection>,
     progress: Arc<Mutex<WorkerProgress>>,
     thread: JoinHandle<Result<ListenEnd, String>>,
 }
@@ -238,7 +278,7 @@ impl Follow {
     #[cfg(test)]
     pub(super) fn queue_disconnect(&mut self, ctx: &egui::Context) {
         self.start(
-            |_, _, _, _, publish| {
+            |_, _, _, _, _, publish| {
                 publish(FollowUpdate::Disconnected, Instant::now());
                 Ok(ListenEnd::Stopped)
             },
@@ -284,15 +324,16 @@ impl Follow {
             self.resume_cause = Some(ResumeCause::VerificationLost);
         }
         if self.device_key != device_key || self.attachment != attachment {
-            if !self.opted_out
-                && self.intent.is_some()
-                && device.is_some_and(|tab| {
-                    tab.connection == crate::editor::tabs::Connection::Disconnected
-                })
-            {
+            let detached = device
+                .is_some_and(|tab| tab.connection == crate::editor::tabs::Connection::Disconnected);
+            if !self.opted_out && self.intent.is_some() && detached {
                 self.resume_cause = Some(ResumeCause::ObservedDetach);
             }
-            self.stop();
+            self.stop_for(if detached {
+                ConnectionReason::ObservedDetach
+            } else {
+                ConnectionReason::VerificationLost
+            });
             if attachment.is_some() {
                 self.verified_by = trace.cloned();
             }
@@ -320,7 +361,7 @@ impl Follow {
             .filter(|worker| {
                 &worker.attachment == attachment && !worker.stop.load(Ordering::Acquire)
             })
-            .map(|worker| worker.held.clone())
+            .map(|worker| worker.connection.held.clone())
     }
 
     pub(super) fn tuning_label(&self) -> Option<&'static str> {
@@ -432,7 +473,12 @@ impl Follow {
     }
 
     pub(super) fn stop(&mut self) {
+        self.stop_for(ConnectionReason::ForegroundYield);
+    }
+
+    fn stop_for(&mut self, reason: ConnectionReason) {
         if let Some(worker) = &self.worker {
+            worker.connection.stopping(reason);
             worker.stop.store(true, Ordering::Relaxed);
             worker.thread.thread().unpark();
         }
@@ -502,12 +548,18 @@ impl Follow {
         let worker_continuous = continuous.clone();
         let worker_retry_allowed = retry_allowed.clone();
         let worker_progress = progress.clone();
-        #[cfg(any(target_os = "linux", target_os = "macos", test))]
-        let held = Arc::new(super::held::Held::new(trace.clone(), route));
-        #[cfg(any(target_os = "linux", target_os = "macos", test))]
-        let worker_held = held.clone();
-        #[cfg(test)]
-        let held_fixture = self.held_fixture;
+        let connection = Arc::new(WorkerConnection {
+            #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+            held: Arc::new(super::held::Held::new(trace.clone(), route)),
+            #[cfg(test)]
+            held_fixture: self.held_fixture,
+            reason: Mutex::new(None),
+            #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+            trace: trace.clone(),
+            #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+            route: attachment.route_class(),
+        });
+        let worker_connection = connection.clone();
         let thread = std::thread::Builder::new()
             .name("variax-follow".into())
             .spawn(move || {
@@ -532,10 +584,7 @@ impl Follow {
                             &worker_attachment,
                             &worker_stop,
                             worker_continuous.clone(),
-                            #[cfg(test)]
-                            held_fixture.then(|| worker_held.clone()),
-                            #[cfg(not(test))]
-                            worker_held.clone(),
+                            worker_connection.clone(),
                             &worker_trace,
                             ready,
                             publish,
@@ -556,11 +605,7 @@ impl Follow {
                                 &worker_attachment,
                                 &worker_stop,
                                 &worker_continuous,
-                                #[cfg(all(
-                                    any(target_os = "linux", target_os = "macos"),
-                                    not(test)
-                                ))]
-                                &worker_held,
+                                &worker_connection,
                                 &mut ready,
                                 &mut publish,
                             )
@@ -620,8 +665,7 @@ impl Follow {
             #[cfg(test)]
             continuous,
             retry_allowed,
-            #[cfg(any(target_os = "linux", target_os = "macos", test))]
-            held,
+            connection,
             progress,
             thread,
         });
@@ -629,8 +673,8 @@ impl Follow {
         Ok(())
     }
 
-    pub(super) fn begin_close(&mut self) {
-        self.stop();
+    pub(super) fn begin_close(&mut self, reason: ConnectionReason) {
+        self.stop_for(reason);
         self.device_event = None;
         self.close_deadline = self.worker.as_ref().and_then(|worker| {
             worker.attachment.key.attachment.usb_registry_id()?;
@@ -694,7 +738,7 @@ impl Follow {
                     ));
                     self.notice = notice;
                     self.resume_cause = Some(ResumeCause::ObservedDetach);
-                    self.stop();
+                    self.stop_for(ConnectionReason::ObservedDetach);
                 }
                 _ if !stopping => {
                     if notice.is_some() {
@@ -1089,7 +1133,7 @@ impl VariaxEditor {
                 .follow
                 .worker
                 .as_ref()
-                .is_some_and(|worker| worker.held.ready())
+                .is_some_and(|worker| worker.connection.held.ready())
         {
             if let Some(error) = &self.follow.error {
                 ui.weak(format!(
@@ -1295,8 +1339,7 @@ fn read_on_companion(
     attachment: &Attachment,
     stop: &Arc<AtomicBool>,
     continuous: Arc<AtomicBool>,
-    #[cfg(test)] held: Option<Arc<super::held::Held>>,
-    #[cfg(not(test))] held: Arc<super::held::Held>,
+    connection: Arc<WorkerConnection>,
     trace: &Operation,
     mut ready: impl FnMut() + Send + 'static,
     mut publish: impl FnMut(FollowUpdate, Instant) + Send + 'static,
@@ -1307,8 +1350,6 @@ fn read_on_companion(
     let request = attachment.clone();
     #[cfg(test)]
     let fixture = Arc::clone(companion);
-    #[cfg(test)]
-    let route = attachment.route_class();
     let trace = trace.clone();
     let recovery = Arc::clone(companion);
     let key = attachment.key.clone();
@@ -1330,7 +1371,7 @@ fn read_on_companion(
                     &request,
                     cancelled,
                     &continuous,
-                    &held,
+                    &connection,
                     &mut checked_ready,
                     &mut publish,
                 );
@@ -1338,9 +1379,9 @@ fn read_on_companion(
                 let result = paired_follow_fixture::follow(
                     rig,
                     &fixture,
-                    (route, held.as_deref()),
                     cancelled,
                     &continuous,
+                    &connection,
                     &mut checked_ready,
                     &mut publish,
                 );
@@ -1364,7 +1405,7 @@ fn wait_for_mac_companion(
     _: &Attachment,
     _: &AtomicBool,
     _: &AtomicBool,
-    _: &super::held::Held,
+    _: &WorkerConnection,
     _: &mut dyn FnMut(),
     _: &mut dyn FnMut(FollowUpdate, Instant),
 ) -> Result<ListenEnd, String> {
@@ -1376,7 +1417,7 @@ fn read_updates(
     attachment: &Attachment,
     stop: &AtomicBool,
     continuous: &AtomicBool,
-    held: &super::held::Held,
+    connection: &WorkerConnection,
     ready: &mut dyn FnMut(),
     publish: &mut dyn FnMut(FollowUpdate, Instant),
 ) -> Result<ListenEnd, String> {
@@ -1401,7 +1442,7 @@ fn read_updates(
         attachment,
         &cancelled,
         continuous,
-        held,
+        connection,
         ready,
         publish,
     );
@@ -1420,7 +1461,7 @@ fn follow_on_rig(
     attachment: &Attachment,
     cancelled: &dyn Fn() -> bool,
     continuous: &AtomicBool,
-    held: &super::held::Held,
+    connection: &WorkerConnection,
     ready: &mut dyn FnMut(),
     publish: &mut dyn FnMut(FollowUpdate, Instant),
 ) -> crate::editor::detection::variax_companion::Completed<Result<ListenEnd, String>> {
@@ -1456,10 +1497,11 @@ fn follow_on_rig(
             session.log_packets = false;
             let identity_miss = Cell::new(None);
             let on_update = |update| {
-                if matches!(update, FollowUpdate::Disconnected)
-                    && let Some(companion) = &attachment.companion
-                {
-                    companion.observe_presence(crate::editor::detection::Notice::Disconnected);
+                if matches!(update, FollowUpdate::Disconnected) {
+                    connection.stopping(ConnectionReason::ObservedDetach);
+                    if let Some(companion) = &attachment.companion {
+                        companion.observe_presence(crate::editor::detection::Notice::Disconnected);
+                    }
                 }
                 publish(update, Instant::now());
             };
@@ -1468,7 +1510,7 @@ fn follow_on_rig(
                 cancelled,
                 || cleanup_uncertain.set(true),
                 |miss| identity_miss.set(Some(miss)),
-                |session| held.serve(session, cancelled, on_update),
+                |session| connection.held.serve(session, cancelled, on_update),
             );
             let packets = session.packets_in;
             // Any successful send after the identity exchange belongs to
@@ -1478,7 +1520,14 @@ fn follow_on_rig(
                 .sent
                 .iter()
                 .any(|packet| packet.as_slice() != line6_devices::identity::REQUEST);
-            let release = link.finish();
+            let reason = if !attachment.current_for_companion() {
+                ConnectionReason::VerificationLost
+            } else if cancelled() {
+                ConnectionReason::ForegroundYield
+            } else {
+                ConnectionReason::TransportFailed
+            };
+            let release = connection.finish_interface(reason, || link.finish());
             let session_cleanup_failed = cleanup_uncertain.get();
             if release.is_err() {
                 cleanup_uncertain.set(true);
@@ -1692,6 +1741,7 @@ mod tests {
         attachment: &Attachment,
         stop: &AtomicBool,
         _: &AtomicBool,
+        _: &WorkerConnection,
         ready: &mut dyn FnMut(),
         publish: &mut dyn FnMut(FollowUpdate, Instant),
     ) -> Result<ListenEnd, String> {
@@ -1941,7 +1991,7 @@ mod tests {
         assert_ne!(selected, Some((4, 2)));
         assert_ne!(selected, Some((5, 1)));
 
-        let old_source: Source = |_, _, _, _, publish| {
+        let old_source: Source = |_, _, _, _, _, publish| {
             let now = Instant::now();
             publish(
                 FollowUpdate::ProgramChange(Preset::new(5, 1).unwrap()),
@@ -2046,6 +2096,7 @@ mod tests {
             attachment: &Attachment,
             stop: &AtomicBool,
             _: &AtomicBool,
+            _: &WorkerConnection,
             ready: &mut dyn FnMut(),
             publish: &mut dyn FnMut(FollowUpdate, Instant),
         ) -> Result<ListenEnd, String> {
@@ -2403,7 +2454,7 @@ mod tests {
         super::super::refresh::tests::attach(editor);
         editor.change(|preset| preset.rename("Keep this edit"));
         let before = editor.document.as_ref().unwrap().as_bytes().to_vec();
-        let source: Source = |_, _, _, _, publish| {
+        let source: Source = |_, _, _, _, _, publish| {
             publish(FollowUpdate::Connected, Instant::now());
             publish(FollowUpdate::Disconnected, Instant::now());
             publish(FollowUpdate::Connected, Instant::now());
@@ -2447,7 +2498,7 @@ mod tests {
         editor
             .follow
             .start(
-                |_, stop, _, ready, publish| {
+                |_, stop, _, _, ready, publish| {
                     ready();
                     publish(FollowUpdate::Disconnected, Instant::now());
                     while !stop.load(Ordering::Relaxed) {
@@ -2482,7 +2533,7 @@ mod tests {
         let follow = &mut editor.follow;
         follow
             .start(
-                |_, stop, _, ready, publish| {
+                |_, stop, _, _, ready, publish| {
                     ready();
                     let now = Instant::now();
                     publish(FollowUpdate::Volume(64), now);
