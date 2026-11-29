@@ -21,6 +21,8 @@ mod workflow;
 
 mod podxt_edit;
 pub use podxt_edit::print_podxt_edit_help;
+mod variax_live;
+pub use variax_live::VariaxLiveEdit;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Action {
@@ -347,7 +349,7 @@ struct Bridge {
     test,
     all(feature = "usb", any(target_os = "linux", target_os = "macos"))
 ))]
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Location {
     path: String,
     address: u8,

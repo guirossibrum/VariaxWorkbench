@@ -1,10 +1,11 @@
 //! Workbench editor-side scheduling. The device adapter is supplied by #245.
+#[cfg(test)]
+use super::TUNING;
 use super::diagnostics::{
     self, Command, Disposition, EditorAction, LiveStage, Operation, RecallFallback, WidgetInput,
 };
 use super::{
-    FamilyTab, PresetFile, TUNING, VariaxEditor, egui, follow::ObservedSlot,
-    live_attachment::Attachment,
+    FamilyTab, PresetFile, VariaxEditor, egui, follow::ObservedSlot, live_attachment::Attachment,
 };
 use line6_devices::family::variax::{Preset, procedures::Image};
 use std::{
@@ -16,11 +17,12 @@ use std::{
     thread::JoinHandle,
     time::{Duration, Instant},
 };
-use variax_workbench::hardware_gates::{Gate, run_if_unlocked};
+use variax_workbench::{
+    hardware_gates::{Gate, VARIAX_LIVE_EDIT_SEND_LOCKED, run_if_unlocked},
+    variax_live_buffer::{DEBOUNCE, LIVE_EDIT_LOCK_REASON, Previous},
+};
 
-const LIVE_EDIT_SEND_LOCKED: bool = true;
 const MANUAL_EDIT_BUFFER_SEND_LOCKED: bool = true;
-const DEBOUNCE: Duration = Duration::from_millis(120);
 
 /// The adapter holds the rig lock, re-verifies the
 /// attachment, and admits only reference-verified programs. A send result
@@ -47,11 +49,6 @@ pub(super) trait EditBufferDevice: Send + Sync {
         attachment: &Attachment,
         cancel: &AtomicBool,
     ) -> Result<(PresetFile, Image), String>;
-}
-
-pub(super) struct Previous {
-    pub(super) image: Box<Image>,
-    pub(super) tuning_transition: bool,
 }
 
 pub(super) struct Recall {
@@ -96,10 +93,6 @@ impl Model {
 
     fn same(&self, other: &Self) -> bool {
         self.same_location(other) && self.preset.as_bytes() == other.preset.as_bytes()
-    }
-
-    fn tuning_enabled(&self) -> Option<bool> {
-        self.preset.model(TUNING).map(|model| model.enabled)
     }
 }
 
@@ -283,7 +276,7 @@ impl LiveEdit {
             return true;
         }
         match action {
-            Action::Automatic | Action::Select | Action::Recall => !LIVE_EDIT_SEND_LOCKED,
+            Action::Automatic | Action::Select | Action::Recall => !VARIAX_LIVE_EDIT_SEND_LOCKED,
             Action::Send => !MANUAL_EDIT_BUFFER_SEND_LOCKED,
             Action::Get => true,
         }
@@ -388,12 +381,8 @@ impl LiveEdit {
             _ => {
                 let target = model.as_ref().ok_or("Select a Variax model first.")?;
                 let previous = self.verified.as_ref().and_then(|(before, image)| {
-                    (matches!(action, Action::Automatic) && before.same_location(target)).then(
-                        || Previous {
-                            image: image.clone(),
-                            tuning_transition: before.tuning_enabled() != target.tuning_enabled(),
-                        },
-                    )
+                    (matches!(action, Action::Automatic) && before.same_location(target))
+                        .then(|| Previous::new(image.clone(), &before.preset, &target.preset))
                 });
                 Request::Send {
                     model: target.preset.clone(),
@@ -603,7 +592,7 @@ impl VariaxEditor {
                 enabled || can_enable,
                 egui::Checkbox::new(&mut enabled, "Live editing"),
             )
-            .on_disabled_hover_text("Live editing awaits its first owner test.");
+            .on_disabled_hover_text(LIVE_EDIT_LOCK_REASON);
         if toggle.changed() {
             let trace = diagnostics::action(
                 EditorAction::LiveEditing {

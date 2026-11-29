@@ -533,7 +533,7 @@ gui_inventory! {
         ParameterInteger,
         ParameterNumber,
       ];
-      Split::LiveEdits.pending() => [
+      workbench(W::Session) => [
         LiveDispatch,
         LiveEditing,
       ];
@@ -618,8 +618,10 @@ gui_inventory! {
         GetEditBuffer,
         Download,
       ];
-      Split::LiveEdits.pending() => [
+      workbench(W::Session) => [
         LiveEditUpdate,
+      ];
+      Split::LiveEdits.pending() => [
         SendEditBuffer,
       ];
       Split::Recall.pending() => [

@@ -13,30 +13,57 @@ extern "C" fn request_stop(_: libc::c_int) {
     STOP.store(true, Ordering::Relaxed);
 }
 
-fn install_cancellation() -> Result<(), Failure> {
-    // Only set a flag in the handler. The thread using the link does cleanup.
-    unsafe {
-        let mut action: libc::sigaction = std::mem::zeroed();
-        action.sa_sigaction = request_stop as *const () as libc::sighandler_t;
-        libc::sigemptyset(&mut action.sa_mask);
-        for signal in [libc::SIGINT, libc::SIGTERM] {
-            if libc::sigaction(signal, &action, std::ptr::null_mut()) != 0 {
-                return Err(Failure::refused(format!(
-                    "Cannot install cancellation handler: {}",
-                    std::io::Error::last_os_error()
-                )));
+struct Cancellation(Vec<(libc::c_int, libc::sigaction)>);
+
+impl Cancellation {
+    fn install() -> Result<Self, Failure> {
+        STOP.store(false, Ordering::Relaxed);
+        let mut handlers = Self(Vec::with_capacity(2));
+        // Only set a flag in the handler. The thread using the link does cleanup.
+        unsafe {
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction = request_stop as *const () as libc::sighandler_t;
+            libc::sigemptyset(&mut action.sa_mask);
+            for signal in [libc::SIGINT, libc::SIGTERM] {
+                let mut previous = std::mem::MaybeUninit::uninit();
+                if libc::sigaction(signal, &action, previous.as_mut_ptr()) != 0 {
+                    return Err(Failure::refused(format!(
+                        "Cannot install cancellation handler: {}",
+                        std::io::Error::last_os_error()
+                    )));
+                }
+                handlers.0.push((signal, previous.assume_init()));
             }
         }
+        Ok(handlers)
     }
-    Ok(())
+}
+
+impl Drop for Cancellation {
+    fn drop(&mut self) {
+        for (signal, previous) in self.0.drain(..).rev() {
+            // Restore the process's handler before an editor session reads
+            // further commands or starts another device operation.
+            unsafe { libc::sigaction(signal, &previous, std::ptr::null_mut()) };
+        }
+    }
+}
+
+pub(super) struct NativeLease {
+    rig: DeviceLock,
+    _cancellation: Cancellation,
 }
 
 impl Backend for Native {
-    type Lease = DeviceLock;
+    type Lease = NativeLease;
 
-    fn begin(&self) -> Result<DeviceLock, Failure> {
-        install_cancellation()?;
-        DeviceLock::acquire().map_err(|error| Failure::refused(error.to_string()))
+    fn begin(&self) -> Result<NativeLease, Failure> {
+        let cancellation = Cancellation::install()?;
+        let rig = DeviceLock::acquire().map_err(|error| Failure::refused(error.to_string()))?;
+        Ok(NativeLease {
+            rig,
+            _cancellation: cancellation,
+        })
     }
 
     fn stopping(&self) -> bool {
@@ -50,7 +77,7 @@ impl Backend for Native {
     #[cfg(target_os = "linux")]
     fn verify_guitar(
         &self,
-        rig: &DeviceLock,
+        lease: &NativeLease,
         location: &Location,
         trace: &Trace,
     ) -> Result<super::workflow::Evidence, Failure> {
@@ -60,6 +87,7 @@ impl Backend for Native {
         };
         use line6_devices::transport::usb::{VariaxDriverBinding, variax_driver_binding};
 
+        let rig = &lease.rig;
         let (path, address) = (location.path.as_str(), location.address);
         if self.stopping() {
             return Err(Failure::cancelled());
@@ -122,12 +150,13 @@ impl Backend for Native {
 
     fn with_link<T>(
         &self,
-        rig: &DeviceLock,
+        lease: &NativeLease,
         location: &Location,
         profile: ProductProfile,
         trace: &Trace,
         read: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
     ) -> Result<T, Failure> {
+        let rig = &lease.rig;
         let check_stop = || -> Result<(), String> {
             if self.stopping() {
                 Err("Device command cancelled.".into())

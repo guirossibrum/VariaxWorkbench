@@ -67,6 +67,9 @@ pub mod firmware_notice;
 pub mod hardware_gates;
 #[cfg(all(target_os = "macos", feature = "gui"))]
 pub mod macos_dialog;
+#[doc(hidden)]
+#[path = "families/variax/live_buffer.rs"]
+pub mod variax_live_buffer;
 
 pub const MAC_CONNECTION_UNAVAILABLE: &str =
     "The Mac connection isn't available in this version yet.";
@@ -98,7 +101,6 @@ pub mod host;
 pub mod identity_stage;
 #[cfg(feature = "usb")]
 pub mod library_backup;
-#[cfg(feature = "gui")]
 #[path = "app/library_preferences.rs"]
 mod library_preferences;
 pub mod linux_transport;

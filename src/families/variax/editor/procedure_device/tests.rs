@@ -4,6 +4,7 @@ use line6_devices::{
     session::{Path, Quiet},
 };
 use std::{collections::VecDeque, time::Duration};
+use variax_workbench::variax_live_buffer::{Previous, send_on};
 
 const HEADER: &[u8] = &[0xf0, 0, 1, 0x0c, 7, 0];
 const BRIDGE_ON: &[u8] = &[0xf0, 0, 1, 0x0c, 3, 0x23, 1, 0xf7];
@@ -121,14 +122,7 @@ impl Wire {
     ) -> Result<Image, String> {
         let mut log = Quiet;
         let mut session = Session::new(&mut *self, &EditOnly, &mut log);
-        let result = send_on(
-            &mut session,
-            NAME,
-            image,
-            transition,
-            previous,
-            &AtomicBool::new(false),
-        );
+        let result = send_on(&mut session, NAME, image, transition, previous, || false);
         assert!(self.expected.is_empty(), "missing requests");
         assert!(self.inbox.is_empty(), "unconsumed reply bytes");
         result
@@ -546,7 +540,7 @@ impl super::super::live_edit::EditBufferDevice for CheckedWireDevice {
             &download,
             None,
             previous,
-            cancel,
+            || cancel.load(Ordering::Relaxed),
         );
         assert!(wire.expected.is_empty() && wire.inbox.is_empty());
         result

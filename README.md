@@ -40,9 +40,10 @@ Earlier captures from floating windows using test presets with device discovery 
   back up either library, and confirm PODxt Live channel recall. Preview or
   explicitly edit PODxt Live controls with checked read-back.
   The explicit PODxt Live single-slot store shares the desktop's closed
-  owner approval switch.
+  owner approval switch. Variax session live editing shares the desktop
+  switch that awaits its first owner test.
   [Device reads](docs/cli-coverage.md#device-reads) ·
-  [PODxt Live edits](docs/cli-coverage.md#live-edits) ·
+  [Live edits](docs/cli-coverage.md#live-edits) ·
   [PODxt Live store](docs/cli-coverage.md#stores).
 
 - **Variax editor.** Edit models, pickups, wiring, and tuning. Browse banks and

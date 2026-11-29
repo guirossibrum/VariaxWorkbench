@@ -1,5 +1,6 @@
 use std::{ffi::OsString, path::Path};
 use variax_workbench::{
+    cli_device::VariaxLiveEdit,
     document::{EditorDocument, SlotBuffer, save_new},
     session_log::{
         Command, Decision, Dialog, Disposition, EditorAction, Operation, Transfer, WidgetInput,
@@ -15,6 +16,8 @@ pub(super) const HELP: &str = "Variax commands for the active tab (BANK and SLOT
   variax select BANK SLOT               Select a model without editing
   variax edit [--slot BANK SLOT] [--keep-controls] [--body-definitions DIR] EDIT
                                         Apply one edit option from variax edit --help
+  variax live-edit [--unit ID] --yes --confirm
+  variax live-edit --cancel
   variax extract BANK SLOT FILE         Save a model to a new file
   variax replace BANK SLOT FILE --confirm
   variax copy BUFFER
@@ -24,10 +27,15 @@ pub(super) const HELP: &str = "Variax commands for the active tab (BANK and SLOT
 Use new variax model|bank|collection FILE [--author NAME] to create a document.
 Each tab owns its model, bank, model-swap and bank-swap buffers.
 Paste accepts any of these buffers. Swap requires a swap buffer.
+Live edit sends the selected draft to the guitar working buffer only.
+Live editing awaits its first owner test. Ctrl+C requests a stop and checked release.
 ";
 
 pub(super) fn open(path: &Path) -> Result<Box<dyn Document>, String> {
-    Ok(Box::new(EditorDocument::open(path)?))
+    Ok(Box::new(VariaxDocument {
+        document: EditorDocument::open(path)?,
+        live_edit: VariaxLiveEdit::default(),
+    }))
 }
 
 pub(super) fn create(kind: &str, path: &Path, options: &[String]) -> Result<(), String> {
@@ -41,50 +49,66 @@ pub(super) fn create(kind: &str, path: &Path, options: &[String]) -> Result<(), 
 
 const INPUT: WidgetInput = WidgetInput::Other;
 
-impl Document for EditorDocument {
+struct VariaxDocument {
+    document: EditorDocument,
+    live_edit: VariaxLiveEdit,
+}
+
+impl Document for VariaxDocument {
     fn family(&self) -> Family {
         Family::Variax
     }
 
     fn source(&self) -> &Path {
-        &self.source
+        &self.document.source
     }
 
     fn pending_changes(&self) -> Vec<String> {
-        self.pending_changes()
+        self.document.pending_changes()
     }
 
     fn save(&mut self, destination: Option<&Path>) -> Result<(), String> {
         if let Some(path) = destination {
-            self.save_as(path)
+            self.document.save_as(path)
         } else {
-            let source = self.source.clone();
-            self.save_open_file(&source)
+            let source = self.document.source.clone();
+            self.document.save_open_file(&source)
         }
     }
 
     fn history(&mut self, redo: bool, _: &Operation) -> Result<Disposition, String> {
         match redo {
-            true if self.can_redo() => self.redo(),
-            false if self.can_undo() => self.undo(),
+            true if self.document.can_redo() => self.document.redo(),
+            false if self.document.can_undo() => self.document.undo(),
             _ => return Ok(Disposition::NoOp),
         }
         Ok(Disposition::Applied)
     }
 
     fn recovery(&self) -> (&str, &[u8]) {
-        (self.extension(), self.as_bytes())
+        (self.document.extension(), self.document.as_bytes())
     }
 
     fn command(&mut self, args: &[String], operation: &Operation) -> Result<String, String> {
+        if let [command, options @ ..] = args
+            && command == "live-edit"
+        {
+            if matches!(options, [flag] if flag == "--help" || flag == "-h") {
+                return Ok(format!("{}\n", VariaxLiveEdit::usage()));
+            }
+            return self.live_edit.send(&self.document, options, operation);
+        }
+        let document = &mut self.document;
         let (action, result) = match args {
             [command] if command == "inspect" => {
-                (EditorAction::OfflineInspect, Ok(describe(self, false)))
+                (EditorAction::OfflineInspect, Ok(describe(document, false)))
             }
             [command, flag, bank, slot] if command == "inspect" && flag == "--slot" => {
                 let (bank, slot) = (index(bank)?, index(slot)?);
-                let old = self.selection().map(Into::into);
-                let result = self.select(bank, slot).map(|()| describe(self, true));
+                let old = document.selection().map(Into::into);
+                let result = document
+                    .select(bank, slot)
+                    .map(|()| describe(document, true));
                 (
                     EditorAction::Selection {
                         old,
@@ -96,8 +120,8 @@ impl Document for EditorDocument {
             }
             [command, bank, slot] if command == "select" => {
                 let (bank, slot) = (index(bank)?, index(slot)?);
-                let old = self.selection().map(Into::into);
-                let result = self
+                let old = document.selection().map(Into::into);
+                let result = document
                     .select(bank, slot)
                     .map(|()| format!("Selected slot {bank} {slot}.\n"));
                 (
@@ -110,13 +134,13 @@ impl Document for EditorDocument {
                 )
             }
             [command, options @ ..] if command == "edit" => {
-                (EditorAction::OfflineEdit, edit(self, options))
+                (EditorAction::OfflineEdit, edit(document, options))
             }
             [command, bank, slot, output] if command == "extract" => {
                 let path = output_path(output)?;
                 let result = (|| {
-                    self.select(index(bank)?, index(slot)?)?;
-                    save_new(path, self.selected_slot_model()?.as_bytes())?;
+                    document.select(index(bank)?, index(slot)?)?;
+                    save_new(path, document.selected_slot_model()?.as_bytes())?;
                     Ok(format!("Extracted model to {path:?}.\n"))
                 })();
                 (
@@ -128,9 +152,9 @@ impl Document for EditorDocument {
             }
             [command, bank, slot, input, flag] if command == "replace" && flag == "--confirm" => {
                 let result = (|| {
-                    self.select(index(bank)?, index(slot)?)?;
-                    let replacement = self.read_slot_replacement(Path::new(input))?;
-                    self.replace_slot_model(replacement)?;
+                    document.select(index(bank)?, index(slot)?)?;
+                    let replacement = document.read_slot_replacement(Path::new(input))?;
+                    document.replace_slot_model(replacement)?;
                     Ok("Replaced selected model.\n".into())
                 })();
                 (
@@ -142,7 +166,7 @@ impl Document for EditorDocument {
             }
             [command, name] if command == "copy" => {
                 let buffer = buffer(name)?;
-                let result = self
+                let result = document
                     .copy_to_slot_buffer(buffer)
                     .map(|()| format!("Copied to {name} buffer.\n"));
                 (
@@ -164,7 +188,7 @@ impl Document for EditorDocument {
                 } else {
                     Transfer::Paste
                 };
-                let result = self.paste_from_slot_buffer(buffer, exchange).map(|()| {
+                let result = document.paste_from_slot_buffer(buffer, exchange).map(|()| {
                     if exchange {
                         "Swapped with buffer.\n"
                     } else {

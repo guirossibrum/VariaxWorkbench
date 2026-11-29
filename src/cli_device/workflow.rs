@@ -4,6 +4,8 @@ use super::*;
 
 mod recall;
 mod store;
+#[cfg(any(test, target_os = "linux"))]
+pub(super) mod variax_live;
 use crate::{
     cli_actions::{Unit, UnitSelectionError, resolve_unit},
     firmware_notice::FirmwareNotice,
@@ -182,8 +184,15 @@ fn incomplete(detail: impl Into<String>) -> Failure {
 }
 
 fn select(request: &Request, candidates: &[UnitReport]) -> Result<Vec<usize>, String> {
+    select_units(request.family, request.unit.as_deref(), candidates)
+}
+
+fn select_units(
+    family_filter: Option<DeviceFamily>,
+    id: Option<&str>,
+    candidates: &[UnitReport],
+) -> Result<Vec<usize>, String> {
     let profiles = [ProductProfile::PodxtLive, ProductProfile::Variax600];
-    let id = request.unit.as_deref();
     let units: Vec<_> = candidates
         .iter()
         .zip(profiles.into_iter().cycle())
@@ -193,7 +202,7 @@ fn select(request: &Request, candidates: &[UnitReport]) -> Result<Vec<usize>, St
         })
         .collect();
 
-    if id.is_none() && request.family.is_none() && units.len() > profiles.len() {
+    if id.is_none() && family_filter.is_none() && units.len() > profiles.len() {
         return Err(
             "Several USB attachments match. Run 'device list' and specify --unit ID.".into(),
         );
@@ -202,7 +211,7 @@ fn select(request: &Request, candidates: &[UnitReport]) -> Result<Vec<usize>, St
     let mut selected = Vec::new();
     for profile in profiles {
         let family = profile.family();
-        if request.family.is_some_and(|wanted| wanted != family) {
+        if family_filter.is_some_and(|wanted| wanted != family) {
             continue;
         }
         match resolve_unit(&units, family, id) {
