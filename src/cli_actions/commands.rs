@@ -100,7 +100,9 @@ command_specs! { WorkbenchCommand {
     PodxtRemove => ["podxt", "remove"], "INPUT OUTPUT BANK:TONE --confirm", "Remove a collection entry in a new copy", Podxt;
     PodxtMove => ["podxt", "move"], "INPUT OUTPUT BANK:TONE TO", "Move a tone to a final position in the same bank or folder", Podxt;
     PodxtExport => ["podxt", "export"], "INPUT OUTPUT", "Export the editor's HTML tone list to a new file", Podxt;
-    PodxtFiles => ["podxt", "files"], "DIRECTORY", "List local Tone Locker file candidates", Podxt;
+    PodxtLibrary => ["podxt", "library"], "ACTION ...", "Browse, edit and export Tone Locker library copies", Podxt;
+    PodxtSaveSelected => ["podxt", "save-selected"], "INPUT DIRECTORY BANK:TONE...", "Save selected tones as separate files", Podxt;
+    PodxtFiles => ["podxt", "files"], "DIRECTORY [--parent]", "List local Tone Locker file candidates", Podxt;
     PodxtBackupList => ["podxt", "backup-list"], "DIRECTORY [BANK:TONE | --bank BANK]", "Verify and list a complete saved PODxt library backup", Podxt;
     PodxtBackupExtract => ["podxt", "backup-extract"], "DIRECTORY OUTPUT BANK:TONE", "Save a tone or setup from a verified library backup", Podxt;
     DeviceList => ["device", "list"], "[--json]", "List OS-observed units and possible bridge routes", Device;

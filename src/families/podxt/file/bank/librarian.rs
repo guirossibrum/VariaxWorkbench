@@ -1,0 +1,462 @@
+use super::*;
+use std::fmt::Write as _;
+use std::path::PathBuf;
+
+/// An empty Line 6 Edit collection starts with one editable folder.
+pub fn new_empty_podxt_collection() -> Result<PodBundleLibrary, ToneError> {
+    pod_bundle_from_tones(false, &[("New Folder", Vec::new())])
+}
+
+impl PodBundleLibrary {
+    pub fn is_collection(&self) -> bool {
+        self.collection
+    }
+
+    /// Convert in memory so the original bundle can be saved independently.
+    pub fn unlock(&mut self) -> Result<(), ToneError> {
+        if self.collection {
+            return Ok(());
+        }
+        let mut bytes = self.bytes.clone();
+        bytes[8..12].copy_from_slice(b"L6CO");
+        for bank in &self.banks {
+            bytes[bank.chunk_start + 8..bank.chunk_start + 12].copy_from_slice(b"FLDR");
+        }
+        self.apply_librarian_edit(bytes)
+    }
+
+    pub fn add_folder(&mut self, name: &str) -> Result<(), ToneError> {
+        if !self.collection {
+            return Err(ToneError::format(
+                "Unlock the bundle before adding a folder.",
+            ));
+        }
+        let mut info = vec![0; 68];
+        info[4..].copy_from_slice(&folder_name(name)?);
+        let mut data = b"FLDR".to_vec();
+        data.extend(chunk(b"BINF", &info));
+        let mut bytes = self.bytes.clone();
+        bytes.extend(chunk(b"LIST", &data));
+        self.apply_librarian_edit(bytes)
+    }
+
+    pub fn rename_folder(&mut self, folder: usize, name: &str) -> Result<(), ToneError> {
+        let bank = self.folder(folder)?;
+        let mut bytes = self.bytes.clone();
+        bytes[bank.name_start..bank.name_start + 64].copy_from_slice(&folder_name(name)?);
+        self.apply_librarian_edit(bytes)
+    }
+
+    pub fn delete_folder(&mut self, folder: usize) -> Result<(), ToneError> {
+        let bank = self.folder(folder)?;
+        let mut bytes = self.bytes.clone();
+        bytes.drain(bank_span(bank));
+        if self.bank_count() == 1 {
+            let fallback = new_empty_podxt_collection()?;
+            bytes.extend_from_slice(&fallback.bytes[bank_span(&fallback.banks[0])]);
+        }
+        self.apply_librarian_edit(bytes)
+    }
+
+    pub fn move_folder(&mut self, from: usize, to: usize) -> Result<(), ToneError> {
+        self.folder(from)?;
+        self.folder(to)?;
+        if from == to {
+            return Ok(());
+        }
+        let mut order: Vec<_> = self.banks.iter().map(bank_span).collect();
+        let moving = order.remove(from);
+        order.insert(to, moving);
+        let mut bytes = Vec::with_capacity(self.bytes.len());
+        let mut offset = 0;
+        for (bank, source) in self.banks.iter().zip(order) {
+            let destination = bank_span(bank);
+            bytes.extend_from_slice(&self.bytes[offset..destination.start]);
+            bytes.extend_from_slice(&self.bytes[source]);
+            offset = destination.end;
+        }
+        bytes.extend_from_slice(&self.bytes[offset..]);
+        self.apply_librarian_edit(bytes)
+    }
+
+    pub fn insert_tone(
+        &mut self,
+        folder: usize,
+        position: usize,
+        tone: &PodTone,
+    ) -> Result<(), ToneError> {
+        let bank = self.folder(folder)?;
+        let offset = match bank.entry_ranges.get(position) {
+            Some(range) => range.start,
+            None if position == bank.entry_ranges.len() => bank.chunk_start + 8 + bank.data_length,
+            None => return Err(ToneError::format("Tone position is outside the folder.")),
+        };
+        let mut bytes = self.bytes.clone();
+        let encoded = tone.as_bytes();
+        let pad = encoded.len() & 1;
+        let bank_len = bank.data_length + encoded.len() + pad;
+        bytes.splice(
+            offset..offset,
+            encoded.iter().copied().chain((pad == 1).then_some(0)),
+        );
+        bytes[bank.chunk_start + 4..bank.chunk_start + 8]
+            .copy_from_slice(&(bank_len as u32).to_be_bytes());
+        self.apply_librarian_edit(bytes)
+    }
+
+    pub fn copy_tone_to(
+        &mut self,
+        bank: usize,
+        position: usize,
+        tone: &PodTone,
+    ) -> Result<(), ToneError> {
+        if !self.membership_editable(bank)
+            && self.tone(bank, position)?.container() != tone.container()
+        {
+            return Err(ToneError::format(
+                "The tone type must match the fixed bank slot.",
+            ));
+        }
+        self.replace_tone(bank, position, tone)
+    }
+
+    pub fn move_tone_to_folder(
+        &mut self,
+        from_bank: usize,
+        from_slot: usize,
+        to_bank: usize,
+        to_slot: usize,
+    ) -> Result<(), ToneError> {
+        if from_bank == to_bank {
+            return self
+                .reorder_entry(from_bank, from_slot, to_slot)
+                .map(|_| ());
+        }
+        let mut next = self.clone();
+        let tone = next.tone(from_bank, from_slot)?;
+        next.delete_collection_tone(from_bank, from_slot)?;
+        next.insert_tone(to_bank, to_slot, &tone)?;
+        *self = next;
+        Ok(())
+    }
+
+    /// Move the selected tones, in tree order, to the end of an unlocked folder.
+    pub fn move_selected_tones(
+        &mut self,
+        selection: &[(usize, usize)],
+        target: usize,
+    ) -> Result<(), ToneError> {
+        self.folder(target)?;
+        let positions: std::collections::BTreeSet<_> = selection.iter().copied().collect();
+        let tones = positions
+            .iter()
+            .map(|&(bank, slot)| {
+                self.folder(bank)?;
+                self.tone(bank, slot)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut next = self.clone();
+        for (bank, slot) in positions.into_iter().rev() {
+            next.delete_collection_tone(bank, slot)?;
+        }
+        let start = next.preset_count(target).expect("validated folder");
+        for (slot, tone) in (start..).zip(&tones) {
+            next.insert_tone(target, slot, tone)?;
+        }
+        *self = next;
+        Ok(())
+    }
+
+    pub fn swap_selected_tones(
+        &mut self,
+        selection: &[(usize, usize)],
+        target: (usize, usize),
+    ) -> Result<(), ToneError> {
+        self.tone(target.0, target.1)?;
+        let mut next = self.clone();
+        let count = self.preset_count(target.0).expect("validated bank");
+        for (&source, slot) in selection.iter().zip(target.1..count) {
+            next.swap_library_tones(source, (target.0, slot))?;
+        }
+        *self = next;
+        Ok(())
+    }
+
+    pub fn rename_library_tone(
+        &mut self,
+        bank: usize,
+        slot: usize,
+        name: &str,
+    ) -> Result<(), ToneError> {
+        self.edit_tone(bank, slot, |tone| {
+            if tone.container() == ContainerKind::L6as {
+                return Err(ToneError::format("Amp setup names cannot be changed."));
+            }
+            tone.rename(name)
+        })
+    }
+
+    pub fn swap_library_tones(
+        &mut self,
+        first: (usize, usize),
+        second: (usize, usize),
+    ) -> Result<(), ToneError> {
+        let first_tone = self.tone(first.0, first.1)?;
+        let second_tone = self.tone(second.0, second.1)?;
+        let mut next = self.clone();
+        next.copy_tone_to(first.0, first.1, &second_tone)?;
+        next.copy_tone_to(second.0, second.1, &first_tone)?;
+        *self = next;
+        Ok(())
+    }
+
+    /// Selected folders and tones are independent objects. Deleting a folder
+    /// also removes its children, while locked entries remain in place.
+    pub fn delete_library_items(
+        &mut self,
+        items: impl IntoIterator<Item = (usize, Option<usize>)>,
+    ) -> Result<usize, ToneError> {
+        use std::collections::BTreeSet;
+        let items: BTreeSet<_> = items.into_iter().collect();
+        let mut next = self.clone();
+        let mut locked = 0;
+        for &(bank, slot) in items.iter().rev() {
+            if self.banks.get(bank).is_none()
+                || slot.is_some_and(|slot| self.entry_index(bank, slot).is_none())
+            {
+                return Err(ToneError::format("Selected item is outside the library."));
+            }
+            if !self.membership_editable(bank) {
+                locked += 1;
+                continue;
+            }
+            if let Some(slot) = slot {
+                if !items.contains(&(bank, None)) {
+                    next.delete_collection_tone(bank, slot)?;
+                }
+            } else {
+                next.delete_folder(bank)?;
+            }
+        }
+        *self = next;
+        Ok(locked)
+    }
+
+    pub fn copy_bank_from(
+        &mut self,
+        destination: Option<usize>,
+        source: &Self,
+        bank: usize,
+    ) -> Result<(), ToneError> {
+        let source_bank = source
+            .banks
+            .get(bank)
+            .ok_or_else(|| ToneError::format("Bank is outside the library."))?;
+        let mut next = self.clone();
+        if self.collection {
+            let mut bytes = self.bytes.clone();
+            let mut folder = source.bytes[bank_span(source_bank)].to_vec();
+            folder[8..12].copy_from_slice(b"FLDR");
+            bytes.extend(folder);
+            next.apply_librarian_edit(bytes)?;
+        } else {
+            let target =
+                destination.ok_or_else(|| ToneError::format("Select a destination bank."))?;
+            if self.preset_count(target) != Some(source_bank.entry_ranges.len()) {
+                return Err(ToneError::format(
+                    "The fixed banks need the same number of entries.",
+                ));
+            }
+            for slot in 0..source_bank.entry_ranges.len() {
+                next.copy_tone_to(target, slot, &source.tone(bank, slot)?)?;
+            }
+        }
+        *self = next;
+        Ok(())
+    }
+
+    pub fn save_html(&self, path: &Path) -> Result<(), ToneError> {
+        let mut html = String::from(
+            "<!doctype html>\n<meta charset=\"utf-8\">\n<title>PODxt Live library</title>\n<table>\n<tr><th>Location</th><th>Name</th><th>Notes</th></tr>\n",
+        );
+        for (bank, data) in self.banks.iter().enumerate() {
+            writeln!(
+                html,
+                "<tr><th colspan=\"3\">{}</th></tr>",
+                escape_html(&data.name)
+            )
+            .unwrap();
+            for slot in 0..data.entry_ranges.len() {
+                let tone = self.tone(bank, slot)?;
+                let location = match (self.collection, bank) {
+                    (false, 0) => {
+                        format!("{}{}", slot / 4 + 1, char::from(b'A' + (slot % 4) as u8))
+                    }
+                    (false, 1) => format!("Amp {slot}"),
+                    (false, 2) => format!("FX{}", slot + 1),
+                    _ => (slot + 1).to_string(),
+                };
+                let notes = tone.metadata(PodMetadata::Notes)?.unwrap_or_default();
+                writeln!(
+                    html,
+                    "<tr><td>{location}</td><td>{}</td><td>{}</td></tr>",
+                    escape_html(tone.name()),
+                    escape_html(&notes).replace('\n', "<br>"),
+                )
+                .unwrap();
+            }
+        }
+        html.push_str("</table>\n");
+        document::save_new(path, html.as_bytes()).map_err(ToneError::format)
+    }
+
+    fn folder(&self, index: usize) -> Result<&PodBundleBank, ToneError> {
+        if self.membership_editable(index) {
+            Ok(&self.banks[index])
+        } else {
+            Err(ToneError::format("Select an unlocked collection folder."))
+        }
+    }
+
+    fn apply_librarian_edit(&mut self, mut bytes: Vec<u8>) -> Result<(), ToneError> {
+        let length = bytes.len() - 8;
+        bytes[4..8].copy_from_slice(&(length as u32).to_be_bytes());
+        let mut next = Self::parse(bytes)?;
+        next.saved = std::mem::take(&mut self.saved);
+        *self = next;
+        Ok(())
+    }
+}
+
+fn bank_span(bank: &PodBundleBank) -> Range<usize> {
+    bank.chunk_start..bank.chunk_start + 8 + bank.data_length + (bank.data_length & 1)
+}
+
+fn folder_name(name: &str) -> Result<[u8; 64], ToneError> {
+    let units: Vec<_> = name.encode_utf16().collect();
+    if name.trim().is_empty() || units.len() > 32 || name.contains('\0') {
+        return Err(ToneError::format(
+            "Enter a folder name of up to 32 UTF-16 units.",
+        ));
+    }
+    let mut bytes = [0; 64];
+    for (unit, target) in units.into_iter().zip(bytes.as_chunks_mut::<2>().0) {
+        target.copy_from_slice(&unit.to_be_bytes());
+    }
+    Ok(bytes)
+}
+
+fn chunk(tag: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut chunk = tag.to_vec();
+    chunk.extend((data.len() as u32).to_be_bytes());
+    chunk.extend(data);
+    if data.len() & 1 == 1 {
+        chunk.push(0);
+    }
+    chunk
+}
+
+fn escape_html(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// Save selected patch objects individually, in selection order.
+pub fn save_selected_podxt_tones(
+    directory: &Path,
+    tones: &[PodTone],
+) -> Result<Vec<PathBuf>, ToneError> {
+    document::save_named_copies(
+        directory,
+        "l6t",
+        tones.iter().map(|tone| (tone.name(), tone.as_bytes())),
+    )
+    .map_err(ToneError::format)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collection_browsing_preserves_native_forms_and_selected_source_bytes() {
+        let mut library = new_empty_podxt_collection().unwrap();
+        let original = library.as_bytes().to_vec();
+        let mut first = PodTone::new_podxt_tone("Same tone").unwrap();
+        first
+            .set_metadata(PodMetadata::Notes, "Keep & <these> notes")
+            .unwrap();
+        let second = PodTone::new_podxt_tone("Same tone").unwrap();
+        library.rename_folder(0, "Open & stage").unwrap();
+        library.add_folder("Second").unwrap();
+        library.insert_tone(0, 0, &first).unwrap();
+        library.insert_tone(0, 1, &second).unwrap();
+        library.move_tone_to_folder(0, 0, 1, 0).unwrap();
+        library.move_folder(1, 0).unwrap();
+        assert_eq!(library.bank_name(0), Some("Second"));
+        assert_eq!(library.tone(0, 0).unwrap().as_bytes(), first.as_bytes());
+
+        let temp = tempfile::tempdir().unwrap();
+        let paths =
+            save_selected_podxt_tones(temp.path(), &[first.clone(), second.clone()]).unwrap();
+        assert_eq!(paths.len(), 2);
+        assert_ne!(paths[0], paths[1]);
+        assert_eq!(std::fs::read(&paths[0]).unwrap(), first.as_bytes());
+        assert_eq!(std::fs::read(&paths[1]).unwrap(), second.as_bytes());
+        let html = temp.path().join("set.html");
+        library.save_html(&html).unwrap();
+        let output = std::fs::read_to_string(html).unwrap();
+        assert!(output.contains("<th>Location</th><th>Name</th><th>Notes</th>"));
+        assert!(output.contains("Open &amp; stage"));
+        assert!(output.contains("Keep &amp; &lt;these&gt; notes"));
+        assert_eq!(output.matches("<tr><td>1</td>").count(), 2);
+
+        let deleted = library
+            .delete_library_items([(0, None), (0, Some(0)), (1, Some(0))])
+            .unwrap();
+        assert_eq!(deleted, 0);
+        assert_eq!(library.entry_count(), 0);
+        assert_eq!(library.bank_count(), 1);
+        assert_eq!(
+            PodBundleLibrary::parse(library.as_bytes().to_vec())
+                .unwrap()
+                .entry_count(),
+            0
+        );
+        library.delete_folder(0).unwrap();
+        assert_eq!(library.as_bytes(), original);
+    }
+
+    #[test]
+    fn unlocking_changes_only_container_types_and_allows_copying_a_fixed_bank() {
+        let fixed = new_podxt_bundle(true).unwrap();
+        let source_bytes = fixed.as_bytes().to_vec();
+        let first = fixed.tone(0, 0).unwrap();
+        let mut unlocked = fixed.clone();
+        assert!(
+            unlocked
+                .delete_library_items([(0, Some(0))])
+                .is_ok_and(|locked| locked == 1)
+        );
+        assert!(unlocked.rename_library_tone(1, 0, "Disallowed").is_err());
+        unlocked.unlock().unwrap();
+        assert!(unlocked.is_collection());
+        assert!(unlocked.is_dirty());
+        for bank in 0..unlocked.bank_count() {
+            assert!(unlocked.membership_editable(bank));
+            assert_eq!(unlocked.bank_name(bank), fixed.bank_name(bank));
+            for slot in 0..unlocked.preset_count(bank).unwrap() {
+                assert_eq!(
+                    unlocked.tone(bank, slot).unwrap().as_bytes(),
+                    fixed.tone(bank, slot).unwrap().as_bytes()
+                );
+            }
+        }
+        let mut collection = new_empty_podxt_collection().unwrap();
+        collection.copy_bank_from(None, &fixed, 0).unwrap();
+        assert_eq!(collection.preset_count(1), Some(128));
+        assert_eq!(collection.tone(1, 0).unwrap().as_bytes(), first.as_bytes());
+        assert_eq!(source_bytes, fixed.as_bytes());
+    }
+}

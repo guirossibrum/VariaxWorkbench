@@ -26,13 +26,14 @@ mod procedure_device;
 #[cfg(feature = "usb")]
 mod refresh;
 use new_files::{BankRename, NewFile};
+mod librarian;
 mod slot_files;
 mod slot_transfers;
 mod startup_library;
 #[cfg(all(feature = "usb", any(target_os = "linux", test)))]
 mod string_volume;
 use slot_files::SlotReplacement;
-use slot_transfers::SlotTransfer;
+use slot_transfers::{DirectTransfer, SlotTransfer};
 use startup_library::{LibraryImport, LibraryOrigin};
 mod pickup_positions;
 mod preferences;
@@ -180,6 +181,9 @@ pub(super) struct VariaxEditor {
     tuning_dialog: Option<TuningDialog>,
     slot_replacement: Option<SlotReplacement>,
     slot_transfer: Option<SlotTransfer>,
+    direct_transfer: Option<DirectTransfer>,
+    librarian: librarian::Librarian,
+    export_selection: std::collections::BTreeSet<(usize, usize)>,
     new_file: Option<NewFile>,
     new_model_collision: Option<(PathBuf, diagnostics::Operation)>,
     bank_rename: Option<BankRename>,
@@ -286,6 +290,9 @@ impl VariaxEditor {
             tuning_dialog: None,
             slot_replacement: None,
             slot_transfer: None,
+            direct_transfer: None,
+            librarian: Default::default(),
+            export_selection: Default::default(),
             new_file: None,
             new_model_collision: None,
             bank_rename: None,
@@ -384,6 +391,8 @@ impl VariaxEditor {
     }
 
     fn adopt_document(&mut self, document: EditorDocument, path: Option<&Path>) {
+        self.export_selection.clear();
+        self.librarian.reset();
         #[cfg(feature = "usb")]
         {
             self.startup_fallback = false;
@@ -1845,6 +1854,8 @@ impl FamilyTab for VariaxEditor {
         self.tuning_presets_dialog(ctx);
         self.slot_replacement_dialog(services, ctx);
         self.slot_transfer_dialog(services, ctx);
+        self.direct_transfer_dialog(ctx);
+        self.library_edit_dialog(ctx, services);
         self.pickup_position_dialog(ctx, services);
         self.rename_bank_dialog(services, ctx);
         #[cfg(feature = "usb")]
@@ -1889,6 +1900,8 @@ impl FamilyTab for VariaxEditor {
             || self.tuning_dialog.is_some()
             || self.slot_replacement.is_some()
             || self.slot_transfer.is_some()
+            || self.direct_transfer.is_some()
+            || self.librarian.confirming()
             || self.pickup_position_dialog.is_some()
             || self.bank_rename.is_some()
             || self.author_preference.is_some()

@@ -407,7 +407,19 @@ impl PodxtEditor {
         true
     }
 
+    fn unsaved_library_browser(&self, services: &EditorServices<'_>) -> bool {
+        self.locker
+            .files
+            .browser
+            .as_ref()
+            .is_some_and(|browser| browser.dirty())
+            && !services.discard_approved(egui::Id::new("pod-close-library-browser"))
+    }
+
     fn pod_close_remaining(&self, services: &EditorServices<'_>) -> bool {
+        if self.unsaved_library_browser(services) {
+            return true;
+        }
         #[cfg(feature = "usb")]
         if (self.live.locker_dirty()
             && !services.discard_approved(egui::Id::new("pod-close-locker")))
@@ -430,6 +442,38 @@ impl PodxtEditor {
     }
 
     pub(super) fn pod_quit_dialog(&mut self, services: &mut EditorServices<'_>, ui: &mut egui::Ui) {
+        if self.unsaved_library_browser(services) {
+            ui.label("Save changes to the Tone Locker library before closing?");
+            ui.horizontal(|ui| {
+                if let Some(log) = ui
+                    .button("Save library copy…")
+                    .podxt_command(PodxtAction::SaveLibraryCopy)
+                    && let Some(browser) = &self.locker.files.browser
+                {
+                    browser.save(ui.ctx(), services, log, true);
+                }
+                if let Some(log) = ui
+                    .button("Discard library changes")
+                    .podxt_command(PodxtAction::DiscardLibraryOnTabClose)
+                {
+                    services.defer_discard::<Self>(
+                        egui::Id::new("pod-close-library-browser"),
+                        move |editor| {
+                            editor.locker.files.browser = None;
+                            log.result(true);
+                        },
+                    );
+                    services.finish_close_if(!self.pod_close_remaining(services));
+                }
+                if ui
+                    .button("Keep editing")
+                    .podxt_cancelled(PodxtAction::KeepEditingOnClose)
+                {
+                    services.close = CloseResult::Cancelled;
+                }
+            });
+            return;
+        }
         #[cfg(feature = "usb")]
         if self.live.locker_dirty() && !services.discard_approved(egui::Id::new("pod-close-locker"))
         {
@@ -3848,8 +3892,10 @@ impl FamilyTab for PodxtEditor {
                     .and_then(|index| self.pod_library.tone(index)),
                 document_pending,
             ) {
+                let focus_editor = matches!(&document, locker::Document::LibraryTone(_, log)
+                    if log.action == PodxtAction::OpenLockerFile);
                 self.open_locker_document(document);
-                if self.stage_has_pending_document() {
+                if focus_editor || self.stage_has_pending_document() {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
                 }
             }
@@ -3877,6 +3923,15 @@ impl FamilyTab for PodxtEditor {
     fn pending_changes(&self) -> tabs::PendingChanges {
         let mut pending =
             pod_preset::podxt_pending_file_changes(&self.pod_library, self.pod_bundle.as_ref());
+        if self
+            .locker
+            .files
+            .browser
+            .as_ref()
+            .is_some_and(|browser| browser.dirty())
+        {
+            pending.push("Tone Locker library edits".into());
+        }
         if self.pod_has_staged_amp_choice() {
             pending.push("Staged offline amp choice".into());
         }
@@ -4008,7 +4063,8 @@ impl ProductFamily for Family {
 
     fn claims(&self, bytes: &[u8]) -> bool {
         if matches!(bytes.get(8..12), Some(b"L6BA" | b"L6CO")) {
-            pod_preset::PodBundleLibrary::parse(bytes.to_vec()).is_ok()
+            pod_preset::PodBundleLibrary::parse(bytes.to_vec())
+                .is_ok_and(|bundle| bundle.entry_count() > 0)
         } else {
             pod_preset::PodTone::parse(bytes.to_vec()).is_ok()
         }

@@ -347,6 +347,9 @@ impl PodxtEditor {
     pub(super) fn open_locker_document(&mut self, document: locker::Document) {
         let (source, bytes, path, log) = match document {
             locker::Document::File(path, bytes, log) => (StageSource::File, bytes, Some(path), log),
+            locker::Document::LibraryTone(tone, log) => {
+                (StageSource::File, tone.into_bytes(), None, log)
+            }
             locker::Document::Backup(slot, tone, log) => (
                 StageSource::Backup(Some(slot)),
                 tone.into_bytes(),

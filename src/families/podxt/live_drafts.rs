@@ -1,6 +1,8 @@
 //! Shared PODxt staging and unsaved-change evidence.
 
-use crate::pod_preset::{ContainerKind, PODXT_BANKS, PodBundleLibrary, PodTone};
+use crate::pod_preset::{
+    ContainerKind, PODXT_BANKS, PodBundleLibrary, PodTone, pod_bundle_from_tones,
+};
 use line6_devices::family::podxt::{
     self, BankKind, EditBuffer, EditorBuffer, LiveTarget, Location, PreparedStore, StoreSource,
     TonePayload,
@@ -100,7 +102,7 @@ impl Drafts {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct LockerDrafts {
     pub slots: BTreeMap<u16, StagedTone>,
     pub queue: VecDeque<Location>,
@@ -148,6 +150,69 @@ impl LockerDrafts {
         Ok(())
     }
 
+    pub fn tone(
+        &self,
+        slot: Location,
+        library: &BTreeMap<u16, EditBuffer>,
+    ) -> Result<PodTone, String> {
+        decode(&self.payload(slot, library)?, slot)
+    }
+
+    pub fn bundle(&self, library: &BTreeMap<u16, EditBuffer>) -> Result<PodBundleLibrary, String> {
+        let banks = BankKind::ALL
+            .into_iter()
+            .map(|bank| {
+                let tones = Location::all(&[bank])
+                    .map(|slot| self.tone(slot, library))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok((bank.name(), tones))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        pod_bundle_from_tones(true, &banks).map_err(|error| error.detail())
+    }
+
+    pub fn stage_bank(
+        &mut self,
+        bundle: &PodBundleLibrary,
+        source: usize,
+        bank: BankKind,
+        library: &BTreeMap<u16, EditBuffer>,
+    ) -> Result<(), String> {
+        if bundle.is_collection() || bundle.preset_count(source) != Some(usize::from(bank.size())) {
+            return Err(format!(
+                "Select a fixed bank with {} compatible entries.",
+                bank.size()
+            ));
+        }
+        let mut next = self.clone();
+        for slot in Location::all(&[bank]) {
+            let tone = bundle
+                .tone(source, usize::from(slot.index()))
+                .map_err(|error| error.detail())?;
+            next.revise(slot, &tone, library)?;
+        }
+        *self = next;
+        Ok(())
+    }
+
+    pub fn swap(
+        &mut self,
+        from: Location,
+        to: Location,
+        library: &BTreeMap<u16, EditBuffer>,
+    ) -> Result<(), String> {
+        if from == to {
+            return Ok(());
+        }
+        let source = self.tone(from, library)?;
+        let target = self.tone(to, library)?;
+        let mut next = self.clone();
+        next.revise(to, &source, library)?;
+        next.revise(from, &target, library)?;
+        *self = next;
+        Ok(())
+    }
+
     pub fn rename(
         &mut self,
         slot: Location,
@@ -160,11 +225,15 @@ impl LockerDrafts {
     }
 
     pub fn enqueue(&mut self, selected: Option<Location>) -> Result<(), String> {
+        self.enqueue_matching(|slot| selected.is_none_or(|selected| selected == slot))
+    }
+
+    pub fn enqueue_matching(&mut self, selected: impl Fn(Location) -> bool) -> Result<(), String> {
         if !self.queue.is_empty() {
             return Err("Finish or cancel the queued Sync first.".into());
         }
         self.queue = Location::all(&BankKind::ALL)
-            .filter(|slot| selected.is_none_or(|selected| selected == *slot))
+            .filter(|&slot| selected(slot))
             .filter(|slot| self.slots.contains_key(&slot.address()))
             .collect();
         if self.queue.is_empty() {
@@ -294,6 +363,9 @@ pub fn changed_payload(
         .to_podxt_payload()
         .map_err(|error| error.detail())?;
     let changed = file.to_podxt_payload().map_err(|error| error.detail())?;
+    if slot.kind() == BankKind::AmpSetups && canonical[32 + 12] != changed[32 + 12] {
+        return Err("The amp model must match the fixed amp setup slot.".into());
+    }
     let mut target = *original.as_bytes();
     for (index, (old, new)) in canonical.into_iter().zip(changed).enumerate() {
         if old != new {

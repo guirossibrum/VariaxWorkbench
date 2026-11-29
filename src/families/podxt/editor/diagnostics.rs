@@ -91,7 +91,6 @@ pub(super) fn popup_open<T>(popup: &egui::InnerResponse<Option<T>>, action: Podx
     }
 }
 
-#[cfg(feature = "usb")]
 pub(super) fn drag_start(response: &egui::Response, action: PodxtAction) {
     if response.drag_started() {
         CommandLog::begin(&response.ctx, action)

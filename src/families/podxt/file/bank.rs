@@ -14,8 +14,10 @@ pub struct PodBundleLibrary {
 struct PodBundleBank {
     name: String,
     entry_ranges: Vec<Range<usize>>,
+    tone_names: Vec<String>,
     children: Vec<PodBundleChild>,
     folder: bool,
+    name_start: usize,
     chunk_start: usize,
     data_length: usize,
 }
@@ -75,6 +77,7 @@ impl PodBundleLibrary {
                 .trim_end()
                 .to_owned();
             let mut entry_ranges = Vec::new();
+            let mut tone_names = Vec::new();
             let mut child_spans = Vec::with_capacity(children.len());
             for child in &children {
                 let payload_end = child.data.end;
@@ -85,7 +88,8 @@ impl PodBundleLibrary {
                     || preset::container(&bytes, child, b"L6AS");
                 if is_tone {
                     let tone_range = child.data.start - 8..payload_end;
-                    PodTone::parse(bytes[tone_range].to_vec())?;
+                    let tone = PodTone::parse(bytes[tone_range].to_vec())?;
+                    tone_names.push(tone.name().to_owned());
                     tone_count += 1;
                     entry_ranges.push(full_range.clone());
                 }
@@ -97,13 +101,17 @@ impl PodBundleLibrary {
             banks.push(PodBundleBank {
                 name,
                 entry_ranges,
+                tone_names,
                 children: child_spans,
                 folder: preset::container(&bytes, bank, b"FLDR"),
+                name_start: info.data.start + 4,
                 chunk_start: bank.data.start - 8,
                 data_length: bank.data.len(),
             });
         }
-        if tone_count == 0 {
+        if tone_count == 0
+            && (!collection || banks.is_empty() || banks.iter().any(|bank| !bank.folder))
+        {
             return Err(ToneError::format("POD bank/collection contains no tones"));
         }
         let saved = bytes.clone();
@@ -258,22 +266,25 @@ impl PodBundleLibrary {
         Ok(self.flat_index(bank, preset + 1))
     }
 
-    /// Remove one existing tone. The current library invariant requires at
-    /// least one recognized POD tone to remain in the collection.
+    /// Remove one existing tone through the file editor's selected-tone view.
     pub fn remove_entry(&mut self, bank: usize, preset: usize) -> Result<usize, ToneError> {
+        if self.entry_count() == 1 {
+            return Err(ToneError::format(
+                "cannot remove the last POD tone in the file editor",
+            ));
+        }
+        self.delete_collection_tone(bank, preset)
+    }
+
+    fn delete_collection_tone(&mut self, bank: usize, preset: usize) -> Result<usize, ToneError> {
         let mut order = self.membership_order(bank)?;
         if preset >= order.len() {
             return Err(ToneError::format("preset index is outside the folder"));
         }
         let old_flat_index = self.flat_index(bank, preset);
         let removed = order.remove(preset);
-        if self.entry_count() == 1 {
-            return Err(ToneError::format(
-                "cannot remove the last POD tone from the collection",
-            ));
-        }
         self.apply_membership_order(bank, order, Some(removed), None)?;
-        Ok(old_flat_index.min(self.entry_count() - 1))
+        Ok(old_flat_index.min(self.entry_count().saturating_sub(1)))
     }
 
     /// Move an existing tone to a final tone-slot index in the same folder.
@@ -337,11 +348,6 @@ impl PodBundleLibrary {
         if !self.membership_editable(bank_index) {
             return Err(ToneError::format(
                 "POD membership edits require an existing FLDR in an L6CO collection",
-            ));
-        }
-        if tone_order.is_empty() && self.entry_count() == bank.entry_ranges.len() {
-            return Err(ToneError::format(
-                "cannot remove the last POD tone from the collection",
             ));
         }
 
@@ -474,6 +480,14 @@ impl PodBundleLibrary {
 
     pub fn bank_name(&self, bank: usize) -> Option<&str> {
         self.banks.get(bank).map(|entry| entry.name.as_str())
+    }
+
+    pub fn tone_name(&self, bank: usize, slot: usize) -> Option<&str> {
+        self.banks
+            .get(bank)?
+            .tone_names
+            .get(slot)
+            .map(String::as_str)
     }
 
     pub fn tone(&self, bank: usize, preset: usize) -> Result<PodTone, ToneError> {
@@ -821,3 +835,6 @@ pub fn read_regular_bundle<R: std::io::Read>(
     }
     Ok(bytes)
 }
+
+mod librarian;
+pub use librarian::{new_empty_podxt_collection, save_selected_podxt_tones};

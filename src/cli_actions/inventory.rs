@@ -308,7 +308,36 @@ gui_inventory! {
         MoveEntryUp,
         MoveEntryDown,
       ];
+      workbench(W::PodxtLibrary) => [
+        OpenLibraryBrowser,
+        NewLibraryCollection,
+        SelectLibraryItem,
+        PreviewLibraryTone,
+        PasteLibraryTone,
+        AddLibraryFolder,
+        RenameLibraryItem,
+        DeleteLibraryItems,
+        MoveLibraryItem,
+        UnlockLibrary,
+        SaveLibraryCopy,
+        CloseLibraryBrowser,
+        CancelLibraryClose,
+      ];
+      workbench(W::PodxtExtract) => [CopyLibraryTone,];
+      workbench(W::PodxtSaveSelected) => [SaveSelectedLockerTones,];
+      workbench(W::Session) => [
+        SelectDeviceLockerBank,
+        SaveDeviceSelected,
+        GetDeviceSelectionToBrowser,
+        SendDeviceSelectionFromBrowser,
+        SendDeviceSelectionFromFile,
+        SaveCurrentLockerBundle,
+        DiscardLibraryOnTabClose,
+      ];
       workbench(W::PodxtFiles) => [
+        GoToLockerHome,
+        GoToLockerParent,
+        EnterLockerFolder,
         ChooseFileFolder,
       ];
       workbench(W::PodxtBackupList) => [
@@ -517,6 +546,7 @@ gui_inventory! {
       workbench(W::Session) => [
         OfflineEdit,
         OfflineInspect,
+        LibraryTransfer,
         Transfer,
         Command,
         PickerAdmission,
@@ -564,6 +594,15 @@ gui_inventory! {
     }
     VariaxCommand {
       workbench(W::Session) => [
+        SelectModelForExport,
+        SaveSelectedModels,
+        OpenCollectionMenu,
+        SelectCollectionFolder,
+        AddCollectionFolder,
+        DeleteCollectionItem,
+        MoveCollectionItem,
+        ConvertLibrary,
+        OpenLibraryTransferMenu,
         Undo,
         Redo,
         CopySlot,
@@ -669,6 +708,8 @@ gui_inventory! {
       workbench(W::Session) => [
         UnsavedChanges,
         SlotTransfer,
+        LibraryTransfer,
+        CollectionEdit,
       ];
       workbench(W::VariaxEdit) => [
         PickupPositions,
