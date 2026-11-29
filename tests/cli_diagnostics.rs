@@ -4,7 +4,7 @@ use std::{
     process::{Command, Output},
 };
 
-use variax_workbench::session_log::{self, SessionGuard, SessionLog, Severity};
+use variax_workbench::session_log::{self, SelectedLogStatus, SessionGuard, SessionLog, Severity};
 
 fn cli() -> Command {
     Command::new(env!("CARGO_BIN_EXE_variax-workbench"))
@@ -223,7 +223,18 @@ fn active_writer_refuses_external_copy_until_shutdown() {
     assert!(!output.exists());
 
     drop(guard);
-    assert!(success(&mut status).contains("The session log is closed."));
+    assert_eq!(
+        session_log::inspect_selected(&source).unwrap(),
+        SelectedLogStatus::Snapshot {
+            finished: true,
+            size_limit: false,
+        }
+    );
+    let status_output = success(&mut status);
+    assert!(
+        status_output.contains("The session log is closed."),
+        "{status_output}"
+    );
     success(&mut export);
     assert_eq!(fs::read(output).unwrap(), fs::read(source).unwrap());
 }

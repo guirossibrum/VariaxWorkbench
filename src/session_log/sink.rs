@@ -126,6 +126,7 @@ impl Inner {
 #[derive(Clone)]
 pub struct SessionLog(Arc<Inner>);
 
+/// Dropping the guard waits for the writer to finish and release its file lock.
 #[must_use = "the guard keeps the log worker running for this session"]
 pub struct SessionGuard {
     log: SessionLog,
@@ -421,11 +422,15 @@ impl SessionLog {
                     let _ = reply.send(writer.export(&destination));
                 }
                 Message::Shutdown => {
-                    let result = self.write_milestone(&mut writer, Event::SessionFinished);
+                    let result = self
+                        .write_milestone(&mut writer, Event::SessionFinished)
+                        .and_then(|()| {
+                            prune(folder, &writer.path);
+                            writer.finish()
+                        });
                     if result.is_err() {
                         self.set_unavailable();
                     } else {
-                        prune(folder, &writer.path);
                         self.0.status.lock().unwrap().state = SinkState::Closed;
                     }
                     return;
@@ -567,6 +572,12 @@ impl Writer {
         }
         self.bytes += self.buffer.len();
         Ok(())
+    }
+
+    fn finish(self) -> io::Result<()> {
+        // Records are written directly to the file. Unlock explicitly because a
+        // child between fork and exec can still hold an inherited descriptor.
+        self.file.unlock()
     }
 
     fn export(&mut self, destination: &Path) -> io::Result<()> {
@@ -725,6 +736,31 @@ fn prune(folder: &Path, current: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn writer_releases_lock_even_with_a_duplicate_descriptor() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut writer = Writer::create(directory.path()).unwrap();
+        let path = writer.path.clone();
+        // A fork before exec can retain a reference to the writer's open
+        // file description. A duplicate reproduces that lifetime without a race.
+        let duplicate = writer.file.try_clone().unwrap();
+        assert_eq!(inspect_selected(&path).unwrap(), SelectedLogStatus::InUse);
+
+        writer
+            .write(system_record(Severity::Info, Event::SessionFinished))
+            .unwrap();
+        writer.finish().unwrap();
+        assert_eq!(
+            inspect_selected(&path).unwrap(),
+            SelectedLogStatus::Snapshot {
+                finished: true,
+                size_limit: false,
+            }
+        );
+        drop(duplicate);
+    }
 
     #[test]
     fn trace_and_debug_flood_preserves_ordered_connection_records_and_reports_drops() {
