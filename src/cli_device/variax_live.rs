@@ -3,12 +3,15 @@ use crate::{
     hardware_gates::VARIAX_LIVE_EDIT_SEND_LOCKED,
     session_log::{Command, Disposition, EditorAction, Operation, WidgetInput},
     variax_live_buffer::{
-        LIVE_EDIT_LOCK_REASON, MANUAL_EDIT_BUFFER_SEND_LOCKED, MANUAL_SEND_LOCK_REASON,
+        LIBRARIAN_AUDITION_LOCK_REASON, LIBRARIAN_AUDITION_LOCKED, LIVE_EDIT_LOCK_REASON,
+        MANUAL_EDIT_BUFFER_SEND_LOCKED, MANUAL_SEND_LOCK_REASON,
     },
 };
 
 const USAGE: &str = "variax live-edit ([--unit ID] --yes --confirm | --cancel)";
 const MANUAL_USAGE: &str = "variax send-edit-buffer ([--unit ID] --yes --confirm | --cancel)";
+const AUDITION_USAGE: &str =
+    "variax library audition BANK SLOT ([--unit ID] --yes --confirm | --cancel)";
 const CONSENT: &str = "Live editing is declined by default. Supply --yes for device access and --confirm to send the selected draft to the working buffer.";
 
 #[derive(Default)]
@@ -21,6 +24,7 @@ pub struct VariaxLiveEdit {
 pub(super) enum Mode {
     Automatic,
     Manual,
+    Audition,
 }
 
 impl Mode {
@@ -28,6 +32,7 @@ impl Mode {
         match self {
             Self::Automatic => Command::LiveEditUpdate,
             Self::Manual => Command::SendEditBuffer,
+            Self::Audition => Command::AuditionLibraryModel,
         }
     }
 
@@ -35,6 +40,9 @@ impl Mode {
         match self {
             Self::Automatic if VARIAX_LIVE_EDIT_SEND_LOCKED => Err(LIVE_EDIT_LOCK_REASON.into()),
             Self::Manual if MANUAL_EDIT_BUFFER_SEND_LOCKED => Err(MANUAL_SEND_LOCK_REASON.into()),
+            Self::Audition if LIBRARIAN_AUDITION_LOCKED => {
+                Err(LIBRARIAN_AUDITION_LOCK_REASON.into())
+            }
             _ => Ok(()),
         }
     }
@@ -52,6 +60,7 @@ fn request(options: &[String], mode: Mode) -> Result<Request<'_>, String> {
     let usage = match mode {
         Mode::Automatic => USAGE,
         Mode::Manual => MANUAL_USAGE,
+        Mode::Audition => AUDITION_USAGE,
     };
     let mut unit = None;
     let mut yes = false;
@@ -106,6 +115,15 @@ impl VariaxLiveEdit {
         self.run(document, options, operation, Mode::Manual)
     }
 
+    pub fn audition(
+        &mut self,
+        document: &EditorDocument,
+        options: &[String],
+        operation: &Operation,
+    ) -> Result<String, String> {
+        self.run(document, options, operation, Mode::Audition)
+    }
+
     fn run(
         &mut self,
         document: &EditorDocument,
@@ -129,6 +147,7 @@ impl VariaxLiveEdit {
                 Ok(match mode {
                     Mode::Automatic => "Variax live edit cancelled.\n",
                     Mode::Manual => "Variax Send Edit Buffer cancelled.\n",
+                    Mode::Audition => "Variax librarian audition cancelled.\n",
                 }
                 .into())
             }

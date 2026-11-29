@@ -59,8 +59,10 @@ Earlier captures from floating windows using test presets with device discovery 
   See the [Variax recall commands](docs/cli-coverage.md#recall) for their
   current prerequisites and owner-test status.
 
-- **Variax editor.** Edit models, pickups, wiring, and tuning. Browse banks and
-  collections, undo changes, and save files offline. New tabs start with your
+- **Variax editor.** Edit models, pickups, wiring, and tuning. The Tone Locker
+  browses local files, opens multiple bundle and collection windows, and moves
+  or copies groups of banks and models. Undo changes and save files offline.
+  New tabs start with your
   latest complete download, factory presets from a selected firmware archive,
   or an empty editor. A verified Variax 3.10 archive also supplies a read-only
   selector reference for the ten fixed model banks. The editor and Rig Check

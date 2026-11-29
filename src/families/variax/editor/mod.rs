@@ -173,7 +173,6 @@ pub(super) struct VariaxEditor {
     auto_select_controls: bool,
     librarian_visible: bool,
     librarian_focus: bool,
-    librarian_selection: Option<(usize, usize)>,
     double_click_opens_editor: bool,
     /// Where the preference is remembered. Tests leave this empty.
     preferences_path: Option<PathBuf>,
@@ -287,7 +286,6 @@ impl VariaxEditor {
             auto_select_controls: defaults.preferences.as_deref().is_none_or(load_auto_select),
             librarian_visible: false,
             librarian_focus: false,
-            librarian_selection: None,
             double_click_opens_editor: defaults.preferences.as_deref().is_none_or(|path| {
                 use variax_workbench::variax_preferences::{load, settings_path};
                 load(&settings_path(path))
@@ -376,6 +374,7 @@ impl VariaxEditor {
     }
 
     fn adopt_opened_document(&mut self, document: EditorDocument, path: Option<&Path>) {
+        self.park_browser_editor();
         let parked_library = if document.banks().is_none() {
             if self
                 .document
@@ -403,6 +402,7 @@ impl VariaxEditor {
     }
 
     fn adopt_document(&mut self, document: EditorDocument, path: Option<&Path>) {
+        self.park_browser_editor();
         self.export_selection.clear();
         self.librarian.reset();
         #[cfg(feature = "usb")]
@@ -427,6 +427,16 @@ impl VariaxEditor {
     pub(super) fn dirty(&self) -> bool {
         // Guitar open and read prompts use this. POD tones use the quit guard.
         self.document.as_ref().is_some_and(EditorDocument::is_dirty)
+    }
+
+    fn current_editor_pending_changes(&self) -> Vec<String> {
+        if self.editing_library_browser() {
+            Vec::new()
+        } else {
+            self.document
+                .as_ref()
+                .map_or_else(Vec::new, EditorDocument::pending_changes)
+        }
     }
 
     pub(super) fn is_reading(&self) -> bool {
@@ -687,7 +697,10 @@ impl VariaxEditor {
             move |editor, path, services| {
                 let outcome = if let Some(path) = path {
                     let saved = editor.save_copy_to(path);
-                    if saved && continue_after_save && (!closing || !FamilyTab::dirty(editor)) {
+                    if saved
+                        && continue_after_save
+                        && (!closing || editor.current_editor_pending_changes().is_empty())
+                    {
                         editor.continue_pending(&continuation_ctx, services);
                     }
                     diagnostics::applied_or_failed(saved)
@@ -725,6 +738,7 @@ impl VariaxEditor {
             Ok(path) => {
                 self.error = None;
                 self.source_path = Some(path.clone());
+                self.update_active_browser_source();
                 self.status = format!("Saved {}", path.display());
                 true
             }
@@ -1640,6 +1654,12 @@ impl VariaxEditor {
             }
         });
         if cancel {
+            if matches!(
+                self.pending,
+                Some(GuitarPending::Open(OpenDestination::Browser))
+            ) {
+                self.cancel_browser_load();
+            }
             #[cfg(feature = "usb")]
             if matches!(
                 self.pending,
@@ -1693,6 +1713,7 @@ impl VariaxEditor {
                 self.choose_open_file(ctx, services)
             }
             Some(GuitarPending::Open(OpenDestination::Library)) => self.return_to_library(),
+            Some(GuitarPending::Open(OpenDestination::Browser)) => self.continue_browser_load(),
             Some(GuitarPending::Open(OpenDestination::Backup)) => {
                 self.adopt_imported_library();
             }
@@ -1731,6 +1752,7 @@ impl GuitarPending {
         match self {
             Self::Open(OpenDestination::File) => Some(Command::OpenFile),
             Self::Open(OpenDestination::Library) => Some(Command::ReturnToLibrary),
+            Self::Open(OpenDestination::Browser) => Some(Command::EditLibraryModel),
             Self::Open(OpenDestination::Backup) => Some(Command::OpenLibraryBackup),
             #[cfg(feature = "usb")]
             Self::Open(OpenDestination::Download) => Some(Command::OpenDownloadedLibrary),
@@ -1743,6 +1765,7 @@ impl GuitarPending {
 pub(super) enum OpenDestination {
     File,
     Library,
+    Browser,
     Backup,
     #[cfg(feature = "usb")]
     Download,
@@ -1752,11 +1775,14 @@ pub(super) enum OpenDestination {
 
 impl FamilyTab for VariaxEditor {
     fn general_preferences_changed(&mut self) {
-        use variax_workbench::variax_preferences::{load, settings_path};
+        use variax_workbench::variax_preferences::{EditorFamily, load, settings_path};
         if let Some(path) = &self.preferences_path
             && let Ok(settings) = load(&settings_path(path))
         {
             self.double_click_opens_editor = settings.double_click_opens_editor;
+            if let Some(home) = EditorFamily::Variax.library_home(&settings) {
+                self.update_library_home(home);
+            }
         }
     }
     fn editor_window(
@@ -1781,13 +1807,11 @@ impl FamilyTab for VariaxEditor {
 
     fn show(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>) {
         self.guitar_workspace(services, ui);
-        self.show_librarian(ui.ctx(), services.tab, ui.is_enabled());
+        self.show_librarian(ui.ctx(), services, ui.is_enabled());
     }
     fn pending_changes(&self) -> crate::editor::tabs::PendingChanges {
-        let mut summary = self
-            .document
-            .as_ref()
-            .map_or_else(Vec::new, EditorDocument::pending_changes);
+        let mut summary = self.browser_changes();
+        summary.extend(self.current_editor_pending_changes());
         if let Some(parked) = &self.parked_library {
             summary.extend(
                 parked
@@ -1800,6 +1824,13 @@ impl FamilyTab for VariaxEditor {
         summary
     }
     fn close_prompt(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>) {
+        if self.browser_quit_prompt(ui, services) {
+            return;
+        }
+        if self.has_browser_close_context() && self.current_editor_pending_changes().is_empty() {
+            services.finish_close_if(true);
+            return;
+        }
         if self.pending.is_none() {
             self.pend(GuitarPending::Quit);
         }

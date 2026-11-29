@@ -324,6 +324,15 @@ Inside `session`, the PODxt `device-locker` commands `send-file`, `send-browser`
 
 Variax session selectors use zero-based positions. A Get or Send without a slot copies the bank's model entries. `variax library select-folder BANK` also supports empty folders. `variax library convert FILE --confirm` writes an unlocked copy of the active fixed bundle. Use `variax extract BANK SLOT FILE` for a single manually named model.
 
+In Session, open two libraries with separate `open variax FILE` commands.
+Use `tab ID` to work on either library and `close` to resolve that
+library's draft. These commands cover the attached and detached browser
+workflow in the terminal. `save --confirm` saves to an opened source,
+and `save-as FILE` makes a new file. `variax library unlock --confirm`
+converts the current draft before Save As. Row arguments use `BANK` for
+a bank or folder, and `BANK:SLOT` for a model. The shared audition path
+requires `--yes --confirm` and awaits its first owner run.
+
 ```text
 variax get-from 1 2 --confirm
 variax send-to 3 --confirm
@@ -331,6 +340,15 @@ variax save-selected FILES 0:0 3:2
 variax library add-folder Encore
 variax library move folder 0
 variax library delete model --confirm
+variax library preview 2 3
+variax library rename 2:3 "New Name"
+variax library delete-rows 2:0 2:1 --confirm
+variax library drop move on 2:0 0:1 0:3 --confirm
+variax library drop --from BAND.l6c copy after 2 0 1 --confirm
+variax library files home
+variax library mkdir Encore
+variax library rename-file previous.vwm next.vwm
+variax library delete-file next.vwm --confirm
 ```
 
 #### PODxt Live files and libraries (#345)

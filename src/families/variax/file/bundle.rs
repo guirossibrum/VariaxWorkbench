@@ -5,6 +5,7 @@ use std::ops::Range;
 mod backup_import;
 mod librarian;
 pub use backup_import::BackupBundle;
+pub use librarian::{LibraryDrop, LibraryRow};
 
 #[cfg(test)]
 pub(crate) mod synthetic_backup;
