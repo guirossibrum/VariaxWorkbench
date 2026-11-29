@@ -15,6 +15,7 @@ pub mod diagnostic;
 pub mod recall_diagnostic;
 pub use current_read::{ToneReadEvent, read_verified_current_tone};
 pub mod firmware_read;
+pub mod linked_variax;
 pub mod models;
 mod procedures;
 mod store;
@@ -129,9 +130,10 @@ impl Request for PodxtRequest {
             PodxtRequest::ReleaseVariaxControl => {
                 vec![0xf0, 0x00, 0x01, 0x0c, 0x03, 0x23, 0x00, 0xf7]
             }
-            PodxtRequest::SetLinkedVariaxModel(model) => {
-                vec![0xf0, 0, 1, 0x0c, 3, 0x10, 0, 120, model as u8, 0xf7]
-            }
+            PodxtRequest::SetLinkedVariaxModel(model) => linked_variax::wrapped_electric_control(
+                linked_variax::ElectricControl::Model,
+                model as u8,
+            ),
             PodxtRequest::Set(control, value) => vec![0xb0, control.cc(), value.get()],
             PodxtRequest::SetAdditional(message) => message.bytes(),
             PodxtRequest::Program(location) => vec![0xc0, location.index() as u8],

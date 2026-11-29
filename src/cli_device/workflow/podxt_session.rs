@@ -288,6 +288,9 @@ fn on_link(
             .current;
         let edit = match input {
             DirectInput::Set(key, value) => direct::Edit::displayed(before, key, value),
+            DirectInput::LinkedVariax(control, bits) => {
+                direct::Edit::linked_variax(before, control, bits)
+            }
             DirectInput::Choice(key, bits) => direct::Edit::choice(before, key, bits),
             DirectInput::Tap(bpm) => direct::Edit::displayed(before, "TEMPO", bpm),
             DirectInput::EqBand(band, hz, db) => direct::Edit::eq_band(before, band, hz, db),

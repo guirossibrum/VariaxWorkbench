@@ -166,14 +166,7 @@ fn compact_tone_controls_are_visible_and_keyboard_reachable_at_three_sizes() {
         let mut gui = StageGui::new(size, vec![linked_tone("Compact tone")]);
         let title = gui.label("Compact tone").unwrap();
         let metadata = gui.label("Tone metadata").expect("file header metadata");
-        let controls = [
-            "Tempo",
-            "Pedal assignment",
-            "Tweak",
-            "Variax family",
-            "Linked model",
-        ]
-        .map(|label| {
+        let controls = ["Tempo", "Pedal assignment", "Tweak", "Variax family"].map(|label| {
             gui.label(label)
                 .unwrap_or_else(|| panic!("{size:?}: {label}"))
         });
@@ -185,6 +178,7 @@ fn compact_tone_controls_are_visible_and_keyboard_reachable_at_three_sizes() {
                 .all(|label| (label.top() - controls[0].top()).abs() <= 1.0)
         );
         assert!(gui.label("Tap").is_some());
+        assert!(gui.label("(no Variax)").is_some());
         assert!(gui.label("Load Amp Defaults").is_none());
         assert!(gui.label("Model packs").is_none());
         assert!(gui.label("Song").is_none());
@@ -218,6 +212,34 @@ fn compact_tone_controls_are_visible_and_keyboard_reachable_at_three_sizes() {
 }
 
 #[test]
+fn linked_picker_exposes_the_original_panels_without_editing_the_tone() {
+    for (panel, names) in [
+        (VariaxPanel::Electric, &["Model", "Tone"][..]),
+        (VariaxPanel::Acoustic, &["Model", "Mic Pos", "Comp"][..]),
+        (VariaxPanel::Bass, &["Model", "Blend", "Bass", "Treble"][..]),
+    ] {
+        let mut gui = StageGui::new(VIEWPORTS[0], vec![linked_tone("Linked controls")]);
+        let original = gui.tone(0).as_bytes().to_vec();
+        assert_eq!(gui.app.podxt().stage.variax_panel, VariaxPanel::None);
+        gui.click("(no Variax)");
+        for available in VariaxPanel::ALL {
+            assert!(
+                gui.label(available.label()).is_some(),
+                "missing {}",
+                available.label()
+            );
+        }
+        gui.click(panel.label());
+        assert_eq!(gui.app.podxt().stage.variax_panel, panel);
+        for name in names {
+            assert!(gui.label(name).is_some(), "{}: {name}", panel.label());
+        }
+        assert_eq!(gui.tone(0).as_bytes(), original);
+        assert!(!gui.app.podxt().pod_dirty());
+    }
+}
+
+#[test]
 fn file_strip_edits_and_metadata_stay_with_selected_tone_and_undo() {
     for size in VIEWPORTS {
         let mut first = linked_tone("First");
@@ -242,11 +264,10 @@ fn file_strip_edits_and_metadata_stay_with_selected_tone_and_undo() {
         gui.click("1-Tweak  2-Vol");
         assert_eq!(gui.bits(0, "PEDAL_ASSIGN"), Some(1));
 
+        gui.click("(no Variax)");
+        gui.click("Variax 300/500/700");
         let rows = gui.tone(0).table_controls(0);
-        for (key, name) in [
-            ("TWEAK_PARAM", "Tweak"),
-            ("VARIAX_FAMILY_0_MODEL", "Linked model"),
-        ] {
+        for (key, name) in [("TWEAK_PARAM", "Tweak"), ("VARIAX_FAMILY_0_MODEL", "Model")] {
             let row = get(&rows, key).unwrap();
             let old = choice(row).unwrap();
             let (bits, new) = row
@@ -262,7 +283,8 @@ fn file_strip_edits_and_metadata_stay_with_selected_tone_and_undo() {
         gui.scroll_to_header();
         gui.click("Variax 300/500/700");
         gui.click("Variax Acoustic");
-        assert_eq!(gui.bits(0, "VARIAX_FAMILY"), Some(1));
+        assert_eq!(gui.bits(0, "VARIAX_FAMILY"), Some(0));
+        assert_eq!(gui.app.podxt().stage.variax_panel, VariaxPanel::Acoustic);
         assert_eq!(gui.tone(1).as_bytes(), second.as_bytes());
 
         gui.scroll_to_header();
@@ -357,6 +379,7 @@ fn unavailable_playing_tone_shows_values_without_allowing_file_or_live_edits() {
     for size in VIEWPORTS {
         let mut editor = PodxtEditor::new();
         editor.table_view_in_test = true;
+        editor.stage.variax_panel = VariaxPanel::Electric;
         editor.open_stage_document(linked_tone("File copy").into_bytes());
         let original = editor.pod_library.tone(0).unwrap().as_bytes().to_vec();
         let ctx = egui::Context::default();
@@ -396,7 +419,12 @@ fn unavailable_playing_tone_shows_values_without_allowing_file_or_live_edits() {
                 .live_control()
                 .is_none()
         );
-        assert!(linked_model_row(&rows).unwrap().live_control().is_none());
+        assert!(
+            linked_variax::linked_model_row(&rows, VariaxPanel::Electric.fields())
+                .unwrap()
+                .live_control()
+                .is_none()
+        );
     }
 }
 
@@ -654,9 +682,11 @@ fn file_widgets_log_committed_values_and_skip_cancelled_edits() {
     assert_eq!(gui.bits(0, "PEDAL_ASSIGN"), Some(0));
 
     let rows = gui.tone(0).table_controls(0);
-    let linked = linked_model_row(&rows).unwrap();
+    let linked = linked_variax::linked_model_row(&rows, VariaxPanel::Electric.fields()).unwrap();
     let old = choice(linked).unwrap();
     let (model, new) = linked.choices.iter().find(|(id, _)| *id != 0).unwrap();
+    gui.click("(no Variax)");
+    gui.click("Variax 300/500/700");
     gui.click(old);
     gui.click(new);
     assert_eq!(gui.bits(0, "VARIAX_FAMILY_0_MODEL"), Some(*model));

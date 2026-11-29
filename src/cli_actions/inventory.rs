@@ -374,6 +374,8 @@ gui_inventory! {
         RevertStagedSlots,
         TapTempo,
         DirectEdit,
+        EditLinkedVariax,
+        SelectLinkedVariaxPanel,
         ResetLiveEq,
         EnterEdit,
         EnterLive,

@@ -3,6 +3,8 @@ use crate::hardware_gates::{Gate, PodxtEditorWrite, is_locked, run_if_unlocked};
 use line6_devices::gate::{GatePolicy, Operation};
 use std::time::Duration;
 
+pub mod linked_variax;
+
 const WHOLE_TONE_SEND_APPROVED: bool = false;
 const AUTOMATIC_DRAFT_REPLAY_APPROVED: bool = false;
 
@@ -50,7 +52,9 @@ impl GatePolicy for WholeToneWrite {
 /// editor's dependent values into its working copy.
 pub mod direct {
     use crate::pod_preset::{PodTone, podxt_tone_from_dump};
-    use line6_devices::family::podxt::{EditorBuffer, TonePayload, controls::direct_edit};
+    use line6_devices::family::podxt::{
+        EditorBuffer, TonePayload, controls::direct_edit, linked_variax,
+    };
     use line6_devices::session::{Link, Session};
 
     pub const EQ_BANDS: [(&str, &str); 4] = [
@@ -64,6 +68,7 @@ pub mod direct {
         changes: Vec<direct_edit::Change>,
         projected: EditorBuffer,
         reset_payload: Option<TonePayload>,
+        linked_control: Option<(linked_variax::ElectricControl, u8)>,
     }
 
     impl Edit {
@@ -114,6 +119,33 @@ pub mod direct {
                 changes: messages,
                 projected,
                 reset_payload: None,
+                linked_control: None,
+            })
+        }
+
+        pub fn linked_variax(
+            before: &EditorBuffer,
+            control: linked_variax::ElectricControl,
+            bits: u32,
+        ) -> Result<Self, String> {
+            let key = control.key();
+            let mut tone = working_tone(before)?;
+            tone.set_table_parameter(key, bits)
+                .map_err(|error| error.detail())?;
+            let value = u8::try_from(bits)
+                .map_err(|_| "Value is outside the linked Variax control domain.")?;
+            let mut projected = before.clone();
+            let fields = tone
+                .table_tone_field(key)
+                .ok_or_else(|| "The linked value has no PODxt edit-buffer encoding.".to_owned())?;
+            for (offset, value) in fields {
+                projected.tone.raw[7 + offset] = value;
+            }
+            Ok(Self {
+                changes: Vec::new(),
+                projected,
+                reset_payload: None,
+                linked_control: Some((control, value)),
             })
         }
 
@@ -136,6 +168,7 @@ pub mod direct {
 
         pub fn affects_sync(&self) -> bool {
             self.reset_payload.is_some()
+                || self.linked_control.is_some()
                 || self.changes.iter().any(|change| change.parameter.cc() != 7)
         }
 
@@ -166,6 +199,7 @@ pub mod direct {
                 changes: Vec::new(),
                 projected,
                 reset_payload: Some(reset_payload),
+                linked_control: None,
             })
         }
 
@@ -175,6 +209,13 @@ pub mod direct {
             load_amp_defaults: bool,
             outstanding: &mut bool,
         ) -> Result<EditorBuffer, String> {
+            if let Some((control, value)) = self.linked_control {
+                if *outstanding {
+                    return Err("An earlier PODxt edit-buffer reply is still pending.".into());
+                }
+                linked_variax::send(session, control, value)?;
+                return Ok(self.projected.clone());
+            }
             let gesture = self.reset_payload.as_ref().map_or(
                 direct_edit::Gesture::Parameters(&self.changes),
                 direct_edit::Gesture::ResetEq,
@@ -231,6 +272,25 @@ pub mod direct {
     mod tests {
         use super::*;
         use line6_devices::family::podxt::{BankKind, EditBuffer, Location, Packs};
+
+        #[test]
+        fn linked_variax_projects_only_the_original_tone_fields() {
+            use linked_variax::ElectricControl::{Model, Tone};
+            let mut before = playing();
+            before.tone.raw[7..12].copy_from_slice(b"Title");
+            before.tone.raw[7 + 133] = 2;
+            for (control, bits, offset) in [(Model, 15, 152), (Tone, 92, 153)] {
+                let edit = Edit::linked_variax(&before, control, bits).unwrap();
+                assert!(edit.affects_sync());
+                let mut expected = before.clone();
+                expected.tone.raw[7 + offset] = bits as u8;
+                assert_eq!(edit.projected.tone, expected.tone);
+                assert_eq!(edit.projected.channel, expected.channel);
+                assert_eq!(edit.projected.packs, expected.packs);
+            }
+            assert!(Edit::linked_variax(&before, Model, 111).is_err());
+            assert!(Edit::linked_variax(&before, Tone, 128).is_err());
+        }
 
         fn playing() -> EditorBuffer {
             let mut raw = vec![0; 168];
