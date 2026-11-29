@@ -200,6 +200,106 @@ pub enum CollectionEdit<'a> {
 }
 
 impl EditorDocument {
+    pub fn rename_library_row(
+        &mut self,
+        row: crate::bundle::LibraryRow,
+        name: &str,
+    ) -> Result<(), String> {
+        let file = self.bundle().ok_or("Open a bundle or collection first.")?;
+        let next = if let Some(slot) = row.slot {
+            let mut model = file
+                .banks()
+                .get(row.bank)
+                .and_then(|bank| bank.presets().get(slot))
+                .ok_or("Model position is out of range.")?
+                .clone();
+            model.rename(name)?;
+            file.with_replaced_models(row.bank, [(slot, &model)])?
+        } else {
+            file.with_renamed_bank(row.bank, name)?
+        };
+        let bank = self.selected_bank().map_or(0, |(bank, _)| bank);
+        self.replace_library_tree(next, bank, self.selection().map_or(0, |(_, slot)| slot));
+        Ok(())
+    }
+
+    pub fn drop_library_rows(
+        &mut self,
+        source: Option<&crate::bundle::BundleFile>,
+        rows: &[crate::bundle::LibraryRow],
+        target: crate::bundle::LibraryDrop,
+        copy: bool,
+    ) -> Result<(), String> {
+        let current = crate::bundle::LibraryRow {
+            bank: self.selected_bank().map_or(0, |(bank, _)| bank),
+            slot: self.selection().map(|(_, slot)| slot),
+        };
+        let (file, current) = self
+            .bundle()
+            .ok_or("Open a bundle or collection first.")?
+            .drop_rows(source, rows, target, copy, current)?;
+        self.replace_library_tree(file, current.bank, current.slot.unwrap_or_default());
+        Ok(())
+    }
+
+    pub fn delete_library_rows(
+        &mut self,
+        rows: &[crate::bundle::LibraryRow],
+    ) -> Result<(), String> {
+        use crate::bundle::LibraryRow;
+        let file = self.bundle().ok_or("Open a bundle or collection first.")?;
+        let rows: std::collections::BTreeSet<_> = rows.iter().copied().collect();
+        let mut next = file.clone();
+        for row in rows.iter().rev() {
+            if row.slot.is_none()
+                || !rows.contains(&LibraryRow {
+                    bank: row.bank,
+                    slot: None,
+                })
+            {
+                next = next.delete_item(row.bank, row.slot)?;
+            }
+        }
+        let bank = self.selected_bank().map_or(0, |(bank, _)| bank);
+        self.replace_library_tree(next, bank, 0);
+        Ok(())
+    }
+
+    pub fn unlock_library(&mut self) -> Result<(), String> {
+        let file = self
+            .bundle()
+            .ok_or("Open a fixed bundle first.")?
+            .unlocked_copy()?;
+        let bank = self.selected_bank().map_or(0, |(bank, _)| bank);
+        let slot = self.selection().map_or(0, |(_, slot)| slot);
+        self.replace_library_tree(file, bank, slot);
+        Ok(())
+    }
+
+    fn replace_library_tree(&mut self, file: crate::bundle::BundleFile, bank: usize, slot: usize) {
+        if file.as_bytes() == self.as_bytes() {
+            if self.selection().is_some() && self.selection() != Some((bank, slot)) {
+                let _ = self.select(bank, slot);
+            }
+            return;
+        }
+        let bank = bank.min(file.banks().len() - 1);
+        let models = file.banks()[bank].presets();
+        let slot = slot.min(models.len().saturating_sub(1));
+        let preset = models.get(slot).cloned();
+        self.end_gesture();
+        let mut next = self.state.clone();
+        next.bundle = Some(super::SelectedBundle {
+            file: Arc::new(file),
+            bank,
+            preset: slot,
+        });
+        next.preset = preset;
+        self.commit_state(next);
+    }
+}
+
+impl EditorDocument {
     pub fn edit_collection(&mut self, edit: CollectionEdit<'_>) -> Result<(), String> {
         let selected = self
             .state
@@ -229,19 +329,7 @@ impl EditorDocument {
                 file
             }
         };
-        if file.as_bytes() == selected.file.as_bytes() {
-            return Ok(());
-        }
-        let preset = file.banks()[bank].presets().get(slot).cloned();
-        self.end_gesture();
-        let mut next = self.state.clone();
-        next.bundle = Some(super::SelectedBundle {
-            file: Arc::new(file),
-            bank,
-            preset: slot,
-        });
-        next.preset = preset;
-        self.commit_state(next);
+        self.replace_library_tree(file, bank, slot);
         Ok(())
     }
 
@@ -561,5 +649,194 @@ mod direct_tests {
                 .is_err()
         );
         assert_eq!(doc.as_bytes(), before);
+    }
+}
+
+#[cfg(test)]
+mod grouped_browser_tests {
+    use super::*;
+    use crate::bundle::{BundleFile, LibraryDrop, LibraryRow};
+    use std::path::PathBuf;
+
+    fn model(bank: usize, slot: usize) -> LibraryRow {
+        LibraryRow {
+            bank,
+            slot: Some(slot),
+        }
+    }
+
+    fn folder(bank: usize) -> LibraryRow {
+        LibraryRow { bank, slot: None }
+    }
+
+    fn names(doc: &EditorDocument, bank: usize) -> Vec<&str> {
+        doc.banks().unwrap()[bank]
+            .presets()
+            .iter()
+            .map(PresetFile::name)
+            .collect()
+    }
+
+    #[test]
+    fn group_swaps_fixed_positions_in_tree_order_and_preserves_the_playing_model() {
+        let mut document =
+            EditorDocument::from_bundle(BundleFile::new_default_bundle().unwrap(), PathBuf::new())
+                .unwrap();
+        for bank in 0..4 {
+            document
+                .rename_library_row(folder(bank), &format!("Bank {bank}"))
+                .unwrap();
+            for slot in 0..5 {
+                document
+                    .rename_library_row(model(bank, slot), &format!("Model {bank}-{slot}"))
+                    .unwrap();
+            }
+        }
+        let before = document.as_bytes().to_vec();
+        document.select(0, 1).unwrap();
+        document
+            .drop_library_rows(
+                None,
+                &[model(0, 3), model(0, 1)],
+                LibraryDrop::On(model(1, 2)),
+                false,
+            )
+            .unwrap();
+        assert_eq!(document.selection(), Some((1, 2)));
+        assert_eq!(document.preset().name(), "Model 0-1");
+        assert_eq!(&names(&document, 1)[2..4], ["Model 0-1", "Model 0-3"]);
+        assert_eq!(names(&document, 0)[1], "Model 1-2");
+        assert_eq!(names(&document, 0)[3], "Model 1-3");
+        assert!(document.slot_is_unsent(0, 1));
+        document.undo();
+        assert_eq!(document.as_bytes(), before);
+
+        document
+            .drop_library_rows(
+                None,
+                &[folder(1), folder(0)],
+                LibraryDrop::On(folder(2)),
+                false,
+            )
+            .unwrap();
+        assert_eq!(document.selection(), Some((2, 1)));
+        assert_eq!(document.banks().unwrap()[2].name, "Bank 0");
+        assert_eq!(document.banks().unwrap()[3].name, "Bank 1");
+        assert_eq!(document.banks().unwrap()[0].name, "Bank 2");
+        assert_eq!(document.banks().unwrap()[1].name, "Bank 3");
+        assert!(
+            BundleFile::parse(document.as_bytes().to_vec())
+                .unwrap()
+                .fixed
+        );
+    }
+
+    #[test]
+    fn group_copy_and_insert_round_trip_and_keep_both_sources_unchanged() {
+        let mut source =
+            EditorDocument::from_bundle(BundleFile::new_default_bundle().unwrap(), PathBuf::new())
+                .unwrap();
+        for slot in 0..5 {
+            source
+                .rename_library_row(model(0, slot), &format!("Model {slot}"))
+                .unwrap();
+        }
+        let original = source.as_bytes().to_vec();
+        let mut target =
+            EditorDocument::from_bundle(BundleFile::new_collection().unwrap(), PathBuf::new())
+                .unwrap();
+        target
+            .edit_collection(CollectionEdit::AddFolder("Destination"))
+            .unwrap();
+        target
+            .drop_library_rows(
+                source.bundle(),
+                &[model(0, 4), model(0, 0), model(0, 2)],
+                LibraryDrop::On(folder(0)),
+                true,
+            )
+            .unwrap();
+        assert_eq!(names(&target, 0), ["Model 0", "Model 2", "Model 4"]);
+        target.select(0, 2).unwrap();
+        target
+            .drop_library_rows(
+                None,
+                &[model(0, 0), model(0, 2)],
+                LibraryDrop::On(folder(1)),
+                false,
+            )
+            .unwrap();
+        assert_eq!(names(&target, 0), ["Model 2"]);
+        assert_eq!(names(&target, 1), ["Model 0", "Model 4"]);
+        assert_eq!(target.selection(), Some((1, 1)));
+        let path = tempfile::tempdir().unwrap();
+        let copy = path.path().join("copy.l6c");
+        target.save_as(&copy).unwrap();
+        let reopened = EditorDocument::open(&copy).unwrap();
+        assert_eq!(reopened.as_bytes(), target.as_bytes());
+        assert_eq!(source.as_bytes(), original);
+
+        // A cloned folder conforms to the collection and carries its models.
+        target
+            .drop_library_rows(
+                source.bundle(),
+                &[folder(0), folder(2)],
+                LibraryDrop::After(folder(1)),
+                true,
+            )
+            .unwrap();
+        assert_eq!(target.banks().unwrap().len(), 4);
+        assert!(!target.banks().unwrap()[2].fixed);
+        assert_eq!(
+            names(&target, 2),
+            ["Model 0", "Model 1", "Model 2", "Model 3", "Model 4"]
+        );
+    }
+
+    #[test]
+    fn grouped_operations_refuse_incompatible_or_invalid_targets_without_partial_edits() {
+        let mut fixed =
+            EditorDocument::from_bundle(BundleFile::new_default_bundle().unwrap(), PathBuf::new())
+                .unwrap();
+        let before = fixed.as_bytes().to_vec();
+        assert!(
+            fixed
+                .drop_library_rows(
+                    None,
+                    &[model(0, 0), model(0, 88)],
+                    LibraryDrop::On(model(1, 0)),
+                    false
+                )
+                .is_err()
+        );
+        assert!(
+            fixed
+                .drop_library_rows(
+                    None,
+                    &[model(0, 0)],
+                    LibraryDrop::Before(model(1, 0)),
+                    false
+                )
+                .is_err()
+        );
+        assert!(
+            fixed
+                .delete_library_rows(&[folder(0), model(1, 0)])
+                .is_err()
+        );
+        assert_eq!(fixed.as_bytes(), before);
+        assert!(!fixed.can_undo());
+
+        fixed.unlock_library().unwrap();
+        assert_eq!(fixed.extension(), "l6c");
+        fixed
+            .delete_library_rows(&[folder(0), model(0, 0), model(1, 0), model(1, 2)])
+            .unwrap();
+        assert_eq!(fixed.banks().unwrap().len(), 11);
+        assert_eq!(fixed.banks().unwrap()[0].presets().len(), 3);
+        fixed.undo();
+        assert_eq!(fixed.banks().unwrap().len(), 12);
+        fixed.undo();
+        assert_eq!(fixed.as_bytes(), before);
     }
 }

@@ -13,6 +13,8 @@ use std::{
 
 pub use crate::shared::document::{save_new, save_new_from};
 
+mod browser;
+pub use browser::{LibraryDirectory, is_library_file};
 mod transfers;
 use transfers::SlotBuffers;
 pub use transfers::{CollectionEdit, LibraryTransfer, SlotBuffer, save_selected_variax_models};

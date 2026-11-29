@@ -671,6 +671,20 @@ gui_inventory! {
     VariaxCommand {
       workbench(W::Session) => [
         CloseLibrarian,
+        BrowseLibraryDirectory,
+        OpenLibraryBrowser,
+        DetachLibraryBrowser,
+        CloseLibraryBrowser,
+        EditLibraryModel,
+        PreviewLibraryModel,
+        AuditionLibraryModel,
+        RenameLibraryRow,
+        DropLibraryRows,
+        SaveLibraryBrowser,
+        SaveLibraryBrowserAs,
+        NewLibraryBrowser,
+        DeleteLibraryFile,
+        RenameLibraryFile,
         SelectLibrarianModel,
         SelectModelForExport,
         SaveSelectedModels,
@@ -796,6 +810,7 @@ gui_inventory! {
         SlotTransfer,
         LibraryTransfer,
         CollectionEdit,
+        LibraryClose,
       ];
       workbench(W::VariaxEdit) => [
         PickupPositions,

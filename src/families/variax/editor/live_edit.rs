@@ -22,7 +22,8 @@ use variax_workbench::{
         Gate, VARIAX_LIVE_EDIT_SEND_LOCKED, VARIAX_PRESET_SELECT_LOCKED, run_if_unlocked,
     },
     variax_live_buffer::{
-        LIVE_EDIT_LOCK_REASON, MANUAL_EDIT_BUFFER_SEND_LOCKED, MANUAL_SEND_LOCK_REASON, Previous,
+        LIBRARIAN_AUDITION_LOCKED, LIVE_EDIT_LOCK_REASON, MANUAL_EDIT_BUFFER_SEND_LOCKED,
+        MANUAL_SEND_LOCK_REASON, Previous,
     },
 };
 
@@ -112,6 +113,7 @@ enum Action {
     Send,
     Get,
     GetPlayback,
+    LibrarianAudition,
 }
 
 impl Action {
@@ -121,6 +123,7 @@ impl Action {
             Self::Select => Command::LoadSlot,
             Self::Program(_) => Command::SelectDevicePreset,
             Self::Send => Command::SendEditBuffer,
+            Self::LibrarianAudition => Command::AuditionLibraryModel,
             Self::Get | Self::GetPlayback => Command::GetEditBuffer,
         }
     }
@@ -186,6 +189,8 @@ pub(super) struct LiveEdit {
     fake_unlocked: bool,
     #[cfg(test)]
     fake_program_unlocked: bool,
+    #[cfg(test)]
+    fake_librarian_unlocked: bool,
 }
 
 impl LiveEdit {
@@ -210,17 +215,16 @@ impl LiveEdit {
         self.worker.as_ref().is_some_and(|work| {
             matches!(
                 work.action,
-                Action::Send | Action::Get | Action::GetPlayback
+                Action::Send | Action::Get | Action::GetPlayback | Action::LibrarianAudition
             )
         })
     }
 
     pub(super) fn selecting(&self) -> bool {
         !self.selections.is_empty()
-            || self
-                .worker
-                .as_ref()
-                .is_some_and(|work| work.selection.is_some())
+            || self.worker.as_ref().is_some_and(|work| {
+                work.selection.is_some() || matches!(work.action, Action::LibrarianAudition)
+            })
     }
 
     pub(super) fn enabled(&self) -> bool {
@@ -277,7 +281,11 @@ impl LiveEdit {
     fn permits(&self, action: Action) -> bool {
         #[cfg(test)]
         if matches!(action, Action::Program(_)) && self.fake_program_unlocked
-            || !matches!(action, Action::Program(_) | Action::GetPlayback) && self.fake_unlocked
+            || matches!(action, Action::LibrarianAudition) && self.fake_librarian_unlocked
+            || !matches!(
+                action,
+                Action::Program(_) | Action::GetPlayback | Action::LibrarianAudition
+            ) && self.fake_unlocked
         {
             return true;
         }
@@ -285,6 +293,7 @@ impl LiveEdit {
             Action::Automatic | Action::Tone(_) | Action::Select => !VARIAX_LIVE_EDIT_SEND_LOCKED,
             Action::Program(_) => !VARIAX_PRESET_SELECT_LOCKED,
             Action::Send => !MANUAL_EDIT_BUFFER_SEND_LOCKED,
+            Action::LibrarianAudition => !LIBRARIAN_AUDITION_LOCKED,
             Action::Get => true,
             Action::GetPlayback => {
                 !variax_workbench::variax_live_buffer::GET_EDIT_BUFFER_PLAYBACK_LOCKED
@@ -799,6 +808,47 @@ impl VariaxEditor {
         self.read_edit_buffer(diagnostics::begin());
     }
 
+    /// Returns true while an audition is in flight, or when an admitted send
+    /// failed to start. The browser selection is applied only after the reply.
+    pub(super) fn try_librarian_audition(
+        &mut self,
+        preset: Option<PresetFile>,
+        trace: &Operation,
+    ) -> Option<Disposition> {
+        let preset = preset.filter(PresetFile::is_legacy_electric)?;
+        let action = Action::LibrarianAudition;
+        if !self.live_edit.ready(action) {
+            if self.live_edit.attachment.is_some() {
+                record(trace, action, Disposition::Blocked);
+            }
+            return None;
+        }
+        if !self.edit_buffer_available() || self.live_edit.busy() {
+            record(trace, action, Disposition::Blocked);
+            return Some(Disposition::Blocked);
+        }
+        let model = Model {
+            generation: self.live_edit.generation,
+            position: None,
+            preset,
+        };
+        self.live_edit.discard_queue();
+        match self
+            .live_edit
+            .start(action, Some(model), None, trace.clone())
+        {
+            Ok(()) => {
+                self.status = "Loading model into the guitar working buffer…".into();
+                Some(Disposition::Queued)
+            }
+            Err(error) => {
+                record(trace, action, Disposition::Failed);
+                self.error = Some(error);
+                Some(Disposition::Failed)
+            }
+        }
+    }
+
     fn read_edit_buffer(&mut self, trace: Operation) {
         if !self.device_sync.stopped_after_store()
             && !self.is_reading()
@@ -984,6 +1034,9 @@ impl VariaxEditor {
             }
             .into();
             self.error = result.err();
+            if matches!(work.action, Action::LibrarianAudition) {
+                self.cancel_browser_load();
+            }
             return;
         }
         if let Some(selection) = work.selection {
@@ -1023,6 +1076,23 @@ impl VariaxEditor {
             return;
         }
         match (work.action, result) {
+            (Action::LibrarianAudition, Ok(Reply::Sent(image))) => {
+                self.finish_browser_audition(true);
+                let model = self.live_model();
+                self.live_edit.sent = model.clone().map(|model| (model, image));
+                self.live_edit.seen = model;
+                self.live_edit.recalled = None;
+                record(&work.trace, work.action, Disposition::Applied);
+            }
+            (Action::LibrarianAudition, result) => {
+                self.finish_browser_audition(false);
+                record(&work.trace, work.action, Disposition::Failed);
+                self.selection_failed(
+                    result
+                        .err()
+                        .unwrap_or_else(|| "Unexpected Variax audition reply.".into()),
+                );
+            }
             (Action::Automatic | Action::Send | Action::GetPlayback, Ok(Reply::Sent(image))) => {
                 record(&work.trace, work.action, Disposition::Applied);
                 self.live_edit.sent = work.model.map(|model| (model, image));
@@ -1204,6 +1274,55 @@ mod tests {
             std::thread::yield_now();
         }
         editor.advance_edit_buffer();
+    }
+
+    #[test]
+    fn librarian_audition_dispatches_one_full_program_before_selecting_a_file() {
+        let (_, mut app) = app();
+        let editor = app.variax_mut();
+        let fake = connect(editor, None);
+        let folder = tempfile::tempdir().unwrap();
+        let mut preset = editor.document.as_ref().unwrap().preset().clone();
+        for name in ["Offline file", "Audition target"] {
+            preset.rename(name).unwrap();
+            std::fs::write(folder.path().join(format!("{name}.vwm")), preset.as_bytes()).unwrap();
+        }
+        assert_eq!(
+            editor.open_library_file(
+                &folder.path().join("Offline file.vwm"),
+                false,
+                diagnostics::begin()
+            ),
+            Disposition::Applied
+        );
+        assert!(fake.calls.lock().unwrap().is_empty());
+        assert_eq!(
+            editor.document.as_ref().unwrap().preset().name(),
+            "Offline file"
+        );
+
+        editor.live_edit.fake_librarian_unlocked = true;
+        assert_eq!(
+            editor.open_library_file(
+                &folder.path().join("Audition target.vwm"),
+                false,
+                diagnostics::begin()
+            ),
+            Disposition::Queued
+        );
+        assert_eq!(
+            editor.document.as_ref().unwrap().preset().name(),
+            "Offline file"
+        );
+        complete(editor);
+        assert_eq!(
+            editor.document.as_ref().unwrap().preset().name(),
+            "Audition target"
+        );
+        assert_eq!(
+            *fake.calls.lock().unwrap(),
+            [Call::Full("Audition target".into())]
+        );
     }
 
     #[test]

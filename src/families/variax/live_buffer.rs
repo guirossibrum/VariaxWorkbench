@@ -19,6 +19,10 @@ use std::{borrow::Cow, io::Read, path::Path};
 
 pub const LIVE_EDIT_LOCK_REASON: &str = "Live editing awaits its first owner test.";
 
+pub const LIBRARIAN_AUDITION_LOCKED: bool = true;
+pub const LIBRARIAN_AUDITION_LOCK_REASON: &str =
+    "Variax librarian audition awaits its first owner test.";
+
 pub const MANUAL_EDIT_BUFFER_SEND_LOCKED: bool = true;
 pub const GET_EDIT_BUFFER_PLAYBACK_LOCKED: bool = true;
 pub const GET_PLAYBACK_LOCK_REASON: &str = "Get Edit Buffer playback awaits its first owner test.";

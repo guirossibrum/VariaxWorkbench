@@ -1,8 +1,9 @@
 use std::{ffi::OsString, path::Path};
 use variax_workbench::{
+    bundle::{LibraryDrop, LibraryRow},
     cli_device::VariaxLiveEdit,
     document::{
-        CollectionEdit, EditorDocument, LibraryTransfer, SlotBuffer, save_new,
+        CollectionEdit, EditorDocument, LibraryDirectory, LibraryTransfer, SlotBuffer, save_new,
         save_selected_variax_models,
     },
     host::ModelLibrary,
@@ -47,6 +48,18 @@ pub(super) const HELP: &str = "Variax commands for the active tab (BANK and SLOT
   variax library move model|folder TO
   variax library delete model|folder --confirm | --cancel
   variax library convert FILE --confirm | --cancel
+  variax library unlock --confirm        Convert the current draft, then save-as
+  variax library edit|preview BANK SLOT  Load a model from the active library
+  variax library audition BANK SLOT [--unit ID] --yes --confirm | --cancel
+  variax library rename BANK[:SLOT] NAME
+  variax library delete-rows ROW... --confirm
+  variax library drop [--from FILE] move|copy on|before|after ROW SOURCE... --confirm
+  variax library files [home|up|DIRECTORY]
+  variax library mkdir NAME | rename-file FROM TO
+  variax library delete-file [--include-folders] NAME... --confirm
+
+Open additional libraries with open variax FILE. Use tab ID to work on a different
+library, save or save-as for its file, and close to resolve and close it separately.
 
 Use new variax model|bank|collection FILE [--author NAME] to create a document.
 Each tab owns its model, bank, model-swap and bank-swap buffers.
@@ -61,6 +74,7 @@ pub(super) fn open(path: &Path) -> Result<Box<dyn Document>, String> {
         live_edit: VariaxLiveEdit::default(),
         parked_library: None,
         model_collision: false,
+        directory: None,
     }))
 }
 
@@ -78,6 +92,7 @@ pub(super) fn downloaded(
         live_edit: VariaxLiveEdit::default(),
         parked_library: None,
         model_collision: false,
+        directory: None,
     }))
 }
 
@@ -97,6 +112,7 @@ struct VariaxDocument {
     live_edit: VariaxLiveEdit,
     parked_library: Option<EditorDocument>,
     model_collision: bool,
+    directory: Option<LibraryDirectory>,
 }
 
 impl Document for VariaxDocument {
@@ -176,6 +192,19 @@ impl Document for VariaxDocument {
                 return self.return_library(options, operation);
             }
             _ => {}
+        }
+        if let [command, action, rest @ ..] = args
+            && command == "library"
+        {
+            if matches!(
+                action.as_str(),
+                "files" | "mkdir" | "rename-file" | "delete-file"
+            ) {
+                return self.library_files(action, rest, operation);
+            }
+            if action == "audition" {
+                return self.audition_library_model(rest, operation);
+            }
         }
         let document = &mut self.document;
         let (action, result) = match args {
@@ -433,6 +462,202 @@ impl Document for VariaxDocument {
     }
 }
 
+impl VariaxDocument {
+    fn library_files(
+        &mut self,
+        action: &str,
+        args: &[String],
+        operation: &Operation,
+    ) -> Result<String, String> {
+        let directory = self.directory.get_or_insert_with(|| {
+            use variax_workbench::variax_preferences::{
+                EditorFamily, default_data_root, load, settings_path,
+            };
+            let settings = load(&settings_path(
+                &default_data_root().join("editor-preferences.txt"),
+            ))
+            .unwrap_or_default();
+            let home = EditorFamily::Variax
+                .library_home(&settings)
+                .unwrap_or_else(|| Path::new(".").to_owned());
+            let mut directory = LibraryDirectory::new(home);
+            if let Some(parent) = self.document.source.parent() {
+                let parent = if parent.as_os_str().is_empty() {
+                    Path::new(".")
+                } else {
+                    parent
+                };
+                let _ = directory.go_to(parent.to_owned());
+            }
+            directory
+        });
+        let (command, result) = match (action, args) {
+            ("files", args @ ([] | [_])) => (
+                Command::BrowseLibraryDirectory,
+                (|| {
+                    if let [destination] = args {
+                        match destination.as_str() {
+                            "home" => directory.go_home()?,
+                            "up" => {
+                                if let Some(parent) = directory.current().parent() {
+                                    directory.go_to(parent.to_owned())?;
+                                }
+                            }
+                            path => directory.go_to(Path::new(path).to_owned())?,
+                        }
+                    }
+                    use std::fmt::Write;
+                    let mut result = format!("{:?}\n", directory.current());
+                    for entry in directory.entries()? {
+                        writeln!(
+                            result,
+                            "{:?}{}",
+                            entry.path.file_name().expect("entry name"),
+                            if entry.directory { "/" } else { "" }
+                        )
+                        .unwrap();
+                    }
+                    Ok(result)
+                })(),
+            ),
+            ("mkdir", [name]) => (
+                Command::AddCollectionFolder,
+                directory
+                    .create_folder(name)
+                    .map(|()| "Folder created.\n".into()),
+            ),
+            ("rename-file", [name, new_name]) => {
+                let path = directory.current().join(name);
+                let result = if self.document.source.canonicalize().ok().as_ref() == Some(&path) {
+                    Err("Close the open file before renaming it.".into())
+                } else {
+                    directory
+                        .rename(&path, new_name)
+                        .map(|_| "Renamed library item.\n".into())
+                };
+                (Command::RenameLibraryFile, result)
+            }
+            ("delete-file", [names @ .., flag]) if flag == "--confirm" => {
+                let (folders, names) = match names {
+                    [flag, names @ ..] if flag == "--include-folders" => (true, names),
+                    _ => (false, names),
+                };
+                let paths: Vec<_> = names
+                    .iter()
+                    .map(|name| directory.current().join(name))
+                    .collect();
+                let current = self.document.source.canonicalize().ok();
+                let result = if paths.is_empty() {
+                    Err("Choose one or more files or folders.".into())
+                } else if paths.iter().any(|path| {
+                    current
+                        .as_ref()
+                        .is_some_and(|source| source.starts_with(path))
+                }) {
+                    Err("Close the open file before moving it to the Trash.".into())
+                } else if !folders && paths.iter().any(|path| path.is_dir()) {
+                    Err("Moving folders and their contents to the Trash requires --include-folders.".into())
+                } else {
+                    directory
+                        .delete(&paths)
+                        .map(|()| "Moved the selected items to the Trash.\n".into())
+                };
+                (Command::DeleteLibraryFile, result)
+            }
+            _ => return Err("See help for library file commands and confirmation flags.".into()),
+        };
+        operation.variax_editor(EditorAction::CommandResult { command }, outcome(&result));
+        result
+    }
+
+    fn audition_library_model(
+        &mut self,
+        args: &[String],
+        operation: &Operation,
+    ) -> Result<String, String> {
+        if matches!(args, [flag] if flag == "--cancel") {
+            return self.live_edit.audition(&self.document, args, operation);
+        }
+        let [bank, slot, options @ ..] = args else {
+            return Err(
+                "Use library audition BANK SLOT [--unit ID] --yes --confirm or --cancel.".into(),
+            );
+        };
+        if matches!(options, [flag] if flag == "--cancel") {
+            return self.live_edit.audition(&self.document, options, operation);
+        }
+        let (bank, slot) = (index(bank)?, index(slot)?);
+        let preset = self
+            .document
+            .banks()
+            .and_then(|banks| banks.get(bank))
+            .and_then(|bank| bank.presets().get(slot))
+            .ok_or("Model position is out of range.")?;
+        let audition = EditorDocument::from_preset(preset.clone(), self.document.source.clone());
+        let message = self.live_edit.audition(&audition, options, operation)?;
+        self.document.select(bank, slot)?;
+        Ok(message)
+    }
+}
+
+fn library_row(value: &str) -> Result<LibraryRow, String> {
+    if let Some((bank, model)) = value.split_once(':') {
+        Ok(LibraryRow {
+            bank: index(bank)?,
+            slot: Some(index(model)?),
+        })
+    } else {
+        Ok(LibraryRow {
+            bank: index(value)?,
+            slot: None,
+        })
+    }
+}
+
+fn drop_rows(document: &mut EditorDocument, args: &[String]) -> Result<String, String> {
+    let (source, args) = match args {
+        [flag, path, rest @ ..] if flag == "--from" => {
+            (Some(EditorDocument::open(Path::new(path))?), rest)
+        }
+        _ => (None, args),
+    };
+    let [mode, placement, target, rows @ .., confirm] = args else {
+        return Err(
+            "Use library drop [--from FILE] move|copy on|before|after ROW SOURCE... --confirm."
+                .into(),
+        );
+    };
+    if confirm != "--confirm" || rows.is_empty() {
+        return Err("A library drop requires source rows and --confirm.".into());
+    }
+    let copy = match mode.as_str() {
+        "move" => false,
+        "copy" => true,
+        _ => return Err("Choose move or copy.".into()),
+    };
+    let row = library_row(target)?;
+    let target = match placement.as_str() {
+        "on" => LibraryDrop::On(row),
+        "before" => LibraryDrop::Before(row),
+        "after" => LibraryDrop::After(row),
+        _ => return Err("Choose on, before or after.".into()),
+    };
+    let source = source
+        .as_ref()
+        .map(|source| {
+            source
+                .bundle()
+                .ok_or("The drag source must be a bundle or collection.")
+        })
+        .transpose()?;
+    let rows = rows
+        .iter()
+        .map(|row| library_row(row))
+        .collect::<Result<Vec<_>, _>>()?;
+    document.drop_library_rows(source, &rows, target, copy)?;
+    Ok("Dropped the selected rows.\n".into())
+}
+
 fn library(
     document: &mut EditorDocument,
     args: &[String],
@@ -448,21 +673,98 @@ fn library(
             let bundle = document.bundle().ok_or("Open a library first.")?;
             (Command::OpenCollectionMenu, Ok(bundle.summary()))
         }
-        [action, bank] if action == "select-folder" => (Command::SelectCollectionFolder,
-            document.select_bank(index(bank)?).map(|()| "Folder selected.\n".into())),
-        [action, name] if action == "add-folder" => (Command::AddCollectionFolder,
-            document.edit_collection(CollectionEdit::AddFolder(name)).map(|()| "Folder added.\n".into())),
-        [action, item, to] if action == "move" => (Command::MoveCollectionItem,
-            document.edit_collection(CollectionEdit::Move { model: model(item)?, to: index(to)? }).map(|()| "Moved the selection.\n".into())),
-        [action, item, flag] if action == "delete" && flag == "--confirm" => (Command::DeleteCollectionItem,
-            document.edit_collection(CollectionEdit::Delete { model: model(item)? }).map(|()| "Deleted the selection.\n".into())),
-        [action, path, flag] if action == "convert" && flag == "--confirm" => (Command::ConvertLibrary,
-            document.save_unlocked_collection(Path::new(path)).map(|()| "Saved an unlocked collection copy.\n".into())),
-        [action, flag] if matches!(action.as_str(), "delete" | "convert") && flag == "--cancel" => {
-            operation.variax_editor(EditorAction::Decision { dialog: Dialog::CollectionEdit, decision: Decision::Cancel, input: INPUT }, Disposition::Cancelled);
+        [action, bank] if action == "select-folder" => (
+            Command::SelectCollectionFolder,
+            document
+                .select_bank(index(bank)?)
+                .map(|()| "Folder selected.\n".into()),
+        ),
+        [action, name] if action == "add-folder" => (
+            Command::AddCollectionFolder,
+            document
+                .edit_collection(CollectionEdit::AddFolder(name))
+                .map(|()| "Folder added.\n".into()),
+        ),
+        [action, item, to] if action == "move" => (
+            Command::MoveCollectionItem,
+            document
+                .edit_collection(CollectionEdit::Move {
+                    model: model(item)?,
+                    to: index(to)?,
+                })
+                .map(|()| "Moved the selection.\n".into()),
+        ),
+        [action, item, flag] if action == "delete" && flag == "--confirm" => (
+            Command::DeleteCollectionItem,
+            document
+                .edit_collection(CollectionEdit::Delete {
+                    model: model(item)?,
+                })
+                .map(|()| "Deleted the selection.\n".into()),
+        ),
+        [action, path, flag] if action == "convert" && flag == "--confirm" => (
+            Command::ConvertLibrary,
+            document
+                .save_unlocked_collection(Path::new(path))
+                .map(|()| "Saved an unlocked collection copy.\n".into()),
+        ),
+        [action, bank, slot] if matches!(action.as_str(), "edit" | "preview") => (
+            if action == "edit" {
+                Command::EditLibraryModel
+            } else {
+                Command::PreviewLibraryModel
+            },
+            document
+                .select(index(bank)?, index(slot)?)
+                .map(|()| describe(document, true)),
+        ),
+        [action, row, name] if action == "rename" => (
+            Command::RenameLibraryRow,
+            document
+                .rename_library_row(library_row(row)?, name)
+                .map(|()| "Renamed the row.\n".into()),
+        ),
+        [action, rows @ .., flag]
+            if action == "delete-rows" && flag == "--confirm" && !rows.is_empty() =>
+        {
+            (
+                Command::DeleteCollectionItem,
+                document
+                    .delete_library_rows(
+                        &rows
+                            .iter()
+                            .map(|row| library_row(row))
+                            .collect::<Result<Vec<_>, _>>()?,
+                    )
+                    .map(|()| "Deleted the selected rows.\n".into()),
+            )
+        }
+        [action, flag] if action == "unlock" && flag == "--confirm" => (
+            Command::ConvertLibrary,
+            document
+                .unlock_library()
+                .map(|()| "Converted to a collection draft. Use save-as.\n".into()),
+        ),
+        [action, options @ ..] if action == "drop" => {
+            (Command::DropLibraryRows, drop_rows(document, options))
+        }
+        [action, flag]
+            if matches!(
+                action.as_str(),
+                "delete" | "delete-rows" | "convert" | "unlock" | "drop"
+            ) && flag == "--cancel" =>
+        {
+            operation.variax_editor(
+                EditorAction::Decision {
+                    dialog: Dialog::CollectionEdit,
+                    decision: Decision::Cancel,
+                    input: INPUT,
+                },
+                Disposition::Cancelled,
+            );
             return Ok("Cancelled.\n".into());
         }
-        _ => return Err("Use library list, select-folder, add-folder, move, delete --confirm or convert --confirm.".into()),
+        _ => return Err("See help for Variax library commands and confirmation flags.".into()),
     };
     if matches!(
         command,
@@ -543,5 +845,66 @@ fn buffer(name: &str) -> Result<SlotBuffer, String> {
         "model-swap" => Ok(SlotBuffer::ModelSwap),
         "bank-swap" => Ok(SlotBuffer::BankSwap),
         _ => Err("Choose model, bank, model-swap or bank-swap.".into()),
+    }
+}
+
+#[cfg(test)]
+mod library_browser_tests {
+    use super::*;
+    use variax_workbench::{bundle::BundleFile, session_log::Endpoint};
+
+    #[test]
+    fn grouped_session_edits_save_a_native_collection_and_keep_the_bundle() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("source.vwb");
+        let output = directory.path().join("result.l6c");
+        let bytes = BundleFile::new_default_bundle()
+            .unwrap()
+            .as_bytes()
+            .to_vec();
+        std::fs::write(&source, &bytes).unwrap();
+        let mut session = open(&source).unwrap();
+        let trace = Operation::begin(Endpoint::Variax);
+        let mut command = |words: &[&str]| {
+            session.command(
+                &words
+                    .iter()
+                    .map(|word| (*word).to_owned())
+                    .collect::<Vec<_>>(),
+                &trace,
+            )
+        };
+        command(&["library", "rename", "0:0", "Bridge"]).unwrap();
+        command(&["library", "rename", "0:2", "Neck"]).unwrap();
+        assert!(command(&["library", "drop", "move", "on", "1:0", "0:0", "0:2"]).is_err());
+        command(&[
+            "library",
+            "drop",
+            "move",
+            "on",
+            "1:0",
+            "0:0",
+            "0:2",
+            "--confirm",
+        ])
+        .unwrap();
+        command(&["library", "unlock", "--confirm"]).unwrap();
+        assert!(command(&["library", "delete-rows", "0"]).is_err());
+        command(&["library", "delete-rows", "0", "--confirm"]).unwrap();
+        assert!(
+            command(&["library", "preview", "0", "1"])
+                .unwrap()
+                .contains("Neck")
+        );
+        assert!(
+            command(&["library", "audition", "0", "0", "--yes", "--confirm"])
+                .unwrap_err()
+                .contains("first owner test")
+        );
+        session.save(Some(&output)).unwrap();
+        assert_eq!(std::fs::read(&source).unwrap(), bytes);
+        let reopened = EditorDocument::open(&output).unwrap();
+        assert!(!reopened.bundle().unwrap().fixed);
+        assert_eq!(reopened.banks().unwrap()[0].presets()[0].name(), "Bridge");
     }
 }
