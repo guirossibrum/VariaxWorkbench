@@ -1,5 +1,9 @@
 use super::super::tests::{app, click_prompt, prompt_frame, recording_frame};
 use super::*;
+use variax_workbench::hd_editor::{
+    PendingHdType8Choice, PendingHdType10Choice, PendingHdType11Choice, PendingHdType12Choice,
+    PendingHdType13Choice, PendingHdType19Choice,
+};
 
 fn hd_editor_frame(context: &egui::Context, app: &mut Workbench, events: Vec<egui::Event>) {
     // 820px leaves the HD scroll area shorter than its content, so the

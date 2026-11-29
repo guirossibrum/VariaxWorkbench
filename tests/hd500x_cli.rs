@@ -9,6 +9,8 @@ use variax_workbench::pod_preset::{
     HD_BUNDLE_BYTES_CEILING,
 };
 
+use variax_workbench::session_log::{DEFAULT_LEVEL, Severity};
+
 const EFFECT: usize = 0x450;
 const ROW: usize = EFFECT + 0x10;
 const SLOT_FIVE_FUZZ: &[u8] =
@@ -529,4 +531,341 @@ fn hd500x_cancel_skips_input_and_never_creates_output() {
         );
     }
     assert_eq!(path.read_dir().unwrap().count(), 0);
+}
+
+fn session(directory: &Path, commands: &str) -> Output {
+    let recovery = directory.join("recovery");
+    fs::create_dir_all(&recovery).unwrap();
+    fs::write(directory.join("commands.txt"), commands).unwrap();
+    Command::new(env!("CARGO_BIN_EXE_variax-workbench"))
+        .current_dir(directory)
+        .env("VARIAX_WORKBENCH_DATA_DIR", directory.join("app-data"))
+        .env("TMPDIR", &recovery)
+        .env("TEMP", &recovery)
+        .env("TMP", &recovery)
+        .args(["session", "commands.txt"])
+        .output()
+        .unwrap()
+}
+
+fn session_failure(output: Output) -> (String, String) {
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    (
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(output.stderr).unwrap(),
+    )
+}
+
+#[test]
+fn hd500x_session_exposes_stateful_inventory_and_help() {
+    let output = |args: &[&str]| {
+        success(
+            Command::new(env!("CARGO_BIN_EXE_variax-workbench"))
+                .args(args)
+                .output()
+                .unwrap(),
+        )
+    };
+    let help = output(&["session", "--help"]);
+    for command in [
+        "hd500x edit",
+        "hd500x choice stage",
+        "hd500x menu",
+        "hd500x panel",
+    ] {
+        assert!(help.contains(command), "{help}");
+    }
+    let coverage = output(&["coverage"]);
+    for row in [
+        "Hd500xIntent::KeepEditing",
+        "Hd500xIntent::DiscardUnsaved",
+        "Hd500xFileCommand::SaveAndClose",
+        "Hd500xEdit::ToggleMenu",
+        "Hd500xEdit::KeepEditing",
+        "Hd500xField::ReverbDefaultsPanel",
+    ] {
+        assert!(
+            coverage.contains(&format!("| `{row}` | Implemented · `session` |")),
+            "{row}"
+        );
+    }
+}
+
+#[test]
+fn hd500x_session_keeps_simultaneous_choices_and_edits_across_tab_switches() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    fs::write(path.join("draft.5xe"), TYPE12_SOURCE).unwrap();
+    fs::write(path.join("other.5xe"), TYPE12_SOURCE).unwrap();
+    let output = success(session(
+        path,
+        "
+open hd500x draft.5xe
+hd500x slot 4
+hd500x choice stage 11 0x020a001e 0x3f100002 1
+hd500x choice stage 11 0x020a001e 0x3f100003 2
+hd500x menu choice 12 0x020a001e 0x3f100004 on
+open hd500x other.5xe
+hd500x inspect
+tab 1
+hd500x inspect
+hd500x choice keep-editing 11 0x020a001e 0x3f100002
+hd500x choice discard 11 0x020a001e 0x3f100003 --confirm
+hd500x choice stage 12 0x020a001e 0x3f100004 1
+hd500x choice apply 12 0x020a001e 0x3f100004
+hd500x choice discard 11 0x020a001e 0x3f100002 --confirm
+undo
+redo
+quit --save-as 'saved draft.5xe'
+",
+    ));
+    for expected in [
+        "slot\t0\nmenu\tclosed",
+        "slot\t4\nmenu\tChoice",
+        "staged\t11 0x020a001e 0x3f100002\t1",
+        "staged\t11 0x020a001e 0x3f100003\t2",
+        "Kept the staged choice.",
+        "Nothing to undo.",
+        "Nothing to redo.",
+        "Session closed.",
+    ] {
+        assert!(output.contains(expected), "{output}");
+    }
+    assert_eq!(
+        fs::read(path.join("saved draft.5xe")).unwrap(),
+        include_bytes!("fixtures/type12-choice1.h5ep")
+    );
+    assert_eq!(fs::read(path.join("draft.5xe")).unwrap(), TYPE12_SOURCE);
+    assert_eq!(fs::read(path.join("other.5xe")).unwrap(), TYPE12_SOURCE);
+}
+
+#[test]
+fn hd500x_session_refuses_unsaved_close_then_keeps_or_discards_drafts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    fs::write(path.join("draft.5xe"), TYPE12_SOURCE).unwrap();
+    let (output, errors) = session_failure(session(
+        path,
+        "
+open hd500x draft.5xe
+hd500x slot 4
+hd500x choice stage 12 0x020a001e 0x3f100004 1
+hd500x choice apply 12 0x020a001e 0x3f100004
+hd500x choice stage 11 0x020a001e 0x3f100002 1
+close
+close --save-as refused.5xe
+close --cancel
+quit --cancel
+quit --save --confirm
+close --discard
+hd500x inspect
+quit --discard --confirm
+",
+    ));
+    for expected in [
+        "Offline HD Edit H5EP preset (file 1)",
+        "Staged HD Edit choices: 1",
+        "before Save and Close",
+        "Use --cancel, --discard --confirm",
+    ] {
+        assert!(errors.contains(expected), "{errors}");
+    }
+    for expected in [
+        "Close cancelled.",
+        "Quit cancelled.",
+        ">* 0 H5EP preset",
+        "staged\t11",
+        "Session closed.",
+    ] {
+        assert!(output.contains(expected), "{output}");
+    }
+    assert!(!path.join("refused.5xe").exists());
+    assert_eq!(fs::read(path.join("draft.5xe")).unwrap(), TYPE12_SOURCE);
+    assert_eq!(path.join("recovery").read_dir().unwrap().count(), 0);
+    if DEFAULT_LEVEL == Severity::Trace {
+        let logs: String = path
+            .join("app-data/logs")
+            .read_dir()
+            .unwrap()
+            .map(Result::unwrap)
+            .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "jsonl"))
+            .map(|entry| fs::read_to_string(entry.path()).unwrap())
+            .collect();
+        for action in [
+            "\"edit\":\"keep_editing\"",
+            "\"id\":\"discard_unsaved\"",
+            "\"command\":\"save_and_close\"",
+        ] {
+            assert!(logs.contains(action), "{logs}");
+        }
+        assert!(!logs.contains("draft.5xe"), "{logs}");
+    }
+}
+
+#[test]
+fn hd500x_session_saves_independent_library_entries_without_overwriting() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let source = h5es();
+    fs::write(path.join("source.5xs"), &source).unwrap();
+    fs::write(path.join("exists.5xe"), b"occupied").unwrap();
+    let (output, errors) = session_failure(session(
+        path,
+        "
+open hd500x source.5xs
+hd500x extract 0 3
+hd500x edit enabled on
+hd500x edit type1 10 75
+hd500x entry 0
+hd500x extract 0 4
+hd500x edit enabled on
+close --save-as multiple.5xe
+save --confirm
+save-as exists.5xe
+save-as second.5xe
+hd500x entry 0
+close --save-as first.5xe
+quit
+",
+    ));
+    for expected in [
+        "save each pending HD Edit entry",
+        "saves require a new copy path",
+        "exists.5xe",
+    ] {
+        assert!(errors.contains(expected), "{errors}");
+    }
+    assert!(output.contains("Closed tab 1."), "{output}");
+    assert!(!path.join("multiple.5xe").exists());
+    assert_eq!(fs::read(path.join("exists.5xe")).unwrap(), b"occupied");
+    assert_eq!(fs::read(path.join("source.5xs")).unwrap(), source);
+    for (name, entry, word) in [
+        ("first.5xe", 3, 0x3f40_0000u32),
+        ("second.5xe", 4, 0x3e80_0000u32),
+    ] {
+        let start = H5ES_HEADER_BYTES + entry * H5EP_MIN_BYTES;
+        let mut expected = source[start..start + H5EP_MIN_BYTES].to_vec();
+        expected[EFFECT + 8] = 1;
+        expected[ROW + 4..ROW + 8].copy_from_slice(&word.to_be_bytes());
+        assert!(
+            fs::read(path.join(name)).unwrap() == expected,
+            "Byte mismatch for {name}"
+        );
+    }
+}
+
+#[test]
+fn hd500x_session_retains_menu_and_panel_and_clears_choices_when_slot_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    fs::write(path.join("fuzz.5xe"), SLOT_FIVE_FUZZ).unwrap();
+    fs::write(path.join("choices.5xe"), TYPE12_SOURCE).unwrap();
+    let output = success(session(
+        path,
+        "
+open hd500x fuzz.5xe
+hd500x slot 5
+hd500x menu reverb on
+hd500x inspect
+hd500x panel reverb-defaults off
+open hd500x choices.5xe
+hd500x slot 4
+hd500x choice stage 12 0x020a001e 0x3f100004 1
+hd500x slot 0
+hd500x inspect
+tab 1
+hd500x inspect
+hd500x panel reverb-defaults on
+hd500x menu reverb on
+hd500x inspect
+",
+    ));
+    assert!(!output.contains("staged\t"), "{output}");
+    assert_eq!(
+        output
+            .matches("menu\tDefaultModel { group: Reverb, slot: 5 }")
+            .count(),
+        2,
+        "{output}"
+    );
+    assert!(
+        output.contains("slot\t5\nmenu\tclosed\nreverb-defaults\toff"),
+        "{output}"
+    );
+    assert!(
+        output.contains("slot\t0\nmenu\tclosed\nreverb-defaults\ton"),
+        "{output}"
+    );
+}
+
+#[test]
+fn hd500x_session_dirty_eof_recovers_multiple_entries_and_replays_staged_choices() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let source = h5es();
+    fs::write(path.join("parent.5xs"), &source).unwrap();
+    fs::write(path.join("choices.5xe"), TYPE12_SOURCE).unwrap();
+    let (_, errors) = session_failure(session(
+        path,
+        "
+open hd500x choices.5xe
+hd500x slot 4
+hd500x choice stage 12 0x020a001e 0x3f100004 1
+hd500x choice apply 12 0x020a001e 0x3f100004
+hd500x choice stage 11 0x020a001e 0x3f100002 1
+hd500x choice stage 11 0x020a001e 0x3f100003 2
+open hd500x parent.5xs
+hd500x extract 0 3
+hd500x edit enabled on
+hd500x entry 0
+hd500x extract 0 4
+hd500x edit enabled on
+hd500x entry 0
+",
+    ));
+    for expected in [
+        "End of input.",
+        "Staged HD Edit choices: 2",
+        "H5EP preset (file 2)",
+        "H5EP preset (file 3)",
+    ] {
+        assert!(errors.contains(expected), "{errors}");
+    }
+    let recovery = path
+        .join("recovery")
+        .read_dir()
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert_eq!(recovery.read_dir().unwrap().count(), 4);
+    assert_eq!(
+        fs::read(recovery.join("tab-1-entry-0.5xe")).unwrap(),
+        include_bytes!("fixtures/type12-choice1.h5ep")
+    );
+    for (entry, expected) in [(1, 3), (2, 4)] {
+        let from = H5ES_HEADER_BYTES + expected * H5EP_MIN_BYTES;
+        let mut bytes = source[from..from + H5EP_MIN_BYTES].to_vec();
+        bytes[EFFECT + 8] = 1;
+        assert_eq!(
+            fs::read(recovery.join(format!("tab-2-entry-{entry}.5xe"))).unwrap(),
+            bytes
+        );
+    }
+    let script = fs::read_to_string(recovery.join("tab-1-entry-0.session")).unwrap();
+    let replay = success(session(
+        &recovery,
+        &format!("{script}\nhd500x inspect\nquit --discard --confirm\n"),
+    ));
+    assert!(
+        replay.contains("staged\t11 0x020a001e 0x3f100002\t1"),
+        "{replay}"
+    );
+    assert!(
+        replay.contains("staged\t11 0x020a001e 0x3f100003\t2"),
+        "{replay}"
+    );
+    assert_eq!(fs::read(path.join("parent.5xs")).unwrap(), source);
+    assert_eq!(fs::read(path.join("choices.5xe")).unwrap(), TYPE12_SOURCE);
 }

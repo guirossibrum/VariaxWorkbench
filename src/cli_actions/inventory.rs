@@ -59,8 +59,6 @@ const DESKTOP_METADATA: &[(&str, Coverage)] = &[
 
 const PODXT_SESSION_PENDING: Coverage = Split::PodxtSession.pending();
 
-const HD500X_SESSION_PENDING: Coverage = Split::Hd500xSession.pending();
-
 gui_inventory! {
     Control {
       workbench(W::HdInspect) => [HdOpenFile, Hd500xEditor,];
@@ -469,18 +467,18 @@ gui_inventory! {
       workbench(W::HdInspect) => [File,];
       workbench(W::HdExtract) => [ExtractPreset,];
       workbench(W::HdEdit) => [Edit,];
-      HD500X_SESSION_PENDING => [KeepEditing, DiscardUnsaved,];
+      workbench(W::Session) => [KeepEditing, DiscardUnsaved,];
     }
     Hd500xFileCommand {
       workbench(W::HdInspect) => [Open,];
       workbench(W::HdSaveCopy) => [SaveCopy,];
-      HD500X_SESSION_PENDING => [SaveAndClose,];
+      workbench(W::Session) => [SaveAndClose,];
     }
     Hd500xEdit {
       workbench(W::HdControls) => [Select,];
       workbench(W::HdEdit) => [Adjust,];
       workbench(W::HdChoice) => [Stage, Apply, Discard,];
-      HD500X_SESSION_PENDING => [ToggleMenu, KeepEditing,];
+      workbench(W::Session) => [ToggleMenu, KeepEditing,];
     }
     Hd500xField {
       workbench(W::HdInspect) => [LibraryEntry,];
@@ -488,7 +486,7 @@ gui_inventory! {
       workbench(W::HdExtract) => [SetlistIndex, PresetIndex,];
       workbench(W::HdEdit) => [EffectEnabled, DefaultModel, Parameter,];
       workbench(W::HdChoice) => [Choice,];
-      HD500X_SESSION_PENDING => [ReverbDefaultsPanel,];
+      workbench(W::Session) => [ReverbDefaultsPanel,];
     }
     Hd500xDefaultGroup {
       workbench(W::HdEdit) => [Fixed, Distortion, Dynamics, Reverb,];

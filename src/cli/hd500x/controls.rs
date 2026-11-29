@@ -1,8 +1,15 @@
-use std::ffi::{OsStr, OsString};
+use std::{
+    ffi::{OsStr, OsString},
+    fmt::Write as _,
+};
 
 use variax_workbench::{
     pod_preset::{self as hd, HdFxSlot, OpaqueH5epPreset},
     rig::{HdEditorLibrary, ProductProfile, Session},
+    session_log::{
+        Disposition, Hd500xDefaultGroup, Hd500xEdit, Hd500xField, Hd500xIntent, Hd500xParameter,
+        Hd500xSurface, Hd500xValue,
+    },
 };
 
 use super::{SESSION, hex_word, number, preset, rejection};
@@ -11,15 +18,22 @@ fn hd_session() -> Session {
     Session::extension(ProductProfile::PodHd500x).expect("HD500X extension profile")
 }
 
-pub(super) fn edit(
+pub(in crate::cli) struct AppliedEdit {
+    pub intent: Hd500xIntent,
+    pub disposition: Disposition,
+    pub original_model: Option<u32>,
+}
+
+pub(in crate::cli) fn edit(
     library: &mut HdEditorLibrary,
     entry: usize,
     slot: HdFxSlot,
     args: &[OsString],
-) -> Result<(), String> {
-    preset(library, entry)?;
+) -> Result<AppliedEdit, String> {
+    let before = preset(library, entry)?.clone();
     let slot_index = slot.index();
-    let result =
+    let slot_id = slot_index as u8;
+    let (edit, field, old, new) =
         match args {
             [op, value] if op == "enabled" => {
                 let enabled = match value.to_str() {
@@ -27,31 +41,93 @@ pub(super) fn edit(
                     Some("off") => false,
                     _ => return Err("Enabled requires on or off.".into()),
                 };
-                hd_session().set_hd_effect_enabled(library, entry, slot, enabled)
+                hd_session()
+                    .set_hd_effect_enabled(library, entry, slot, enabled)
+                    .map_err(rejection)?;
+                (
+                    Hd500xEdit::Apply,
+                    Hd500xField::EffectEnabled { slot: slot_id },
+                    before.effect_enabled(slot).map(Hd500xValue::Toggle),
+                    Hd500xValue::Toggle(enabled),
+                )
             }
-            [op, control, value] if op == "type1" => SESSION.set_hd_type1_control_percent(
-                library,
-                entry,
-                slot_index,
-                selector(&hd::HdType1Control::ALL, control)?,
-                number(value, "percent")?,
-            ),
-            [op, control, value] if op == "mapped" => SESSION.set_hd_type1_mapped_control_percent(
-                library,
-                entry,
-                slot_index,
-                selector(&hd::HD_TYPE1_MAPPED_CONTROLS, control)?,
-                number(value, "percent")?,
-            ),
-            [op, control, value] if op == "numeric" => SESSION.set_hd_numeric_control_value(
-                library,
-                entry,
-                slot_index,
-                selector(&hd::HD_NUMERIC_CONTROLS, control)?,
-                number(value, "numeric value")?,
-            ),
+            [op, control, value] if op == "type1" => {
+                let (index, control) = selector(&hd::HdType1Control::ALL, control)?;
+                let value = number(value, "percent")?;
+                SESSION
+                    .set_hd_type1_control_percent(library, entry, slot_index, control, value)
+                    .map_err(rejection)?;
+                (
+                    Hd500xEdit::Adjust,
+                    Hd500xField::Parameter {
+                        slot: slot_id,
+                        parameter: Hd500xParameter::Type1(index as u8),
+                    },
+                    before
+                        .hd_type1_control_percent(slot_index, control)
+                        .map(Hd500xValue::Percent),
+                    Hd500xValue::Percent(value),
+                )
+            }
+            [op, control, value] if op == "mapped" => {
+                let (index, control) = selector(&hd::HD_TYPE1_MAPPED_CONTROLS, control)?;
+                let value = number(value, "percent")?;
+                SESSION
+                    .set_hd_type1_mapped_control_percent(library, entry, slot_index, control, value)
+                    .map_err(rejection)?;
+                (
+                    Hd500xEdit::Adjust,
+                    Hd500xField::Parameter {
+                        slot: slot_id,
+                        parameter: Hd500xParameter::Mapped(index as u16),
+                    },
+                    before
+                        .hd_type1_mapped_control_percent(slot_index, control)
+                        .map(Hd500xValue::Percent),
+                    Hd500xValue::Percent(value),
+                )
+            }
+            [op, control, value] if op == "numeric" => {
+                let (index, control) = selector(&hd::HD_NUMERIC_CONTROLS, control)?;
+                let value = number(value, "numeric value")?;
+                SESSION
+                    .set_hd_numeric_control_value(library, entry, slot_index, control, value)
+                    .map_err(rejection)?;
+                (
+                    Hd500xEdit::Adjust,
+                    Hd500xField::Parameter {
+                        slot: slot_id,
+                        parameter: Hd500xParameter::Numeric(index as u8),
+                    },
+                    before
+                        .hd_numeric_control_value(slot_index, control)
+                        .map(Hd500xValue::Integer),
+                    Hd500xValue::Integer(value),
+                )
+            }
             [op, group, model, flag] if op == "defaults" && flag == "--confirm-reset" => {
-                return reset_defaults(library, entry, slot, group, hex_word(model, "model ID")?);
+                let model = hex_word(model, "model ID")?;
+                let group = match group.to_str() {
+                    Some("fixed") => Hd500xDefaultGroup::Fixed,
+                    Some("distortion") => Hd500xDefaultGroup::Distortion,
+                    Some("dynamics") => Hd500xDefaultGroup::Dynamics,
+                    Some("reverb") => Hd500xDefaultGroup::Reverb,
+                    _ => {
+                        return Err(
+                            "Defaults group must be fixed, distortion, dynamics or reverb.".into(),
+                        );
+                    }
+                };
+                reset_defaults(library, entry, slot, group, model)?;
+                (
+                    Hd500xEdit::Apply,
+                    Hd500xField::DefaultModel {
+                        group,
+                        slot: slot_id,
+                    },
+                    before.effect_model_id(slot_index).map(Hd500xValue::Model),
+                    Hd500xValue::Model(model),
+                )
             }
             [op, ..] if op == "defaults" => {
                 return Err("Defaults require a group, model ID and --confirm-reset.".into());
@@ -61,14 +137,29 @@ pub(super) fn edit(
                     .into(),
             ),
         };
-    result.map_err(rejection)
+    Ok(AppliedEdit {
+        intent: Hd500xIntent::Edit {
+            edit,
+            surface: Hd500xSurface::Editor,
+            field,
+            old,
+            new: Some(new),
+        },
+        disposition: if preset(library, entry)? == &before {
+            Disposition::NoOp
+        } else {
+            Disposition::Applied
+        },
+        original_model: before.effect_model_id(slot_index),
+    })
 }
 
-fn selector<T: Copy>(catalogue: &[T], arg: &OsStr) -> Result<T, String> {
+fn selector<T: Copy>(catalogue: &[T], arg: &OsStr) -> Result<(usize, T), String> {
     let index: usize = number(arg, "control index")?;
     catalogue
         .get(index)
         .copied()
+        .map(|control| (index, control))
         .ok_or_else(|| format!("Control index {index} is outside the catalogue."))
 }
 
@@ -85,12 +176,12 @@ fn reset_defaults(
     library: &mut HdEditorLibrary,
     entry: usize,
     slot: HdFxSlot,
-    group: &OsStr,
+    group: Hd500xDefaultGroup,
     model: u32,
 ) -> Result<(), String> {
     let unknown_model = || format!("Model 0x{model:08x} is outside the selected defaults group.");
-    match group.to_str() {
-        Some("fixed") => match model {
+    match group {
+        Hd500xDefaultGroup::Fixed => match model {
             hd::HD_VINTAGE_PRE_MODEL_ID => {
                 SESSION.replace_hd_octave_fuzz_with_vintage_pre_defaults(library, entry, slot)
             }
@@ -105,14 +196,14 @@ fn reset_defaults(
             }
             _ => return Err(unknown_model()),
         },
-        Some("distortion") => {
+        Hd500xDefaultGroup::Distortion => {
             let target = hd::HdDistortionDefault::ALL
                 .into_iter()
                 .find(|target| target.model_id() == model)
                 .ok_or_else(unknown_model)?;
             SESSION.replace_hd_octave_fuzz_with_admitted_defaults(library, entry, slot, target)
         }
-        Some("dynamics") => {
+        Hd500xDefaultGroup::Dynamics => {
             let target = hd::HdDynamicsDefault::ALL
                 .into_iter()
                 .find(|target| target.model_id() == model)
@@ -121,7 +212,7 @@ fn reset_defaults(
                 library, entry, slot, target,
             )
         }
-        Some("reverb") => {
+        Hd500xDefaultGroup::Reverb => {
             let target = hd::HdReverbDefault::ALL
                 .into_iter()
                 .find(|target| target.model_id() == model)
@@ -129,153 +220,57 @@ fn reset_defaults(
             SESSION
                 .replace_hd_octave_fuzz_with_admitted_reverb_defaults(library, entry, slot, target)
         }
-        _ => return Err("Defaults group must be fixed, distortion, dynamics or reverb.".into()),
     }
     .map_err(rejection)
 }
 
-pub(super) struct ChoiceContext {
-    pub slot: HdFxSlot,
-    pub model: u32,
-    pub key: u32,
-}
-
-pub(super) fn apply_choice(
-    library: &mut HdEditorLibrary,
-    entry: usize,
-    context: ChoiceContext,
-    kind: u8,
-    index: u8,
-) -> Result<(), String> {
-    let ChoiceContext { slot, model, key } = context;
-    if preset(library, entry)?.effect_model_id(slot.index()) != Some(model) {
-        return Err("Choice model does not match the selected FX slot.".into());
-    }
-    let wrong_key =
-        || "Choice type and key do not match an admitted control for this model.".to_owned();
-    let session = hd_session();
-    match kind {
-        8 if hd::hd_type8_choice_key(model) == Some(key) => session.set_hd_type8_choice(
-            library,
-            entry,
-            slot,
-            hd::HdType8Choice::from_index(index).map_err(|e| e.detail())?,
-        ),
-        9 if hd::hd_type9_choice_key(model) == Some(key) => session.set_hd_type9_choice(
-            library,
-            entry,
-            slot,
-            hd::HdType9Choice::from_index(index).map_err(|e| e.detail())?,
-        ),
-        10 if hd::hd_type10_choice_key(model) == Some(key) => session.set_hd_type10_choice(
-            library,
-            entry,
-            slot,
-            hd::HdType10Choice::from_index(index).map_err(|e| e.detail())?,
-        ),
-        11 => session.set_hd_type11_choice(
-            library,
-            entry,
-            slot,
-            choice_control(
-                hd::HdType11Control::for_model(model),
-                key,
-                hd::HdType11Control::key,
-            )
-            .ok_or_else(wrong_key)?,
-            hd::HdType11Choice::from_index(index).map_err(|e| e.detail())?,
-        ),
-        12 => session.set_hd_type12_choice(
-            library,
-            entry,
-            slot,
-            choice_control(
-                hd::HdType12Control::for_model(model),
-                key,
-                hd::HdType12Control::key,
-            )
-            .ok_or_else(wrong_key)?,
-            hd::HdType12Choice::from_index(index).map_err(|e| e.detail())?,
-        ),
-        13 => session.set_hd_type13_choice(
-            library,
-            entry,
-            slot,
-            choice_control(
-                hd::HdType13Control::for_model(model),
-                key,
-                hd::HdType13Control::key,
-            )
-            .ok_or_else(wrong_key)?,
-            hd::HdType13Choice::from_index(index).map_err(|e| e.detail())?,
-        ),
-        19 => session.set_hd_type19_choice(
-            library,
-            entry,
-            slot,
-            choice_control(
-                hd::HdType19Control::for_model(model),
-                key,
-                hd::HdType19Control::key,
-            )
-            .ok_or_else(wrong_key)?,
-            hd::HdType19Choice::from_index(index).map_err(|e| e.detail())?,
-        ),
-        8..=10 => return Err(wrong_key()),
-        _ => return Err("Choice type must be 8, 9, 10, 11, 12, 13 or 19.".into()),
-    }
-    .map_err(rejection)
-}
-
-fn choice_control<T: Copy>(controls: &[T], key: u32, key_of: impl Fn(T) -> u32) -> Option<T> {
-    controls
-        .iter()
-        .copied()
-        .find(|&control| key_of(control) == key)
-}
-
-pub(super) fn list(preset: &OpaqueH5epPreset, slot: HdFxSlot) {
+pub(in crate::cli) fn describe(preset: &OpaqueH5epPreset, slot: HdFxSlot) -> String {
+    let mut output = String::new();
     let Some(model) = preset.effect_model_id(slot.index()) else {
-        println!("No effect model is available in slot {}.", slot.index());
-        return;
+        return format!("No effect model is available in slot {}.\n", slot.index());
     };
-    println!("slot\t{}\nmodel\t0x{model:08x}", slot.index());
+    writeln!(output, "slot\t{}\nmodel\t0x{model:08x}", slot.index()).unwrap();
     if let Some(enabled) = preset.effect_enabled(slot) {
-        println!("enabled\t{}", if enabled { "on" } else { "off" });
+        writeln!(output, "enabled\t{}", if enabled { "on" } else { "off" }).unwrap();
     }
     let index = slot.index();
     for (i, control) in hd::HdType1Control::ALL.into_iter().enumerate() {
         if let Some(value) = preset.hd_type1_control_percent(index, control) {
-            println!("type1\t{i}\t{}\t{value}%", control.label());
+            writeln!(output, "type1\t{i}\t{}\t{value}%", control.label()).unwrap();
         }
     }
     for (i, control) in hd::HD_TYPE1_MAPPED_CONTROLS.into_iter().enumerate() {
         if let Some(value) = preset.hd_type1_mapped_control_percent(index, control) {
-            println!("mapped\t{i}\t{}\t{value}%", control.label());
+            writeln!(output, "mapped\t{i}\t{}\t{value}%", control.label()).unwrap();
         }
     }
     for (i, control) in hd::HD_NUMERIC_CONTROLS.into_iter().enumerate() {
         if let Some(value) = preset.hd_numeric_control_value(index, control) {
-            println!(
+            writeln!(
+                output,
                 "numeric\t{i}\t{}\t{value}\t{}..={}",
                 control.label(),
                 control.min(),
                 control.max()
-            );
+            )
+            .unwrap();
         }
     }
-    list_choices(preset, slot, model);
+    list_choices(&mut output, preset, slot, model);
     if model == hd::HdType1Control::OctaveFuzz(hd::OctaveFuzzControl::Drive).model_id() {
-        list_defaults();
+        list_defaults(&mut output);
     }
+    output
 }
 
-fn list_choices(preset: &OpaqueH5epPreset, slot: HdFxSlot, model: u32) {
-    let print = |kind, key, count, value: &dyn std::fmt::Debug| {
-        println!(
+fn list_choices(output: &mut String, preset: &OpaqueH5epPreset, slot: HdFxSlot, model: u32) {
+    let mut print = |kind, key, count, value: &dyn std::fmt::Debug| {
+        writeln!(
+            output,
             "choice\t{kind}\t0x{model:08x}\t0x{key:08x}\t0–{}\t{value:?}",
             count - 1
-        );
+        )
+        .unwrap();
     };
     if let Some(key) = hd::hd_type8_choice_key(model) {
         print(
@@ -335,29 +330,35 @@ fn list_choices(preset: &OpaqueH5epPreset, slot: HdFxSlot, model: u32) {
     }
 }
 
-fn list_defaults() {
+fn list_defaults(output: &mut String) {
     for (id, label) in FIXED_DEFAULTS {
-        println!("defaults\tfixed\t0x{id:08x}\t{label}");
+        writeln!(output, "defaults\tfixed\t0x{id:08x}\t{label}").unwrap();
     }
     for target in hd::HdDistortionDefault::ALL {
-        println!(
+        writeln!(
+            output,
             "defaults\tdistortion\t0x{:08x}\t{}",
             target.model_id(),
             target.label()
-        );
+        )
+        .unwrap();
     }
     for target in hd::HdDynamicsDefault::ALL {
-        println!(
+        writeln!(
+            output,
             "defaults\tdynamics\t0x{:08x}\t{}",
             target.model_id(),
             target.label()
-        );
+        )
+        .unwrap();
     }
     for target in hd::HdReverbDefault::ALL {
-        println!(
+        writeln!(
+            output,
             "defaults\treverb\t0x{:08x}\t{}",
             target.model_id(),
             target.label()
-        );
+        )
+        .unwrap();
     }
 }
