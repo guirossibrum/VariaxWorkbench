@@ -105,6 +105,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 W::DeviceStatus | W::DeviceReadCurrent => {
                     variax_workbench::cli_device::print_help_notes();
                 }
+                W::RigCheckRun | W::RigCheckContinue => rig_check::print_real_help(),
                 _ => (),
             }
             return Ok(());
@@ -170,6 +171,8 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
             (W::DeviceCapabilities, [family]) => print_device_capabilities(Some(
                 family.to_str().ok_or("family must be valid Unicode")?,
             )),
+            (W::RigCheckRun, []) => rig_check::real(None),
+            (W::RigCheckContinue, [report]) => rig_check::real(Some(Path::new(report))),
             (W::RigCheckPractice, [out]) => rig_check::practice(Path::new(out)),
             (W::RigCheckReportShow, [report]) => rig_check::show(Path::new(report)),
             (W::RigCheckReportLast, [dir]) => rig_check::show_latest(Path::new(dir)),
@@ -200,6 +203,8 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 W::PresetInspect
                 | W::PresetRename
                 | W::DeviceCapabilities
+                | W::RigCheckRun
+                | W::RigCheckContinue
                 | W::RigCheckPractice
                 | W::RigCheckReportShow
                 | W::RigCheckReportLast
@@ -229,7 +234,10 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 Section::Device => {
                     println!("\nRun 'variax-workbench device capabilities' to list family IDs.")
                 }
-                Section::RigCheck => rig_check::print_practice_help(),
+                Section::RigCheck => {
+                    rig_check::print_practice_help();
+                    rig_check::print_real_help();
+                }
                 _ => (),
             }
             return Ok(());

@@ -1180,3 +1180,129 @@ fn ordinary_resume_offers_a_failed_or_interrupted_live_step_without_auto_restore
         );
     }
 }
+
+#[test]
+fn real_cli_load_rejects_practice_catalogue_and_checkpoint_mismatches() {
+    use crate::rig_check::cli::open_real_report;
+
+    let mut source = Fixture::new();
+    source.stop_after(FIRST_SAVE, false);
+    source.save(false);
+    let path = source.sink.path.clone();
+    let rejected = |expected: &str| {
+        let error = open_real_report(&path).err().expect("report refused");
+        assert!(error.contains(expected), "{error}");
+    };
+    rejected("Real Rig Check reports only");
+    source.run.mode = Mode::Real;
+    source.save(false);
+    assert_eq!(
+        open_real_report(&source.sink.path).unwrap().target,
+        NEXT_SAVE
+    );
+
+    let text = std::fs::read_to_string(&source.sink.path).unwrap();
+    let incompatible = text.replace(
+        &format!(r#""catalogue_version":"{CATALOGUE_VERSION}""#),
+        r#""catalogue_version":"unknown""#,
+    );
+    assert_ne!(incompatible, text);
+    std::fs::write(&source.sink.path, incompatible).unwrap();
+    rejected("step catalogue is incompatible");
+    std::fs::write(&source.sink.path, format!("{text}\n")).unwrap();
+    rejected("companion checkpoint do not match");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn real_terminal_continuation_requires_consent_and_blocks_on_a_different_rig() {
+    use crate::rig_check::cli::{Terminal, open_real_report};
+    use crate::rig_check::resume::review_latest;
+
+    let mut source = Fixture::new();
+    source.stop_after(FIRST_SAVE, false);
+    source.run.mode = Mode::Real;
+    source.save(false);
+    let original = std::fs::read(&source.sink.path).unwrap();
+    for (input, expected, used_link) in [
+        ("decline\n", "start notice was not accepted", false),
+        ("accept\ndecline\n", "Continuation was declined", false),
+        (
+            "accept\naccept\n",
+            "The verified target is PODxt Live firmware 3.01.",
+            true,
+        ),
+    ] {
+        let out = tempfile::tempdir().unwrap();
+        let plan = open_real_report(&source.sink.path).unwrap();
+        let rig = SimRig::shared(Faults {
+            unverified_podxt: true,
+            ..Faults::default()
+        });
+        let mut port = direct_usb::Port::for_real_run(rig.clone());
+        let mut terminal = Terminal::new(input.as_bytes(), Vec::new());
+        let result = terminal.run_checkpointed(&mut port, out.path(), None, Some(plan));
+        assert_eq!(result.is_ok(), input == "decline\n", "{result:?}");
+        let transcript = String::from_utf8(terminal.into_output()).unwrap();
+        assert!(transcript.contains("Source report: "));
+        assert!(transcript.contains(expected), "{transcript}");
+        assert!(!transcript.contains("=== Step 5.2"));
+        assert!(review_latest(out.path()).unwrap().contains(expected));
+        assert_eq!(!rig.borrow().written.is_empty(), used_link);
+        assert_eq!(rig.borrow().podxt.stores + rig.borrow().variax.stores, 0);
+        assert_eq!(std::fs::read(&source.sink.path).unwrap(), original);
+        assert!(!source.sink.path.with_extension("continuation").exists());
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn real_terminal_store_needs_exact_confirmation_and_earlier_passes() {
+    use crate::rig_check::cli::{Terminal, open_real_report};
+    use crate::rig_check::resume::review_latest;
+
+    for (typing, earlier_passed, expected_stores) in [
+        ("", true, 0),
+        ("STORE PODXT 5B ", true, 0),
+        ("STORE PODXT 5B", true, 1),
+        ("STORE PODXT 5B", false, 0),
+    ] {
+        let mut source = Fixture::new();
+        source.stop_after(FIRST_SAVE, false);
+        source.run.mode = Mode::Real;
+        if !earlier_passed {
+            source.run.step_mut(StepId(0, 1)).outcome = Outcome::SkippedByPerson;
+        }
+        source.save(false);
+
+        let out = tempfile::tempdir().unwrap();
+        let rig = SimRig::shared(Faults::default());
+        let mut port = direct_usb::Port::for_real_run(rig.clone());
+        let plan = open_real_report(&source.sink.path).unwrap();
+        let input = if earlier_passed {
+            format!("accept\naccept\nr\n{typing}\nq\n")
+        } else {
+            "accept\naccept\ns\ns\n".into()
+        };
+        let mut terminal = Terminal::new(input.as_bytes(), Vec::new());
+        terminal
+            .run_checkpointed(&mut port, out.path(), None, Some(plan))
+            .unwrap();
+        let transcript = String::from_utf8(terminal.into_output()).unwrap();
+        assert_eq!(rig.borrow().podxt.stores, expected_stores, "{transcript}");
+        assert_eq!(
+            transcript.contains("Type the confirmation exactly"),
+            earlier_passed,
+            "{transcript}"
+        );
+        assert_eq!(rig.borrow().variax.stores, 0);
+        if !earlier_passed {
+            assert!(
+                review_latest(out.path())
+                    .unwrap()
+                    .contains("step 0.1 did not pass"),
+                "{transcript}"
+            );
+        }
+    }
+}

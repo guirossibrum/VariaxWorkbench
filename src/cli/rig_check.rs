@@ -4,8 +4,15 @@ use std::{
 };
 
 use variax_workbench::rig_check::{
-    self, cli::Terminal, practice::Faults, record::utc_now, redact::Redactor, report, resume,
-    runner::NoReport, steps::RunData,
+    self,
+    cli::{self, Terminal},
+    port::{RealPort, RigScope},
+    practice::Faults,
+    record::utc_now,
+    redact::Redactor,
+    report, resume,
+    runner::NoReport,
+    steps::RunData,
 };
 
 pub(super) fn print_practice_help() {
@@ -15,8 +22,30 @@ pub(super) fn print_practice_help() {
          result, choose 'run skipped', then 'open check card' and 'run'.\n\
          Continue returns to the pending step. Stop keeps a partial report.\n\
          Declining the start notice leaves the output path untouched.\n\
-         Reports can be read and copied offline. Continuation is unavailable in this CLI."
+         Reports can be read and copied offline."
     );
+}
+
+pub(super) fn print_real_help() {
+    println!(
+        "\nReal Rig Check uses the connected rig. Type accept at the start notice.\n\
+         Each step requires your Run choice. Saves require every applicable earlier step\n\
+         to pass and the exact typed confirmation shown in the save notice.\n\
+         Type stop at a step or result to keep a partial report. In an interactive\n\
+         terminal, type stop and press Enter during cancellable device activity.\n\
+         To continue, use the original Real report with its checkpoint and evidence."
+    );
+}
+
+pub(super) fn real(source: Option<&Path>) -> Result<(), String> {
+    let plan = source.map(cli::open_real_report).transpose()?;
+    let (out, legacy) = report::locations(None);
+    let _session = variax_workbench::session_log::start(
+        variax_workbench::session_log::default_data_root().map(|root| root.join("rig-check")),
+    );
+    let scope = RigScope::default();
+    let mut terminal = Terminal::from_real_stdin(io::stdout());
+    terminal.run_checkpointed(&mut RealPort::new(&scope), &out, legacy, plan)
 }
 
 pub(super) fn practice(out: &Path) -> Result<(), String> {

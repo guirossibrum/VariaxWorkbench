@@ -1,6 +1,6 @@
 //! Terminal front end. Every answer defaults to "do not run".
 
-use super::catalogue::{SaveNotice, Step, StepId, accepted_start_notice};
+use super::catalogue::{RIG_GUARD, SaveNotice, Step, StepId, accepted_start_notice};
 use super::diagnostics::{self, Active, Choice, Control, Prompt, PromptInterruption};
 use super::history::{self, Review};
 use super::record::{Mode, StepRecord, plain_result};
@@ -9,9 +9,12 @@ use super::runner::{
     Answer, Decision, Operator, Progress, PromptChoice, Question, ResultDecision, Retry,
 };
 use super::skip_recovery::RecoveryOffer;
+use super::{port::RigPort, redact::Redactor, report::ReportFile, resume, steps::RunData};
 use crate::session_log::Disposition;
-use std::cell::Cell;
-use std::io::{self, BufRead, Write};
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::io::{self, BufRead, IsTerminal, Write};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
@@ -23,6 +26,8 @@ pub struct Terminal<R, W> {
     recovery_offers: Vec<RecoveryOffer>,
     start_accepted: Option<&'static str>,
     keyboard: Option<Rc<Receiver<io::Result<String>>>>,
+    active_stop: bool,
+    pending_lines: Rc<RefCell<VecDeque<String>>>,
     prompt_interrupted: bool,
     stop: Rc<Cell<bool>>,
 }
@@ -37,6 +42,8 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
             recovery_offers: Vec::new(),
             start_accepted: None,
             keyboard: None,
+            active_stop: false,
+            pending_lines: Rc::default(),
             prompt_interrupted: false,
             stop: Rc::new(Cell::new(false)),
         }
@@ -111,6 +118,9 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
     }
 
     fn raw_response(&mut self) -> Result<String, PromptInterruption> {
+        if let Some(line) = self.pending_lines.borrow_mut().pop_front() {
+            return Ok(line);
+        }
         if let Some(keyboard) = &self.keyboard {
             return keyboard
                 .recv()
@@ -260,12 +270,71 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
         }
     }
 
+    /// Run through the same report, checkpoint and readiness flow as the wizard.
+    pub fn run_checkpointed(
+        &mut self,
+        port: &mut dyn RigPort,
+        out: &Path,
+        legacy: Option<PathBuf>,
+        plan: Option<resume::Plan>,
+    ) -> Result<(), String> {
+        if let Some(plan) = &plan {
+            self.say(&format!("Source report: {}", plan.source.display()));
+            self.say(&format!("Continue at {} · {}", plan.target, plan.rig));
+            for note in &plan.notes {
+                self.say(note);
+            }
+        }
+        let mut sink = ReportFile::create(out, Redactor::from_environment())?;
+        let state = sink.path.with_extension("state");
+        let evidence_dir = out.join(format!(
+            "{}-evidence",
+            sink.path
+                .file_stem()
+                .expect("generated report name")
+                .to_string_lossy()
+        ));
+        let data = RunData {
+            evidence_dir: Some(evidence_dir),
+            ..RunData::default()
+        };
+        let (run, _) = match plan {
+            Some(plan) => super::continue_on(port, self, &mut sink, data, state, plan, legacy),
+            None => super::run_with_state(port, self, &mut sink, data, state, legacy),
+        };
+        self.say(&plain_result(&run.rig_state));
+        if run.start_notice_accepted && !run.continuation_pending {
+            self.say(&format!(
+                "Rig Check finished: {} passed, {} failed, {} skipped.",
+                run.count("passed"),
+                run.count("failed"),
+                run.count("skipped")
+                    + run.count("skipped_verified_firmware")
+                    + run.count("skipped_not_applicable")
+                    + run.count("skipped_needs"),
+            ));
+        }
+        if !sink.last.is_empty() {
+            self.say(&format!("Working report: {}", sink.path.display()));
+        }
+        if sink.last.is_empty() || (run.start_notice_accepted && run.continuation_pending) {
+            return Err(plain_result(&run.rig_state));
+        }
+        Ok(())
+    }
+
     pub fn into_output(self) -> W {
         self.output
     }
 }
 
 impl<W: Write> Terminal<io::Empty, W> {
+    pub fn from_real_stdin(output: W) -> Self {
+        let mut terminal = Self::from_stdin(output);
+        terminal.active_stop = io::stdin().is_terminal();
+        terminal
+    }
+
     /// Read standard input while the main thread waits for device activity.
     pub fn from_stdin(output: W) -> Self {
         let (send, keys) = mpsc::channel();
@@ -281,6 +350,14 @@ impl<W: Write> Terminal<io::Empty, W> {
         term.keyboard = Some(Rc::new(keys));
         term
     }
+}
+
+pub fn open_real_report(path: &Path) -> Result<resume::Plan, String> {
+    let plan = resume::open(path)?;
+    if plan.mode != Mode::Real {
+        return Err("This command continues Real Rig Check reports only.".into());
+    }
+    Ok(plan)
 }
 
 pub fn card_text(step: &Step, mode: Mode) -> String {
@@ -380,6 +457,9 @@ impl<R: BufRead, W: Write> Operator for Terminal<R, W> {
                         }
                     }
                 }
+                _ if mode == Mode::Real && step.id != RIG_GUARD && self.prompt_interrupted => {
+                    return PromptChoice::Answer(Decision::Stop);
+                }
                 _ => return PromptChoice::Answer(Decision::Skip),
             }
         }
@@ -388,8 +468,8 @@ impl<R: BufRead, W: Write> Operator for Terminal<R, W> {
     fn confirm_save(&mut self, notice: &SaveNotice) -> Option<String> {
         self.say(&format!("\n!!! {}", notice.text()));
         self.say("Type the confirmation exactly, or press Enter to skip.");
-        let typed = self.line(Prompt::Save);
-        (!typed.is_empty()).then_some(typed)
+        self.prompt_response(Prompt::Save)
+            .filter(|typed| !typed.is_empty())
     }
 
     fn instruct(&mut self, step: StepId, see: &str, hear: &str) {
@@ -426,19 +506,22 @@ impl<R: BufRead, W: Write> Operator for Terminal<R, W> {
         }
         let keyboard = self.keyboard.clone();
         let stop = self.stop.clone();
+        let pending = self.pending_lines.clone();
         let advanced = Cell::new(false);
         Box::new(move || {
             if advanced.get() || stop.get() {
                 return true;
             }
             let Some(keys) = &keyboard else { return false };
-            match keys.try_recv() {
+            let line = pending.borrow_mut().pop_front();
+            match line.map_or_else(|| keys.try_recv(), |line| Ok(Ok(line))) {
                 Ok(Ok(line)) => match line.trim().to_ascii_lowercase().as_str() {
                     "" | "c" | "continue" => {
                         advanced.set(true);
                         diagnostics::decision(Prompt::GuidedAdvance, Choice::Continue);
                     }
                     "q" | "stop" => {
+                        pending.borrow_mut().clear();
                         stop.set(true);
                         diagnostics::decision(Prompt::Stop, Choice::Stop);
                     }
@@ -550,6 +633,9 @@ impl<R: BufRead, W: Write> Operator for Terminal<R, W> {
     fn result_choice(&mut self, record: &StepRecord) -> PromptChoice<ResultDecision> {
         self.show_result(record);
         history::record(&mut self.results, record.clone());
+        if self.mode == Mode::Real && self.stop.get() {
+            return PromptChoice::Answer(ResultDecision::Stop);
+        }
         if record.started.is_none() {
             return PromptChoice::Answer(ResultDecision::Continue);
         }
@@ -610,7 +696,37 @@ impl<R: BufRead, W: Write> Operator for Terminal<R, W> {
         }
     }
 
+    fn reused(&mut self, record: &StepRecord) {
+        history::record(&mut self.results, record.clone());
+    }
+
     fn stop_requested(&self) -> bool {
+        if let Some(keys) = &self.keyboard
+            && self.active_stop
+            && !self.stop.get()
+        {
+            match keys.try_recv() {
+                Ok(Ok(line))
+                    if matches!(line.trim().to_ascii_lowercase().as_str(), "q" | "stop") =>
+                {
+                    self.pending_lines.borrow_mut().clear();
+                    self.stop.set(true);
+                    diagnostics::decision(Prompt::Stop, Choice::Stop);
+                }
+                Ok(Ok(line)) => self.pending_lines.borrow_mut().push_back(line),
+                Ok(Err(_)) => {
+                    self.pending_lines.borrow_mut().clear();
+                    self.stop.set(true);
+                    diagnostics::interrupted(Prompt::Stop, PromptInterruption::TerminalInputError);
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.pending_lines.borrow_mut().clear();
+                    self.stop.set(true);
+                    diagnostics::interrupted(Prompt::Stop, PromptInterruption::TerminalEof);
+                }
+                Err(TryRecvError::Empty) => {}
+            }
+        }
         self.stop.get()
     }
 }
@@ -619,6 +735,25 @@ impl<R: BufRead, W: Write> Operator for Terminal<R, W> {
 mod tests {
     use super::*;
     use crate::rig_check::record::Outcome;
+
+    #[test]
+    fn active_stop_discards_buffered_input_before_the_final_guard() {
+        let (send, receive) = mpsc::channel();
+        let mut terminal = Terminal::new(io::empty(), Vec::new());
+        terminal.keyboard = Some(Rc::new(receive));
+        terminal.active_stop = true;
+        assert!(!terminal.stop_requested());
+
+        send.send(Ok("continue".into())).unwrap();
+        assert!(!terminal.stop_requested());
+        assert_eq!(terminal.raw_response().ok().as_deref(), Some("continue"));
+        send.send(Ok("run".into())).unwrap();
+        assert!(!terminal.stop_requested());
+        send.send(Ok("stop".into())).unwrap();
+        assert!(terminal.stop_requested());
+        assert!(terminal.stop_requested());
+        assert!(terminal.pending_lines.borrow().is_empty());
+    }
 
     #[test]
     fn report_copy_records_cancel_and_success_without_path_or_contents() {

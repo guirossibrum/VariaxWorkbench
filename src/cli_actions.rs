@@ -18,7 +18,6 @@ enum Split {
     PodxtSession,
     Hd500xSession,
     Shell,
-    RigCheckReal,
     DeviceReads,
     LiveEdits,
     Recall,
@@ -33,7 +32,6 @@ impl Split {
             Self::PodxtSession => "podxt-offline-session-adoption",
             Self::Hd500xSession => "hd500x-offline-session-adoption",
             Self::Shell => "shell-and-diagnostics",
-            Self::RigCheckReal => "rig-check-real-continuation",
             Self::DeviceReads => "device-reads",
             Self::LiveEdits => "live-edits",
             Self::Recall => "recall",
@@ -146,7 +144,7 @@ fn inventory_rows() -> Vec<(String, Coverage)> {
         ));
         rows.push((
             format!("Rig Check {} {} (Real)", step.id, step.title),
-            Split::RigCheckReal.pending(),
+            workbench(WorkbenchCommand::RigCheckRun),
         ));
     }
     for profile in ProductProfile::ALL {

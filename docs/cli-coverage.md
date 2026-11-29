@@ -272,10 +272,26 @@ from `report-copy` for a path prompt, where an empty line or EOF cancels.
 
 ### Rig Check real continuation
 
-Continue a real run, review its source and handle recovery before a fresh
-real run in a separate child of [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316).
-Reuse the existing terminal runner, readiness policy and explicit save
-confirmation.
+```sh
+variax-workbench rig-check run
+variax-workbench rig-check continue REPORT
+```
+
+Real Rig Check starts at the same consent notice as the GUI, uses its
+readiness and recovery checks, and asks before each step. Save steps require
+all applicable earlier steps to pass and the exact confirmation shown for
+the slot. Use `stop` at a step or result to keep a partial report. In an
+interactive terminal, press Enter after typing `stop` during cancellable
+device activity. Rig Check still offers the final rig guard when applicable.
+
+Real runs write a working report and checkpoint to the same default folder
+as the standalone app. The command prints the working report path. Keep the
+original report, its companion `.state` file and its evidence together for
+continuation. Use `report-show` to review the source. The continuation checks
+the report and checkpoint before offering to revalidate the rig, then saves
+the attempt in a separate report. Run `rig-check run` explicitly to start
+fresh. The owner runs the first CLI check on the physical rig.
+[#350](https://github.com/guirossibrum/VariaxWorkbench/issues/350)
 
 ### Device reads
 

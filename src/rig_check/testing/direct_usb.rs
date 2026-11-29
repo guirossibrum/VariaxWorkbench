@@ -110,6 +110,7 @@ impl Drop for FakeHandle {
 }
 
 pub(in crate::rig_check) struct Port {
+    mode: Mode,
     practice: PracticePort,
     rig: Rc<RefCell<SimRig>>,
     bus: Rc<RefCell<Bus>>,
@@ -124,11 +125,20 @@ impl Port {
 
     pub(in crate::rig_check) fn with_rig(rig: Rc<RefCell<SimRig>>) -> Self {
         Self {
+            mode: Mode::Practice,
             practice: PracticePort::new(rig.clone()),
             rig,
             bus: Rc::default(),
             usb: DirectUsb::default(),
             inventory_errors: 0,
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(in crate::rig_check) fn for_real_run(rig: Rc<RefCell<SimRig>>) -> Self {
+        Self {
+            mode: Mode::Real,
+            ..Self::with_rig(rig)
         }
     }
 
@@ -180,7 +190,7 @@ impl Port {
 
 impl RigPort for Port {
     fn mode(&self) -> Mode {
-        Mode::Practice
+        self.mode
     }
 
     fn direct_usb(&self) -> bool {
@@ -236,6 +246,68 @@ impl RigPort for Port {
 
     fn simulation(&self) -> Option<Rc<RefCell<SimRig>>> {
         Some(self.rig.clone())
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn real_terminal_consent_skip_recovery_and_stop_leave_a_partial_checkpoint() {
+    use crate::rig_check::{cli::Terminal, report, resume};
+
+    for (input, accepted) in [
+        ("decline\n", false),
+        ("", false),
+        (
+            "accept\ns\nb\nrun skipped\no\nr\nc\nr\nc\ns\nr\nc\nr\nc\nr\nc\nr\nc\nq\n",
+            true,
+        ),
+    ] {
+        let folder = tempfile::tempdir().unwrap();
+        let rig = SimRig::shared(Faults::default());
+        let mut port = Port::for_real_run(rig.clone());
+        let mut terminal = Terminal::new(input.as_bytes(), Vec::new());
+        terminal
+            .run_checkpointed(&mut port, folder.path(), None, None)
+            .unwrap();
+        let shown = String::from_utf8(terminal.into_output()).unwrap();
+        assert!(shown.contains(START_NOTICE));
+        let text = resume::review_latest(folder.path()).unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_str(report::json_block(&text).unwrap()).unwrap();
+        assert_eq!(saved["mode"], Mode::Real.label());
+        assert!(folder.path().read_dir().unwrap().any(|entry| {
+            entry
+                .unwrap()
+                .path()
+                .extension()
+                .is_some_and(|ext| ext == "state")
+        }));
+        if accepted {
+            assert!(shown.contains("Recover step 0.1?"));
+            assert!(text.contains("EARLIER ATTEMPTS"));
+            assert!(text.contains("You stopped the run at step 2.3."), "{shown}");
+            assert!(
+                rig.borrow()
+                    .written
+                    .iter()
+                    .any(|(_, bytes)| bytes.as_slice() == REQUEST)
+            );
+            assert!(port.bus.borrow().claimed.is_none());
+        } else {
+            assert!(text.contains("The start notice was not accepted."));
+            assert!(rig.borrow().written.is_empty());
+            assert!(port.bus.borrow().events.is_empty());
+            assert!(!shown.contains("=== Step"));
+        }
+        assert_eq!(rig.borrow().podxt.stores, 0);
+        assert_eq!(rig.borrow().variax.stores, 0);
+        assert!(folder.path().read_dir().unwrap().all(|entry| {
+            entry
+                .unwrap()
+                .path()
+                .extension()
+                .is_none_or(|ext| ext != "continuation")
+        }));
     }
 }
 
