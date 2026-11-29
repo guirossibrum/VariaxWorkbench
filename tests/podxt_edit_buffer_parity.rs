@@ -76,6 +76,7 @@ fn local_swap_captures_then_replaces_model_data_and_leaves_the_saved_copy_intact
     assert_eq!(saved.to_podxt_payload().unwrap()[32 + 13], 23);
 }
 
+#[cfg(feature = "usb")]
 #[test]
 fn connected_swap_commands_keep_metadata_and_exchange_only_the_next_source() {
     use variax_workbench::podxt_edit_buffer::{SwapAction, SwapBuffer, encode};
@@ -107,6 +108,7 @@ fn connected_swap_commands_keep_metadata_and_exchange_only_the_next_source() {
     assert_eq!(encode(&saved).unwrap().as_bytes()[32 + 13], 23);
 }
 
+#[cfg(feature = "usb")]
 #[test]
 fn get_followup_encodes_the_accepted_or_outgoing_tone() {
     use variax_workbench::podxt_edit_buffer::{decode, get_followup};
@@ -127,6 +129,7 @@ fn get_followup_encodes_the_accepted_or_outgoing_tone() {
     }
 }
 
+#[cfg(feature = "usb")]
 #[test]
 fn model_application_remains_dirty_even_for_matching_bytes_until_save_or_revert() {
     use variax_workbench::pod_preset::{Library, save_podxt_draft_open};
@@ -151,6 +154,7 @@ fn model_application_remains_dirty_even_for_matching_bytes_until_save_or_revert(
     assert!(!library.any_dirty());
 }
 
+#[cfg(feature = "usb")]
 #[test]
 fn get_uses_cached_packs_for_original_model_fallbacks() {
     use line6_devices::family::podxt::{Packs, TonePayload, models};
