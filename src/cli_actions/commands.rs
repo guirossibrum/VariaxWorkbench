@@ -6,6 +6,7 @@ pub enum Section {
     Preset,
     Device,
     Diagnostics,
+    RigCheck,
     LegacyFiles,
     LegacyAnalysis,
     LegacyHardware,
@@ -60,6 +61,10 @@ command_specs! { WorkbenchCommand {
     PresetRename => ["preset", "rename"], "INPUT OUTPUT NAME", "Save a renamed preset copy to a new file", Preset;
     DeviceCapabilities => ["device", "capabilities"], "[FAMILY]", "List declared models, firmware and capabilities offline", Device;
     LogDefaultLevel => ["diagnostics", "log-default-level"], "", "Print this build's default session log level", Diagnostics;
+    RigCheckPractice => ["rig-check", "practice"], "NEW_REPORT.txt", "Run the interactive simulation and save its report", RigCheck;
+    RigCheckReportShow => ["rig-check", "report-show"], "REPORT", "Read a saved Practice or Real report", RigCheck;
+    RigCheckReportLast => ["rig-check", "report-last"], "DIR", "Read the newest valid .txt report in DIR", RigCheck;
+    RigCheckReportCopy => ["rig-check", "report-copy"], "REPORT [NEW_FILE]", "Save an atomic report copy; omit NEW_FILE to choose or cancel", RigCheck;
 }}
 
 command_specs! { LegacyCommand {

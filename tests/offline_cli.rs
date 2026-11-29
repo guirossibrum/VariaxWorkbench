@@ -410,7 +410,10 @@ fn coverage_lists_gui_controls_and_capabilities() {
     for item in [
         "`ShellAction::Help` | Implemented",
         "`PodxtAction::SwapToneSettings` | Pending",
-        "`RigCheckControl::ChooseReport` | Pending",
+        "`RigCheckControl::ChooseReport` | Implemented · `rig-check report-show`",
+        "`RigCheckControl::ResumeReport` | Pending",
+        "Rig Check 0.1 Computer and operating system (Practice) | Implemented · `rig-check practice`",
+        "Rig Check 0.1 Computer and operating system (Real) | Pending",
         "`VariaxCommand::WriteToDevice` | Pending",
         "`hd500x/EditPodPreset` · POD HD500X | Pending",
         "PODxt control/",
@@ -443,3 +446,6 @@ fn coverage_renders_a_markdown_table_with_an_unindented_header() {
         "table header must immediately precede the separator"
     );
 }
+
+#[path = "offline_cli/rig_check.rs"]
+mod rig_check;

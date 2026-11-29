@@ -66,6 +66,8 @@ Earlier captures from floating windows using test presets with device discovery 
   after verifying its starting state and backup evidence. On Mac, new reports
   and evidence go to `Documents/Rig Check` by default. Earlier reports in
   Application Support are available from the launch screen.
+  The Workbench CLI can run Practice and read or copy reports.
+  [Rig Check CLI](docs/cli-coverage.md#rig-check).
 - **Backups.** Full Variax 600 backups (all 60 presets, byte for byte) and
   PODxt Live library backups have been tested on hardware.
 - **Live reads and edits.** Device check has read current settings on both

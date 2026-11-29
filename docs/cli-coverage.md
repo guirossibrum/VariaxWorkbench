@@ -71,12 +71,34 @@ format writers.
 
 ### Rig Check
 
-Route Practice and report review through the Workbench CLI using the existing
-terminal runner. Cover result history, in-run skip recovery, previous
-reports, and atomic copies.
-Handle real-mode continuation, cancellation and save confirmation in a
-separate child using the existing runner and readiness policy. The standalone
-`rig-check` terminal already supports parts of these workflows.
+```sh
+variax-workbench rig-check practice rig-check-practice.txt
+variax-workbench rig-check report-show rig-check-practice.txt
+variax-workbench rig-check report-last REPORT_DIR
+variax-workbench rig-check report-copy rig-check-practice.txt new-copy.txt
+```
+
+Practice accepts the same terminal responses as the standalone runner. Enter
+`accept` at the start notice, then use `Back` to review a result. On an
+eligible skipped result, enter `run skipped`, `open check card` and `run`.
+Continue returns to the pending step. Declining the start notice leaves no
+report. A stopped run keeps its results. Practice publishes the report
+atomically when the runner returns. Use a `.txt` filename for discovery
+with `report-last`. The save requires a new path.
+
+`report-show` and `report-copy` accept an explicit Practice or Real report,
+including reports saved under macOS Application Support. `report-last`
+takes the folder to search and reads the newest valid `.txt` report there.
+Review and copying work without the companion checkpoint. Omit the destination
+from `report-copy` for a path prompt, where an empty line or EOF cancels.
+[#348](https://github.com/guirossibrum/VariaxWorkbench/issues/348)
+
+### Rig Check real continuation
+
+Continue a real run, review its source and handle recovery before a fresh
+real run in a separate child of [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316).
+Reuse the existing terminal runner, readiness policy and explicit save
+confirmation.
 
 ### Device reads
 

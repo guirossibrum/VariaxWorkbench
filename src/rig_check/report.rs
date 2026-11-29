@@ -437,6 +437,14 @@ impl ReportSink for ReportFile {
     }
 }
 
+pub(super) fn read_text(path: &Path) -> Result<String, String> {
+    let error = |reason| format!("Cannot open {}: {reason}", path.display());
+    if !path.metadata().map_err(error)?.is_file() {
+        return Err(format!("{} is not a regular report file.", path.display()));
+    }
+    std::fs::read_to_string(path).map_err(error)
+}
+
 /// Save a copy of the previewed report to a new file (never overwrites).
 pub fn save_copy(text: &str, path: &Path) -> Result<(), String> {
     crate::shared::document::save_new(path, text.as_bytes())

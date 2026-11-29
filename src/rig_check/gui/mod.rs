@@ -1948,7 +1948,7 @@ impl Launch {
                 let visible = self.text.is_none();
                 let mut disposition = Disposition::Applied;
                 if visible {
-                    let result = std::fs::read_to_string(path);
+                    let result = super::report::read_text(path);
                     if result.is_err() {
                         disposition = Disposition::Failed;
                     }
