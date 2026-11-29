@@ -299,8 +299,9 @@ semantics. Use the proven original flows without extra branches, checks or
 retries. USB connection, transfer protocol, drivers and OS integration may
 differ, including link identity and checked release. Preset/channel selection follows the originals: send
 before the selected preset or channel is painted (#386). Any functional
-departure needs an explicit owner decision. Review the
-[original parity audit](docs/original-parity-audit.md) before releasing 1.0.
+departure needs an explicit owner decision. List every approved deviation in
+the [approved deviations register](docs/original-parity-audit.md#approved-deviations-from-the-originals).
+Review the [original parity audit](docs/original-parity-audit.md) before releasing 1.0.
 
 **Editor backups and read-backs (owner decision 2026-11-29, #405).**
 Perform exactly the backups, global and pack queries, and read-backs each

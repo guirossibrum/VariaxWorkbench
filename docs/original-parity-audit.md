@@ -62,6 +62,14 @@ protocol chains. Editor types and method names refer to
 [Variax transaction record](variax-write-transactions.md) give the per-control
 wire inventory behind the grouped editor rows.
 
+## Approved deviations from the originals
+
+| Date | Issue | Original behaviour | Workbench behaviour | Reason | When to revisit |
+| --- | --- | --- | --- | --- | --- |
+| 2026-11-29 | [#401](https://github.com/guirossibrum/VariaxWorkbench/issues/401#issuecomment-7258183166) | After Yes in `L6Editor.AskSave`, `L6EditorApp.OnEditorSaveChangesToCurrentPatch` reports an I/O error and returns success for a file-backed patch. The caller continues switching, closing or quitting. | A failed write aborts the requested action, keeps the draft visible and dirty, and says the changes were not saved. | Preserve the user's edits when publication fails. | Changes to AskSave, save, close, Quit, patch switching, or the rename prompt. Recheck at the release 1.0 parity review. |
+| 2026-11-25, reaffirmed 2026-11-29 | [#241](https://github.com/guirossibrum/VariaxWorkbench/issues/241) · [#401](https://github.com/guirossibrum/VariaxWorkbench/issues/401#issuecomment-7258183166) | `L6IFFUtils.SaveFile` deletes the target and writes directly. A failed write can leave the original missing, empty or partial, including on explicit Save and bundle Save. | File saves write a temporary sibling and publish only after the write completes. An eligible opened or created file may be replaced by Save. Save As and new copies use non-overwriting publication. | Preserve the old contents through write failure and prevent unintended replacement. | Changes to file writers, Save or Save As destinations, bundle saves, or platform-specific publication. Recheck at the release 1.0 parity review. |
+| 2026-11-29 | [#389](https://github.com/guirossibrum/VariaxWorkbench/issues/389) · [#405](https://github.com/guirossibrum/VariaxWorkbench/issues/405) | `L6MIDIManager.SendPC` and `L6PatchManager.SendEditBuffer` use the original connection and MIDI implementation. `L6EditorApp.Shutdown` releases the original editor connection. | Native transport and connection handling may use the rig lease, identity checks, and checked release. The editor action still follows the original operation order and message scope. | Support current native OS routes and preserve exclusive access and checked release for the supported rig. | A new transport or platform, a change to identity, release, or lease handling, or a change that could alter editor message scope or order. |
+
 ## Channel and preset selection
 
 **Match — visible ordering in the originals and the #386/#388 target.**
