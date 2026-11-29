@@ -1,0 +1,494 @@
+use super::*;
+use crate::{
+    device_stream::{
+        FOLLOW_CONTROLLER_SETTLE, PODXT_PENDING_REPLY, PodxtEditorReadPolicy, TUNER_IN_TUNE_CENTS,
+        TUNER_METER_LIMIT_CENTS, VariaxFollowPolicy,
+    },
+    session_log::{
+        Control, EditorAction, PodxtAction, SharedWidget, TunerView, UiAction, WidgetInput,
+    },
+};
+use line6_devices::family::{
+    podxt::{self, ReadCommand, ReadUpdate},
+    variax::FollowUpdate,
+};
+use std::{cell::Cell, fmt, time::Instant};
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub(in crate::cli_device) enum Event {
+    Preset {
+        bank: &'static str,
+        slot: u8,
+    },
+    Volume {
+        value: u8,
+    },
+    Tone {
+        value: u8,
+    },
+    TuningOverride {
+        enabled: bool,
+    },
+    Connected,
+    Disconnected,
+    DspOverload,
+    MidiQueueOverflow,
+    Clip,
+    Tap,
+    Channel {
+        label: String,
+    },
+    Controller {
+        number: u8,
+        value: u8,
+    },
+    TunerMode {
+        active: bool,
+    },
+    Save {
+        bank: &'static str,
+        slot: String,
+    },
+    SavedTone {
+        bank: &'static str,
+        slot: String,
+        name: String,
+    },
+    CurrentTone {
+        name: String,
+    },
+    Tuner {
+        note: Option<&'static str>,
+        cents: Option<i16>,
+        status: &'static str,
+    },
+    Warning {
+        detail: String,
+    },
+    Ended {
+        outcome: &'static str,
+    },
+    Error {
+        state: State,
+        detail: String,
+    },
+}
+
+impl Event {
+    pub(in crate::cli_device) fn render(
+        &self,
+        unit: &str,
+        json: bool,
+        analog: bool,
+    ) -> Result<String, String> {
+        if json {
+            #[derive(Serialize)]
+            struct Line<'a> {
+                unit: &'a str,
+                #[serde(flatten)]
+                event: &'a Event,
+            }
+            serde_json::to_string(&Line { unit, event: self }).map_err(|error| error.to_string())
+        } else if analog
+            && let Self::Tuner {
+                note: Some(note),
+                cents: Some(cents),
+                status,
+            } = self
+        {
+            let limit = TUNER_METER_LIMIT_CENTS;
+            let position = ((*cents).clamp(-limit, limit) + limit + 2) / 5;
+            let mut meter = ['·'; 21];
+            meter[10] = '|';
+            meter[position as usize] = '▲';
+            let meter: String = meter.into_iter().collect();
+            Ok(format!(
+                "{unit}  {note}  −50 [{meter}] +50 cents ({status})"
+            ))
+        } else {
+            Ok(format!("{unit}  {self}"))
+        }
+    }
+}
+
+impl fmt::Display for Event {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Preset { bank, slot } => write!(f, "Preset {bank} {slot}"),
+            Self::Volume { value } => write!(f, "Volume {value}"),
+            Self::Tone { value } => write!(f, "Tone {value}"),
+            Self::TuningOverride { enabled } => write!(f, "Tuning override {}", on_off(*enabled)),
+            Self::Connected => f.write_str("Guitar connected"),
+            Self::Disconnected => f.write_str("Guitar disconnected"),
+            Self::DspOverload => f.write_str("DSP overload"),
+            Self::MidiQueueOverflow => f.write_str("MIDI queue overflow"),
+            Self::Clip => f.write_str("Clip"),
+            Self::Tap => f.write_str("Tap"),
+            Self::Channel { label } => write!(f, "Channel {label}"),
+            Self::Controller { number, value } => write!(f, "Control {number} = {value}"),
+            Self::TunerMode { active } => write!(f, "Tuner mode {}", on_off(*active)),
+            Self::Save { bank, slot } => write!(f, "Save at {bank} {slot}"),
+            Self::SavedTone { bank, slot, name } => write!(f, "Refreshed {bank} {slot} {name:?}"),
+            Self::CurrentTone { name } => write!(f, "Playing tone {name:?}"),
+            Self::Tuner {
+                note: Some(note),
+                cents: Some(cents),
+                status,
+            } => {
+                write!(f, "{note} {cents:+} cents ({status})")
+            }
+            Self::Tuner {
+                note: Some(note),
+                cents: None,
+                status,
+            } => write!(f, "{note} ({status})"),
+            Self::Tuner {
+                note: None, status, ..
+            } => f.write_str(status),
+            Self::Warning { detail } => f.write_str(detail),
+            Self::Ended { outcome } => write!(f, "Session ended ({outcome})."),
+            Self::Error { detail, .. } => f.write_str(detail),
+        }
+    }
+}
+
+fn on_off(active: bool) -> &'static str {
+    if active { "on" } else { "off" }
+}
+
+fn guitar_event(update: FollowUpdate) -> Event {
+    match update {
+        FollowUpdate::ProgramChange(preset) => Event::Preset {
+            bank: preset.bank_name(),
+            slot: preset.slot() + 1,
+        },
+        FollowUpdate::Volume(value) => Event::Volume { value },
+        FollowUpdate::TonePosition(value) => Event::Tone { value },
+        FollowUpdate::TuningOverride(enabled) => Event::TuningOverride { enabled },
+        FollowUpdate::Connected => Event::Connected,
+        FollowUpdate::Disconnected => Event::Disconnected,
+        FollowUpdate::DspOverload => Event::DspOverload,
+        FollowUpdate::MidiQueueOverflow => Event::MidiQueueOverflow,
+        FollowUpdate::Clip => Event::Clip,
+    }
+}
+
+fn pod_event(update: ReadUpdate) -> Option<Event> {
+    Some(match update {
+        ReadUpdate::Current(tone) => Event::CurrentTone { name: tone.name() },
+        ReadUpdate::Stored(stored) => Event::SavedTone {
+            bank: stored.location.kind().slug(),
+            slot: stored.location.label(),
+            name: stored.tone.name(),
+        },
+        ReadUpdate::SaveNotice(slot) => Event::Save {
+            bank: slot.kind().slug(),
+            slot: slot.label(),
+        },
+        ReadUpdate::Tuner(pair) => {
+            let name = pair.note.map(podxt::tuner_note_name);
+            let note = name.filter(|&name| name != "-");
+            let cents = note.and(pair.deviation).map(|raw| raw as i16);
+            let status = match (name, cents) {
+                (Some("-"), _) => "No signal",
+                (_, Some(cents)) if cents < -TUNER_IN_TUNE_CENTS => "Flat",
+                (_, Some(cents)) if cents > TUNER_IN_TUNE_CENTS => "Sharp",
+                (_, Some(_)) => "In tune",
+                _ => "Waiting for pitch",
+            };
+            Event::Tuner {
+                note,
+                cents,
+                status,
+            }
+        }
+        ReadUpdate::TunerMode(active) => Event::TunerMode { active },
+        ReadUpdate::Controller { number, value } => Event::Controller { number, value },
+        ReadUpdate::Clip => Event::Clip,
+        ReadUpdate::Tap => Event::Tap,
+        ReadUpdate::Channel(channel) => Event::Channel {
+            label: channel.label(),
+        },
+        ReadUpdate::FollowWarning(detail) => Event::Warning { detail },
+        ReadUpdate::LibraryStarted | ReadUpdate::Packs(_) | ReadUpdate::Globals(_) => return None,
+    })
+}
+
+#[derive(Clone, Copy)]
+enum Stream {
+    Variax,
+    Podxt(ReadCommand),
+}
+
+impl Stream {
+    fn profile(self) -> ProductProfile {
+        match self {
+            Self::Variax => ProductProfile::Variax600,
+            Self::Podxt(_) => ProductProfile::PodxtLive,
+        }
+    }
+
+    fn record(self, trace: &Trace, disposition: Disposition, start: bool) {
+        match self {
+            Self::Variax => trace.variax_editor(
+                EditorAction::Follow {
+                    old: !start,
+                    new: start,
+                    input: WidgetInput::Other,
+                },
+                disposition,
+            ),
+            Self::Podxt(ReadCommand::Tuner) => trace.podxt_action(
+                if start {
+                    PodxtAction::OpenTuner
+                } else {
+                    PodxtAction::StopTuner
+                },
+                disposition,
+            ),
+            Self::Podxt(_) => trace.podxt_action(PodxtAction::FollowPlayingTone, disposition),
+        }
+    }
+
+    fn on_link(
+        self,
+        link: &mut dyn Link,
+        stopping: impl Fn() -> bool,
+        mut publish: impl FnMut(Event),
+    ) -> Result<&'static str, Failure> {
+        let mut log = Quiet;
+        match self {
+            Self::Variax => {
+                let mut session = Session::new(link, &VariaxFollowPolicy, &mut log);
+                session.log_packets = false;
+                let cleanup_failed = Cell::new(false);
+                let disconnected = Cell::new(false);
+                let mut last_program = None;
+                let result = variax::follow_on_link(
+                    &mut session,
+                    &stopping,
+                    |update| {
+                        let now = Instant::now();
+                        match update {
+                            FollowUpdate::ProgramChange(_) => last_program = Some(now),
+                            FollowUpdate::Volume(_) | FollowUpdate::TonePosition(_)
+                                if last_program.is_some_and(|changed| {
+                                    now.duration_since(changed) <= FOLLOW_CONTROLLER_SETTLE
+                                }) =>
+                            {
+                                return;
+                            }
+                            FollowUpdate::Disconnected => disconnected.set(true),
+                            _ => (),
+                        }
+                        publish(guitar_event(update));
+                    },
+                    || cleanup_failed.set(true),
+                    |_| {},
+                );
+                result.map_err(|detail| {
+                    if cleanup_failed.get() {
+                        Failure {
+                            state: State::CleanupFailed,
+                            detail,
+                        }
+                    } else {
+                        incomplete(detail)
+                    }
+                })?;
+                Ok(if disconnected.get() {
+                    "disconnected"
+                } else {
+                    "stopped"
+                })
+            }
+            Self::Podxt(command) => {
+                let policy = PodxtEditorReadPolicy(command);
+                let mut session = Session::new(link, &policy, &mut log);
+                session.log_packets = false;
+                let mut outstanding = false;
+                let result = podxt::read_live_tracking_reply(
+                    &mut session,
+                    command,
+                    &stopping,
+                    &mut outstanding,
+                    |update| {
+                        if let Some(event) = pod_event(update) {
+                            publish(event);
+                        }
+                    },
+                );
+                match result {
+                    Ok(()) => Ok(if stopping() { "stopped" } else { "completed" }),
+                    Err(detail) if outstanding => {
+                        Err(incomplete(format!("{detail} {PODXT_PENDING_REPLY}")))
+                    }
+                    Err(detail) if stopping() && detail == "PODxt read cancelled." => Ok("stopped"),
+                    Err(detail) => Err(incomplete(detail)),
+                }
+            }
+        }
+    }
+}
+
+pub(in crate::cli_device) fn run<B: Backend>(
+    request: &Request,
+    trace: &Trace,
+    inventory: impl FnOnce() -> Result<Vec<Bridge>, String>,
+    backend: &B,
+    mut emit: impl FnMut(&str, Event) -> Result<(), String>,
+) -> Result<(), String> {
+    let stream = match (request.family, &request.action) {
+        (Some(DeviceFamily::VariaxWorkbench), Action::Follow) => Stream::Variax,
+        (Some(DeviceFamily::PodXt), Action::Follow) => Stream::Podxt(ReadCommand::Follow),
+        (Some(DeviceFamily::PodXt), Action::Tuner) => Stream::Podxt(ReadCommand::Tuner),
+        _ => unreachable!("stream command requires a supported family"),
+    };
+    let trace = trace.child(if matches!(stream, Stream::Variax) {
+        Endpoint::Variax
+    } else {
+        Endpoint::Podxt
+    });
+    stream.record(
+        &trace,
+        if request.yes {
+            Disposition::Accepted
+        } else {
+            Disposition::Blocked
+        },
+        true,
+    );
+    if request.analog {
+        let widget = SharedWidget::TunerView {
+            old: TunerView::Digital,
+            new: TunerView::Analog,
+        };
+        trace.ui(
+            Control::SharedWidget,
+            UiAction::SharedWidget {
+                input: WidgetInput::Other,
+                gesture: widget.gesture(),
+                widget,
+            },
+            Disposition::Applied,
+        );
+    }
+    let result = if request.yes {
+        let retain = |observation: &line6_devices::session::Observation| {
+            use line6_devices::session::{Outcome, Stage};
+            !matches!(
+                (observation.stage, observation.outcome),
+                (Stage::Poll, Outcome::Started | Outcome::NoPacket)
+            )
+        };
+        trace.observe_device_filtered(retain, || {
+            run_if_unlocked(Gate::OsDiscovery, || {
+                let run = || {
+                    run_if_unlocked(Gate::CurrentSettingsRead, || {
+                        let bridges = discover(&trace, inventory)?;
+                        let candidates = list(&bridges).units;
+                        let index = select(request, &candidates)?[0];
+                        let unit = &candidates[index].id;
+                        let bridge = &bridges[index / 2];
+                        let location = bridge.location.as_ref().ok_or_else(|| {
+                            bridge
+                                .detail
+                                .as_deref()
+                                .unwrap_or("The device route is unavailable.")
+                        })?;
+                        let lease = backend.begin().map_err(|error| error.detail)?;
+                        let output_failed = Cell::new(false);
+                        let mut output_error = None;
+                        let stopping = || backend.stopping() || output_failed.get();
+                        trace.connection(
+                            ConnectionRoute::Unspecified,
+                            ConnectionStage::Follow,
+                            Outcome::Started,
+                        );
+                        let result =
+                            backend.with_link(&lease, location, stream.profile(), &trace, |link| {
+                                stream.on_link(link, stopping, |event| {
+                                    if !stopping()
+                                        && let Err(error) = emit(unit, event)
+                                    {
+                                        output_error = Some(error);
+                                        output_failed.set(true);
+                                    }
+                                })
+                            });
+                        if stopping() {
+                            stream.record(&trace, Disposition::Cancelled, false);
+                        }
+                        drop(lease);
+                        finish(unit, &trace, result, output_error, &mut emit)
+                    })
+                };
+                match stream {
+                    Stream::Variax => run_if_unlocked(Gate::IdentityRequest, run),
+                    Stream::Podxt(ReadCommand::Follow) if !is_locked(Gate::FullBackupRead) => {
+                        run_if_unlocked(Gate::FullBackupRead, run)
+                    }
+                    Stream::Podxt(_) => run(),
+                }
+            })
+        })
+    } else {
+        Err(STREAM_CONSENT.into())
+    };
+    trace.finished(result.is_ok());
+    result
+}
+
+fn finish(
+    unit: &str,
+    trace: &Trace,
+    result: Result<&'static str, Failure>,
+    output_error: Option<String>,
+    emit: &mut impl FnMut(&str, Event) -> Result<(), String>,
+) -> Result<(), String> {
+    use Outcome as O;
+    let (event, outcome, error) = match result {
+        Ok("disconnected") => (
+            Event::Ended {
+                outcome: "disconnected",
+            },
+            O::Detached,
+            None,
+        ),
+        Ok("stopped")
+        | Err(Failure {
+            state: State::Cancelled,
+            ..
+        }) => (Event::Ended { outcome: "stopped" }, O::Cancelled, None),
+        Ok(outcome) => (Event::Ended { outcome }, O::Observed, None),
+        Err(Failure { state, detail }) => (
+            Event::Error {
+                state,
+                detail: detail.clone(),
+            },
+            if state == State::CleanupFailed {
+                O::CleanupFailed
+            } else {
+                O::Failed
+            },
+            Some(detail),
+        ),
+    };
+    trace.connection(
+        ConnectionRoute::Unspecified,
+        ConnectionStage::Follow,
+        outcome,
+    );
+    if let Some(output_error) = output_error {
+        return Err(error.map_or_else(
+            || format!("Cannot write device stream: {output_error}"),
+            |error| format!("Cannot write device stream: {output_error}. {error}"),
+        ));
+    }
+    let written = emit(unit, event);
+    error.map_or(written, Err)
+}
+
+#[cfg(test)]
+mod tests;

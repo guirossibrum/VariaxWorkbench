@@ -823,7 +823,14 @@ fn follow_renders_tuner_and_fx_updates_without_replacing_an_edited_file_preview(
     let writes = Cell::new(0);
     let clock = Cell::new(Duration::ZERO);
     let mut notice_time = None;
-    let mut publications = VecDeque::from(["initial", "tuner on", "tuner off", "recall", "save"]);
+    let mut publications = VecDeque::from([
+        "initial",
+        "tuner on",
+        "tuner off",
+        "save notice",
+        "recall",
+        "save",
+    ]);
     let result = transaction(
         ReadCommand::Follow,
         &stop,
@@ -856,6 +863,9 @@ fn follow_renders_tuner_and_fx_updates_without_replacing_an_edited_file_preview(
             let phase = publications
                 .pop_front()
                 .expect("unexpected Follow publication");
+            if phase == "save notice" {
+                assert!(matches!(update, ReadUpdate::SaveNotice(slot) if slot == saved_fx));
+            }
             snapshot.lock().unwrap().apply(update, Instant::now());
             match phase {
                 "initial" => {
@@ -874,6 +884,10 @@ fn follow_renders_tuner_and_fx_updates_without_replacing_an_edited_file_preview(
                     assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&playing));
                     click_text(&ctx, &mut app, "File actions");
                     click_text(&ctx, &mut app, "Open file editor");
+                }
+                "save notice" => {
+                    assert_eq!(snapshot.lock().unwrap().library, library_before);
+                    assert_eq!(writes.get(), 2);
                 }
                 "recall" => {
                     rendered(&ctx, &mut app, &["Edited File", "Unsaved", "Playing · 5B"]);

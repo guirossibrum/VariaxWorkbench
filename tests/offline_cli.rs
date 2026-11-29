@@ -408,6 +408,13 @@ fn offline_capability_help_shows_shared_profiles_without_selecting_a_device() {
         assert!(edit_help.contains("gate-threshold"));
         assert!(edit_help.contains("delay-time"));
     }
+    let follow_help = success(cli(["device", "follow", "--help"]));
+    assert!(follow_help.contains("device follow variax|podxt --yes"));
+    assert!(follow_help.contains("Ctrl+C"));
+    let tuner_help = success(cli(["device", "tuner", "--help"]));
+    assert!(tuner_help.contains("device tuner podxt --yes"));
+    assert!(tuner_help.contains("--analog"));
+    assert!(tuner_help.contains("60 seconds"));
 
     let store_help = success(cli(["device", "store", "--help"]));
     assert!(store_help.contains("device store podxt SLOT BACKUP_DIR --yes --confirm"));
@@ -467,6 +474,12 @@ fn coverage_lists_gui_controls_and_capabilities() {
         "`PodxtSelection::StoreSlot` | Implemented · `device store`",
         "`PodxtAction::StoreCurrentTone` | Pending",
         "`PodxtAction::StoreSyncSlot` | Pending",
+        "`EditorAction::Follow` | Implemented · `device follow`",
+        "`PodxtAction::FollowPlayingTone` | Implemented · `device follow`",
+        "`PodxtAction::OpenTuner` | Implemented · `device tuner`",
+        "`PodxtAction::StopTuner` | Implemented · `device tuner`",
+        "`PodxtAction::DismissTuner` | Implemented · `device tuner`",
+        "`SharedWidget::TunerView` | Implemented · `device tuner`",
         "`PodxtAction::ConfirmChannelSwitch` | Pending",
         "`podxt/SwitchBank` · PODxt Live | Implemented · `device recall`",
         "`RigCheckControl::ChooseReport` | Implemented · `rig-check report-show`",

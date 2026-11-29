@@ -31,10 +31,15 @@ pub enum ReadUpdate {
     Globals(GlobalValues),
     Tuner(TunerReading),
     TunerMode(bool),
-    Controller { number: u8, value: u8 },
+    Controller {
+        number: u8,
+        value: u8,
+    },
     Clip,
     Tap,
     Channel(Location),
+    /// A physical save notice, independent of any later addressed refresh.
+    SaveNotice(Location),
     FollowWarning(String),
 }
 
@@ -724,13 +729,15 @@ impl Updates<'_> {
                 self.current_due = Some(now + CURRENT_SETTLE);
             }
             Notice::Clip => (self.publish)(ReadUpdate::Clip),
-            // Line 6 Edit does not request a stored dump for an amp-setup save.
-            Notice::Save(location) if location.kind() != BankKind::AmpSetups => {
-                // Repeated saves to one slot refresh its latest value once.
-                self.saves.retain(|(pending, _)| *pending != location);
-                self.saves.push_back((location, now + DEVICE_SAVE_SETTLE));
+            Notice::Save(location) => {
+                (self.publish)(ReadUpdate::SaveNotice(location));
+                // Line 6 Edit does not request a stored dump for an amp-setup save.
+                if location.kind() != BankKind::AmpSetups {
+                    // Repeated saves to one slot refresh its latest value once.
+                    self.saves.retain(|(pending, _)| *pending != location);
+                    self.saves.push_back((location, now + DEVICE_SAVE_SETTLE));
+                }
             }
-            _ => {}
         }
         true
     }
@@ -1210,9 +1217,9 @@ mod tests {
         assert!(matches!(events.as_slice(), [
             ReadUpdate::Current(first), ReadUpdate::Controller { number: 13, value: 37 },
             ReadUpdate::Controller { number: 11, value: 20 },
-            ReadUpdate::Tap, ReadUpdate::Clip, ReadUpdate::Channel(channel),
+            ReadUpdate::Tap, ReadUpdate::Clip, ReadUpdate::SaveNotice(saved), ReadUpdate::Channel(channel),
             ReadUpdate::Current(next), ReadUpdate::Stored(stored)
-        ] if first.name() == "Current" && *channel == slot && next.name() == "New current"
+        ] if first.name() == "Current" && *saved == slot && *channel == slot && next.name() == "New current"
             && stored.location == slot && stored.tone.name() == "Stored 80"));
         fake.assert_finished();
     }
@@ -1342,7 +1349,12 @@ mod tests {
             &mut session,
             Duration::from_millis(2499),
             || false,
-            |update| assert!(matches!(update, ReadUpdate::Current(_))),
+            |update| {
+                assert!(matches!(
+                    update,
+                    ReadUpdate::Current(_) | ReadUpdate::SaveNotice(_)
+                ))
+            },
         )
         .unwrap();
         fake.assert_finished();

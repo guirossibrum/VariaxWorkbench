@@ -39,12 +39,15 @@ Earlier captures from floating windows using test presets with device discovery 
   On supported routes, read Variax settings or the PODxt Live current tone,
   back up either library, and confirm PODxt Live channel recall. Preview or
   explicitly edit PODxt Live controls with checked read-back.
+  Stream Variax or PODxt Live Follow events and PODxt tuner samples with
+  explicit consent.
   The explicit PODxt Live single-slot store shares the desktop's closed
   owner approval switch. Variax session live editing shares the desktop
   switch that awaits its first owner test.
   [Device reads](docs/cli-coverage.md#device-reads) ·
   [Live edits](docs/cli-coverage.md#live-edits) ·
-  [PODxt Live store](docs/cli-coverage.md#stores).
+  [PODxt Live store](docs/cli-coverage.md#stores) ·
+  [Follow and tuner](docs/cli-coverage.md#follow-and-tuner).
   See the [Variax recall commands](docs/cli-coverage.md#recall) for their
   current prerequisites and owner-test status.
 
