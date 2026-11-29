@@ -83,6 +83,7 @@ pub enum TuningEvent {
 
 pub struct TuningPanel<'a> {
     rows: &'a [TuningRow<'a>],
+    row_height: f32,
     twelve_string: Option<&'a [TwelveStringRow]>,
     enabled: bool,
     interactive: bool,
@@ -97,6 +98,7 @@ impl<'a> TuningPanel<'a> {
     pub fn new(rows: &'a [TuningRow<'a>]) -> Self {
         Self {
             rows,
+            row_height: TARGET,
             twelve_string: None,
             enabled: false,
             interactive: true,
@@ -106,6 +108,12 @@ impl<'a> TuningPanel<'a> {
             transpose_enabled: true,
             reset_enabled: true,
         }
+    }
+
+    /// Fit the string rows in a short tuning band while keeping the tool buttons full size.
+    pub fn compact_rows(mut self) -> Self {
+        self.row_height = 26.0;
+        self
     }
 
     /// Show Mix and Detune in addition to Shift for the given string IDs.
@@ -172,7 +180,7 @@ impl<'a> TuningPanel<'a> {
                     vec2(ui.available_width().max(48.0), column_height),
                     Sense::hover(),
                 );
-                let neck = neck_rect(column, &table.inner.rows);
+                let neck = neck_rect(column, &table.inner.rows, self.row_height);
                 let (flat, sharp, flattened, sharpened) =
                     accidentals(ui, &self, neck, table.inner.tools_y);
                 paint_neck(ui, neck, &table.inner.rows);
@@ -187,7 +195,7 @@ impl<'a> TuningPanel<'a> {
                 for row in &table.inner.rows {
                     let lane = Rect::from_center_size(
                         Pos2::new(neck.center().x, row.y),
-                        vec2(neck.width(), TARGET),
+                        vec2(neck.width(), self.row_height),
                     );
                     if let Some(event) = lane_input(ui, &self, row, neck, lane) {
                         events.extend(event);
@@ -326,12 +334,15 @@ impl TuningPanel<'_> {
         });
         ui.add_space(4.0);
         header(ui, self.twelve_string.is_some());
+        let tool_height = ui.spacing().interact_size.y;
+        ui.spacing_mut().interact_size.y = self.row_height;
         let mut rows = Vec::new();
         for (index, row) in self.rows.iter().enumerate() {
             let mut layout = self.string_row(ui, row, &mut events);
             layout.low = index + 2 >= self.rows.len() && self.rows.len() >= 2;
             rows.push(layout);
         }
+        ui.spacing_mut().interact_size.y = tool_height;
         ui.add_space(4.0);
         let footer = ui.horizontal(|ui| {
             ui.set_min_height(TARGET);
@@ -389,7 +400,7 @@ impl TuningPanel<'_> {
         events: &mut Vec<TuningEvent>,
     ) -> LaidRow {
         ui.horizontal(|ui| {
-            ui.set_min_height(TARGET);
+            ui.set_min_height(self.row_height);
             cell(ui, NAME_W, row.name);
             let (shift_cell, next_shift) = value_cell(
                 ui,
@@ -566,8 +577,9 @@ fn value_cell(
     string: Option<TuningString>,
     interactive: bool,
 ) -> (Rect, Option<f64>) {
+    let height = ui.spacing().interact_size.y;
     let Some(stored) = stored.filter(|value| value.is_finite()) else {
-        let (rect, _) = ui.allocate_exact_size(vec2(width, TARGET), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
         ui.painter().text(
             rect.left_center(),
             Align2::LEFT_CENTER,
@@ -582,10 +594,10 @@ fn value_cell(
     let range = format.range();
     let (response, input) = ui
         .allocate_ui_with_layout(
-            vec2(width, TARGET),
+            vec2(width, height),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
-                ui.spacing_mut().interact_size = vec2(width, TARGET);
+                ui.spacing_mut().interact_size = vec2(width, height);
                 ui.spacing_mut().button_padding.x = 8.0;
                 ui.style_mut().drag_value_text_style = egui::TextStyle::Body;
                 let id = ui.next_auto_id();
@@ -654,7 +666,8 @@ fn record(ui: &egui::Ui, widget: SharedWidget, input: WidgetInput) {
 }
 
 fn cell(ui: &mut egui::Ui, width: f32, text: &str) {
-    let (rect, _) = ui.allocate_exact_size(vec2(width, TARGET), Sense::hover());
+    let (rect, _) =
+        ui.allocate_exact_size(vec2(width, ui.spacing().interact_size.y), Sense::hover());
     ui.painter().text(
         rect.left_center(),
         Align2::LEFT_CENTER,
@@ -727,7 +740,7 @@ pub fn marker_hit(pointer: Pos2, center: Pos2) -> bool {
     pointer.is_finite() && center.is_finite() && pointer.distance(center) <= TARGET * 0.5
 }
 
-fn neck_rect(column: Rect, rows: &[LaidRow]) -> Rect {
+fn neck_rect(column: Rect, rows: &[LaidRow], row_height: f32) -> Rect {
     let Some(first) = rows.first() else {
         return Rect::from_min_size(
             Pos2::new(column.left(), column.top() + TARGET),
@@ -736,8 +749,8 @@ fn neck_rect(column: Rect, rows: &[LaidRow]) -> Rect {
     };
     let last = rows.last().unwrap_or(first);
     Rect::from_min_max(
-        Pos2::new(column.left(), first.y - TARGET * 0.5),
-        Pos2::new(column.right(), last.y + TARGET * 0.5),
+        Pos2::new(column.left(), first.y - row_height * 0.5),
+        Pos2::new(column.right(), last.y + row_height * 0.5),
     )
 }
 

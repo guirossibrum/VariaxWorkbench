@@ -177,8 +177,25 @@ fn compact_tone_controls_are_visible_and_keyboard_reachable_at_three_sizes() {
                 .iter()
                 .all(|label| (label.top() - controls[0].top()).abs() <= 1.0)
         );
-        assert!(gui.label("Tap").is_some());
-        assert!(gui.label("(no Variax)").is_some());
+        let footer = egui::containers::panel::PanelState::load(&gui.ctx, egui::Id::new("status"))
+            .unwrap()
+            .rect;
+        let tap = gui.label("Tap").unwrap();
+        let linked = gui.label("(no Variax)").unwrap();
+        for rect in controls.into_iter().chain([title, metadata, tap, linked]) {
+            assert!(gui.screen.contains_rect(rect), "{size:?}: {rect:?}");
+            assert!(
+                rect.bottom() <= footer.top(),
+                "{size:?}: {rect:?} and {footer:?}"
+            );
+        }
+        assert!(title.bottom() <= controls[0].top(), "{size:?}");
+        assert!(tap.right() <= controls[1].left(), "{size:?}");
+        assert!(
+            !linked.intersects(controls[3]),
+            "{size:?}: {linked:?} and {:?}",
+            controls[3]
+        );
         assert!(gui.label("Load Amp Defaults").is_none());
         assert!(gui.label("Model packs").is_none());
         assert!(gui.label("Song").is_none());

@@ -2906,9 +2906,14 @@ fn bottom_band_workspaces() -> impl Iterator<Item = (Vec2, bool, Rect)> {
 #[test]
 fn bottom_band_regions_fit_tuning_under_the_body_and_inspector() {
     let art = body_canvas::DEFAULT_ART;
-    for (size, verified, workspace) in bottom_band_workspaces() {
-        let six = editor_layout::bottom_band_regions(workspace, size.y, art, false);
-        let twelve = editor_layout::bottom_band_regions(workspace, size.y, art, true);
+    let tall = Rect::from_min_size(Pos2::ZERO, egui::vec2(960.0, 1120.0));
+    let regions = editor_layout::bottom_band_regions(tall, art, false);
+    assert_eq!(regions.body_art, art);
+    assert!(regions.inspector.width() > regions.body.width());
+
+    for (size, _, workspace) in bottom_band_workspaces() {
+        let six = editor_layout::bottom_band_regions(workspace, art, false);
+        let twelve = editor_layout::bottom_band_regions(workspace, art, true);
         assert_eq!(six.twelve_string_width, 0.0);
         assert_eq!(
             twelve.twelve_string_width,
@@ -2919,12 +2924,16 @@ fn bottom_band_regions_fit_tuning_under_the_body_and_inspector() {
         assert_eq!(six.tuning, twelve.tuning);
         assert_eq!(six.tuning.width(), workspace.width());
         assert_eq!(six.tuning.bottom(), workspace.bottom());
-        let share = six.tuning.height() / size.y;
-        if verified && size.x == 960.0 {
-            assert_eq!(six.tuning.height(), six.inspector.height());
+        let band_height = six.tuning.height();
+        if workspace.height() >= editor_layout::BOTTOM_TUNING_HEIGHT + 136.0 {
+            assert_eq!(band_height, editor_layout::BOTTOM_TUNING_HEIGHT, "{size:?}");
         } else {
-            assert!((0.20..=0.25).contains(&share), "{size:?}: {share}");
+            assert!(
+                band_height < editor_layout::BOTTOM_TUNING_HEIGHT,
+                "{size:?}"
+            );
         }
+        assert!(six.body.width() <= art.x && six.body.height() <= art.y);
         assert!(six.body.bottom() < six.tuning.top());
         assert_eq!(
             six.inspector.bottom() + editor_layout::COLUMN_GAP,
@@ -2943,7 +2952,7 @@ fn bottom_band_regions_fit_tuning_under_the_body_and_inspector() {
 fn bottom_band_regions_stay_contained_when_chrome_leaves_little_space() {
     let workspace = Rect::from_min_size(Pos2::new(12.0, 30.0), egui::vec2(25.0, 11.0));
     let art = body_canvas::DEFAULT_ART;
-    let regions = editor_layout::bottom_band_regions(workspace, f32::INFINITY, art, true);
+    let regions = editor_layout::bottom_band_regions(workspace, art, true);
     for rect in [regions.body, regions.inspector, regions.tuning] {
         assert!(rect.is_positive() && workspace.contains_rect(rect));
     }
@@ -2976,12 +2985,7 @@ fn bottom_band_keeps_pickup_hits_tuning_scroll_and_keyboard_focus_at_both_densit
                 let mut draw = |events| {
                     let mut frame = None;
                     let output = harness.run_screen(size, density, events, |ctx, ui| {
-                        let regions = editor_layout::bottom_band_regions(
-                            workspace,
-                            ctx.viewport_rect().height(),
-                            art,
-                            twelve,
-                        );
+                        let regions = editor_layout::bottom_band_regions(workspace, art, twelve);
                         let mut body_ui = ui.new_child(
                             egui::UiBuilder::new()
                                 .id_salt("body")
@@ -3092,8 +3096,9 @@ fn bottom_band_keeps_pickup_hits_tuning_scroll_and_keyboard_focus_at_both_densit
                     semitones: 7
                 }));
 
+                let reset_needs_scroll = !scroll.inner_rect.contains_rect(scroll.inner.reset);
                 let (_, _, scroll, _) = draw(scroll_by(-700.0));
-                assert!(scroll.state.offset.y > 0.0);
+                assert_eq!(scroll.state.offset.y > 0.0, reset_needs_scroll);
                 let (_, _, scroll, _) = draw(vec![egui::Event::PointerGone]);
                 assert!(scroll.inner_rect.contains_rect(scroll.inner.reset));
                 draw(scroll_by(700.0));

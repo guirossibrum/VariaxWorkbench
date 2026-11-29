@@ -5,13 +5,11 @@
 //! move pickup inches, change hit testing, or paint the shell.
 //!
 //! [`bottom_band_regions`] is the full-width layout contract for #280.
-//! The editor supplies the clipped workspace below the family header and
-//! the height of the entire window. Body, inspector and tuning children
-//! use their returned rects as layout and clip bounds. The inspector and
-//! tuning content can scroll independently within those bounds.
+//! The editor supplies the clipped workspace below the family header. Body,
+//! inspector and tuning children use their returned rects as layout and clip
+//! bounds. The inspector and tuning content can scroll independently.
 //!
-//! [`editor_regions`] remains available for the family editor until it
-//! switches to the bottom-band layout.
+//! [`editor_regions`] also provides the side-by-side and stacked arrangement.
 
 use eframe::egui::{Pos2, Rect, Vec2, vec2};
 
@@ -36,8 +34,10 @@ pub const TUNING_BLOCK_HEIGHT: f32 = 300.0;
 /// The body keeps the rest. An even split of the short twelve-string workspace
 /// (944×297 under a 960×680 window) fitted the 426×412 photo to 145×141.
 const STACK_TUNING_SHARE: f32 = 0.38;
-/// Midpoint of the requested 20–25% of the window's logical height.
-const WINDOW_TUNING_SHARE: f32 = 0.225;
+/// Room for the tuning block and the two alternate-tuning notices below it.
+pub const BOTTOM_TUNING_HEIGHT: f32 = 340.0;
+/// Keep the inspector header and several rows usable above the tuning card.
+const MIN_UPPER_ROW_HEIGHT: f32 = 120.0;
 /// Inspector keeps at least this much width when the page can spare it.
 pub const INSPECTOR_MIN_WIDTH: f32 = 320.0;
 /// Side-by-side layout is used only when the body can keep this scale.
@@ -104,28 +104,15 @@ pub fn laptop_workspace() -> Rect {
 
 /// Lay out the body and inspector above a full-width, bottom-aligned tuning band.
 ///
-/// Pass the window height in logical points, before subtracting shell and
-/// editor chrome. The band takes 22.5% of that height at normal window sizes.
-/// When chrome leaves less room, keep at least half the usable workspace for
-/// the upper row. The twelve-string column consumes space inside the band,
-/// so switching it on or off leaves all three outer rects in place.
-pub fn bottom_band_regions(
-    workspace: Rect,
-    viewport_height: f32,
-    art: Vec2,
-    twelve_string: bool,
-) -> EditorRegions {
+/// Fit the body at no more than its native art size. Give tuning room for
+/// the six strings and their controls, with scrolling when the workspace is
+/// too short. The twelve-string column uses space inside the same band.
+pub fn bottom_band_regions(workspace: Rect, art: Vec2, twelve_string: bool) -> EditorRegions {
     let workspace = finite_workspace(workspace);
-    let viewport_height = if viewport_height.is_finite() && viewport_height > 0.0 {
-        viewport_height
-    } else {
-        workspace.height()
-    };
     let gap = COLUMN_GAP.min(workspace.height() * 0.25);
     let usable_height = workspace.height() - gap;
-    let tuning_height = (viewport_height * WINDOW_TUNING_SHARE)
-        .min(usable_height * 0.5)
-        .min(TUNING_BLOCK_HEIGHT);
+    let upper_minimum = MIN_UPPER_ROW_HEIGHT.min(usable_height * 0.5);
+    let tuning_height = BOTTOM_TUNING_HEIGHT.min(usable_height - upper_minimum);
     let tuning = Rect::from_min_max(
         Pos2::new(workspace.left(), workspace.bottom() - tuning_height),
         workspace.max,
@@ -134,7 +121,8 @@ pub fn bottom_band_regions(
         workspace.min,
         Pos2::new(workspace.right(), tuning.top() - gap),
     );
-    let (body, inspector) = body_and_inspector(top, finite_art(art));
+    let art = finite_art(art);
+    let (body, inspector) = body_and_inspector(top, art, art);
     EditorRegions {
         body_art: body.size(),
         body,
@@ -209,7 +197,7 @@ fn stack_regions(workspace: Rect, art: Vec2, twelve_string: bool) -> EditorRegio
         vec2(tuning_w, tune_h),
     );
     let top = Rect::from_min_size(workspace.min, vec2(width, top_h));
-    let (body, inspector) = body_and_inspector(top, art);
+    let (body, inspector) = body_and_inspector(top, art, Vec2::INFINITY);
     EditorRegions {
         body_art: body.size(),
         body,
@@ -219,12 +207,12 @@ fn stack_regions(workspace: Rect, art: Vec2, twelve_string: bool) -> EditorRegio
     }
 }
 
-fn body_and_inspector(top: Rect, art: Vec2) -> (Rect, Rect) {
+fn body_and_inspector(top: Rect, art: Vec2, art_limit: Vec2) -> (Rect, Rect) {
     let width = top.width();
     let gap = COLUMN_GAP.min(width * 0.25);
     let inspector_budget = INSPECTOR_MIN_WIDTH.min(width * 0.46);
     let body_budget = width - gap - inspector_budget;
-    let fitted = fit_inside(art, vec2(body_budget, top.height()));
+    let fitted = fit_inside(art, vec2(body_budget, top.height()).min(art_limit));
     let body = Rect::from_min_size(top.min, fitted);
     let inspector = Rect::from_min_max(Pos2::new(body.right() + gap, top.top()), top.max);
     (body, inspector)
