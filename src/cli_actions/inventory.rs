@@ -50,7 +50,11 @@ const DESKTOP_METADATA: &[(&str, Coverage)] = &[
         workbench(W::LogDefaultLevel),
     ),
     ("Desktop launcher version and build", workbench(W::Version)),
-    ("Desktop screenshot output", Split::Shell.pending()),
+    ("Desktop screenshot output", workbench(W::Gui)),
+    (
+        "Saved Device Check report copy",
+        workbench(W::CheckReportCopy),
+    ),
     (
         "Device Check · Variax current settings metadata",
         workbench(W::DeviceReadCurrent),
@@ -133,6 +137,7 @@ gui_inventory! {
         Undo,
         Redo,
         NewOfflineTab,
+        OpenOfflineEditor,
         Quit,
         SelectTab,
         CloseTab,
@@ -144,7 +149,6 @@ gui_inventory! {
       Split::Shell.pending() => [
         Home,
         EditOffline,
-        OpenOfflineEditor,
         OfflineMenu,
         ToolsMenu,
       ];
@@ -327,7 +331,7 @@ gui_inventory! {
       workbench(W::DevicePodxtStage) => [
         ViewStagedTone,
       ];
-      Split::Shell.pending() => [
+      workbench(W::PodxtPacks) => [
         OpenModelPacks,
       ];
       Split::DeviceReads.pending() => [
@@ -538,11 +542,9 @@ gui_inventory! {
       workbench(W::DeviceRecallVariax) => [
         SavedRecallLocal,
       ];
-      Split::Shell.pending() => [
-        Inspector,
-        FrontPickup,
-        HelpLink,
-      ];
+      workbench(W::VariaxPanel) => [Inspector,];
+      workbench(W::HelpLinks) => [HelpLink,];
+      Split::Shell.pending() => [FrontPickup,];
       Split::DeviceReads.pending() => [
         Follow,
       ];
@@ -561,15 +563,12 @@ gui_inventory! {
         CopySlot,
         PasteSlot,
       ];
-      Split::Shell.pending() => [
-        Preferences,
-        OpenArtworkFolder,
-        OpenBodyDefinitions,
-        OpenFactoryArchive,
-        FactoryReference,
-        RefreshRepository,
-        CopyFollowError,
-      ];
+      workbench(W::VariaxPreferences) => [Preferences,];
+      workbench(W::VariaxFolder) => [OpenArtworkFolder, OpenBodyDefinitions,];
+      workbench(W::VariaxFactoryArchive) => [OpenFactoryArchive,];
+      workbench(W::VariaxFactory) => [FactoryReference,];
+      workbench(W::RepositoryStatus) => [RefreshRepository,];
+      Split::Shell.pending() => [CopyFollowError,];
       Split::OfflineFile.pending() => [
         ReturnToLibrary,
         OpenModelMenu,
@@ -650,10 +649,8 @@ gui_inventory! {
       workbench(W::VariaxReplace) => [
         SlotReplacement,
       ];
-      Split::Shell.pending() => [
-        Preferences,
-        FactoryReference,
-      ];
+      workbench(W::VariaxPreferences) => [Preferences,];
+      workbench(W::VariaxFactory) => [FactoryReference,];
       Split::DeviceReads.pending() => [
         Download,
       ];
@@ -703,7 +700,7 @@ gui_inventory! {
         Notes,
         BankName,
       ];
-      Split::Shell.pending() => [
+      workbench(W::VariaxPreferences) => [
         DefaultAuthor,
       ];
       workbench(W::VariaxSaveTuning) => [
@@ -711,7 +708,7 @@ gui_inventory! {
       ];
     }
     VariaxInspector {
-      Split::Shell.pending() => [
+      workbench(W::VariaxPanel) => [
         Body,
         Pickups,
         Controls,
@@ -741,7 +738,7 @@ gui_inventory! {
       ];
     }
     VariaxHelpLink {
-      Split::Shell.pending() => [
+      workbench(W::HelpLinks) => [
         G1Procedure,
         G1Test,
         PhaseTwoReview,

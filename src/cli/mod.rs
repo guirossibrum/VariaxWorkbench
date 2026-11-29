@@ -7,6 +7,7 @@ mod preset;
 mod recording;
 mod rig_check;
 mod session;
+mod shell;
 mod variax;
 
 use std::{ffi::OsString, path::Path};
@@ -229,6 +230,20 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 | W::HdChoice,
                 _,
             ) => hd500x::run(command, values),
+            (
+                W::HelpLinks
+                | W::RepositoryStatus
+                | W::CheckReportCopy
+                | W::DeviceFirmware
+                | W::HdDescriptor
+                | W::VariaxPreferences
+                | W::VariaxFolder
+                | W::VariaxFactory
+                | W::VariaxFactoryArchive
+                | W::VariaxPanel
+                | W::PodxtPacks,
+                _,
+            ) => shell::run(command, values),
             (W::RecordingSession, _) => recording::run(values),
             (W::Coverage, _) => Err(format!("Usage: variax-workbench {}", spec.usage())),
             (

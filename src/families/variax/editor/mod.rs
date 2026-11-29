@@ -845,8 +845,8 @@ impl VariaxEditor {
     }
     pub(super) fn model_name(&self, slot: u32) -> String {
         self.model_id(slot)
-            .and_then(|id| self.catalog.iter().find(|a| a.id == id))
-            .map(|a| a.name.clone())
+            .and_then(|id| variax_workbench::variax_inspection::model_name(&self.catalog, id))
+            .map(str::to_owned)
             .unwrap_or_else(|| "Unknown model".into())
     }
     pub(super) fn float(&self, slot: u32, id: u32) -> Option<f32> {
@@ -1274,11 +1274,8 @@ impl VariaxEditor {
             self.pickup_controls.clear();
             self.auto_select_checkbox = None;
         }
-        let slot = match self.tab {
-            Tab::Body => BODY,
-            Tab::Pickups => PICKUP1,
-            Tab::Controls => WIRING,
-        };
+        let panel = Inspector::from(self.tab);
+        let slot = panel.slots()[0];
         let availability = self
             .document
             .as_ref()
@@ -1286,7 +1283,7 @@ impl VariaxEditor {
         let acoustic = self.acoustic_body();
         if acoustic && self.tab == Tab::Pickups {
             ui.strong("No pickups available");
-            ui.label("Pickup models are not available when using an acoustic body model.");
+            ui.label(panel.acoustic_notice().expect("acoustic pickup notice"));
         } else if acoustic && self.tab == Tab::Controls {
             ui.strong("Volume knob");
             ui.label("Controls output level.");
@@ -1311,8 +1308,9 @@ impl VariaxEditor {
                         self.pickup_column(&mut columns[1], PICKUP2, "Pickup 2");
                     });
                     ui.horizontal_wrapped(|ui| {
-                        self.boolean_control(ui, PICKUP2, 0x200002, "Reverse pickup 2 phase");
-                        self.boolean_control(ui, PICKUP2, 0x200004, "Wire pickups in series");
+                        use variax_workbench::variax_inspection::{PICKUP_PHASE, PICKUP_SERIES};
+                        self.boolean_control(ui, PICKUP2, 0x200002, PICKUP_PHASE);
+                        self.boolean_control(ui, PICKUP2, 0x200004, PICKUP_SERIES);
                     });
                 }
                 Tab::Controls => self.electrical_controls(ui),
@@ -1350,11 +1348,14 @@ impl VariaxEditor {
         } else {
             ui.spacing_mut().slider_width = 40.0;
         }
-        for (parameter, label, format) in [
-            (0x200000, "Position", ValueFormat::POSITION),
-            (0x200001, "Angle", ValueFormat::ANGLE),
-            (0x200003, "Level", ValueFormat::LEVEL),
-        ] {
+        for ((parameter, label), format) in variax_workbench::variax_inspection::PICKUP_FIELDS
+            .into_iter()
+            .zip([
+                ValueFormat::POSITION,
+                ValueFormat::ANGLE,
+                ValueFormat::LEVEL,
+            ])
+        {
             ui.label(label);
             self.float_control(ui, slot, parameter, "", format);
         }

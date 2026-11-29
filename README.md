@@ -32,9 +32,11 @@ Earlier captures from floating windows using test presets with device discovery 
   Run `variax-workbench session` to edit Variax and PODxt Live files across
   tabs with undo, redo, Variax clipboard, PODxt settings swaps and explicit
   close decisions.
-  List declared device capabilities, check the version and build, or inspect
-  and export a selected session log. `variax-workbench gui` opens the desktop
-  app in builds with GUI support. [CLI coverage](docs/cli-coverage.md).
+  Inspect Variax editor panels, preferences, local firmware archives and
+  HD500X descriptors. Diagnostics prints Help links and repository details
+  and can copy a saved session log or sanitized Device Check report.
+  `variax-workbench gui` opens the desktop app and can save a screenshot in
+  GUI builds. [CLI coverage](docs/cli-coverage.md).
 - **Device CLI.** List observed units and check connected identity and firmware.
   On supported routes, read Variax settings or the PODxt Live current tone,
   back up either library, and confirm PODxt Live channel recall. Preview or

@@ -1,13 +1,19 @@
 use super::diagnostics::{self, Command, Decision, Dialog, WidgetInput};
-use super::{BODY, EditorDocument, ModelArt, PICKUP1, PICKUP2, VariaxEditor, egui};
+use super::{EditorDocument, VariaxEditor, egui};
+#[cfg(test)]
+use super::{PICKUP1, PICKUP2};
 use line6_devices::family::variax::{BANKS, PRESETS_PER_BANK};
 use std::path::{Path, PathBuf};
 use variax_workbench::{
-    bundle::BundleFile, edit::is_acoustic, preset::PresetFile, variax_library::LibraryPreferences,
+    variax_inspection::{
+        FIRST_MODEL_BANK, LAST_MODEL_BANK, PositionLabels, factory_archive_bytes,
+        factory_bundle_from_bytes, position_labels,
+    },
+    variax_library::LibraryPreferences,
 };
 
-const FIRST_MODEL_BANK: usize = 1;
-const LAST_MODEL_BANK: usize = BANKS.len() - 2;
+#[cfg(test)]
+use variax_workbench::{bundle::BundleFile, variax_models::ModelArt};
 
 fn model_bank(document: &EditorDocument) -> Option<usize> {
     let (bank, _) = document.selection()?;
@@ -23,46 +29,6 @@ fn model_bank(document: &EditorDocument) -> Option<usize> {
                     .all(|bank| bank.fixed && bank.presets().len() == usize::from(PRESETS_PER_BANK))
         }))
     .then_some(bank)
-}
-
-type PositionLabels = Vec<Vec<String>>;
-
-fn position_labels(bundle: &BundleFile, catalog: &[ModelArt]) -> PositionLabels {
-    // The #240 factory bundle has already reversed the five flash slots
-    // in each bank into physical selector order (bridge to neck).
-    bundle.banks()[FIRST_MODEL_BANK..=LAST_MODEL_BANK]
-        .iter()
-        .map(|bank| {
-            bank.presets()
-                .iter()
-                .map(|preset| model_label(preset, catalog))
-                .collect()
-        })
-        .collect()
-}
-
-fn model_label(preset: &PresetFile, catalog: &[ModelArt]) -> String {
-    let name = |id, kind, unknown| {
-        catalog
-            .iter()
-            .find(|entry| entry.id == id && entry.kind == kind)
-            .map_or(unknown, |entry| entry.name.as_str())
-    };
-    let body = preset.model(BODY);
-    let body_name = body.map_or("Unknown body", |model| {
-        name(model.id, "body", "Unknown body")
-    });
-    let mut label = body_name.to_owned();
-    if !body.is_some_and(|model| is_acoustic(model.id)) {
-        for pickup in [PICKUP1, PICKUP2]
-            .into_iter()
-            .filter_map(|slot| preset.model(slot).filter(|model| model.enabled))
-        {
-            label.push_str(" · ");
-            label.push_str(name(pickup.id, "pickup", "Unknown pickup"));
-        }
-    }
-    label
 }
 
 struct CachedArchive {
@@ -81,8 +47,8 @@ impl FactorySelector {
     fn seed(&mut self, archive: &Path, bundle: &BundleFile, catalog: &[ModelArt]) {
         self.cache = Some(CachedArchive {
             path: archive.to_owned(),
-            bytes: super::startup_library::factory_archive_bytes(archive).unwrap(),
-            labels: Some(position_labels(bundle, catalog)),
+            bytes: factory_archive_bytes(archive).unwrap(),
+            labels: Some(position_labels(bundle, catalog).unwrap()),
         });
     }
 
@@ -96,11 +62,7 @@ impl FactorySelector {
         // bounded snapshot and derive labels from the same bytes we cache.
         let archive = LibraryPreferences::new(preferences)
             .factory_archive()
-            .and_then(|path| {
-                super::startup_library::factory_archive_bytes(&path)
-                    .ok()
-                    .map(|bytes| (path, bytes))
-            });
+            .and_then(|path| factory_archive_bytes(&path).ok().map(|bytes| (path, bytes)));
         let Some((path, bytes)) = archive else {
             self.cache = None;
             return None;
@@ -151,8 +113,8 @@ impl VariaxEditor {
             ui.set_max_width(420.0);
             ui.style_mut().interaction.selectable_labels = false;
             let positions = self.factory_selector.positions(preferences, bank, |bytes| {
-                super::startup_library::factory_bundle_from_bytes(bytes)
-                    .map(|bundle| position_labels(&bundle, &self.catalog))
+                factory_bundle_from_bytes(bytes)
+                    .and_then(|bundle| position_labels(&bundle, &self.catalog))
             });
             show_positions(ui, positions);
         });
@@ -186,10 +148,7 @@ fn show_positions(ui: &mut egui::Ui, positions: Option<&[String]>) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{
-        load_catalog,
-        startup_library::{factory_bundle_from_bytes, record_unchecked_archive},
-    };
+    use super::super::{load_catalog, startup_library::record_unchecked_archive};
     use super::*;
     use crate::editor::FakeDialogs;
     use crate::editor::tests::app;
@@ -222,7 +181,7 @@ mod tests {
             }
         }
         let factory = BundleFile::parse(document.as_bytes().to_vec()).unwrap();
-        let labels = position_labels(&factory, &load_catalog());
+        let labels = position_labels(&factory, &load_catalog()).unwrap();
         assert_eq!(labels.len(), 10);
         for (rows, primary) in labels.iter().zip(&fixture_catalog) {
             assert_eq!(rows.len(), 5);
@@ -256,28 +215,13 @@ mod tests {
     }
 
     #[test]
-    fn factory_selector_omits_disabled_and_acoustic_pickups() {
-        let catalog = load_catalog();
-        let mut preset = PresetFile::default_legacy_model().unwrap();
-        assert_eq!(
-            model_label(&preset, &catalog),
-            "Spank · Spank Single Coil Bridge"
-        );
-        let acoustic = catalog
-            .iter()
-            .find(|entry| entry.kind == "body" && is_acoustic(entry.id))
-            .unwrap();
-        preset.select_model(BODY, acoustic.id).unwrap();
-        assert_eq!(model_label(&preset, &catalog), acoustic.name);
-    }
-
-    #[test]
     fn factory_selector_revalidates_missing_and_replaced_selection() {
         let temp = tempfile::tempdir().unwrap();
         let preferences = temp.path().join("editor-preferences");
         let archive = temp.path().join("picked.vxf");
         let load = |bytes: &[u8]| {
-            factory_bundle_from_bytes(bytes).map(|bundle| position_labels(&bundle, &load_catalog()))
+            factory_bundle_from_bytes(bytes)
+                .and_then(|bundle| position_labels(&bundle, &load_catalog()))
         };
         let mut selector = FactorySelector::default();
         assert!(
@@ -292,7 +236,7 @@ mod tests {
         let bundle = BundleFile::new_default_bundle().unwrap();
         let synthetic_load = |bytes: &[u8]| {
             assert_eq!(bytes, b"synthetic accepted fixture");
-            Ok(position_labels(&bundle, &catalog))
+            position_labels(&bundle, &catalog)
         };
         assert_eq!(
             selector

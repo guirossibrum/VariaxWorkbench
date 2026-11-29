@@ -1,0 +1,327 @@
+use std::{fs, path::Path, process::Command};
+
+use serde_json::Value;
+use variax_workbench::{
+    edit::{BODY, PICKUP1, PICKUP2, WIRING},
+    firmware::{
+        PODXT_LIVE_PRODUCT_ID, PODXT_LIVE_VERSION, VARIAX_300_600_PRODUCT_ID,
+        VARIAX_300_600_VERSION, synthetic::synthetic_container,
+    },
+    preset::PresetFile,
+    probe_report::{self, OpenGates, ReportMode, SanitizedFacts},
+    session_log::HelpLink,
+    variax_preferences,
+};
+
+fn cli(args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_variax-workbench"));
+    command.args(args);
+    command
+}
+
+fn ok(command: &mut Command) -> String {
+    let output = command.output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn reject(command: &mut Command, expected: &str) {
+    let output = command.output().unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains(expected),
+        "{output:?}"
+    );
+}
+
+fn json(command: &mut Command) -> Value {
+    serde_json::from_str(&ok(command)).unwrap()
+}
+
+#[test]
+fn help_lists_desktop_targets_and_screenshot_routes_through_the_launcher() {
+    let links = ok(&mut cli(&["diagnostics", "help-links"]));
+    assert_eq!(links.lines().count(), HelpLink::ALL.len());
+    for link in HelpLink::ALL {
+        let (label, url) = link.details();
+        assert!(links.lines().any(|line| line == format!("{label}\t{url}")));
+    }
+    let inventory = ok(&mut cli(&["coverage"]));
+    assert!(inventory.contains("Desktop screenshot output` | Implemented · `gui`"));
+    #[cfg(feature = "gui")]
+    assert!(ok(&mut cli(&["gui", "--help"])).contains("--screenshot OUTPUT.png"));
+    #[cfg(not(feature = "gui"))]
+    reject(&mut cli(&["gui", "--help"]), "GUI unavailable");
+}
+
+#[test]
+fn repository_refresh_reports_local_changes_and_hides_remote_credentials() {
+    let directory = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        Command::new("git")
+            .current_dir(directory.path())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for args in [
+        ["init", "-b", "local-fixture"].as_slice(),
+        [
+            "remote",
+            "add",
+            "origin",
+            "https://user:private@example.invalid/project?token=private",
+        ]
+        .as_slice(),
+    ] {
+        let output = git(args);
+        assert!(output.status.success(), "{output:?}");
+    }
+    let status = || {
+        json(
+            cli(&["diagnostics", "repository"])
+                .arg(directory.path())
+                .arg("--json"),
+        )
+    };
+    let before = status();
+    assert_eq!(before["commit"], "(initial)");
+    assert_eq!(before["branch"], "local-fixture");
+    assert_eq!(before["origin"], "https://example.invalid/project");
+    assert_eq!(before["changed_files"], 0);
+    fs::write(directory.path().join("new"), b"fixture").unwrap();
+    assert_eq!(status()["changed_files"], 1);
+}
+
+#[test]
+fn preferences_share_author_validation_folder_choices_and_cancel() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("not-created-yet");
+    let preference_cli = || {
+        let mut command = cli(&["variax", "preferences", "--data-dir"]);
+        command.arg(&root);
+        command
+    };
+    let folder_cli = |kind| {
+        let mut command = cli(&["variax", "folder", kind, "--data-dir"]);
+        command.arg(&root);
+        command
+    };
+    assert_eq!(json(preference_cli().arg("--json"))["default_author"], "");
+    reject(
+        folder_cli("body-definitions").arg("--open"),
+        "No override folder",
+    );
+    ok(preference_cli().arg("--cancel"));
+    assert!(!root.exists());
+    reject(preference_cli().args(["--author", "Ana 🎸"]), "18");
+    assert!(!root.exists());
+
+    ok(preference_cli().args(["--author", "Ana"]));
+    let settings = variax_preferences::settings_path(&root.join("editor-preferences.txt"));
+    assert_eq!(
+        variax_preferences::load(&settings).unwrap().default_author,
+        "Ana"
+    );
+
+    let artwork = directory.path().join("artist artwork");
+    let definitions = directory.path().join("body definitions");
+    for (kind, folder) in [("artwork", &artwork), ("body-definitions", &definitions)] {
+        reject(folder_cli(kind).arg("--set").arg(folder), "folder");
+        fs::create_dir(folder).unwrap();
+        ok(folder_cli(kind).arg("--set").arg(folder));
+        assert_eq!(
+            ok(&mut folder_cli(kind)).trim_end(),
+            folder.to_str().unwrap()
+        );
+    }
+    assert_eq!(
+        variax_preferences::load(&settings).unwrap().default_author,
+        "Ana"
+    );
+
+    fs::write(&settings, b"{broken").unwrap();
+    reject(
+        preference_cli().args(["--author", "Existing"]),
+        "Could not read",
+    );
+    assert_eq!(fs::read(settings).unwrap(), b"{broken");
+    let packs = ok(&mut cli(&["podxt", "model-packs"]));
+    assert_eq!(
+        packs,
+        "1\tMetal Shop\n2\tCollector Classics\n4\tFX Junkie\n8\tBass Expansion\n"
+    );
+}
+
+#[test]
+fn inspector_views_use_real_panel_slots_and_preserve_the_model() {
+    let directory = tempfile::tempdir().unwrap();
+    let model = directory.path().join("guitar.vwm");
+    let mut preset = PresetFile::default_legacy_model().unwrap();
+    fs::write(&model, preset.as_bytes()).unwrap();
+
+    for (panel, expected) in [
+        ("body", &[BODY][..]),
+        ("pickups", &[PICKUP1, PICKUP2][..]),
+        ("controls", &[WIRING][..]),
+    ] {
+        let inspect = || {
+            let mut command = cli(&["variax", "panel", panel]);
+            command.arg(&model);
+            command
+        };
+        assert!(ok(&mut inspect()).contains(panel));
+        let view = json(inspect().arg("--json"));
+        assert_eq!(view["panel"], panel);
+        if panel == "controls" {
+            let parameter = &view["models"][0]["parameters"][0];
+            assert_eq!(parameter["label"], "Volume resistance");
+            assert_eq!(parameter["unit"], "kΩ");
+        }
+        let models = view["models"].as_array().unwrap();
+        assert_eq!(
+            models
+                .iter()
+                .map(|row| row["slot"].as_u64().unwrap() as u32)
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+    assert_eq!(fs::read(&model).unwrap(), preset.as_bytes());
+
+    let acoustic = variax_workbench::variax_models::load_catalog()
+        .into_iter()
+        .find(|entry| entry.kind == "body" && variax_workbench::edit::is_acoustic(entry.id))
+        .unwrap();
+    preset.select_model(BODY, acoustic.id).unwrap();
+    fs::write(&model, preset.as_bytes()).unwrap();
+    let output = json(
+        cli(&["variax", "panel", "pickups"])
+            .arg(&model)
+            .arg("--json"),
+    );
+    assert!(output["unavailable"].as_str().unwrap().contains("acoustic"));
+}
+
+#[test]
+fn factory_archive_refuses_unverified_bytes_and_leaves_preferences_alone() {
+    let directory = tempfile::tempdir().unwrap();
+    let data = directory.path().join("preferences");
+    let archive = directory.path().join("synthetic.vxf");
+    let bytes = synthetic_container(
+        VARIAX_300_600_PRODUCT_ID,
+        VARIAX_300_600_VERSION,
+        b"synthetic image",
+    );
+    fs::write(&archive, &bytes).unwrap();
+    let archive_command = || {
+        let mut command = cli(&["variax", "factory-archive", "--data-dir"]);
+        command.arg(&data);
+        command
+    };
+    ok(archive_command().arg("--cancel"));
+    reject(archive_command().arg("--set").arg(&archive), "SHA-256");
+    assert!(!data.exists());
+    reject(
+        cli(&["variax", "factory-reference", "1", "--archive"])
+            .arg(&archive)
+            .arg("--json"),
+        "SHA-256",
+    );
+    reject(
+        cli(&["variax", "factory-reference", "0", "--archive"]).arg(&archive),
+        "from 1 through 10",
+    );
+    assert_eq!(fs::read(archive).unwrap(), bytes);
+}
+
+#[test]
+fn device_check_report_copies_only_the_shared_sanitized_report_format() {
+    use probe_report::{
+        ReportCleanup, ReportDecision, ReportGate, ReportIdentity, ReportStatus, ReportStop,
+        StageFact,
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    let input = directory.path().join("report.txt");
+    let output = directory.path().join("copy.txt");
+    let stages = [ReportGate::OsDiscovery, ReportGate::IdentityRequest].map(|gate| StageFact {
+        stage: if gate == ReportGate::OsDiscovery {
+            1
+        } else {
+            2
+        },
+        gate,
+        decision: ReportDecision::None,
+        status: ReportStatus::NotRun,
+        stop: ReportStop::None,
+        cleanup: ReportCleanup::NotRun,
+        bridge: ReportIdentity::None,
+        guitar: ReportIdentity::None,
+    });
+    let text = probe_report::render(&SanitizedFacts {
+        mode: ReportMode::Simulation,
+        gates: OpenGates::None,
+        stages,
+    });
+    probe_report::save_sanitized_report(&input, &text).unwrap();
+    let report = |path: &Path| {
+        let mut command = cli(&["diagnostics", "device-check-report"]);
+        command.arg(path);
+        command
+    };
+    assert_eq!(ok(&mut report(&input)), text);
+    ok(report(&input).arg("--output").arg(&output));
+    reject(
+        report(&input).arg("--output").arg(&output),
+        "already exists",
+    );
+    assert_eq!(fs::read_to_string(&output).unwrap(), text);
+    fs::write(&input, format!("{text} /private/identifier")).unwrap();
+    reject(&mut report(&input), "sanitized Device Check report");
+    fs::write(&input, "device-check schema=2 writes=none").unwrap();
+    reject(&mut report(&input), "sanitized Device Check report");
+    ok(&mut cli(&[
+        "diagnostics",
+        "device-check-report",
+        "--cancel",
+    ]));
+}
+
+#[test]
+fn firmware_and_descriptor_inspect_only_local_fixture_bytes() {
+    let directory = tempfile::tempdir().unwrap();
+    let archive = directory.path().join("file.vxf");
+    for (family, product, version) in [
+        ("variax", VARIAX_300_600_PRODUCT_ID, VARIAX_300_600_VERSION),
+        ("podxt", PODXT_LIVE_PRODUCT_ID, PODXT_LIVE_VERSION),
+    ] {
+        fs::write(&archive, synthetic_container(product, version, b"fixture")).unwrap();
+        let output = ok(cli(&["device", "firmware", family]).arg(&archive));
+        assert!(output.contains(&format!("Product: 0x{product:08x}")));
+        assert!(output.contains(&format!("Version word: 0x{version:08x}")));
+    }
+    reject(
+        cli(&["device", "firmware", "variax"]).arg(&archive),
+        "WrongProduct",
+    );
+    let output = ok(cli(&["device", "firmware", "hd500x"]).arg(&archive));
+    assert!(output.contains("Physical target: Unknown"));
+
+    let descriptor = directory.path().join("descriptor.bin");
+    let bytes = [
+        18, 1, 0, 2, 0, 0, 0, 64, 0x41, 0x0e, 0x59, 0x41, 0, 1, 1, 2, 0, 1,
+    ];
+    fs::write(&descriptor, bytes).unwrap();
+    let output = ok(cli(&["hd500x", "device-descriptor"]).arg(&descriptor));
+    assert!(output.contains("PID: 0x4159"));
+    assert!(output.contains("Preflight: IdentityMatchesInf"));
+    assert!(output.contains("Hardware status: UnverifiedAndLocked"));
+    fs::write(&descriptor, &bytes[..17]).unwrap();
+    reject(
+        cli(&["hd500x", "device-descriptor"]).arg(&descriptor),
+        "IncompleteDescriptor",
+    );
+}

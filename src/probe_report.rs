@@ -269,6 +269,51 @@ pub fn allowlisted(text: &str) -> bool {
     text.split_whitespace().all(|token| TOKENS.contains(&token))
 }
 
+/// Read a previously saved report without accepting free-form report content.
+pub fn read_sanitized_report(path: &Path) -> Result<String, &'static str> {
+    let invalid = "Could not read a sanitized Device Check report.";
+    let bytes = crate::open_candidate(path, 1024).map_err(|_| invalid)?;
+    let text = String::from_utf8(bytes).map_err(|_| invalid)?;
+    let mut lines = text.lines();
+    let fields_match = |line: Option<&str>, prefixes: &[&str]| {
+        let Some(line) = line else { return false };
+        let mut tokens = line.split(' ');
+        prefixes.iter().all(|prefix| {
+            tokens
+                .next()
+                .is_some_and(|token| token.starts_with(prefix) && TOKENS.contains(&token))
+        }) && tokens.next().is_none()
+    };
+    let stage = |number, gate| {
+        [
+            number,
+            gate,
+            "decision=",
+            "status=",
+            "stop=",
+            "cleanup=",
+            "bridge=",
+            "guitar=",
+        ]
+    };
+    if !fields_match(
+        lines.next(),
+        &[
+            "device-check",
+            "schema=2",
+            "mode=",
+            "gates-open=",
+            "writes=none",
+        ],
+    ) || !fields_match(lines.next(), &stage("stage=1", "gate=G1"))
+        || !fields_match(lines.next(), &stage("stage=2", "gate=G2"))
+        || lines.next().is_some()
+    {
+        return Err(invalid);
+    }
+    Ok(text)
+}
+
 /// Suggested file name for a saved Device check report:
 /// `device-check-report-YYMMDDHHMM.txt` in UTC. Saves never overwrite, so each
 /// new report gets a new name instead of colliding with the last one.

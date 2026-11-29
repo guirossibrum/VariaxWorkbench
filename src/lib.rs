@@ -132,6 +132,11 @@ pub mod rig;
 pub mod rig_check;
 pub mod session_log;
 mod shared;
+pub mod shell_inspection;
+#[path = "families/variax/inspection.rs"]
+pub mod variax_inspection;
+#[path = "families/variax/preferences.rs"]
+pub mod variax_preferences;
 #[cfg(feature = "gui")]
 pub use shared::ui;
 pub mod simulation;
