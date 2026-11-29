@@ -16,7 +16,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, SyncSender},
     },
@@ -62,8 +62,42 @@ pub(in crate::editor) enum AfterExchange<T> {
 #[derive(Debug, Default)]
 pub(in crate::editor) struct Dispatch {
     offer: Mutex<Option<Offer>>,
+    connection: Mutex<Option<(AttachmentKey, Arc<ReceiverClose>)>>,
     program: Mutex<Option<PodxtProgram>>,
     presence: Mutex<Option<PresenceMailbox>>,
+}
+
+#[derive(Debug, Default)]
+pub(in crate::editor) struct ReceiverClose {
+    requested: AtomicBool,
+    released: Mutex<Option<Result<(), String>>>,
+}
+
+impl ReceiverClose {
+    pub(in crate::editor) fn result(&self) -> Option<Result<(), String>> {
+        self.released.lock().expect("PODxt checked release").clone()
+    }
+}
+
+struct ReceiverOwner<'a> {
+    dispatch: &'a Dispatch,
+    close: Arc<ReceiverClose>,
+}
+
+impl Drop for ReceiverOwner<'_> {
+    fn drop(&mut self) {
+        self.dispatch
+            .connection
+            .lock()
+            .expect("PODxt receiver owner")
+            .take();
+        let mut released = self.close.released.lock().expect("PODxt checked release");
+        if released.is_none() {
+            *released = Some(Err(
+                "The PODxt receiver stopped before confirming release.".into()
+            ));
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -74,6 +108,39 @@ struct PresenceMailbox {
 }
 
 impl Dispatch {
+    fn own_receiver(&self, attachment: &AttachmentKey) -> ReceiverOwner<'_> {
+        let close = Arc::new(ReceiverClose::default());
+        self.connection
+            .lock()
+            .expect("PODxt receiver owner")
+            .replace((attachment.clone(), close.clone()));
+        ReceiverOwner {
+            dispatch: self,
+            close,
+        }
+    }
+
+    pub(in crate::editor) fn request_release(
+        &self,
+        attachment: &AttachmentKey,
+    ) -> Option<Arc<ReceiverClose>> {
+        let owner = self.connection.lock().expect("PODxt receiver owner");
+        let (key, close) = owner.as_ref()?;
+        if key != attachment {
+            return None;
+        }
+        close.requested.store(true, Ordering::Release);
+        Some(close.clone())
+    }
+
+    pub(in crate::editor) fn ready(&self, attachment: &AttachmentKey) -> bool {
+        self.offer
+            .lock()
+            .expect("ordered PODxt offer")
+            .as_ref()
+            .is_some_and(|(key, _)| key == attachment)
+    }
+
     /// None means the operation never started and the owned link may be used.
     /// Once a callback starts, return its result even if the link fails.
     pub(in crate::editor) fn submit<T: Send + 'static>(
@@ -372,8 +439,36 @@ impl GatePolicy for Passive {
     }
 }
 
-// Limit the descriptor to PODxt reads and channel recall,
-// even if another caller supplies a policy with more operations open.
+struct ReceiverIdentity;
+
+impl GatePolicy for ReceiverIdentity {
+    fn allows(&self, operation: Operation) -> bool {
+        operation == Operation::PodxtIdentity
+            && !variax_workbench::hardware_gates::is_locked(
+                variax_workbench::hardware_gates::Gate::IdentityRequest,
+            )
+    }
+}
+
+pub(super) fn verify_receiver(
+    link: &mut dyn Link,
+    cancelled: impl Fn() -> bool,
+) -> Result<(), String> {
+    if cancelled() {
+        return Err("PODxt connection cancelled.".into());
+    }
+    let mut quiet = Quiet;
+    let mut session = Session::new(link, &ReceiverIdentity, &mut quiet);
+    session.require_expected_sysex();
+    line6_devices::family::podxt::identify_podxt_live(&mut session)?;
+    if cancelled() {
+        return Err("PODxt connection cancelled.".into());
+    }
+    Ok(())
+}
+
+// Limit the descriptor to ordinary editor operations. Each exchange's
+// policy still has to admit every request.
 struct Foreground<P>(P);
 
 impl<P: GatePolicy> GatePolicy for Foreground<P> {
@@ -387,6 +482,10 @@ impl<P: GatePolicy> GatePolicy for Foreground<P> {
                 | Operation::PodxtPackQuery
                 | Operation::PodxtLibraryRead
                 | Operation::PodxtChannelSwitch
+                | Operation::PodxtEditBufferWrite
+                | Operation::PodxtAdditionalEditBufferWrite
+                | Operation::PodxtKeepEditBufferChanges
+                | Operation::PodxtLinkedVariaxModelEdit
         ) && self.0.allows(operation)
     }
 }
@@ -592,9 +691,15 @@ impl Receiver<'_> {
             impl Fn(Notice),
         >,
     ) -> Result<(), String> {
-        if cancelled() || yield_requested() || revalidate().is_err() {
+        let owner = self.dispatch.own_receiver(self.attachment);
+        let requested = || owner.close.requested.load(Ordering::Acquire);
+        let complete = |result: Result<(), String>| {
+            *owner.close.released.lock().expect("PODxt checked release") = Some(result.clone());
+            result
+        };
+        if requested() || cancelled() || yield_requested() || revalidate().is_err() {
             (companion.stop)();
-            return self.close_unstarted(link, finish);
+            return complete(self.close_unstarted(link, finish));
         }
 
         let stop_child = AtomicBool::new(false);
@@ -631,13 +736,13 @@ impl Receiver<'_> {
                 Ok(child) => child,
                 Err(error) => {
                     eprintln!("Could not start the shared Variax worker: {error}");
-                    return self.close_unstarted(link, finish);
+                    return complete(self.close_unstarted(link, finish));
                 }
             };
             let mut release = Ok(());
             self.pump(
                 link,
-                || cancelled() || child_finished.load(Ordering::Acquire),
+                || requested() || cancelled() || child_finished.load(Ordering::Acquire),
                 yield_requested,
                 revalidate,
                 |link| {
@@ -655,7 +760,7 @@ impl Receiver<'_> {
                 },
                 (Some(&companion.presence), || Ok(false)),
             );
-            release
+            complete(release)
         })
     }
 
@@ -976,6 +1081,166 @@ mod tests {
 
         fn pause(&mut self, _: Duration) {
             panic!("this handoff does not run a protocol exchange")
+        }
+    }
+
+    struct EditorWire {
+        sent: Vec<Vec<u8>>,
+        identity: Option<Vec<u8>>,
+        now: Duration,
+    }
+
+    impl Link for EditorWire {
+        fn path(&self) -> line6_devices::session::Path {
+            line6_devices::session::Path::PodxtMidi
+        }
+
+        fn check_receive_continuity(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn elapsed(&self) -> Duration {
+            self.now
+        }
+
+        fn pause(&mut self, duration: Duration) {
+            self.now += duration;
+        }
+
+        fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+            if bytes == line6_devices::identity::REQUEST {
+                self.identity = Some(variax_workbench::identity_stage::bridge_reply());
+            }
+            self.sent.push(bytes.to_vec());
+            Ok(())
+        }
+
+        fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
+            if let Some(reply) = self.identity.take() {
+                return Ok(Some(reply));
+            }
+            self.now += wait;
+            if !self.sent.is_empty() {
+                thread::sleep(Duration::from_millis(1));
+            }
+            Ok(None)
+        }
+    }
+
+    #[test]
+    fn held_editor_receiver_verifies_once_and_rearms_after_checked_release() {
+        use line6_devices::family::podxt::{BankKind, Control, Location, PodxtRequest, Value};
+        struct EditorPolicy;
+        impl GatePolicy for EditorPolicy {
+            fn allows(&self, op: Operation) -> bool {
+                matches!(
+                    op,
+                    Operation::PodxtEditBufferWrite | Operation::PodxtChannelSwitch
+                )
+            }
+        }
+
+        let ingress = Arc::new(PodxtSaveIngress::default());
+        let dispatch = &ingress.ordered;
+        for generation in 1..=2 {
+            let key = AttachmentKey {
+                path: "fake-1".into(),
+                address: Some(2),
+                generation,
+                registry_id: None,
+            };
+            assert!(!dispatch.ready(&key));
+            let finished = AtomicBool::new(false);
+            thread::scope(|scope| {
+                scope.spawn(|| {
+                    let mut wire = EditorWire {
+                        sent: Vec::new(),
+                        identity: None,
+                        now: Duration::ZERO,
+                    };
+                    verify_receiver(&mut wire, || false).unwrap();
+                    assert_eq!(wire.now, Duration::from_millis(200));
+                    run_fixture_with_companion(
+                        &key,
+                        &ingress,
+                        &AtomicBool::new(false),
+                        wire,
+                        || false,
+                        |wire| {
+                            assert_eq!(
+                                wire.sent,
+                                [
+                                    line6_devices::identity::REQUEST.to_vec(),
+                                    vec![0xb0, 13, 12],
+                                    vec![0xc0, 1],
+                                    vec![0xb0, 13, 13]
+                                ]
+                            );
+                            finished.store(true, Ordering::Release);
+                            Ok(())
+                        },
+                        Companion {
+                            serve: |cancelled: &dyn Fn() -> bool| {
+                                while !cancelled() {
+                                    thread::sleep(Duration::from_millis(1));
+                                }
+                                Ok(())
+                            },
+                            stop: || {},
+                            presence: |_| {},
+                        },
+                    )
+                    .unwrap();
+                });
+                let deadline = Instant::now() + Duration::from_secs(2);
+                while !dispatch.ready(&key) {
+                    assert!(Instant::now() < deadline);
+                    thread::yield_now();
+                }
+                for value in [12, 13] {
+                    assert_eq!(
+                        dispatch.submit_retained(
+                            &key,
+                            EditorPolicy,
+                            None,
+                            Duration::ZERO,
+                            || false,
+                            move |session, _| {
+                                session.send(PodxtRequest::Set(
+                                    Control::Drive,
+                                    Value::new(value).unwrap(),
+                                ))?;
+                                Ok(AfterExchange::Retain(()))
+                            }
+                        ),
+                        Some(Ok(()))
+                    );
+                    if value == 12 {
+                        assert_eq!(
+                            dispatch.submit_cached_recall(
+                                &key,
+                                EditorPolicy,
+                                None,
+                                |session, _| {
+                                    let target = Location::new(BankKind::Tones, 1).unwrap();
+                                    session.send(PodxtRequest::Program(target))?;
+                                    Ok(AfterExchange::RecallSent((), 1))
+                                }
+                            ),
+                            Some(Ok(()))
+                        );
+                    }
+                }
+                assert!(!finished.load(Ordering::Acquire));
+                let close = dispatch.request_release(&key).unwrap();
+                while close.result().is_none() {
+                    assert!(Instant::now() < deadline);
+                    thread::yield_now();
+                }
+                assert_eq!(close.result(), Some(Ok(())));
+            });
+            assert!(finished.load(Ordering::Acquire));
+            assert!(!dispatch.ready(&key));
         }
     }
 

@@ -124,6 +124,42 @@ fn follow_on_reporting_cleanup<L: Link>(
     cleanup_failed: impl Fn(),
     identity_missed: impl Fn(FollowIdentityMiss),
 ) -> Result<(), String> {
+    if !verify_follow_link(session, &cancelled, identity_missed)? {
+        return Ok(());
+    }
+    listen_updates(session, window, cancelled, publish, cleanup_failed)
+}
+
+/// Run editor work inside one identity-checked relay and MIDI session.
+pub fn with_editor_connection<L: Link>(
+    session: &mut Session<L>,
+    cancelled: impl Fn() -> bool,
+    cleanup_failed: impl Fn(),
+    identity_missed: impl Fn(FollowIdentityMiss),
+    run: impl FnOnce(&mut Session<L>) -> Result<(), String>,
+) -> Result<(), String> {
+    if !verify_follow_link(session, &cancelled, identity_missed)? {
+        return Ok(());
+    }
+    with_bridged_read_session_reporting_cleanup(
+        session,
+        super::span_read::BRIDGE_SETTLE,
+        |session| {
+            Trace::FollowSetup
+                .event()
+                .record(session, Outcome::Succeeded);
+            session.note("Listening window open for Variax Follow.");
+            run(session)
+        },
+        cleanup_failed,
+    )
+}
+
+fn verify_follow_link<L: Link>(
+    session: &mut Session<L>,
+    cancelled: impl Fn() -> bool,
+    identity_missed: impl Fn(FollowIdentityMiss),
+) -> Result<bool, String> {
     let event = Trace::FollowSetup.event();
     if session.link.path() != Path::VariaxViaPodxt
         || !session.allows(Operation::VariaxIdentity)
@@ -141,7 +177,7 @@ fn follow_on_reporting_cleanup<L: Link>(
         event
             .reason(Reason::Cancelled)
             .record(session, Outcome::Succeeded);
-        return Ok(());
+        return Ok(false);
     }
     let packets = session.packets_in;
     let identity = match super::identify_exchange(session, None, false, None) {
@@ -203,10 +239,10 @@ fn follow_on_reporting_cleanup<L: Link>(
         event
             .reason(Reason::Cancelled)
             .record(session, Outcome::Succeeded);
-        return Ok(());
+        return Ok(false);
     }
 
-    listen_updates(session, window, cancelled, publish, cleanup_failed)
+    Ok(true)
 }
 
 /// Bounded Follow for an already locked diagnostic link. While waiting for
@@ -263,57 +299,71 @@ fn listen_updates<L: Link>(
         Duration::ZERO,
         |session| {
             setup.record(session, Outcome::Succeeded);
-            let receive = Trace::FollowReceive.event();
             let mut reported_connected = false;
             let start = session.link.elapsed();
             session.note("Listening window open for Variax Follow.");
             while !cancelled()
                 && window.is_none_or(|window| session.link.elapsed().saturating_sub(start) < window)
             {
-                let events = session.poll(POLL).inspect_err(|_| {
-                    receive
-                        .reason(Reason::TransportOrFraming)
-                        .record(session, Outcome::Failed);
-                })?;
-                for event in events.into_iter().flatten() {
-                    if cancelled() {
-                        receive
-                            .reason(Reason::Cancelled)
-                            .record(session, Outcome::Succeeded);
-                        return Ok(());
-                    }
-                    match decode_follow_event(&event) {
-                        Some(FollowUpdate::Connected) if reported_connected => {}
-                        Some(update) => {
-                            observation(update).record(session, Outcome::Reply);
-                            publish(update);
-                            match update {
-                                FollowUpdate::Connected => reported_connected = true,
-                                FollowUpdate::Disconnected => return Ok(()),
-                                _ => {}
-                            }
-                        }
-                        None => {
-                            receive
-                                .reply(Reply::other(&event))
-                                .reason(Reason::UnexpectedReply)
-                                .record(session, Outcome::Rejected);
-                            let (kind, frame) = match &event {
-                                Event::Sysex(frame) => ("SysEx", frame),
-                                Event::Short(frame) => ("MIDI", frame),
-                            };
-                            session.note(format!(
-                                "Ignored unrecognized Follow {kind} frame: {}",
-                                hex(frame)
-                            ));
-                        }
-                    }
+                if !poll_follow_updates(session, &cancelled, &mut publish, &mut reported_connected)?
+                {
+                    break;
                 }
             }
             Ok(())
         },
         cleanup_failed,
     )
+}
+
+/// Read one interval of live input between editor commands.
+pub fn poll_follow_updates<L: Link>(
+    session: &mut Session<L>,
+    cancelled: impl Fn() -> bool,
+    mut publish: impl FnMut(FollowUpdate),
+    reported_connected: &mut bool,
+) -> Result<bool, String> {
+    let receive = Trace::FollowReceive.event();
+    let events = session.poll(POLL).inspect_err(|_| {
+        receive
+            .reason(Reason::TransportOrFraming)
+            .record(session, Outcome::Failed);
+    })?;
+    for event in events.into_iter().flatten() {
+        if cancelled() {
+            receive
+                .reason(Reason::Cancelled)
+                .record(session, Outcome::Succeeded);
+            return Ok(false);
+        }
+        match decode_follow_event(&event) {
+            Some(FollowUpdate::Connected) if *reported_connected => {}
+            Some(update) => {
+                observation(update).record(session, Outcome::Reply);
+                publish(update);
+                match update {
+                    FollowUpdate::Connected => *reported_connected = true,
+                    FollowUpdate::Disconnected => return Ok(false),
+                    _ => {}
+                }
+            }
+            None => {
+                receive
+                    .reply(Reply::other(&event))
+                    .reason(Reason::UnexpectedReply)
+                    .record(session, Outcome::Rejected);
+                let (kind, frame) = match &event {
+                    Event::Sysex(frame) => ("SysEx", frame),
+                    Event::Short(frame) => ("MIDI", frame),
+                };
+                session.note(format!(
+                    "Ignored unrecognized Follow {kind} frame: {}",
+                    hex(frame)
+                ));
+            }
+        }
+    }
+    Ok(true)
 }
 
 fn observation(update: FollowUpdate) -> Observation {

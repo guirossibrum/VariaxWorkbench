@@ -36,6 +36,9 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+const RECONNECTING: &str = "Reconnecting…";
+
 const PULSE: Duration = Duration::from_millis(850);
 const CLIP_PULSE: Duration = Duration::from_millis(100);
 const REPAINT_WHILE_READING: Duration = Duration::from_millis(80);
@@ -44,6 +47,8 @@ const REPAINT_WHILE_READING: Duration = Duration::from_millis(80);
 pub(super) struct LivePanel {
     device: Option<detection::DeviceKey>,
     device_tab: bool,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    receiver_close: Option<Arc<detection::ordered::ReceiverClose>>,
     worker: Option<Worker>,
     patch_job: Option<PatchJob>,
     patch_models: Option<(Location, pod_preset::PodTone)>,
@@ -495,6 +500,10 @@ fn platform_read(
     operation: &variax_workbench::session_log::Operation,
     mut publish: impl FnMut(ReadUpdate),
 ) -> Result<(), String> {
+    // The editor tuner borrows the armed receiver in the #413 dispatch.
+    if command == ReadCommand::Tuner {
+        return Err(RECONNECTING.into());
+    }
     // Single diagnostic results become visible only once the owned port closes.
     // Sweeps already commit atomically, while Follow and the tuner stream.
     let defer = cfg!(target_os = "linux")
@@ -723,6 +732,17 @@ impl LivePanel {
 
     pub(super) fn begin_close(&mut self) {
         self.follow.pause();
+        if let Some(worker) = &self.worker {
+            worker.stop.store(true, Ordering::Release);
+        }
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            self.receiver_close = self.device.as_ref().and_then(|device| {
+                self.save_ingress
+                    .ordered
+                    .request_release(&device.attachment)
+            });
+        }
         self.stop_patch();
         self.patch_prompt = false;
         self.locker.cancel();
@@ -733,6 +753,14 @@ impl LivePanel {
     }
 
     pub(super) fn poll_close(&mut self) -> std::task::Poll<tabs::CloseRelease> {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let receiver_release = match &self.receiver_close {
+            Some(close) => match close.result() {
+                Some(result) => Some(result),
+                None => return std::task::Poll::Pending,
+            },
+            None => None,
+        };
         if self.patch_job.is_some() {
             let Some((_, result)) = self.take_patch_result() else {
                 return std::task::Poll::Pending;
@@ -753,7 +781,15 @@ impl LivePanel {
             self.follow_read = None;
             return std::task::Poll::Ready(tabs::CloseRelease::Checked(result.map(|_| ())));
         }
-        self.follow.poll_close()
+        match self.follow.poll_close() {
+            std::task::Poll::Ready(tabs::CloseRelease::Idle) => {}
+            release => return release,
+        }
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if let Some(result) = receiver_release {
+            return std::task::Poll::Ready(tabs::CloseRelease::Checked(result));
+        }
+        std::task::Poll::Ready(tabs::CloseRelease::Idle)
     }
 
     pub(super) fn cancel(&mut self) {
@@ -902,7 +938,7 @@ impl LivePanel {
                                             acquired.store(true, Ordering::Release);
                                         }
                                         track_reply(&pending, |outstanding| {
-                                            podxt::read_live_tracking_reply(
+                                            podxt::read_library_on_verified_session(
                                                 session,
                                                 command,
                                                 cancelled,
@@ -1629,6 +1665,14 @@ impl LivePanel {
         self.device.is_some()
     }
 
+    #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+    fn held_ready(&self) -> bool {
+        self.device
+            .as_ref()
+            .zip(self.editor.ordered_ingress.as_ref())
+            .is_some_and(|(device, ingress)| ingress.ordered.ready(&device.attachment))
+    }
+
     fn device_ready(&self) -> bool {
         self.connected() && self.pending_reply_message().is_none()
     }
@@ -1899,6 +1943,10 @@ impl LivePanel {
     }
 
     fn direct_editor_ready(&self) -> bool {
+        #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+        if !self.held_ready() {
+            return false;
+        }
         self.live_editing
             && !self.advanced_editing()
             && platform_available()
@@ -1985,6 +2033,11 @@ impl LivePanel {
                 Disposition::Applied
             }
             Err(error) => {
+                #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+                if error == RECONNECTING {
+                    log.record(Disposition::Blocked);
+                    return Disposition::Blocked;
+                }
                 self.editor.direct_failed(error);
                 log.result(false);
                 Disposition::Failed
@@ -2276,6 +2329,10 @@ impl LivePanel {
         self.editor.status(ui);
         if let Some(message) = self.pending_reply_message() {
             ui.weak(message);
+        }
+        #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+        if self.device_ready() && !self.busy() && !self.held_ready() {
+            ui.weak(RECONNECTING);
         }
         if let Some(message) = &self.message {
             ui.weak(message);

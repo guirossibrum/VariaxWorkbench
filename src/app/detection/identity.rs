@@ -434,7 +434,19 @@ mod live {
         {
             let saves = ingress.begin();
             match ScopedRawMidiLink::open_attachment_borrowed(&selected, rig.rig(), stopping) {
-                Ok(link) => {
+                Ok(mut link) => {
+                    if let Err(error) = super::super::ordered::verify_receiver(&mut link, stopping)
+                    {
+                        if let Err(release) = link.finish() {
+                            pending_reply.store(true, Ordering::Release);
+                            *cleanup_failed = true;
+                            rig.cleanup_failed();
+                            eprintln!("PODxt receiver: {error} {release}");
+                        } else if !stopping() {
+                            eprintln!("PODxt receiver: {error}");
+                        }
+                        return Some(Vec::new());
+                    }
                     let receiver = Receiver {
                         attachment: &job.attachment,
                         dispatch: &ingress.ordered,

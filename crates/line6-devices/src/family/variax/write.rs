@@ -333,13 +333,28 @@ pub fn edit_editor<L: Link>(
     edit: Edit<'_>,
     mut stopping: impl FnMut() -> bool,
 ) -> Result<(), String> {
-    validate_edits(std::slice::from_ref(&edit))?;
-    if !session.allows(G6) || !session.allows(Operation::VariaxRead) {
-        return Err("Variax editor sends require the bridged read and edit gates.".into());
-    }
+    check_editor_edit(session, &edit)?;
     super::with_bridged_read_session(session, super::span_read::BRIDGE_SETTLE, |session| {
         send_edits(session, &[edit], &mut stopping, false)
     })
+}
+
+/// Send on the editor connection whose relay and MIDI session are already on.
+pub fn edit_editor_connected<L: Link>(
+    session: &mut Session<L>,
+    edit: Edit<'_>,
+    mut stopping: impl FnMut() -> bool,
+) -> Result<(), String> {
+    check_editor_edit(session, &edit)?;
+    send_edits(session, &[edit], &mut stopping, false)
+}
+
+fn check_editor_edit<L: Link>(session: &Session<L>, edit: &Edit<'_>) -> Result<(), String> {
+    validate_edits(std::slice::from_ref(edit))?;
+    if !session.allows(G6) || !session.allows(Operation::VariaxRead) {
+        return Err("Variax editor sends require the bridged read and edit gates.".into());
+    }
+    Ok(())
 }
 
 fn validate_edits(edits: &[Edit<'_>]) -> Result<(), String> {

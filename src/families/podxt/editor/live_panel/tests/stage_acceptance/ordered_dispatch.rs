@@ -398,29 +398,25 @@ fn tuner_starts_with_cc69_and_reuses_the_receiver_after_stop() {
 fn startup_library(a: &EditBuffer, b: &EditBuffer) -> Requests {
     let (source, target) = recall_pair();
     let default = valid_dump("Other saved tone");
-    std::iter::once((
-        PodxtRequest::Identity,
-        variax_workbench::identity_stage::bridge_reply(),
-    ))
-    .chain([recall_packs()])
-    .chain(Location::all(&BankKind::ALL).map(|slot| {
-        let tone = if slot == source {
-            a
-        } else if slot == target {
-            b
-        } else {
-            &default
-        };
-        (PodxtRequest::Stored(slot), tone.raw.clone())
-    }))
-    .chain([
-        recall_channel(source),
-        (
-            PodxtRequest::QueryGlobal(podxt::Global::Edited),
-            vec![0xf0, 0, 1, 0x0c, 3, 0x56, 28, 0, 0, 0, 0, 0xf7],
-        ),
-    ])
-    .collect()
+    std::iter::once(recall_packs())
+        .chain(Location::all(&BankKind::ALL).map(|slot| {
+            let tone = if slot == source {
+                a
+            } else if slot == target {
+                b
+            } else {
+                &default
+            };
+            (PodxtRequest::Stored(slot), tone.raw.clone())
+        }))
+        .chain([
+            recall_channel(source),
+            (
+                PodxtRequest::QueryGlobal(podxt::Global::Edited),
+                vec![0xf0, 0, 1, 0x0c, 3, 0x56, 28, 0, 0, 0, 0, 0xf7],
+            ),
+        ])
+        .collect()
 }
 
 fn download_startup_bank(
@@ -514,7 +510,7 @@ fn initial_refresh_imports_edited_controls_as_an_unsynchronized_copy() {
     let panel = &app.podxt().live;
     assert!(panel.channel_draft(source).is_none());
     assert_eq!(panel.snapshot.tone.as_ref(), Some(&saved));
-    assert_eq!(receiver.wire_writes.load(Ordering::Acquire), before + 301);
+    assert_eq!(receiver.wire_writes.load(Ordering::Acquire), before + 300);
     receiver.finish();
 
     let id = serde_json::to_value(op).unwrap();
@@ -1162,7 +1158,7 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
         }
         let setup = companion.fixture_writes();
         let pod_writes = receiver.wire_writes.load(Ordering::Acquire);
-        assert_eq!(pod_writes, 303);
+        assert_eq!(pod_writes, 302);
         assert_ne!(app.variax().fixture_selection(), Some((4, 2)));
         companion.fixture_packet(vec![0xc0, 77]);
         let deadline = Instant::now() + WAIT;

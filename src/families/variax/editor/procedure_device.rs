@@ -2,6 +2,7 @@
 use super::PresetFile;
 #[cfg(not(test))]
 use super::{
+    held::RECONNECTING,
     live_attachment::Attachment,
     live_edit::{EditBaseline, EditBufferDevice, ProgramSend},
 };
@@ -12,51 +13,12 @@ use line6_devices::{
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(test)]
 use variax_workbench::variax_device_sync::{Report, Target, sync_on};
-#[cfg(any(target_os = "linux", test))]
 use {
     line6_devices::family::variax::procedures,
     variax_workbench::variax_device_sync::model_from_metadata,
 };
 
-#[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
-fn program_native(
-    attachment: &Attachment,
-    preset: Preset,
-    cancel: &AtomicBool,
-) -> Result<ProgramSend, String> {
-    use line6_devices::{device_lock::DeviceLock, family::variax, session::Quiet};
-    use variax_workbench::hardware_gates::{VariaxPresetSelectPolicy, run_variax_preset_select};
-
-    run_variax_preset_select(|| {
-        let cancelled = || cancel.load(Ordering::Relaxed);
-        if cancelled() {
-            return Err("Guitar preset switch cancelled.".into());
-        }
-        let rig = DeviceLock::acquire().map_err(|error| error.to_string())?;
-        let link = match attachment.open_checked(&rig, &cancelled) {
-            Ok(link) => link,
-            Err(error) if error.cleanup_uncertain => {
-                return Ok(ProgramSend {
-                    send: Err(error.message),
-                    release: Err("USB release could not be confirmed.".into()),
-                });
-            }
-            Err(error) => return Err(error.message),
-        };
-        let mut log = Quiet;
-        let mut session = Session::new(link, &VariaxPresetSelectPolicy, &mut log);
-        session.log_packets = false;
-        let send = if cancelled() || !attachment.current_for_companion() {
-            Err("The verified Variax attachment changed before selection.".into())
-        } else {
-            variax::select_preset(&mut session, preset)
-        };
-        let release = session.link.finish();
-        Ok(ProgramSend { send, release })
-    })
-}
-
-#[cfg(any(target_os = "linux", test))]
+#[cfg(test)]
 fn get_on<L: line6_devices::session::Link>(
     session: &mut Session<L>,
     cancel: &AtomicBool,
@@ -65,74 +27,152 @@ fn get_on<L: line6_devices::session::Link>(
     model_from_metadata(metadata)
 }
 
+#[cfg(not(test))]
+use {
+    line6_devices::family::variax::{
+        self,
+        write::{self, Edit},
+    },
+    std::{
+        path::{Path, PathBuf},
+        sync::Arc,
+    },
+    variax_workbench::variax_live_buffer::{
+        BufferWrite, prepare_recalled_send, prepare_send, prepare_tone,
+    },
+};
+
+#[cfg(not(test))]
+fn check_cancel(cancel: &AtomicBool) -> Result<(), String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Variax edit-buffer operation cancelled.".into());
+    }
+    Ok(())
+}
+
+#[cfg(not(test))]
+pub(super) struct EditorDevice {
+    preferences: Option<PathBuf>,
+}
+
+#[cfg(not(test))]
+impl EditorDevice {
+    pub(super) fn new(preferences: Option<&Path>) -> Self {
+        Self {
+            preferences: preferences.map(Path::to_owned),
+        }
+    }
+}
+
+#[cfg(not(test))]
+impl EditBufferDevice for EditorDevice {
+    fn supports_get(&self) -> bool {
+        cfg!(target_os = "linux")
+    }
+
+    fn send(
+        &self,
+        attachment: &Attachment,
+        model: &PresetFile,
+        baseline: Option<&EditBaseline>,
+        cancel: &Arc<AtomicBool>,
+    ) -> Result<Image, String> {
+        check_cancel(cancel)?;
+        let held = attachment.held.as_ref().ok_or(RECONNECTING)?;
+        let (program, previous) = match baseline {
+            Some(EditBaseline::Recalled(recalled)) => {
+                let (program, previous) =
+                    prepare_recalled_send(self.preferences.as_deref(), model, recalled)?;
+                (program, Some(previous))
+            }
+            Some(EditBaseline::Sent(previous)) => (
+                prepare_send(self.preferences.as_deref(), model, Some(previous))?,
+                Some(previous.clone()),
+            ),
+            None => (
+                prepare_send(self.preferences.as_deref(), model, None)?,
+                None,
+            ),
+        };
+        held.exchange(
+            BufferWrite,
+            cancel,
+            attachment.command_trace.clone(),
+            move |session, stopping| program.send_connected(session, previous.as_ref(), stopping),
+        )
+    }
+
+    fn tone(
+        &self,
+        attachment: &Attachment,
+        position: f32,
+        cancel: &Arc<AtomicBool>,
+    ) -> Result<(), String> {
+        check_cancel(cancel)?;
+        let position = prepare_tone(self.preferences.as_deref(), position)?;
+        attachment.held.as_ref().ok_or(RECONNECTING)?.exchange(
+            BufferWrite,
+            cancel,
+            attachment.command_trace.clone(),
+            move |session, stopping| {
+                write::edit_editor_connected(session, Edit::Tone(position), stopping)
+            },
+        )
+    }
+
+    fn program(
+        &self,
+        attachment: &Attachment,
+        preset: Preset,
+        cancel: &Arc<AtomicBool>,
+    ) -> Result<ProgramSend, String> {
+        use variax_workbench::hardware_gates::{
+            VariaxPresetSelectPolicy, run_variax_preset_select,
+        };
+        run_variax_preset_select(|| {
+            let send = attachment.held.as_ref().ok_or(RECONNECTING)?.exchange(
+                VariaxPresetSelectPolicy,
+                cancel,
+                attachment.command_trace.clone(),
+                move |session, _| Ok(variax::select_preset(session, preset)),
+            )?;
+            Ok(ProgramSend {
+                send,
+                release: Ok(()),
+            })
+        })
+    }
+
+    fn get(&self, attachment: &Attachment, cancel: &Arc<AtomicBool>) -> Result<PresetFile, String> {
+        attachment.held.as_ref().ok_or(RECONNECTING)?.exchange(
+            variax_workbench::device_stream::VariaxFollowPolicy,
+            cancel,
+            attachment.command_trace.clone(),
+            |session, stopping| {
+                model_from_metadata(procedures::read_editor_patch(session, None, stopping)?)
+            },
+        )
+    }
+}
+
 #[cfg(all(target_os = "linux", not(test)))]
 mod linux {
     use super::*;
     use crate::editor::variax_panel::device_sync::{Action, Report};
     use line6_devices::{
-        device_lock::DeviceLock,
-        gate::{GatePolicy, Operation},
-        session::Quiet,
-        transport::usb::UsbInterfaceLink,
+        device_lock::DeviceLock, session::Quiet, transport::usb::UsbInterfaceLink,
     };
-    use std::{
-        path::{Path, PathBuf},
-        sync::mpsc::Sender,
-    };
+    use std::{path::Path, sync::mpsc::Sender};
     use variax_workbench::{
-        hardware_gates::{Gate, is_locked, run_if_unlocked},
+        hardware_gates::{Gate, run_if_unlocked},
         variax_device_sync::{
             Batch, TaskPlayback, bank_name_store_refusal, prepare_stores, sync_with_playback,
         },
         variax_library::CompletedVariaxBackup,
-        variax_live_buffer::{
-            BufferWrite, prepare_recalled_send, prepare_send, prepare_tone, require_backup,
-            send_tone,
-        },
+        variax_live_buffer::require_backup,
     };
 
-    pub(in crate::editor::variax_panel) struct EditorDevice {
-        preferences: Option<PathBuf>,
-    }
-
-    impl EditorDevice {
-        pub(in crate::editor::variax_panel) fn new(preferences: Option<&Path>) -> Self {
-            Self {
-                preferences: preferences.map(Path::to_owned),
-            }
-        }
-    }
-
-    #[derive(Clone, Copy)]
-    enum Mode {
-        BufferRead,
-        BufferWrite,
-        Library(Action),
-    }
-
-    impl GatePolicy for Mode {
-        fn allows(&self, operation: Operation) -> bool {
-            if let Self::Library(action) = self {
-                return action.allows(operation);
-            }
-            let gate = match operation {
-                _ if matches!(self, Self::BufferWrite) => return BufferWrite.allows(operation),
-                Operation::VariaxIdentity => Gate::IdentityRequest,
-                Operation::VariaxRead => Gate::CurrentSettingsRead,
-                _ => return false,
-            };
-            !is_locked(gate)
-        }
-    }
-
-    fn check_cancel(cancel: &AtomicBool) -> Result<(), String> {
-        if cancel.load(Ordering::Relaxed) {
-            return Err("Variax edit-buffer operation cancelled.".into());
-        }
-        Ok(())
-    }
-
-    fn lock(cancel: &AtomicBool, policy: Mode) -> Result<DeviceLock, String> {
+    fn lock(cancel: &AtomicBool, policy: Action) -> Result<DeviceLock, String> {
         for gate in [
             Gate::OsDiscovery,
             Gate::IdentityRequest,
@@ -140,11 +180,7 @@ mod linux {
         ] {
             run_if_unlocked(gate, || Ok(()))?;
         }
-        match policy {
-            Mode::BufferWrite => run_if_unlocked(Gate::EditBufferWrite, || Ok(()))?,
-            Mode::Library(action) => action.check_gates()?,
-            Mode::BufferRead => {}
-        }
+        policy.check_gates()?;
         check_cancel(cancel)?;
         DeviceLock::acquire().map_err(|error| error.to_string())
     }
@@ -152,7 +188,7 @@ mod linux {
     fn session<T>(
         attachment: &Attachment,
         cancel: &AtomicBool,
-        policy: Mode,
+        policy: Action,
         execute: impl FnOnce(&mut Session<'_, UsbInterfaceLink<&DeviceLock>>) -> Result<T, String>,
     ) -> Result<T, String> {
         let rig = lock(cancel, policy)?;
@@ -163,7 +199,7 @@ mod linux {
         rig: &DeviceLock,
         attachment: &Attachment,
         cancel: &AtomicBool,
-        policy: Mode,
+        policy: Action,
         execute: impl FnOnce(&mut Session<'_, UsbInterfaceLink<&DeviceLock>>) -> Result<T, String>,
     ) -> Result<T, String> {
         // Variax tab admission already verified PODxt Live 3.01 for this USB
@@ -220,7 +256,7 @@ mod linux {
             } else {
                 None
             };
-            session(attachment, cancel, Mode::Library(action), |session| {
+            session(attachment, cancel, action, |session| {
                 report = sync_with_playback(
                     session,
                     Batch {
@@ -244,116 +280,10 @@ mod linux {
         }
         report
     }
-
-    impl EditBufferDevice for EditorDevice {
-        fn send(
-            &self,
-            attachment: &Attachment,
-            model: &PresetFile,
-            baseline: Option<&EditBaseline>,
-            cancel: &AtomicBool,
-        ) -> Result<Image, String> {
-            check_cancel(cancel)?;
-            let resolved;
-            let (program, previous) = match baseline {
-                Some(EditBaseline::Recalled(recalled)) => {
-                    let (program, previous) =
-                        prepare_recalled_send(self.preferences.as_deref(), model, recalled)?;
-                    resolved = previous;
-                    (program, Some(&resolved))
-                }
-                _ => {
-                    let previous = baseline.and_then(|baseline| match baseline {
-                        EditBaseline::Sent(previous) => Some(previous),
-                        EditBaseline::Recalled(_) => None,
-                    });
-                    (
-                        prepare_send(self.preferences.as_deref(), model, previous)?,
-                        previous,
-                    )
-                }
-            };
-            session(attachment, cancel, Mode::BufferWrite, |session| {
-                program.send_on(session, previous, || cancel.load(Ordering::Relaxed))
-            })
-        }
-
-        fn tone(
-            &self,
-            attachment: &Attachment,
-            position: f32,
-            cancel: &AtomicBool,
-        ) -> Result<(), String> {
-            check_cancel(cancel)?;
-            let position = prepare_tone(self.preferences.as_deref(), position)?;
-            session(attachment, cancel, Mode::BufferWrite, |session| {
-                send_tone(session, position, || cancel.load(Ordering::Relaxed))
-            })
-        }
-
-        fn program(
-            &self,
-            attachment: &Attachment,
-            preset: Preset,
-            cancel: &AtomicBool,
-        ) -> Result<ProgramSend, String> {
-            program_native(attachment, preset, cancel)
-        }
-
-        fn get(&self, attachment: &Attachment, cancel: &AtomicBool) -> Result<PresetFile, String> {
-            session(attachment, cancel, Mode::BufferRead, |session| {
-                get_on(session, cancel)
-            })
-        }
-    }
 }
 
 #[cfg(all(target_os = "linux", not(test)))]
-pub(super) use linux::{EditorDevice, sync};
+pub(super) use linux::sync;
 
 #[cfg(test)]
 pub(super) mod tests;
-
-#[cfg(all(target_os = "macos", not(test)))]
-pub(super) struct EditorDevice;
-
-#[cfg(all(target_os = "macos", not(test)))]
-impl EditorDevice {
-    pub(super) fn new(_: Option<&std::path::Path>) -> Self {
-        Self
-    }
-}
-
-#[cfg(all(target_os = "macos", not(test)))]
-impl EditBufferDevice for EditorDevice {
-    fn supports_buffer(&self) -> bool {
-        false
-    }
-
-    fn tone(&self, _: &Attachment, _: f32, _: &AtomicBool) -> Result<(), String> {
-        Err("Variax working-buffer edits are unavailable on macOS.".into())
-    }
-
-    fn program(
-        &self,
-        attachment: &Attachment,
-        preset: Preset,
-        cancel: &AtomicBool,
-    ) -> Result<ProgramSend, String> {
-        program_native(attachment, preset, cancel)
-    }
-
-    fn send(
-        &self,
-        _: &Attachment,
-        _: &PresetFile,
-        _: Option<&EditBaseline>,
-        _: &AtomicBool,
-    ) -> Result<Image, String> {
-        Err("Variax working-buffer edits are unavailable on macOS.".into())
-    }
-
-    fn get(&self, _: &Attachment, _: &AtomicBool) -> Result<PresetFile, String> {
-        Err("Variax working-buffer reads are unavailable on macOS.".into())
-    }
-}

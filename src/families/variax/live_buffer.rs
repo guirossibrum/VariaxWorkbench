@@ -28,6 +28,7 @@ pub const GET_EDIT_BUFFER_PLAYBACK_LOCKED: bool = true;
 pub const GET_PLAYBACK_LOCK_REASON: &str = "Get Edit Buffer playback awaits its first owner test.";
 pub const MANUAL_SEND_LOCK_REASON: &str = "Send Edit Buffer awaits its first owner test.";
 
+#[derive(Clone)]
 pub struct Previous {
     pub image: Box<Image>,
     pub tuning_transition: bool,
@@ -160,6 +161,21 @@ impl PreparedSend {
             stopping,
         )
     }
+
+    pub fn send_connected<L: Link>(
+        &self,
+        session: &mut Session<L>,
+        previous: Option<&Previous>,
+        stopping: impl Fn() -> bool,
+    ) -> Result<Image, String> {
+        send_using(
+            &self.name,
+            &self.image,
+            self.transition.as_ref(),
+            previous,
+            |edit| write::edit_editor_connected(session, edit, stopping),
+        )
+    }
 }
 
 pub(crate) fn send_on<L: Link>(
@@ -169,6 +185,18 @@ pub(crate) fn send_on<L: Link>(
     transition: Option<&Image>,
     previous: Option<&Previous>,
     stopping: impl Fn() -> bool,
+) -> Result<Image, String> {
+    send_using(name, image, transition, previous, |edit| {
+        write::edit_editor(session, edit, stopping)
+    })
+}
+
+fn send_using(
+    name: &str,
+    image: &Image,
+    transition: Option<&Image>,
+    previous: Option<&Previous>,
+    send: impl FnOnce(Edit<'_>) -> Result<(), String>,
 ) -> Result<Image, String> {
     let checksum = procedures::PROGRAM_BYTES - 3;
     if transition.is_none()
@@ -195,7 +223,7 @@ pub(crate) fn send_on<L: Link>(
         (None, None) => Edit::Full(&next),
         _ => return Err("The alternate-tuning transition is incomplete.".into()),
     };
-    write::edit_editor(session, edit, stopping)?;
+    send(edit)?;
     let mut sent = *image;
     if let Some(previous) = previous.filter(|_| muted.is_none()) {
         sent[checksum..].copy_from_slice(&previous.image[checksum..]);

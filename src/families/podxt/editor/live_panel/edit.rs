@@ -1070,6 +1070,10 @@ impl LiveEditor {
                     {
                         return result;
                     }
+                    #[cfg(not(test))]
+                    if matches!(job.action, Action::Recall(_)) {
+                        return Err(super::RECONNECTING.into());
+                    }
                     run()
                 };
                 if let Some(batch) = dispatch_log {
@@ -2087,55 +2091,31 @@ impl LiveEditor {
         use detection::ordered::AfterExchange;
         use variax_workbench::hardware_gates::PodxtEditorWrite;
 
-        let pending = &self.reply_pending;
-        let edit = Arc::new(edit);
+        let pending = Arc::clone(&self.reply_pending);
         PodxtEditorWrite::run(|| {
-            if let Some(ingress) = &self.ordered_ingress {
-                let pending = Arc::clone(pending);
-                let edit = Arc::clone(&edit);
-                if let Some(result) = ingress.ordered.submit_retained(
-                    &device.attachment,
-                    PodxtEditorWrite,
-                    Some(operation.clone()),
-                    Duration::ZERO,
-                    || false,
-                    move |session, _| {
-                        hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
-                            hardware_gates::run_if_unlocked(Gate::CurrentSettingsRead, || {
-                                check_session_admission(|| false, &pending)?;
-                                track_reply(&pending, |outstanding| {
-                                    edit.send(session, amp_defaults, outstanding)
+            self.ordered_ingress
+                .as_ref()
+                .and_then(|ingress| {
+                    ingress.ordered.submit_retained(
+                        &device.attachment,
+                        PodxtEditorWrite,
+                        Some(operation.clone()),
+                        Duration::ZERO,
+                        || false,
+                        move |session, _| {
+                            hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
+                                hardware_gates::run_if_unlocked(Gate::CurrentSettingsRead, || {
+                                    check_session_admission(|| false, &pending)?;
+                                    track_reply(&pending, |outstanding| {
+                                        edit.send(session, amp_defaults, outstanding)
+                                    })
+                                    .map(AfterExchange::Retain)
                                 })
-                                .map(AfterExchange::Retain)
                             })
-                        })
-                    },
-                ) {
-                    return result;
-                }
-            }
-
-            let stop = AtomicBool::new(false);
-            with_session(
-                || false,
-                pending,
-                || {
-                    line6_devices::device_lock::DeviceLock::acquire()
-                        .map_err(|error| error.to_string())
-                },
-                |rig, run| {
-                    with_checked_edit_link(device, rig, &stop, pending, Some(operation), run)
-                },
-                PodxtEditorWrite,
-                Some(operation.clone()),
-                |session| {
-                    session.require_expected_sysex();
-                    podxt::identify_podxt_live(session)?;
-                    track_reply(pending, |outstanding| {
-                        edit.send(session, amp_defaults, outstanding)
-                    })
-                },
-            )
+                        },
+                    )
+                })
+                .unwrap_or_else(|| Err(super::RECONNECTING.into()))
         })
     }
 }
