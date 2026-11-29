@@ -647,9 +647,9 @@ rig. Both PODxt store approval switches are false. The refused line
 makes the session exit nonzero.
 
 ### Other device entry points
-The legacy top-level `read-current OUTPUT.vwm` treats its sole argument
-as an output path, including `--help`, and has no consent flag. Use the scoped `device read-current variax`
-test in this card. Rig Check's interactive real run and continuation
+The retired top-level `read-current` prints the replacement commands when
+called with `--help`. Use the scoped `device read-current variax` test in
+this card. Rig Check's interactive real run and continuation
 have their own [procedure](cli-coverage.md#rig-check-real-continuation).
 
 Record the platform, build and revision, result of each step, any skipped

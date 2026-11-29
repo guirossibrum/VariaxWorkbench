@@ -25,7 +25,25 @@ pub(super) fn parse_id(value: &str) -> Result<u32, String> {
         .map_err(|_| format!("invalid hexadecimal ID: {value}"))
 }
 
+const READ_CURRENT_REDIRECT: &str = "The top-level read-current command is retired.\n\
+     To view current guitar settings, use 'variax-workbench device read-current variax --yes'.\n\
+     To save a new .vwm file, use 'variax-workbench device download variax --edit-buffer --output FILE --yes'.";
+
 pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result<(), CommandError> {
+    if command == Some(LegacyCommand::ReadCurrent) {
+        if args
+            .iter()
+            .skip(1)
+            .any(|arg| arg == "-h" || arg.as_encoded_bytes().starts_with(b"--"))
+        {
+            println!(
+                "Usage: variax-workbench {}\n{READ_CURRENT_REDIRECT}",
+                LegacyCommand::ReadCurrent.spec().usage()
+            );
+            return Ok(());
+        }
+        return Err(CommandError::refused(READ_CURRENT_REDIRECT));
+    }
     let args: Vec<_> = args
         .into_iter()
         .map(|arg| {
@@ -58,24 +76,6 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
             let first = fs::read(&args[1]).map_err(|e| format!("{}: {e}", args[1]))?;
             let second = fs::read(&args[2]).map_err(|e| format!("{}: {e}", args[2]))?;
             println!("{:#?}", PresetMetadata::from_replies(&first, &second)?);
-        }
-        #[cfg(feature = "usb")]
-        Some(LegacyCommand::ReadCurrent) if args.len() == 2 => {
-            let current =
-                variax_workbench::usb::read_current(&std::sync::atomic::AtomicBool::new(false))?;
-            let preset = PresetFile::from_metadata(
-                &current.metadata,
-                current.identity.product_id(),
-                current.identity.version.unwrap_or(0),
-            )?;
-            write_new(&args[1], preset.as_bytes())?;
-            println!(
-                "Read Variax {} firmware {} current preset {:?}; saved model/settings file to {}. No preset switched or written to the guitar.",
-                current.identity.model,
-                current.identity.version_string(),
-                preset.name(),
-                args[1]
-            );
         }
         Some(LegacyCommand::RenderPreset) if matches!(args.len(), 4 | 5) => {
             let preset = read_preset(&args[1])?;

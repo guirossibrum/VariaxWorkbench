@@ -691,6 +691,9 @@ variax-workbench device backup podxt --output BACKUP_ROOT --json --yes
   reads the guitar's 192 bytes of current settings metadata. It publishes
   settings after both blocks arrive and the interface is returned. This is
   a working-buffer metadata snapshot, not a preset or library backup.
+  The retired top-level `read-current` points here. Use
+  `device download variax --edit-buffer --output FILE --yes` for a new
+  `.vwm` file on supported builds.
 - Active commands default to No. `--yes` consents to the selected command's
   identity and read exchanges. Ctrl+C requests cancellation and lets the
   transport finish checked cleanup. A stopped command exits nonzero. In JSON

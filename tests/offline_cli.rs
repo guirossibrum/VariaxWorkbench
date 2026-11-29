@@ -125,10 +125,8 @@ fn structured_help_describes_offline_commands_and_build_capabilities() {
     ] {
         assert!(help.contains(command), "{help}");
     }
-    assert_eq!(
-        help.contains("read-current OUTPUT.vwm"),
-        cfg!(feature = "usb")
-    );
+    assert!(help.contains("read-current --help"));
+    assert!(!help.contains("read-current OUTPUT.vwm"));
     let presets = success(cli(["preset", "--help"]));
     assert!(presets.contains("FORM/L6PA, FORM/L6FS or FORM/L6AS"));
     assert!(presets.contains("Variax 600                inspect, rename"));
