@@ -12,22 +12,8 @@ fn identity() -> (PodxtRequest, Vec<u8>) {
     )
 }
 
-fn edited(value: u8) -> (PodxtRequest, Vec<u8>) {
-    (
-        PodxtRequest::QueryGlobal(podxt::Global::Edited),
-        vec![0xf0, 0, 1, 0x0c, 3, 0x56, 28, 0, 0, 0, value, 0xf7],
-    )
-}
-
-pub(super) fn fast_requests(source: Location, target: Location) -> Requests {
-    vec![
-        identity(),
-        recall_channel(source),
-        edited(0),
-        (PodxtRequest::Program(target), vec![]),
-        recall_channel(target),
-        edited(0),
-    ]
+pub(super) fn fast_requests(target: Location) -> Requests {
+    vec![(PodxtRequest::Program(target), vec![])]
 }
 
 fn checked_requests(
@@ -50,7 +36,7 @@ fn checked_requests(
 }
 
 #[test]
-fn clean_sidebar_round_trip_uses_six_requests_per_switch_without_tone_dumps() {
+fn clean_sidebar_round_trip_sends_one_program_per_click() {
     let ctx = egui::Context::default();
     let (a, b) = recall_pair();
     let saved_a = valid_dump("Saved 2A");
@@ -64,19 +50,18 @@ fn clean_sidebar_round_trip_uses_six_requests_per_switch_without_tone_dumps() {
         let (validated, ready) = std::sync::mpsc::channel();
         let (release, wait) = std::sync::mpsc::channel();
         // ScriptedAction checks every actual request byte and the exact count.
-        expect_action(
-            &steps,
-            Some(target),
-            fast_requests(source, target),
-            move || {
-                validated.send(()).unwrap();
-                wait.recv_timeout(Duration::from_secs(5)).unwrap();
-                Ok(())
-            },
-        );
+        expect_action(&steps, Some(target), fast_requests(target), move || {
+            validated.send(()).unwrap();
+            wait.recv_timeout(Duration::from_secs(5)).unwrap();
+            Ok(())
+        });
+        let before_toolbar = visible_text(&render_stage(&ctx, &mut app, vec![]), "Store to POD…");
         click_text(&ctx, &mut app, row);
         ready.recv_timeout(Duration::from_secs(5)).unwrap();
-        rendered(&ctx, &mut app, &[&format!("Playing · {}", source.label())]);
+        let frame = render_stage(&ctx, &mut app, vec![]);
+        assert!(visible_text(&frame, &format!("Playing · {}", source.label())).is_some());
+        assert!(visible_text(&frame, "Cancel selection").is_none());
+        assert_eq!(visible_text(&frame, "Store to POD…"), before_toolbar);
         assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(before));
         release.send(()).unwrap();
         finish_action(&ctx, &mut app, &steps);
@@ -218,12 +203,11 @@ fn sidebar_preserves_the_changed_buffer_and_a_distinct_preexisting_draft() {
     let ctx = egui::Context::default();
     let (a, b) = recall_pair();
     let saved_a = valid_dump("Saved 2A");
-    let (mut app, _, steps, saved_b) = recall_fixture_with_observer(&ctx, &saved_a, &saved_a, true);
     let mut changed = saved_a.clone();
     changed.raw[39 + usize::from(Control::Drive.cc())] = 42;
+    let (mut app, _, steps, saved_b) = recall_fixture_with_observer(&ctx, &changed, &saved_a, true);
 
-    let mut requests = vec![identity(), recall_channel(a), edited(1)];
-    requests.extend(recall_source(a, &changed));
+    let mut requests = recall_source(a, &changed);
     requests.extend([
         (PodxtRequest::Stored(a), saved_a.raw.clone()),
         recall_packs(),
@@ -241,19 +225,27 @@ fn sidebar_preserves_the_changed_buffer_and_a_distinct_preexisting_draft() {
     assert_eq!(app.podxt().live.channel_draft(a), Some(&draft));
     assert_eq!(app.podxt().live.playing_channel(), Some(b));
 
-    expect_action(&steps, Some(a), fast_requests(b, a), || Ok(()));
+    expect_action(
+        &steps,
+        Some(a),
+        checked_requests(b, &saved_b, a, &saved_a),
+        || Ok(()),
+    );
     click_text(&ctx, &mut app, "2A · Draft  Saved 2A");
     finish_action(&ctx, &mut app, &steps);
     assert_eq!(app.podxt().live.channel_draft(a), Some(&draft));
     assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&saved_a));
 
     changed.raw[39 + usize::from(Control::Drive.cc())] = 57;
-    // The CC arrives in the same MIDI packet as a clean flag. It still
-    // forces the checked path before any Program Change.
-    let mut concurrent = edited(0);
-    concurrent.1.extend([0xb0, Control::Drive.cc(), 57]);
-    let mut requests = vec![identity(), recall_channel(a), concurrent];
-    requests.extend(recall_source(a, &changed));
+    let readback = podxt::EditorBuffer {
+        channel: a,
+        tone: changed.clone(),
+        packs: Packs(4),
+    };
+    let panel = &mut app.podxt_mut().live;
+    panel.editor.accept_follow(readback.clone());
+    panel.accept_editor_read(readback, &ctx);
+    let mut requests = recall_source(a, &changed);
     requests.extend([
         (PodxtRequest::Stored(a), saved_a.raw.clone()),
         recall_packs(),
@@ -272,17 +264,13 @@ fn sidebar_preserves_the_changed_buffer_and_a_distinct_preexisting_draft() {
 #[test]
 fn sidebar_failed_validation_or_release_never_retries_program_or_publishes_cache() {
     let (a, b) = recall_pair();
-    for failure in ["wrong channel", "failed release", "gap during release"] {
+    for failure in ["failed release", "gap during release"] {
         let ctx = egui::Context::default();
         let saved_a = valid_dump("Saved 2A");
         let (mut app, _, steps, saved_b) =
             recall_fixture_with_observer(&ctx, &saved_a, &saved_a, true);
         let listener = Arc::clone(&app.podxt().live.recall_observer.as_ref().unwrap().listener);
-        let mut requests = fast_requests(a, b);
-        if failure == "wrong channel" {
-            requests.truncate(4);
-            requests.push(recall_channel(a));
-        }
+        let requests = fast_requests(b);
         expect_action(&steps, Some(b), requests, move || match failure {
             "failed release" => Err("USB release failed.".into()),
             "gap during release" => {
@@ -314,42 +302,72 @@ fn sidebar_failed_validation_or_release_never_retries_program_or_publishes_cache
             assert!(steps.lock().unwrap().is_empty());
             continue;
         }
-        let actual = if failure == "wrong channel" { a } else { b };
-        let playing = if actual == a { &saved_a } else { &saved_b };
-        let mut get = recall_source(actual, playing);
-        get.extend([recall_packs(), recall_channel(actual)]);
+        let mut get = recall_source(b, &saved_b);
+        get.extend([recall_packs(), recall_channel(b)]);
         expect_action(&steps, None, get, || Ok(()));
         click_text(&ctx, &mut app, "Read playing tone");
         finish_action(&ctx, &mut app, &steps);
-        assert_eq!(app.podxt().live.playing_channel(), Some(actual));
+        assert_eq!(app.podxt().live.playing_channel(), Some(b));
     }
 }
 
 #[test]
-fn sidebar_ambiguous_edited_reply_stops_before_program_and_blocks_late_replies() {
+fn unproved_slot_stops_in_checked_fallback_when_the_playing_channel_is_unknown() {
+    let ctx = egui::Context::default();
     let (a, b) = recall_pair();
-    for problem in ["silent", "duplicate", "partial"] {
-        let ctx = egui::Context::default();
-        let saved_a = valid_dump("Saved 2A");
-        let (mut app, _, steps, _) = recall_fixture_with_observer(&ctx, &saved_a, &saved_a, true);
-        let mut reply = edited(0);
-        match problem {
-            "silent" => reply.1.clear(),
-            "duplicate" => reply.1.extend(edited(0).1),
-            _ => reply.1.extend([0xf0, 0, 1, 0x0c, 3, 0x24]),
-        }
-        expect_action(
-            &steps,
-            Some(b),
-            vec![identity(), recall_channel(a), reply],
-            || Ok(()),
-        );
+    let saved_a = valid_dump("Saved 2A");
+    let (mut app, _, steps, _) = recall_fixture_with_observer(&ctx, &saved_a, &saved_a, true);
+    app.podxt()
+        .live
+        .recall_observer
+        .as_ref()
+        .unwrap()
+        .listener
+        .observe(b);
+    expect_action(
+        &steps,
+        Some(b),
+        vec![
+            identity(),
+            (
+                PodxtRequest::QueryGlobal(podxt::Global::CurrentChannel),
+                vec![],
+            ),
+        ],
+        || Ok(()),
+    );
+    click_text(&ctx, &mut app, ROW_B);
+    finish_action(&ctx, &mut app, &steps);
+    let panel = &app.podxt().live;
+    assert_eq!(panel.playing_channel(), Some(a));
+    assert!(panel.editor.needs_refresh());
+}
 
-        click_text(&ctx, &mut app, ROW_B);
-        finish_action(&ctx, &mut app, &steps);
-        let panel = &app.podxt().live;
-        assert_eq!(panel.playing_channel(), Some(a));
-        assert!(panel.pending_reply_message().is_some());
-        assert!(panel.editor.needs_refresh());
-    }
+#[test]
+fn rapid_sidebar_clicks_each_send_one_program_in_click_order() {
+    let ctx = egui::Context::default();
+    let (a, b) = recall_pair();
+    let saved_a = valid_dump("Saved 2A");
+    let (mut app, _, steps, saved_b) = recall_fixture_with_observer(&ctx, &saved_a, &saved_a, true);
+    let log = EditorLog::attach(&ctx, &mut app);
+    let (validated, ready) = std::sync::mpsc::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    expect_action(&steps, Some(b), fast_requests(b), move || {
+        validated.send(()).unwrap();
+        wait.recv_timeout(Duration::from_secs(5)).unwrap();
+        Ok(())
+    });
+    expect_action(&steps, Some(a), fast_requests(a), || Ok(()));
+    expect_action(&steps, Some(b), fast_requests(b), || Ok(()));
+    click_text(&ctx, &mut app, ROW_B);
+    ready.recv_timeout(Duration::from_secs(5)).unwrap();
+    click_text(&ctx, &mut app, ROW_A);
+    click_text(&ctx, &mut app, ROW_B);
+    assert_eq!(app.podxt().live.playing_channel(), Some(a));
+    assert_eq!(app.podxt().live.recall_queue.len(), 2);
+    release.send(()).unwrap();
+    finish_action(&ctx, &mut app, &steps);
+    assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&saved_b));
+    let rows = log.read(&["Saved 2A", "Saved 2B"]);
+    assert_eq!(rows.iter().filter(|row| program_sent(row)).count(), 3);
 }

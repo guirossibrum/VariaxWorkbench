@@ -7,7 +7,7 @@ use crate::midi::Event;
 use crate::session::POLL;
 
 mod cached;
-pub use cached::{CachedRecall, try_cached_recall};
+pub use cached::{CachedRecall, send_cached_recall, try_cached_recall};
 
 #[derive(Clone, Debug)]
 pub struct EditorBuffer {
@@ -236,7 +236,8 @@ impl RecallComparison {
     }
 }
 
-fn same_recall_source(left: &EditBuffer, right: &EditBuffer) -> bool {
+/// Compare a known playing buffer with a saved slot for clean recall.
+pub fn same_recall_source(left: &EditBuffer, right: &EditBuffer) -> bool {
     // Match the clean-recall rules, including the opaque bytes. Changes in
     // proven live state or name padding alone cannot expire a decision.
     left.same_tone(right) && left.raw[23..39] == right.raw[23..39]

@@ -1,5 +1,6 @@
 mod diagnostics;
-use diagnostics::{ControlBatch, ControlChange, RecallLog};
+pub(super) use diagnostics::RecallLog;
+use diagnostics::{ControlBatch, ControlChange};
 use variax_workbench::session_log::{
     Disposition, Endpoint, Operation as SessionOperation, PodxtSyncEvidence as Evidence,
     PodxtSyncReason as Reason,
@@ -164,7 +165,7 @@ impl Action {
     }
 
     fn progress_label(self) -> Option<&'static str> {
-        (self != Self::Controls).then(|| self.label())
+        (!matches!(self, Self::Controls | Self::Recall(_))).then(|| self.label())
     }
 
     fn label(self) -> &'static str {
@@ -202,7 +203,6 @@ enum EditLog {
 
 struct EditWorker {
     action: Action,
-    cache_candidate: bool,
     device: Option<detection::DeviceKey>,
     stop: Arc<AtomicBool>,
     targets: Vec<LiveTarget>,
@@ -348,20 +348,17 @@ fn edit_on_session<'a>(
                             (bank.slot(current.channel), bank.slot(target))
                     {
                         let still_observed = || bank.observes_pair(current.channel, target);
-                        let attempt = track_reply(&job.reply_pending, |outstanding| {
-                            podxt::try_cached_recall(
-                                session,
-                                target,
-                                podxt::CachedRecall {
-                                    current,
-                                    source: &source.tone,
-                                    destination,
-                                    still_observed: &still_observed,
-                                },
-                                stopped,
-                                outstanding,
-                            )
-                        })?;
+                        let attempt = podxt::send_cached_recall(
+                            session,
+                            target,
+                            podxt::CachedRecall {
+                                current,
+                                source: &source.tone,
+                                destination,
+                                still_observed: &still_observed,
+                            },
+                            stopped,
+                        )?;
                         if let Some(buffer) = attempt {
                             selected_in_transaction.set(true);
                             return Ok(EditOutcome::CachedSelection {
@@ -518,29 +515,38 @@ fn ordered_edit(
             })
         })
     };
-    if retain || retain_read {
-        let retained_log = keep_recall_log;
-        let result = ingress.ordered.submit_retained(
+    use detection::ordered::AfterExchange;
+    if retain {
+        let result = ingress.ordered.submit_cached_recall(
+            &device.attachment,
+            policy,
+            log,
+            move |session, _| {
+                run(session).map(|result| {
+                    if let EditOutcome::CachedSelection { buffer, .. } = &result {
+                        let channel = buffer.channel.index() as u8;
+                        AfterExchange::RecallSent(result, channel)
+                    } else {
+                        AfterExchange::Release(result)
+                    }
+                })
+            },
+        );
+        if let (Some(log), Some(Ok(EditOutcome::CachedSelection { source, .. }))) =
+            (&keep_recall_log, &result)
+        {
+            log.sync(Some(*source), Reason::Sent, Evidence::RetainedRoute);
+        }
+        result
+    } else if retain_read {
+        ingress.ordered.submit_retained(
             &device.attachment,
             policy,
             log,
             Duration::ZERO,
             || false,
-            move |session, _| {
-                use detection::ordered::AfterExchange;
-                run(session).map(|result| match result {
-                    EditOutcome::CachedSelection { .. } => AfterExchange::Retain(result),
-                    EditOutcome::Buffer(_) if retain_read => AfterExchange::Retain(result),
-                    _ => AfterExchange::Release(result),
-                })
-            },
-        );
-        if let (Some(log), Some(Ok(EditOutcome::CachedSelection { source, .. }))) =
-            (&retained_log, &result)
-        {
-            log.sync(Some(*source), Reason::Verified, Evidence::RetainedRoute);
-        }
-        result
+            move |session, _| run(session).map(AfterExchange::Retain),
+        )
     } else {
         ingress.ordered.submit(&device.attachment, policy, log, run)
     }
@@ -1110,7 +1116,6 @@ impl LiveEditor {
             self.expire_recall_confirmation();
             return;
         }
-        let cache_candidate = matches!(recall_authorization, Some(RecallAuthorization::Cached(_)));
         let job = Arc::new(Job {
             recall_log: recall_log.clone(),
             command_log: command_log.clone(),
@@ -1190,7 +1195,6 @@ impl LiveEditor {
                 self.message = None;
                 self.worker = Some(EditWorker {
                     action,
-                    cache_candidate,
                     device: Some(device.clone()),
                     stop,
                     targets,
@@ -1313,7 +1317,7 @@ impl LiveEditor {
                     );
                 }
                 if let Some(log) = recall_log {
-                    log.sync(Some(source), Reason::Verified, Evidence::CachedSlot);
+                    log.sync(Some(source), Reason::Sent, Evidence::CachedSlot);
                     log.button(Disposition::Applied);
                     log.operation().finished(true);
                 }
@@ -2235,26 +2239,13 @@ impl LiveEditor {
     }
 
     pub(super) fn shows_read_progress(&self) -> bool {
-        self.worker.as_ref().is_some_and(|worker| {
-            !worker.cache_candidate && worker.action.progress_label().is_some()
-        })
+        self.progress_label().is_some()
     }
 
-    pub(super) fn show_cached_selection_cancel(&self, ui: &mut egui::Ui) {
-        if let Some(worker) = self.worker.as_ref().filter(|worker| worker.cache_candidate)
-            && ui
-                .add_enabled(
-                    !worker.stop.load(Ordering::Acquire),
-                    egui::Button::new("Cancel selection"),
-                )
-                .clicked()
-        {
-            if let Some(log) = &worker.recall_log {
-                log.operation()
-                    .podxt_action(PodxtAction::CancelChannelSwitch, Disposition::Cancelled);
-            }
-            worker.stop.store(true, Ordering::Release);
-        }
+    pub(super) fn recalling(&self) -> bool {
+        self.worker
+            .as_ref()
+            .is_some_and(|worker| matches!(worker.action, Action::Recall(_)))
     }
 
     pub(super) fn progress_label(&self) -> Option<&'static str> {

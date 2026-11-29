@@ -30,7 +30,8 @@ pub use live_edit::{
     RecallConfirmation, RecallControlDifference, RecallObservation, apply_staged_editor_buffer,
     check_editor_write, edit_editor_buffer, get_editor_buffer, get_editor_buffer_tracking_reply,
     playing_channel, recall_editor_channel, recall_live_channel, recall_live_channel_checked,
-    recall_live_channel_observed, recall_live_channel_with_draft, try_cached_recall,
+    recall_live_channel_observed, recall_live_channel_with_draft, same_recall_source,
+    send_cached_recall, try_cached_recall,
 };
 pub use live_read::{
     ReadCommand, ReadUpdate, controller_notification, follow_action, follow_window,

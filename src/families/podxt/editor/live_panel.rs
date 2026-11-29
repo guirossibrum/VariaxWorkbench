@@ -27,6 +27,7 @@ use line6_devices::family::podxt::{
 use line6_devices::gate::{GatePolicy, Operation};
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 use line6_devices::session::{Link, Quiet, Session as MidiSession};
+use std::collections::VecDeque;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -42,6 +43,7 @@ pub(super) struct LivePanel {
     worker: Option<Worker>,
     tuner: tuner::Tuner,
     editor: edit::LiveEditor,
+    recall_queue: VecDeque<(Location, Option<edit::RecallLog>)>,
     follow: follow::Follow,
     save_ingress: Arc<detection::PodxtSaveIngress>,
     #[cfg(test)]
@@ -660,6 +662,7 @@ impl LivePanel {
     }
 
     pub(super) fn cancel(&mut self) {
+        self.cancel_queued_recalls();
         self.startup = None;
         self.resume_live = false;
         self.cancel_pending_follow();
@@ -968,6 +971,7 @@ impl LivePanel {
 
     fn poll_follow(&mut self, ctx: &egui::Context) {
         let eligible = self.live_editing
+            && self.recall_queue.is_empty()
             && !self.editor.awaiting_recall_confirmation()
             && self.device_ready()
             && !self.busy()
@@ -1048,6 +1052,12 @@ impl LivePanel {
             if self.startup != Some(Startup::Current) {
                 self.resume_live = false;
             }
+        }
+        if !self.busy()
+            && !self.editor.awaiting_recall_confirmation()
+            && let Some((slot, log)) = self.recall_queue.pop_front()
+        {
+            self.start_recall(slot, ctx, log);
         }
         let Some(worker) = &self.worker else {
             // The shell owns ToneBank admission and Retry. Keep the current
@@ -1332,10 +1342,24 @@ impl LivePanel {
             self.editor.recall_blocked(log.as_ref());
             self.message =
                 Some("Cancel the pending switch before selecting another channel.".into());
+        } else if self.editor.recalling() {
+            if let Some(log) = &log {
+                log.queued();
+            }
+            self.recall_queue.push_back((slot, log));
         } else if self.busy() {
             self.editor.recall_blocked(log.as_ref());
             self.message =
                 Some("Wait for the current PODxt operation, then select the channel again.".into());
+        } else {
+            self.start_recall(slot, ctx, log);
+        }
+    }
+
+    fn start_recall(&mut self, slot: Location, ctx: &egui::Context, log: Option<edit::RecallLog>) {
+        if !self.live_editing || !self.device_ready() {
+            self.editor.recall_blocked(log.as_ref());
+            self.cancel_queued_recalls();
         } else if let Some(device) = &self.device {
             self.message = None;
             self.follow.pause();
@@ -1343,8 +1367,21 @@ impl LivePanel {
                 .snapshot
                 .recall_bank
                 .as_ref()
+                .filter(|_| {
+                    self.editor.recall_ready()
+                        && self.editor.draft(slot).is_none()
+                        && self.linux_follow_due.is_none()
+                })
                 .and_then(|bank| bank.candidate(&self.save_ingress, &self.snapshot, slot));
             self.editor.recall_with_cache(slot, device, ctx, log, cache);
+        }
+    }
+
+    fn cancel_queued_recalls(&mut self) {
+        for (_, log) in self.recall_queue.drain(..) {
+            if let Some(log) = log {
+                log.cancel_queued();
+            }
         }
     }
 
@@ -1353,7 +1390,6 @@ impl LivePanel {
             return;
         }
         let idle = !self.busy();
-        self.editor.show_cached_selection_cancel(ui);
         if let Some(device) = &self.device {
             self.editor.show_recall_confirmation(ui, device, idle);
         }
@@ -1373,6 +1409,7 @@ impl LivePanel {
     }
 
     pub(super) fn enter_edit(&mut self) {
+        self.cancel_queued_recalls();
         self.resume_live = false;
         self.live_editing = false;
         self.live_since = None;

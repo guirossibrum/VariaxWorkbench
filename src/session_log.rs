@@ -557,6 +557,7 @@ pub enum PodxtSyncReason {
     Expired,
     RetainedDraft,
     Verified,
+    Sent,
     Failed,
     Superseded,
 }
@@ -1040,7 +1041,9 @@ impl Operation {
     ) {
         let severity = match reason {
             PodxtSyncReason::Requested => Severity::Trace,
-            PodxtSyncReason::Verified | PodxtSyncReason::RetainedDraft => Severity::Info,
+            PodxtSyncReason::Verified | PodxtSyncReason::Sent | PodxtSyncReason::RetainedDraft => {
+                Severity::Info
+            }
             PodxtSyncReason::Failed => Severity::Error,
             _ => Severity::Debug,
         };

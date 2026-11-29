@@ -107,8 +107,14 @@ impl Bank {
     ) -> Option<Arc<Self>> {
         snapshot.complete_tone_bank()?;
         let source = snapshot.channel?;
-        (source != target
-            && Arc::ptr_eq(ingress, &self.ingress)
+        let playing = snapshot.tone.as_ref()?;
+        if !self
+            .slot(source)
+            .is_some_and(|stored| podxt::same_recall_source(playing, &stored.tone))
+        {
+            return None;
+        }
+        (Arc::ptr_eq(ingress, &self.ingress)
             && [source, target].into_iter().all(|slot| {
                 self.slot(slot).is_some_and(|stored| {
                     snapshot.library.get(&slot.address()) == Some(&stored.tone)

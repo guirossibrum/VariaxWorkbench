@@ -3,12 +3,17 @@
 use super::AttachmentKey;
 use super::notice::{self, Notice, PodxtProgram, SaveListener};
 use line6_devices::{
+    family::podxt::{
+        LIVE_STATE_CCS, controller_notification,
+        diagnostic::{Observation as PodxtFact, RecallPhase},
+    },
     gate::{GatePolicy, Operation},
     midi::{Event, ReceiveObserver},
-    session::{Link, Quiet, Session},
+    session::{Link, Observation, Outcome, Quiet, ReplyKind, RouteClass, Session, Stage},
 };
 use std::{
     cell::{Cell, RefCell},
+    collections::VecDeque,
     sync::{
         Mutex,
         atomic::{AtomicBool, Ordering},
@@ -25,11 +30,22 @@ use variax_workbench::session_log::{
 
 type MidiSession<'a, 'link> = Session<'a, &'link mut dyn Link>;
 type Complete = Box<dyn FnOnce(CompletionBoundary)>;
-type Run =
-    Box<dyn FnOnce(Option<(&mut MidiSession<'_, '_>, &SaveListener)>) -> (Complete, bool) + Send>;
+type Run = Box<
+    dyn FnOnce(
+            Option<(&mut MidiSession<'_, '_>, &SaveListener)>,
+        ) -> (Complete, bool, Option<RecallEcho>)
+        + Send,
+>;
+
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum InputMode {
+    Released,
+    Retained,
+    Recall,
+}
 
 struct Work {
-    monitor_input: bool,
+    input: InputMode,
     run: Run,
 }
 
@@ -38,6 +54,7 @@ type WorkResult<T> = mpsc::Receiver<Option<Result<T, String>>>;
 
 pub(in crate::editor) enum AfterExchange<T> {
     Retain(T),
+    RecallSent(T, u8),
     Release(T),
 }
 
@@ -65,7 +82,7 @@ impl Dispatch {
         log: Option<variax_workbench::session_log::Operation>,
         run: impl FnOnce(&mut MidiSession<'_, '_>) -> Result<T, String> + Send + 'static,
     ) -> Option<Result<T, String>> {
-        let (work, receive) = Self::work(false, policy, log.clone(), |session, _| {
+        let (work, receive) = Self::work(InputMode::Released, policy, log.clone(), |session, _| {
             run(session).map(AfterExchange::Release)
         });
         self.send_and_receive(
@@ -91,7 +108,7 @@ impl Dispatch {
         + Send
         + 'static,
     ) -> Option<Result<T, String>> {
-        let (work, receive) = Self::work(true, policy, log.clone(), run);
+        let (work, receive) = Self::work(InputMode::Retained, policy, log.clone(), run);
         self.send_and_receive(
             attachment,
             work,
@@ -102,8 +119,30 @@ impl Dispatch {
         )
     }
 
+    /// The existing receiver can send one local selection without a MIDI
+    /// catch-up read. Native attachment and loss checks still apply.
+    pub(in crate::editor) fn submit_cached_recall<T: Send + 'static>(
+        &self,
+        attachment: &AttachmentKey,
+        policy: impl GatePolicy + Send + 'static,
+        log: Option<TraceOperation>,
+        run: impl FnOnce(&mut MidiSession<'_, '_>, &SaveListener) -> Result<AfterExchange<T>, String>
+        + Send
+        + 'static,
+    ) -> Option<Result<T, String>> {
+        let (work, receive) = Self::work(InputMode::Recall, policy, log.clone(), run);
+        self.send_and_receive(
+            attachment,
+            work,
+            receive,
+            Duration::ZERO,
+            || false,
+            log.as_ref(),
+        )
+    }
+
     fn work<T: Send + 'static>(
-        monitor_input: bool,
+        input: InputMode,
         policy: impl GatePolicy + Send + 'static,
         log: Option<variax_workbench::session_log::Operation>,
         run: impl FnOnce(&mut MidiSession<'_, '_>, &SaveListener) -> Result<AfterExchange<T>, String>
@@ -120,10 +159,22 @@ impl Dispatch {
                         operation.as_mut().map_or(&mut quiet, |log| log);
                     session.exchange(&Foreground(policy), logger, |exchange| run(exchange, saves))
                 });
-                let retain = matches!(&outcome, Some(Ok(AfterExchange::Retain(_))));
+                let echo = match &outcome {
+                    Some(Ok(AfterExchange::RecallSent(_, target))) => Some(RecallEcho {
+                        target: *target,
+                        log: log.clone(),
+                        sent: Instant::now(),
+                        program_seen: false,
+                    }),
+                    _ => None,
+                };
+                let retain =
+                    matches!(&outcome, Some(Ok(AfterExchange::Retain(_)))) || echo.is_some();
                 let outcome = outcome.map(|result| {
                     result.map(|after| match after {
-                        AfterExchange::Retain(value) | AfterExchange::Release(value) => value,
+                        AfterExchange::Retain(value)
+                        | AfterExchange::RecallSent(value, _)
+                        | AfterExchange::Release(value) => value,
                     })
                 });
                 let complete: Complete = Box::new(move |boundary| {
@@ -147,10 +198,10 @@ impl Dispatch {
                     };
                     let _ = result.send(outcome);
                 });
-                (complete, retain)
+                (complete, retain, echo)
             },
         );
-        (Work { monitor_input, run }, receive)
+        (Work { input, run }, receive)
     }
 
     fn send_and_receive<T>(
@@ -338,21 +389,92 @@ impl<P: GatePolicy> GatePolicy for Foreground<P> {
     }
 }
 
+struct RecallEcho {
+    target: u8,
+    log: Option<TraceOperation>,
+    sent: Instant,
+    program_seen: bool,
+}
+
+impl RecallEcho {
+    // The existing passive receiver remains in charge. This only bounds
+    // attribution and never schedules a poll, sleep, or read-back.
+    const WINDOW: Duration = Duration::from_millis(150);
+
+    fn record(&self, route: RouteClass, phase: RecallPhase, reply: ReplyKind) {
+        if let Some(log) = &self.log {
+            log.transport(Observation {
+                stage: Stage::Podxt(PodxtFact::RecallPhase { phase }),
+                request: None,
+                outcome: Outcome::Reply,
+                duration: Some(self.sent.elapsed()),
+                route,
+                request_kind: None,
+                reply_kind: Some(reply),
+                sequence: None,
+            });
+        }
+    }
+}
+
 struct Observe<'a> {
     saves: &'a SaveListener,
     dispatch: &'a Dispatch,
     passive: Cell<bool>,
+    route: RouteClass,
+    echoes: RefCell<VecDeque<RecallEcho>>,
     forward_presence: Option<(&'a AttachmentKey, &'a dyn Fn(Notice))>,
     presence: RefCell<Vec<Notice>>,
+}
+
+impl Observe<'_> {
+    fn program_echo(&self, channel: u8) -> bool {
+        let mut echoes = self.echoes.borrow_mut();
+        echoes.retain(|echo| echo.sent.elapsed() <= RecallEcho::WINDOW);
+        let Some(echo) = echoes
+            .iter_mut()
+            .find(|echo| echo.target == channel && !echo.program_seen)
+        else {
+            return false;
+        };
+        echo.program_seen = true;
+        echo.record(
+            self.route,
+            RecallPhase::ProgramEcho,
+            ReplyKind::ProgramChange,
+        );
+        true
+    }
+
+    fn controller_echo(&self, event: &Event) {
+        if !controller_notification(event).is_some_and(|(cc, _)| LIVE_STATE_CCS.contains(&cc)) {
+            return;
+        }
+        let mut echoes = self.echoes.borrow_mut();
+        echoes.retain(|echo| echo.sent.elapsed() <= RecallEcho::WINDOW);
+        if let Some(index) = echoes.iter().rposition(|echo| echo.program_seen)
+            && let Some(echo) = echoes.remove(index)
+        {
+            echo.record(
+                self.route,
+                RecallPhase::ControllerEcho,
+                ReplyKind::Controller,
+            );
+        }
+    }
 }
 
 impl ReceiveObserver for Observe<'_> {
     fn event(&self, event: &Event) {
         self.saves.event(event);
+        if self.passive.get() {
+            self.controller_echo(event);
+        }
         match event {
             Event::Short(message) if self.passive.get() => {
                 if let [status, channel] = message.as_slice()
                     && status & 0xf0 == 0xc0
+                    && !self.program_echo(*channel)
                 {
                     self.dispatch.publish_program(
                         PodxtProgram {
@@ -565,6 +687,8 @@ impl Receiver<'_> {
             saves: self.saves,
             dispatch: self.dispatch,
             passive: Cell::new(true),
+            route: link.route_class(),
+            echoes: RefCell::default(),
             forward_presence: forward_presence.map(|callback| (self.attachment, callback)),
             presence: RefCell::default(),
         };
@@ -590,19 +714,29 @@ impl Receiver<'_> {
                     || stopping()
                     || !self.saves.covers_stream()
                     || self.pending_reply.load(Ordering::Acquire)
-                    || work.monitor_input && session.monitor_receive_continuity().is_err()
+                    || work.input != InputMode::Released
+                        && session.monitor_receive_continuity().is_err()
                 {
                     session.receive_gap();
                     break (Some((work.run)(None).0), admission);
                 }
-                if work.monitor_input
+                if work.input == InputMode::Retained
                     && let Err(error) = self.check_pending_interrupts(&mut session, false)
                 {
                     session.receive_gap();
                     break (Some((work.run)(None).0), Err(error));
                 }
                 observe.passive.set(false);
-                let (complete, retain) = (work.run)(Some((&mut session, self.saves)));
+                let (complete, retain, echo) = (work.run)(Some((&mut session, self.saves)));
+                let sent_recall = echo.is_some();
+                if let Some(echo) = echo {
+                    let mut echoes = observe.echoes.borrow_mut();
+                    echoes.retain(|prior| prior.sent.elapsed() <= RecallEcho::WINDOW);
+                    if echoes.len() == 8 {
+                        echoes.pop_front();
+                    }
+                    echoes.push_back(echo);
+                }
                 // A revoked attachment cannot publish an otherwise good result.
                 let continuity = if cancelled() || !self.saves.is_current() {
                     Err("The shared PODxt attachment was revoked.".into())
@@ -612,7 +746,9 @@ impl Receiver<'_> {
                 if !retain || continuity.is_err() {
                     break (Some(complete), continuity);
                 }
-                if let Err(error) = self.check_pending_interrupts(&mut session, true) {
+                if !sent_recall
+                    && let Err(error) = self.check_pending_interrupts(&mut session, true)
+                {
                     session.receive_gap();
                     break (Some(complete), Err(error));
                 }
