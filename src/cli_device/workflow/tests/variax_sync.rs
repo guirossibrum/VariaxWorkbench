@@ -4,7 +4,7 @@ use crate::{
     cli_device::variax_sync::parse,
     document::EditorDocument,
     preset::PresetFile,
-    variax_device_sync::{Action, StoreImages, decode_model},
+    variax_device_sync::{Action, decode_model},
 };
 use line6_devices::family::variax::{
     Preset,
@@ -41,13 +41,9 @@ fn encode(bytes: &[u8]) -> impl Iterator<Item = u8> {
 }
 
 fn read_script(script: &mut Vec<Exchange>, preset: Preset, image: &Image) {
-    script.extend([
-        (BRIDGE_ON.into(), None),
-        (command(&[0x2a, 1]), None),
-        (vec![0xc0, preset.program_number()], None),
-    ]);
-    for start in (0..1092usize).step_by(32) {
-        let count = (1092 - start).min(32);
+    script.push((vec![0xc0, preset.program_number()], None));
+    for start in [851usize, 883] {
+        let count = 32;
         let request = command(&[
             0x3c,
             (count & 15) as u8,
@@ -68,20 +64,29 @@ fn read_script(script: &mut Vec<Exchange>, preset: Preset, image: &Image) {
         reply.push(0xf7);
         script.push((request, Some(reply)));
     }
-    script.extend([(command(&[0x2a, 0]), None), (BRIDGE_OFF.into(), None)]);
+}
+
+fn wrapped(script: &mut Vec<Exchange>, payload: &[u8]) {
+    script.extend([
+        (HEADER.into(), None),
+        (payload.into(), None),
+        (vec![0xf7], None),
+    ]);
+}
+
+fn enter_block(script: &mut Vec<Exchange>) {
+    script.push((BRIDGE_ON.into(), None));
+    wrapped(script, &[0x2a, 1]);
+    wrapped(script, &[0x4c, 1]);
+}
+
+fn leave_block(script: &mut Vec<Exchange>) {
+    wrapped(script, &[0x4c, 0]);
+    wrapped(script, &[0x2a, 0]);
+    script.push((BRIDGE_OFF.into(), None));
 }
 
 fn store_script(script: &mut Vec<Exchange>, preset: Preset, candidate: &Image, ack: bool) {
-    script.push((BRIDGE_ON.into(), None));
-    let mut wrapped = |payload: &[u8], reply: Option<Vec<u8>>| {
-        script.extend([
-            (HEADER.into(), None),
-            (payload.into(), None),
-            (vec![0xf7], reply),
-        ]);
-    };
-    wrapped(&[0x2a, 1], None);
-    wrapped(&[0x4c, 1], None);
     let mut upload = vec![0x43, 4, 4, 4, 0, 0, 0];
     upload.extend(encode(candidate));
     script.extend(
@@ -100,14 +105,6 @@ fn store_script(script: &mut Vec<Exchange>, preset: Preset, candidate: &Image, a
             ack.then(|| vec![0xf0, 0, 1, 0x0c, 7, 4, 0x71, 0xf7]),
         ),
     ]);
-    for payload in [[0x4c, 0], [0x2a, 0]] {
-        script.extend([
-            (HEADER.into(), None),
-            (payload.into(), None),
-            (vec![0xf7], None),
-        ]);
-    }
-    script.push((BRIDGE_OFF.into(), None));
 }
 
 fn request(command: W, temp: &FilePath, args: &[&str]) -> crate::cli_device::variax_sync::Request {
@@ -153,10 +150,7 @@ fn prepared_stores(request: &crate::cli_device::variax_sync::Request) -> Prepare
                     usize::from(target.position.slot()),
                 );
                 baselines.push((bank, slot, decode_model(&backup).unwrap()));
-                StoreImages {
-                    backup,
-                    candidate: image(target.model.name(), 2),
-                }
+                image(target.model.name(), 2)
             })
             .collect(),
     );
@@ -173,30 +167,24 @@ fn trace() -> Trace {
 
 fn operation_script(prepared: &Prepared, ack: &[bool]) -> Vec<Exchange> {
     let mut script = Vec::new();
+    enter_block(&mut script);
     for ((target, images), &ack) in prepared
         .targets
         .iter()
         .zip(prepared.stores.as_ref().unwrap())
         .zip(ack)
     {
-        read_script(&mut script, target.position, &images.backup);
-        let mut store = Vec::new();
-        store_script(&mut store, target.position, &images.candidate, ack);
-        script.extend(store);
+        store_script(&mut script, target.position, images, ack);
         if !ack {
             break;
         }
-        read_script(
-            &mut script,
-            target.position,
-            &procedures::expected_stored_image(&images.candidate),
-        );
     }
+    leave_block(&mut script);
     script
 }
 
 #[test]
-fn write_selected_and_multi_slot_sync_verify_full_read_back() {
+fn write_selected_and_multi_slot_sync_only_wait_for_acks() {
     let tmp = tempfile::tempdir().unwrap();
     for (command, args, expected) in [
         (
@@ -289,7 +277,7 @@ fn silent_store_keeps_pending_slots_and_warning_even_if_release_fails() {
                 State::SlotStateUnknown
             }
         );
-        assert!(fake.pauses.borrow().contains(&Duration::from_secs(120)));
+        assert!(!fake.pauses.borrow().contains(&Duration::from_secs(120)));
     }
 }
 
@@ -303,7 +291,9 @@ fn read_unmodified_and_revert_save_only_verified_models_to_a_new_copy() {
             &["--slot", "2", "1", "--yes", "--confirm"],
         );
         let mut script = Vec::new();
+        enter_block(&mut script);
         read_script(&mut script, request.slots[0], &image("Original", 1));
+        leave_block(&mut script);
         let fake = Fake {
             guitar_script: RefCell::new(Some(script)),
             ..Default::default()

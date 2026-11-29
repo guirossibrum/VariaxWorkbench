@@ -11,10 +11,11 @@ use line6_devices::{
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(test)]
-use variax_workbench::variax_device_sync::{Report, StoreImages, Target, sync_on};
+use variax_workbench::variax_device_sync::{Report, Target, sync_on};
 #[cfg(any(target_os = "linux", test))]
 use {
-    line6_devices::family::variax::procedures, variax_workbench::variax_device_sync::decode_model,
+    line6_devices::family::variax::procedures,
+    variax_workbench::variax_device_sync::model_from_metadata,
 };
 
 #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
@@ -59,10 +60,9 @@ fn program_native(
 fn get_on<L: line6_devices::session::Link>(
     session: &mut Session<L>,
     cancel: &AtomicBool,
-) -> Result<(PresetFile, Image), String> {
-    let words = procedures::read_buffer(session, || cancel.load(Ordering::Relaxed), |_| Ok(()))?;
-    let image = procedures::pack(&words);
-    Ok((decode_model(&image)?, image))
+) -> Result<PresetFile, String> {
+    let metadata = procedures::read_editor_buffer(session, || cancel.load(Ordering::Relaxed))?;
+    model_from_metadata(metadata)
 }
 
 #[cfg(all(target_os = "linux", not(test)))]
@@ -254,11 +254,7 @@ mod linux {
             program_native(attachment, preset, cancel)
         }
 
-        fn get(
-            &self,
-            attachment: &Attachment,
-            cancel: &AtomicBool,
-        ) -> Result<(PresetFile, Image), String> {
+        fn get(&self, attachment: &Attachment, cancel: &AtomicBool) -> Result<PresetFile, String> {
             session(attachment, cancel, Mode::BufferRead, |session| {
                 get_on(session, cancel)
             })
@@ -307,7 +303,7 @@ impl EditBufferDevice for EditorDevice {
         Err("Variax working-buffer edits are unavailable on macOS.".into())
     }
 
-    fn get(&self, _: &Attachment, _: &AtomicBool) -> Result<(PresetFile, Image), String> {
+    fn get(&self, _: &Attachment, _: &AtomicBool) -> Result<PresetFile, String> {
         Err("Variax working-buffer reads are unavailable on macOS.".into())
     }
 }

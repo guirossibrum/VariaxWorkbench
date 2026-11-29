@@ -68,7 +68,7 @@ impl EditBufferDevice for Wire {
         panic!("clean preset must not upload an edit buffer")
     }
 
-    fn get(&self, _: &Attachment, _: &AtomicBool) -> Result<(PresetFile, Image), String> {
+    fn get(&self, _: &Attachment, _: &AtomicBool) -> Result<PresetFile, String> {
         panic!("clean preset must not fetch an edit buffer")
     }
 }

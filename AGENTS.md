@@ -165,14 +165,16 @@ This approval covers that read only.
 
 **Editor sends and stores (owner decision 2026-11-25, after the #238 ladder and
 listen-list passed).** The Variax editor may send programs to the guitar's
-working buffer for live editing (#204) and store presets through Write to
-device, Read unmodified from device, Copy/Paste and Sync, copied from Workbench
-1.75 (#205). It must use the shared verified procedures (#245): full upload or
-difference messages for live edits; for stores 0x43, 100 ms, 61, one 0x71 wait,
-a full read-back, no automatic resend, and the silent-timeout stop. Each path
-stays behind its own compile-time switch, closed until its first owner-run test
-on the rig (first live edit, first Write to device, first Sync) passes with the
-owner's approval.
+working buffer for live editing (#204). Write to device and Sync can store
+presets. Read unmodified reloads stored settings, and Copy/Paste changes the
+editor model and can audition the working buffer (#205). Live edits use the
+original full upload or difference messages.
+Workbench 1.75 `L6VariaxPatchManager.SendDevicePatch` calls
+`SendDeviceEditBuffer` (0x43), sleeps 100 ms, sends 0x61 and calls
+`WaitForAck` once for 0x71 with a 15 s timeout. On timeout it throws and
+stops the task without resending. The editor performs no store read-back.
+Each send path stays behind its own compile-time switch, closed until its
+first owner-run test on the rig passes with the owner's approval.
 
 **Rig Check real runs (owner decision 2026-11-25, #267).** Every Rig Check
 device and guided step may be enabled for real runs, including the live and
@@ -299,6 +301,13 @@ differ, including link identity and checked release. Preset/channel selection fo
 before the selected preset or channel is painted (#386). Any functional
 departure needs an explicit owner decision. Review the
 [original parity audit](docs/original-parity-audit.md) before releasing 1.0.
+
+**Editor backups and read-backs (owner decision 2026-11-29, #405).**
+Perform exactly the backups, global and pack queries, and read-backs each
+original performs for the same editor action. Keep extended checks in the
+owner-run Rig Check, Device Check, probes and CLI test commands whose test
+cards call for them. Identity, checked release and the rig lease still apply.
+
 Existing hardware gates and owner-run approvals apply. Releases after 1.0 may
 add features and improvements.
 

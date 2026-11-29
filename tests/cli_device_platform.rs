@@ -4,7 +4,7 @@ const DEVICE_SYNC: &str = include_str!("../src/families/variax/device_sync.rs");
 #[test]
 fn variax_edit_buffer_download_matches_the_decoder_cfg() {
     let (before_export, exports) = DEVICE_SYNC.split_once("pub use procedure::{").unwrap();
-    assert!(exports.contains("decode_model"));
+    assert!(exports.contains("model_from_metadata"));
     let decoder_cfg = before_export.trim_end().lines().last().unwrap();
     assert_eq!(
         decoder_cfg,
@@ -15,7 +15,7 @@ fn variax_edit_buffer_download_matches_the_decoder_cfg() {
         .split_once(&format!("{decoder_cfg}\nfn read_edit_buffer<"))
         .expect("the edit-buffer reader needs the decoder's cfg");
     let (body, _) = function.split_once("\n}").unwrap();
-    let decoder = "variax_device_sync::decode_model";
+    let decoder = "variax_device_sync::model_from_metadata";
     assert!(body.contains(decoder));
     assert_eq!(DOWNLOADS.matches(decoder).count(), 1);
 

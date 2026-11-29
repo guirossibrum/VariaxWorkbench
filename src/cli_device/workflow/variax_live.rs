@@ -139,7 +139,7 @@ fn run<B: Backend>(
                 let mut log = trace.clone();
                 let mut session = Session::new(link, &BufferWrite, &mut log);
                 session.log_packets = false;
-                send_verified(&mut session, &program, previous.as_ref(), &stopping)
+                send_buffer(&mut session, &program, previous.as_ref(), &stopping)
             })
         })?;
         if stopping() {
@@ -151,7 +151,7 @@ fn run<B: Backend>(
             model: model.clone(),
             image: Box::new(image),
         });
-        Ok("Guitar working buffer verified. Document changes still require a save.\n".into())
+        Ok("Sent the guitar working buffer. Document changes still require a save.\n".into())
     })();
     let disposition = match &result {
         Ok(_) => Disposition::Applied,
@@ -165,7 +165,7 @@ fn run<B: Backend>(
     result.map_err(|failure| failure.detail)
 }
 
-fn send_verified<L: Link>(
+fn send_buffer<L: Link>(
     session: &mut Session<L>,
     program: &PreparedSend,
     previous: Option<&Previous>,
@@ -203,7 +203,7 @@ fn send_verified<L: Link>(
 fn stopped() -> Failure {
     Failure {
         state: State::Cancelled,
-        detail: "Guitar operation stopped. The active model was not verified.".into(),
+        detail: "Guitar operation stopped. The active model could not be confirmed.".into(),
     }
 }
 

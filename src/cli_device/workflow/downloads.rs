@@ -667,9 +667,8 @@ fn read_edit_buffer<L: Link>(
 ) -> Result<Download, Failure> {
     use variax::procedures;
     procedures::identify(session).map_err(incomplete)?;
-    let words = procedures::read_buffer(session, stopping, |_| Ok(())).map_err(incomplete)?;
-    let model =
-        crate::variax_device_sync::decode_model(&procedures::pack(&words)).map_err(incomplete)?;
+    let metadata = procedures::read_editor_buffer(session, stopping).map_err(incomplete)?;
+    let model = crate::variax_device_sync::model_from_metadata(metadata).map_err(incomplete)?;
     entry();
     Ok(Download {
         family: DeviceFamily::VariaxWorkbench,

@@ -26,7 +26,7 @@ use variax_workbench::{
 };
 
 /// Operations hold the rig lock and finish the USB session before returning.
-/// Working-buffer sends verify the result. Preset selection reports the
+/// Working-buffer sends retain the transmitted image for subsequent differences. Preset selection reports the
 /// Program Change transfer and checked release separately.
 pub(super) trait EditBufferDevice: Send + Sync {
     fn send(
@@ -48,11 +48,7 @@ pub(super) trait EditBufferDevice: Send + Sync {
         true
     }
 
-    fn get(
-        &self,
-        attachment: &Attachment,
-        cancel: &AtomicBool,
-    ) -> Result<(PresetFile, Image), String>;
+    fn get(&self, attachment: &Attachment, cancel: &AtomicBool) -> Result<PresetFile, String>;
 }
 
 pub(super) struct ProgramSend {
@@ -70,9 +66,9 @@ enum Request {
 }
 
 enum Reply {
-    Verified(Box<Image>),
+    Sent(Box<Image>),
     Program(ProgramSend),
-    Current(PresetFile, Box<Image>),
+    Current(PresetFile),
 }
 
 #[derive(Clone)]
@@ -163,7 +159,7 @@ pub(super) struct LiveEdit {
     enabled: bool,
     generation: u64,
     seen: Option<Model>,
-    verified: Option<(Model, Box<Image>)>,
+    sent: Option<(Model, Box<Image>)>,
     selections: VecDeque<Selection>,
     queued: Option<QueuedEdit>,
     edit_trace: Option<Operation>,
@@ -240,11 +236,7 @@ impl LiveEdit {
         }
         self.seen = None;
         self.discard_queue();
-        self.verified = None;
-    }
-
-    pub(super) fn document_generation(&self) -> u64 {
-        self.generation
+        self.sent = None;
     }
 
     fn discard_selections(&mut self) {
@@ -265,7 +257,7 @@ impl LiveEdit {
         self.discard_selections();
         self.seen = None;
         self.discard_queue();
-        self.verified = None;
+        self.sent = None;
         if let Some(work) = &self.worker {
             work.cancel.store(true, Ordering::Relaxed);
         }
@@ -388,7 +380,7 @@ impl LiveEdit {
             Action::Program(preset) => Request::Program(preset),
             _ => {
                 let target = model.as_ref().ok_or("Select a Variax model first.")?;
-                let previous = self.verified.as_ref().and_then(|(before, image)| {
+                let previous = self.sent.as_ref().and_then(|(before, image)| {
                     (matches!(action, Action::Automatic) && before.same_location(target))
                         .then(|| Previous::new(image.clone(), &before.preset, &target.preset))
                 });
@@ -417,13 +409,13 @@ impl LiveEdit {
                         match request {
                             Request::Send { model, previous } => device
                                 .send(&attachment, &model, previous.as_ref(), &worker_cancel)
-                                .map(|image| Reply::Verified(Box::new(image))),
+                                .map(|image| Reply::Sent(Box::new(image))),
                             Request::Program(preset) => device
                                 .program(&attachment, preset, &worker_cancel)
                                 .map(Reply::Program),
-                            Request::Get => device
-                                .get(&attachment, &worker_cancel)
-                                .map(|(preset, image)| Reply::Current(preset, Box::new(image))),
+                            Request::Get => {
+                                device.get(&attachment, &worker_cancel).map(Reply::Current)
+                            }
                         }
                     })
                 })
@@ -468,7 +460,7 @@ impl VariaxEditor {
     pub(super) fn live_selection_followed(&mut self) {
         self.live_edit.seen = self.live_model();
         self.live_edit.discard_queue();
-        self.live_edit.verified = None;
+        self.live_edit.sent = None;
     }
 
     /// Returns true when the UI must wait for a device result before selecting.
@@ -618,7 +610,7 @@ impl VariaxEditor {
     }
 
     fn selection_failed(&mut self, error: String) {
-        self.live_edit.verified = None;
+        self.live_edit.sent = None;
         self.status = "Guitar preset switch failed. The editor kept its current preset.".into();
         self.error = Some(error);
     }
@@ -790,7 +782,7 @@ impl VariaxEditor {
             cancel: Arc::new(AtomicBool::new(false)),
             thread: std::thread::spawn(move || {
                 let _ = wait.recv();
-                Ok(Reply::Verified(Box::new(
+                Ok(Reply::Sent(Box::new(
                     [0; line6_devices::family::variax::procedures::PROGRAM_BYTES],
                 )))
             }),
@@ -871,9 +863,9 @@ impl VariaxEditor {
                 self.live_edit.queued.take().expect("ready update");
             if !self
                 .live_edit
-                .verified
+                .sent
                 .as_ref()
-                .is_some_and(|(verified, _)| verified.same(&model))
+                .is_some_and(|(sent, _)| sent.same(&model))
             {
                 self.start_edit_buffer_with(Action::Automatic, Some(model), trace);
             } else {
@@ -907,7 +899,7 @@ impl VariaxEditor {
             );
             self.status = match work.action {
                 Action::Get => "Guitar working-buffer read stopped.",
-                _ => "Guitar operation stopped. The active model was not verified.",
+                _ => "Guitar operation stopped. The active model could not be confirmed.",
             }
             .into();
             self.error = result.err();
@@ -916,7 +908,7 @@ impl VariaxEditor {
         if let Some(selection) = work.selection {
             let (result, release) = match result {
                 Ok(Reply::Program(program)) => (program.send.map(|()| None), program.release),
-                Ok(Reply::Verified(image)) => (Ok(Some(image)), Ok(())),
+                Ok(Reply::Sent(image)) => (Ok(Some(image)), Ok(())),
                 Ok(Reply::Current(..)) => {
                     (Err("Unexpected Variax selection result.".into()), Ok(()))
                 }
@@ -926,8 +918,8 @@ impl VariaxEditor {
                 Ok(image) => {
                     record(&work.trace, work.action, Disposition::Applied);
                     self.status = if let Some(image) = image {
-                        self.live_edit.verified = work.model.map(|model| (model, image));
-                        "Guitar working buffer verified."
+                        self.live_edit.sent = work.model.map(|model| (model, image));
+                        "Sent the guitar working buffer."
                     } else {
                         "Guitar preset selected."
                     }
@@ -949,14 +941,14 @@ impl VariaxEditor {
             return;
         }
         match (work.action, result) {
-            (Action::Automatic | Action::Send, Ok(Reply::Verified(image))) => {
+            (Action::Automatic | Action::Send, Ok(Reply::Sent(image))) => {
                 record(&work.trace, work.action, Disposition::Applied);
-                self.live_edit.verified = work.model.map(|model| (model, image));
+                self.live_edit.sent = work.model.map(|model| (model, image));
                 if matches!(work.action, Action::Send) {
-                    self.status = "Guitar working buffer verified.".into();
+                    self.status = "Sent the guitar working buffer.".into();
                 }
             }
-            (Action::Get, Ok(Reply::Current(preset, image))) if preset.is_legacy_electric() => {
+            (Action::Get, Ok(Reply::Current(preset))) if preset.is_legacy_electric() => {
                 let current = self.live_model();
                 let unchanged = match (&work.model, current.as_ref()) {
                     (Some(before), Some(after)) => before.same(after),
@@ -977,7 +969,7 @@ impl VariaxEditor {
                 );
                 let model = self.live_model();
                 self.live_edit.seen = model.clone();
-                self.live_edit.verified = model.map(|model| (model, image));
+                self.live_edit.sent = None;
                 self.status = "Read the guitar working buffer.".into();
             }
             (_, result) => {
@@ -1063,14 +1055,10 @@ mod tests {
             })
         }
 
-        fn get(
-            &self,
-            attachment: &Attachment,
-            _: &AtomicBool,
-        ) -> Result<(PresetFile, Image), String> {
+        fn get(&self, attachment: &Attachment, _: &AtomicBool) -> Result<PresetFile, String> {
             assert!(attachment == &self.attachment);
             self.calls.lock().unwrap().push(Call::Get);
-            Ok((self.result.clone(), fake_image(self.result.name())))
+            Ok(self.result.clone())
         }
     }
 
@@ -1111,7 +1099,7 @@ mod tests {
     }
 
     #[test]
-    fn normal_slider_coalesces_into_one_verified_difference_with_the_edit_operation() {
+    fn normal_slider_coalesces_into_one_difference_with_the_edit_operation() {
         use super::super::{
             PICKUP1, diagnostics::TestCapture, procedure_device::tests::CheckedWireDevice,
             value_format::ValueFormat,
@@ -1208,21 +1196,23 @@ mod tests {
         );
 
         let (_, records) = capture.finish();
-        let assert_wire =
-            |operation: &serde_json::Value| {
-                let transport: Vec<_> = records
+        let assert_wire = |operation: &serde_json::Value, reads| {
+            let transport: Vec<_> = records
+                .iter()
+                .filter(|r| &r["operation"] == operation && r["category"] == "transport")
+                .collect();
+            assert!(
+                transport
                     .iter()
-                    .filter(|r| &r["operation"] == operation && r["category"] == "transport")
-                    .collect();
-                assert!(
-                    transport
-                        .iter()
-                        .any(|r| r["observation"]["stage"] == "Send"),
-                    "{transport:?}"
-                );
-                assert!(transport.iter().any(|r| r["observation"]["stage"] == "Poll"
-                    && r["observation"]["outcome"] == "Packet"));
-            };
+                    .any(|r| r["observation"]["stage"] == "Send"),
+                "{transport:?}"
+            );
+            assert_eq!(
+                transport.iter().any(|r| r["observation"]["stage"] == "Poll"
+                    && r["observation"]["outcome"] == "Packet"),
+                reads,
+            );
+        };
         for command in ["send_edit_buffer", "get_edit_buffer", "live_edit_update"] {
             let rows: Vec<_> = records
                 .iter()
@@ -1245,7 +1235,7 @@ mod tests {
                 rows.iter()
                     .any(|r| &r["operation"] == operation && r["disposition"] == "accepted")
             );
-            assert_wire(operation);
+            assert_wire(operation, command == "get_edit_buffer");
             if command == "live_edit_update" {
                 for stage in ["queue", "coalesce", "dispatch"] {
                     assert!(
@@ -1644,7 +1634,7 @@ mod tests {
         rx.recv_timeout(Duration::from_secs(2)).unwrap();
         complete(editor, now + DEBOUNCE * 2);
         assert_eq!(device.calls.lock().unwrap().len(), 1);
-        assert!(editor.live_edit.queued.is_none() && editor.live_edit.verified.is_none());
+        assert!(editor.live_edit.queued.is_none() && editor.live_edit.sent.is_none());
         assert!(!editor.live_edit.enabled());
         assert!(editor.dirty());
     }

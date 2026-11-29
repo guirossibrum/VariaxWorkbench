@@ -57,7 +57,7 @@ impl<'a> Program<'a> {
     }
 
     // A difference can retain the previous checksum word in the active buffer.
-    pub(super) fn difference_baseline(packed: &'a [u8; WORDS * 3]) -> Self {
+    pub fn difference_baseline(packed: &'a [u8; WORDS * 3]) -> Self {
         Self(packed)
     }
 
@@ -305,43 +305,81 @@ pub fn edit<L: Link>(
     edits: &[Edit<'_>],
     mut stopping: impl FnMut() -> bool,
 ) -> Result<(), String> {
+    validate_edits(edits)?;
+    transaction(session, G6, false, |session| {
+        send_edits(session, edits, &mut stopping, true)
+    })
+}
+
+/// Workbench's ordinary sends leave acknowledgement dispatch to the receiver.
+pub fn edit_editor<L: Link>(
+    session: &mut Session<L>,
+    edit: Edit<'_>,
+    mut stopping: impl FnMut() -> bool,
+) -> Result<(), String> {
+    validate_edits(std::slice::from_ref(&edit))?;
+    if !session.allows(G6) || !session.allows(Operation::VariaxRead) {
+        return Err("Variax editor sends require the bridged read and edit gates.".into());
+    }
+    super::with_bridged_read_session(session, super::span_read::BRIDGE_SETTLE, |session| {
+        send_edits(session, &[edit], &mut stopping, false)
+    })
+}
+
+fn validate_edits(edits: &[Edit<'_>]) -> Result<(), String> {
     if edits
         .iter()
         .any(|edit| matches!(edit, Edit::Tone(value) if !(0.0..=1.0).contains(value)))
     {
         return Err("The Variax tone knob position must be between 0 and 1.".into());
     }
-    transaction(session, G6, false, |session| {
-        for edit in edits {
-            if stopping() {
-                return Err("Variax transfer stopped.".into());
+    Ok(())
+}
+
+fn send_edits<L: Link>(
+    session: &mut Session<L>,
+    edits: &[Edit<'_>],
+    mut stopping: impl FnMut() -> bool,
+    wait_for_ack: bool,
+) -> Result<(), String> {
+    let send_diff = |session: &mut Session<L>,
+                     previous: &Program<'_>,
+                     next: &Program<'_>,
+                     stopping: &mut dyn FnMut() -> bool| {
+        let Some(bytes) = difference(previous, next) else {
+            return Ok(());
+        };
+        if wait_for_ack {
+            send_difference(session, &bytes, stopping)
+        } else {
+            WriteRequest(G6, Message::Difference(&bytes)).send_until(session, stopping)
+        }
+    };
+    for edit in edits {
+        if stopping() {
+            return Err("Variax transfer stopped.".into());
+        }
+        match edit {
+            Edit::Full(program) => WriteRequest(G6, Message::Full(&full(program)))
+                .send_until(session, &mut stopping)?,
+            Edit::Difference { previous, next } => {
+                send_diff(session, previous, next, &mut stopping)?;
             }
-            match edit {
-                Edit::Full(program) => WriteRequest(G6, Message::Full(&full(program)))
-                    .send_until(session, &mut stopping)?,
-                Edit::Difference { previous, next } => {
-                    if let Some(bytes) = difference(previous, next) {
-                        send_difference(session, &bytes, &mut stopping)?;
-                    }
-                }
-                Edit::AlternateTuning {
-                    previous,
-                    transition,
-                    full: program,
-                } => {
-                    if let Some(bytes) = difference(previous, transition) {
-                        send_difference(session, &bytes, &mut stopping)?;
-                    }
-                    WriteRequest(G6, Message::Full(&full(program)))
-                        .send_until(session, &mut stopping)?;
-                }
-                Edit::Tone(value) => {
-                    WriteRequest(G6, Message::Tone((127.0 * value) as u8)).send(session)?
-                }
+            Edit::AlternateTuning {
+                previous,
+                transition,
+                full: program,
+            } => {
+                send_diff(session, previous, transition, &mut stopping)?;
+                WriteRequest(G6, Message::Full(&full(program)))
+                    .send_until(session, &mut stopping)?;
+            }
+            Edit::Tone(value) => {
+                WriteRequest(G6, Message::Tone((127.0 * value) as u8)).send(session)?
             }
         }
-        Ok(())
-    })
+    }
+    Ok(())
 }
 
 fn send_difference<L: Link>(
@@ -449,21 +487,14 @@ pub fn store_observing_commit<L: Link>(
         require_quiet_reply_stream(session)?;
     }
     transaction(session, G7, true, |session| {
-        WriteRequest(G7, Message::Full(&full(program))).send_until(session, &mut stopping)?;
-        session.link.pause(STORE_SETTLE);
-        if stopping() {
-            return Err("Variax transfer stopped before the slot store."
-                .to_owned()
-                .into());
-        }
-        if shared_with_editing {
-            require_quiet_reply_stream(session)?;
-        }
+        send_store(session, preset, program, &mut stopping, |session| {
+            if shared_with_editing {
+                require_quiet_reply_stream(session)?;
+            }
+            committing();
+            Ok(())
+        })?;
         let unknown = |error| format!("{error} Slot state is unknown.");
-        committing();
-        WriteRequest(G7, Message::Store(preset))
-            .send(session)
-            .map_err(unknown)?;
         match wait_for_confirmation(session, STORE_ACK, ConfirmationKind::Store(preset))
             .map_err(unknown)?
         {
@@ -471,6 +502,76 @@ pub fn store_observing_commit<L: Link>(
             Confirmation::TimedOut => Err(StoreError::NoConfirmation),
         }
     })
+}
+
+fn send_store<L: Link>(
+    session: &mut Session<L>,
+    preset: Preset,
+    program: &Program<'_>,
+    mut stopping: impl FnMut() -> bool,
+    committing: impl FnOnce(&mut Session<L>) -> Result<(), String>,
+) -> Result<(), StoreError> {
+    WriteRequest(G7, Message::Full(&full(program))).send_until(session, &mut stopping)?;
+    session.link.pause(STORE_SETTLE);
+    if stopping() {
+        return Err("Variax transfer stopped before the slot store."
+            .to_owned()
+            .into());
+    }
+    committing(session)?;
+    WriteRequest(G7, Message::Store(preset))
+        .send(session)
+        .map_err(|error| format!("{error} Slot state is unknown."))?;
+    Ok(())
+}
+
+/// Workbench opens one DSP bypass block across all selected stored positions.
+/// The read block uses the same bypass commands under the preset-switch gate.
+pub fn editor_patch_block<L: Link, T>(
+    session: &mut Session<L>,
+    writing: bool,
+    body: impl FnOnce(&mut Session<L>) -> Result<T, String>,
+) -> Result<T, String> {
+    let operation = if writing {
+        G7
+    } else {
+        Operation::VariaxPresetSwitch
+    };
+    transaction(session, operation, true, body)
+}
+
+/// Workbench's SendDevicePatch, within an already enabled patch block.
+pub fn store_editor_patch<L: Link>(
+    session: &mut Session<L>,
+    preset: Preset,
+    program: &Program<'_>,
+    stopping: impl FnMut() -> bool,
+) -> Result<(), super::procedures::VerifiedStoreError> {
+    use super::procedures::VerifiedStoreError;
+    use crate::session::Wait;
+
+    let mut committing = false;
+    let result = send_store(session, preset, program, stopping, |_| {
+        committing = true;
+        Ok(())
+    });
+    result.map_err(|error| {
+        if committing {
+            VerifiedStoreError::Unknown(error.to_string())
+        } else {
+            VerifiedStoreError::BeforeCommit(error.to_string())
+        }
+    })?;
+    match session.wait_for(STORE_ACK, |_| true, false) {
+        Ok(Wait::Found(reply)) if reply.len() == 8 && is_reply(&reply, 0x71) => Ok(()),
+        Ok(Wait::Found(_)) => Err(VerifiedStoreError::Unknown(
+            "Unexpected Variax store acknowledgement. Slot state is unknown.".into(),
+        )),
+        Ok(_) => Err(VerifiedStoreError::Unknown(
+            StoreError::NoConfirmation.to_string(),
+        )),
+        Err(error) => Err(VerifiedStoreError::Unknown(error)),
+    }
 }
 
 enum Confirmation {

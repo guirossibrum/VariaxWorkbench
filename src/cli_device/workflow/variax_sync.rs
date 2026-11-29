@@ -2,10 +2,13 @@ use super::super::variax_sync::{Request, ResultRow};
 use super::*;
 use crate::{
     document::{EditorDocument, save_new},
-    variax_device_sync::{self as sync, StoreImages, Target},
+    variax_device_sync::{self as sync, Target},
     variax_library::CompletedVariaxBackup,
 };
-use line6_devices::family::variax::{BANKS, PRESETS_PER_BANK, Preset, procedures};
+use line6_devices::family::variax::{
+    BANKS, PRESETS_PER_BANK, Preset,
+    procedures::{self, Image},
+};
 use std::{io::Write as _, path::Path};
 
 pub(in crate::cli_device) fn run<B: Backend>(
@@ -38,7 +41,7 @@ pub(in crate::cli_device) fn run<B: Backend>(
 pub(super) struct Prepared {
     pub(super) document: EditorDocument,
     pub(super) targets: Vec<Target>,
-    pub(super) stores: Option<Vec<StoreImages>>,
+    pub(super) stores: Option<Vec<Image>>,
 }
 
 fn position(preset: Preset) -> (usize, usize) {
@@ -85,23 +88,17 @@ impl Prepared {
             .collect::<Result<Vec<_>, String>>()?;
         prepared.document.accept_guitar_models(&baselines, false)?;
 
-        let (targets, images): (Vec<_>, Vec<_>) = prepared
-            .targets
-            .into_iter()
-            .zip(restore_images)
-            .filter(|(target, _)| {
-                let (bank, slot) = position(target.position);
-                request.action != sync::Action::Sync || prepared.document.slot_is_unsent(bank, slot)
-            })
-            .unzip();
-        prepared.targets = targets;
+        prepared.targets.retain(|target| {
+            let (bank, slot) = position(target.position);
+            request.action != sync::Action::Sync || prepared.document.slot_is_unsent(bank, slot)
+        });
         if !prepared.targets.is_empty() {
             let preferences = data_root
                 .ok_or("Variax stores require a local app data directory.")?
                 .join("editor-preferences.txt");
             prepared.stores = Some(sync::prepare_candidates(
                 &preferences,
-                prepared.targets.iter().zip(images),
+                prepared.targets.iter(),
                 stopping,
             )?);
         }

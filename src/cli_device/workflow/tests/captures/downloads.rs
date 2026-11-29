@@ -340,7 +340,7 @@ fn startup_tone_needs_checked_release_and_a_current_attachment_after_the_last_re
 
 #[cfg(target_os = "linux")]
 #[test]
-fn edit_buffer_opens_only_after_every_span_and_release() {
+fn edit_buffer_opens_only_after_both_metadata_spans_and_release() {
     use variax::procedures;
     let mut steps = vec![
         variax_identity(),
@@ -350,7 +350,8 @@ fn edit_buffer_opens_only_after_every_span_and_release() {
     let mut settings = [0; variax::span_read::BUFFER_WORDS as usize];
     settings[procedures::METADATA.start / 3] = 0x0044_7261;
     settings[procedures::METADATA.start / 3 + 1] = 0x0066_7400;
-    for span in procedures::chunks() {
+    for start in [851, 883] {
+        let span = variax::span_read::PresetSpan::new(start, 32).unwrap();
         let mut reply = vec![0xf0, 0, 1, 0x0c, 7, 4, 0x3c];
         for index in span.start()..span.start() + span.count() {
             reply.extend(crate::encode_word(settings[usize::from(index)]).unwrap());

@@ -21,16 +21,13 @@ the [approved restore procedure](../../../../docs/variax-any-selection-test-card
    Confirm that the original Spank 1 plays and that its marker clears.
 2. Right-click **Spank 2** and choose **Write to device**. Check that the
    confirmation names Spank 2 and the intended model, then select
-   **Overwrite**. The original Spank 2 will sound during the preflight.
-   The edit may sound during upload. Wait for the verified result, then
-   play the strings and check that the tuning-enabled Spank 2 plays.
-3. The editor compares the selected slot’s old image with its backup.
-   It uploads once with `0x43`, waits 100 ms, sends one `0x61` for flash
-   position 13, and waits up to 15 seconds for `0x71`. It reloads Spank 2
-   and checks all 3,276 bytes against the firmware-stamped program,
-   including its 192 settings bytes and checksum. Check that only the
-   verified Spank 2 marker clears. Restore and verify the original Spank 2
-   via the approved procedure before moving on to Sync.
+   **Overwrite**. Wait for the acknowledgement and check that only the
+   Spank 2 marker clears. Select Spank 2 on the guitar and check that the
+   tuning-enabled model plays.
+3. The editor uploads once with `0x43`, waits 100 ms, sends one `0x61`
+   for flash position 13, and waits up to 15 seconds for `0x71`.
+   Restore and verify the original Spank 2 with the approved procedure
+   before moving on to Sync.
 
 ## Sync
 
@@ -40,21 +37,20 @@ the [approved restore procedure](../../../../docs/variax-any-selection-test-card
    **Spank 1** and confirm that the guitar still plays its unmodified sound.
 2. Choose **Sync**. Confirm the dialog reports two modified Models. Choose
    **Save modified Models to Variax**, then review and confirm **Overwrite**
-   for Spank 1 and Spank 2 only. The guitar plays each original during its
-   preflight and reloads each edited sound for verification. When the
-   process finishes it plays the last verified position, Spank 2. Play
-   both slots after completion and compare their sounds with the planned
-   edits. Each slot gets the same byte checks and single store as above.
+   for Spank 1 and Spank 2 only. The editor sends one store and waits for
+   one acknowledgement per slot. After completion, select and play both
+   slots on the guitar and compare their sounds with the planned edits.
 3. Check that **Sync** now shows “There are no modified tones!” Restore
    both originals with the approved procedure. A separate Sync test may
    choose **Revert to unmodified Models** and confirm it replaces the
    editor copies with stored models without issuing a store.
 
-Leave the knobs and selector alone during reads and stores. On silence,
-keep the rig powered and untouched during the full two-minute wait. Stop
-on silence, uncertain status, or any mismatch. Report which slots were
-verified. Follow the result’s spare-group instructions before attempting
-another write or restore.
+Leave the knobs and selector alone during reads and stores. The editor
+stops the batch on the first missing or unexpected acknowledgement.
+Report which slots were acknowledged and which you confirmed by playing.
+Follow the result’s spare-group instructions before attempting another
+write or restore. The owner test tools have a separate full read-back
+procedure.
 
 ## Offline close and quit checkpoint
 

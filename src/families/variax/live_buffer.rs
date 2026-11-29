@@ -1,4 +1,4 @@
-//! Shared Variax editor working-buffer preparation and verified send.
+//! Shared Variax editor working-buffer preparation and send.
 use crate::{
     edit::TUNING,
     hardware_gates::{Gate, is_locked},
@@ -8,8 +8,8 @@ use crate::{
 };
 use line6_devices::{
     family::variax::{
-        procedures::{self, BufferEdit, Image},
-        write::Program,
+        procedures::{self, Image},
+        write::{self, Edit, Program},
     },
     gate::{GatePolicy, Operation},
     session::{Link, Session},
@@ -123,33 +123,27 @@ pub(crate) fn send_on<L: Link>(
     let muted = transition
         .map(|bytes| Program::new(name, bytes))
         .transpose()?;
-    if let Some(previous) = previous {
-        // Other rig users may have changed the buffer between lock holders.
-        let actual = procedures::read_buffer(session, &stopping, |_| Ok(()))?;
-        procedures::compare_image(&actual, &previous.image, "Prior edit-buffer verification")?;
-    }
-    let edit = match (previous, muted.as_ref()) {
-        (Some(previous), Some(transition)) if previous.tuning_transition => {
-            BufferEdit::AlternateTuning {
-                previous: &previous.image,
-                transition,
-                full: &next,
-            }
-        }
-        (Some(previous), None) if !previous.tuning_transition => BufferEdit::Difference {
-            previous: &previous.image,
+    let baseline = previous.map(|previous| Program::difference_baseline(&previous.image));
+    let edit = match (baseline.as_ref(), muted.as_ref()) {
+        (Some(previous), Some(transition)) => Edit::AlternateTuning {
+            previous,
+            transition,
+            full: &next,
+        },
+        (Some(previous), None) => Edit::Difference {
+            previous,
             next: &next,
         },
-        (None, None) => BufferEdit::Full(&next),
+        (None, None) => Edit::Full(&next),
         _ => return Err("The alternate-tuning transition is incomplete.".into()),
     };
-    procedures::send_buffer_verified(
-        session,
-        edit,
-        "Editor working-buffer verification",
-        stopping,
-        || Ok(|_| Ok(())),
-    )
+    write::edit_editor(session, edit, stopping)?;
+    let mut sent = *image;
+    if let Some(previous) = previous.filter(|_| muted.is_none()) {
+        let checksum = procedures::PROGRAM_BYTES - 3..;
+        sent[checksum.clone()].copy_from_slice(&previous.image[checksum]);
+    }
+    Ok(sent)
 }
 
 pub fn render(preset: &PresetFile, models: &ModelLibrary, muted: bool) -> Result<Image, String> {
