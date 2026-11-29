@@ -8,7 +8,7 @@ use crate::{
 use line6_devices::family::variax::Preset;
 use std::path::PathBuf;
 
-const CONSENT: &str = "Variax library actions are declined by default. Supply --yes for device access and --confirm for the named slots.";
+const CONSENT: &str = "Variax library actions are declined by default. Supply --yes for device access and --confirm for the named models or bank names.";
 
 #[derive(Debug)]
 pub(super) struct Request {
@@ -16,6 +16,7 @@ pub(super) struct Request {
     pub draft: PathBuf,
     pub destination: PathBuf,
     pub slots: Vec<Preset>,
+    pub banks: Vec<u8>,
     pub playing_slot: Option<Preset>,
     pub playing_model: Option<PathBuf>,
     pub unit: Option<String>,
@@ -46,6 +47,7 @@ pub(super) fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Requ
         draft: PathBuf::new(),
         destination: PathBuf::new(),
         slots: Vec::new(),
+        banks: Vec::new(),
         playing_slot: None,
         playing_model: None,
         unit: None,
@@ -81,6 +83,17 @@ pub(super) fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Requ
                 }
                 request.slots.push(position);
             }
+            Some("--bank") => {
+                let bank = args
+                    .next()
+                    .and_then(|value| value.to_str()?.parse::<u8>().ok())
+                    .filter(|&bank| Preset::new(bank, 0).is_some())
+                    .ok_or("Use --bank BANK with bank 0–11.")?;
+                if request.banks.contains(&bank) {
+                    return Err("Each Variax bank name may be specified only once.".into());
+                }
+                request.banks.push(bank);
+            }
             Some("--playing-slot") if request.playing_slot.is_none() => {
                 request.playing_slot = Some(
                     read_slot(&mut args)
@@ -105,14 +118,24 @@ pub(super) fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Requ
             _ => return Err(usage()),
         }
     }
-    if request.slots.is_empty() {
+    if request.slots.is_empty() && request.banks.is_empty() {
         return Err(usage());
     }
+    request
+        .slots
+        .sort_by_key(|position| (position.bank(), position.slot()));
+    request.banks.sort_unstable();
     Ok(request)
 }
 
 impl Request {
     pub(super) fn refusal(&self) -> Option<&'static str> {
+        if self.action.writes()
+            && !self.banks.is_empty()
+            && let Some(reason) = crate::variax_device_sync::bank_name_store_refusal()
+        {
+            return Some(reason);
+        }
         self.action
             .refusal()
             .or_else(|| (!self.yes || !self.confirm).then_some(CONSENT))
@@ -157,6 +180,23 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
         Report::failed(CommandError::refused(reason))
     } else {
         record_command(Disposition::Accepted);
+        for (bank, slot) in request.banks.iter().map(|&bank| (bank, None)).chain(
+            request
+                .slots
+                .iter()
+                .map(|position| (position.bank(), Some(position.slot()))),
+        ) {
+            trace.variax_editor(
+                EditorAction::SyncRow {
+                    command: Command::SelectSyncRow,
+                    bank: usize::from(bank),
+                    slot: slot.map(usize::from),
+                    selected: true,
+                    input: WidgetInput::Other,
+                },
+                Disposition::Accepted,
+            );
+        }
         decision(
             if request.action.writes() {
                 Decision::Write
@@ -210,12 +250,18 @@ pub(super) struct ResultRow {
     pub verified: Vec<(u8, u8)>,
     pub pending: Vec<(u8, u8)>,
     pub store_unknown: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub reloaded_banks: Vec<usize>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sent_banks: Vec<u8>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub bank_store_unknown: bool,
     pub output: Option<String>,
 }
 
 pub fn print_help() -> Result<(), CommandError> {
     outputln!(
-        "{CONSENT}\nUse --slot BANK SLOT with zero-based indices (bank 0–11, slot 0–4). Repeat --slot to select several positions. Use --unit ID from 'device list' when several guitars match. Ctrl+C stops remaining work and releases the route."
+        "{CONSENT}\nUse --slot BANK SLOT with zero-based indices (bank 0–11, slot 0–4). Use --bank BANK to select a bank name independently. Repeat either flag to select several rows. Use --unit ID from 'device list' when several guitars match. Ctrl+C stops remaining work and releases the route."
     )?;
     Ok(())
 }

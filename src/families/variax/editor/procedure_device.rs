@@ -68,7 +68,7 @@ fn get_on<L: line6_devices::session::Link>(
 #[cfg(all(target_os = "linux", not(test)))]
 mod linux {
     use super::*;
-    use crate::editor::variax_panel::device_sync::{Action, Report, Target};
+    use crate::editor::variax_panel::device_sync::{Action, Report};
     use line6_devices::{
         device_lock::DeviceLock,
         gate::{GatePolicy, Operation},
@@ -81,7 +81,9 @@ mod linux {
     };
     use variax_workbench::{
         hardware_gates::{Gate, is_locked, run_if_unlocked},
-        variax_device_sync::{TaskPlayback, prepare_stores, sync_with_playback},
+        variax_device_sync::{
+            Batch, TaskPlayback, bank_name_store_refusal, prepare_stores, sync_with_playback,
+        },
         variax_library::CompletedVariaxBackup,
         variax_live_buffer::{
             BufferWrite, prepare_recalled_send, prepare_send, prepare_tone, require_backup,
@@ -189,13 +191,19 @@ mod linux {
         action: Action,
         attachment: &Attachment,
         (preferences, imported_backup): (Option<&Path>, Option<&Path>),
-        targets: &[Target],
+        batch: Batch<'_>,
         playback: Option<&TaskPlayback>,
         cancel: &AtomicBool,
         status: &Sender<String>,
     ) -> Report {
         let mut report = Report::default();
         let result = (|| {
+            if action.writes()
+                && !batch.banks.is_empty()
+                && let Some(reason) = bank_name_store_refusal()
+            {
+                return Err(reason.into());
+            }
             if let Some(reason) = action.refusal() {
                 return Err(reason.into());
             }
@@ -206,7 +214,7 @@ mod linux {
                     Some(path) => CompletedVariaxBackup::import(path)?,
                     None => require_backup(preferences)?,
                 };
-                Some(prepare_stores(preferences, &backup, targets, || {
+                Some(prepare_stores(preferences, &backup, batch.models, || {
                     check_cancel(cancel)
                 })?)
             } else {
@@ -215,8 +223,10 @@ mod linux {
             session(attachment, cancel, Mode::Library(action), |session| {
                 report = sync_with_playback(
                     session,
-                    targets,
-                    images.as_deref(),
+                    Batch {
+                        stores: images.as_deref(),
+                        ..batch
+                    },
                     playback,
                     || cancel.load(Ordering::Relaxed),
                     |message| {

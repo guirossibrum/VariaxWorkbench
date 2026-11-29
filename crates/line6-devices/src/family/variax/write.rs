@@ -3,13 +3,13 @@
 //! The caller supplies an already-open link and the G6/G7 policy. This module
 //! has no device discovery, USB open, or application entry point.
 
-pub use super::read_bank_name;
 use super::{
     BANK_NAME_SIZE as NAME_SIZE, BRIDGE_CHUNK, HEADER, Preset, SESSION_SETTLE, VariaxRequest,
     bridge_message,
     diagnostic::{Operation as Trace, Reason, Reply},
     is_reply, read_current_bank_name,
 };
+pub use super::{bank_name_store_refusal, read_bank_name};
 use crate::gate::Operation;
 use crate::midi::Event;
 use crate::session::{Link, Outcome, POLL, Path, Request, Session};
@@ -728,9 +728,60 @@ fn wait_for_confirmation<L: Link>(
     }
 }
 
+/// Request the addressed name inside an open Workbench patch block.
+pub fn read_editor_bank_name<L: Link>(
+    session: &mut Session<L>,
+    bank: u8,
+) -> Result<String, String> {
+    if !session.allows(Operation::VariaxBankNameRead) {
+        return Err("Reading the Variax bank name requires VariaxBankNameRead.".into());
+    }
+    let location = Preset::new(bank, 0).ok_or("Invalid Variax bank.")?;
+    WriteRequest(Operation::VariaxPresetSwitch, Message::SelectBank(location)).send(session)?;
+    session.link.pause(BANK_SELECT_SETTLE);
+    Ok(read_current_bank_name(session)?.name)
+}
+
+/// Send the original bank-name transaction inside an open patch block.
+pub fn store_editor_bank_name<L: Link>(
+    session: &mut Session<L>,
+    bank: u8,
+    name: &str,
+) -> Result<(), String> {
+    if let Some(reason) = bank_name_store_refusal() {
+        return Err(reason.into());
+    }
+    let location = Preset::new(bank, 0).ok_or("Invalid Variax bank.")?;
+    let bytes = name_field(name, 0)?;
+    send_bank_name(session, location, &bytes)
+}
+
+fn send_bank_name<L: Link>(
+    session: &mut Session<L>,
+    location: Preset,
+    bytes: &[u8; NAME_SIZE],
+) -> Result<(), String> {
+    WriteRequest(G7, Message::SelectBank(location)).send(session)?;
+    session.link.pause(BANK_SELECT_SETTLE);
+    WriteRequest(G7, Message::BankName(bytes)).send(session)?;
+    session.link.pause(BANK_WRITE_SETTLE);
+    Ok(())
+}
+
 /// Update the selected bank's name and read it back. Selecting a bank sends
 /// Workbench's program change to switch position zero and changes the preset.
 pub fn rename_bank<L: Link>(
+    session: &mut Session<L>,
+    bank: u8,
+    name: &str,
+) -> Result<String, String> {
+    if let Some(reason) = bank_name_store_refusal() {
+        return Err(reason.into());
+    }
+    rename_bank_with_readback(session, bank, name)
+}
+
+fn rename_bank_with_readback<L: Link>(
     session: &mut Session<L>,
     bank: u8,
     name: &str,
@@ -741,10 +792,7 @@ pub fn rename_bank<L: Link>(
         return Err("Variax rename requires VariaxBankNameRead for verification.".into());
     }
     transaction(session, G7, true, |session| {
-        WriteRequest(G7, Message::SelectBank(location)).send(session)?;
-        session.link.pause(BANK_SELECT_SETTLE);
-        WriteRequest(G7, Message::BankName(&name_bytes)).send(session)?;
-        session.link.pause(BANK_WRITE_SETTLE);
+        send_bank_name(session, location, &name_bytes)?;
         let read_back = read_current_bank_name(session)?.name;
         let result = if read_back == name.trim_end_matches(' ') {
             Ok(read_back)

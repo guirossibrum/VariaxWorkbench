@@ -1381,6 +1381,42 @@ mod close_library {
     }
 
     #[test]
+    fn bank_name_only_warns_on_tab_close_and_quit_and_saves_to_file() {
+        for quit in [false, true] {
+            let (ctx, mut app) = app();
+            ctx.style_mut(|style| style.animation_time = 0.0);
+            attach_library(&mut app, true);
+            let id = app.test_editor_id::<VariaxEditor>();
+            let doc = app.variax_mut().document.as_mut().unwrap();
+            doc.rename_selected_bank("Keep this bank").unwrap();
+
+            request_close(&ctx, &mut app, quit);
+            assert_eq!(warning(&ctx, &mut app), ["• Bank 1 name: Keep this bank"]);
+            click_prompt(&ctx, &mut app, "cancel");
+            assert!(!app.permit_close);
+            assert!(app.variax().has_modified_guitar_rows());
+            assert_attached_and_idle(&app);
+
+            let dir = tempfile::tempdir().unwrap();
+            let copy = dir.path().join("copy.vwb");
+            app.dialogs = Box::new(FakeDialogs {
+                save: [Some(copy.clone())].into(),
+                ..Default::default()
+            });
+            request_close(&ctx, &mut app, quit);
+            click_prompt(&ctx, &mut app, "save");
+            let saved = EditorDocument::open(&copy).unwrap();
+            assert_eq!(saved.banks().unwrap()[0].name, "Keep this bank");
+            assert_eq!(app.permit_close, quit);
+            assert_eq!(app.tabs.index(id).is_some(), quit);
+            if quit {
+                assert!(app.variax().has_modified_guitar_rows());
+                assert_attached_and_idle(&app);
+            }
+        }
+    }
+
+    #[test]
     fn historical_edits_use_the_file_prompt_and_clean_documents_close_directly() {
         for quit in [false, true] {
             let (ctx, mut app) = app();

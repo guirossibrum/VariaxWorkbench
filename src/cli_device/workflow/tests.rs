@@ -791,6 +791,9 @@ fn device_json_payloads_match_schema_one() {
         verified: vec![(2, 0)],
         pending: vec![],
         store_unknown: false,
+        reloaded_banks: vec![],
+        sent_banks: vec![],
+        bank_store_unknown: false,
         output: Some("updated.vwb".into()),
     });
     let edit = |staged| {

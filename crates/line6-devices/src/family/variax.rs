@@ -38,10 +38,16 @@ const WINDOW: Duration = Duration::from_secs(3);
 const BACKUP_BLOCK_WINDOW: Duration = Duration::from_millis(2500);
 const BANK_REPLY_WINDOW: Duration = Duration::from_secs(1);
 const BANK_NAME_SIZE: usize = 18;
+const BANK_NAME_STORE_LOCKED: bool = true;
 const BRIDGE_CHUNK: usize = 256;
 /// Workbench waits 100 ms after session on.
 const SESSION_SETTLE: Duration = Duration::from_millis(100);
 pub const LISTEN_MAX: Duration = Duration::from_secs(30);
+
+/// Admission for both bank-name write procedures.
+pub fn bank_name_store_refusal() -> Option<&'static str> {
+    BANK_NAME_STORE_LOCKED.then_some("Variax bank-name storage awaits its own owner rig test.")
+}
 
 pub fn member_name(member: u16) -> &'static str {
     match member {

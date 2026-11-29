@@ -323,6 +323,69 @@ fn read_unmodified_and_revert_save_only_verified_models_to_a_new_copy() {
 }
 
 #[test]
+fn bank_name_revert_reads_before_same_bank_models_and_saves_a_new_copy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let request = request(
+        W::DeviceVariaxRevert,
+        tmp.path(),
+        &["--slot", "2", "1", "--bank", "2", "--yes", "--confirm"],
+    );
+    let mut script = Vec::new();
+    enter_block(&mut script);
+    script.push((
+        vec![0xc0, Preset::new(2, 0).unwrap().program_number()],
+        None,
+    ));
+    wrapped(&mut script, &[0x6d]);
+    let mut bank_reply = [0; 19];
+    bank_reply[0] = 0x6d;
+    bank_reply[1..11].copy_from_slice(b"Saved Bank");
+    script.last_mut().unwrap().1 = Some(command(&bank_reply));
+    read_script(&mut script, request.slots[0], &image("Original", 1));
+    leave_block(&mut script);
+    let fake = Fake {
+        guitar_script: RefCell::new(Some(script)),
+        ..Default::default()
+    };
+    let report = run(&request, &trace(), || Ok(fixture()), &fake, None);
+    assert!(report.error.is_none(), "{report:?}");
+    let result = report.units[0].variax_sync.as_ref().unwrap();
+    assert_eq!(result.reloaded_banks, [2]);
+    assert_eq!(result.verified, [(2, 1)]);
+    assert!(fake.pauses.borrow().contains(&Duration::from_millis(200)));
+    let draft = EditorDocument::open(&request.draft).unwrap();
+    let copy = EditorDocument::open(&request.destination).unwrap();
+    assert_ne!(draft.banks().unwrap()[2].name, "Saved Bank");
+    assert_eq!(copy.banks().unwrap()[2].name, "Saved Bank");
+    assert_eq!(copy.banks().unwrap()[2].presets()[0].name(), "Draft 0");
+    assert_eq!(copy.banks().unwrap()[2].presets()[1].name(), "Original");
+}
+
+#[test]
+fn mixed_and_bank_only_cli_writes_refuse_before_inventory() {
+    let tmp = tempfile::tempdir().unwrap();
+    for command in [W::DeviceVariaxSync, W::DeviceVariaxWrite] {
+        for args in [
+            &["--bank", "2", "--yes", "--confirm"][..],
+            &["--slot", "2", "1", "--bank", "2", "--yes", "--confirm"][..],
+        ] {
+            let request = request(command, tmp.path(), args);
+            let report = run(
+                &request,
+                &trace(),
+                || panic!("bank-name store refusal must precede discovery"),
+                &Fake::default(),
+                None,
+            );
+            assert_eq!(
+                report.error.unwrap().detail,
+                crate::variax_device_sync::bank_name_store_refusal().unwrap()
+            );
+        }
+    }
+}
+
+#[test]
 fn switches_consent_and_missing_backup_refuse_before_discovery() {
     let tmp = tempfile::tempdir().unwrap();
     let fake = Fake::default();

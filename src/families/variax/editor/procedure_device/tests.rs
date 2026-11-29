@@ -495,9 +495,11 @@ impl super::super::live_edit::EditBufferDevice for CheckedWireDevice {
 #[cfg(target_os = "linux")]
 pub(in crate::editor::variax_panel) fn checked_sync_wire(
     action: super::super::device_sync::Action,
-    targets: &[Target],
+    batch: variax_workbench::variax_device_sync::Batch<'_>,
     cancel: &AtomicBool,
 ) -> Report {
+    assert!(batch.banks.is_empty());
+    let targets = batch.models;
     use super::super::device_sync::Action;
     assert_eq!(targets.len(), 1);
     assert_eq!(

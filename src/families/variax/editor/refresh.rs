@@ -523,7 +523,7 @@ impl VariaxEditor {
                 ConnectionOutcome::Unavailable,
             );
         } else if TransferAction::Refresh.refusal().is_none() {
-            if !self.modified_guitar_positions().is_empty() {
+            if self.has_modified_guitar_rows() {
                 self.refresh.confirmation = Some((read, trace));
             } else {
                 let replace = self.has_current_guitar_library() || self.untouched_startup_view();

@@ -2,7 +2,7 @@ use super::super::variax_sync::{Request, ResultRow};
 use super::*;
 use crate::{
     document::{EditorDocument, save_new},
-    variax_device_sync::{self as sync, Target, TaskPlayback},
+    variax_device_sync::{self as sync, BankTarget, Batch, Target, TaskPlayback},
     variax_library::CompletedVariaxBackup,
 };
 use line6_devices::family::variax::{
@@ -26,7 +26,10 @@ pub(in crate::cli_device) fn run<B: Backend>(
         request.action.check_gates()?;
         run_if_unlocked(Gate::DeviceCheckCurrentSettingsRead, || {
             let prepared = Prepared::new(request, data_root, || backend.stopping())?;
-            if prepared.targets.is_empty() && prepared.playback.is_none() {
+            if prepared.targets.is_empty()
+                && prepared.banks.is_empty()
+                && prepared.playback.is_none()
+            {
                 return Ok(Report {
                     units: Vec::new(),
                     error: None,
@@ -42,6 +45,7 @@ pub(super) struct Prepared {
     pub(super) document: EditorDocument,
     pub(super) targets: Vec<Target>,
     pub(super) stores: Option<Vec<Image>>,
+    banks: Vec<BankTarget>,
     playback: Option<TaskPlayback>,
 }
 
@@ -94,7 +98,7 @@ impl Prepared {
             let (bank, slot) = position(target.position);
             request.action != sync::Action::Sync || prepared.document.slot_is_unsent(bank, slot)
         });
-        if !prepared.targets.is_empty() {
+        if !prepared.targets.is_empty() || !prepared.banks.is_empty() {
             let preferences = data_root
                 .ok_or("Variax stores require a local app data directory.")?
                 .join("editor-preferences.txt");
@@ -168,9 +172,18 @@ impl Prepared {
                 }
             })
             .collect();
+        let selected_banks = request
+            .banks
+            .iter()
+            .map(|&bank| BankTarget {
+                bank,
+                name: banks[usize::from(bank)].name.clone(),
+            })
+            .collect();
         Ok(Self {
             document,
             targets,
+            banks: selected_banks,
             stores: None,
             playback: None,
         })
@@ -247,8 +260,11 @@ pub(super) fn run_prepared<B: Backend>(
             })?;
             sync_report = sync::sync_with_playback(
                 &mut session,
-                &prepared.targets,
-                prepared.stores.as_deref(),
+                Batch {
+                    models: &prepared.targets,
+                    banks: &prepared.banks,
+                    stores: prepared.stores.as_deref(),
+                },
                 prepared.playback.as_ref(),
                 stopping,
                 |notice| {
@@ -256,7 +272,7 @@ pub(super) fn run_prepared<B: Backend>(
                 },
             );
             if let Some(error) = sync_report.error.take() {
-                let state = if sync_report.store_unknown {
+                let state = if sync_report.store_unknown || sync_report.bank_store_unknown {
                     State::SlotStateUnknown
                 } else if stopping() {
                     State::Cancelled
@@ -281,13 +297,20 @@ pub(super) fn run_prepared<B: Backend>(
             .collect(),
         pending: Vec::new(),
         store_unknown: sync_report.store_unknown,
+        reloaded_banks: sync_report
+            .bank_names
+            .iter()
+            .map(|(bank, _)| *bank)
+            .collect(),
+        sent_banks: sync_report.sent_banks.clone(),
+        bank_store_unknown: sync_report.bank_store_unknown,
         output: None,
     };
     // Keep verified progress and pending guitar changes even when a later
     // slot or checked release fails. A failed reload keeps the draft file.
     let evidence = prepared
         .document
-        .accept_guitar_models(&sync_report.verified, !writes)
+        .accept_guitar_sync(&sync_report.verified, &sync_report.bank_names, !writes)
         .map_err(incomplete);
     if writes {
         let unknown = sync_report
