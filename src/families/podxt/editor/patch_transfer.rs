@@ -1,0 +1,355 @@
+use super::*;
+use diagnostics::{CommandLog, PodxtClick, PodxtCommandInput};
+use line6_devices::family::podxt::{Location, TonePayload};
+use live_panel::PatchExchange;
+use variax_workbench::podxt_patch_transfer::{self as transfer, Action, Change};
+use variax_workbench::session_log::Disposition;
+
+#[derive(Default)]
+pub(super) struct TargetedTransfers {
+    dialog: Option<Dialog>,
+    pending: Option<(Completion, CommandLog)>,
+}
+
+struct Dialog {
+    action: Action,
+    current: pod_preset::PodTone,
+    current_slot: Option<Location>,
+    device_tone: bool,
+    slot: Location,
+    name: String,
+    ask_flash: bool,
+    error: Option<String>,
+    log: CommandLog,
+}
+
+enum Completion {
+    Current {
+        device: bool,
+        tone: Box<pod_preset::PodTone>,
+        payload: TonePayload,
+    },
+    Flash {
+        slot: Location,
+        attachment: detection::DeviceKey,
+    },
+}
+
+impl TargetedTransfers {
+    pub(super) fn pending(&self) -> bool {
+        self.dialog.is_some() || self.pending.is_some()
+    }
+}
+
+impl PodxtEditor {
+    pub(super) fn patch_transfer_commands(&mut self, ui: &mut egui::Ui) {
+        if !self.live.connected() {
+            return;
+        }
+        for action in Action::ALL {
+            let available = self.live.can_exchange_patch()
+                && self.live.has_library_bank(action.bank())
+                && !self.edit_buffer.pending()
+                && !self.targeted_transfers.pending();
+            if let Some(log) = ui
+                .add_enabled(available, egui::Button::new(action.label()))
+                .podxt_command(action.command())
+            {
+                if let Err(error) = self.open_patch_transfer(action, log.clone()) {
+                    self.live.patch_error(error);
+                    log.result(false);
+                }
+                ui.close();
+            }
+        }
+    }
+
+    fn open_patch_transfer(&mut self, action: Action, log: CommandLog) -> Result<(), String> {
+        let device_tone = self.stage_is_current();
+        let current = if device_tone {
+            self.live.stage_tone()?.map(|(tone, _)| tone)
+        } else {
+            self.pod_selected
+                .and_then(|index| self.pod_library.tone(index))
+                .cloned()
+        }
+        .ok_or("Select a current tone first.")?;
+        let current_slot = device_tone.then(|| self.live.playing_channel()).flatten();
+        let slot = if action == Action::SaveAmp {
+            let slot = transfer::amp_slot(&current)?;
+            self.live.locker_cached_patch(slot)?;
+            slot
+        } else {
+            Location::new(action.bank(), 0).expect("nonempty original bank")
+        };
+        self.live.patch_prompt = true;
+        self.targeted_transfers.dialog = Some(Dialog {
+            action,
+            current,
+            current_slot,
+            device_tone,
+            slot,
+            name: String::new(),
+            ask_flash: false,
+            error: None,
+            log,
+        });
+        Ok(())
+    }
+
+    pub(super) fn patch_transfer_prompt(&mut self, ctx: &egui::Context) {
+        let Some(mut dialog) = self.targeted_transfers.dialog.take() else {
+            return;
+        };
+        if !self.live.patch_prompt {
+            dialog.log.finish(Disposition::Cancelled);
+            return;
+        }
+        let mut choice = None;
+        let title = match (dialog.action, dialog.ask_flash) {
+            (Action::Get, _) => "Get",
+            (Action::Send, _) => "Send",
+            (Action::SaveAmp, false) => "Overwrite?",
+            (Action::SaveAmp, true) => "Write?",
+            (Action::SaveFx, _) => "Save FX Setup",
+        };
+        egui::Modal::new(egui::Id::new("podxt-patch-transfer"))
+            .show(ctx, |ui| {
+                ui.heading(title);
+                match (dialog.action, dialog.ask_flash) {
+                    (Action::Get, _) => {
+                        ui.label("Select the location to get patch data from.\nWarning: This will overwrite the current patch!");
+                    }
+                    (Action::Send, _) => {
+                        ui.label("Select the location to send the current patch data to.\nWarning: This will overwrite the data stored there!");
+                    }
+                    (Action::SaveAmp, false) => {
+                        let name = self.live.locker_cached_patch(dialog.slot)
+                            .map(|tone| tone.name().to_owned()).unwrap_or_default();
+                        ui.label(format!("Overwrite existing amp setup for '{name}' with the current settings?"));
+                    }
+                    (Action::SaveAmp, true) => {
+                        ui.label("To become effective, the new setup must be written to flash. Would you like to write now?");
+                    }
+                    (Action::SaveFx, _) => {
+                        ui.label("Please enter a name for the FX setup and select a location to save to:");
+                        if ui.text_edit_singleline(&mut dialog.name).changed() {
+                            // Record only the gesture, leaving setup names out of the session log.
+                            dialog.log.child(PodxtAction::EditFxSetupName).record(Disposition::Applied);
+                        }
+                    }
+                }
+                if let Some(error) = &dialog.error {
+                    ui.label(error);
+                }
+                if dialog.action != Action::SaveAmp {
+                    self.patch_transfer_slots(ui, &mut dialog);
+                }
+                let (negative, negative_action, positive, positive_action) = match (dialog.action, dialog.ask_flash) {
+                    (Action::SaveAmp, false) => ("No", PodxtAction::CancelPatchTransfer, "Yes", PodxtAction::ConfirmAmpOverwrite),
+                    (Action::SaveAmp, true) => ("No", PodxtAction::DeclineAmpFlash, "Yes", PodxtAction::ConfirmAmpFlash),
+                    _ => ("Cancel", PodxtAction::CancelPatchTransfer, "OK", PodxtAction::ConfirmPatchTransfer),
+                };
+                ui.horizontal(|ui| {
+                    for (label, action) in [(negative, negative_action), (positive, positive_action)] {
+                        if let Some(input) = diagnostics::click_input(&ui.button(label)) {
+                            choice = Some(action);
+                            dialog.log.child(action).with_input(input.into()).record(Disposition::Accepted);
+                        }
+                    }
+                });
+                if choice.is_none() {
+                    let shortcut = ui.input_mut(|input| {
+                        if input.consume_key(egui::Modifiers::NONE, egui::Key::Escape) {
+                            Some(negative_action)
+                        } else if input.consume_key(egui::Modifiers::NONE, egui::Key::Enter) {
+                            Some(positive_action)
+                        } else {
+                            None
+                        }
+                    });
+                    if let Some(action) = shortcut {
+                        choice = Some(action);
+                        dialog.log.child(action).with_input(PodxtCommandInput::Keyboard).record(Disposition::Accepted);
+                    }
+                }
+            });
+        match choice {
+            None => self.targeted_transfers.dialog = Some(dialog),
+            Some(PodxtAction::ConfirmAmpOverwrite) => {
+                dialog.ask_flash = true;
+                self.targeted_transfers.dialog = Some(dialog);
+            }
+            Some(PodxtAction::CancelPatchTransfer) => {
+                self.live.patch_prompt = false;
+                dialog.log.finish(Disposition::Cancelled);
+            }
+            Some(action) => {
+                self.live.patch_prompt = false;
+                if let Err(error) = self.confirm_patch_transfer(
+                    ctx,
+                    &dialog,
+                    action == PodxtAction::ConfirmAmpFlash,
+                ) {
+                    dialog.log.result(false);
+                    if dialog.action == Action::SaveFx {
+                        dialog.error = Some(error);
+                        self.live.patch_prompt = true;
+                        self.targeted_transfers.dialog = Some(dialog);
+                    } else {
+                        self.live.patch_error(error);
+                    }
+                }
+            }
+        }
+    }
+
+    fn patch_transfer_slots(&self, ui: &mut egui::Ui, dialog: &mut Dialog) {
+        let label = |slot: Location| {
+            let name = self
+                .live
+                .locker_cached_patch(slot)
+                .map(|tone| tone.name().to_owned());
+            let location = slot.slot_name();
+            match name {
+                Ok(name) => format!("{location} - {name}"),
+                Err(_) => location,
+            }
+        };
+        egui::ComboBox::from_id_salt("podxt-patch-transfer-slot")
+            .selected_text(label(dialog.slot))
+            .show_ui(ui, |ui| {
+                for slot in Location::all(&[dialog.action.bank()]) {
+                    let old = dialog.slot;
+                    let response = ui.selectable_value(&mut dialog.slot, slot, label(slot));
+                    if response.changed() {
+                        let input = diagnostics::click_input(&response)
+                            .map_or(PodxtCommandInput::Other, PodxtCommandInput::from);
+                        dialog.log.operation.podxt_selection(
+                            diagnostics::PodxtSelection::DeviceSlot {
+                                old: Some(old),
+                                new: Some(slot),
+                            },
+                            input,
+                            Disposition::Applied,
+                        );
+                    }
+                }
+            });
+    }
+
+    fn confirm_patch_transfer(
+        &mut self,
+        ctx: &egui::Context,
+        dialog: &Dialog,
+        write: bool,
+    ) -> Result<(), String> {
+        if !self.live.can_exchange_patch() {
+            return Err("The PODxt Live is busy or unavailable.".into());
+        }
+        if dialog.device_tone && dialog.current_slot != self.live.playing_channel() {
+            return Err("The playing PODxt channel changed.".into());
+        }
+        let target = self.live.locker_cached_patch(dialog.slot)?;
+        let change = transfer::plan(
+            dialog.action,
+            &dialog.current,
+            dialog.current_slot,
+            dialog.slot,
+            &target,
+            &dialog.name,
+        )?;
+        match change {
+            Change::Unchanged => dialog.log.finish(Disposition::NoOp),
+            Change::Current { tone, payload } => {
+                transfer::buffer_admission()?;
+                self.live.start_patch(
+                    ctx,
+                    PatchExchange::TargetedSend(payload.clone()),
+                    &dialog.log,
+                )?;
+                self.targeted_transfers.pending = Some((
+                    Completion::Current {
+                        device: dialog.device_tone,
+                        tone: Box::new(tone),
+                        payload,
+                    },
+                    dialog.log.clone(),
+                ));
+            }
+            Change::Slot(candidate) => {
+                self.live
+                    .stage_locker_patch_marked(dialog.slot, &candidate)?;
+                if write {
+                    transfer::flash_admission()?;
+                    let backup = self
+                        .live
+                        .locker_backup_directory()
+                        .ok_or("Choose the verified PODxt library backup in Tone Locker.")?;
+                    let payload = variax_workbench::podxt_edit_buffer::encode(&candidate)?;
+                    let confirmed = transfer::prepare_flash(backup, dialog.slot, payload)?;
+                    let attachment = self
+                        .live
+                        .patch_attachment()
+                        .ok_or("The PODxt Live is unavailable.")?;
+                    self.live
+                        .start_patch(ctx, PatchExchange::AmpFlash(confirmed), &dialog.log)?;
+                    self.targeted_transfers.pending = Some((
+                        Completion::Flash {
+                            slot: dialog.slot,
+                            attachment,
+                        },
+                        dialog.log.clone(),
+                    ));
+                } else {
+                    dialog.log.result(true);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn poll_patch_transfer(&mut self) {
+        if self.targeted_transfers.pending.is_none() {
+            return;
+        }
+        let Some((same_attachment, result)) = self.live.take_patch_result() else {
+            return;
+        };
+        let (completion, log) = self
+            .targeted_transfers
+            .pending
+            .take()
+            .expect("pending transfer");
+        if !same_attachment {
+            log.finish(Disposition::Cancelled);
+            return;
+        }
+        let result = match completion {
+            Completion::Current {
+                device,
+                tone,
+                payload,
+            } => {
+                self.live.patch_send_attempted();
+                let applied = self.apply_patch_models(device, *tone, payload);
+                result.map(|_| ()).and(applied)
+            }
+            Completion::Flash { slot, attachment } => result.and_then(|ack| {
+                let payload = ack.ok_or("Missing Amp Setup store acknowledgement.")?;
+                self.live.accept_locker_store(
+                    &attachment,
+                    line6_devices::family::podxt::StoredTone {
+                        location: slot,
+                        tone: payload.edit_dump(),
+                    },
+                );
+                Ok(())
+            }),
+        };
+        if let Err(error) = &result {
+            self.live.patch_error(error.clone());
+        }
+        log.result(result.is_ok());
+    }
+}

@@ -5,6 +5,7 @@ pub(crate) mod file;
 pub mod live_actions;
 #[doc(hidden)]
 pub mod live_drafts;
+pub mod patch_transfer;
 
 use line6_devices::family::podxt;
 

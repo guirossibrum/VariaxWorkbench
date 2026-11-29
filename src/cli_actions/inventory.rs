@@ -329,6 +329,16 @@ gui_inventory! {
       workbench(W::PodxtSaveSelected) => [SaveSelectedLockerTones,];
       workbench(W::Session) => [
         SelectDeviceLockerBank,
+        GetCurrentPatchFrom,
+        SendCurrentPatchTo,
+        SaveAmpSetup,
+        SaveFxSetup,
+        ConfirmPatchTransfer,
+        CancelPatchTransfer,
+        ConfirmAmpOverwrite,
+        DeclineAmpFlash,
+        ConfirmAmpFlash,
+        EditFxSetupName,
         SaveDeviceSelected,
         GetDeviceSelectionToBrowser,
         SendDeviceSelectionFromBrowser,

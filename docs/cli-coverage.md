@@ -1064,6 +1064,33 @@ models locally and marks the associated librarian slot unsynchronized. The
 backup-bound #222 test and automatic draft replay retain their separate
 procedures and approvals. [Message trace](podxt-edit-buffer-parity.md).
 
+#### PODxt targeted patch transfers and setup saves (#395)
+
+Use the cached Tone Locker image and the active PODxt editor tab in a
+Workbench session.
+
+```text
+podxt device-locker get-current-patch 2A --yes --confirm
+podxt device-locker send-current-patch 2B --confirm
+podxt device-locker save-amp-setup --confirm --stage
+podxt device-locker save-amp-setup --confirm --write --yes
+podxt device-locker save-fx-setup fx:1 "Stage FX" --confirm
+podxt device-locker get-current-patch --cancel
+```
+
+Targeted Get preserves the active tab's name, copies the cached Tone's
+models and targets the working buffer. Targeted Send stages the Tone
+destination for Sync. Amp Setup uses the current amp's fixed slot and
+retains its name. With `--stage`, it records the edit locally. The
+separate `--write --yes` decision requests a G7 store and needs the
+configured verified backup. FX Setup stages for Sync and uses the existing
+slot name when the name argument is omitted. A single `--cancel` after
+any action leaves the library and current patch as they were.
+
+Attach the Tone Locker with an explicit device read before requesting a
+native send. Both new send routes have separate closed switches pending
+the owner rig tests. See [P08](original-parity-audit.md#podxt-targeted-patch-transfers-and-setup-saves-395).
+
 #### PODxt session modes, tone recovery and Device Check
 
 [#373](https://github.com/guirossibrum/VariaxWorkbench/issues/373) adds these
