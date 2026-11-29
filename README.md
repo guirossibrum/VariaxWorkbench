@@ -45,6 +45,8 @@ Earlier captures from floating windows using test presets with device discovery 
   [Device reads](docs/cli-coverage.md#device-reads) ·
   [Live edits](docs/cli-coverage.md#live-edits) ·
   [PODxt Live store](docs/cli-coverage.md#stores).
+  See the [Variax recall commands](docs/cli-coverage.md#recall) for their
+  current prerequisites and owner-test status.
 
 - **Variax editor.** Edit models, pickups, wiring, and tuning. Browse banks and
   collections, undo changes, and save files offline. New tabs start with your

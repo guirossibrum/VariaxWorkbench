@@ -19,27 +19,20 @@ fn recall_on<L: Link>(
     request: &Recall,
     cancel: &AtomicBool,
 ) -> Result<RecallOutcome, String> {
-    if let Err(reason) = request.current.validate() {
-        return Ok(RecallOutcome::Local(reason));
-    }
-    let cancelled = || cancel.load(Ordering::Relaxed);
-    let starting = procedures::read_buffer(session, cancelled, |_| Ok(()))?;
-    // Check continuity again after the read-only preflight and its cleanup.
-    if let Err(reason) = request.current.validate() {
-        return Ok(RecallOutcome::Local(reason));
-    }
-    if procedures::compare_image(&starting, &request.starting_image, "Starting guitar buffer")
-        .is_err()
-    {
-        return Ok(RecallOutcome::Local(RecallFallback::StaleProof));
-    }
-    let stopping = || cancelled() || request.current.validate().is_err();
-    let recalled = procedures::read_unmodified(session, request.target, stopping, |_| Ok(()))
-        .and_then(|words| {
-            procedures::compare_image(&words, &request.target_image, "Saved model recall")?;
-            Ok(RecallOutcome::Verified(Box::new(procedures::pack(&words))))
-        });
-    recalled.map_err(|error| format!("{error} The active guitar model could not be verified."))
+    procedures::recall_saved(
+        session,
+        request.target,
+        &request.starting_image,
+        &request.target_image,
+        || request.current.validate(),
+        || cancel.load(Ordering::Relaxed),
+    )
+    .map(|outcome| match outcome {
+        procedures::SavedRecall::Verified(image) => RecallOutcome::Verified(image),
+        procedures::SavedRecall::EvidenceLost(reason) => RecallOutcome::Local(reason),
+        procedures::SavedRecall::ChangedBuffer => RecallOutcome::Local(RecallFallback::StaleProof),
+    })
+    .map_err(|error| format!("{error} The active guitar model could not be verified."))
 }
 
 fn decode_model(image: &Image) -> Result<PresetFile, String> {
@@ -152,7 +145,7 @@ mod linux {
         sync::mpsc::Sender,
     };
     use variax_workbench::{
-        hardware_gates::{Gate, is_locked, run_if_unlocked},
+        hardware_gates::{Gate, is_locked, run_if_unlocked, variax_recall_allows},
         variax_library::CompletedVariaxBackup,
         variax_live_buffer::{
             BufferWrite, Previous, prepare_send, render, rendering, require_backup,
@@ -182,13 +175,13 @@ mod linux {
 
     impl GatePolicy for Mode {
         fn allows(&self, operation: Operation) -> bool {
+            if matches!(self, Self::Recall) {
+                return variax_recall_allows(operation);
+            }
             let gate = match operation {
                 _ if matches!(self, Self::BufferWrite) => return BufferWrite.allows(operation),
                 Operation::VariaxIdentity => Gate::IdentityRequest,
                 Operation::VariaxRead => Gate::CurrentSettingsRead,
-                Operation::VariaxPresetSwitch if matches!(self, Self::Recall) => {
-                    Gate::EditBufferWrite
-                }
                 Operation::VariaxPresetSwitch
                     if matches!(self, Self::LibraryRead | Self::LibraryWrite) =>
                 {

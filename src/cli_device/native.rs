@@ -156,15 +156,55 @@ impl Backend for Native {
         trace: &Trace,
         read: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
     ) -> Result<T, Failure> {
-        let rig = &lease.rig;
+        self.open_link(
+            &lease.rig,
+            location,
+            profile,
+            trace,
+            || self.stopping(),
+            read,
+        )
+    }
+
+    fn with_return_link<T>(
+        &self,
+        lease: &NativeLease,
+        location: &Location,
+        profile: ProductProfile,
+        trace: &Trace,
+        verify_and_return: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        // Complete the single verified return on the original attachment
+        // even if a stop requested it. All route checks and cleanup still run.
+        self.open_link(
+            &lease.rig,
+            location,
+            profile,
+            trace,
+            || false,
+            verify_and_return,
+        )
+    }
+}
+
+impl Native {
+    fn open_link<T>(
+        &self,
+        rig: &DeviceLock,
+        location: &Location,
+        profile: ProductProfile,
+        trace: &Trace,
+        stopping: impl Fn() -> bool,
+        read: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
         let check_stop = || -> Result<(), String> {
-            if self.stopping() {
+            if stopping() {
                 Err("Device command cancelled.".into())
             } else {
                 Ok(())
             }
         };
-        if self.stopping() {
+        if stopping() {
             return Err(Failure::cancelled());
         }
 
@@ -179,21 +219,19 @@ impl Backend for Native {
             if profile == ProductProfile::PodxtLive {
                 let attachment = RawMidiAttachment::select_podxt_live(rig, path, address)
                     .map_err(Failure::refused)?;
-                let link = ScopedRawMidiLink::open_attachment_borrowed(&attachment, rig, || {
-                    self.stopping()
-                })
-                .map_err(|error| {
-                    if error.cleanup.is_some() {
-                        Failure {
-                            state: State::CleanupFailed,
-                            detail: error.to_string(),
+                let link = ScopedRawMidiLink::open_attachment_borrowed(&attachment, rig, &stopping)
+                    .map_err(|error| {
+                        if error.cleanup.is_some() {
+                            Failure {
+                                state: State::CleanupFailed,
+                                detail: error.to_string(),
+                            }
+                        } else if stopping() {
+                            Failure::cancelled()
+                        } else {
+                            Failure::refused(error.to_string())
                         }
-                    } else if self.stopping() {
-                        Failure::cancelled()
-                    } else {
-                        Failure::refused(error.to_string())
-                    }
-                })?;
+                    })?;
                 return checked_link(link, trace, read, |link| {
                     link.finish().map_err(|error| error.to_string())
                 });
@@ -206,11 +244,11 @@ impl Backend for Native {
                     _ => Err("The expected Linux guitar interface driver is unavailable.".into()),
                 }
             };
-            preflight().map_err(|error| open_failure(error, self.stopping()))?;
+            preflight().map_err(|error| open_failure(error, stopping()))?;
             let link = UsbInterfaceLink::open_variax_attachment_borrowed_checked(
                 path, address, rig, preflight,
             )
-            .map_err(|error| open_failure(error, self.stopping()))?;
+            .map_err(|error| open_failure(error, stopping()))?;
             checked_link(link, trace, read, |mut link| link.finish())
         }
         #[cfg(target_os = "macos")]
@@ -232,7 +270,7 @@ impl Backend for Native {
                 &attachment,
                 check_stop,
             )
-            .map_err(|error| open_failure(error, self.stopping()))?;
+            .map_err(|error| open_failure(error, stopping()))?;
             checked_link(link, trace, read, |mut link| link.finish())
         }
     }

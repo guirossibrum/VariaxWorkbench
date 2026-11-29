@@ -24,6 +24,7 @@ use line6_devices::{
 
 #[cfg(feature = "usb")]
 mod backup;
+mod variax_recall;
 
 #[derive(Debug)]
 pub(super) struct Failure {
@@ -88,6 +89,39 @@ pub(super) trait Backend {
         trace: &Trace,
         read: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
     ) -> Result<T, Failure>;
+
+    fn with_return_link<T>(
+        &self,
+        lease: &Self::Lease,
+        location: &Location,
+        profile: ProductProfile,
+        trace: &Trace,
+        verify_and_return: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        self.with_link(lease, location, profile, trace, verify_and_return)
+    }
+
+    fn stored_recall_evidence(
+        &self,
+        _lease: &Self::Lease,
+        _location: &Location,
+        _target: variax::Preset,
+    ) -> Result<variax_recall::StoredEvidence<'_>, Failure> {
+        // The GUI's current native Follow route loses its observation on the
+        // foreground handoff. The CLI has no continuous selector source.
+        Err(Failure::refused(
+            "Stored recall needs continuous guitar selector evidence and verified program images for both slots.",
+        ))
+    }
+
+    fn settle_linked_recall(&self, stopping: &dyn Fn() -> bool) {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !stopping()
+            && let Some(remaining) = end.checked_duration_since(std::time::Instant::now())
+        {
+            std::thread::sleep(remaining.min(std::time::Duration::from_millis(50)));
+        }
+    }
 
     fn verify_guitar(
         &self,
@@ -275,6 +309,9 @@ pub(super) fn run<B: Backend>(
             return store::run(request, *slot, backup, trace, inventory, backend);
         }
         _ => {}
+    }
+    if request.action.is_variax_recall() {
+        return variax_recall::run(request, trace, inventory, backend);
     }
     let choice = if request.yes {
         crate::device_probe::Consent::Yes

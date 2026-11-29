@@ -1,4 +1,5 @@
 //! Device commands with explicit consent. The native adapter is excluded from unit tests.
+use line6_devices::family::{podxt, variax};
 use serde::Serialize;
 use std::{ffi::OsString, fmt::Write as _, path::PathBuf};
 
@@ -29,10 +30,18 @@ enum Action {
     List,
     Status,
     ReadCurrent,
-    Recall(line6_devices::family::podxt::Location),
+    Recall(podxt::Location),
     Backup,
     PodxtEdit(podxt_edit::Request),
-    Store(line6_devices::family::podxt::Location, PathBuf),
+    Store(podxt::Location, PathBuf),
+    RecallVariax(variax::Preset),
+    RecallLinked(podxt::Location),
+}
+
+impl Action {
+    fn is_variax_recall(&self) -> bool {
+        matches!(self, Self::RecallVariax(_) | Self::RecallLinked(_))
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -83,12 +92,46 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
                 podxt_edit::Request::parse(args, command == W::DevicePodxtStage, usage)?;
             (Action::PodxtEdit(edit), Some(DeviceFamily::PodXt), rest)
         }
+        W::DeviceRecallVariax => {
+            let [bank, slot, rest @ ..] = args else {
+                return Err(usage());
+            };
+            let bank = bank
+                .to_str()
+                .and_then(|name| {
+                    variax::BANKS
+                        .iter()
+                        .position(|bank| bank.eq_ignore_ascii_case(name))
+                })
+                .ok_or_else(usage)?;
+            let slot = slot
+                .to_str()
+                .and_then(|slot| slot.parse::<u8>().ok())
+                .and_then(|slot| slot.checked_sub(1))
+                .ok_or_else(usage)?;
+            (
+                Action::RecallVariax(variax::Preset::new(bank as u8, slot).ok_or_else(usage)?),
+                Some(DeviceFamily::VariaxWorkbench),
+                rest,
+            )
+        }
+        W::DeviceRecallLinked => {
+            let [channel, rest @ ..] = args else {
+                return Err(usage());
+            };
+            let target = tone_slot(channel)?;
+            (
+                Action::RecallLinked(target),
+                Some(DeviceFamily::VariaxWorkbench),
+                rest,
+            )
+        }
         _ => return Err(usage()),
     };
     let confirmed_action = matches!(
         action,
         Action::Recall(_) | Action::PodxtEdit(_) | Action::Store(..)
-    );
+    ) || action.is_variax_recall();
     let mut request = Request {
         action,
         family,
@@ -221,6 +264,8 @@ struct UnitReport {
     edit: Option<podxt_edit::ResultRow>,
     #[serde(skip_serializing_if = "Option::is_none")]
     stored_slot: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    variax_recall: Option<VariaxRecall>,
 }
 
 #[derive(Debug, Serialize)]
@@ -228,6 +273,21 @@ struct Recall {
     channel: String,
     tone: String,
     linked_variax: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum VariaxRecall {
+    #[cfg(any(
+        test,
+        all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+    ))]
+    Stored { bank: &'static str, slot: u8 },
+    #[cfg(any(
+        test,
+        all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+    ))]
+    Linked { channel: String, model: String },
 }
 
 #[derive(Debug, Serialize)]
@@ -318,6 +378,27 @@ impl Report {
             if let Some(edit) = &unit.edit {
                 writeln!(output, "  {}", edit.summary()).unwrap();
             }
+            if let Some(recall) = &unit.variax_recall {
+                #[cfg(any(
+                    test,
+                    all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+                ))]
+                match recall {
+                    VariaxRecall::Stored { bank, slot } => {
+                        writeln!(output, "  Verified stored preset {bank} {slot}").unwrap()
+                    }
+                    VariaxRecall::Linked { channel, model } => writeln!(
+                        output,
+                        "  Verified linked model {model} on channel {channel}"
+                    )
+                    .unwrap(),
+                }
+                #[cfg(not(any(
+                    test,
+                    all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+                )))]
+                match *recall {}
+            }
             if let Some(settings) = &unit.settings {
                 writeln!(output, "  {}: {:?}", settings.scope, settings.name).unwrap();
                 for (key, value) in &settings.parameters {
@@ -389,6 +470,7 @@ impl Bridge {
             backup: None,
             edit: None,
             stored_slot: None,
+            variax_recall: None,
         }
     }
 }
@@ -467,6 +549,27 @@ pub fn print_recall_help() {
     println!(
         "{RECALL_CONSENT}\nUse a channel from 1A to 32D. Unsaved playing-tone edits block the switch. A saved tone can recall a model on the linked Variax.\nPress Ctrl+C to stop and allow checked release."
     );
+    println!(
+        "For Variax recall, see 'device recall variax --help' and 'device recall variax-linked --help'."
+    );
+}
+
+const VARIAX_RECALL_CONSENT: &str = "Recall declined by default. Use --yes to allow device access and --confirm to select the stored sound.";
+
+pub fn print_variax_recall_help(command: WorkbenchCommand) {
+    println!("{VARIAX_RECALL_CONSENT}\nPress Ctrl+C to stop and allow checked cleanup.");
+    if command == WorkbenchCommand::DeviceRecallVariax {
+        println!("Use a guitar bank name and slot 1–5. Quote bank names that contain spaces.");
+        println!("Banks: {}", variax::BANKS.join(", "));
+        println!(
+            "Native recall requires the Live switch, continuous selector evidence and verified program images."
+        );
+    } else {
+        println!("Select the variax:… unit and a PODxt Live channel such as 1B.");
+        println!(
+            "The linked path is closed pending owner acceptance. Confirmation includes a checked return if selection fails."
+        );
+    }
 }
 
 const STORE_CONSENT: &str = "PODxt Live store is declined by default. Supply --yes for device access and --confirm to store the selected slot.";
@@ -520,6 +623,13 @@ pub fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), String> {
                     Action::Recall(_) => "Channel recall requires a supported USB build.",
                     Action::Store(..) => store_refusal(&request)
                         .unwrap_or("PODxt Live store requires a supported USB build."),
+                    action if action.is_variax_recall() => {
+                        if request.yes && request.confirm {
+                            "Variax recall requires a supported USB build."
+                        } else {
+                            VARIAX_RECALL_CONSENT
+                        }
+                    }
                     _ if request.yes => {
                         "Device verification and reads require a supported USB build."
                     }

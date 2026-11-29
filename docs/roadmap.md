@@ -8,6 +8,7 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 - [ ] [#320](https://github.com/guirossibrum/VariaxWorkbench/issues/320) still needs coverage for remaining shell and family interactions and broader device and native transport operations. Native package and owner verification are pending, including the Diagnostics save picker and folder opener. [Coverage](session-log.md).
 
 - [ ] [#360](https://github.com/guirossibrum/VariaxWorkbench/issues/360) awaits the separate #222 store approval and the owner's first native CLI PODxt Live original-tone store. [Store command](cli-coverage.md#stores).
+- [ ] [#358](https://github.com/guirossibrum/VariaxWorkbench/issues/358) awaits native continuous slot evidence for stored recall and owner acceptance of both CLI recall paths. The editor Live and linked recall switches are closed. [Command scope](cli-coverage.md#recall).
 - [ ] [#354](https://github.com/guirossibrum/VariaxWorkbench/issues/354) awaits the owner's first native CLI PODxt Live channel recall and result check. [Recall command](cli-coverage.md#recall).
 - [ ] [#361](https://github.com/guirossibrum/VariaxWorkbench/issues/361) awaits the owner's first Variax live edit. The CLI shares the desktop's closed switch. [Working-buffer command](cli-coverage.md#live-edits).
 - [ ] [#349](https://github.com/guirossibrum/VariaxWorkbench/issues/349) awaits the owner's first CLI rig check.
