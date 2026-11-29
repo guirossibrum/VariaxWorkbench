@@ -2271,7 +2271,14 @@ impl FamilyTab for VariaxEditor {
     #[cfg(feature = "usb")]
     fn begin_close(&mut self) {
         self.live_edit.stop();
-        self.follow.begin_close();
+        self.follow
+            .begin_close(variax_workbench::session_log::ConnectionReason::TabClosed);
+    }
+    #[cfg(feature = "usb")]
+    fn begin_quit(&mut self) {
+        self.live_edit.stop();
+        self.follow
+            .begin_close(variax_workbench::session_log::ConnectionReason::ApplicationQuit);
     }
     #[cfg(feature = "usb")]
     fn poll_close(&mut self) -> std::task::Poll<crate::editor::tabs::CloseRelease> {

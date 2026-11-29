@@ -1832,6 +1832,21 @@ impl DetectionService {
         }
     }
 
+    /// Stop active identity work while quit confirmations are still pending.
+    /// The passive listener may own the editor's Variax interface, so leave it
+    /// running until the editors have begun closing.
+    pub fn cancel_identity_for_quit(&mut self) -> bool {
+        if self
+            .worker
+            .as_ref()
+            .is_some_and(|worker| worker.job.kind == JobKind::Listen)
+        {
+            false
+        } else {
+            self.cancel_for_quit()
+        }
+    }
+
     /// Delay quit until the endpoint and the shared lock have been released.
     pub fn cancel_for_quit(&mut self) -> bool {
         if let Some(worker) = &mut self.worker {
@@ -2323,7 +2338,11 @@ impl DetectionService {
                     identify(job, cancel)
                 }
                 #[cfg(not(test))]
-                identify(job, cancel, guitar)
+                identify(
+                    job,
+                    cancel,
+                    guitar.or_else(|| (job.kind == JobKind::ReattachGuitarDriver).then_some(trace)),
+                )
             },
         ) {
             Ok(worker) => self.worker = Some(worker),

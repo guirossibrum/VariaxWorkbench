@@ -252,6 +252,10 @@ pub(super) trait FamilyTab: std::any::Any {
     fn close_prompt(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>);
     /// Stop background work after the user has approved closing.
     fn begin_close(&mut self) {}
+
+    fn begin_quit(&mut self) {
+        self.begin_close();
+    }
     /// Poll checked release before removing the editor or closing the viewport.
     fn poll_close(&mut self) -> Poll<CloseRelease> {
         Poll::Ready(CloseRelease::Idle)

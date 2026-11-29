@@ -308,9 +308,7 @@ mod live {
     use line6_devices::transport::rawmidi::{
         RawMidiAttachment, ScopedRawMidiInput, ScopedRawMidiLink,
     };
-    use line6_devices::transport::usb::{
-        VariaxDriverBinding, reattach_variax_driver, variax_driver_binding,
-    };
+    use line6_devices::transport::usb::{reattach_variax_driver, variax_driver_binding};
     use line6_devices::{
         family::podxt::transport::PODXT_LIVE_MIDI, transport::rawmidi::RawMidiLink,
     };
@@ -623,7 +621,7 @@ mod live {
         if metadata.usb_device_address(path) != Some(address) {
             return Outcome::Deferred;
         }
-        let verify = || identify_guitar(rig, job.kind, (path, address), cancel);
+        let verify = || identify_guitar(rig, job.kind, (path, address), cancel, guitar);
         let guitar = match guitar {
             Some(trace) => trace.observe_device(verify),
             None => verify(),
@@ -639,6 +637,7 @@ mod live {
         kind: JobKind,
         (path, address): (&str, u8),
         cancel: &AtomicBool,
+        trace: Option<&TraceOperation>,
     ) -> Guitar {
         if is_locked(Gate::IdentityRequest) {
             return Guitar::Unavailable("The guitar identity gate is closed.".into());
@@ -647,32 +646,22 @@ mod live {
             return Guitar::Unavailable("Identification cancelled.".into());
         }
         let binding = || variax_driver_binding(path, address);
-        match binding() {
-            Ok(VariaxDriverBinding::Expected) => {}
-            Ok(VariaxDriverBinding::Unbound) if kind != JobKind::ReattachGuitarDriver => {
-                return Guitar::DriverUnbound(
-                    "The expected guitar interface driver is unavailable. Use Retry guitar connection to reattach it.".into(),
-                );
-            }
-            Ok(VariaxDriverBinding::Unbound) => {
-                if let Err(error) = run_if_unlocked(Gate::IdentityRequest, || {
+        with_guitar_driver(
+            kind,
+            trace,
+            binding,
+            || {
+                run_if_unlocked(Gate::IdentityRequest, || {
                     reattach_variax_driver(rig, path, address, cancel)
-                }) {
-                    let error = format!("Could not restore the guitar interface driver: {error}");
-                    return if matches!(binding(), Ok(VariaxDriverBinding::Unbound)) {
-                        Guitar::DriverUnbound(error)
-                    } else {
-                        Guitar::Unavailable(error)
-                    };
-                }
-            }
-            Ok(VariaxDriverBinding::Other(driver)) => {
-                return Guitar::Unavailable(format!(
-                    "Unexpected guitar interface driver {driver}."
-                ));
-            }
-            Err(error) => return Guitar::Unavailable(error),
-        }
+                })
+            },
+            || verify_guitar(rig, (path, address), cancel),
+        )
+    }
+
+    fn verify_guitar(rig: &DeviceLock, (path, address): (&str, u8), cancel: &AtomicBool) -> Guitar {
+        use line6_devices::transport::usb::VariaxDriverBinding;
+
         let metadata = LinuxSysfs::new();
         let guitar_ready = matches!(recognise(&metadata), Recognition::Recognised { device, .. }
             if device.sysfs_name == path && expected_driver_binding(&device)
@@ -689,7 +678,10 @@ mod live {
                 Guitar::Unavailable("The guitar identity gate is closed.".into())
             }
             Err(IdentifyError::Failed(stop)) if stop.cleanup.is_some() => {
-                if matches!(binding(), Ok(VariaxDriverBinding::Unbound)) {
+                if matches!(
+                    variax_driver_binding(path, address),
+                    Ok(VariaxDriverBinding::Unbound)
+                ) {
                     Guitar::DriverUnbound("USB cleanup left the guitar interface driver unbound. Use Retry guitar connection to reattach it, or replug PODxt Live USB as a last resort.".into())
                 } else {
                     Guitar::CleanupFailed
@@ -967,6 +959,69 @@ mod pod {
     }
 }
 
+/// Initial jobs reach this point only after the PODxt identity and release pass.
+#[cfg(all(feature = "usb", target_os = "linux"))]
+fn with_guitar_driver(
+    kind: JobKind,
+    trace: Option<&TraceOperation>,
+    mut binding: impl FnMut() -> Result<line6_devices::transport::usb::VariaxDriverBinding, String>,
+    recover: impl FnOnce() -> Result<(), String>,
+    verify: impl FnOnce() -> Guitar,
+) -> Guitar {
+    use line6_devices::transport::usb::VariaxDriverBinding::{Expected, Other, Unbound};
+    use variax_workbench::session_log::{
+        ConnectionOutcome, ConnectionReason, ConnectionRoute, ConnectionStage,
+    };
+
+    match binding() {
+        Ok(Expected) => return verify(),
+        Ok(Other(driver)) => {
+            return Guitar::Unavailable(format!("Unexpected guitar interface driver {driver}."));
+        }
+        Err(error) => return Guitar::Unavailable(error),
+        Ok(Unbound) => {}
+    }
+    let (stage, reason) = match kind {
+        JobKind::Initial => (ConnectionStage::Startup, ConnectionReason::GuitarDriverUnbound),
+        JobKind::ReattachGuitarDriver => (ConnectionStage::Verification, ConnectionReason::GuitarDriverRetry),
+        _ => return Guitar::DriverUnbound(
+            "The expected guitar interface driver is unavailable. Use Retry guitar connection to reattach it.".into(),
+        ),
+    };
+    let record = |outcome| {
+        if let Some(trace) = trace {
+            trace.connection_reason(
+                ConnectionRoute::LinuxVariaxViaPodxtUsb,
+                stage,
+                outcome,
+                reason,
+            );
+        }
+    };
+    record(ConnectionOutcome::Started);
+    let recovery = recover();
+    match binding() {
+        Ok(Expected) if recovery.is_ok() => {
+            record(ConnectionOutcome::Recovered);
+            verify()
+        }
+        binding => {
+            record(ConnectionOutcome::CleanupFailed);
+            let error = recovery.err().unwrap_or_else(|| match &binding {
+                Ok(Other(driver)) => format!("Unexpected guitar interface driver {driver}."),
+                Err(error) => error.clone(),
+                _ => "The expected guitar interface binding could not be verified.".into(),
+            });
+            let error = format!("Could not restore the guitar interface driver: {error}");
+            if matches!(binding, Ok(Unbound)) {
+                Guitar::DriverUnbound(error)
+            } else {
+                Guitar::Unavailable(error)
+            }
+        }
+    }
+}
+
 /// The periodic check of a known guitar confirms the existing kernel
 /// binding. Only a checked identity exchange can establish guitar proof.
 #[cfg(all(feature = "usb", target_os = "linux"))]
@@ -1012,4 +1067,86 @@ fn a_binding_observation_only_checks_the_expected_driver() {
             ..
         }
     ));
+}
+
+#[cfg(all(test, feature = "usb", target_os = "linux"))]
+#[test]
+fn startup_recovers_an_unbound_driver_once_before_guitar_identity() {
+    use line6_devices::transport::usb::VariaxDriverBinding::{Expected, Other, Unbound};
+    use std::cell::{Cell, RefCell};
+    use variax_workbench::session_log::{Endpoint, SessionLog, Severity};
+
+    let folder = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(folder.path().to_owned()), Severity::Trace);
+    let trace = TraceOperation::with_log(&log, Endpoint::Variax);
+    let bound = Cell::new(false);
+    let calls = RefCell::new(Vec::new());
+    let binding = || {
+        calls.borrow_mut().push("binding");
+        Ok(if bound.get() { Expected } else { Unbound })
+    };
+    let verify = || {
+        calls.borrow_mut().push("identity");
+        Guitar::Verified("3.10")
+    };
+
+    let recovered = with_guitar_driver(
+        JobKind::Initial,
+        Some(&trace),
+        binding,
+        || {
+            calls.borrow_mut().push("reattach");
+            bound.set(true);
+            Ok(())
+        },
+        verify,
+    );
+    assert!(matches!(recovered, Guitar::Verified("3.10")));
+    assert_eq!(calls.take(), ["binding", "reattach", "binding", "identity"]);
+
+    bound.set(false);
+    let still_unbound = with_guitar_driver(
+        JobKind::Initial,
+        Some(&trace),
+        binding,
+        || {
+            calls.borrow_mut().push("reattach");
+            Ok(())
+        },
+        verify,
+    );
+    assert!(matches!(still_unbound, Guitar::DriverUnbound(_)));
+    assert_eq!(calls.take(), ["binding", "reattach", "binding"]);
+
+    for binding in [Expected, Other("another driver".into()), Unbound] {
+        let expected = binding == Expected;
+        let binding = Cell::new(Some(binding));
+        let result = with_guitar_driver(
+            JobKind::PollLinuxGuitar,
+            Some(&trace),
+            || Ok(binding.take().expect("one binding check")),
+            || panic!("Only initial and explicit recovery jobs can attach a driver"),
+            verify,
+        );
+        assert_eq!(matches!(result, Guitar::Verified(_)), expected);
+    }
+    assert_eq!(calls.take(), ["identity"]);
+
+    drop(guard);
+    let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let records: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|row: &serde_json::Value| row["reason"] == "guitar_driver_unbound")
+        .collect();
+    assert_eq!(records.len(), 4);
+    for (row, outcome) in records
+        .iter()
+        .zip(["started", "recovered", "started", "cleanup_failed"])
+    {
+        assert_eq!(row["stage"], "startup");
+        assert_eq!(row["outcome"], outcome);
+        assert_eq!(row["endpoint"], "variax");
+    }
 }

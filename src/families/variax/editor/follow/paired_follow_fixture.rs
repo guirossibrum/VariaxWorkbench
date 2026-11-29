@@ -12,6 +12,7 @@ pub(super) fn unavailable(
     _: &Attachment,
     _: &AtomicBool,
     _: &AtomicBool,
+    _: &WorkerConnection,
     _: &mut dyn FnMut(),
     _: &mut dyn FnMut(FollowUpdate, Instant),
 ) -> Result<ListenEnd, String> {
@@ -71,9 +72,9 @@ impl GatePolicy for ReadOnly {
 pub(super) fn follow(
     rig: &DeviceLock,
     dispatch: &Dispatch,
-    (route, held): (RouteClass, Option<&super::super::held::Held>),
     cancelled: &dyn Fn() -> bool,
     continuous: &AtomicBool,
+    connection: &WorkerConnection,
     ready: &mut dyn FnMut(),
     publish: &mut dyn FnMut(FollowUpdate, Instant),
 ) -> Completed<Result<ListenEnd, String>> {
@@ -86,7 +87,7 @@ pub(super) fn follow(
         identity.truncate(8);
     }
     let mut link = Input {
-        route,
+        route: connection.route,
         dispatch,
         identity: Some(identity),
         elapsed: Duration::ZERO,
@@ -95,24 +96,34 @@ pub(super) fn follow(
     session.log_packets = false;
     let cleanup_failed = std::cell::Cell::new(false);
     let identity_miss = std::cell::Cell::new(None);
-    let result = match held {
+    let on_update = |update| {
+        if update == FollowUpdate::Disconnected {
+            connection.stopping(ConnectionReason::ObservedDetach);
+        }
+        publish(update, Instant::now());
+    };
+    let result = match connection.held_fixture.then_some(&connection.held) {
         Some(held) => with_editor_connection(
             &mut session,
             cancelled,
             || cleanup_failed.set(true),
             |miss| identity_miss.set(Some(miss)),
-            |session| held.serve(session, cancelled, |update| publish(update, Instant::now())),
+            |session| held.serve(session, cancelled, on_update),
         ),
         None => follow_reporting_preflight(
             rig,
             &mut session,
             cancelled,
-            |update| publish(update, Instant::now()),
+            on_update,
             || cleanup_failed.set(true),
             |miss| identity_miss.set(Some(miss)),
         ),
     };
-    let _ = observe_boundary(route, Stage::Release, || Ok::<(), ()>(()));
+    connection
+        .finish_interface(ConnectionReason::ForegroundYield, || {
+            observe_boundary(connection.route, Stage::Release, || Ok(()))
+        })
+        .unwrap();
     continuous.store(false, Ordering::Release);
     Completed {
         result: if let Some(reason) = identity_miss.get()

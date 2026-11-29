@@ -1,42 +1,104 @@
 use super::*;
 use crate::editor::{FakeDialogs, Workbench, registry, tests::app};
+use line6_devices::{
+    gate::{GatePolicy, Operation as DeviceOperation},
+    session::{Boundary, Link, Path, Quiet, RouteClass, Session, Stage, observe_boundary},
+};
 use std::{
     sync::mpsc::{self, Receiver, Sender},
     thread,
 };
+use variax_workbench::session_log::{SessionLog, Severity};
 
 struct DelayedRelease {
     rig: Arc<Mutex<()>>,
     stopped: Sender<()>,
     finish: Receiver<()>,
     fail: bool,
+    held_by_editor: bool,
+    driver_bound: Arc<AtomicBool>,
 }
 
 static NEXT_RELEASE: Mutex<Option<DelayedRelease>> = Mutex::new(None);
 const FRAME_DEADLINE: Duration = Duration::from_secs(3);
 const CLEANUP_ERROR: &str = "fake checked driver reattach failed";
 
+struct IdleInterface(Instant);
+
+impl Link for IdleInterface {
+    fn path(&self) -> Path {
+        Path::VariaxViaPodxt
+    }
+
+    fn write(&mut self, _: &[u8]) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
+        thread::park_timeout(wait.min(Duration::from_millis(20)));
+        Ok(None)
+    }
+
+    fn elapsed(&self) -> Duration {
+        self.0.elapsed()
+    }
+
+    fn pause(&mut self, _: Duration) {}
+}
+
+struct FixturePolicy;
+
+impl GatePolicy for FixturePolicy {
+    fn allows(&self, _: DeviceOperation) -> bool {
+        true
+    }
+}
+
 fn delayed_follow(
     _: &Attachment,
     stop: &AtomicBool,
     _: &AtomicBool,
+    connection: &WorkerConnection,
     ready: &mut dyn FnMut(),
     publish: &mut dyn FnMut(FollowUpdate, Instant),
 ) -> Result<ListenEnd, String> {
     let release = NEXT_RELEASE.lock().unwrap().take().unwrap();
     let _lease = release.rig.lock().unwrap();
+    assert!(release.driver_bound.swap(false, Ordering::AcqRel));
     ready();
-    while !stop.load(Ordering::Relaxed) {
-        thread::park_timeout(Duration::from_millis(20));
+    if release.held_by_editor {
+        let mut link = IdleInterface(Instant::now());
+        let mut log = Quiet;
+        let mut session = Session::new(&mut link as &mut dyn Link, &FixturePolicy, &mut log);
+        connection
+            .held
+            .serve(&mut session, &|| stop.load(Ordering::Acquire), |_| {})?;
+        assert!(!connection.held.ready());
+    } else {
+        while !stop.load(Ordering::Relaxed) {
+            thread::park_timeout(Duration::from_millis(20));
+        }
     }
     publish(FollowUpdate::Disconnected, Instant::now());
-    let _ = release.stopped.send(());
-    release.finish.recv_timeout(FRAME_DEADLINE * 3).unwrap();
-    if release.fail {
-        Err(CLEANUP_ERROR.into())
-    } else {
-        Ok(ListenEnd::Stopped)
-    }
+    connection.finish_interface(ConnectionReason::ForegroundYield, || {
+        let _ = release.stopped.send(());
+        release.finish.recv_timeout(FRAME_DEADLINE * 3).unwrap();
+        let route = RouteClass::LinuxVariaxViaPodxtUsb;
+        observe_boundary(
+            route,
+            Stage::Boundary(Boundary::UsbInterfaceRelease),
+            || Ok::<(), String>(()),
+        )?;
+        observe_boundary(route, Stage::Boundary(Boundary::UsbDriverAttach), || {
+            if release.fail {
+                Err(CLEANUP_ERROR.into())
+            } else {
+                assert!(!release.driver_bound.swap(true, Ordering::AcqRel));
+                Ok(())
+            }
+        })
+    })?;
+    Ok(ListenEnd::Stopped)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -46,6 +108,9 @@ enum CloseCase {
     DirtyTabSave,
     ControlQ,
     WindowClose,
+    #[cfg(target_os = "linux")]
+    EventLoopExit,
+    Disconnect,
 }
 
 impl CloseCase {
@@ -124,21 +189,33 @@ fn exercise_close(case: CloseCase) {
     let (responsive, wait_responsive) = mpsc::channel();
     let rig = Arc::new(Mutex::new(()));
     let fail = matches!(case, CloseCase::DirtyTabDiscard);
+    let driver_bound = Arc::new(AtomicBool::new(true));
+    let held_by_editor = matches!(case, CloseCase::WindowClose);
+    let logs = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(logs.path().to_owned()), Severity::Trace);
+    let render_log = log.clone();
     *NEXT_RELEASE.lock().unwrap() = Some(DelayedRelease {
         rig: rig.clone(),
         stopped,
         finish: wait_finish,
         fail,
+        held_by_editor,
+        driver_bound: driver_bound.clone(),
     });
     let renderer = thread::spawn(move || {
         let (ctx, mut app) = app();
         app.detection = None;
+        app.session_log_panel.use_log(render_log);
         let id = app.test_editor_id::<VariaxEditor>();
         let original = super::super::refresh::tests::verified_tab();
         let mut replacement = original.device.clone();
         let index = app.tabs.index(id).unwrap();
         app.tabs.entries[index].device = Some(original);
         app.variax_mut().follow.test_source = Some(delayed_follow);
+        if held_by_editor {
+            app.variax_mut().follow.use_held_fixture(false);
+        }
 
         let deadline = Instant::now() + FRAME_DEADLINE;
         loop {
@@ -160,6 +237,16 @@ fn exercise_close(case: CloseCase) {
         }
         assert!(!FamilyTab::dirty(app.variax()));
 
+        if held_by_editor {
+            let held = &app.variax().follow.worker.as_ref().unwrap().connection.held;
+            while !held.ready() {
+                assert!(Instant::now() < deadline);
+                thread::yield_now();
+            }
+            held.exchange(FixturePolicy, &Arc::default(), None, |_, _| Ok(()))
+                .unwrap();
+        }
+
         let temp = tempfile::tempdir().unwrap();
         let save_path = temp.path().join("working.vwm");
         if case.dirty() {
@@ -180,6 +267,14 @@ fn exercise_close(case: CloseCase) {
                     .stop
                     .load(Ordering::Relaxed)
             );
+        }
+
+        #[cfg(target_os = "linux")]
+        if matches!(case, CloseCase::EventLoopExit) {
+            responsive.send(()).unwrap();
+            eframe::App::on_exit(&mut app, None);
+            assert!(app.tabs.entries.is_empty());
+            return;
         }
 
         let output = match case {
@@ -214,6 +309,11 @@ fn exercise_close(case: CloseCase) {
                     .events
                     .push(egui::ViewportEvent::Close);
                 render(&ctx, &mut app, input)
+            }
+            CloseCase::Disconnect => {
+                let device = app.tabs.entries[index].device.as_mut().unwrap();
+                device.connection = crate::editor::tabs::Connection::Disconnected;
+                frame(&ctx, &mut app, vec![])
             }
             _ => click_tab_close(&ctx, &mut app, id),
         };
@@ -265,10 +365,12 @@ fn exercise_close(case: CloseCase) {
         assert!(!viewport_command(&pending, egui::ViewportCommand::Close));
         assert!(app.tabs.index(id).is_some());
         assert!(app.variax().follow.busy());
-        assert!(!app.variax().follow.disconnected());
+        if !matches!(case, CloseCase::Disconnect) {
+            assert!(!app.variax().follow.disconnected());
+        }
         assert!(!app.permit_close);
 
-        if !case.quit() {
+        if !case.quit() && !matches!(case, CloseCase::Disconnect) {
             let home = app.tab_buttons["home"].center();
             click(&ctx, &mut app, home);
             assert_eq!(app.tabs.active, None, "Home must take input during release");
@@ -305,6 +407,11 @@ fn exercise_close(case: CloseCase) {
                 assert!(!app.variax().follow.busy());
                 break;
             }
+            if matches!(case, CloseCase::Disconnect) && !app.variax().follow.busy() {
+                assert!(app.tabs.index(id).is_some());
+                assert!(!viewport_command(&output, egui::ViewportCommand::Close));
+                break;
+            }
             if !case.quit() && app.tabs.index(id).is_none() {
                 if let Some((replacement_id, key)) = replacement {
                     let device = app.tabs.entries[app.tabs.index(replacement_id).unwrap()]
@@ -338,6 +445,7 @@ fn exercise_close(case: CloseCase) {
     let stopped = wait_stopped.recv_timeout(FRAME_DEADLINE);
     let responsive = wait_responsive.recv_timeout(FRAME_DEADLINE);
     let lease_held = rig.try_lock().is_err();
+    assert!(!driver_bound.load(Ordering::Acquire));
     let _ = finish.send(());
     renderer.join().unwrap();
     stopped.expect("Follow never began releasing");
@@ -347,6 +455,27 @@ fn exercise_close(case: CloseCase) {
         "the fake rig must stay owned through checked release"
     );
     assert!(rig.try_lock().is_ok());
+    assert_eq!(driver_bound.load(Ordering::Acquire), !fail);
+    drop(guard);
+    let reason = match case {
+        CloseCase::ControlQ | CloseCase::WindowClose => "application_quit",
+        #[cfg(target_os = "linux")]
+        CloseCase::EventLoopExit => "application_quit",
+        CloseCase::Disconnect => "observed_detach",
+        _ => "tab_closed",
+    };
+    let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let rows: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|row: &serde_json::Value| row["stage"] == "release" && row["reason"] == reason)
+        .collect();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["outcome"], "started");
+    assert_eq!(
+        rows[1]["outcome"],
+        if fail { "cleanup_failed" } else { "verified" }
+    );
 }
 
 #[test]
@@ -357,6 +486,9 @@ fn follow_close_and_quit_frames_wait_for_checked_release_without_blocking() {
         CloseCase::DirtyTabSave,
         CloseCase::ControlQ,
         CloseCase::WindowClose,
+        #[cfg(target_os = "linux")]
+        CloseCase::EventLoopExit,
+        CloseCase::Disconnect,
     ] {
         exercise_close(case);
     }
