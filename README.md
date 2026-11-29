@@ -47,7 +47,8 @@ Earlier captures from floating windows using test presets with device discovery 
   connection, Tuner offers Digital and Analog views.
 - **HD500X files (early).** Opens HD Edit presets, setlists, and bundles and
   saves copies. Only a few settings on nine effect models can be edited; the
-  rest is kept as is. There is no HD editor page or device support yet.
+  rest is kept as is. The CLI inspects, extracts, edits and saves file copies.
+  See [HD500X CLI commands](docs/cli-coverage.md#hd500x-offline-files-346).
 - **Device connection.** Linux detection and device tabs have been tested on
   the Variax 600 and PODxt Live. Startup downloads verified device libraries
   automatically. A verified paired relay can find a guitar connected later,

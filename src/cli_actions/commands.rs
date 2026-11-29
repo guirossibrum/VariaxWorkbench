@@ -9,6 +9,7 @@ pub enum Section {
     RigCheck,
     File,
     Variax,
+    Hd500x,
     LegacyFiles,
     LegacyAnalysis,
     LegacyHardware,
@@ -78,6 +79,12 @@ command_specs! { WorkbenchCommand {
     RigCheckReportShow => ["rig-check", "report-show"], "REPORT", "Read a saved Practice or Real report", RigCheck;
     RigCheckReportLast => ["rig-check", "report-last"], "DIR", "Read the newest valid .txt report in DIR", RigCheck;
     RigCheckReportCopy => ["rig-check", "report-copy"], "REPORT [NEW_FILE]", "Save an atomic report copy; omit NEW_FILE to choose or cancel", RigCheck;
+    HdInspect => ["hd500x", "inspect"], "FILE", "Inspect an offline HD Edit preset, setlist or bundle", Hd500x;
+    HdControls => ["hd500x", "controls"], "FILE SLOT", "List the selected preset slot's offline controls", Hd500x;
+    HdExtract => ["hd500x", "extract"], "INPUT OUTPUT SETLIST PRESET", "Extract an HD Edit child preset to a new file", Hd500x;
+    HdSaveCopy => ["hd500x", "save-copy"], "INPUT OUTPUT", "Save an exact HD Edit file copy to a new path", Hd500x;
+    HdEdit => ["hd500x", "edit"], "INPUT OUTPUT SLOT EDIT [VALUES...]", "Edit an offline H5EP effect and save a new copy", Hd500x;
+    HdChoice => ["hd500x", "choice"], "INPUT SLOT TYPE MODEL KEY INDEX [--apply OUTPUT | --discard --confirm-discard]", "Preview, apply or discard an offline H5EP choice", Hd500x;
 }}
 
 command_specs! { LegacyCommand {

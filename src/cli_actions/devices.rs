@@ -22,7 +22,7 @@ pub const fn family_id(family: DeviceFamily) -> &'static str {
 pub(super) const fn profile_coverage(profile: ProductProfile) -> Coverage {
     match profile {
         ProductProfile::Variax600 | ProductProfile::PodxtLive => workbench(W::PresetInspect),
-        ProductProfile::PodHd500x => Split::OfflineFile.pending(),
+        ProductProfile::PodHd500x => workbench(W::HdInspect),
         ProductProfile::WorkbenchHd | ProductProfile::Jtv69 => Split::CatalogueOnly.pending(),
     }
 }
@@ -36,6 +36,8 @@ pub(super) fn capability_coverage(profile: ProductProfile, op: Operation) -> Cov
         OpenPodPreset if profile == ProductProfile::PodxtLive => {
             return workbench(W::PresetInspect);
         }
+        OpenPodPreset if profile == ProductProfile::PodHd500x => return workbench(W::HdInspect),
+        EditPodPreset if profile == ProductProfile::PodHd500x => return workbench(W::HdEdit),
         OpenGuitarBank if profile == ProductProfile::Variax600 => {
             return workbench(W::VariaxInspect);
         }
@@ -55,12 +57,7 @@ pub(super) fn capability_coverage(profile: ProductProfile, op: Operation) -> Cov
         | InstallModule => Split::CatalogueOnly,
     };
     match rig::declared_capability(profile, op).state {
-        CapabilityState::Unsupported | CapabilityState::Unverified
-            if !matches!(
-                (profile, op),
-                (ProductProfile::PodHd500x, OpenPodPreset | EditPodPreset)
-            ) =>
-        {
+        CapabilityState::Unsupported | CapabilityState::Unverified => {
             Split::CatalogueOnly.pending()
         }
         _ if matches!(profile, ProductProfile::WorkbenchHd | ProductProfile::Jtv69) => {

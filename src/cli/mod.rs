@@ -1,5 +1,6 @@
 mod diagnostics;
 mod files;
+mod hd500x;
 mod legacy;
 mod preset;
 mod rig_check;
@@ -98,6 +99,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
             match command {
                 W::RigCheckPractice => rig_check::print_practice_help(),
                 W::VariaxEdit => variax::print_help(),
+                _ if spec.section == Section::Hd500x => hd500x::print_help(),
                 _ => (),
             }
             return Ok(());
@@ -157,6 +159,15 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 | W::ExportSessionLog,
                 _,
             ) => diagnostics::run(command, values),
+            (
+                W::HdInspect
+                | W::HdControls
+                | W::HdExtract
+                | W::HdSaveCopy
+                | W::HdEdit
+                | W::HdChoice,
+                _,
+            ) => hd500x::run(command, values),
             (W::Coverage, _) => Err(format!("Usage: variax-workbench {}", spec.usage())),
             (
                 W::PresetInspect
@@ -186,6 +197,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
             match section {
                 Section::Preset => preset::print_formats(),
                 Section::Variax => variax::print_help(),
+                Section::Hd500x => hd500x::print_help(),
                 Section::Device => println!(
                     "\nOffline catalogue only. Run 'variax-workbench device capabilities' to list family IDs."
                 ),

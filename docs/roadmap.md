@@ -13,6 +13,8 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 
 - [ ] [#344](https://github.com/guirossibrum/VariaxWorkbench/issues/344) tracks pending Variax document-session history and clipboard actions, tuning and pickup workflows, and library import and export until their follow-up issues are filed. [Variax CLI coverage](cli-coverage.md#offline-files-and-libraries).
 
+- [ ] HD500X adoption of the shared CLI session [#351](https://github.com/guirossibrum/VariaxWorkbench/issues/351) covers retained drafts and staged choices, close-dialog decisions, and menu and panel state. [Current file commands](cli-coverage.md#hd500x-offline-files-346).
+
 - [ ] Spider V30 tab [#311](https://github.com/guirossibrum/VariaxWorkbench/issues/311). The [offline audit and integration plan](research/spider-v30-tab-plan.md) document desktop discovery, the first identity exchange, shared preset resources and the feature gaps. The librarian command trace covers read, select and store. The [preset format checkpoint](research/spider-v30-preset-format.md) traces the desktop binary and JSON formats. Authentic V30 current and numbered payloads, saved-file parity, full editor field-to-wire mappings, physical endpoint binding and owner verification remain open.
 
 - [ ] [#321](https://github.com/guirossibrum/VariaxWorkbench/issues/321) still needs an asynchronous Device Check stage lifecycle and native owner verification of periodic discovery and Variax Follow close and Quit. The trigger for the Build 565 native popup is unconfirmed.
