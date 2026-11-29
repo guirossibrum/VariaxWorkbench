@@ -265,6 +265,15 @@ impl Locker {
         self.staging.revise(slot, source, &snapshot.library)
     }
 
+    pub(super) fn revise_marked(
+        &mut self,
+        slot: Location,
+        source: &PodTone,
+        snapshot: &Snapshot,
+    ) -> Result<(), String> {
+        self.staging.revise_marked(slot, source, &snapshot.library)
+    }
+
     fn remember(&mut self, result: Result<(), String>, success: &str) {
         self.status = match result {
             Ok(()) => success.to_owned(),

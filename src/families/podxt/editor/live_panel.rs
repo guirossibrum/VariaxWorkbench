@@ -1709,16 +1709,35 @@ impl LivePanel {
         self.locker.tone(slot, &self.snapshot)
     }
 
+    /// Change-only staging, as in the original BundleStructureValidator.ValidateRename.
     #[allow(dead_code, reason = "#395 adds the setup transfer caller")]
     pub(super) fn stage_locker_patch(
         &mut self,
         slot: Location,
         candidate: &pod_preset::PodTone,
     ) -> Result<(), String> {
-        if self.busy() || self.locker.syncing() {
-            return Err("Finish or cancel the active PODxt transaction first.".into());
-        }
+        self.check_locker_staging_available()?;
         self.locker.revise(slot, candidate, &self.snapshot)
+    }
+
+    /// Targeted assignment follows L6PatchManager.SetPatchData and the setup
+    /// saves that explicitly mark the destination unsynchronized.
+    #[allow(dead_code, reason = "#395 adds the setup transfer caller")]
+    pub(super) fn stage_locker_patch_marked(
+        &mut self,
+        slot: Location,
+        candidate: &pod_preset::PodTone,
+    ) -> Result<(), String> {
+        self.check_locker_staging_available()?;
+        self.locker.revise_marked(slot, candidate, &self.snapshot)
+    }
+
+    fn check_locker_staging_available(&self) -> Result<(), String> {
+        if self.busy() || self.locker.syncing() {
+            Err("Finish or cancel the active PODxt transaction first.".into())
+        } else {
+            Ok(())
+        }
     }
 
     #[allow(dead_code, reason = "#395 adds the immediate setup-store caller")]

@@ -208,6 +208,18 @@ the same link after the store acknowledgement, with no global, pack
 or read-back requests. The CLI Locker can supply its current device patch
 explicitly with `--current SLOT`.
 
+Targeted setup and tone assignment in #395 can call
+`LivePanel::stage_locker_patch_marked`. Line 6 Edit
+`L6SharcToneEditor.GetSendCurrentPatch` uses `L6PatchManager.SetPatchData`
+for a target patch. `L6SharcToneEditor.SaveAsAmpSetup` and `SaveAsFXSetup`
+explicitly call `SetPatchSyncStatus`. Each marks the destination
+unsynchronized even when its payload already matches. The change-only
+Locker hook follows the no-change rename behavior in `L6PatchTree.RenameSelected`
+and `L6EditorApp.BundleStructureValidator.ValidateRename`. Existing
+Workbench bundle staging keeps its payload-difference filter.
+The original `L6PatchManager.ReplaceBundleData` calls `SetPatchData`
+for every incoming entry.
+
 ### Remaining routes
 
 - **#397 and related recall work:** PODxt startup follows

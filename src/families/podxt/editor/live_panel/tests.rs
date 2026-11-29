@@ -782,6 +782,21 @@ fn setup_transfer_hooks_read_staged_candidates_and_publish_only_the_acknowledged
     assert_eq!(live.locker_cached_patch(first).unwrap().name(), "Saved 5B");
     assert!(live.locker_backup_directory().is_none());
 
+    let setup = Location::new(BankKind::FxSetups, 0).unwrap();
+    live.snapshot
+        .library
+        .insert(setup.address(), live.stored_tone(first).unwrap().clone());
+    let identical = live.locker_cached_patch(setup).unwrap();
+    live.stage_locker_patch(setup, &identical).unwrap();
+    assert!(live.locker.staged(setup).is_none());
+    assert!(
+        live.stage_locker_patch_marked(setup, &live.locker_cached_patch(first).unwrap())
+            .is_err()
+    );
+    live.stage_locker_patch_marked(setup, &identical).unwrap();
+    let baseline = podxt::TonePayload::from_dump(live.stored_tone(setup).unwrap()).unwrap();
+    assert_eq!(live.locker.staged(setup), Some(&baseline));
+
     let mut candidate = live.locker_cached_patch(first).unwrap();
     candidate.rename("Staged").unwrap();
     live.stage_locker_patch(first, &candidate).unwrap();
@@ -800,6 +815,7 @@ fn setup_transfer_hooks_read_staged_candidates_and_publish_only_the_acknowledged
     );
     assert!(live.locker.staged(first).is_none());
     assert!(live.locker.staged(second).is_some());
+    assert_eq!(live.locker.staged(setup), Some(&baseline));
     assert_eq!(live.stored_tone(first).unwrap().name(), "Staged");
 }
 

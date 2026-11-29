@@ -147,14 +147,34 @@ impl LockerDrafts {
         source: &PodTone,
         library: &BTreeMap<u16, EditBuffer>,
     ) -> Result<(), String> {
+        self.revise_with_mark(slot, source, library, false)
+    }
+
+    /// Explicit targeted transfers mark the destination even for equal bytes.
+    pub fn revise_marked(
+        &mut self,
+        slot: Location,
+        source: &PodTone,
+        library: &BTreeMap<u16, EditBuffer>,
+    ) -> Result<(), String> {
+        self.revise_with_mark(slot, source, library, true)
+    }
+
+    fn revise_with_mark(
+        &mut self,
+        slot: Location,
+        source: &PodTone,
+        library: &BTreeMap<u16, EditBuffer>,
+        force_unsync: bool,
+    ) -> Result<(), String> {
         let original = library
             .get(&slot.address())
             .ok_or("Read this slot first.")?;
-        match changed_payload(source, slot, original)? {
-            Some(tone) => {
-                self.slots.insert(slot.address(), tone);
-            }
-            None => self.revert(Some(slot)),
+        let tone = validated_revision(source, slot, original)?;
+        if force_unsync || tone.candidate != tone.original {
+            self.slots.insert(slot.address(), tone);
+        } else {
+            self.discard_slot(slot);
         }
         Ok(())
     }
@@ -361,6 +381,15 @@ pub fn changed_payload(
     slot: Location,
     original: &EditBuffer,
 ) -> Result<Option<StagedTone>, String> {
+    let tone = validated_revision(file, slot, original)?;
+    Ok((tone.candidate != tone.original).then_some(tone))
+}
+
+fn validated_revision(
+    file: &PodTone,
+    slot: Location,
+    original: &EditBuffer,
+) -> Result<StagedTone, String> {
     if file.container() != kind(slot.kind()) {
         return Err(format!(
             "{} accepts {} files.",
@@ -384,9 +413,8 @@ pub fn changed_payload(
             target[index] = new;
         }
     }
-    let target = TonePayload::from_bytes(target)?;
-    Ok((target != original).then_some(StagedTone {
+    Ok(StagedTone {
         original,
-        candidate: target,
-    }))
+        candidate: TonePayload::from_bytes(target)?,
+    })
 }
