@@ -2,9 +2,13 @@
 
 use crate::pod_preset::{ContainerKind, PODXT_BANKS, PodBundleLibrary, PodTone};
 use line6_devices::family::podxt::{
-    BankKind, EditBuffer, EditorBuffer, LiveTarget, Location, TonePayload,
+    self, BankKind, EditBuffer, EditorBuffer, LiveTarget, Location, PreparedStore, StoreSource,
+    TonePayload,
 };
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    collections::{BTreeMap, HashMap, VecDeque},
+    path::Path,
+};
 
 pub fn stage_control(targets: &mut Vec<LiveTarget>, target: LiveTarget) {
     match targets
@@ -99,6 +103,7 @@ impl Drafts {
 #[derive(Default)]
 pub struct LockerDrafts {
     pub slots: BTreeMap<u16, StagedTone>,
+    pub queue: VecDeque<Location>,
 }
 
 impl LockerDrafts {
@@ -108,6 +113,114 @@ impl LockerDrafts {
 
     pub fn discard_slot(&mut self, slot: Location) -> bool {
         self.slots.remove(&slot.address()).is_some()
+    }
+
+    pub fn payload(
+        &self,
+        slot: Location,
+        library: &BTreeMap<u16, EditBuffer>,
+    ) -> Result<TonePayload, String> {
+        if let Some(staged) = self.slots.get(&slot.address()) {
+            return Ok(staged.candidate.clone());
+        }
+        TonePayload::from_dump(
+            library
+                .get(&slot.address())
+                .ok_or("Read this slot first.")?,
+        )
+    }
+
+    pub fn revise(
+        &mut self,
+        slot: Location,
+        source: &PodTone,
+        library: &BTreeMap<u16, EditBuffer>,
+    ) -> Result<(), String> {
+        let original = library
+            .get(&slot.address())
+            .ok_or("Read this slot first.")?;
+        match changed_payload(source, slot, original)? {
+            Some(tone) => {
+                self.slots.insert(slot.address(), tone);
+            }
+            None => self.revert(Some(slot)),
+        }
+        Ok(())
+    }
+
+    pub fn rename(
+        &mut self,
+        slot: Location,
+        name: &str,
+        library: &BTreeMap<u16, EditBuffer>,
+    ) -> Result<(), String> {
+        let mut tone = decode(&self.payload(slot, library)?, slot)?;
+        tone.rename(name).map_err(|error| error.detail())?;
+        self.revise(slot, &tone, library)
+    }
+
+    pub fn enqueue(&mut self, selected: Option<Location>) -> Result<(), String> {
+        if !self.queue.is_empty() {
+            return Err("Finish or cancel the queued Sync first.".into());
+        }
+        self.queue = Location::all(&BankKind::ALL)
+            .filter(|slot| selected.is_none_or(|selected| selected == *slot))
+            .filter(|slot| self.slots.contains_key(&slot.address()))
+            .collect();
+        if self.queue.is_empty() {
+            return Err("No changes are staged for the requested slots.".into());
+        }
+        Ok(())
+    }
+
+    pub fn revert(&mut self, slot: Option<Location>) {
+        if let Some(slot) = slot {
+            self.discard_slot(slot);
+        } else {
+            self.discard();
+        }
+    }
+
+    pub fn verified(&mut self, slot: Location) {
+        if self.queue.front() == Some(&slot) {
+            self.queue.pop_front();
+            self.revert(Some(slot));
+        }
+    }
+
+    pub fn cancel(&mut self) {
+        self.queue.clear();
+    }
+
+    pub fn prepare(
+        &self,
+        path: &Path,
+        slot: Location,
+        library: &BTreeMap<u16, EditBuffer>,
+    ) -> Result<PreparedStore, String> {
+        if self.queue.front() != Some(&slot) {
+            return Err("Name the next queued slot.".into());
+        }
+        let tone = self
+            .slots
+            .get(&slot.address())
+            .ok_or("The queued slot is no longer staged.")?;
+        let observed = library
+            .get(&slot.address())
+            .map(TonePayload::from_dump)
+            .transpose()?;
+        if observed.as_ref() != Some(&tone.original) {
+            return Err("The slot baseline changed. Refresh and review the staged change.".into());
+        }
+        let prepared = podxt::prepare_tone_store(
+            path,
+            slot,
+            StoreSource::Replacement(tone.candidate.clone()),
+        )?;
+        if !prepared.original_matches(&tone.original) {
+            return Err("The verified backup and the slot used to stage this edit differ.".into());
+        }
+        Ok(prepared)
     }
 }
 

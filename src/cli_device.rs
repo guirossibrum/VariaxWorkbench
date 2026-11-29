@@ -22,6 +22,7 @@ mod native;
 mod workflow;
 
 mod check;
+pub mod locker;
 mod podxt_edit;
 mod podxt_session;
 mod variax_sync;

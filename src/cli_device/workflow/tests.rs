@@ -1,5 +1,6 @@
 use super::*;
 
+mod locker;
 mod recall;
 mod store;
 use WorkbenchCommand as W;

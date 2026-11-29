@@ -3,6 +3,7 @@ pub(super) mod podxt_session;
 
 use super::*;
 
+pub(super) mod locker;
 mod podxt_review;
 mod recall;
 mod store;

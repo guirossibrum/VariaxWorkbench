@@ -420,6 +420,16 @@ pub(super) fn open(path: &Path) -> Result<Box<dyn Document>, String> {
         .map_err(|error| format!("{}: {}", path.display(), error.detail()))
 }
 
+pub(super) fn device_copy(
+    slot: line6_devices::family::podxt::Location,
+    tone: PodTone,
+) -> Result<Box<dyn Document>, String> {
+    let name = format!("PODxt Live {}", slot.slot_name());
+    Draft::from_bytes(Path::new(&name), tone.as_bytes().to_vec())
+        .map(|draft| Box::new(draft) as Box<dyn Document>)
+        .map_err(|error| error.detail())
+}
+
 pub(super) fn create(kind: &str, path: &Path, options: &[String]) -> Result<(), String> {
     let result = match (kind, options) {
         ("tone", []) => PodTone::new_podxt_tone("New Tone").and_then(|tone| tone.save_copy(path)),
@@ -438,6 +448,10 @@ pub(super) fn create(kind: &str, path: &Path, options: &[String]) -> Result<(), 
 impl Document for Draft {
     fn family(&self) -> Family {
         Family::Podxt
+    }
+
+    fn podxt_tone(&self) -> Result<PodTone, String> {
+        self.tone().cloned()
     }
 
     fn source(&self) -> &Path {

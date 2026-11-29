@@ -6,19 +6,17 @@ use diagnostics::{PodxtCommandInput, PodxtSelection};
 use podxt::{StoredTone, TonePayload};
 #[cfg(test)]
 use std::collections::BTreeMap;
-use std::collections::VecDeque;
 use variax_workbench::pod_preset::{
     PodBundleLibrary, PodTone, pod_bundle_from_tones, pod_variax_link, podxt_channel_link_warning,
     save_podxt_html,
 };
-use variax_workbench::podxt_live_drafts::{LockerDrafts, changed_payload, decode, stage_bundle};
+use variax_workbench::podxt_live_drafts::{LockerDrafts, decode, stage_bundle};
 use variax_workbench::session_log::PodxtDropDirection;
 
 #[derive(Default)]
 pub(super) struct Locker {
     selected: Option<Location>,
-    staged: LockerDrafts,
-    queue: VecDeque<Location>,
+    staging: LockerDrafts,
     sync_log: Option<CommandLog>,
     backup: Option<PathBuf>,
     awaiting: Option<Location>,
@@ -78,15 +76,15 @@ fn link_warning(snapshot: &Snapshot, slot: Location) -> Option<String> {
 
 impl Locker {
     pub(super) fn dirty(&self) -> bool {
-        !self.staged.slots.is_empty()
+        !self.staging.slots.is_empty()
     }
 
     pub(super) fn syncing(&self) -> bool {
-        !self.queue.is_empty() || self.awaiting.is_some()
+        !self.staging.queue.is_empty() || self.awaiting.is_some()
     }
 
     pub(super) fn discard(&mut self, store: &mut store::StorePanel) {
-        self.staged.discard();
+        self.staging.revert(None);
         self.end_sync(store, Disposition::Cancelled);
     }
 
@@ -98,7 +96,7 @@ impl Locker {
         if let Some(log) = self.sync_log.take() {
             log.finish(disposition);
         }
-        self.queue.clear();
+        self.staging.cancel();
         self.awaiting = None;
         store.clear_preparation();
     }
@@ -113,10 +111,9 @@ impl Locker {
             Ok(stored) => {
                 let slot = stored.location;
                 if self.awaiting == Some(slot) {
-                    self.staged.slots.remove(&slot.address());
+                    self.staging.verified(slot);
                     self.awaiting = None;
-                    self.queue.pop_front();
-                    if self.queue.is_empty()
+                    if self.staging.queue.is_empty()
                         && let Some(log) = self.sync_log.take()
                     {
                         log.result(true);
@@ -124,7 +121,7 @@ impl Locker {
                     self.status = format!(
                         "{} verified. {} slots still queued.",
                         slot.slot_name(),
-                        self.queue.len()
+                        self.staging.queue.len()
                     );
                 }
                 snapshot.library.insert(slot.address(), stored.tone);
@@ -151,18 +148,11 @@ impl Locker {
 
     #[cfg(test)]
     pub(super) fn staged_payload(&self, slot: Location) -> &TonePayload {
-        &self.staged.slots[&slot.address()].candidate
+        &self.staging.slots[&slot.address()].candidate
     }
 
     fn payload(&self, slot: Location, snapshot: &Snapshot) -> Result<TonePayload, String> {
-        if let Some(staged) = self.staged.slots.get(&slot.address()) {
-            return Ok(staged.candidate.clone());
-        }
-        let raw = snapshot
-            .library
-            .get(&slot.address())
-            .ok_or("Read this slot first.")?;
-        TonePayload::from_dump(raw)
+        self.staging.payload(slot, &snapshot.library)
     }
 
     fn revise(
@@ -171,19 +161,7 @@ impl Locker {
         source: &PodTone,
         snapshot: &Snapshot,
     ) -> Result<(), String> {
-        let original = snapshot
-            .library
-            .get(&slot.address())
-            .ok_or("Read this slot first.")?;
-        match changed_payload(source, slot, original)? {
-            Some(tone) => {
-                self.staged.slots.insert(slot.address(), tone);
-            }
-            None => {
-                self.staged.slots.remove(&slot.address());
-            }
-        }
-        Ok(())
+        self.staging.revise(slot, source, &snapshot.library)
     }
 
     fn remember(&mut self, result: Result<(), String>, success: &str) {
@@ -281,8 +259,8 @@ impl Locker {
                     log.result(result.is_ok());
                     match result {
                         Ok(staged) => {
-                            live.locker.staged.slots = staged;
-                            live.locker.status = format!("{} changed slots staged for Sync.", live.locker.staged.slots.len());
+                            live.locker.staging.slots = staged;
+                            live.locker.status = format!("{} changed slots staged for Sync.", live.locker.staging.slots.len());
                         }
                         Err(error) => live.locker.status = error,
                     }
@@ -320,7 +298,7 @@ impl Locker {
                             let Some(raw) = snapshot.library.get(&slot.address()) else {
                                 continue;
                             };
-                            let staged = self.staged.slots.get(&slot.address());
+                            let staged = self.staging.slots.get(&slot.address());
                             let name =
                                 staged.map_or_else(|| raw.name(), |tone| tone.candidate.name());
                             let suffix = if staged.is_some() { " ! · staged" } else { "" };
@@ -495,11 +473,7 @@ impl Locker {
                     .button("Stage rename")
                     .podxt_command(PodxtAction::StageSlotRename)
                 {
-                    let result = decode(&payload, slot).and_then(|mut tone| {
-                        tone.rename(&self.new_name)
-                            .map_err(|error| error.detail())?;
-                        self.revise(slot, &tone, snapshot)
-                    });
+                    let result = self.staging.rename(slot, &self.new_name, &snapshot.library);
                     if result.is_ok() {
                         self.rename_draft = None;
                     }
@@ -541,7 +515,7 @@ impl Locker {
         ui.separator();
         ui.label(format!(
             "{} device slots staged · Sync is not approved",
-            self.staged.slots.len()
+            self.staging.slots.len()
         ));
         ui.horizontal_wrapped(|ui| {
             if let Some(log) = ui
@@ -552,14 +526,16 @@ impl Locker {
                 .podxt_command(PodxtAction::QueueSync)
             {
                 store.clear_preparation();
-                self.queue = Location::all(&BankKind::ALL)
-                    .filter(|slot| self.staged.slots.contains_key(&slot.address()))
-                    .collect();
-                log.record(Disposition::Queued);
-                self.sync_log = Some(log);
+                let result = self.staging.enqueue(None);
+                if result.is_ok() {
+                    log.record(Disposition::Queued);
+                    self.sync_log = Some(log);
+                } else {
+                    log.result(false);
+                }
             }
             if let Some(slot) = self.selected
-                && self.staged.slots.contains_key(&slot.address())
+                && self.staging.slots.contains_key(&slot.address())
                 && !self.syncing()
             {
                 if let Some(log) = ui
@@ -567,7 +543,9 @@ impl Locker {
                     .podxt_command(PodxtAction::QueueSelectedSlot)
                 {
                     store.clear_preparation();
-                    self.queue.push_back(slot);
+                    self.staging
+                        .enqueue(Some(slot))
+                        .expect("selected staged slot");
                     log.record(Disposition::Queued);
                     self.sync_log = Some(log);
                 }
@@ -575,7 +553,7 @@ impl Locker {
                     .add_enabled(idle, egui::Button::new("Discard staged slot"))
                     .podxt_command(PodxtAction::RevertSelectedSlot)
                 {
-                    self.staged.discard_slot(slot);
+                    self.staging.revert(Some(slot));
                     log.result(true);
                 }
             }
@@ -590,10 +568,10 @@ impl Locker {
                 log.result(true);
             }
         });
-        if let (Some(&slot), Some(queue)) = (self.queue.front(), self.sync_log.clone()) {
+        if let (Some(&slot), Some(queue)) = (self.staging.queue.front(), self.sync_log.clone()) {
             ui.label(format!(
                 "{} queued. Confirm {} separately.",
-                self.queue.len(),
+                self.staging.queue.len(),
                 slot.slot_name()
             ));
             let button = ui.add_enabled(
@@ -615,7 +593,7 @@ impl Locker {
                         if locker
                             .sync_log()
                             .is_some_and(|log| log.operation.id() == batch)
-                            && locker.queue.front() == Some(&slot)
+                            && locker.staging.queue.front() == Some(&slot)
                             && locker.awaiting.is_none()
                         {
                             locker.backup = Some(path);
@@ -636,23 +614,11 @@ impl Locker {
                     .with_input(input.into());
                 log.record(Disposition::Accepted);
                 let folder = self.backup.as_ref().expect("backup selected");
-                let tone = self
-                    .staged
-                    .slots
-                    .get(&slot.address())
-                    .expect("queued slot is staged");
-                let observed = snapshot
-                    .library
-                    .get(&slot.address())
-                    .and_then(|dump| TonePayload::from_dump(dump).ok());
-                let prepared = if observed.as_ref() == Some(&tone.original) {
-                    store.prepare_replacement(folder, slot, tone.candidate.clone(), &tone.original)
-                } else {
-                    Err("The slot baseline changed. Refresh and review the staged change.".into())
-                };
+                let prepared = self.staging.prepare(folder, slot, &snapshot.library);
                 log.result(prepared.is_ok());
                 match prepared {
-                    Ok(()) => {
+                    Ok(prepared) => {
+                        store.prepare_sync(prepared);
                         self.awaiting = Some(slot);
                         self.status.clear();
                     }

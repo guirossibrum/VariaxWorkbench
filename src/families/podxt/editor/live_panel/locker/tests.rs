@@ -37,7 +37,7 @@ fn send_bundle_stages_only_changes_and_preserves_unassigned_device_bytes() {
     assert_eq!(stage.candidate.as_bytes()[32 + 2], 64);
     assert_eq!(stage.original.name(), "Before");
     assert_eq!(stage_bundle(&bundle, &snapshot.library).unwrap().len(), 1);
-    assert!(stage_bundle(&bundle, &Snapshot::default().library).is_err());
+    assert!(stage_bundle(&bundle, &BTreeMap::new()).is_err());
 }
 
 #[test]
@@ -59,13 +59,13 @@ fn slot_type_is_checked_and_failed_sync_keeps_edits_staged() {
     assert!(locker.dirty());
 
     let mut store = store::StorePanel::default();
-    locker.queue.push_back(slot);
+    locker.staging.enqueue(Some(slot)).unwrap();
     locker.awaiting = Some(slot);
     locker.result(Err(()), &mut snapshot, &mut store);
     assert!(!locker.syncing());
     assert!(locker.dirty());
 
-    locker.queue.push_back(slot);
+    locker.staging.enqueue(Some(slot)).unwrap();
     locker.awaiting = Some(slot);
     locker.result(
         Ok(StoredTone {
