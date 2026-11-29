@@ -30,8 +30,10 @@ The device-store prompt inside `L6Editor._OnSetCurrentPatch` is unreachable
 in both shipped builds. The private discard-on-patch-change switch initializes
 to false and has no setter or assignment that enables it. The force-mark
 translated option used by `L6TonePatcher.TranslatePatch` also defaults to
-false in both builds. Ordinary compatibility and translation still have
-their own enabled routes. The library browser `L6BundleBrowser.AskClose`
+false in both builds. The additional translation fallback for Bass PODxt
+destinations in `L6ToneCompatibilityFilter.CanTranslate` is disabled as well.
+Ordinary compatibility and translation still have their own enabled routes.
+The library browser `L6BundleBrowser.AskClose`
 belongs to #402.
 
 ## Offline reference checks
