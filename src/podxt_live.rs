@@ -1347,6 +1347,28 @@ mod tests {
         );
     }
 
+    #[test]
+    fn pack_query_skips_malformed_frames_before_a_split_reply() {
+        let request = podxt::PodxtRequest::InstalledPacks.bytes();
+        let mut wrong_opcode = request.clone();
+        wrong_opcode[5] = 0x0f;
+        wrong_opcode.insert(7, 4);
+        let reply = [0xf0, 0, 1, 0x0c, 3, 0x0e, 1, 0x40, 0xf7];
+        let mut fake = Fake::new(vec![(
+            request.clone(),
+            vec![
+                request.clone(),
+                wrong_opcode,
+                reply[..6].to_vec(),
+                reply[6..].to_vec(),
+            ],
+        )]);
+        let mut log = Quiet;
+        let mut session = Session::new(&mut fake, &OpenPolicy, &mut log);
+        assert_eq!(query_packs(&mut session).unwrap(), podxt::Packs(0x40));
+        assert_eq!(fake.writes, [request]);
+    }
+
     struct OpenPolicy;
 
     impl GatePolicy for OpenPolicy {
