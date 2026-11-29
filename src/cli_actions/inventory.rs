@@ -397,6 +397,7 @@ gui_inventory! {
         SaveDeviceBackup,
         ReadStartupTone,
         RefreshToneBank,
+        RefreshLibrary,
         RetryEditorLock,
       ];
       workbench(W::DevicePodxtDiagnostic) => [

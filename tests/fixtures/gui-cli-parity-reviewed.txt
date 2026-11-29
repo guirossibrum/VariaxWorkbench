@@ -39,6 +39,7 @@ src/families/podxt/editor/diagnostics.rs drag_start drag_started
 src/families/podxt/editor/diagnostics.rs file_option click_input
 src/families/podxt/editor/live_panel.rs LivePanel::advanced_edit_tools Checkbox::new changed click_input
 src/families/podxt/editor/live_panel.rs LivePanel::device_check_panel collapsing
+src/families/podxt/editor/live_panel.rs LivePanel::refresh_button Button::new button*2 click_input should_close
 src/families/podxt/editor/live_panel.rs LivePanel::show_advanced Button::new*2 click_input*2 collapsing
 src/families/podxt/editor/live_panel.rs LivePanel::show_current_store Button::new clicked
 src/families/podxt/editor/live_panel.rs LivePanel::show_locker Button::new

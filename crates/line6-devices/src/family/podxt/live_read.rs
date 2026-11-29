@@ -3,6 +3,7 @@
 //! the identity of the open port before sending a domain request.
 
 use super::current_read::TONE_HEADER;
+use super::diagnostic::{Observation, RefreshPhase};
 use super::procedures::{
     StoredRead, missing_identity_reply, observe_attempt, observe_optional_reply,
     read_stored_tone_observing, resend_identity,
@@ -17,15 +18,29 @@ pub enum ReadCommand {
     Current,
     Library,
     ToneBank,
+    Refresh { initial: bool },
     Packs,
     Globals,
     Tuner,
     Follow,
 }
 
+impl EditBuffer {
+    /// L6PatchManager.SetCurrentPatchData copies model data into the saved patch.
+    pub fn with_refreshed_models(&self, edited: &Self) -> Self {
+        let mut patch = self.clone();
+        patch.raw[39..167].copy_from_slice(&edited.raw[39..167]);
+        patch
+    }
+}
+
 pub enum ReadUpdate {
     Current(EditBuffer),
     LibraryStarted,
+    RefreshSelection {
+        channel: Location,
+        edited: Option<EditBuffer>,
+    },
     Stored(StoredTone),
     Packs(Packs),
     Globals(GlobalValues),
@@ -452,7 +467,8 @@ fn read_live_on<L: Link>(
         ReadCommand::Current => reader.current(None),
         ReadCommand::Library => reader.library(&BankKind::ALL),
         ReadCommand::ToneBank => reader.library(&[BankKind::Tones]),
-        ReadCommand::Packs => reader.packs(),
+        ReadCommand::Refresh { initial } => reader.refresh(initial),
+        ReadCommand::Packs => reader.packs(WINDOW),
         ReadCommand::Globals => reader.globals(),
         ReadCommand::Tuner => reader.tuner(window.unwrap_or(TUNER_MAX).min(TUNER_MAX)),
         ReadCommand::Follow => reader.follow(window),
@@ -726,9 +742,101 @@ impl<L: Link> Reader<'_, '_, L> {
         Ok(())
     }
 
-    fn packs(&mut self) -> Result<(), String> {
+    fn refresh_phase(&mut self, phase: RefreshPhase) {
+        self.session
+            .observe_podxt(Observation::Refresh { phase }, Outcome::Started);
+    }
+
+    fn refresh(&mut self, initial: bool) -> Result<(), String> {
+        // L6PODxtDevice.OnInit / UpdateInstalledPacks
+        self.refresh_phase(RefreshPhase::InstalledPacks);
+        self.wait(Duration::from_millis(1300))?;
+        self.packs(Duration::from_secs(1))?;
+        // L6PatchManager.RefreshBundle / L6SharcTonePatchManager.RequestDeviceBank
+        self.refresh_phase(RefreshPhase::Library);
+        self.library(&BankKind::ALL)?;
+        if !initial {
+            return Ok(());
+        }
+
+        // L6SharcToneEditor.OnPostRefresh
+        self.refresh_phase(RefreshPhase::CurrentProgram);
+        let Some(channel) = self
+            .refresh_global(Global::CurrentChannel)?
+            .and_then(|raw| Location::new(BankKind::Tones, raw))
+        else {
+            return Ok(());
+        };
+        self.refresh_phase(RefreshPhase::EditedState);
+        let edited = self
+            .refresh_global(Global::Edited)?
+            .is_some_and(|value| value != 0);
+        let mut buffer = None;
+        if edited {
+            self.refresh_phase(RefreshPhase::EditBuffer);
+            let cancelled = self.cancelled;
+            let result = read_verified_current_tone(
+                self.session,
+                || check_cancel(cancelled),
+                None,
+                self.outstanding,
+                |event, _, _| Ok(tone_event(event)),
+            );
+            self.check_cancel()?;
+            match result {
+                Ok(tone) => buffer = Some(tone),
+                Err(error) => (self.updates.publish)(ReadUpdate::FollowWarning(error)),
+            }
+        }
+        (self.updates.publish)(ReadUpdate::RefreshSelection {
+            channel,
+            edited: buffer,
+        });
+        Ok(())
+    }
+
+    fn refresh_global(&mut self, field: Global) -> Result<Option<u16>, String> {
+        // L6SharcToneDevice.QueryGlobalValue waits for 100 ms of SysEx silence.
+        const SILENCE: Duration = Duration::from_millis(100);
+        self.check_cancel()?;
+        self.session.send(PodxtRequest::QueryGlobal(field))?;
+        let cancelled = self.cancelled;
+        let outstanding = &mut *self.outstanding;
+        observe_optional_reply(self.session, ReplyKind::PodxtGlobal, |session| {
+            let mut end = session.link.elapsed() + SILENCE;
+            let mut reply = None;
+            while let Some(left) = remaining(session, end) {
+                check_cancel(cancelled)?;
+                let events = session.poll(left.min(POLL))?;
+                check_cancel(cancelled)?;
+                for event in events.into_iter().flatten() {
+                    if let Event::Sysex(frame) = event {
+                        if frame.starts_with(TONE_HEADER) || frame == STORED_READ_END {
+                            *outstanding = true;
+                            return Err(
+                                "An unsolicited PODxt tone reply arrived after the library sweep."
+                                    .into(),
+                            );
+                        }
+                        reply = reply.or_else(|| strict_global_value(&frame, field));
+                        end = session.link.elapsed() + SILENCE;
+                    }
+                }
+                if reply.is_some() && session.assembler.partial_sysex().is_none() {
+                    return Ok(reply);
+                }
+            }
+            if session.assembler.partial_sysex().is_some() {
+                *outstanding = true;
+                return Err("An incomplete PODxt reply remained after the library sweep.".into());
+            }
+            Ok(None)
+        })
+    }
+
+    fn packs(&mut self, window: Duration) -> Result<(), String> {
         let frame = self
-            .request(PodxtRequest::InstalledPacks, WINDOW, is_packs_reply)?
+            .request(PodxtRequest::InstalledPacks, window, is_packs_reply)?
             .ok_or("No installed-pack reply arrived.")?;
         (self.updates.publish)(ReadUpdate::Packs(Packs(frame[7])));
         Ok(())
@@ -1068,6 +1176,130 @@ mod tests {
             },
         )
         .unwrap();
+        fake.assert_finished();
+    }
+
+    fn refresh_global_reply(field: Global, raw: u16) -> Vec<Vec<u8>> {
+        let mut reply = global_reply(field, raw);
+        reply[5] = 0x56;
+        packets(&reply)
+    }
+
+    fn refresh_script(mask: u8) -> Vec<(PodxtRequest, Vec<Vec<u8>>)> {
+        [
+            (PodxtRequest::Identity, packets(&identity())),
+            (
+                PodxtRequest::InstalledPacks,
+                packets(&[0xf0, 0, 1, 0x0c, 3, 0x0e, 0, mask, 0xf7]),
+            ),
+        ]
+        .into_iter()
+        .chain(Location::all(&BankKind::ALL).map(|slot| {
+            let mut reply = packets(&tone(b"Saved slot"));
+            reply.push(STORED_READ_END.to_vec());
+            (PodxtRequest::Stored(slot), reply)
+        }))
+        .collect()
+    }
+
+    #[test]
+    fn initial_refresh_probes_playing_after_all_banks_and_reads_only_an_edited_buffer() {
+        for (program, edited) in [
+            (None, None),
+            (Some(17), None),
+            (Some(17), Some(0)),
+            (Some(17), Some(2)),
+        ] {
+            let mut script = refresh_script(0);
+            script.push((
+                PodxtRequest::QueryGlobal(Global::CurrentChannel),
+                program.map_or_else(Vec::new, |raw| {
+                    refresh_global_reply(Global::CurrentChannel, raw)
+                }),
+            ));
+            if program.is_some() {
+                script.push((
+                    PodxtRequest::QueryGlobal(Global::Edited),
+                    edited.map_or_else(Vec::new, |raw| refresh_global_reply(Global::Edited, raw)),
+                ));
+            }
+            if edited == Some(2) {
+                script.push((PodxtRequest::EditBuffer, packets(&tone(b"Edited buffer"))));
+            }
+            let expected: Vec<_> = script.iter().map(|(request, _)| request.bytes()).collect();
+            let mut fake = Fake::new(Path::PodxtMidi, script);
+            let mut stored = Vec::new();
+            let mut selection = None;
+            run(
+                &mut fake,
+                ReadCommand::Refresh { initial: true },
+                || false,
+                |event| match event {
+                    ReadUpdate::Packs(packs) => {
+                        assert_eq!(packs, Packs(0), "no optional packs are required");
+                        assert!(stored.is_empty());
+                    }
+                    ReadUpdate::Stored(tone) => stored.push(tone.location),
+                    ReadUpdate::RefreshSelection { channel, edited } => {
+                        assert_eq!(stored.len(), 299);
+                        selection = Some((channel.index(), edited.map(|tone| tone.name())));
+                    }
+                    ReadUpdate::LibraryStarted => (),
+                    _ => panic!("unexpected refresh update"),
+                },
+            )
+            .unwrap();
+            assert!(stored.into_iter().eq(Location::all(&BankKind::ALL)));
+            assert_eq!(
+                selection,
+                program.map(|index| (index, (edited == Some(2)).then(|| "Edited buffer".into())))
+            );
+            assert_eq!(fake.writes, expected);
+            fake.assert_finished();
+        }
+    }
+
+    #[test]
+    fn manual_refresh_probes_packs_before_all_banks_and_has_no_post_refresh_queries() {
+        let mut fake = Fake::new(Path::PodxtMidi, refresh_script(0x40));
+        let mut count = 0;
+        run(
+            &mut fake,
+            ReadCommand::Refresh { initial: false },
+            || false,
+            |update| match update {
+                ReadUpdate::Stored(_) => count += 1,
+                ReadUpdate::Packs(packs) => assert_eq!(packs, Packs(0x40)),
+                ReadUpdate::LibraryStarted => (),
+                _ => panic!("unexpected manual refresh update"),
+            },
+        )
+        .unwrap();
+        assert_eq!(count, 299);
+        fake.assert_finished();
+    }
+
+    #[test]
+    fn incomplete_refresh_stops_before_post_refresh_probes() {
+        let mut script = refresh_script(0);
+        // The first amp setup goes silent after the complete tone bank.
+        script.truncate(131);
+        let (request, _) = script.pop().unwrap();
+        script.extend((0..3).map(|_| (request, Vec::new())));
+        let mut fake = Fake::new(Path::PodxtMidi, script);
+        let mut count = 0;
+        let result = run(
+            &mut fake,
+            ReadCommand::Refresh { initial: true },
+            || false,
+            |update| match update {
+                ReadUpdate::Stored(_) => count += 1,
+                ReadUpdate::LibraryStarted | ReadUpdate::Packs(_) => (),
+                _ => panic!("unexpected partial refresh update"),
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(count, 128);
         fake.assert_finished();
     }
 

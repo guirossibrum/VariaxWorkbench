@@ -546,6 +546,7 @@ pub enum PodxtAction {
     ReadStartupTone,
     RecoverEditSession,
     RefreshToneBank,
+    RefreshLibrary,
     ReplaySessionDraft,
     RetryEditorLock,
     ResendWholeTone,
@@ -1176,7 +1177,11 @@ impl Operation {
                 if matches!(
                     observation.stage,
                     Stage::Retry
-                        | Stage::Podxt(PodxtFact::Retry { .. } | PodxtFact::Bank { .. })
+                        | Stage::Podxt(
+                            PodxtFact::Retry { .. }
+                                | PodxtFact::Bank { .. }
+                                | PodxtFact::Refresh { .. }
+                        )
                         | Stage::Variax(
                             line6_devices::family::variax::diagnostic::Observation {
                                 retry: true,

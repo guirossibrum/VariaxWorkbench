@@ -19,6 +19,7 @@ pub const fn diagnostic_read_title(command: ReadCommand) -> &'static str {
     match command {
         ReadCommand::Current => "Read current tone (diagnostic snapshot)",
         ReadCommand::Library => "Read library",
+        ReadCommand::Refresh { .. } => "Refresh",
         ReadCommand::Packs => "Read installed packs",
         ReadCommand::Globals => "Read globals",
         ReadCommand::ToneBank => "Read tone channels",

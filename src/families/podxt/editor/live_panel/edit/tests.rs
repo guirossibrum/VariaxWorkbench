@@ -671,7 +671,7 @@ fn clean_refusal_keeps_controls_ready_and_keep_or_cancel_never_dispatches() {
         None,
     );
     panel.live_editing = true;
-    panel.startup = None;
+    panel.initial_refresh = false;
     let text = super::super::tests::stage_frame(&ctx, &mut app);
     assert!(text.contains("Cancel switch"), "{text}");
     assert!(text.contains("Switch to 1B and discard changes"), "{text}");
@@ -769,7 +769,7 @@ fn failed_release_or_unverified_switch_needs_refresh_and_keeps_staged_values() {
 
     panel.editor.discard_staged();
     panel.live_editing = true;
-    panel.startup = None;
+    panel.initial_refresh = false;
     let text = super::super::tests::stage_frame(&ctx, &mut app);
     assert_eq!(
         text.lines()

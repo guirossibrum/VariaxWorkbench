@@ -58,6 +58,60 @@ fn one_checked_link_downloads_each_podxt_bank_in_order() {
 }
 
 #[test]
+fn podxt_startup_refresh_keeps_saved_library_and_separate_edited_copy() {
+    use podxt::Global;
+
+    let channel = podxt::Location::new(BankKind::Tones, 17).unwrap();
+    let mut edited = tone_reply();
+    edited[39 + 13] = (edited[39 + 13] + 1) & 0x7f;
+    let script = std::iter::once(pod_identity())
+        .chain([(
+            PodxtRequest::InstalledPacks.bytes(),
+            Some(vec![0xf0, 0, 1, 0x0c, 3, 0x0e, 0x0a, 0, 0xf7]),
+        )])
+        .chain(podxt::Location::all(&BankKind::ALL).map(|slot| stored(slot, Some(tone_reply()))))
+        .chain([
+            (
+                PodxtRequest::QueryGlobal(Global::CurrentChannel).bytes(),
+                Some(vec![0xf0, 0, 1, 0x0c, 3, 0x56, 17, 0, 0, 1, 1, 0xf7]),
+            ),
+            (
+                PodxtRequest::QueryGlobal(Global::Edited).bytes(),
+                Some(vec![0xf0, 0, 1, 0x0c, 3, 0x56, 28, 0, 0, 0, 1, 0xf7]),
+            ),
+            (PodxtRequest::EditBuffer.bytes(), Some(edited.clone())),
+        ])
+        .collect();
+    let backend = CaptureBackend::new(vec![pod(script)]);
+    let result = download(
+        &mut Downloads::default(),
+        &["podxt", "--startup-refresh", "--yes"],
+        &backend,
+        fixture,
+        |_, read, total| assert!(read <= total && total == 299),
+    )
+    .unwrap();
+    backend.assert_finished(1);
+    let capture = result.download.unwrap();
+    assert_eq!(capture.selection, Some((0, usize::from(channel.index()))));
+    let saved = crate::pod_preset::podxt_tone_from_dump(
+        &podxt::EditBuffer::parse(tone_reply()).unwrap(),
+        BankKind::Tones,
+    )
+    .unwrap();
+    let edited = crate::pod_preset::podxt_tone_from_dump(
+        &podxt::EditBuffer::parse(edited).unwrap(),
+        BankKind::Tones,
+    )
+    .unwrap();
+    assert_ne!(saved.as_bytes(), edited.as_bytes());
+    assert_eq!(capture.edited_tone.as_deref(), Some(edited.as_bytes()));
+    let library = PodBundleLibrary::parse(capture.bytes).unwrap();
+    assert_eq!(library.entry_count(), 299);
+    assert_eq!(library.bank_count(), 3);
+}
+
+#[test]
 fn closed_stdout_stops_the_download_and_checks_release() {
     let first = podxt::Location::all(&[BankKind::Tones]).next().unwrap();
     for release_failure in [false, true] {

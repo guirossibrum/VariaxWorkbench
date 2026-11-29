@@ -36,6 +36,51 @@ program changes, mid-read disconnect, and gate denial also have fake-transport
 coverage. Report the firmware, completed steps, library counts, tuner cleanup,
 and any changes observed on the unit.
 
+## #397 initial and manual Refresh
+
+Use the USB-enabled owner build, PODxt Live 3.01 and the linked Variax.
+Record the build, commit, firmware and redacted session log. Use TRACE to
+check the request sequence. Keep the hardware on the chosen channel during
+each refresh so the responses describe one playing tone.
+
+1. Select a saved channel on the PODxt and start a fresh Workbench process.
+   Confirm PODxt Model Sync reports 299 entries in bank order (128 tones,
+   107 amp setups, 64 FX setups). Check the refresh operation for the pack
+   query, addressed reads, and globals 17 then 28. On a clean channel,
+   confirm there is no working-buffer request. Check that the stage shows
+   the stored tone at the hardware's playing channel.
+2. Close Workbench. Change a physical knob on the PODxt without storing and
+   start a fresh Workbench process. After global 28 indicates edited, check
+   for the working-buffer request. Compare the control with the PODxt and
+   verify that the app marks the tone unsynchronized. Confirm the saved
+   library copy still has the original control value.
+3. Choose **Refresh** in the PODxt Tone Locker and decline the overwrite prompt.
+   Check that the unsynchronized copy survives. Choose **Refresh** again
+   and accept. Verify the pack query and all 299 addressed reads. Check
+   that this refresh sends neither the two post-refresh globals nor an
+   edit-buffer request. Verify the local copy uses the stored values again.
+4. Use **Get** in Tone Locker. Confirm it reads all 299 entries with no
+   pack query, globals or edit-buffer request in that operation. If the
+   session already holds a complete library, disconnect and reconnect the
+   same recognized device. Check that the connection window reports reuse,
+   with no sweep or automatic edit-buffer read on return.
+5. On a fresh paired startup, confirm the linked guitar waits while the
+   PODxt refresh is active and starts its sweep automatically when PODxt
+   Model Sync finishes. Check that the refresh operation records pack,
+   library and applicable post-refresh phases. The refresh and Locker Get
+   sequences issue no channel selections, working-buffer writes or stores.
+
+`L6Librarian.Init` and `actionPerformed` expose and dispatch Refresh in
+the shipped editor. `L6EditorApp.RefreshDevice` invokes the refresh path.
+The reference methods below it include `L6PODxtDevice.OnInit` and
+`UpdateInstalledPacks`,
+`L6PatchManager.RefreshBundle` and `RequestBundle`,
+`L6SharcTonePatchManager.RequestDeviceBank` and `RequestPatch`,
+`L6SharcToneEditor.OnPostRefresh`, `L6SharcToneDevice.QueryCurrentProgramNumber`
+and `QueryEditedState`, and `L6PatchManager.RequestEditBuffer` and
+`SetCurrentPatchData`. The approved #306 silence recovery and attachment
+checks still govern retries and ambiguous replies.
+
 ## #390 physical PODxt notifications
 
 Use the verified PODxt Live 3.01 attachment with the tone bank downloaded

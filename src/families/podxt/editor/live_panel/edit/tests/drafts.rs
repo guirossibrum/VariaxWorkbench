@@ -259,7 +259,7 @@ impl Fixture {
         panel.resume_live = true;
         panel.accept_editor_read(a.clone(), &ctx);
         panel.live_since = Some(Instant::now() - Duration::from_secs(1));
-        panel.startup = None;
+        panel.initial_refresh = false;
         for saved in [&a, &b] {
             panel
                 .snapshot
@@ -682,7 +682,7 @@ fn stale_replay_completion_cannot_publish_after_a_notice_or_reattachment() {
         if detach {
             assert!(!f.panel.set_device(None));
             assert!(f.panel.set_device(f.app.tabs.entries[0].device.as_ref()));
-            f.panel.startup = None;
+            f.panel.initial_refresh = false;
         } else {
             f.notice(f.b.channel);
         }

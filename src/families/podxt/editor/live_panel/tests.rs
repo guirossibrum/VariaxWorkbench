@@ -534,23 +534,25 @@ fn ordinary_live_stage_keeps_diagnostics_and_staged_writes_out_of_its_controls()
 }
 
 #[test]
-fn startup_is_scheduled_once_per_verified_attachment_and_cancelled_on_detach() {
+fn initial_refresh_rearms_for_an_attachment_without_a_complete_session_library() {
     let ctx = egui::Context::default();
     let (app, _) = connected_fixture(&ctx);
     let device = app.tabs.entries[0].device.as_ref();
     let mut panel = LivePanel::default();
-    assert_eq!(panel.next_startup(), None);
+    assert!(!panel.initial_refresh);
     assert!(panel.set_device(device));
-    assert_eq!(panel.next_startup(), Some(Startup::Current));
+    assert_eq!(
+        panel.refresh_command(),
+        ReadCommand::Refresh { initial: true }
+    );
     assert!(!panel.set_device(device));
-    assert_eq!(panel.next_startup(), Some(Startup::Tones));
-    assert_eq!(panel.next_startup(), None);
-
     panel.set_device(None);
+    assert!(!panel.initial_refresh);
     assert!(panel.set_device(device));
-    assert_eq!(panel.next_startup(), Some(Startup::Current));
-    panel.set_device(None);
-    assert_eq!(panel.next_startup(), None);
+    assert_eq!(
+        panel.refresh_command(),
+        ReadCommand::Refresh { initial: true }
+    );
 }
 
 #[test]
@@ -719,6 +721,7 @@ fn tone_locker_keeps_staged_destination_without_device_requests() {
     let ctx = egui::Context::default();
     let (mut app, _) = connected_fixture(&ctx);
     let locker = HeadlessLocker::new(&ctx);
+    locker.set_height(640.0);
     let slot = Location::tone_from_label("5B").unwrap();
     let (requests, library, playing) = {
         let live = &app.podxt().live;

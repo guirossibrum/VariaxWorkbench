@@ -85,7 +85,10 @@ impl Backend for Native {
                     std::thread::sleep(delay);
                 },
             ),
-            Kind::VariaxLibrary | Kind::ToneBank | Kind::PodxtLibrary => {
+            Kind::VariaxLibrary
+            | Kind::ToneBank
+            | Kind::PodxtLibrary
+            | Kind::PodxtRefresh { .. } => {
                 DeviceLock::acquire_for_download(stopped, &AtomicBool::new(false))
             }
             _ => DeviceLock::acquire().map_err(|error| error.to_string()),

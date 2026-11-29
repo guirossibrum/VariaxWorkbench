@@ -32,6 +32,15 @@ pub enum RecallPhase {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefreshPhase {
+    InstalledPacks,
+    Library,
+    CurrentProgram,
+    EditedState,
+    EditBuffer,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Observation {
     Attempt {
         read: Read,
@@ -45,6 +54,9 @@ pub enum Observation {
     },
     Bank {
         kind: BankKind,
+    },
+    Refresh {
+        phase: RefreshPhase,
     },
     RecallPhase {
         phase: RecallPhase,
