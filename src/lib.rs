@@ -83,6 +83,7 @@ pub use families::podxt::edit_buffer as podxt_edit_buffer;
 pub use families::podxt::live_actions as podxt_live_actions;
 #[doc(hidden)]
 pub use families::podxt::live_drafts as podxt_live_drafts;
+pub use families::podxt::patch_transfer as podxt_patch_transfer;
 #[doc(hidden)]
 pub use families::variax::device_sync as variax_device_sync;
 pub mod firmware;

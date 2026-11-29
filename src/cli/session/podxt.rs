@@ -465,6 +465,19 @@ impl Document for Draft {
         self.tone().cloned()
     }
 
+    fn apply_podxt_patch(&mut self, tone: PodTone) -> Result<(), String> {
+        let index = self.selected()?;
+        variax_workbench::pod_preset::replace_podxt_draft_tone(
+            &mut self.library,
+            &mut self.bundle,
+            index,
+            tone.into_bytes(),
+        )
+        .map_err(|error| error.detail())?;
+        self.library.mark_models_applied(index);
+        Ok(())
+    }
+
     fn source(&self) -> &Path {
         &self.source
     }

@@ -6,6 +6,8 @@ mod diagnostics;
 mod edit_buffer;
 #[cfg(feature = "usb")]
 mod live_panel;
+#[cfg(feature = "usb")]
+mod patch_transfer;
 use diagnostics::{PodxtAction, PodxtClick};
 mod locker;
 mod parameter_panel;
@@ -126,6 +128,8 @@ pub(super) struct PodxtEditor {
     live: live_panel::LivePanel,
     #[cfg(feature = "usb")]
     edit_buffer: edit_buffer::EditorTransfers,
+    #[cfg(feature = "usb")]
+    targeted_transfers: patch_transfer::TargetedTransfers,
     locker: locker::LockerWindow,
     parameter_panel: ParameterPanel,
     stage: stage::Stage,
@@ -243,6 +247,8 @@ impl PodxtEditor {
             locker: locker::LockerWindow::default(),
             #[cfg(feature = "usb")]
             edit_buffer: edit_buffer::EditorTransfers::default(),
+            #[cfg(feature = "usb")]
+            targeted_transfers: patch_transfer::TargetedTransfers::default(),
             parameter_panel: ParameterPanel::default(),
             stage: stage::Stage::default(),
             #[cfg(test)]
@@ -3913,13 +3919,16 @@ impl FamilyTab for PodxtEditor {
     fn local_prompt(&mut self, ctx: &egui::Context, services: &mut EditorServices<'_>) {
         self.stage_document_prompt(ctx, services);
         #[cfg(feature = "usb")]
-        self.edit_buffer_prompt(ctx, services);
+        {
+            self.edit_buffer_prompt(ctx, services);
+            self.patch_transfer_prompt(ctx);
+        }
     }
     fn blocking_prompt(&self) -> bool {
         self.stage_has_pending_document() || {
             #[cfg(feature = "usb")]
             {
-                self.edit_buffer.pending()
+                self.edit_buffer.pending() || self.targeted_transfers.pending()
             }
             #[cfg(not(feature = "usb"))]
             {
@@ -4052,6 +4061,7 @@ impl FamilyTab for PodxtEditor {
             let was_live = self.live.live_editing;
             let before = self.live.playing_channel();
             self.live.poll(_ctx);
+            self.poll_patch_transfer();
             self.poll_edit_buffer(_ctx);
             let reveal = self.live.take_playing_reveal();
             if self.live.live_editing

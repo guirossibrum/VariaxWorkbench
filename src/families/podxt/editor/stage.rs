@@ -661,7 +661,10 @@ impl PodxtEditor {
         ui.horizontal_wrapped(|ui| {
             ui.menu_button("File actions", |ui| {
                 #[cfg(feature = "usb")]
-                self.edit_buffer_menu(ui);
+                {
+                    self.edit_buffer_menu(ui);
+                    self.patch_transfer_commands(ui);
+                }
                 if ui
                     .button("Open file editor")
                     .podxt_clicked(PodxtAction::OpenFileEditor)

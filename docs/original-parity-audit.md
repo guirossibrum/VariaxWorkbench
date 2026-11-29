@@ -282,6 +282,29 @@ rig lease and checked release are shared transport requirements. The new task
 switches are closed. Owner disposition is pending on preserving the original
 Refresh cancellation and timeout exits or enabling DSP during native release.
 
+## PODxt targeted patch transfers and setup saves (#395)
+
+Line 6 Edit 3.06 exposes all four commands in
+`L6SharcToneEditor.OnInit`. Its PODxt Live constructor branch leaves the
+Flex III/HD147 restriction off, so FX Setup is available. The adjacent
+Randomize/Mutate option is disabled in this build.
+
+| Action | Original sequence | Offline Workbench scope |
+| --- | --- | --- |
+| Get current patch from | `GetSendDialog` lists the Tone bank. `L6SharcToneEditor.GetSendCurrentPatch` → `L6PatchManager.SetCurrentPatchData` copies models from the in-memory slot, retains current name/metadata, marks dirty/unsynchronized, then sends the edit buffer. A same-object selection is a no-op. A send exception leaves the local edit in place. | Uses the staged-aware cached Tone and the shared model-copy operation. One `03 74 0A` frame follows checked identity, with a separate closed switch. |
+| Send current patch to | `GetSendDialog` lists the Tone bank. `GetSendCurrentPatch` → `L6PatchManager.SetPatchData` → `L6Patch.CopyFrom` copies the patch and marks the destination unsynchronized. The selected attached patch is the same object and returns early. Other selections stage for Sync. | Stages the destination name and models in the Locker. The full in-memory metadata handoff remains in #406. |
+| Save Amp Setup | `L6SharcToneEditor.SaveAsAmpSetup` → `L6ParamMap.GetModelIndex` selects the current amp model's fixed slot. Declining Overwrite cancels. Accepting Overwrite copies all models, retains the destination name and marks it unsynchronized. A second Yes requests `L6PatchManager.SendPatch`. | Declining Write keeps the local draft. Immediate Write verifies the local backup and uses one addressed `03 71`, one `03 72` and the `03 50` / `03 51` result through `store_editor_tone`. On missing or negative ACK, the slot remains staged and its flash state is unknown. The separate flash switch is closed. |
+| Save FX Setup | `L6SharcToneEditor.FXSetupSaveDialog.OnButton` selects an FX slot and uses the existing name if the entered name is empty. `SaveAsFXSetup` copies all models and marks the renamed slot unsynchronized. | Local setup draft for Sync. Cancel sends nothing. |
+
+The separate setup-selection workflow from
+`L6SharcToneEditor.OnSetCurrentPatch` applies selected parameters to the
+current patch. It is tracked in [#406](https://github.com/guirossibrum/VariaxWorkbench/issues/406)
+along with retaining the full in-memory setup name and targeted Send
+metadata before refresh. `L6Patch.CopyFrom` with metadata enabled copies
+the name, cloned meta tags and models, type, target ID and target version.
+`L6SharcToneMIDITranscoder.EncodePatch` has 32 bytes for the name and
+`DecodePatch` reads 16. The current Locker stores wire payloads.
+
 ## Scope notes and evidence limits
 
 - The legacy apps share support code for other hardware. Variax Workbench's

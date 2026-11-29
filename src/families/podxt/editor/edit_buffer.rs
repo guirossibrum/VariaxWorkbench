@@ -143,7 +143,7 @@ impl PodxtEditor {
         Ok(())
     }
 
-    fn apply_patch_models(
+    pub(super) fn apply_patch_models(
         &mut self,
         device_tone: bool,
         replacement: pod_preset::PodTone,

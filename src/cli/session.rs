@@ -51,6 +51,9 @@ trait Document {
     fn podxt_tone(&self) -> Result<PodTone, String> {
         Err("Select a PODxt editor tab first.".into())
     }
+    fn apply_podxt_patch(&mut self, _tone: PodTone) -> Result<(), String> {
+        Err("Select a PODxt editor tab first.".into())
+    }
     fn source(&self) -> &Path;
     fn pending_changes(&self) -> Vec<String>;
     fn save(&mut self, destination: Option<&Path>) -> Result<(), String>;
@@ -174,11 +177,12 @@ pub(super) fn run(args: &[OsString]) -> Result<(), CommandError> {
 
 fn help() -> String {
     format!(
-        "{HELP}\n{}\n{}\n{}\n{}",
+        "{HELP}\n{}\n{}\n{}\n{}\n{}",
         variax::HELP,
         podxt::HELP,
         hd500x::HELP,
-        locker::HELP
+        locker::HELP,
+        locker::PATCH_TRANSFER_HELP
     )
 }
 
@@ -441,17 +445,29 @@ impl Session {
         args: &[String],
         trace: &Operation,
     ) -> Result<String, String> {
-        let active = self.active.and_then(|id| self.tabs.get(&id));
+        if args == ["help"] || args == ["--help"] {
+            return Ok(format!("{}\n{}", locker::HELP, locker::PATCH_TRANSFER_HELP));
+        }
+        let mut active = self.active.and_then(|id| self.tabs.get_mut(&id));
         match self.device_locker.command(
             args,
             || {
                 active
+                    .as_ref()
                     .ok_or("Open or select a PODxt editor tab first.")?
                     .podxt_tone()
             },
             trace,
         )? {
             locker::Output::Text(text) => Ok(text),
+            locker::Output::ApplyPatch(tone, sent) => {
+                active
+                    .take()
+                    .ok_or("Open or select a PODxt editor tab first.")?
+                    .apply_podxt_patch(tone)?;
+                sent?;
+                Ok("Applied cached models to the current patch.\n".into())
+            }
             locker::Output::Open(slot, tone) => {
                 let document = podxt::device_copy(slot, tone)?;
                 self.last_id += 1;

@@ -242,7 +242,7 @@ impl Locker {
         }
     }
 
-    fn device_failure(&mut self, failure: Failure) -> String {
+    pub(super) fn device_failure(&mut self, failure: Failure) -> String {
         if matches!(
             failure.state,
             State::SlotStateUnknown | State::CleanupFailed | State::Incomplete

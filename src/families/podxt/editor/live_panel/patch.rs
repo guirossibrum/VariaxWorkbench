@@ -1,12 +1,53 @@
 use super::*;
-use line6_devices::family::podxt::TonePayload;
+use line6_devices::family::podxt::{ConfirmedStore, TonePayload};
 #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
 use variax_workbench::podxt_edit_buffer::{Exchange, Policy};
+use variax_workbench::podxt_patch_transfer as targeted;
 
-#[derive(Clone)]
 pub(in super::super) enum PatchExchange {
     Read,
     Send(TonePayload),
+    TargetedSend(TonePayload),
+    AmpFlash(ConfirmedStore),
+}
+
+#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+#[derive(Clone, Copy)]
+enum ExchangePolicy {
+    EditBuffer,
+    TargetedBuffer,
+    AmpFlash,
+}
+
+#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+impl GatePolicy for ExchangePolicy {
+    fn allows(&self, operation: Operation) -> bool {
+        match self {
+            Self::EditBuffer => Policy.allows(operation),
+            Self::TargetedBuffer => targeted::BufferPolicy.allows(operation),
+            Self::AmpFlash => hardware_gates::PodxtStorePolicy.allows(operation),
+        }
+    }
+}
+
+#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+impl PatchExchange {
+    fn policy(&self) -> ExchangePolicy {
+        match self {
+            Self::Read | Self::Send(_) => ExchangePolicy::EditBuffer,
+            Self::TargetedSend(_) => ExchangePolicy::TargetedBuffer,
+            Self::AmpFlash(_) => ExchangePolicy::AmpFlash,
+        }
+    }
+
+    fn for_ordered_session(&self) -> Option<Self> {
+        Some(match self {
+            Self::Read => Self::Read,
+            Self::Send(payload) => Self::Send(payload.clone()),
+            Self::TargetedSend(payload) => Self::TargetedSend(payload.clone()),
+            Self::AmpFlash(_) => return None,
+        })
+    }
 }
 
 pub(in super::super) type PatchResult = Result<Option<TonePayload>, String>;
@@ -30,6 +71,10 @@ impl Drop for PatchJob {
 }
 
 impl LivePanel {
+    pub(in super::super) fn patch_attachment(&self) -> Option<detection::DeviceKey> {
+        self.device.clone()
+    }
+
     pub(in super::super) fn cached_packs(&self) -> Option<Packs> {
         self.snapshot.packs
     }
@@ -51,8 +96,11 @@ impl LivePanel {
         if !self.can_exchange_patch() {
             return Err("The PODxt Live is busy or unavailable.".into());
         }
-        if matches!(exchange, PatchExchange::Send(_)) {
-            variax_workbench::podxt_edit_buffer::send_admission()?;
+        match &exchange {
+            PatchExchange::Read => {}
+            PatchExchange::Send(_) => variax_workbench::podxt_edit_buffer::send_admission()?,
+            PatchExchange::TargetedSend(_) => targeted::buffer_admission()?,
+            PatchExchange::AmpFlash(_) => targeted::flash_admission()?,
         }
         self.follow.pause();
         let device = self.device.clone().expect("verified device");
@@ -69,15 +117,16 @@ impl LivePanel {
             .spawn(move || {
                 let result = trace.observe_device(|| {
                     #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
-                    if let Some(ingress) = ingress {
-                        let command = exchange.clone();
+                    if let Some(ingress) = ingress
+                        && let Some(command) = exchange.for_ordered_session()
+                    {
                         let stop = Arc::clone(&stopped);
                         let pending = Arc::clone(&pending);
                         if let Some(result) = ingress.ordered.submit(
                             &endpoint.attachment,
-                            Policy,
+                            command.policy(),
                             Some(trace.clone()),
-                            move |session| run_exchange(session, &command, &stop, &pending),
+                            move |session| run_exchange(session, command, &stop, &pending),
                         ) {
                             return result;
                         }
@@ -160,28 +209,37 @@ fn transfer(
         pending,
         || wait_for_edit_lock(stopped, DeviceLock::acquire, std::thread::sleep),
         |rig, run| edit::with_checked_edit_link(device, rig, stop, pending, Some(trace), run),
-        Policy,
+        command.policy(),
         Some(trace.clone()),
-        |session| run_exchange(session, &command, stop, pending),
+        |session| run_exchange(session, command, stop, pending),
     )
 }
 
 #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
 fn run_exchange(
     session: &mut MidiSession<'_, &mut dyn Link>,
-    command: &PatchExchange,
+    command: PatchExchange,
     stop: &AtomicBool,
     pending: &AtomicBool,
 ) -> PatchResult {
     let stopped = || stop.load(Ordering::Acquire);
     check_session_admission(stopped, pending)?;
-    let exchange = match command {
-        PatchExchange::Read => Exchange::Request,
-        PatchExchange::Send(payload) => Exchange::Send(payload),
-    };
-    track_reply(pending, |outstanding| {
-        exchange.run(session, stopped, outstanding)
-    })
+    match command {
+        PatchExchange::TargetedSend(payload) => {
+            targeted::send_buffer(session, &payload, stopped).map(|()| None)
+        }
+        PatchExchange::AmpFlash(confirmed) => {
+            targeted::send_flash(session, confirmed, &podxt::StoreControl::default())
+                .and_then(|stored| TonePayload::from_dump(&stored))
+                .map(Some)
+        }
+        PatchExchange::Read => track_reply(pending, |outstanding| {
+            Exchange::Request.run(session, stopped, outstanding)
+        }),
+        PatchExchange::Send(payload) => track_reply(pending, |outstanding| {
+            Exchange::Send(&payload).run(session, stopped, outstanding)
+        }),
+    }
 }
 
 #[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
@@ -192,8 +250,14 @@ fn transfer(
     _: &AtomicBool,
     _: &TraceOperation,
 ) -> PatchResult {
-    if let PatchExchange::Send(payload) = command {
-        let _ = payload;
+    match command {
+        PatchExchange::Read => {}
+        PatchExchange::Send(payload) | PatchExchange::TargetedSend(payload) => {
+            let _ = payload;
+        }
+        PatchExchange::AmpFlash(confirmed) => {
+            let _ = confirmed;
+        }
     }
     Err("PODxt editor transfers require a supported USB route.".into())
 }

@@ -23,6 +23,8 @@ use std::{
     all(feature = "usb", any(target_os = "linux", target_os = "macos"))
 ))]
 mod device;
+mod patch_transfer;
+pub const PATCH_TRANSFER_HELP: &str = patch_transfer::HELP;
 
 pub const HELP: &str = "PODxt Tone Locker in an editor session (podxt device-locker COMMAND):
 
@@ -91,6 +93,7 @@ pub struct Locker {
 pub enum Output {
     Text(String),
     Open(Slot, PodTone),
+    ApplyPatch(PodTone, Result<(), String>),
 }
 
 impl Locker {
@@ -197,6 +200,11 @@ impl Locker {
         editor: impl FnOnce() -> Result<PodTone, String>,
         trace: &Operation,
     ) -> Result<Output, String> {
+        if let Some((command, args)) = args.split_first()
+            && let Some(action) = patch_transfer::action(command)
+        {
+            return self.patch_transfer(action, args, editor, trace);
+        }
         match args {
             [cmd] if cmd == "status" => return Ok(Output::Text(self.status())),
             [cmd, label] if cmd == "bank" => {
