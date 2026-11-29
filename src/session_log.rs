@@ -2,6 +2,7 @@
 //! The file worker owns serialization, writes, retention and explicit exports.
 
 mod connection;
+mod connection_diagnostics;
 mod diagnostics;
 mod hd500x;
 mod podxt_ui;
@@ -27,6 +28,9 @@ use transport::serialize_observation;
 pub use crate::families::variax::diagnostics::*;
 pub use connection::{
     CompletedVariaxFetch, ConnectionOutcome, ConnectionReason, ConnectionRoute, ConnectionStage,
+};
+pub use connection_diagnostics::{
+    ConnectionCardState, RouteResource, RouteUse, TimedCheckOutcome, TimedCheckPurpose,
 };
 pub use diagnostics::{export_error, open_folder, status_message};
 pub use hd500x::{
@@ -711,6 +715,30 @@ enum Event {
         #[serde(skip_serializing_if = "Option::is_none")]
         caused_by: Option<OperationId>,
     },
+    ConnectionCard {
+        card: u64,
+        generation: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        upstream_card: Option<u64>,
+        #[serde(flatten)]
+        state: ConnectionCardState,
+    },
+    RouteUse {
+        route: ConnectionRoute,
+        resource: RouteResource,
+        #[serde(flatten)]
+        transition: RouteUse,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        holder_operation: Option<OperationId>,
+    },
+    TimedCheck {
+        route: ConnectionRoute,
+        purpose: TimedCheckPurpose,
+        #[serde(flatten)]
+        outcome: TimedCheckOutcome,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        duration_ms: Option<u64>,
+    },
     Transport {
         #[serde(serialize_with = "serialize_observation")]
         observation: line6_devices::session::Observation,
@@ -1069,10 +1097,14 @@ impl Operation {
             return;
         }
         let severity = match observation.outcome {
-            Outcome::Failed | Outcome::Quarantined => Severity::Error,
-            Outcome::Timeout | Outcome::Incomplete | Outcome::OrphanQuiet | Outcome::Rejected => {
-                Severity::Warn
-            }
+            Outcome::Quarantined => Severity::Error,
+            // A primitive can fail and still be retried, yielded or recovered
+            // by its owning operation. Only an owner can report terminal failure.
+            Outcome::Failed
+            | Outcome::Timeout
+            | Outcome::Incomplete
+            | Outcome::OrphanQuiet
+            | Outcome::Rejected => Severity::Warn,
             Outcome::Sent
                 if observation.stage == Stage::Send
                     && matches!(
