@@ -124,6 +124,9 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 W::DevicePodxtStage | W::DevicePodxtEdit => {
                     variax_workbench::cli_device::print_podxt_edit_help();
                 }
+                W::DevicePodxtSession => {
+                    println!("{}", variax_workbench::cli_device::PODXT_SESSION_HELP)
+                }
                 W::DeviceFollow | W::DeviceTuner => {
                     variax_workbench::cli_device::print_stream_help(command);
                 }
@@ -214,6 +217,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 | W::DeviceVariaxSync,
                 _,
             ) => variax_workbench::cli_device::run(command, values),
+            (W::DevicePodxtSession, _) => variax_workbench::cli_device::run_podxt_session(values),
             (W::DeviceCapabilities, []) => print_device_capabilities(None),
             (W::DeviceCapabilities, [family]) => print_device_capabilities(Some(
                 family.to_str().ok_or("family must be valid Unicode")?,

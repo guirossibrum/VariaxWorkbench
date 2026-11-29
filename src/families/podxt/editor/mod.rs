@@ -708,7 +708,7 @@ impl PodxtEditor {
                             {
                                 services.defer_discard::<Self>(
                                     egui::Id::new("pod-close-drafts"),
-                                    |_| {},
+                                    |editor| editor.live.discard_drafts(),
                                 );
                                 services.close = CloseResult::Ready;
                             }
@@ -4051,21 +4051,11 @@ impl FamilyTab for PodxtEditor {
             pending.push("Staged offline EQ reset".into());
         }
         #[cfg(feature = "usb")]
-        {
-            if self.live.locker_dirty() {
-                pending.push("Staged Tone Locker changes".into());
-            }
-            if self.live.has_staged_edits() {
-                pending.push("Staged PODxt working-buffer controls".into());
-            }
-            let (attached, previous) = self.live.draft_counts();
-            if attached + previous != 0 {
-                pending.push(format!(
-                    "{} unsaved PODxt channel drafts (working-buffer edits)",
-                    attached + previous
-                ));
-            }
-        }
+        pending.extend(variax_workbench::podxt_live_drafts::pending_changes(
+            self.live.locker_dirty(),
+            self.live.has_staged_edits(),
+            self.live.draft_counts(),
+        ));
         pending
     }
     fn close_prompt(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>) {

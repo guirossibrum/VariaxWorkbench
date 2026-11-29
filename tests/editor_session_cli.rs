@@ -684,3 +684,38 @@ open variax 'original model.vwm'
     assert_eq!(pod_tone(&fixture.path("original.l6t")).name(), "Original");
     assert_eq!(pod_bank(&fixture.path("original.l6c")).entry_count(), 1);
 }
+
+#[test]
+fn podxt_live_session_dispatches_local_staging_and_discard_offline() {
+    let fixture = Fixture::new();
+    let command = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_variax-workbench"));
+        command
+            .args(["device", "edit-session"])
+            .current_dir(fixture.dir.path())
+            .env("VARIAX_WORKBENCH_DATA_DIR", fixture.path("app-data"));
+        command
+    };
+    let help = success(command().arg("--help").output().unwrap());
+    assert!(help.contains("apply --yes --confirm"));
+    assert!(help.contains("discard locker-slot SLOT --confirm"));
+
+    let script = [
+        "stage drive 64 bass 55",
+        "pending",
+        "discard staged --confirm",
+        "pending",
+        "quit",
+    ]
+    .join("\n");
+    fs::write(fixture.path("local podxt script.txt"), script).unwrap();
+    let output = success(
+        command()
+            .args(["podxt", "local podxt script.txt"])
+            .output()
+            .unwrap(),
+    );
+    assert!(output.contains("2 PODxt controls staged"));
+    assert!(output.contains("Staged PODxt working-buffer controls"));
+    assert!(output.contains("No pending PODxt changes"));
+}

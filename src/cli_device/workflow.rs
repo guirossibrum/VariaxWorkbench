@@ -1,4 +1,5 @@
 pub(super) mod podxt_edit;
+pub(super) mod podxt_session;
 
 use super::*;
 
@@ -545,8 +546,11 @@ pub(super) fn run<B: Backend>(
                         && !is_locked(Gate::CurrentSettingsRead)
                         && crate::hardware_gates::PodxtEditorWrite::admitted()
                     {
-                        row.operations
-                            .extend(["device stage podxt", "device edit podxt"]);
+                        row.operations.extend([
+                            "device stage podxt",
+                            "device edit podxt",
+                            "device edit-session podxt",
+                        ]);
                     }
                     #[cfg(all(feature = "usb", target_os = "linux"))]
                     if !is_pod {

@@ -1,0 +1,345 @@
+use super::podxt_edits::{channel, dump, fake, identity, snapshot};
+use super::*;
+use crate::cli_device::podxt_session::Session as EditSession;
+use podxt::PodxtRequest;
+
+fn attempt(
+    editor: &mut EditSession,
+    words: &[&str],
+    unit: Option<&str>,
+    trace: &Trace,
+    inventory: impl FnOnce() -> Vec<Bridge>,
+    fake: &Fake,
+) -> Result<String, (Disposition, String)> {
+    editor.command(words, trace, |editor, send, trace| {
+        podxt_session::send(editor, send, unit, trace, || Ok(inventory()), fake)
+    })
+}
+
+fn local(editor: &mut EditSession, words: &[&str]) -> Result<String, (Disposition, String)> {
+    editor.command(words, &Trace::begin(Endpoint::Podxt), |_, _, _| {
+        panic!("Local decision opened the device");
+    })
+}
+
+fn stage(editor: &mut EditSession) {
+    local(editor, &["stage", "drive", "50"]).unwrap();
+    local(editor, &["stage", "drive", "64", "bass", "55"]).unwrap();
+    assert_eq!(editor.targets.len(), 2);
+}
+
+fn tone(drive: u8, bass: u8) -> Exchange {
+    let (request, mut reply) = dump(drive, 0);
+    reply.as_mut().unwrap()[39 + 14] = bass;
+    (request, reply)
+}
+
+fn read_playing(drive: u8, bass: u8) -> Vec<Exchange> {
+    let mut steps = snapshot(0);
+    steps[2] = tone(drive, bass);
+    steps
+}
+
+fn apply_script(drive: u8, bass: u8) -> Vec<Exchange> {
+    let mut steps = read_playing(40, 0);
+    let packs = steps[3].clone();
+    steps.extend([identity(), channel(), tone(40, 0), packs, channel()]);
+    let payload = tone(64, 55).1.unwrap();
+    steps.push((payload[..7].to_vec(), None));
+    steps.extend(
+        payload[7..167]
+            .chunks(32)
+            .map(|bytes| (bytes.to_vec(), None)),
+    );
+    steps.extend([(vec![0xf7], None), tone(drive, bass), channel()]);
+    steps
+}
+
+fn restore_script(drive: u8, bass: u8) -> Vec<Exchange> {
+    let mut steps = vec![identity(), channel(), tone(drive, bass), channel()];
+    if drive != 40 {
+        steps.push((vec![0xb0, 13, 40], None));
+    }
+    if bass != 0 {
+        steps.push((vec![0xb0, 14, 0], None));
+    }
+    steps.extend([tone(40, 0), channel()]);
+    steps
+}
+
+const APPLY: &[&str] = &["apply", "--yes", "--confirm"];
+const UNDO: &[&str] = &["undo", "--yes", "--confirm"];
+
+#[test]
+fn multi_control_apply_verifies_the_transfer_and_undo_restores_the_snapshot() {
+    use crate::session_log::{SessionLog, Severity};
+
+    let folder = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(folder.path().into()), Severity::Trace);
+    let trace = Trace::with_log(&log, Endpoint::Podxt);
+    let mut editor = EditSession::default();
+    stage(&mut editor);
+    let apply = fake(apply_script(64, 55));
+    let result = attempt(&mut editor, APPLY, None, &trace, fixture, &apply).unwrap();
+    assert!(result.contains("verified by read-back"));
+    assert!(
+        local(&mut editor, &["pending"])
+            .unwrap()
+            .contains("1 unsaved PODxt channel drafts")
+    );
+    assert!(editor.targets.is_empty());
+    assert_eq!(apply.closed.get(), 1);
+
+    let mut script = read_playing(64, 55);
+    script.extend(restore_script(64, 55));
+    let undo = fake(script);
+    let result = attempt(&mut editor, UNDO, None, &trace, fixture, &undo).unwrap();
+    assert!(result.contains("snapshot verified byte for byte"));
+    assert_eq!(editor.drafts.counts(), (0, 0));
+    assert_eq!(undo.closed.get(), 1);
+
+    drop(guard);
+    let log = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    assert!(!log.contains("Private Tone"));
+    assert!(!log.contains("8-2.1"));
+    let rows: Vec<serde_json::Value> = log
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let releases: Vec<_> = rows
+        .iter()
+        .filter(|row| row["category"] == "checked_release")
+        .collect();
+    assert_eq!(releases.len(), 2);
+    for release in releases {
+        assert_eq!(release["success"], true);
+        assert!(
+            rows.iter()
+                .any(|row| row["disposition"] == "applied"
+                    && row["operation"] == release["operation"])
+        );
+    }
+}
+
+#[test]
+fn partially_applied_transfer_restores_the_pre_apply_tone_and_keeps_staged_controls() {
+    let mut script = apply_script(64, 0);
+    script.extend(restore_script(64, 0));
+    let fake = fake(script);
+    let mut editor = EditSession::default();
+    stage(&mut editor);
+    let result = attempt(
+        &mut editor,
+        APPLY,
+        None,
+        &Trace::begin(Endpoint::Podxt),
+        fixture,
+        &fake,
+    );
+    let (disposition, error) = result.unwrap_err();
+    assert_eq!(disposition, Disposition::Failed);
+    assert!(
+        error.contains("bass") && error.contains("Restored and verified"),
+        "{error}"
+    );
+    assert_eq!(editor.targets.len(), 2);
+    assert_eq!(editor.drafts.counts(), (0, 0));
+    assert_eq!(fake.closed.get(), 1);
+}
+
+#[test]
+fn cancellation_and_missing_consent_stop_before_open_or_during_snapshot() {
+    let mut editor = EditSession::default();
+    stage(&mut editor);
+    let fake = Fake::default();
+    for words in [
+        &["apply", "--yes"][..],
+        &["undo", "--confirm"],
+        &["apply", "--cancel"],
+        &["undo", "--cancel"],
+    ] {
+        assert!(
+            attempt(
+                &mut editor,
+                words,
+                None,
+                &Trace::begin(Endpoint::Podxt),
+                || panic!("Unexpected discovery"),
+                &fake
+            )
+            .is_err()
+        );
+    }
+    assert!(fake.opened.borrow().is_empty());
+    let mut script = read_playing(40, 0);
+    script.truncate(3);
+    let cancelled = Fake {
+        cancel_on: Some(PodxtRequest::EditBuffer.bytes()),
+        pod_script: RefCell::new(Some(script)),
+        ..Fake::default()
+    };
+    let result = attempt(
+        &mut editor,
+        APPLY,
+        None,
+        &Trace::begin(Endpoint::Podxt),
+        fixture,
+        &cancelled,
+    );
+    assert_eq!(result.unwrap_err().0, Disposition::Cancelled);
+    assert_eq!(editor.targets.len(), 2);
+    assert_eq!(cancelled.closed.get(), 1);
+}
+
+#[test]
+fn unit_selection_refuses_ambiguity_and_binds_the_snapshot_to_the_opened_attachment() {
+    let inventory = || {
+        let mut bridges = fixture();
+        bridges.push(Bridge {
+            id: "8-3".into(),
+            location: Some(Location {
+                path: "8-3".into(),
+                address: 8,
+            }),
+            detail: None,
+        });
+        bridges
+    };
+    let mut editor = EditSession::default();
+    stage(&mut editor);
+    let trace = Trace::begin(Endpoint::Podxt);
+    let fake = fake(apply_script(64, 55));
+    let (_, error) = attempt(&mut editor, APPLY, None, &trace, inventory, &fake).unwrap_err();
+    assert!(error.contains("--unit"));
+    assert!(fake.opened.borrow().is_empty());
+    attempt(
+        &mut editor,
+        APPLY,
+        Some("podxt:8-3"),
+        &trace,
+        inventory,
+        &fake,
+    )
+    .unwrap();
+    let (_, error) = attempt(
+        &mut editor,
+        UNDO,
+        Some("podxt:8-2.1"),
+        &trace,
+        inventory,
+        &fake,
+    )
+    .unwrap_err();
+    assert!(error.contains("attachment changed"));
+    assert_eq!(
+        &*fake.opened.borrow(),
+        &[("8-3".into(), ProductProfile::PodxtLive)]
+    );
+}
+
+#[test]
+fn discard_confirmation_preserves_then_drops_only_the_named_local_draft() {
+    use crate::pod_preset::pod_bundle_from_tones;
+    use crate::podxt_live_drafts::decode;
+    use podxt::{BankKind, TonePayload};
+
+    let mut editor = EditSession::default();
+    stage(&mut editor);
+    let trace = Trace::begin(Endpoint::Podxt);
+    let fake = fake(apply_script(64, 55));
+    attempt(&mut editor, APPLY, None, &trace, fixture, &fake).unwrap();
+    stage(&mut editor);
+
+    let folder = tempfile::tempdir().unwrap();
+    let backup = super::store::backup(folder.path());
+    let banks = BankKind::ALL.map(|bank| {
+        let entries = podxt::Location::all(&[bank])
+            .map(|slot| {
+                let raw = podxt::EditBuffer::parse(super::store::tone()).unwrap();
+                decode(&TonePayload::from_dump(&raw).unwrap(), slot).unwrap()
+            })
+            .collect();
+        (bank.name(), entries)
+    });
+    let mut bundle = pod_bundle_from_tones(true, &banks).unwrap();
+    bundle
+        .edit_tone(0, 0, |tone| tone.rename("Fixture"))
+        .unwrap();
+    bundle
+        .edit_tone(1, 0, |tone| tone.rename("Changed amp"))
+        .unwrap();
+    let path = folder.path().join("locker.l6b");
+    std::fs::write(&path, bundle.as_bytes()).unwrap();
+    local(
+        &mut editor,
+        &[
+            "locker-stage",
+            path.to_str().unwrap(),
+            backup.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+
+    assert!(local(&mut editor, &["discard", "locker-slot", "AMP 1"]).is_err());
+    local(
+        &mut editor,
+        &["discard", "locker-slot", "AMP 1", "--confirm"],
+    )
+    .unwrap();
+    assert!(
+        local(
+            &mut editor,
+            &["discard", "locker-slot", "AMP 1", "--confirm"]
+        )
+        .is_err()
+    );
+
+    for (scope, evidence) in [
+        ("drafts", "unsaved PODxt channel drafts"),
+        ("locker", "Staged Tone Locker"),
+        ("staged", "Staged PODxt working-buffer controls"),
+    ] {
+        assert!(local(&mut editor, &["quit"]).is_err());
+        assert!(local(&mut editor, &["discard", scope]).is_err());
+        assert!(local(&mut editor, &["discard", scope, "--cancel"]).is_err());
+        assert!(local(&mut editor, &["pending"]).unwrap().contains(evidence));
+        local(&mut editor, &["discard", scope, "--confirm"]).unwrap();
+        assert!(!local(&mut editor, &["pending"]).unwrap().contains(evidence));
+    }
+    assert_eq!(
+        local(&mut editor, &["pending"]).unwrap(),
+        "No pending PODxt changes."
+    );
+    assert_eq!(fake.closed.get(), 1);
+}
+
+#[test]
+fn cancellation_during_transfer_terminates_the_frame_and_skips_restore() {
+    let mut editor = EditSession::default();
+    stage(&mut editor);
+    let mut script = apply_script(64, 55);
+    let header = vec![0xf0, 0, 1, 0x0c, 3, 0x74, 0x0a];
+    let dispatch = script
+        .iter()
+        .position(|(message, _)| message == &header)
+        .unwrap();
+    script.truncate(dispatch + 1);
+    script.push((vec![0xf7], None));
+    let fake = Fake {
+        cancel_on: Some(header),
+        ..fake(script)
+    };
+    let result = attempt(
+        &mut editor,
+        APPLY,
+        None,
+        &Trace::begin(Endpoint::Podxt),
+        fixture,
+        &fake,
+    );
+    assert_eq!(result.unwrap_err().0, Disposition::Cancelled);
+    assert_eq!(editor.targets.len(), 2);
+    assert_eq!(editor.drafts.counts(), (0, 0));
+    assert_eq!(fake.closed.get(), 1);
+}

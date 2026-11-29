@@ -38,15 +38,28 @@ impl EditorBuffer {
 
     /// Validate one staged target against the verified playing tone and packs.
     pub fn preview_control(&self, target: LiveTarget) -> Result<(u16, u16), String> {
-        let (control, requested) = editor_changes(&self.tone, &[target])?[0];
-        let current = control.read(&self.tone);
-        if let LiveControl::Additional(setting) = control
-            && setting.model_list().is_some()
-        {
-            setting.check_model(current, self.packs, "starting")?;
-            setting.check_model(requested, self.packs, "requested")?;
-        }
+        let (_, current, requested) = self.preview_controls(&[target])?[0];
         Ok((current, requested))
+    }
+
+    /// Joint validation lets a staged NOTE change enable a manual timing change.
+    pub fn preview_controls(
+        &self,
+        targets: &[LiveTarget],
+    ) -> Result<Vec<(LiveControl, u16, u16)>, String> {
+        editor_changes(&self.tone, targets)?
+            .into_iter()
+            .map(|(control, requested)| {
+                let current = control.read(&self.tone);
+                if let LiveControl::Additional(setting) = control
+                    && setting.model_list().is_some()
+                {
+                    setting.check_model(current, self.packs, "starting")?;
+                    setting.check_model(requested, self.packs, "requested")?;
+                }
+                Ok((control, current, requested))
+            })
+            .collect()
     }
 }
 
@@ -493,6 +506,33 @@ pub fn edit_editor_buffer<L: Link>(
     edit: EditorEdit<'_>,
     cancelled: impl Fn() -> bool,
 ) -> Result<EditorBuffer, String> {
+    edit_buffer(session, expected, edit, &cancelled, false)
+}
+
+/// Apply the same staged transfer as the live panel, with a bounded Undo if
+/// the transfer read back partially applied on the verified playing channel.
+pub fn apply_staged_editor_buffer<L: Link>(
+    session: &mut Session<L>,
+    expected: &EditorBuffer,
+    targets: &[LiveTarget],
+    cancelled: impl Fn() -> bool,
+) -> Result<EditorBuffer, String> {
+    edit_buffer(
+        session,
+        expected,
+        EditorEdit::Send(targets),
+        &cancelled,
+        true,
+    )
+}
+
+fn edit_buffer<L: Link>(
+    session: &mut Session<L>,
+    expected: &EditorBuffer,
+    edit: EditorEdit<'_>,
+    cancelled: &impl Fn() -> bool,
+    restore_mismatch: bool,
+) -> Result<EditorBuffer, String> {
     check_editor_write(|operation| session.allows(operation))?;
     validate_editor_tone(&expected.tone)?;
     if let EditorEdit::Undo(snapshot) = edit {
@@ -501,7 +541,7 @@ pub fn edit_editor_buffer<L: Link>(
             return Err("The edit snapshot belongs to a different playing channel.".into());
         }
     }
-    open_editor(session, &cancelled)?;
+    open_editor(session, cancelled)?;
     check_channel(session, expected.channel)?;
     let before = editor_tone(session)?;
     if !still_current(&expected.tone, &before) {
@@ -524,7 +564,7 @@ pub fn edit_editor_buffer<L: Link>(
                 false,
             )?;
             check_channel(session, expected.channel)?;
-            check_stop(&cancelled)?;
+            check_stop(cancelled)?;
             (
                 restore_snapshot(
                     session,
@@ -532,7 +572,7 @@ pub fn edit_editor_buffer<L: Link>(
                     &before,
                     &snapshot.tone,
                     controls,
-                    &cancelled,
+                    cancelled,
                 )?,
                 packs,
             )
@@ -553,13 +593,13 @@ pub fn edit_editor_buffer<L: Link>(
                 });
             let packs = checked_models(session, expected.packs, &before, model_values, full)?;
             check_channel(session, expected.channel)?;
-            check_stop(&cancelled)?;
+            check_stop(cancelled)?;
             let result = match edit {
-                EditorEdit::Send(_) => send_dump(session, &before, &changes, &cancelled),
+                EditorEdit::Send(_) => send_dump(session, &before, &changes, cancelled),
                 _ => {
                     changes
                         .retain(|(control, value)| !control.matches(control.read(&before), *value));
-                    send_controls(session, &changes, &cancelled)
+                    send_controls(session, &changes, cancelled)
                 }
             };
             if let Err(error) = result {
@@ -568,19 +608,45 @@ pub fn edit_editor_buffer<L: Link>(
                 ));
             }
             let tone = read_after_write(session, expected.channel)?;
-            if let Some(&(control, value)) = changes
+            let mismatch = changes
                 .iter()
                 .find(|(control, value)| !control.matches(control.read(&tone), *value))
-            {
-                return Err(format!(
-                    "{} read back as {} after sending {}. Get edit buffer before undoing.",
-                    control.name(),
-                    control.describe(control.read(&tone)),
-                    control.describe(value)
-                ));
-            }
-            if full && !transfer_matches(&before, &changes, &tone) {
-                return Err("The edit-buffer transfer did not match the sent tone. Get edit buffer before undoing.".into());
+                .map(|&(control, value)| {
+                    format!(
+                        "{} read back as {} after sending {}.",
+                        control.name(),
+                        control.describe(control.read(&tone)),
+                        control.describe(value)
+                    )
+                })
+                .or_else(|| {
+                    (full && !transfer_matches(&before, &changes, &tone))
+                        .then(|| "The edit-buffer transfer did not match the sent tone.".into())
+                });
+            if let Some(error) = mismatch {
+                if restore_mismatch && !cancelled() {
+                    let snapshot = EditorBuffer {
+                        channel: expected.channel,
+                        tone: before,
+                        packs,
+                    };
+                    let observed = EditorBuffer {
+                        tone,
+                        ..snapshot.clone()
+                    };
+                    let recovery = edit_buffer(
+                        session,
+                        &observed,
+                        EditorEdit::Undo(&snapshot),
+                        cancelled,
+                        false,
+                    );
+                    return Err(match recovery {
+                        Ok(_) => format!("{error} Restored and verified the pre-apply snapshot."),
+                        Err(restore) => format!("{error} Restore could not be verified: {restore}"),
+                    });
+                }
+                return Err(format!("{error} Get edit buffer before undoing."));
             }
             (tone, packs)
         }

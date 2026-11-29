@@ -4,17 +4,19 @@ use super::super::locker::{
 use super::*;
 use diagnostics::{PodxtCommandInput, PodxtSelection};
 use podxt::{StoredTone, TonePayload};
-use std::collections::{BTreeMap, VecDeque};
+#[cfg(test)]
+use std::collections::BTreeMap;
+use std::collections::VecDeque;
 use variax_workbench::pod_preset::{
-    ContainerKind, PODXT_BANKS, PodBundleLibrary, PodTone, pod_bundle_from_tones, pod_variax_link,
-    save_podxt_html,
+    PodBundleLibrary, PodTone, pod_bundle_from_tones, pod_variax_link, save_podxt_html,
 };
+use variax_workbench::podxt_live_drafts::{LockerDrafts, changed_payload, decode, stage_bundle};
 use variax_workbench::session_log::PodxtDropDirection;
 
 #[derive(Default)]
 pub(super) struct Locker {
     selected: Option<Location>,
-    staged: BTreeMap<u16, StagedTone>,
+    staged: LockerDrafts,
     queue: VecDeque<Location>,
     sync_log: Option<CommandLog>,
     backup: Option<PathBuf>,
@@ -23,12 +25,6 @@ pub(super) struct Locker {
     rename_draft: Option<TraceOperation>,
     status: String,
     switch_preview: Option<Location>,
-}
-
-#[derive(Clone)]
-struct StagedTone {
-    original: TonePayload,
-    candidate: TonePayload,
 }
 
 #[derive(Default)]
@@ -42,19 +38,6 @@ pub(super) struct View<'a> {
     pub(super) idle: bool,
     pub(super) can_get: bool,
     pub(super) editor_tone: Option<&'a PodTone>,
-}
-
-fn kind(bank: BankKind) -> ContainerKind {
-    match bank {
-        BankKind::Tones => ContainerKind::L6pa,
-        BankKind::AmpSetups => ContainerKind::L6as,
-        BankKind::FxSetups => ContainerKind::L6fs,
-    }
-}
-
-fn decode(payload: &TonePayload, location: Location) -> Result<PodTone, String> {
-    PodTone::from_podxt_payload(payload.as_bytes(), kind(location.kind()))
-        .map_err(|error| error.detail())
 }
 
 fn backup_bundle(snapshot: &Snapshot) -> Result<PodBundleLibrary, String> {
@@ -74,71 +57,6 @@ fn backup_bundle(snapshot: &Snapshot) -> Result<PodBundleLibrary, String> {
         banks.push((bank.name(), entries));
     }
     pod_bundle_from_tones(true, &banks).map_err(|error| error.detail())
-}
-
-fn stage_bundle(
-    bundle: &PodBundleLibrary,
-    snapshot: &Snapshot,
-) -> Result<BTreeMap<u16, StagedTone>, String> {
-    if bundle.bank_count() != PODXT_BANKS.len() || snapshot.library.len() != 299 {
-        return Err(
-            "Send bundle requires a complete device read and an L6BA with all three banks.".into(),
-        );
-    }
-    if bundle.as_bytes().get(8..12) != Some(b"L6BA") {
-        return Err("Send bundle needs a fixed L6BA bundle.".into());
-    }
-    let mut staged = BTreeMap::new();
-    for (index, (name, _, count)) in PODXT_BANKS.into_iter().enumerate() {
-        if bundle.bank_name(index) != Some(name) || bundle.preset_count(index) != Some(count) {
-            return Err(format!("Send bundle needs {count} entries in {name}."));
-        }
-        for slot in Location::all(&[BankKind::ALL[index]]) {
-            let tone = bundle
-                .tone(index, usize::from(slot.index()))
-                .map_err(|error| error.detail())?;
-            let original = snapshot
-                .library
-                .get(&slot.address())
-                .ok_or("Device slot is missing.")?;
-            if let Some(tone) = changed_payload(&tone, slot, original)? {
-                staged.insert(slot.address(), tone);
-            }
-        }
-    }
-    Ok(staged)
-}
-
-fn changed_payload(
-    file: &PodTone,
-    slot: Location,
-    original: &EditBuffer,
-) -> Result<Option<StagedTone>, String> {
-    if file.container() != kind(slot.kind()) {
-        return Err(format!(
-            "{} accepts {} files.",
-            slot.slot_name(),
-            kind(slot.kind()).tag()
-        ));
-    }
-    let original = TonePayload::from_dump(original)?;
-    // Patch known fields over the captured raw bytes. A Java-format backup
-    // cannot carry the device's unassigned bytes or physical pedal position.
-    let canonical = decode(&original, slot)?
-        .to_podxt_payload()
-        .map_err(|error| error.detail())?;
-    let changed = file.to_podxt_payload().map_err(|error| error.detail())?;
-    let mut target = *original.as_bytes();
-    for (index, (old, new)) in canonical.into_iter().zip(changed).enumerate() {
-        if old != new {
-            target[index] = new;
-        }
-    }
-    let target = TonePayload::from_bytes(target)?;
-    Ok((target != original).then_some(StagedTone {
-        original,
-        candidate: target,
-    }))
 }
 
 fn link_warning(snapshot: &Snapshot, slot: Location) -> Option<String> {
@@ -165,7 +83,7 @@ fn link_warning(snapshot: &Snapshot, slot: Location) -> Option<String> {
 
 impl Locker {
     pub(super) fn dirty(&self) -> bool {
-        !self.staged.is_empty()
+        !self.staged.slots.is_empty()
     }
 
     pub(super) fn syncing(&self) -> bool {
@@ -173,7 +91,7 @@ impl Locker {
     }
 
     pub(super) fn discard(&mut self, store: &mut store::StorePanel) {
-        self.staged.clear();
+        self.staged.discard();
         self.end_sync(store, Disposition::Cancelled);
     }
 
@@ -200,7 +118,7 @@ impl Locker {
             Ok(stored) => {
                 let slot = stored.location;
                 if self.awaiting == Some(slot) {
-                    self.staged.remove(&slot.address());
+                    self.staged.slots.remove(&slot.address());
                     self.awaiting = None;
                     self.queue.pop_front();
                     if self.queue.is_empty()
@@ -238,11 +156,11 @@ impl Locker {
 
     #[cfg(test)]
     pub(super) fn staged_payload(&self, slot: Location) -> &TonePayload {
-        &self.staged[&slot.address()].candidate
+        &self.staged.slots[&slot.address()].candidate
     }
 
     fn payload(&self, slot: Location, snapshot: &Snapshot) -> Result<TonePayload, String> {
-        if let Some(staged) = self.staged.get(&slot.address()) {
+        if let Some(staged) = self.staged.slots.get(&slot.address()) {
             return Ok(staged.candidate.clone());
         }
         let raw = snapshot
@@ -264,10 +182,10 @@ impl Locker {
             .ok_or("Read this slot first.")?;
         match changed_payload(source, slot, original)? {
             Some(tone) => {
-                self.staged.insert(slot.address(), tone);
+                self.staged.slots.insert(slot.address(), tone);
             }
             None => {
-                self.staged.remove(&slot.address());
+                self.staged.slots.remove(&slot.address());
             }
         }
         Ok(())
@@ -364,12 +282,12 @@ impl Locker {
                     }
                     let result = read_file(&path)
                         .and_then(|bytes| PodBundleLibrary::parse(bytes).map_err(|error| error.detail()))
-                        .and_then(|bundle| stage_bundle(&bundle, &live.snapshot));
+                        .and_then(|bundle| stage_bundle(&bundle, &live.snapshot.library));
                     log.result(result.is_ok());
                     match result {
                         Ok(staged) => {
-                            live.locker.staged = staged;
-                            live.locker.status = format!("{} changed slots staged for Sync.", live.locker.staged.len());
+                            live.locker.staged.slots = staged;
+                            live.locker.status = format!("{} changed slots staged for Sync.", live.locker.staged.slots.len());
                         }
                         Err(error) => live.locker.status = error,
                     }
@@ -407,7 +325,7 @@ impl Locker {
                             let Some(raw) = snapshot.library.get(&slot.address()) else {
                                 continue;
                             };
-                            let staged = self.staged.get(&slot.address());
+                            let staged = self.staged.slots.get(&slot.address());
                             let name =
                                 staged.map_or_else(|| raw.name(), |tone| tone.candidate.name());
                             let suffix = if staged.is_some() { " ! · staged" } else { "" };
@@ -628,7 +546,7 @@ impl Locker {
         ui.separator();
         ui.label(format!(
             "{} device slots staged · Sync is not approved",
-            self.staged.len()
+            self.staged.slots.len()
         ));
         ui.horizontal_wrapped(|ui| {
             if let Some(log) = ui
@@ -640,13 +558,13 @@ impl Locker {
             {
                 store.clear_preparation();
                 self.queue = Location::all(&BankKind::ALL)
-                    .filter(|slot| self.staged.contains_key(&slot.address()))
+                    .filter(|slot| self.staged.slots.contains_key(&slot.address()))
                     .collect();
                 log.record(Disposition::Queued);
                 self.sync_log = Some(log);
             }
             if let Some(slot) = self.selected
-                && self.staged.contains_key(&slot.address())
+                && self.staged.slots.contains_key(&slot.address())
                 && !self.syncing()
             {
                 if let Some(log) = ui
@@ -662,7 +580,7 @@ impl Locker {
                     .add_enabled(idle, egui::Button::new("Discard staged slot"))
                     .podxt_command(PodxtAction::RevertSelectedSlot)
                 {
-                    self.staged.remove(&slot.address());
+                    self.staged.discard_slot(slot);
                     log.result(true);
                 }
             }
@@ -725,6 +643,7 @@ impl Locker {
                 let folder = self.backup.as_ref().expect("backup selected");
                 let tone = self
                     .staged
+                    .slots
                     .get(&slot.address())
                     .expect("queued slot is staged");
                 let observed = snapshot

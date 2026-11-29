@@ -1,4 +1,5 @@
 use super::*;
+use variax_workbench::pod_preset::ContainerKind;
 
 fn fixture(name: &str, link: u8) -> EditBuffer {
     let mut bytes = vec![0; podxt::EDIT_BUFFER_LEN];
@@ -20,12 +21,12 @@ fn send_bundle_stages_only_changes_and_preserves_unassigned_device_bytes() {
         ..Default::default()
     };
     let mut bundle = backup_bundle(&snapshot).unwrap();
-    assert!(stage_bundle(&bundle, &snapshot).unwrap().is_empty());
+    assert!(stage_bundle(&bundle, &snapshot.library).unwrap().is_empty());
     bundle
         .edit_tone(2, 0, |tone| tone.rename("New name"))
         .unwrap();
 
-    let (address, stage) = stage_bundle(&bundle, &snapshot)
+    let (address, stage) = stage_bundle(&bundle, &snapshot.library)
         .unwrap()
         .into_iter()
         .next()
@@ -35,8 +36,8 @@ fn send_bundle_stages_only_changes_and_preserves_unassigned_device_bytes() {
     assert_eq!(stage.candidate.name(), "New name");
     assert_eq!(stage.candidate.as_bytes()[32 + 2], 64);
     assert_eq!(stage.original.name(), "Before");
-    assert_eq!(stage_bundle(&bundle, &snapshot).unwrap().len(), 1);
-    assert!(stage_bundle(&bundle, &Snapshot::default()).is_err());
+    assert_eq!(stage_bundle(&bundle, &snapshot.library).unwrap().len(), 1);
+    assert!(stage_bundle(&bundle, &Snapshot::default().library).is_err());
 }
 
 #[test]

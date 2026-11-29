@@ -1200,6 +1200,10 @@ impl LivePanel {
         Location::all(&[bank]).any(|slot| self.stored_tone(slot).is_some())
     }
 
+    pub(super) fn discard_drafts(&mut self) {
+        self.editor.discard_drafts();
+    }
+
     pub(super) fn draft_counts(&self) -> (usize, usize) {
         self.editor.draft_counts()
     }

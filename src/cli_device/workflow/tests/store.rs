@@ -20,7 +20,7 @@ fn slot() -> Slot {
     crate::families::podxt::parse_channel("17B").unwrap()
 }
 
-fn tone() -> Vec<u8> {
+pub(super) fn tone() -> Vec<u8> {
     let mut raw = vec![0; podxt::EDIT_BUFFER_LEN];
     raw[..7].copy_from_slice(&[0xf0, 0, 1, 0x0c, 3, 0x74, 0x0a]);
     raw[7..19].copy_from_slice(b"Private tone");
@@ -72,7 +72,7 @@ impl Scenario {
     }
 }
 
-fn backup(root: &Path) -> std::path::PathBuf {
+pub(super) fn backup(root: &Path) -> std::path::PathBuf {
     let mut folder = BackupFolder::create(root, "private-backup").unwrap();
     folder.record("PODxt Live library backup at 2024-01-01 00:00:00 UTC.".into());
     folder
