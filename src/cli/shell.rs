@@ -88,9 +88,8 @@ fn run_shell(command: W, args: &[OsString]) -> Result<(), CommandError> {
                 Some("variax") => EditorFamily::Variax,
                 _ => return Err(usage()),
             };
-            use variax_workbench::editor_help::{support_url, topics};
+            use variax_workbench::editor_help::topics;
             match args {
-                [flag] if flag == "--online" => outputln!("{}", support_url(family))?,
                 [flag, title] if flag == "--topic" => {
                     let topic = topics(family)
                         .iter()

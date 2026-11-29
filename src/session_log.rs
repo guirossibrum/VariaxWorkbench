@@ -290,7 +290,6 @@ pub enum ShellAction {
     Help,
     EditorHelpMenu,
     EditorHelpTopic,
-    EditorHelpOnline,
     EditorAbout,
     EditorPreferences,
     SaveEditorPreferences,

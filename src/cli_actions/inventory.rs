@@ -177,7 +177,6 @@ gui_inventory! {
         Help,
         EditorHelpMenu,
         EditorHelpTopic,
-        EditorHelpOnline,
       ];
       workbench(W::Version) => [EditorAbout,];
       workbench(W::VariaxPreferences) => [

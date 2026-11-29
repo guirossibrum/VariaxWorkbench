@@ -6,7 +6,7 @@ pub struct Topic {
     pub title: &'static str,
     pub body: &'static str,
     #[cfg(feature = "gui")]
-    pub picture: Picture,
+    pub picture: Option<Picture>,
 }
 
 #[cfg(feature = "gui")]
@@ -31,10 +31,10 @@ macro_rules! topic {
             title: $title,
             body: $body,
             #[cfg(feature = "gui")]
-            picture: Picture {
+            picture: Some(Picture {
                 id: $id,
                 png: include_bytes!(concat!("../../assets/ui/help/", $id, ".png")),
-            },
+            }),
         }
     };
 }
@@ -57,11 +57,12 @@ pub fn topics(family: EditorFamily) -> &'static [Topic] {
                 "Editor",
                 "Select a channel and adjust the amp, cabinet and effect blocks. The tone metadata travels with a file copy. Save a copy to keep a tone on your computer. Device storage is available through the editor and Tone Locker."
             ),
-            topic!(
-                "podxt-online",
-                "Online",
-                "Help Online opens Line 6 support in your browser. Downloaded compatible tones and bundles can be opened from your computer."
-            ),
+            Topic {
+                title: "Online",
+                body: "CustomTone and online support are unavailable in this version. You can open downloaded tone and bundle files from your computer.",
+                #[cfg(feature = "gui")]
+                picture: None,
+            },
             topic!(
                 "podxt-other",
                 "Other topics",
@@ -93,40 +94,28 @@ pub fn topics(family: EditorFamily) -> &'static [Topic] {
     }
 }
 
-pub fn support_url(family: EditorFamily) -> &'static str {
-    match family {
-        EditorFamily::Podxt => {
-            "http://www.line6.com/dispatch/line6edit.html?page=support&appver=3.06"
-        }
-        EditorFamily::Variax => {
-            "http://www.line6.com/dispatch/workbench.html?page=support&appver=1.75"
-        }
-    }
-}
-
 #[cfg(all(feature = "gui", test))]
 mod tests {
     use super::*;
 
     #[test]
-    fn each_help_topic_has_a_decodable_picture_and_placeholder_caption() {
+    fn illustrated_topics_have_decodable_pictures_and_placeholder_captions() {
         let mut ids = std::collections::BTreeSet::new();
         for family in [EditorFamily::Podxt, EditorFamily::Variax] {
             for topic in topics(family) {
-                assert!(ids.insert(topic.picture.id));
+                if topic.title == "Online" {
+                    assert!(topic.picture.is_none());
+                    continue;
+                }
+                let picture = topic.picture.as_ref().unwrap();
+                assert!(ids.insert(picture.id));
                 let image =
-                    image::load_from_memory_with_format(topic.picture.png, image::ImageFormat::Png)
+                    image::load_from_memory_with_format(picture.png, image::ImageFormat::Png)
                         .unwrap();
                 assert!(image.width() > 0 && image.height() > 0);
-                assert!(
-                    topic
-                        .picture
-                        .caption()
-                        .unwrap()
-                        .starts_with("Placeholder from ")
-                );
+                assert!(picture.caption().unwrap().starts_with("Placeholder from "));
             }
         }
-        assert_eq!(ids.len(), 9);
+        assert_eq!(ids.len(), 8);
     }
 }

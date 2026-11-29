@@ -418,7 +418,7 @@ fn podxt_general_preferences_drive_new_tones_and_offline_editor_windows() {
 }
 
 #[test]
-fn editor_help_uses_the_family_topics_and_support_destination_offline() {
+fn editor_help_lists_local_family_topics_without_an_online_action() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
     let pod = ok(&mut cli(
@@ -429,9 +429,16 @@ fn editor_help_uses_the_family_topics_and_support_destination_offline() {
     let guitar = ok(&mut cli(root, &["editor-help", "variax"]));
     assert!(guitar.contains("Tuning editor"));
     assert!(!guitar.contains("Tips"));
-    let url = ok(&mut cli(root, &["editor-help", "variax", "--online"]));
+    let online = ok(&mut cli(
+        root,
+        &["editor-help", "podxt", "--topic", "Online"],
+    ));
     assert_eq!(
-        url.trim(),
-        "http://www.line6.com/dispatch/workbench.html?page=support&appver=1.75"
+        online.trim(),
+        "Online\nCustomTone and online support are unavailable in this version. You can open downloaded tone and bundle files from your computer."
+    );
+    reject(
+        &mut cli(root, &["editor-help", "variax", "--online"]),
+        "Usage: variax-workbench editor-help variax|podxt [--topic TOPIC]",
     );
 }

@@ -1,7 +1,7 @@
 use super::{Disposition, PickRequest, PickerAction, ShellAction, ShellInput, Workbench, tabs};
 use eframe::egui;
 use std::{collections::HashMap, path::PathBuf};
-use variax_workbench::editor_help::{Picture, support_url, topics};
+use variax_workbench::editor_help::{Picture, topics};
 use variax_workbench::ui::interaction::button_input;
 use variax_workbench::variax_preferences::{self as settings, EditorFamily, GeneralChanges};
 
@@ -243,16 +243,6 @@ impl Workbench {
                 self.shell_button(ShellAction::Help, "", Disposition::Accepted);
                 ui.close();
             }
-            if button_input(&ui.button("Help Online")).is_some() {
-                self.shell_button(
-                    ShellAction::EditorHelpOnline,
-                    family.id(),
-                    Disposition::Accepted,
-                );
-                ui.ctx()
-                    .open_url(egui::OpenUrl::new_tab(support_url(family)));
-                ui.close();
-            }
             if button_input(&ui.button("About")).is_some() {
                 self.editor_chrome.about = true;
                 self.editor_chrome.focus_about = true;
@@ -290,7 +280,9 @@ impl Workbench {
         self.editor_chrome.topic = selected;
         let topic = &pages[selected];
         ui.label(topic.body);
-        self.editor_help_picture(ui, &topic.picture);
+        if let Some(picture) = &topic.picture {
+            self.editor_help_picture(ui, picture);
+        }
         if self.editor_chrome.help_startup.is_none()
             && let Some(path) = &self.defaults.preferences
         {

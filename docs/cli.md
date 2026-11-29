@@ -142,8 +142,7 @@ See the [session log guide](session-log.md) for the log's format.
 ## Editor Help and preferences
 
 `editor-help variax` and `editor-help podxt` print the topics available in the
-desktop Help. Use `--topic "Tone Locker"` to select one and `--online` to print
-the family's support destination.
+desktop Help. Use `--topic "Tone Locker"` to select one.
 
 Use `variax preferences` or `podxt preferences` to read General settings.
 Both commands accept `--author`, `--startup-help on|off`,

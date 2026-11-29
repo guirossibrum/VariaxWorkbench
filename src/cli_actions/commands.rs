@@ -134,7 +134,7 @@ command_specs! { WorkbenchCommand {
     DeviceFollow => ["device", "follow"], "variax|podxt --yes [--unit ID] [--json]", "Stream Variax or PODxt Live Follow events until stopped", Device;
     DeviceTuner => ["device", "tuner"], "podxt --yes [--unit ID] [--json | --analog]", "Stream the bounded PODxt Live tuner session", Device;
     DeviceCapabilities => ["device", "capabilities"], "[FAMILY]", "List declared models, firmware and capabilities offline", Device;
-    EditorHelp => ["editor-help"], "variax|podxt [--online | --topic TOPIC]", "Print the editor help or its online support address", Workbench;
+    EditorHelp => ["editor-help"], "variax|podxt [--topic TOPIC]", "Print local editor help", Workbench;
     PodxtPreferences => ["podxt", "preferences"], "[--data-dir DIR] [--author AUTHOR | --startup-help on|off | --double-click-opens on|off | --home DIR | --clear-optional-dialogs | --json | --cancel]", "Read or update the PODxt General preferences", Podxt;
     HelpLinks => ["diagnostics", "help-links"], "", "Print the desktop Help links without opening them", Diagnostics;
     RepositoryStatus => ["diagnostics", "repository"], "[CHECKOUT] [--json]", "Refresh local Git details without fetching", Diagnostics;
