@@ -4,10 +4,6 @@ use podxt::{ConfirmedStore, PreparedStore, StoreControl, StoreResult, StoreSourc
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 use variax_workbench::session_log::PodxtStoreOutcome;
 
-// #222 implements this path offline. The owner's separate store decision
-// is required before the native entry point can open the rig.
-const STORE_OWNER_APPROVED: bool = false;
-
 const SETUP_STORE_OWNER_APPROVED: bool = false;
 const SYNC_OWNER_APPROVED: bool = false;
 
@@ -34,7 +30,7 @@ impl StoreStage {
     }
 
     fn approved(self) -> bool {
-        STORE_OWNER_APPROVED
+        hardware_gates::STORE_OWNER_APPROVED
             && match self {
                 Self::Tone => true,
                 Self::Setup => SETUP_STORE_OWNER_APPROVED,
@@ -119,21 +115,6 @@ impl Drop for StoreWorker {
 }
 
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
-struct StorePolicy;
-
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
-impl GatePolicy for StorePolicy {
-    fn allows(&self, operation: Operation) -> bool {
-        match operation {
-            Operation::PodxtIdentity => !hardware_gates::is_locked(Gate::CurrentSettingsRead),
-            Operation::PodxtLibraryRead => !hardware_gates::is_locked(Gate::FullBackupRead),
-            Operation::PodxtStoreRestore => !hardware_gates::is_locked(Gate::StoreRestore),
-            _ => false,
-        }
-    }
-}
-
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 fn store_transaction<'a, G>(
     confirmation: ConfirmedStore,
     control: &'a StoreControl,
@@ -142,32 +123,30 @@ fn store_transaction<'a, G>(
     with_link: impl FnOnce(&G, RunOnLink<'a, StoreResult>) -> Result<StoreCompletion, String>,
     log: Option<variax_workbench::session_log::Operation>,
 ) -> Result<StoreCompletion, String> {
-    hardware_gates::run_if_unlocked(Gate::StoreRestore, || {
-        hardware_gates::run_if_unlocked(Gate::FullBackupRead, || {
-            with_session(
-                || control.cancelled(),
-                reply_pending,
-                lock,
-                with_link,
-                StorePolicy,
-                log.clone(),
-                move |session| {
-                    let outcome = podxt::store_tone(session, confirmation, control);
-                    if let Some(log) = log {
-                        match &outcome {
-                            Ok(StoreResult::Verified { slot, .. }) => {
-                                log.podxt_store(*slot, PodxtStoreOutcome::Verified);
-                            }
-                            Ok(StoreResult::SlotStateUnknown { slot, .. }) => {
-                                log.podxt_store(*slot, PodxtStoreOutcome::SlotStateUnknown);
-                            }
-                            Err(_) => {}
+    hardware_gates::run_podxt_store(|| {
+        with_session(
+            || control.cancelled(),
+            reply_pending,
+            lock,
+            with_link,
+            hardware_gates::PodxtStorePolicy,
+            log.clone(),
+            move |session| {
+                let outcome = podxt::store_tone(session, confirmation, control);
+                if let Some(log) = log {
+                    match &outcome {
+                        Ok(StoreResult::Verified { slot, .. }) => {
+                            log.podxt_store(*slot, PodxtStoreOutcome::Verified);
                         }
+                        Ok(StoreResult::SlotStateUnknown { slot, .. }) => {
+                            log.podxt_store(*slot, PodxtStoreOutcome::SlotStateUnknown);
+                        }
+                        Err(_) => {}
                     }
-                    outcome
-                },
-            )
-        })
+                }
+                outcome
+            },
+        )
     })
 }
 
@@ -181,7 +160,7 @@ fn platform_store(
     log: &variax_workbench::session_log::Operation,
 ) -> Result<StoreCompletion, String> {
     if !stage.approved() {
-        return Err("This PODxt store stage awaits separate owner approval.".into());
+        return Err(hardware_gates::PODXT_STORE_APPROVAL_REQUIRED.into());
     }
     log.observe_device(|| {
         store_transaction(
@@ -253,12 +232,7 @@ fn platform_store(
 }
 
 fn admitted(stage: StoreStage) -> bool {
-    stage.approved()
-        && platform_available()
-        && !hardware_gates::is_locked(Gate::StoreRestore)
-        && !hardware_gates::is_locked(Gate::FullBackupRead)
-        && !hardware_gates::is_locked(Gate::CurrentSettingsRead)
-        && !hardware_gates::is_locked(Gate::OsDiscovery)
+    stage.approved() && platform_available() && hardware_gates::run_podxt_store(|| Ok(())).is_ok()
 }
 
 impl StorePanel {
@@ -494,9 +468,7 @@ impl StorePanel {
                     StoreStage::original(BankKind::ALL[self.bank])
                 };
                 if !stage.approved() {
-                    ui.label(
-                        "PODxt store is not approved. Backup verification is available offline.",
-                    );
+                    ui.label(hardware_gates::PODXT_STORE_APPROVAL_REQUIRED);
                 }
                 ui.add_enabled_ui(other_idle && !self.busy(), |ui| {
                     if matches!(view, StoreView::Original) {

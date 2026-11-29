@@ -3,6 +3,7 @@ pub(super) mod podxt_edit;
 use super::*;
 
 mod recall;
+mod store;
 use crate::{
     cli_actions::{Unit, UnitSelectionError, resolve_unit},
     firmware_notice::FirmwareNotice,
@@ -227,14 +228,14 @@ fn select(request: &Request, candidates: &[UnitReport]) -> Result<Vec<usize>, St
 }
 
 fn admitted(
-    action: Action,
+    action: &Action,
     run: impl FnOnce() -> Result<Report, String>,
 ) -> Result<Report, String> {
     admitted_checked(action, |_| Ok(()), run)
 }
 
 fn admitted_checked(
-    action: Action,
+    action: &Action,
     check: impl Fn(Gate) -> Result<(), String>,
     run: impl FnOnce() -> Result<Report, String>,
 ) -> Result<Report, String> {
@@ -259,8 +260,12 @@ pub(super) fn run<B: Backend>(
     inventory: impl FnOnce() -> Result<Vec<Bridge>, String>,
     backend: &B,
 ) -> Report {
-    if let Action::Recall(target) = request.action {
-        return recall::run(request, target, trace, inventory, backend);
+    match &request.action {
+        Action::Recall(target) => return recall::run(request, *target, trace, inventory, backend),
+        Action::Store(slot, backup) => {
+            return store::run(request, *slot, backup, trace, inventory, backend);
+        }
+        _ => {}
     }
     let choice = if request.yes {
         crate::device_probe::Consent::Yes
@@ -298,7 +303,7 @@ pub(super) fn run<B: Backend>(
         return Report::failed(CONSENT);
     }
     let worker_started = std::cell::Cell::new(false);
-    let report = admitted(request.action, || {
+    let report = admitted(&request.action, || {
         #[cfg(feature = "usb")]
         if request.action == Action::Backup && !backup::offered(request.family) {
             return Err("Device Check does not offer that backup on this platform.".into());

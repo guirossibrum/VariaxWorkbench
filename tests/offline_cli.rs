@@ -403,6 +403,10 @@ fn offline_capability_help_shows_shared_profiles_without_selecting_a_device() {
         assert!(edit_help.contains("delay-time"));
     }
 
+    let store_help = success(cli(["device", "store", "--help"]));
+    assert!(store_help.contains("device store podxt SLOT BACKUP_DIR --yes --confirm"));
+    assert!(store_help.contains("that slot's own backup entry"));
+
     let all = success(cli(["device", "capabilities"]));
     for profile in variax_workbench::rig::ProductProfile::ALL {
         assert!(all.contains(profile.label()), "{all}");
@@ -452,6 +456,11 @@ fn coverage_lists_gui_controls_and_capabilities() {
         "`PodxtAction::SwapToneSettings` | Implemented · `session`",
         "`Control::PodxtChannel` | Implemented · `device recall`",
         "`DeviceCheckAuxAction::PlaySavedTone` | Implemented · `device recall`",
+        "`PodxtAction::StoreOriginalSlot` | Implemented · `device store`",
+        "`PodxtAction::VerifyOriginalStoreBackup` | Implemented · `device store`",
+        "`PodxtSelection::StoreSlot` | Implemented · `device store`",
+        "`PodxtAction::StoreCurrentTone` | Pending",
+        "`PodxtAction::StoreSyncSlot` | Pending",
         "`PodxtAction::ConfirmChannelSwitch` | Pending",
         "`podxt/SwitchBank` · PODxt Live | Implemented · `device recall`",
         "`RigCheckControl::ChooseReport` | Implemented · `rig-check report-show`",

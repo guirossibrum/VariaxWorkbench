@@ -45,7 +45,9 @@ use procedures::{
     identify_podxt, identify_podxt_checked, observe_attempt, read_edit_buffer,
     read_edit_buffer_checked, remaining, request_tone, send_control, wait_tone_checked,
 };
-pub use store::{StoreControl, StoreResult, store_tone, store_tone_observing_wait};
+pub use store::{
+    StoreControl, StoreResult, store_tone, store_tone_cancellable, store_tone_observing_wait,
+};
 pub use store_backup::{
     ConfirmedStore, PreparedStore, StoreSource, VerifiedToneBackup, prepare_tone_store,
     verify_tone_backup,

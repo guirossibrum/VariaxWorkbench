@@ -436,7 +436,7 @@ fn variax_cancellation_reselects_the_original_then_preserves_the_partial_capture
 fn locked_backup_gate_stops_before_inventory_or_link_open() {
     let seen = RefCell::new(Vec::new());
     let result = admitted_checked(
-        Action::Backup,
+        &Action::Backup,
         |gate| {
             seen.borrow_mut().push(gate);
             if gate == Gate::DeviceCheckBackup {

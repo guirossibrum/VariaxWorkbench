@@ -105,6 +105,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 W::RecordingSession => recording::print_help(),
                 _ if spec.section == Section::Hd500x => hd500x::print_help(),
                 W::DeviceRecall => variax_workbench::cli_device::print_recall_help(),
+                W::DeviceStore => variax_workbench::cli_device::print_store_help(),
                 W::DeviceStatus | W::DeviceReadCurrent | W::DeviceBackup => {
                     variax_workbench::cli_device::print_help_notes();
                 }
@@ -184,6 +185,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 | W::DeviceReadCurrent
                 | W::DeviceBackup
                 | W::DeviceRecall
+                | W::DeviceStore
                 | W::DevicePodxtStage
                 | W::DevicePodxtEdit,
                 _,

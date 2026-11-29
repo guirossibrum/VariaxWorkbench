@@ -98,6 +98,7 @@ command_specs! { WorkbenchCommand {
     DeviceList => ["device", "list"], "[--json]", "List OS-observed units and possible bridge routes", Device;
     DeviceStatus => ["device", "status"], "[FAMILY] [--unit ID] [--json] [--yes]", "Verify a connected unit's identity and available operations", Device;
     DeviceRecall => ["device", "recall"], "podxt CHANNEL [--unit ID] [--json] [--yes] [--confirm]", "Recall a saved PODxt Live channel and verify the playing tone", Device;
+    DeviceStore => ["device", "store"], "podxt SLOT BACKUP_DIR --yes --confirm [--unit ID] [--json]", "Store a PODxt Live tone slot's own verified backup bytes and check read-back", Device;
     DeviceReadCurrent => ["device", "read-current"], "variax|podxt [--unit ID] [--json] [--yes]", "Read verified Variax settings or the PODxt Live current tone", Device;
     DeviceBackup => ["device", "backup"], "variax|podxt --output DIRECTORY [--unit ID] [--json] [--yes]", "Back up a device library into a new folder. Variax changes presets while reading", Device;
     DevicePodxtStage => ["device", "stage"], "podxt CONTROL VALUE --yes --confirm [--unit ID] [--json] | --cancel", "Validate and preview a PODxt Live control against the playing tone", Device;

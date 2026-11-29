@@ -357,13 +357,18 @@ gui_inventory! {
         ReviewLockerChannel,
         DismissLockerChannelReview,
       ];
+      workbench(W::DeviceStore) => [
+        SelectStoreSlot,
+        VerifyOriginalStoreBackup,
+        StoreOriginalSlot,
+        CancelStore,
+      ];
       Split::Stores.pending() => [
         ReviewCurrentStore,
         CloseCurrentStore,
         VerifyCurrentStoreBackup,
         StoreCurrentTone,
         StoreSyncSlot,
-        CancelStore,
         StageDeviceBundle,
         SelectDeviceSlot,
         OpenDeviceCopy,
@@ -380,9 +385,6 @@ gui_inventory! {
         CancelSync,
         StageDroppedLockerTone,
         SelectStoreBank,
-        SelectStoreSlot,
-        StoreOriginalSlot,
-        VerifyOriginalStoreBackup,
         VerifyWholeToneBackup,
       ];
     }
@@ -433,9 +435,11 @@ gui_inventory! {
       workbench(W::PodxtControls) => [
         StageBlock,
       ];
+      workbench(W::DeviceStore) => [
+        StoreSlot,
+      ];
       Split::Stores.pending() => [
         StoreBank,
-        StoreSlot,
         DeviceSlot,
       ];
     }

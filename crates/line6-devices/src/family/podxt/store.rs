@@ -84,7 +84,18 @@ pub fn store_tone<L: Link>(
     confirmation: ConfirmedStore,
     control: &StoreControl,
 ) -> Result<StoreResult, String> {
-    store_tone_observing_wait(session, confirmation, control, |_| {})
+    store_tone_cancellable(session, confirmation, control, || false)
+}
+
+/// Check external cancellation before dispatch. Once dispatch starts, finish
+/// the receipt and readback sequence, regardless of later cancellation.
+pub fn store_tone_cancellable<L: Link>(
+    session: &mut Session<L>,
+    confirmation: ConfirmedStore,
+    control: &StoreControl,
+    stopping: impl Fn() -> bool,
+) -> Result<StoreResult, String> {
+    run_store(session, confirmation, control, stopping, |_| {})
 }
 
 /// Report the start and limit of the receipt wait, after sending the commit.
@@ -94,17 +105,34 @@ pub fn store_tone_observing_wait<L: Link>(
     control: &StoreControl,
     waiting: impl FnOnce(Duration),
 ) -> Result<StoreResult, String> {
+    run_store(session, confirmation, control, || false, waiting)
+}
+
+fn run_store<L: Link>(
+    session: &mut Session<L>,
+    confirmation: ConfirmedStore,
+    control: &StoreControl,
+    stopping: impl Fn() -> bool,
+    waiting: impl FnOnce(Duration),
+) -> Result<StoreResult, String> {
+    let check = || {
+        if stopping() {
+            control.cancel();
+        }
+        control.check()
+    };
     let slot = confirmation.0.backup.slot();
     if !session.allows(Operation::PodxtStoreRestore) {
         return Err("PODxt Live store is closed. No store was sent.".into());
     }
-    control.check()?;
+    check()?;
     identify_podxt_live(session)?;
-    control.check()?;
+    check()?;
     let preflight = confirmation.0.backup.verify_slot(session);
     observe_verification(session, Verification::StorePreflight, &preflight);
     preflight?;
     let candidate = confirmation.0.candidate;
+    check()?;
     control.dispatch()?;
 
     let outcome = (|| {

@@ -120,6 +120,37 @@ pub fn podxt_recall_allows(operation: line6_devices::gate::Operation) -> bool {
     }
 }
 
+// #222 implements this path offline. The owner's separate store decision
+// is required before either Workbench frontend can open the rig.
+pub const STORE_OWNER_APPROVED: bool = false;
+pub const PODXT_STORE_APPROVAL_REQUIRED: &str =
+    "PODxt store is not approved. Backup verification is available offline.";
+
+/// Gate admission for the existing Workbench PODxt single-slot store.
+pub fn run_podxt_store<T>(run: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    run_if_unlocked(Gate::StoreRestore, || {
+        run_if_unlocked(Gate::FullBackupRead, || {
+            run_if_unlocked(Gate::OsDiscovery, || {
+                run_if_unlocked(Gate::CurrentSettingsRead, run)
+            })
+        })
+    })
+}
+
+pub struct PodxtStorePolicy;
+
+impl line6_devices::gate::GatePolicy for PodxtStorePolicy {
+    fn allows(&self, operation: line6_devices::gate::Operation) -> bool {
+        use line6_devices::gate::Operation::*;
+        match operation {
+            PodxtIdentity => !is_locked(Gate::CurrentSettingsRead),
+            PodxtLibraryRead => !is_locked(Gate::FullBackupRead),
+            PodxtStoreRestore => !is_locked(Gate::StoreRestore),
+            _ => false,
+        }
+    }
+}
+
 fn run_unless_locked<T>(
     locked: bool,
     gate: Gate,

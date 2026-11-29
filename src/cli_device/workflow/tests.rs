@@ -1,6 +1,7 @@
 use super::*;
 
 mod recall;
+mod store;
 use WorkbenchCommand as W;
 use line6_devices::{
     family::podxt,
@@ -26,6 +27,7 @@ struct Fake {
     unverified_pod: bool,
     recall: Option<recall::Scenario>,
     pod_script: RefCell<Option<Vec<Exchange>>>,
+    store: Option<store::Scenario>,
     unverified_guitar: bool,
     release_fails: Option<ProductProfile>,
     #[cfg(feature = "usb")]
@@ -64,6 +66,10 @@ impl Link for Script<'_> {
             || self
                 .fake
                 .recall
+                .is_some_and(|scenario| scenario.cancel_on(bytes))
+            || self
+                .fake
+                .store
                 .is_some_and(|scenario| scenario.cancel_on(bytes))
         {
             self.fake.cancelled.set(true);
@@ -127,6 +133,8 @@ impl Backend for Fake {
             let steps = if let Some(script) = self.pod_script.borrow_mut().take() {
                 script
             } else if let Some(scenario) = self.recall {
+                scenario.steps(identity)
+            } else if let Some(scenario) = self.store {
                 scenario.steps(identity)
             } else {
                 vec![(podxt::PodxtRequest::Identity.bytes(), Some(identity))]
@@ -492,6 +500,14 @@ fn parser_rejects_bad_or_duplicate_selectors_before_workflow() {
         (W::DeviceRecall, &["podxt", "33A"]),
         (W::DeviceRecall, &["podxt", "é"]),
         (W::DeviceRecall, &["podxt", "1A", "--confirm", "--confirm"]),
+        (W::DeviceStore, &["podxt", "--yes", "--confirm"]),
+        (W::DeviceStore, &["podxt", "1A", "--yes", "--confirm"]),
+        (W::DeviceStore, &["podxt", "33A", "backup"]),
+        (
+            W::DeviceStore,
+            &["podxt", "1A", "backup", "--confirm", "--confirm"],
+        ),
+        (W::DeviceStore, &["variax", "1A", "backup"]),
     ] {
         assert!(
             parse(
