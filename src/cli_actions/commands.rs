@@ -114,6 +114,7 @@ command_specs! { WorkbenchCommand {
     DeviceVerifyCurrentStoreBackup => ["device", "verify-current-store-backup"], "podxt BACKUP_DIR --yes --confirm [--unit ID] [--json]", "Verify a full library backup for storing the playing PODxt tone", Device;
     DeviceVerifyWholeToneBackup => ["device", "verify-whole-tone-backup"], "podxt BACKUP_DIR --yes --confirm [--unit ID] [--json]", "Verify a full library backup for whole-tone resend", Device;
     DeviceStoreCurrent => ["device", "store-current"], "podxt CHANNEL BACKUP_DIR --yes --confirm [--unit ID] [--json] | --cancel [--json]", "Store the playing PODxt tone to its current channel and check read-back", Device;
+    DeviceSelectPodxt => ["device", "select", "podxt"], "CHANNEL --yes --confirm [--unit ID] [--json]", "Select a PODxt Live channel with one Program Change", Device;
     DeviceSelectVariax => ["device", "select", "variax"], "BANK SLOT [--unit ID] [--json] [--yes] [--confirm]", "Select a Variax preset with one Program Change", Device;
     DeviceRecallVariax => ["device", "recall", "variax"], "BANK SLOT [--unit ID] [--json] [--yes] [--confirm]", "Recall a verified stored Variax preset", Device;
     DeviceRecallLinked => ["device", "recall", "variax-linked"], "CHANNEL [--unit ID] [--json] [--yes] [--confirm]", "Recall a stored PODxt Live channel and verify its linked Variax model", Device;

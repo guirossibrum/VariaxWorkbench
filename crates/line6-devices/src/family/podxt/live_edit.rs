@@ -7,7 +7,33 @@ use crate::midi::Event;
 use crate::session::POLL;
 
 mod cached;
-pub use cached::{CachedRecall, send_cached_recall, try_cached_recall};
+pub use cached::{CachedRecall, try_cached_recall};
+
+/// Send a single Program Change on an admitted PODxt Live route.
+pub fn select_channel<L: Link>(
+    session: &mut Session<L>,
+    target: Location,
+    cancelled: impl Fn() -> bool,
+) -> Result<(), String> {
+    if target.kind() != BankKind::Tones || !session.allows(Operation::PodxtChannelSwitch) {
+        return Err("PODxt tone-channel selection is unavailable.".into());
+    }
+    check_stop(&cancelled)?;
+    let phase = diagnostic::Observation::RecallPhase {
+        phase: diagnostic::RecallPhase::Send,
+    };
+    session.observe_podxt(phase, Outcome::Started);
+    let sent = session.send(PodxtRequest::Program(target));
+    session.observe_podxt(
+        phase,
+        if sent.is_ok() {
+            Outcome::Sent
+        } else {
+            Outcome::Failed
+        },
+    );
+    sent.map_err(|error| format!("Could not send the channel switch. {error}"))
+}
 
 #[derive(Clone, Debug)]
 pub struct EditorBuffer {

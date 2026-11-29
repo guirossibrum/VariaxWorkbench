@@ -1,11 +1,7 @@
 use super::*;
 use variax_workbench::session_log::{
-    Control as LogControl, PodxtChannel, PodxtDraftOrigin, PodxtEditScope, PodxtEditValue,
-    PodxtGesture, UiAction,
+    Control as LogControl, PodxtChannel, PodxtEditScope, PodxtEditValue, PodxtGesture, UiAction,
 };
-
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
-use variax_workbench::session_log::{CcClass, ControlDifference};
 
 #[derive(Clone)]
 pub(in crate::editor::podxt_panel::live_panel) struct RecallLog {
@@ -58,78 +54,6 @@ impl RecallLog {
     pub(in crate::editor::podxt_panel::live_panel) fn cancel_queued(&self) {
         self.button(Disposition::Cancelled);
         self.sync(None, Reason::Cancelled, Evidence::EditorQueue);
-    }
-
-    pub(super) fn retained(&self, source: Location) {
-        if let Some(source) = channel(source) {
-            self.operation.podxt_retained_draft(
-                source,
-                self.target,
-                PodxtDraftOrigin::DeviceBuffer,
-            );
-        }
-    }
-
-    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
-    pub(super) fn observe(&self, observation: podxt::RecallObservation<'_>) {
-        match observation {
-            podxt::RecallObservation::Comparison {
-                source,
-                matches_saved,
-                comparison,
-                opaque_changes,
-            } => {
-                if matches_saved {
-                    self.sync(Some(source), Reason::Verified, Evidence::AddressedSlot);
-                }
-                if comparison.name_changed {
-                    self.sync(
-                        Some(source),
-                        Reason::NameDifference,
-                        Evidence::AddressedSlot,
-                    );
-                }
-                for control in &comparison.controls {
-                    let (reason, class) = if control.volatile() {
-                        (Reason::VolatileDifference, CcClass::Volatile)
-                    } else if control.name().is_some() {
-                        (Reason::ControlDifference, CcClass::Named)
-                    } else {
-                        (Reason::ControlDifference, CcClass::Unknown)
-                    };
-                    if let Some(difference) =
-                        ControlDifference::cc(control.cc, control.playing, control.saved, class)
-                    {
-                        self.difference(source, reason, difference);
-                    }
-                }
-                for &(offset, bits) in opaque_changes {
-                    if let Some(difference) = ControlDifference::opaque_bits(offset, bits) {
-                        self.difference(source, Reason::OpaqueDifference, difference);
-                    }
-                }
-            }
-            podxt::RecallObservation::Readback { source, verified } => self.sync(
-                Some(source),
-                if verified {
-                    Reason::Verified
-                } else {
-                    Reason::Failed
-                },
-                Evidence::VerifiedPlaying,
-            ),
-        }
-    }
-
-    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
-    fn difference(&self, source: Location, reason: Reason, difference: ControlDifference) {
-        self.operation.podxt_sync(
-            channel(source),
-            self.target,
-            reason,
-            Evidence::AddressedSlot,
-            Some(difference),
-        );
     }
 }
 

@@ -353,6 +353,9 @@ pub(super) fn run<B: Backend>(
         Action::PodxtDiagnostic(command) => {
             return podxt_diagnostic::run(request, *command, trace, inventory, backend);
         }
+        Action::SelectPodxt(target) => {
+            return recall::select_channel(request, *target, trace, inventory, backend);
+        }
         Action::Recall(target) => return recall::run(request, *target, trace, inventory, backend),
         Action::PodxtReview(action) => {
             return podxt_review::run(request, action, trace, inventory, backend);

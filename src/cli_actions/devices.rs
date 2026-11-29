@@ -136,7 +136,9 @@ pub(super) fn capability_coverage(profile: ProductProfile, op: Operation) -> Cov
         }
         SendControl if profile == ProductProfile::PodHd500x => Split::CatalogueOnly,
         SendControl => Split::LiveEdits,
-        SwitchBank if profile == ProductProfile::PodxtLive => return workbench(W::DeviceRecall),
+        SwitchBank if profile == ProductProfile::PodxtLive => {
+            return workbench(W::DeviceSelectPodxt);
+        }
         SwitchBank if profile == ProductProfile::Variax600 => {
             return workbench(W::DeviceSelectVariax);
         }

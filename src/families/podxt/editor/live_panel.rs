@@ -596,14 +596,10 @@ impl LivePanel {
                 let log = self.editor.command_log(PodxtAction::FollowPlayingTone);
                 log.record(Disposition::Queued);
                 self.linux_follow_due = Some((program.observed_at, target, log));
-                if self.editor.observe_program(target) {
-                    self.message =
-                        Some("The playing channel changed. Select the channel again.".into());
-                }
+                self.editor.observe_program();
             }
             return false;
         }
-        let expired = self.editor.awaiting_recall_confirmation();
         self.tuner.detach();
         self.cancel();
         self.editor.detach_attachment();
@@ -680,8 +676,7 @@ impl LivePanel {
             self.snapshot.channel = previous.channel;
             self.snapshot.packs = previous.packs;
         }
-        self.message =
-            expired.then(|| "The PODxt Live attachment changed. Select the channel again.".into());
+        self.message = None;
         self.device.is_some()
     }
 
@@ -1245,7 +1240,6 @@ impl LivePanel {
     fn poll_follow(&mut self, ctx: &egui::Context) {
         let eligible = self.live_editing
             && self.recall_queue.is_empty()
-            && !self.editor.awaiting_recall_confirmation()
             && !self.editor.has_pending()
             && self.device_ready()
             && self.patch_job.is_none()
@@ -1449,12 +1443,16 @@ impl LivePanel {
             ctx,
         ) {
             let buffer = buffer.clone();
+            if let Some(stored) = self.editor.take_selected_tone_read() {
+                self.snapshot
+                    .library
+                    .insert(stored.location.address(), stored.tone);
+            }
             self.accept_editor_read(buffer, ctx);
         } else if !self.editor.busy() && !self.initial_refresh {
             self.resume_live = false;
         }
         if !self.busy()
-            && !self.editor.awaiting_recall_confirmation()
             && let Some((slot, log)) = self.recall_queue.pop_front()
         {
             self.start_recall(slot, ctx, log);
@@ -1911,7 +1909,6 @@ impl LivePanel {
             && self.device_ready()
             && !self.busy()
             && self.editor.direct_current().is_some()
-            && !self.editor.awaiting_recall_confirmation()
             && hardware_gates::PodxtEditorWrite::admitted()
     }
 
@@ -2009,11 +2006,7 @@ impl LivePanel {
             self.editor.recall_blocked(log.as_ref());
             return;
         }
-        if self.editor.awaiting_recall_confirmation() {
-            self.editor.recall_blocked(log.as_ref());
-            self.message =
-                Some("Cancel the pending switch before selecting another channel.".into());
-        } else if self.editor.recalling() {
+        if self.editor.recalling() || !self.recall_queue.is_empty() {
             if let Some(log) = &log {
                 log.queued();
             }
@@ -2034,17 +2027,10 @@ impl LivePanel {
         } else if let Some(device) = &self.device {
             self.message = None;
             self.follow.pause();
-            let cache = self
-                .snapshot
-                .recall_bank
-                .as_ref()
-                .filter(|_| {
-                    self.editor.recall_ready()
-                        && self.editor.draft(slot).is_none()
-                        && self.linux_follow_due.is_none()
-                })
-                .and_then(|bank| bank.candidate(&self.save_ingress, &self.snapshot, slot));
-            self.editor.recall_with_cache(slot, device, ctx, log, cache);
+            let tone = self.snapshot.library.get(&slot.address()).cloned();
+            let packs = self.snapshot.packs.unwrap_or(Packs(0));
+            self.editor
+                .select_channel(slot, device, ctx, log, tone, packs);
         }
     }
 
@@ -2053,16 +2039,6 @@ impl LivePanel {
             if let Some(log) = log {
                 log.cancel_queued();
             }
-        }
-    }
-
-    pub(super) fn recall_controls(&mut self, ui: &mut egui::Ui) {
-        if !self.live_editing || !self.device_ready() {
-            return;
-        }
-        let idle = !self.busy();
-        if let Some(device) = &self.device {
-            self.editor.show_recall_confirmation(ui, device, idle);
         }
     }
 

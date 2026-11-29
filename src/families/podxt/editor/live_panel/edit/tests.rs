@@ -118,123 +118,16 @@ pub(super) fn fake_get(job: &Job, stop: &AtomicBool) -> Result<EditOutcome, Stri
     result
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum FakeRecall {
-    Clean,
-    AfterCurrentRead,
-    ChangedSource,
-}
-
-pub(super) fn fake_recall(
-    scenario: FakeRecall,
-    job: &Job,
-    stop: &AtomicBool,
-) -> Result<EditOutcome, String> {
+pub(super) fn fake_recall(job: &Job, stop: &AtomicBool) -> Result<EditOutcome, String> {
     let Action::Recall(target) = job.action else {
         unreachable!("the fixture only handles recall");
     };
-    let (before, tone_name) = if matches!(scenario, FakeRecall::AfterCurrentRead) {
-        ("5B", "Read Live Tone")
-    } else {
-        ("32D", "Before recall")
-    };
-    let before = Location::tone_from_label(before).unwrap();
-    let channel = |slot: Location| {
-        let index = slot.index() as u8;
-        (
-            PodxtRequest::QueryGlobal(Global::CurrentChannel),
-            vec![
-                0xf0,
-                0,
-                1,
-                0x0c,
-                3,
-                0x56,
-                17,
-                0,
-                0,
-                index >> 4,
-                index & 15,
-                0xf7,
-            ],
-        )
-    };
-    let before_tone = (
-        PodxtRequest::EditBuffer,
-        super::super::tests::valid_dump(tone_name).raw,
-    );
-    let packs = (
-        PodxtRequest::InstalledPacks,
-        vec![0xf0, 0, 1, 0x0c, 3, 0x0e, 0, 4, 0xf7],
-    );
-    let mut saved_source = before_tone.1.clone();
-    let after = super::super::tests::valid_dump("Recalled tone").raw;
-    let writes_after_source = match scenario {
-        FakeRecall::Clean | FakeRecall::AfterCurrentRead => {
-            if matches!(scenario, FakeRecall::AfterCurrentRead) {
-                let current = job.current.as_ref().expect("verified playing buffer");
-                assert_eq!(current.channel, before);
-                assert_eq!(current.tone.raw, before_tone.1);
-            } else {
-                assert!(
-                    job.current.is_none(),
-                    "initial recall must work without a verified buffer"
-                );
-            }
-            vec![
-                (PodxtRequest::Stored(target), after.clone()),
-                packs,
-                before_tone.clone(),
-                channel(before),
-                (PodxtRequest::Program(target), Vec::new()),
-                (PodxtRequest::EditBuffer, after),
-                channel(target),
-            ]
-        }
-        FakeRecall::ChangedSource => {
-            let current = job.current.as_ref().expect("verified playing buffer");
-            assert_eq!(current.channel, before);
-            assert_eq!(current.tone.raw, before_tone.1);
-            saved_source[39 + usize::from(Control::Drive.cc())] = 77;
-            saved_source[23] = 1;
-            vec![packs, channel(before)]
-        }
-    };
-    let expected_writes = 4 + writes_after_source.len();
-    let script = [
-        (
-            PodxtRequest::Identity,
-            variax_workbench::identity_stage::bridge_reply(),
-        ),
-        channel(before),
-        before_tone,
-        (PodxtRequest::Stored(before), saved_source),
-    ]
-    .into_iter()
-    .chain(writes_after_source)
-    .collect();
-    let held = Cell::new(false);
-    let writes = Cell::new(0);
-    let result = edit_transaction(
-        job,
-        stop,
-        || {
-            assert!(!held.replace(true));
-            Ok(FakeLock(&held))
-        },
-        |_, run| {
-            run(&mut FakeLink {
-                held: &held,
-                script,
-                reply: None,
-                time: &Cell::new(Duration::ZERO),
-                writes: &writes,
-            })
-        },
-    );
-    assert_eq!(writes.get(), expected_writes);
-    assert!(!held.get());
-    result
+    ScriptedAction {
+        kind: ScriptedKind::Recall(target),
+        requests: [(PodxtRequest::Program(target), Vec::new())].into(),
+        release: Box::new(|| Ok(())),
+    }
+    .run(job, stop)
 }
 
 #[test]
@@ -305,8 +198,7 @@ fn g6_transaction_holds_the_rig_lock_for_cc_and_readback_and_denies_other_writes
         recall_log: None,
         command_log: None,
         control_log: None,
-        recall_authorization: None,
-        outgoing_draft: None,
+        selection: None,
         reply_pending: Arc::default(),
         action: Action::Controls,
         whole_tone_backup: None,
@@ -421,7 +313,7 @@ fn the_whole_tone_resend_has_its_own_closed_owner_gate() {
 }
 
 #[test]
-fn stage_get_recovers_and_recall_sends_one_selection_after_final_read() {
+fn stage_get_recovers_and_selection_reads_only_the_missing_copy() {
     use super::super::tests::read_recovery::{TimedLink, identity_reply};
 
     let before = sample(20, 17);
@@ -457,25 +349,13 @@ fn stage_get_recovers_and_recall_sends_one_selection_after_final_read() {
         (
             Action::Recall(target.channel),
             vec![
-                identity_reply(),
-                channel(1),
-                current,
-                (
-                    PodxtRequest::Stored(before.channel),
-                    vec![(1, before.tone.raw.clone())],
-                ),
+                (PodxtRequest::Program(target.channel), vec![]),
                 (
                     PodxtRequest::Stored(target.channel),
                     vec![(1, target.tone.raw.clone())],
                 ),
-                packs,
-                (PodxtRequest::EditBuffer, vec![(1, before.tone.raw.clone())]),
-                channel(1),
-                (PodxtRequest::Program(target.channel), vec![]),
-                (PodxtRequest::EditBuffer, vec![(1, target.tone.raw.clone())]),
-                channel(2),
             ],
-            11,
+            2,
             &target,
         ),
     ] {
@@ -485,8 +365,10 @@ fn stage_get_recovers_and_recall_sends_one_selection_after_final_read() {
                 recall_log: None,
                 command_log: None,
                 control_log: None,
-                recall_authorization: None,
-                outgoing_draft: None,
+                selection: matches!(action, Action::Recall(_)).then_some(Selection {
+                    local_tone: None,
+                    packs: target.packs,
+                }),
                 reply_pending: Arc::clone(&pending),
                 action,
                 whole_tone_backup: None,
@@ -516,10 +398,8 @@ fn stage_get_recovers_and_recall_sends_one_selection_after_final_read() {
         assert_eq!(writes.get(), count);
         assert!(!held.get());
         assert!(!pending.load(Ordering::Acquire));
-        let (EditOutcome::Buffer(result) | EditOutcome::Recall(EditorRecall::Playing(result))) =
-            result
-        else {
-            panic!("expected a verified playing buffer");
+        let result = match result {
+            EditOutcome::Buffer(buffer) | EditOutcome::Selection { buffer, .. } => buffer,
         };
         assert_eq!(result.channel, expected.channel);
         assert_eq!(result.packs, expected.packs);
@@ -538,8 +418,7 @@ pub(in crate::editor::podxt_panel::live_panel) fn assert_recall_and_edit_blocked
                 recall_log: None,
                 command_log: None,
                 control_log: None,
-                recall_authorization: None,
-                outgoing_draft: None,
+                selection: None,
                 reply_pending: Arc::clone(pending),
                 action,
                 whole_tone_backup: None,
@@ -556,216 +435,45 @@ pub(in crate::editor::podxt_panel::live_panel) fn assert_recall_and_edit_blocked
     }
 }
 
-fn refusal(
-    playing: &EditorBuffer,
-    target: Location,
-    release_ok: bool,
-) -> Result<EditOutcome, String> {
-    use super::super::tests::read_recovery::{TimedLink, identity_reply};
-
-    let held = Cell::new(false);
-    let writes = Cell::new(0);
-    let stop = AtomicBool::new(false);
-    let channel = (
-        PodxtRequest::QueryGlobal(Global::CurrentChannel),
-        vec![(1, vec![0xf0, 0, 1, 0x0c, 3, 0x56, 17, 0, 0, 1, 1, 0xf7])],
-    );
-    let saved = sample(20, 17);
-    let result = edit_transaction(
-        &Job {
-            recall_log: None,
-            command_log: None,
-            control_log: None,
-            recall_authorization: None,
-            outgoing_draft: None,
-            reply_pending: Arc::default(),
-            action: Action::Recall(target),
-            whole_tone_backup: None,
-            replay: None,
-            current: None,
-            original: None,
-            targets: Vec::new(),
-        },
-        &stop,
-        || {
-            assert!(!held.replace(true));
-            Ok(FakeLock(&held))
-        },
-        |_, run| {
-            let result = run(&mut TimedLink {
-                held: &held,
-                writes: &writes,
-                script: VecDeque::from([
-                    identity_reply(),
-                    channel.clone(),
-                    (
-                        PodxtRequest::EditBuffer,
-                        vec![(1, playing.tone.raw.clone())],
-                    ),
-                    (
-                        PodxtRequest::Stored(saved.channel),
-                        vec![(1, saved.tone.raw)],
-                    ),
-                    (
-                        PodxtRequest::InstalledPacks,
-                        vec![(1, vec![0xf0, 0, 1, 0x0c, 3, 0x0e, 0, 4, 0xf7])],
-                    ),
-                    channel,
-                ]),
-                queue: Vec::new(),
-                now: Duration::ZERO,
-                stop: &stop,
-                stop_at: Duration::MAX,
-            });
-            assert!(held.get(), "release must remain covered by the rig lock");
-            if release_ok {
-                result
-            } else {
-                Err("USB release failed.".into())
-            }
-        },
-    );
-    assert!(!held.get());
-    assert_eq!(writes.get(), 6);
-    result
-}
-
 #[test]
-fn clean_refusal_keeps_controls_ready_and_keep_or_cancel_never_dispatches() {
+fn staged_edits_keep_channel_selection_blocked() {
     let ctx = egui::Context::default();
     let (mut app, _) = super::super::tests::connected_fixture(&ctx);
     let panel = &mut app.podxt_mut().live;
     let device = panel.device.clone().unwrap();
     let editor = &mut panel.editor;
-    let playing = sample(44, 17);
-    let target = Location::tone_from_label("1B").unwrap();
-
-    editor.completed(Action::Get, Ok(sample(20, 17)));
     editor.set_live(true);
-    for stopped in [false, true] {
-        let observed = editor
-            .complete_job(
-                Action::Recall(target),
-                &device,
-                stopped,
-                refusal(&playing, target, true),
-                None,
-            )
-            .unwrap();
-        assert_eq!(observed.tone, playing.tone);
-        assert!(editor.recall_ready());
-        assert!(!editor.needs_refresh());
-        assert_eq!(editor.awaiting_recall_confirmation(), !stopped);
-        if !stopped {
-            editor.cancel_switch();
-        }
-        assert!(editor.take_recall_confirmation(&device).is_none());
-        assert!(!editor.busy());
-    }
-
-    panel.editor.complete_job(
-        Action::Recall(target),
-        &device,
-        false,
-        refusal(&playing, target, true),
-        None,
-    );
-    panel.live_editing = true;
-    panel.initial_refresh = false;
-    let text = super::super::tests::stage_frame(&ctx, &mut app);
-    assert!(text.contains("Cancel switch"), "{text}");
-    assert!(text.contains("Switch to 1B and discard changes"), "{text}");
-    assert!(!text.lines().any(|line| line == "Read playing tone"));
-    assert!(!text.lines().any(|line| line == "Reconnect"));
-}
-
-#[test]
-fn recall_choice_expires_with_attachment_mode_or_staged_edits() {
-    let ctx = egui::Context::default();
-    let (mut app, _) = super::super::tests::connected_fixture(&ctx);
-    let panel = &mut app.podxt_mut().live;
-    let device = panel.device.clone().unwrap();
-    let mut replacement = device.clone();
-    replacement.attachment.path.push_str(".1");
-    let editor = &mut panel.editor;
-    let playing = sample(44, 17);
-    let target = Location::tone_from_label("1B").unwrap();
-
-    editor.set_live(true);
-    editor.complete_job(
-        Action::Recall(target),
-        &device,
-        false,
-        refusal(&playing, target, true),
-        None,
-    );
-    assert_eq!(
-        editor.take_recall_confirmation(&device).unwrap().0.target(),
-        target
-    );
-    assert!(editor.take_recall_confirmation(&device).is_none());
-
-    editor.complete_job(
-        Action::Recall(target),
-        &device,
-        false,
-        refusal(&playing, target, true),
-        None,
-    );
-    assert!(editor.take_recall_confirmation(&replacement).is_none());
-
-    editor.complete_job(
-        Action::Recall(target),
-        &device,
-        false,
-        refusal(&playing, target, true),
-        None,
-    );
-    editor.set_live(false);
-    assert!(editor.take_recall_confirmation(&device).is_none());
-
-    editor.set_live(true);
-    editor.complete_job(
-        Action::Recall(target),
-        &device,
-        false,
-        refusal(&playing, target, true),
-        None,
-    );
     editor.pending.set(drive(55));
-    assert!(editor.take_recall_confirmation(&device).is_none());
-    editor.recall_with_cache(target, &device, &ctx, None, None);
+    let target = Location::tone_from_label("1B").unwrap();
+    editor.select_channel(target, &device, &ctx, None, None, Packs(0));
     assert_eq!(editor.pending.targets, [drive(55)]);
     assert!(editor.worker.is_none());
 }
 
 #[test]
-fn failed_release_or_unverified_switch_needs_refresh_and_keeps_staged_values() {
+fn failed_selection_needs_refresh_and_keeps_staged_values() {
     let ctx = egui::Context::default();
     let (mut app, _) = super::super::tests::connected_fixture(&ctx);
     let panel = &mut app.podxt_mut().live;
-    let device = panel.device.clone().unwrap();
     let editor = &mut panel.editor;
     let playing = sample(44, 17);
     let target = Location::tone_from_label("1B").unwrap();
     editor.set_live(true);
-    for failure in [
-        refusal(&playing, target, false),
-        Err("The channel switch could not be verified.".into()),
-    ] {
-        editor.completed(Action::Get, Ok(playing.clone()));
-        editor.pending.set(drive(55));
-        assert!(
-            editor
-                .complete_job(Action::Recall(target), &device, false, failure, None)
-                .is_none()
-        );
-        assert!(editor.needs_refresh());
-        assert!(!editor.recall_ready());
-        assert!(!editor.stage_editable());
-        assert!(!editor.awaiting_recall_confirmation());
-        assert_eq!(editor.pending.targets, [drive(55)]);
-    }
+    editor.completed(Action::Get, Ok(playing.clone()));
+    editor.pending.set(drive(55));
+    assert!(
+        editor
+            .complete_job(
+                Action::Recall(target),
+                false,
+                Err("USB release failed.".into()),
+                None
+            )
+            .is_none()
+    );
+    assert!(editor.needs_refresh());
+    assert!(!editor.stage_editable());
+    assert_eq!(editor.pending.targets, [drive(55)]);
 
     panel.editor.discard_staged();
     panel.live_editing = true;
@@ -858,7 +566,6 @@ fn automatic_edits_hide_progress_and_success_but_keep_errors_visible() {
             recall_log: None,
             command_log: None,
             control_log: None,
-            superseded: false,
             replay: None,
             action,
             device: None,
@@ -1256,7 +963,6 @@ fn undo_never_queues_behind_non_control_jobs() {
             recall_log: None,
             command_log: None,
             control_log: None,
-            superseded: false,
             replay: None,
             action,
             device: Some(fixture.device.clone()),

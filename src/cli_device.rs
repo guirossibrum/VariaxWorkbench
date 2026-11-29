@@ -46,6 +46,7 @@ enum Action {
     ReadCurrent,
     PodxtDiagnostic(podxt::ReadCommand),
     Recall(podxt::Location),
+    SelectPodxt(podxt::Location),
     Backup,
     PodxtEdit(podxt_edit::Request),
     Store(podxt::Location, PathBuf),
@@ -169,6 +170,16 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
             ),
             _ => return Err(usage()),
         },
+        W::DeviceSelectPodxt => {
+            let [channel, rest @ ..] = args else {
+                return Err(usage());
+            };
+            (
+                Action::SelectPodxt(tone_slot(channel)?),
+                Some(DeviceFamily::PodXt),
+                rest,
+            )
+        }
         W::DeviceStore => match args {
             [family, slot, backup, rest @ ..] if family == "podxt" && is_path(backup) => (
                 Action::Store(tone_slot(slot)?, backup.into()),
@@ -257,6 +268,7 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
             | Action::PodxtEdit(_)
             | Action::Store(..)
             | Action::PodxtReview(_)
+            | Action::SelectPodxt(_)
             | Action::SelectVariax(_)
     ) || action.is_variax_recall();
     let mut request = Request::new(action, family);
@@ -795,6 +807,15 @@ const CONSENT: &str = "Device access declined by default. Use --yes to let Workb
 
 const RECALL_CONSENT: &str = "Channel recall is declined by default. Supply --yes for device access and --confirm to recall the selected channel.";
 
+const PODXT_SELECT_CONSENT: &str = "Use --yes for device access and --confirm to select the channel. Switching leaves unsaved hardware tweaks behind.";
+
+pub fn print_podxt_select_help() -> Result<(), CommandError> {
+    outputln!(
+        "{PODXT_SELECT_CONSENT}\nUse a channel from 1A to 32D. A saved tone can recall a model on the linked Variax."
+    )?;
+    Ok(())
+}
+
 pub fn print_recall_help() -> Result<(), CommandError> {
     outputln!(
         "{RECALL_CONSENT}\nUse a channel from 1A to 32D. Unsaved playing-tone edits block the switch unless you explicitly add --discard-playing-edits. Use --cancel alone to keep the playing tone. A saved tone can recall a model on the linked Variax.\nPress Ctrl+C to stop and allow checked release."
@@ -1063,6 +1084,10 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
                 Report::failed(CommandError::refused(match &request.action {
                     Action::Recall(_) if !request.yes || !request.confirm => RECALL_CONSENT,
                     Action::Recall(_) => "Channel recall requires a supported USB build.",
+                    Action::SelectPodxt(_) if !request.yes || !request.confirm => {
+                        PODXT_SELECT_CONSENT
+                    }
+                    Action::SelectPodxt(_) => "Channel selection requires a supported USB build.",
                     Action::Store(..) => store_refusal(&request)
                         .unwrap_or("PODxt Live store requires a supported USB build."),
                     Action::PodxtReview(action) => {

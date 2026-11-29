@@ -1,7 +1,7 @@
 # PODxt Live channel switch audit
 
 [Issue #386](https://github.com/guirossibrum/VariaxWorkbench/issues/386) covers
-the Live sidebar and the time from a slot click to verified recall. Tone
+the Live sidebar and the time from a slot click to the selected tone display. Tone
 channels 1A–32D map to 128 zero-based MIDI Program Change indices. Moving
 between banks in the sidebar sends nothing until a tone channel is selected.
 Amp and FX setup slots use separate workflows.
@@ -28,66 +28,45 @@ The second switch sent its Program Change at 265 ms, began its post-check at
 message and UI timing on the captured route. The time at which the audio
 changed was unmeasured.
 
-## Owner decision of 2026-11-29
+## Release 1.0 selection
 
-Line 6 Edit 3.06 and Variax Workbench 1.75 use the same selection flow in
-`L6PatchManager.SetCurrentPatch`. The clean branch selects a saved channel
-with one Program Change, then changes the display. The unsynchronized
-branch sends an edited copy to the working buffer. The owner's final
-decision adopts the clean branch for proved Workbench copies.
-[Static trace and scope](podxt-usability-review.md#cached-clean-recall-checkpoint).
+[The P01 owner decision](https://github.com/guirossibrum/VariaxWorkbench/issues/386#issuecomment-7259032028)
+applies to every Live channel click. Line 6 Edit 3.06 uses
+`L6Editor.SetCurrentPatch` → `SendEditBufferOrPC` → `ChangeDeviceProgram`
+to send one Program Change before Swing paints the selected local tone.
 
-| | Build 691 covered selection | Sound-first covered selection |
-| --- | --- | --- |
-| App sends | Identity, two globals, Program Change, two globals | One Program Change |
-| App waits | 200 ms drain, reply windows, 400 ms settle | The link write itself |
-| App displays | Cached copy after post-switch verification | Cached copy after successful send |
+Workbench serializes accepted clicks FIFO and sends one Program Change per
+click, including a reselect of the playing channel. The worker uses the
+verified attachment and rig lease and publishes the local saved copy after
+the send. It sends no pre-switch globals, pack queries, or tone reads. A
+missing local copy gets one addressed read after Program Change and enters
+the local library for subsequent selection. Initial and manual Refresh
+([#397](https://github.com/guirossibrum/VariaxWorkbench/issues/397)) and
+save notifications ([#390](https://github.com/guirossibrum/VariaxWorkbench/issues/390))
+keep the local library current.
 
-Workbench uses the fast branch only on the current verified attachment
-with the same continuously observed receiver, proved source and destination
-slots, a known playing buffer matching the saved source, and no local
-draft at the destination. Save notices, coverage loss, replacement and
-unsaved edits can require the existing checked route. The loaded tone
-comes from the same covered saved copy, and the app records the send
-outcome separately from a verified read-back.
+A send failure leaves the previous tone visible and reports the failure.
+The switch uses no automatic resend or confirmation prompt. Physical
+channel changes continue through Follow. The switch leaves unsaved hardware
+tweaks behind. App edits remain in their channel's local draft, with the
+saved device image and Draft marker shown on selection while
+`AUTOMATIC_DRAFT_REPLAY_APPROVED` is closed. The owner's replay test is
+tracked in [#268](https://github.com/guirossibrum/VariaxWorkbench/issues/268).
 
-A failed send leaves the previous tone visible and reports the failure.
-There is no automatic resend. Each accepted click is serialized in order
-through the editor's worker and the route's rig lease. The toolbar stays
-in place. Physical channel changes continue through the existing incoming
-Program Change and Follow path. The original edited-copy send remains
-subject to the existing closed automatic draft-replay switch. The checked
-draft and unsaved-edit protections remain active.
+The proposal to retain unsaved hardware tweaks while keeping the fast
+switch is tracked after release 1.0 in
+[#409](https://github.com/guirossibrum/VariaxWorkbench/issues/409).
 
-## Checked procedures and entry points
+## CLI and checked procedures
 
-- **GUI, checked addressed fallback.** An invalid or unavailable cache before
-  Program Change uses `recall_live_channel_checked`. It drains and identifies,
-  reads global 17 and the current edit buffer, then reads the addressed saved
-  source for comparison. A known exact outgoing draft can permit recall. An
-  ambiguous or conflicting edit needs confirmation. When selection can proceed
-  it reads the addressed target for expected bytes, reads installed packs to
-  render the result, rereads the working buffer to detect edits during the
-  addressed read, and rechecks global 17 to detect a physical switch. Same-slot
-  selection reads the playing state with zero Program Changes. A confirmed
-  continuation rebinds the playing tone to the consent before selecting.
-  Ordinary addressed reads use up to 3 s for the dump and a 100 ms settle for
-  the optional block-end message and competing replies. Current-buffer and
-  pack reads use up to 2 s and global 17 up to 300 ms. After the single
-  Program Change, the procedure pauses 400 ms, listens 50 ms, then drains
-  write echoes for 200 ms before requesting the edit buffer and rechecking
-  global 17. It compares the result to the addressed target and publishes only
-  after checked release. This fallback sends its Program Change **after**
-  the identity, source and destination reads and admission checks described
-  above. If the result is uncertain, the editor keeps the previous snapshot
-  and offers the existing **Read playing tone** when the route is usable.
-  A pending reply or uncertain release can require reconnect.
-  [Addressed read rationale (#300)](https://github.com/guirossibrum/VariaxWorkbench/issues/300),
-  [editor transaction](../crates/line6-devices/src/family/podxt/live_edit.rs).
+- **CLI `device select podxt CHANNEL --yes --confirm`.** The command checks
+  identity when establishing its route, sends one Program Change, then
+  reports `sent` after checked release. The command sends no globals, pack
+  queries, tone reads, or read-back. [CLI selection contract](cli-coverage.md#recall).
 - **CLI `device recall podxt`.** Consent is required before opening a route.
   Admission drains for 200 ms and listens for up to the full 3 s uniqueness
-  window to reject multiple identity replies. The CLI then runs the same
-  checked addressed editor transaction and its own identity check. Explicit
+  window to reject multiple identity replies. The tool then runs the
+  checked addressed recall transaction and its own identity check. Explicit
   discard consent permits a second checked transaction if the first returns
   an edit conflict. The CLI reports checked playing state after successful
   release. The independent Device Check channel procedure also uses identity
@@ -141,17 +120,3 @@ polling, with bounded attribution by target and receipt time. The app
 completes the switch independently of those records. A matching echo does
 not trigger a separate Follow read. A different physical selection still
 goes through Follow. Logs carry no tone names, preset data or raw packets.
-
-## Owner proposal for the checked fallback
-
-Moving Program Change ahead of the checked fallback's reads would change
-what those reads can establish. The outgoing working buffer must be
-protected before Program Change, and the destination copy may be missing,
-stale, or from an older attachment. The current fallback therefore reads
-and checks the source and target before sending. The fastest candidate is
-to establish any required outgoing protection earlier during normal
-operation, retain evidence for the same attachment, send one Program
-Change when the user clicks, then fetch the destination only if the
-display needs fresh bytes. If outgoing proof is missing or dirty, obtain
-it or obtain the user's consent first. Any revision of the checked wire
-order requires a separate owner decision.

@@ -32,7 +32,7 @@ pub use live_edit::{
     check_editor_write, edit_editor_buffer, get_editor_buffer, get_editor_buffer_tracking_reply,
     playing_channel, recall_editor_channel, recall_live_channel, recall_live_channel_checked,
     recall_live_channel_observed, recall_live_channel_with_draft, same_recall_source,
-    send_cached_recall, try_cached_recall,
+    select_channel, try_cached_recall,
 };
 pub use live_read::{
     FollowNotice, FollowRead, ReadCommand, ReadUpdate, controller_notification, follow_action,
@@ -42,7 +42,7 @@ pub use live_read::{
 pub use live_settings::{LiveControl, LiveTarget, Setting, SettingMessage};
 pub use procedures::{
     check_live_identity, discover_unique_identity, identify_podxt_live, read_editor_slots,
-    read_stored_tone, read_stored_tone_tracking_saves, restore_channel,
+    read_selected_channel, read_stored_tone, read_stored_tone_tracking_saves, restore_channel,
 };
 use procedures::{
     identify_podxt, identify_podxt_checked, observe_attempt, read_edit_buffer,

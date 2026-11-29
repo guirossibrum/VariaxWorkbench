@@ -18,7 +18,7 @@ fn checked_edits_keep_separate_drafts_through_failures_and_attachment_changes() 
     for action in [Action::Get, Action::Recall(b.channel), Action::Controls] {
         assert!(
             editor
-                .complete_job(action, device, false, Err("Unverified reply".into()), None)
+                .complete_job(action, false, Err("Unverified reply".into()), None)
                 .is_none()
         );
         assert_eq!(editor.draft(a.channel), Some(&saved_draft_a));
@@ -32,7 +32,6 @@ fn checked_edits_keep_separate_drafts_through_failures_and_attachment_changes() 
         editor.reply_pending.store(pending_reply, Ordering::Release);
         editor.complete_job(
             Action::Controls,
-            device,
             stopped,
             Ok(EditOutcome::Buffer(sample(47, 4))),
             None,
@@ -44,25 +43,17 @@ fn checked_edits_keep_separate_drafts_through_failures_and_attachment_changes() 
 
     editor.complete_job(
         Action::Send,
-        device,
         false,
         Ok(EditOutcome::Buffer(sample(56, 4))),
         None,
     );
     assert_eq!(editor.draft_counts(), (2, 0));
-    editor.complete_job(
-        Action::Undo,
-        device,
-        false,
-        Ok(EditOutcome::Buffer(b)),
-        None,
-    );
+    editor.complete_job(Action::Undo, false, Ok(EditOutcome::Buffer(b)), None);
     assert_eq!(editor.draft_counts(), (1, 0));
 
     editor.accept_follow(a.clone());
     editor.complete_job(
         Action::Controls,
-        device,
         false,
         Ok(EditOutcome::Buffer(a.clone())),
         None,
@@ -181,33 +172,8 @@ fn packs() -> (Vec<u8>, Vec<u8>) {
     )
 }
 
-fn current_selection_script(current: &EditorBuffer) -> Script {
-    let mut script = preflight(current);
-    script.extend([packs(), channel(current.channel)]);
-    script
-}
-
-fn recall_script(from: &EditorBuffer, to: &EditorBuffer, confirmed: bool) -> Script {
-    let mut script = preflight(from);
-    if !confirmed {
-        script.push_back((
-            PodxtRequest::Stored(from.channel).bytes(),
-            from.tone.raw.clone(),
-        ));
-    }
-    script.extend([
-        (
-            PodxtRequest::Stored(to.channel).bytes(),
-            to.tone.raw.clone(),
-        ),
-        packs(),
-        (PodxtRequest::EditBuffer.bytes(), from.tone.raw.clone()),
-        channel(from.channel),
-        (PodxtRequest::Program(to.channel).bytes(), Vec::new()),
-        (PodxtRequest::EditBuffer.bytes(), to.tone.raw.clone()),
-        channel(to.channel),
-    ]);
-    script
+fn selection_script(channel: Location) -> Script {
+    [(PodxtRequest::Program(channel).bytes(), Vec::new())].into()
 }
 
 fn replay_script(saved: &EditorBuffer, draft: &EditorBuffer, readback: &EditBuffer) -> Script {
@@ -421,19 +387,8 @@ fn dispatcher_replays_a_retained_draft_for_app_and_footswitch_selection() {
         f.panel.editor.accept_follow(f.draft.clone());
         f.panel.accept_editor_read(f.draft.clone(), &f.ctx);
         if !physical {
-            let mut outgoing = recall_script(&f.draft, &f.b, true);
-            outgoing.insert(
-                3,
-                (
-                    PodxtRequest::Stored(f.a.channel).bytes(),
-                    f.a.tone.raw.clone(),
-                ),
-            );
-            f.expect(Action::Recall(f.b.channel), outgoing);
-            f.expect(
-                Action::Recall(f.a.channel),
-                recall_script(&f.b, &f.a, false),
-            );
+            f.expect(Action::Recall(f.b.channel), selection_script(f.b.channel));
+            f.expect(Action::Recall(f.a.channel), selection_script(f.a.channel));
         }
         f.expect(
             Action::ReplayDraft(f.a.channel),
@@ -545,10 +500,7 @@ fn replay_requires_the_observed_target_a_matching_backup_and_a_fresh_link() {
         .replay_backups
         .remove(&f.a.channel.address())
         .unwrap();
-    f.expect(
-        Action::Recall(f.a.channel),
-        recall_script(&f.b, &f.a, false),
-    );
+    f.expect(Action::Recall(f.a.channel), selection_script(f.a.channel));
     f.select(f.a.channel, false);
     f.finish();
     assert!(
@@ -564,11 +516,7 @@ fn replay_requires_the_observed_target_a_matching_backup_and_a_fresh_link() {
         .replay_backups
         .insert(f.a.channel.address(), backup);
 
-    f.expect(Action::Recall(f.a.channel), {
-        let mut script = preflight(&f.a);
-        script.extend([packs(), channel(f.a.channel)]);
-        script
-    });
+    f.expect(Action::Recall(f.a.channel), selection_script(f.a.channel));
     let mut stale = preflight(&f.a);
     stale.truncate(2);
     stale[1] = channel(f.b.channel);
@@ -595,7 +543,7 @@ fn failed_selection_release_replay_readback_or_replay_release_keeps_the_draft() 
         let mut f = Fixture::new();
         f.expect_release(
             Action::Recall(f.a.channel),
-            current_selection_script(&f.a),
+            selection_script(f.a.channel),
             move || {
                 if selection_release_fails {
                     Err("selection release failed".into())
@@ -643,15 +591,22 @@ fn failed_selection_release_replay_readback_or_replay_release_keeps_the_draft() 
 }
 
 #[test]
-fn a_newer_physical_program_supersedes_an_inflight_click_without_a_follow_read() {
+fn a_newer_physical_program_is_applied_after_an_inflight_click() {
     let mut f = Fixture::new();
-    f.expect(Action::Recall(f.a.channel), current_selection_script(&f.a));
-    f.select(f.a.channel, false);
+    let physical = Location::tone_from_label("3A").unwrap();
+    let physical_tone = valid_dump("Physical 3A");
+    f.panel
+        .snapshot
+        .library
+        .insert(physical.address(), physical_tone.clone());
+
+    f.expect(Action::Recall(f.b.channel), selection_script(f.b.channel));
+    f.select(f.b.channel, false);
     f.wait_worker();
-    f.notice(f.b.channel);
+    f.notice(physical);
     f.finish();
     f.panel.poll_follow(&f.ctx);
-    assert_eq!(f.panel.snapshot.tone.as_ref(), Some(&f.b.tone));
+    assert_eq!(f.panel.snapshot.tone.as_ref(), Some(&physical_tone));
     f.assert_retained();
     f.assert_idle();
 }

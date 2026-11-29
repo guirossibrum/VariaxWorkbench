@@ -91,6 +91,12 @@
     "status": "refused",
     "units": []
   },
+  "device select podxt": {
+    "error": "Use --yes for device access and --confirm to select the channel. Switching leaves unsaved hardware tweaks behind.",
+    "schema": 1,
+    "status": "refused",
+    "units": []
+  },
   "device select variax": {
     "error": "Selection declined by default. Use --yes for device access and --confirm to select the stored preset on your verified Variax 600 and PODxt Live rig.",
     "schema": 1,

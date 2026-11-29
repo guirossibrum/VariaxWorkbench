@@ -1208,6 +1208,16 @@ supports offline file editing and has no eligible live control route.
 
 ### Recall
 
+The PODxt Live sidebar selection from
+[#386](https://github.com/guirossibrum/VariaxWorkbench/issues/386) is available
+as a single Program Change. The CLI verifies the PODxt Live identity on the
+selected route and reports `sent` after checked release. Switching leaves
+unsaved hardware tweaks behind. Both consent flags are required.
+
+```sh
+variax-workbench device select podxt 5B --yes --confirm --json
+```
+
 [#354](https://github.com/guirossibrum/VariaxWorkbench/issues/354) adds
 confirmed saved-channel recall for PODxt Live firmware 3.01 in supported USB
 builds.
