@@ -19,7 +19,12 @@ use crate::{
     },
 };
 
-use super::{Coverage, LegacyCommand as L, Split, WorkbenchCommand as W, legacy, workbench};
+use super::{Coverage, Split, WorkbenchCommand as W, workbench};
+
+const VARIAX_FILES: Coverage = Coverage::Pending {
+    issue: 344,
+    split: Split::OfflineFile,
+};
 
 macro_rules! gui_inventory {
     ($($ty:ident { $($coverage:expr => [$($variant:ident,)+];)+ })+) => {
@@ -39,6 +44,7 @@ macro_rules! gui_inventory {
 
 // Launcher actions without a session-log control ID.
 const DESKTOP_METADATA: &[(&str, Coverage)] = &[
+    ("Atomic file copy", workbench(W::FileCopy)),
     ("Desktop launcher help", workbench(W::Help)),
     (
         "Desktop launcher compiled log default",
@@ -58,6 +64,8 @@ gui_inventory! {
         PodxtFileControl,
         PodxtCommand,
         SharedWidget,
+      ];
+      VARIAX_FILES => [
         VariaxEditor,
       ];
       Split::Recall.pending() => [
@@ -459,29 +467,33 @@ gui_inventory! {
       ];
     }
     EditorAction {
-      Split::OfflineFile.pending() => [
+      VARIAX_FILES => [
         Command,
         PickerAdmission,
         PickerResult,
         CommandResult,
-        TuningShift,
         Decision,
         AutoSelectControls,
         Inspector,
         FrontPickup,
-        Model,
-        ModelEnabled,
-        ParameterSwitch,
-        ParameterInteger,
-        ParameterNumber,
         SlotCommand,
         Transfer,
-        Selection,
         PickupPosition,
         TuningSelection,
         TuningShifts,
         ResetDetune,
         TextEdited,
+      ];
+      workbench(W::VariaxInspect) => [
+        Selection,
+      ];
+      workbench(W::VariaxEdit) => [
+        TuningShift,
+        Model,
+        ModelEnabled,
+        ParameterSwitch,
+        ParameterInteger,
+        ParameterNumber,
       ];
       Split::LiveEdits.pending() => [
         LiveDispatch,
@@ -511,42 +523,48 @@ gui_inventory! {
         RefreshRepository,
         CopyFollowError,
       ];
-      Split::OfflineFile.pending() => [
+      VARIAX_FILES => [
         OpenLibraryBackup,
         ConvertLibraryBackup,
-        OpenFile,
         OpenDownloadedLibrary,
-        Save,
-        SaveAs,
         RevertSlot,
         Undo,
         Redo,
-        RenameSlot,
         CopySlot,
         PasteSlot,
-        EditSlot,
-        LoadSlot,
-        NewModel,
-        NewLibrary,
-        NewCollection,
-        AddDefaultModel,
         ExportHtml,
         ReturnToLibrary,
-        PlaceModel,
         OpenNewFileMenu,
         OpenModelMenu,
         OpenLibraryMenu,
         OpenSlotMenu,
-        RenameBank,
         ManageTuningPresets,
         ResetTwelveString,
         PickupPositions,
       ];
-      legacy(L::ExtractPreset) => [
+      workbench(W::VariaxInspect) => [
+        OpenFile,
+        EditSlot,
+        LoadSlot,
+      ];
+      workbench(W::VariaxEdit) => [
+        Save,
+        SaveAs,
+        RenameSlot,
+        RenameBank,
+        AddDefaultModel,
+      ];
+      workbench(W::VariaxNew) => [
+        NewModel,
+        NewLibrary,
+        NewCollection,
+      ];
+      workbench(W::VariaxExtract) => [
         SaveSlot,
       ];
-      legacy(L::ReplacePreset) => [
+      workbench(W::VariaxReplace) => [
         ReplaceSlot,
+        PlaceModel,
       ];
       Split::Stores.pending() => [
         WriteToDevice,
@@ -568,14 +586,18 @@ gui_inventory! {
       ];
     }
     VariaxDialog {
-      Split::OfflineFile.pending() => [
+      VARIAX_FILES => [
         UnsavedChanges,
-        BankRename,
         NewModelCollision,
-        SlotReplacement,
         SlotTransfer,
         PickupPositions,
         TuningPresets,
+      ];
+      workbench(W::VariaxEdit) => [
+        BankRename,
+      ];
+      workbench(W::VariaxReplace) => [
+        SlotReplacement,
       ];
       Split::Shell.pending() => [
         Preferences,
@@ -590,9 +612,7 @@ gui_inventory! {
       ];
     }
     VariaxDecision {
-      Split::OfflineFile.pending() => [
-        Save,
-        SaveAs,
+      VARIAX_FILES => [
         Discard,
         Cancel,
         Confirm,
@@ -604,6 +624,10 @@ gui_inventory! {
         Delete,
         Load,
       ];
+      workbench(W::VariaxEdit) => [
+        Save,
+        SaveAs,
+      ];
       Split::DeviceReads.pending() => [
         ReadUnmodified,
       ];
@@ -612,11 +636,13 @@ gui_inventory! {
       ];
     }
     VariaxTextField {
-      Split::OfflineFile.pending() => [
+      workbench(W::VariaxEdit) => [
         ModelName,
         Author,
         Notes,
         BankName,
+      ];
+      VARIAX_FILES => [
         TuningName,
       ];
       Split::Shell.pending() => [
@@ -624,14 +650,14 @@ gui_inventory! {
       ];
     }
     VariaxInspector {
-      Split::OfflineFile.pending() => [
+      VARIAX_FILES => [
         Body,
         Pickups,
         Controls,
       ];
     }
     VariaxNumericGesture {
-      Split::OfflineFile.pending() => [
+      VARIAX_FILES => [
         Dial,
         Choice,
         Slider,
@@ -639,14 +665,14 @@ gui_inventory! {
       ];
     }
     VariaxTransfer {
-      Split::OfflineFile.pending() => [
+      VARIAX_FILES => [
         Copy,
         Paste,
         Swap,
       ];
     }
     VariaxTransferBuffer {
-      Split::OfflineFile.pending() => [
+      VARIAX_FILES => [
         ModelClipboard,
         ModelSwap,
         BankClipboard,
@@ -669,22 +695,24 @@ gui_inventory! {
       ];
     }
     SharedWidget {
-      Split::OfflineFile.pending() => [
+      workbench(W::VariaxEdit) => [
         TuningEnable,
+        TuningShiftField,
+        TuningShiftLane,
+        TuningDetune,
+        PickupEnable,
+        PickupPosition,
+        PickupAngle,
+      ];
+      VARIAX_FILES => [
         TuningPresets,
         TuningMixLock,
         TuningReset,
         TuningFlatten,
         TuningSharpen,
-        TuningShiftField,
-        TuningShiftLane,
         TuningMix,
-        TuningDetune,
         BodySelect,
         PickupSelect,
-        PickupEnable,
-        PickupPosition,
-        PickupAngle,
       ];
       Split::DeviceReads.pending() => [
         TunerView,

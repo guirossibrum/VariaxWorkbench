@@ -7,11 +7,9 @@ registry. It works with core-only, GUI-only, and USB builds.
 cargo run --offline --no-default-features --bin variax-workbench -- coverage
 ```
 
-Each row is implemented by a named command or pending on
-[#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316) under one of
-the splits below. The parent issue is the tracker until the Gatekeeper files
-the child issues and updates the corresponding registry entries. There are
-zero approved exemptions.
+Each row names its CLI command or tracking issue. The parent
+[#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316) tracks the
+splits that still need a child issue. There are zero approved exemptions.
 
 The inventory uses the typed Shell, Device Check, Variax, PODxt, HD500X,
 Recording, shared widget, and Rig Check actions from the
@@ -54,12 +52,40 @@ file the next focused child under the same heading.
 
 ### Offline files and libraries
 
-Start with Variax bank/collection inspection, extraction and replacement plus
-a common atomic copy workflow. Add PODxt and HD500X in separate 30–60 minute
-children for each family's open, draft/edit, save, management and export paths.
-Keep file-target validation, in-place Save policy, and opaque bytes intact.
-Tuning presets, swap/clipboard workflows and multi-step undo/redo need their own
-bounded file-workflow follow-up.
+[#344](https://github.com/guirossibrum/VariaxWorkbench/issues/344) covers the
+first Variax file workflows. Use `variax --help` for the command list and
+`variax edit --help` for edit options.
+
+```sh
+variax-workbench variax inspect library.vwb
+variax-workbench variax extract library.vwb 1 0 model.vwm
+variax-workbench variax replace library.vwb 1 0 model.vwm edited.vwb --confirm
+variax-workbench variax edit edited.vwb --slot 1 0 --name Studio --output studio.vwb
+variax-workbench variax edit studio.vwb --slot 1 0 --author Player --save --confirm
+variax-workbench variax new collection studio.l6c
+variax-workbench file copy studio.l6c archive.l6c
+```
+
+Bank and slot indices start at zero. Use `variax inspect FILE --slot BANK SLOT`
+to inspect a model and its parameter IDs. Commands use the output path supplied
+on the command line. Copies use atomic publication that refuses an existing
+destination. In-place `--save --confirm` uses the editor's protected path and
+external-change checks. Use `--cancel` in place of the output and confirmation
+arguments to exit without opening the inputs. Existing scripts that use
+`replace-preset` must also supply `--confirm`.
+
+Pending Variax file actions remain on #344 until these next children are filed:
+
+- **Variax document session workflows** for undo/redo, revert, dirty-document
+  decisions, and model and bank clipboard/swap.
+- **Variax tuning and pickup workflows** for saved tuning presets, multi-string
+  operations, pickup-position presets, and editor selections and preferences.
+- **Variax library import and export** for opening or converting verified
+  backups, opening previously downloaded libraries, and HTML model lists.
+
+PODxt [#345](https://github.com/guirossibrum/VariaxWorkbench/issues/345) and
+HD500X [#346](https://github.com/guirossibrum/VariaxWorkbench/issues/346)
+track their respective family file workflows.
 
 ### Shell and diagnostics
 

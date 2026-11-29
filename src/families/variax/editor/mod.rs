@@ -356,9 +356,7 @@ impl VariaxEditor {
         if self.is_reading() {
             return Disposition::Blocked;
         }
-        let result = tabs::open_candidate(path, FAMILY.info().ceiling)
-            .and_then(|bytes| EditorDocument::from_file_bytes(bytes, path));
-        match result {
+        match EditorDocument::open(path) {
             Ok(document) => {
                 self.adopt_opened_document(document, Some(path));
                 self.status = format!("Opened {}", path.display());
@@ -1165,13 +1163,7 @@ impl VariaxEditor {
     /// The original does this from `OnParamChange` only while the preference is on.
     pub(super) fn select_pickup_model(&mut self, slot: u32, id: u32) -> Disposition {
         let auto = self.auto_select_controls;
-        self.apply_change(|preset| {
-            preset.select_model(slot, id)?;
-            if auto {
-                preset.apply_pickup_control_values()?;
-            }
-            Ok(())
-        })
+        self.apply_change(|preset| preset.select_editor_model(slot, id, auto))
     }
 
     #[cfg(test)]
@@ -1978,7 +1970,7 @@ impl ProductFamily for Family {
             title: "Variax Workbench",
             new_label: "Variax",
             extensions: &["vwm", "vwb", "l6c"],
-            ceiling: 16_777_216,
+            ceiling: variax_workbench::document::FILE_BYTES_CEILING,
         }
     }
 

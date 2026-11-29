@@ -1,6 +1,8 @@
+mod files;
 mod legacy;
 mod preset;
 mod rig_check;
+mod variax;
 
 use std::{ffi::OsString, path::Path};
 use variax_workbench::cli_actions::{self, Command, Section, WorkbenchCommand};
@@ -22,15 +24,20 @@ fn print_commands(commands: impl Iterator<Item = cli_actions::CommandSpec>) {
     }
 }
 
+fn command_groups() -> impl Iterator<Item = Section> {
+    let mut sections = Vec::new();
+    for spec in WorkbenchCommand::ALL.iter().map(|command| command.spec()) {
+        if spec.path.len() > 1 && !sections.contains(&spec.section) {
+            sections.push(spec.section);
+        }
+    }
+    sections.into_iter()
+}
+
 fn print_help() {
     println!("Usage: variax-workbench <COMMAND>\n\nWorkbench commands:");
     print_commands(WorkbenchCommand::ALL.iter().map(|command| command.spec()));
-    for section in [
-        Section::Preset,
-        Section::Device,
-        Section::Diagnostics,
-        Section::RigCheck,
-    ] {
+    for section in command_groups() {
         let group = section_commands(section)
             .next()
             .expect("nonempty command group")
@@ -79,16 +86,16 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
     if let Some(Command::Workbench(command)) = command {
         let spec = command.spec();
         let values = &args[spec.path.len()..];
-        if spec.section == Section::RigCheck
-            && matches!(values, [help] if help == "--help" || help == "-h")
-        {
+        if spec.path.len() > 1 && matches!(values, [help] if help == "--help" || help == "-h") {
             println!(
                 "Usage: variax-workbench {}\n{}",
                 spec.usage(),
                 spec.description
             );
-            if command == W::RigCheckPractice {
-                rig_check::print_practice_help();
+            match command {
+                W::RigCheckPractice => rig_check::print_practice_help(),
+                W::VariaxEdit => variax::print_help(),
+                _ => (),
             }
             return Ok(());
         }
@@ -116,6 +123,17 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 Path::new(output),
                 name.to_str().ok_or("preset name must be valid Unicode")?,
             ),
+            (W::FileCopy, [_, output]) if output == "--cancel" => files::cancelled(),
+            (W::FileCopy, [input, output]) => files::copy(Path::new(input), Path::new(output)),
+            (W::FileCopy, _) => Err(invalid_usage(spec.section)),
+            (
+                W::VariaxInspect
+                | W::VariaxExtract
+                | W::VariaxReplace
+                | W::VariaxEdit
+                | W::VariaxNew,
+                _,
+            ) => variax::run(command, values),
             (W::DeviceCapabilities, []) => print_device_capabilities(None),
             (W::DeviceCapabilities, [family]) => print_device_capabilities(Some(
                 family.to_str().ok_or("family must be valid Unicode")?,
@@ -149,14 +167,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
         return legacy::run(Some(command), args);
     }
 
-    if let Some(section) = [
-        Section::Preset,
-        Section::Device,
-        Section::Diagnostics,
-        Section::RigCheck,
-    ]
-    .into_iter()
-    .find(|section| {
+    if let Some(section) = command_groups().find(|section| {
         args.first().is_some_and(|arg| {
             section_commands(*section)
                 .next()
@@ -167,6 +178,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
             print_group_help(section);
             match section {
                 Section::Preset => preset::print_formats(),
+                Section::Variax => variax::print_help(),
                 Section::Device => println!(
                     "\nOffline catalogue only. Run 'variax-workbench device capabilities' to list family IDs."
                 ),

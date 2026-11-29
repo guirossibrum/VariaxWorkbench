@@ -470,6 +470,23 @@ impl PresetFile {
         Ok(())
     }
 
+    /// Apply a model change with the editor's optional pickup control defaults.
+    pub fn select_editor_model(
+        &mut self,
+        slot: u32,
+        id: u32,
+        auto_select_controls: bool,
+    ) -> Result<(), String> {
+        if self.model(slot).is_some_and(|model| model.id == id) {
+            return Ok(());
+        }
+        self.select_model(slot, id)?;
+        if auto_select_controls && matches!(slot, crate::edit::PICKUP1 | crate::edit::PICKUP2) {
+            self.apply_pickup_control_values()?;
+        }
+        Ok(())
+    }
+
     /// A negative capacitance freezes the calculated electric tone response.
     pub fn has_tone_bypass_marker(&self) -> bool {
         self.parameter(crate::edit::WIRING, 0x200003)

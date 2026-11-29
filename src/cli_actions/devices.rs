@@ -4,8 +4,8 @@ use crate::rig::{
     self, CapabilityState, Component, DeviceFamily, Operation, ProductProfile, VersionKnowledge,
 };
 
-use super::commands::{LegacyCommand as L, WorkbenchCommand as W};
-use super::{Coverage, Split, legacy, workbench};
+use super::commands::WorkbenchCommand as W;
+use super::{Coverage, Split, workbench};
 
 /// Stable command selector for a declared family. A model and its firmware
 /// facts still come from its product profile.
@@ -36,8 +36,10 @@ pub(super) fn capability_coverage(profile: ProductProfile, op: Operation) -> Cov
         OpenPodPreset if profile == ProductProfile::PodxtLive => {
             return workbench(W::PresetInspect);
         }
-        OpenGuitarBank if profile == ProductProfile::Variax600 => return legacy(L::InspectBundle),
-        SaveGuitarCopy if profile == ProductProfile::Variax600 => return legacy(L::Roundtrip),
+        OpenGuitarBank if profile == ProductProfile::Variax600 => {
+            return workbench(W::VariaxInspect);
+        }
+        SaveGuitarCopy if profile == ProductProfile::Variax600 => return workbench(W::VariaxEdit),
         OpenGuitarPreset
         | OpenPodPreset
         | OpenGuitarBank

@@ -19,7 +19,7 @@ fn write_new(path: &str, bytes: &[u8]) -> Result<(), String> {
     variax_workbench::document::save_new(Path::new(path), bytes)
 }
 
-fn parse_id(value: &str) -> Result<u32, String> {
+pub(super) fn parse_id(value: &str) -> Result<u32, String> {
     u32::from_str_radix(value.strip_prefix("0x").unwrap_or(value), 16)
         .map_err(|_| format!("invalid hexadecimal ID: {value}"))
 }
@@ -756,6 +756,9 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
             write_new(&args[2], preset.as_bytes())?;
         }
         Some(LegacyCommand::ReplacePreset) if args.len() == 6 => {
+            return Err("Replacing a slot requires --confirm.".into());
+        }
+        Some(LegacyCommand::ReplacePreset) if args.len() == 7 && args[6] == "--confirm" => {
             let mut bundle = variax_workbench::bundle::BundleFile::parse(
                 fs::read(&args[1]).map_err(|e| e.to_string())?,
             )?;
@@ -804,7 +807,7 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
         }
         _ => {
             return Err(
-                "Usage: variax-workbench audio-capabilities | audio-route-declarations | preview | decode FIRST.syx SECOND.syx | inspect PRESET.vwm | inspect-workbench-asset FILE.ast | render-preset INPUT.vwm MODELS.tsv NEW.packed [muted] | pickup-response INPUT.bin FREQ_BITS VOL_BITS TONE_BITS | pickup-filter1 INPUT.bin VOL_BITS TONE_BITS | combine-pickups LEFT.bin RIGHT.bin series|parallel | interpolate-body INPUT.bin OUTPUT.bin X_BITS_HEX Y_BITS_HEX | blend-body INPUT.bin OUTPUT.bin LEFT_INDEX RIGHT_INDEX WEIGHT_BITS_HEX | body-roundtrip INPUT.bin OUTPUT.bin | normalize-body INPUT.bin POSITION_BITS_HEX | body-plan MODE X_BITS_HEX Y_BITS_HEX | inspect-bundle BANK.vwb | extract-preset BANK.vwb OUTPUT.vwm BANK_INDEX PRESET_INDEX | replace-preset BANK PRESET NEW_BANK BANK_INDEX PRESET_INDEX | roundtrip INPUT OUTPUT | rename INPUT OUTPUT NAME | set INPUT OUTPUT SLOT_HEX PARAM_HEX int|float VALUE\nAll commands are offline. Output files must not exist. Explicit edits enforce recovered legacy UI domains; imported unknown settings remain lossless.".into(),
+                "Usage: variax-workbench audio-capabilities | audio-route-declarations | preview | decode FIRST.syx SECOND.syx | inspect PRESET.vwm | inspect-workbench-asset FILE.ast | render-preset INPUT.vwm MODELS.tsv NEW.packed [muted] | pickup-response INPUT.bin FREQ_BITS VOL_BITS TONE_BITS | pickup-filter1 INPUT.bin VOL_BITS TONE_BITS | combine-pickups LEFT.bin RIGHT.bin series|parallel | interpolate-body INPUT.bin OUTPUT.bin X_BITS_HEX Y_BITS_HEX | blend-body INPUT.bin OUTPUT.bin LEFT_INDEX RIGHT_INDEX WEIGHT_BITS_HEX | body-roundtrip INPUT.bin OUTPUT.bin | normalize-body INPUT.bin POSITION_BITS_HEX | body-plan MODE X_BITS_HEX Y_BITS_HEX | inspect-bundle BANK.vwb | extract-preset BANK.vwb OUTPUT.vwm BANK_INDEX PRESET_INDEX | replace-preset BANK PRESET NEW_BANK BANK_INDEX PRESET_INDEX --confirm | roundtrip INPUT OUTPUT | rename INPUT OUTPUT NAME | set INPUT OUTPUT SLOT_HEX PARAM_HEX int|float VALUE\nAll commands are offline. Output files must not exist. Explicit edits enforce recovered legacy UI domains; imported unknown settings remain lossless.".into(),
             );
         }
     }

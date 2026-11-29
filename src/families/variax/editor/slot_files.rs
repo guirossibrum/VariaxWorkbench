@@ -1,8 +1,5 @@
 use super::diagnostics::{self, Command, Decision, Dialog, Disposition, EditorAction, Position};
-use super::{
-    EditorDocument, EditorServices, FAMILY, PathBuf, PickRequest, PresetFile, ProductFamily,
-    VariaxEditor, egui, tabs,
-};
+use super::{EditorDocument, EditorServices, PathBuf, PickRequest, PresetFile, VariaxEditor, egui};
 use variax_workbench::document::save_new;
 
 pub(super) struct SlotReplacement {
@@ -344,13 +341,7 @@ impl VariaxEditor {
         let Ok(previous) = document.selected_slot_model() else {
             return;
         };
-        let result = tabs::open_candidate(&path, FAMILY.info().ceiling)
-            .and_then(PresetFile::parse)
-            .and_then(|model| {
-                document.validate_slot_replacement(&model)?;
-                Ok(model)
-            });
-        match result {
+        match document.read_slot_replacement(&path) {
             Ok(model) => {
                 self.error = None;
                 self.slot_replacement = Some(SlotReplacement {
@@ -469,6 +460,7 @@ pub(super) fn with_file_extension(path: PathBuf, extension: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{FAMILY, ProductFamily};
     use super::*;
     use crate::editor::tests::{app, click_prompt};
     use crate::editor::{FakeDialogs, Workbench};
