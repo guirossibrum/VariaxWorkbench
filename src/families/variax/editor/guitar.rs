@@ -931,10 +931,16 @@ impl VariaxEditor {
     pub(super) fn test_fretboard(&mut self, ui: &mut egui::Ui, can_edit: bool) {
         let width =
             variax_workbench::ui::editor_layout::twelve_string_column(self.has_twelve_string());
-        self.fretboard(ui, can_edit, width);
+        self.fretboard(ui, can_edit, width, false);
     }
 
-    pub(super) fn fretboard(&mut self, ui: &mut egui::Ui, can_edit: bool, twelve_width: f32) {
+    pub(super) fn fretboard(
+        &mut self,
+        ui: &mut egui::Ui,
+        can_edit: bool,
+        twelve_width: f32,
+        compact: bool,
+    ) {
         let tuning = self
             .document
             .as_ref()
@@ -984,22 +990,7 @@ impl VariaxEditor {
             .presets_enabled(complete_pitch)
             .transpose_enabled(complete_pitch)
             .reset_enabled(complete_pitch);
-        ui.add_visible(
-            show_off,
-            egui::Label::new("Alternate tuning is off: these offsets are saved but not played."),
-        );
-        #[cfg(feature = "usb")]
-        {
-            let label = self.follow.tuning_label();
-            if self.follow.active() || label.is_some() {
-                ui.add_visible(
-                    label.is_some(),
-                    egui::Label::new(
-                        egui::RichText::new(label.unwrap_or("Guitar: alternate tuning off")).weak(),
-                    ),
-                );
-            }
-        }
+        let panel = if compact { panel.compact_rows() } else { panel };
         #[cfg(test)]
         self.tuning_widgets.clear();
         let output = ui
@@ -1027,6 +1018,24 @@ impl VariaxEditor {
             }
         }
         paint_missing_tuning_symbols(ui, output.flat, output.sharp, complete_pitch);
+        // Keep room for the controls when Follow supplies an extra notice.
+        ui.add_visible(
+            show_off,
+            egui::Label::new("Alternate tuning is off: these offsets are saved but not played."),
+        );
+        #[cfg(feature = "usb")]
+        {
+            let label = self.follow.tuning_label();
+            if self.follow.active() || label.is_some() {
+                ui.add_visible(
+                    label.is_some(),
+                    egui::Label::new(
+                        egui::RichText::new(label.unwrap_or("Guitar: alternate tuning off")).weak(),
+                    ),
+                );
+            }
+        }
+
         #[cfg(test)]
         {
             self.tuning_toggle = Some(output.enable);

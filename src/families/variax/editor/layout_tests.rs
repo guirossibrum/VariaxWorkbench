@@ -3,12 +3,16 @@ use crate::editor::{EditorDefaults, Workbench, registry, tests::app};
 use variax_workbench::preset::{PresetText, legacy_text_issue};
 use variax_workbench::ui::{
     body_canvas::{PICKUP_SLOT_PX, POSITION_MAX, POSITION_MIN},
-    editor_layout::{COLUMN_GAP, TUNING_CHROME_WIDTH, TUNING_TABLE_WIDTH, TWELVE_STRING_COLUMN},
+    editor_layout::{
+        BOTTOM_TUNING_HEIGHT, COLUMN_GAP, TUNING_CHROME_WIDTH, TUNING_TABLE_WIDTH,
+        TWELVE_STRING_COLUMN,
+    },
     tuning_panel::scale_x,
 };
 use variax_workbench::variax_tuning::{DETUNE, PITCH};
 
 const SIZES: [egui::Vec2; 2] = [egui::vec2(1120.0, 760.0), egui::vec2(960.0, 680.0)];
+const OWNER_PROPORTION: egui::Vec2 = egui::vec2(1301.0, 974.0);
 const OUTLINE_TEST_SIZE: egui::Vec2 = egui::vec2(1120.0, 900.0);
 
 fn bottom_band_sizes() -> impl Iterator<Item = egui::Vec2> {
@@ -82,7 +86,6 @@ fn text_bounds(shape: &egui::Shape, expected: &str) -> Option<egui::Rect> {
     }
 }
 
-#[cfg(feature = "usb")]
 fn glyph_bounds(shape: &egui::Shape, expected: &str) -> Option<egui::Rect> {
     match shape {
         egui::Shape::Text(text) if text.galley.text() == expected => {
@@ -158,10 +161,11 @@ fn compact_toolbar_keeps_route_in_footer_and_device_actions_keyboard_reachable()
                 "{size:?} at {density}x: {body:?}"
             );
             assert!(
-                inspector.height() > 200.0,
+                inspector.height() >= 120.0,
                 "{size:?} at {density}x: {inspector:?}"
             );
-            assert!((band.height() - size.y * 0.225).abs() < 0.01);
+            assert!(band.height() <= BOTTOM_TUNING_HEIGHT);
+            assert!(band.height() >= 276.0, "{size:?} at {density}x: {band:?}");
             for &label in ACTIONS {
                 assert!(header.contains_rect(full_bounds(label)), "{label:?}");
             }
@@ -1020,11 +1024,7 @@ fn assert_bottom_band(
     assert!((tuning.left() - screen.left() - margin.left).abs() < 0.5);
     assert!((screen.right() - tuning.right() - margin.right).abs() < 0.5);
     assert!((footer.top() - tuning.bottom() - margin.bottom).abs() < 0.5);
-    let expected = (size.y * 0.225).min((tuning.bottom() - body.top() - COLUMN_GAP) / 2.0);
-    assert!(
-        (tuning.height() - expected).abs() < 0.01,
-        "{size:?}: {tuning:?}"
-    );
+    assert!(tuning.height() <= BOTTOM_TUNING_HEIGHT);
     assert_footer(output, size, tuning);
 }
 
@@ -1362,6 +1362,75 @@ fn scrolled_tuning_labels_cannot_paint_in_the_footer() {
 }
 
 #[test]
+fn inspector_and_full_tuning_card_fit_owner_and_laptop_windows() {
+    for size in SIZES.into_iter().chain([OWNER_PROPORTION]) {
+        for (density, connected) in density_and_route() {
+            for twelve_string in [false, true] {
+                let (ctx, mut app) = chime_editor(connected);
+                if !twelve_string {
+                    app.variax_mut()
+                        .change(|preset| preset.select_model(BODY, 0x0310_0003));
+                }
+                let frame = |app: &mut Workbench| {
+                    render(app, &ctx, size, density, vec![], egui::Modifiers::NONE)
+                };
+                frame(&mut app);
+                let output = frame(&mut app);
+                let editor = app.variax();
+                let (body, inspector) = editor.workspace_cards.unwrap();
+                let tuning = editor.workspace_tuning.unwrap();
+                let check = format!(
+                    "{size:?} at {density}x, connected={connected}, twelve={twelve_string}"
+                );
+                let full_label = |text, region: egui::Rect| {
+                    output
+                        .shapes
+                        .iter()
+                        .find_map(|shape| {
+                            let bounds = glyph_bounds(&shape.shape, text)?;
+                            let clip = shape.clip_rect.intersect(region);
+                            clip.expand(0.5).contains_rect(bounds).then_some(bounds)
+                        })
+                        .unwrap_or_else(|| panic!("{check}: {text:?} is clipped in {region:?}"))
+                };
+                assert_eq!(editor.has_twelve_string(), twelve_string, "{check}");
+                for label in ["Enable", "Presets", "Flat", "Sharp", "Neck", "Reset"] {
+                    let rect = if label == "Enable" {
+                        editor.tuning_toggle.unwrap()
+                    } else {
+                        editor.tuning_widgets[label]
+                    };
+                    assert!(
+                        tuning.contains_rect(rect),
+                        "{check}: {label} {rect:?} outside {tuning:?}"
+                    );
+                }
+                for label in ["Enable", "Presets", "Reset"] {
+                    full_label(label, tuning);
+                }
+                for (name, _) in variax_workbench::variax_tuning::STRINGS {
+                    full_label(name, tuning);
+                }
+                let tabs = ["Body type", "Pickups", "Controls", "Preferences…"]
+                    .map(|label| full_label(label, inspector));
+                assert!(
+                    tabs.iter()
+                        .all(|tab| (tab.center().y - tabs[0].center().y).abs() < 3.0),
+                    "{check}: inspector wraps {tabs:?}"
+                );
+                let art = editor.body_placement().art;
+                assert!(
+                    body.width() <= art.x && body.height() <= art.y,
+                    "{check}: {body:?} exceeds {art:?}"
+                );
+                assert!(inspector.width() >= 320.0, "{check}: {inspector:?}");
+                assert_footer(&output, size, tuning);
+            }
+        }
+    }
+}
+
+#[test]
 fn normal_editor_fits_body_and_tuning_and_retains_pickup_drag_and_keyboard_undo() {
     for size in bottom_band_sizes() {
         for (pixels_per_point, connected) in density_and_route() {
@@ -1394,7 +1463,7 @@ fn normal_editor_fits_body_and_tuning_and_retains_pickup_drag_and_keyboard_undo(
             let scale = placement.screen_scale(art);
             assert!((art.size() - placement.art * scale).length() < 1.0);
             assert!((well.size() - art.size()).length() < 1.0);
-            assert!((art.height() - inspector.height()).abs() < 1.0);
+            assert!(art.height() <= inspector.height() + 1.0);
             let neck = editor.tuning_widgets["Neck"];
             assert_neck_uses_remaining_width(tuning, neck, 0.0);
             assert!(text_rect(&output, "No 12-String available").is_none());

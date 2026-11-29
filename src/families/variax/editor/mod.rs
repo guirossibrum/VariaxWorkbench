@@ -1611,7 +1611,7 @@ impl VariaxEditor {
             ui.label("Editing supports legacy electric Variax presets.");
         }
 
-        use variax_workbench::ui::editor_layout::bottom_band_regions;
+        use variax_workbench::ui::editor_layout::{BOTTOM_TUNING_HEIGHT, bottom_band_regions};
 
         // The bank and model header can grow its UI past the viewport.
         let workspace = ui.available_rect_before_wrap().intersect(viewport);
@@ -1620,7 +1620,6 @@ impl VariaxEditor {
         }
         let regions = bottom_band_regions(
             workspace,
-            ui.ctx().viewport_rect().height(),
             self.body_placement().art,
             self.has_twelve_string(),
         );
@@ -1660,7 +1659,12 @@ impl VariaxEditor {
             .min_scrolled_height(0.0)
             .auto_shrink([false, false])
             .show(&mut tuning, |ui| {
-                self.fretboard(ui, can_edit, regions.twelve_string_width)
+                self.fretboard(
+                    ui,
+                    can_edit,
+                    regions.twelve_string_width,
+                    regions.tuning.height() < BOTTOM_TUNING_HEIGHT,
+                )
             });
         #[cfg(test)]
         {
