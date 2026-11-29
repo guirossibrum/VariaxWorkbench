@@ -290,6 +290,9 @@ fn admitted_checked(
                 || match action {
                     Action::ReadCurrent => run_if_unlocked(gate(Gate::CurrentSettingsRead)?, run),
                     Action::Backup => run_if_unlocked(gate(Gate::DeviceCheckBackup)?, run),
+                    Action::FullBackup => run_if_unlocked(gate(Gate::DeviceCheckBackup)?, || {
+                        run_if_unlocked(gate(Gate::CurrentSettingsRead)?, run)
+                    }),
                     _ => run(),
                 },
             )
@@ -323,15 +326,18 @@ pub(super) fn run<B: Backend>(
     } else {
         Disposition::Blocked
     };
-    let aux = (request.action == Action::Backup).then(|| {
-        if request.family == Some(DeviceFamily::PodXt) {
+    let aux = request.action.is_backup().then(|| {
+        if request.action == Action::FullBackup {
+            DeviceCheckAuxAction::VariaxFullBackup
+        } else if request.family == Some(DeviceFamily::PodXt) {
             DeviceCheckAuxAction::PodxtBackup
         } else {
             DeviceCheckAuxAction::VariaxBackup
         }
     });
+    let backup_trace = aux.map(|action| trace.child(action.endpoint()));
     let record_backup = |event, disposition| {
-        if let Some(action) = aux {
+        if let (Some(action), Some(trace)) = (aux, &backup_trace) {
             trace.device_check_aux(action, event, disposition);
         }
     };
@@ -351,11 +357,11 @@ pub(super) fn run<B: Backend>(
     let worker_started = std::cell::Cell::new(false);
     let report = admitted(&request.action, || {
         #[cfg(feature = "usb")]
-        if request.action == Action::Backup && !backup::offered(request.family) {
+        if request.action.is_backup() && !backup::offered(request.family) {
             return Err("Device Check does not offer that backup on this platform.".into());
         }
         #[cfg(not(feature = "usb"))]
-        if request.action == Action::Backup {
+        if request.action.is_backup() {
             return Err("The library backup requires the USB feature.".into());
         }
         let bridges = discover(trace, inventory)?;
@@ -375,10 +381,12 @@ pub(super) fn run<B: Backend>(
         {
             let bridge = &bridges[index / 2];
             let is_pod = row.family == "podxt";
-            let operation = trace.child(if is_pod {
-                Endpoint::Podxt
-            } else {
-                Endpoint::Variax
+            let operation = backup_trace.clone().unwrap_or_else(|| {
+                trace.child(if is_pod {
+                    Endpoint::Podxt
+                } else {
+                    Endpoint::Variax
+                })
             });
             operation.connection(
                 ConnectionRoute::Unspecified,
@@ -422,11 +430,15 @@ pub(super) fn run<B: Backend>(
                     }
                 }
                 #[cfg(feature = "usb")]
-                if let Some(root) = &request.output {
+                if request.action.is_backup() {
+                    if request.action == Action::FullBackup {
+                        let identified = backend.verify_guitar(&lease, location, &operation)?;
+                        publish_identity(&mut row, identified, None)?;
+                    }
                     worker_started.set(true);
                     record_backup(DeviceCheckAuxEvent::WorkerStarted, Disposition::Accepted);
                     let result = backup::run(
-                        backend, &lease, location, selection, &operation, root, &mut row,
+                        backend, &lease, location, selection, &operation, request, &mut row,
                     );
                     if backend.stopping() {
                         record_backup(DeviceCheckAuxEvent::StopRequested, Disposition::Accepted);
@@ -540,6 +552,13 @@ pub(super) fn run<B: Backend>(
                         } else {
                             "device backup variax"
                         });
+                    }
+                    #[cfg(feature = "usb")]
+                    if !is_pod
+                        && backup::offered(Some(DeviceFamily::VariaxWorkbench))
+                        && !is_locked(Gate::CurrentSettingsRead)
+                    {
+                        row.operations.push("device backup variax --full");
                     }
                     if row.backup.is_none() {
                         row.detail = None;

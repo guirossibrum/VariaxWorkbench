@@ -504,9 +504,35 @@ PODxt Live current tone and the two Device Check library backups.
   sweep. Both backup commands require `--yes` and an explicit output folder.
   Ctrl+C stops the sweep at a read boundary and allows checked cleanup.
 
-The combined Device Check settings and change-check steps, full-byte Variax
-program backup, and editor-specific device reads remain follow-ups on
-[#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316).
+[#362](https://github.com/guirossibrum/VariaxWorkbench/issues/362) adds the
+guided Device Check and the full-byte Variax library backup.
+
+```sh
+variax-workbench device check
+variax-workbench device check --report --save-report device-check.txt
+variax-workbench device backup variax --full --output BACKUP_ROOT --json --yes
+```
+
+- Device Check prompts for the USB list, one bounded Variax identity request,
+  then the Variax current settings and PODxt Live current tone. It offers each
+  step only after the preceding one passes. Answer `y` or `yes` separately.
+  Enter or end of input declines the current step. The first step is
+  available on Linux. Steps 2 and 3 require a supported USB build.
+- Prompts and stage results appear on stderr. `--report` prints the same
+  sanitized steps 1–2 report as the GUI to stdout. `--save-report FILE`
+  saves it without replacing an existing file. To repeat the USB binding
+  check after step 2, save the report and start a fresh Device Check.
+  Ctrl+C stops the ladder. An in-flight settings read finishes its checked
+  release before the command returns.
+- On Linux, `backup variax --full` verifies the attached rig, then reads all
+  60 stored programs, bank names and metadata. It changes presets and
+  attempts to reselect the original. Verified program files contain 3,276
+  bytes each, including the firmware checksum. A stopped sweep preserves
+  completed files in an `-INCOMPLETE` folder and reports how many full
+  programs it captured. Nothing is stored on the guitar.
+
+Step 4 (change check) stays unavailable on a real rig. Editor-specific
+device reads remain on [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316).
 
 ### Live edits
 

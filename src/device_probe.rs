@@ -1041,6 +1041,8 @@ impl ProbeBackend for SimulatedRig {
 pub struct HostRig<S: OsMetadataSource> {
     reader: S,
     lock_recognition: bool,
+    #[cfg(feature = "usb")]
+    cancelled: Option<&'static AtomicBool>,
     calls: BackendCalls,
     /// Plain text from the last live settings read, when one finished.
     settings_note: Option<String>,
@@ -1058,6 +1060,8 @@ impl<S: OsMetadataSource> HostRig<S> {
         Self {
             reader,
             lock_recognition: false,
+            #[cfg(feature = "usb")]
+            cancelled: None,
             calls: BackendCalls::default(),
             settings_note: None,
             firmware_notice: None,
@@ -1068,6 +1072,16 @@ impl<S: OsMetadataSource> HostRig<S> {
             #[cfg(all(target_os = "macos", feature = "usb", not(test)))]
             mac_open_error: None,
         }
+    }
+
+    #[cfg(all(
+        not(test),
+        feature = "usb",
+        any(target_os = "linux", target_os = "macos")
+    ))]
+    pub(crate) fn with_cancellation(mut self, cancelled: &'static AtomicBool) -> Self {
+        self.cancelled = Some(cancelled);
+        self
     }
 
     /// Coordinate GUI recognition with the Follow worker, which may have
@@ -1179,6 +1193,10 @@ impl<S: OsMetadataSource> ProbeBackend for HostRig<S> {
     fn identify(&mut self) -> Result<IdentityPair, IdentifyError> {
         self.calls.identity_requests += 1;
         // This path enforces the single-request G2 exchange before any USB open.
+        #[cfg(feature = "usb")]
+        let inactive = AtomicBool::new(false);
+        #[cfg(feature = "usb")]
+        let cancelled = self.cancelled.unwrap_or(&inactive);
         #[cfg(all(target_os = "macos", feature = "usb", not(test)))]
         {
             use line6_devices::device_lock::{DeviceLock, LockError};
@@ -1197,11 +1215,11 @@ impl<S: OsMetadataSource> ProbeBackend for HostRig<S> {
                     LockError::Unavailable(_) => IdentityFailure::LockUnavailable,
                 })
             })?;
-            crate::usb::read_macos_identity(&rig, observed, &mut self.mac_open_error)
+            crate::usb::read_macos_identity(&rig, observed, &mut self.mac_open_error, cancelled)
         }
         #[cfg(all(feature = "usb", not(all(target_os = "macos", not(test)))))]
         {
-            crate::usb::read_identity(&AtomicBool::new(false))
+            crate::usb::read_identity(cancelled)
         }
         #[cfg(not(feature = "usb"))]
         {
@@ -1224,6 +1242,10 @@ impl<S: OsMetadataSource> ProbeBackend for HostRig<S> {
         }
         #[cfg(feature = "usb")]
         {
+            let stopping = || {
+                self.cancelled
+                    .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
+            };
             #[cfg(all(target_os = "macos", not(test)))]
             let both = {
                 let observed = self.mac_observation.as_ref().ok_or_else(host_refusal)?;
@@ -1233,10 +1255,10 @@ impl<S: OsMetadataSource> ProbeBackend for HostRig<S> {
                     .ok_or_else(host_refusal)?;
                 let rig = line6_devices::device_lock::DeviceLock::acquire()
                     .map_err(|error| error.to_string())?;
-                crate::live_families::read_both_on(path, address, &rig)?
+                crate::live_families::read_both_on(path, address, &rig, stopping)?
             };
             #[cfg(not(all(target_os = "macos", not(test))))]
-            let both = crate::live_families::read_both()?;
+            let both = crate::live_families::read_both(stopping)?;
             self.firmware_notice = both.firmware_notice;
             if let Some(notice) = both.firmware_notice {
                 return Err(notice.message());

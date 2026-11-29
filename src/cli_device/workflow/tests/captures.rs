@@ -511,3 +511,113 @@ fn backup_log_records_a_typed_outcome_without_tone_path_or_unit_values() {
             .any(|row| row["category"] == "checked_release" && row["success"] == true)
     );
 }
+
+#[test]
+fn full_variax_backup_keeps_verified_program_bytes_when_a_later_checksum_fails() {
+    use variax::span_read::{BUFFER_WORDS, PresetSpan};
+
+    let root = tempfile::tempdir().unwrap();
+    let original = variax::Preset::new(0, 0).unwrap();
+    let next = variax::Preset::new(0, 1).unwrap();
+    let mut sweep = vec![
+        variax_identity(),
+        (vec![0xf0, 0, 1, 0x0c, 3, 0x23, 1, 0xf7], None),
+        (VariaxRequest::SessionOn.bytes(), None),
+    ];
+    sweep.extend(metadata_pair(b"004"));
+    for (preset, tag, corrupt) in [(original, b"004", false), (next, b"003", true)] {
+        sweep.push((VariaxRequest::Program(preset).bytes(), None));
+        sweep.extend(metadata_pair(tag));
+        for start in (0..BUFFER_WORDS).step_by(32) {
+            let count = (BUFFER_WORDS - start).min(32);
+            let span = PresetSpan::new(start, count).unwrap();
+            let mut reply = vec![0xf0, 0, 1, 0x0c, 7, 4, 0x3c];
+            for index in start..start + count {
+                let value = u32::from(corrupt && index == BUFFER_WORDS - 1);
+                reply.extend(crate::encode_word(value).unwrap());
+            }
+            reply.push(0xf7);
+            sweep.push((span.bytes(), Some(reply)));
+        }
+    }
+    sweep.push((VariaxRequest::Program(original).bytes(), None));
+    sweep.extend(metadata_pair(b"004"));
+    sweep.extend([
+        (VariaxRequest::SessionOff.bytes(), None),
+        (vec![0xf0, 0, 1, 0x0c, 3, 0x23, 0, 0xf7], None),
+    ]);
+
+    let backend = CaptureBackend::new(vec![
+        pod(vec![pod_identity()]),
+        guitar(vec![variax_identity()]),
+        guitar(sweep),
+    ]);
+    let report = run_command(
+        W::DeviceBackup,
+        &[
+            "variax",
+            "--full",
+            "--yes",
+            "--output",
+            root.path().to_str().unwrap(),
+        ],
+        &backend,
+        fixture,
+    );
+    backend.assert_finished(3);
+    assert!(report.error.is_some());
+    let row = &report.units[0];
+    assert_eq!(row.state, State::Incomplete);
+    assert!(
+        row.detail
+            .as_ref()
+            .unwrap()
+            .contains("Firmware checksum mismatch")
+    );
+    assert!(
+        row.detail
+            .as_ref()
+            .unwrap()
+            .contains("A read afterwards matched the original.")
+    );
+    let capture = row.backup.as_ref().unwrap();
+    assert!(!capture.complete);
+    assert_eq!(capture.captured_entries, 1);
+    let name = capture.path.file_name().unwrap().to_str().unwrap();
+    assert!(name.starts_with("variax-full-library-") && name.ends_with("-INCOMPLETE"));
+    let program = "programs/04-Custom_1-1.bin";
+    assert_eq!(
+        std::fs::read(capture.path.join(program)).unwrap(),
+        vec![0; 3276]
+    );
+    assert!(
+        verified_manifest_entries(&capture.path)
+            .unwrap()
+            .contains(&program.to_owned())
+    );
+    assert!(!capture.path.join("programs/03-Custom_1-2.bin").exists());
+    assert!(report.render(false).unwrap().contains("Partial backup"));
+}
+
+#[test]
+fn full_variax_backup_requires_its_settings_gate_and_a_supported_family() {
+    let result = admitted_checked(
+        &Action::FullBackup,
+        |gate| {
+            if gate == Gate::CurrentSettingsRead {
+                Err("The current-settings gate is locked.".into())
+            } else {
+                Ok(())
+            }
+        },
+        || panic!("opened a link behind the current-settings gate"),
+    );
+    assert!(result.unwrap_err().contains("current-settings gate"));
+    assert!(
+        parse(
+            W::DeviceBackup,
+            &["podxt", "--full", "--output", "capture"].map(OsString::from),
+        )
+        .is_err()
+    );
+}

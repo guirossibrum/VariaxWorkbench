@@ -20,6 +20,7 @@ mod native;
 ))]
 mod workflow;
 
+mod check;
 mod podxt_edit;
 pub use podxt_edit::print_podxt_edit_help;
 mod variax_live;
@@ -36,11 +37,16 @@ enum Action {
     Store(podxt::Location, PathBuf),
     RecallVariax(variax::Preset),
     RecallLinked(podxt::Location),
+    FullBackup,
 }
 
 impl Action {
     fn is_variax_recall(&self) -> bool {
         matches!(self, Self::RecallVariax(_) | Self::RecallLinked(_))
+    }
+
+    const fn is_backup(&self) -> bool {
+        matches!(self, Self::Backup | Self::FullBackup)
     }
 }
 
@@ -141,7 +147,6 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
         confirm: false,
         output: None,
     };
-    let action = &request.action;
     let mut args = args.iter().map(|arg| {
         arg.to_str()
             .ok_or("Device arguments must be valid Unicode.")
@@ -152,8 +157,11 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
                 request.confirm = true;
             }
             "--json" if !request.json => request.json = true,
-            "--yes" if *action != Action::List && !request.yes => request.yes = true,
-            "--output" if *action == Action::Backup && request.output.is_none() => {
+            "--yes" if request.action != Action::List && !request.yes => request.yes = true,
+            "--full" if request.action == Action::Backup => {
+                request.action = Action::FullBackup;
+            }
+            "--output" if request.action.is_backup() && request.output.is_none() => {
                 let root = args
                     .next()
                     .transpose()?
@@ -161,7 +169,7 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
                     .ok_or_else(usage)?;
                 request.output = Some(root.into());
             }
-            "--unit" if *action != Action::List && request.unit.is_none() => {
+            "--unit" if request.action != Action::List && request.unit.is_none() => {
                 let id = args
                     .next()
                     .transpose()?
@@ -170,7 +178,7 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
                 request.unit = Some(id.into());
             }
             family
-                if *action != Action::List
+                if request.action != Action::List
                     && request.family.is_none()
                     && !family.starts_with('-') =>
             {
@@ -182,12 +190,14 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
             _ => return Err(usage()),
         }
     }
-    if matches!(action, Action::ReadCurrent | Action::Backup)
+    if (matches!(request.action, Action::ReadCurrent) || request.action.is_backup())
         && !matches!(
             request.family,
             Some(DeviceFamily::VariaxWorkbench | DeviceFamily::PodXt)
         )
-        || *action == Action::Backup && request.output.is_none()
+        || request.action.is_backup() && request.output.is_none()
+        || request.action == Action::FullBackup
+            && request.family != Some(DeviceFamily::VariaxWorkbench)
     {
         return Err(usage());
     }
@@ -590,12 +600,37 @@ pub fn print_store_help() {
     );
 }
 
+pub fn print_check_help() {
+    println!(
+        "Respond yes separately to each offered step. Enter defaults to No. Ctrl+C stops the check and allows checked release. Use --report to print the sanitized steps 1–2 report or --save-report FILE to save a new copy."
+    );
+}
+
+pub fn print_backup_help() {
+    print_help_notes();
+    println!(
+        "Use --full with variax on Linux to read all program bytes in addition to the library metadata. Variax backups change presets and attempt to switch back."
+    );
+}
+
 pub fn print_help_notes() {
     println!("{CONSENT}\nPress Ctrl+C to stop and allow checked release.");
 }
 
 pub fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), String> {
-    let request = parse(command, args)?;
+    let request = if command == WorkbenchCommand::DeviceCheck {
+        #[cfg(test)]
+        return Err("Test builds require an injected Device Check session.".into());
+        #[cfg(not(test))]
+        {
+            let _guard = crate::session_log::start(crate::session_log::default_data_root());
+            let trace =
+                crate::session_log::Operation::begin(crate::session_log::Endpoint::Workbench);
+            return check::run(args, &trace);
+        }
+    } else {
+        parse(command, args)?
+    };
     let _guard = crate::session_log::start(crate::session_log::default_data_root());
     let trace = crate::session_log::Operation::begin(crate::session_log::Endpoint::Workbench);
     let report = match &request.action {

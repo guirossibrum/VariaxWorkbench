@@ -1,0 +1,171 @@
+use super::*;
+use crate::{
+    PresetMetadata,
+    device_probe::{BackendCalls, OsMetadataSource, ProbeMode, ReadPass, Scenario, SimulatedRig},
+    identity_stage::{IdentifyError, IdentifyStop, IdentityFailure, IdentityPair},
+    session_log::{Endpoint, SessionLog, Severity},
+};
+use std::cell::Cell;
+
+struct FakeRig {
+    rig: SimulatedRig,
+    refuse: Option<Stage>,
+    cancelled: Option<Stage>,
+    stop: std::rc::Rc<Cell<bool>>,
+}
+
+impl ProbeBackend for FakeRig {
+    fn mode(&self) -> ProbeMode {
+        ProbeMode::ThisComputer
+    }
+
+    fn can_run(&self, _: Stage) -> bool {
+        true
+    }
+
+    fn os_metadata(&mut self) -> &dyn OsMetadataSource {
+        self.rig.os_metadata()
+    }
+
+    fn identify(&mut self) -> Result<IdentityPair, IdentifyError> {
+        if self.refuse == Some(Stage::Identification) {
+            return Err(IdentifyError::Failed(IdentifyStop {
+                failure: IdentityFailure::AccessDenied,
+                cleanup: None,
+                cleanup_ran: false,
+                release_failed: false,
+                reattach_failed: false,
+                bridge: None,
+                guitar: None,
+                firmware_notice: None,
+            }));
+        }
+        let result = self.rig.identify();
+        // The scripted identity transport has finished release before the
+        // CLI sees this interruption and considers asking about step 3.
+        self.stop.set(self.cancelled == Some(Stage::Identification));
+        result
+    }
+
+    fn read_settings(&mut self, pass: ReadPass) -> Result<PresetMetadata, String> {
+        if self.refuse == Some(Stage::SettingsRead) {
+            return Err("The Variax settings connection refused the open.".into());
+        }
+        self.rig.read_settings(pass)
+    }
+}
+
+fn replay(
+    answers: &[u8],
+    refuse: Option<Stage>,
+    cancelled: Option<Stage>,
+    trace: &Trace,
+) -> (Result<(), String>, String, ProbeSession<FakeRig>) {
+    let stopped = std::rc::Rc::new(Cell::new(false));
+    let mut session = ProbeSession::new(FakeRig {
+        rig: SimulatedRig::new(if refuse == Some(Stage::UsbRecognition) {
+            Scenario::NothingConnected
+        } else {
+            Scenario::Connected
+        }),
+        refuse,
+        cancelled,
+        stop: stopped.clone(),
+    });
+    let mut terminal = Vec::new();
+    let mut input = answers;
+    let result = guide(&mut session, trace, &mut input, &mut terminal, || {
+        stopped.get()
+    });
+    (result, String::from_utf8(terminal).unwrap(), session)
+}
+
+#[test]
+fn each_pass_offers_one_separate_consent_and_logs_the_completed_stage() {
+    let root = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(root.path().into()), Severity::Trace);
+    let trace = Trace::with_log(&log, Endpoint::Workbench);
+    let (result, terminal, session) = replay(b"y\nYES\nyes\ny\n", None, None, &trace);
+    result.unwrap();
+    assert_eq!(terminal.matches("[y/N]").count(), 3);
+    for stage in &Stage::LADDER[..3] {
+        assert_eq!(session.status(*stage), StageStatus::Passed);
+    }
+    assert_eq!(session.status(Stage::ChangeCheck), StageStatus::NotRun);
+    assert_eq!(
+        session.backend().rig.calls(),
+        BackendCalls {
+            os_reads: 1,
+            identity_requests: 1,
+            settings_reads: 1,
+        }
+    );
+    assert!(terminal.find("Step 1 passed").unwrap() < terminal.find("Step 2 –").unwrap());
+    assert!(terminal.find("Step 2 passed").unwrap() < terminal.find("Step 3 –").unwrap());
+    drop(guard);
+    let log = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let results: Vec<_> = log
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|row| row["category"] == "device_check_stage" && row["phase"] == "completed")
+        .collect();
+    assert_eq!(results.len(), 3, "{log}");
+    assert!(results.iter().all(|row| row["status"] == "passed"), "{log}");
+    assert!(!log.contains("SIMULATED") && !log.contains("1-2"));
+}
+
+#[test]
+fn refusal_at_any_step_stops_before_the_next_consent() {
+    for stage in &Stage::LADDER[..3] {
+        let (result, terminal, session) = replay(
+            b"yes\nyes\nyes\n",
+            Some(*stage),
+            None,
+            &Trace::begin(Endpoint::Workbench),
+        );
+        assert_eq!(
+            result.unwrap_err(),
+            format!("Device Check stopped at step {}.", stage.number())
+        );
+        assert_eq!(
+            terminal.matches("[y/N]").count(),
+            usize::from(stage.number())
+        );
+        assert_eq!(session.status(*stage), StageStatus::Stopped);
+        assert_eq!(session.status(stage.next().unwrap()), StageStatus::NotRun);
+        if *stage == Stage::Identification {
+            assert_eq!(session.backend().rig.identity_calls(), 0);
+            if cfg!(target_os = "linux") {
+                assert!(terminal.contains("not detached") && terminal.contains("not sent"));
+            }
+        }
+    }
+}
+
+#[test]
+fn enter_explicit_no_and_end_of_input_all_decline_the_pending_step() {
+    for answers in [b"yes\n\n".as_slice(), b"yes\nno\nyes\n", b"yes\n"] {
+        let (result, terminal, session) =
+            replay(answers, None, None, &Trace::begin(Endpoint::Workbench));
+        assert_eq!(result.unwrap_err(), "Device Check stopped at step 2.");
+        assert_eq!(terminal.matches("[y/N]").count(), 2);
+        assert!(terminal.contains("You chose No."));
+        assert_eq!(session.backend().rig.identity_calls(), 0);
+        assert_eq!(session.backend().rig.calls().settings_reads, 0);
+    }
+}
+
+#[test]
+fn cancellation_after_the_identity_exchange_does_not_offer_or_read_settings() {
+    let (result, terminal, session) = replay(
+        b"yes\nyes\nyes\n",
+        None,
+        Some(Stage::Identification),
+        &Trace::begin(Endpoint::Workbench),
+    );
+    assert_eq!(result.unwrap_err(), "Device Check cancelled.");
+    assert_eq!(terminal.matches("[y/N]").count(), 2);
+    assert_eq!(session.status(Stage::Identification), StageStatus::Passed);
+    assert_eq!(session.backend().rig.calls().settings_reads, 0);
+}

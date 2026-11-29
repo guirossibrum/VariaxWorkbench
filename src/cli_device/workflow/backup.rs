@@ -28,9 +28,11 @@ pub(super) fn run<B: Backend>(
     location: &Location,
     profile: ProductProfile,
     trace: &Trace,
-    root: &Path,
+    request: &Request,
     row: &mut UnitReport,
 ) -> Result<(), Failure> {
+    let root = request.output.as_deref().expect("parsed backup output");
+    let full = request.action == Action::FullBackup;
     let which = which(Some(profile.family()));
     let stopping = || backend.stopping();
     let refused = RefCell::new(None);
@@ -47,11 +49,20 @@ pub(super) fn run<B: Backend>(
         identity: &identity,
         cleanup_failed: &cleanup_failed,
     };
-    let mut folder = library_backup::begin_capture(which, root).map_err(Failure::refused)?;
+    let mut folder = if full {
+        library_backup::begin_full_variax_capture(root)
+    } else {
+        library_backup::begin_capture(which, root)
+    }
+    .map_err(Failure::refused)?;
     let mut captured = None;
     let mut read = |folder: &mut files::BackupFolder| {
         backend.with_link(lease, location, profile, trace, |link| {
             let result = match which {
+                Which::Variax if full => {
+                    library_backup::read_full_variax_on(link, folder, stopping, |_| {})
+                        .map(|library| Capture::FullVariax(Box::new(library)))
+                }
                 Which::Variax => library_backup::read_variax_on(link, folder, &checks, |_| {})
                     .map(|library| Capture::Variax(Box::new(library))),
                 Which::Podxt => library_backup::read_podxt_library(link, folder, &checks, |_| {})
@@ -68,7 +79,10 @@ pub(super) fn run<B: Backend>(
                         detail,
                     }
                 } else if stopping() {
-                    Failure::cancelled()
+                    Failure {
+                        state: State::Cancelled,
+                        detail,
+                    }
                 } else {
                     refused
                         .borrow_mut()
@@ -80,6 +94,7 @@ pub(super) fn run<B: Backend>(
     };
     let mut outcome = read(&mut folder);
     if which == Which::Variax
+        && !full
         && !stopping()
         && let Err(error) = &outcome
         && error.state == State::Incomplete
@@ -159,6 +174,7 @@ pub(super) fn run<B: Backend>(
 
 enum Capture {
     Variax(Box<variax::Library>),
+    FullVariax(Box<variax::backup::FullLibrary>),
     Podxt(podxt::Library, String),
 }
 
@@ -166,17 +182,23 @@ impl Capture {
     fn count(&self) -> usize {
         match self {
             Self::Variax(library) => library.presets.len(),
+            Self::FullVariax(library) => library.programs_read(),
             Self::Podxt(library, _) => library.entries.len(),
         }
     }
 
     fn cleanup_failed(&self) -> bool {
-        matches!(self, Self::Variax(library) if library.release_error.is_some())
+        match self {
+            Self::Variax(library) => library.release_error.is_some(),
+            Self::FullVariax(library) => library.settings.release_error.is_some(),
+            Self::Podxt(_, _) => false,
+        }
     }
 
     fn complete(&self) -> bool {
         match self {
             Self::Variax(library) => library.stopped.is_none(),
+            Self::FullVariax(library) => library.complete(),
             Self::Podxt(library, _) => library.stopped.is_none(),
         }
     }
@@ -184,6 +206,7 @@ impl Capture {
     fn summary(&self) -> String {
         match self {
             Self::Variax(library) => library_backup::variax_summary(library),
+            Self::FullVariax(library) => library_backup::full_variax_summary(library),
             Self::Podxt(library, packs) => library_backup::podxt_summary(library, packs),
         }
     }
@@ -191,6 +214,7 @@ impl Capture {
     fn save(&self, folder: &mut files::BackupFolder) -> Result<(), String> {
         match self {
             Self::Variax(library) => files::save_variax_library(folder, library),
+            Self::FullVariax(library) => library.save(folder),
             Self::Podxt(library, _) => files::save_podxt_library(folder, library),
         }
     }
@@ -199,6 +223,10 @@ impl Capture {
         match self {
             Self::Variax(library) => Ok(Evidence::from_identity(
                 &library.identified.identity,
+                Family::Variax,
+            )),
+            Self::FullVariax(library) => Ok(Evidence::from_identity(
+                &library.settings.identified.identity,
                 Family::Variax,
             )),
             Self::Podxt(library, _) => Identity::parse(&library.identity_reply)
@@ -215,6 +243,13 @@ impl Capture {
                 BackupSource::DeviceCheck,
                 now,
                 library_backup::backup_identity(library, location.path.clone()),
+            )
+            .map(|_| ()),
+            Self::FullVariax(library) => CompletedVariaxBackup::verify(
+                path.to_owned(),
+                BackupSource::FullBackup,
+                now,
+                library_backup::backup_identity(&library.settings, location.path.clone()),
             )
             .map(|_| ()),
             Self::Podxt(_, _) => {

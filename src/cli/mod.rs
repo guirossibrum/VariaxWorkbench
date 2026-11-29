@@ -109,7 +109,9 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 W::DeviceRecallVariax | W::DeviceRecallLinked => {
                     variax_workbench::cli_device::print_variax_recall_help(command);
                 }
-                W::DeviceStatus | W::DeviceReadCurrent | W::DeviceBackup => {
+                W::DeviceCheck => variax_workbench::cli_device::print_check_help(),
+                W::DeviceBackup => variax_workbench::cli_device::print_backup_help(),
+                W::DeviceStatus | W::DeviceReadCurrent => {
                     variax_workbench::cli_device::print_help_notes();
                 }
                 W::DevicePodxtStage | W::DevicePodxtEdit => {
@@ -186,6 +188,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 W::DeviceList
                 | W::DeviceStatus
                 | W::DeviceReadCurrent
+                | W::DeviceCheck
                 | W::DeviceBackup
                 | W::DeviceRecall
                 | W::DeviceStore

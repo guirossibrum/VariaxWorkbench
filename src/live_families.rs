@@ -75,28 +75,26 @@ pub struct BothReads {
 }
 
 #[cfg(any(test, not(target_os = "macos")))]
-pub fn read_both() -> Result<BothReads, String> {
-    hardware_gates::run_if_unlocked(Gate::DeviceCheckCurrentSettingsRead, read_both_gated)
-}
-
-#[cfg(any(test, not(target_os = "macos")))]
-fn read_both_gated() -> Result<BothReads, String> {
-    hardware_gates::run_if_unlocked(Gate::IdentityRequest, || {
-        hardware_gates::run_if_unlocked(Gate::OsDiscovery, read_both_supported)
+pub(crate) fn read_both(stopping: impl Fn() -> bool) -> Result<BothReads, String> {
+    hardware_gates::run_if_unlocked(Gate::DeviceCheckCurrentSettingsRead, || {
+        hardware_gates::run_if_unlocked(Gate::IdentityRequest, || {
+            hardware_gates::run_if_unlocked(Gate::OsDiscovery, || read_both_supported(stopping))
+        })
     })
 }
 
 #[cfg(any(test, not(target_os = "macos")))]
-fn read_both_supported() -> Result<BothReads, String> {
+fn read_both_supported(stopping: impl Fn() -> bool) -> Result<BothReads, String> {
     #[cfg(any(test, not(target_os = "linux")))]
     {
+        let _ = stopping;
         Err("this build does not open a device for step 3; nothing was sent".into())
     }
     #[cfg(all(not(test), target_os = "linux"))]
     {
         let _rig =
             line6_devices::device_lock::DeviceLock::acquire().map_err(|error| error.to_string())?;
-        read_both_live(read_variax, read_podxt)
+        read_both_live(stopping, read_variax, read_podxt)
     }
 }
 
@@ -193,10 +191,7 @@ fn read_podxt() -> Result<(String, Option<FirmwareNotice>), String> {
     operation.observe_device(|| {
         let mut link = RawMidiLink::open_spec(PODXT_LIVE_MIDI)?;
         let result = read_podxt_on(&mut link);
-        // Preserve the legacy Linux result, which did not report close errors
-        // to Device Check. The checked close itself reports its observation.
-        let _ = link.finish();
-        result
+        after_release(result, link.finish().map_err(|error| error.to_string()))
     })
 }
 
@@ -234,11 +229,20 @@ pub(crate) fn read_podxt_current(
 
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 fn read_both_live(
+    stopping: impl Fn() -> bool,
     read_variax: impl FnOnce() -> Result<(PresetMetadata, String), String>,
     read_podxt: impl FnOnce() -> Result<(String, Option<FirmwareNotice>), String>,
 ) -> Result<BothReads, String> {
+    if stopping() {
+        return Err("Device Check cancelled before opening the Variax connection.".into());
+    }
     let (metadata, variax) =
         read_variax().map_err(|error| format!("Variax read stopped: {error}"))?;
+    if stopping() {
+        return Err(format!(
+            "{variax} Device Check cancelled before opening the PODxt Live connection."
+        ));
+    }
     let (podxt, firmware_notice) =
         read_podxt().map_err(|error| format!("{variax} PODxt Live read stopped: {error}"))?;
     Ok(BothReads {
@@ -255,6 +259,7 @@ pub(crate) fn read_both_on(
     path: &str,
     address: u8,
     rig: &line6_devices::device_lock::DeviceLock,
+    stopping: impl Fn() -> bool,
 ) -> Result<BothReads, String> {
     use line6_devices::transport::usb::macos::PODXT_MIDI;
 
@@ -265,6 +270,7 @@ pub(crate) fn read_both_on(
         hardware_gates::run_if_unlocked(Gate::IdentityRequest, || {
             hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
                 read_both_live(
+                    stopping,
                     || {
                         let operation = settings_operation(Endpoint::Variax);
                         operation.observe_device(|| {
@@ -324,6 +330,7 @@ mod tests {
     #[test]
     fn failed_variax_cleanup_stops_before_podxt_open() {
         let result = read_both_live(
+            || false,
             || after_release(Err("read failed".into()), Err("release failed".into())),
             || panic!("the PODxt interface must stay closed"),
         );
@@ -334,8 +341,28 @@ mod tests {
     }
 
     #[test]
+    fn cancellation_after_checked_variax_release_skips_the_podxt_open() {
+        let stopped = std::cell::Cell::new(false);
+        let result = read_both_live(
+            || stopped.get(),
+            || {
+                let capture = crate::device_probe::synthetic_metadata(0);
+                let metadata = PresetMetadata::from_bytes(capture)?;
+                stopped.set(true);
+                after_release(Ok((metadata, "Fake Variax read.".into())), Ok(()))
+            },
+            || panic!("the PODxt interface must stay closed"),
+        );
+        assert!(
+            result
+                .unwrap_err()
+                .contains("cancelled before opening the PODxt Live")
+        );
+    }
+
+    #[test]
     fn a_test_build_does_not_open_either_device() {
-        let error = read_both().unwrap_err();
+        let error = read_both(|| false).unwrap_err();
         assert!(error.contains("nothing was sent"), "{error}");
     }
 }

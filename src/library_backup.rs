@@ -81,12 +81,9 @@ fn backup_full_variax(
     root: &Path,
     attachment: (&str, u8),
     cancelled: &std::sync::atomic::AtomicBool,
-    mut progress: impl FnMut(&str),
+    progress: impl FnMut(&str),
 ) -> Result<BackupResult, String> {
-    use line6_devices::backup::BackupFolder;
     use line6_devices::device_lock::DeviceLock;
-    use line6_devices::family::variax::backup::read_full_library;
-    use line6_devices::session::Session;
     use std::sync::atomic::Ordering;
 
     let stopping = || cancelled.load(Ordering::Relaxed);
@@ -94,9 +91,7 @@ fn backup_full_variax(
         return Err("Full backup cancelled before opening the guitar.".into());
     }
     let rig = DeviceLock::acquire().map_err(|error| error.to_string())?;
-    let (stamp, when) = stamp();
-    let mut folder = BackupFolder::create(root, &format!("variax-full-library-{stamp}"))?;
-    folder.line(format!("Variax full program backup at {when}. The guitar changes presets. Nothing is stored on the guitar."));
+    let mut folder = begin_full_variax_capture(root)?;
     let mut link = match crate::usb::open_variax_bridge_borrowed(&rig, attachment) {
         Ok(link) => link,
         Err(error) => {
@@ -104,36 +99,18 @@ fn backup_full_variax(
             return Err(close_folder(folder, false, Err(error)).unwrap_err());
         }
     };
-    progress("Reading 60 programs in 2,100 chunks. The guitar will change presets.");
-    let mut count = 0;
-    let (read, cleanup) = {
-        let mut session = Session::new(&mut link, &BackupPolicy, &mut folder);
-        session.log_packets = false;
-        let read = read_full_library(&rig, &mut session, stopping, |stored| {
-            count += 1;
-            progress(&format!(
-                "Full program {count} of 60 verified. {} {}.",
-                stored.preset.bank_name(),
-                stored.preset.slot() + 1
-            ));
-        });
-        let cleanup = session.link.finish();
-        session.note(match &cleanup {
-            Ok(()) => "interface 1 released and given back to the kernel driver".to_owned(),
-            Err(error) => format!("CLEANUP FAILED: {error}"),
-        });
-        (read, cleanup)
-    };
+    let read = read_full_variax_on(&mut link, &mut folder, stopping, progress);
+    let cleanup = link.finish();
+    folder.line(match &cleanup {
+        Ok(()) => "interface 1 released and given back to the kernel driver".to_owned(),
+        Err(error) => format!("CLEANUP FAILED: {error}"),
+    });
     drop(link);
     drop(rig);
     let mut complete = false;
     let mut identity = None;
     let mut result = read.and_then(|library| {
-        let text = format!(
-            "Full programs verified: {} of 60. {}",
-            library.programs_read(),
-            variax_summary(&library.settings)
-        );
+        let text = full_variax_summary(&library);
         library
             .save(&mut folder)
             .map_err(|error| format!("{text} Saving the backup failed: {error}"))?;
@@ -156,6 +133,48 @@ fn backup_full_variax(
     }
     close_variax_folder(folder, complete, result, identity, BackupSource::FullBackup)
         .map_err(|text| format!("Partial full backup. {text}"))
+}
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+pub(crate) fn begin_full_variax_capture(root: &Path) -> Result<BackupFolder, String> {
+    let (stamp, when) = stamp();
+    let mut folder = BackupFolder::create(root, &format!("variax-full-library-{stamp}"))?;
+    folder.line(format!("Variax full program backup at {when}. The guitar changes presets. Nothing is stored on the guitar."));
+    Ok(folder)
+}
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+pub(crate) fn read_full_variax_on(
+    link: &mut dyn Link,
+    folder: &mut BackupFolder,
+    stopping: impl Fn() -> bool,
+    mut progress: impl FnMut(&str),
+) -> Result<line6_devices::family::variax::backup::FullLibrary, String> {
+    use line6_devices::{family::variax::backup::read_full_library_in_session, session::Session};
+
+    progress("Reading 60 programs in 2,100 chunks. The guitar will change presets.");
+    let mut session = Session::new(link, &BackupPolicy, folder);
+    session.log_packets = false;
+    let mut count = 0;
+    read_full_library_in_session(&mut session, stopping, |stored| {
+        count += 1;
+        progress(&format!(
+            "Full program {count} of 60 verified. {} {}.",
+            stored.preset.bank_name(),
+            stored.preset.slot() + 1
+        ));
+    })
+}
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+pub(crate) fn full_variax_summary(
+    library: &line6_devices::family::variax::backup::FullLibrary,
+) -> String {
+    format!(
+        "Full programs verified: {} of 60. {}",
+        library.programs_read(),
+        variax_summary(&library.settings)
+    )
 }
 
 fn run_if_supported(
