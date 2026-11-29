@@ -15,6 +15,7 @@ pub struct Script {
     pub overrides: Vec<(StepId, Decision)>,
     /// Ask to stop while this step runs.
     pub stop_during: Option<StepId>,
+    pub stop_after: Option<StepId>,
     pub save_typing: SaveTyping,
     pub save_overrides: Vec<(StepId, SaveTyping)>,
     pub retry: Retry,
@@ -56,6 +57,7 @@ impl Script {
             default: Decision::Run,
             overrides: Vec::new(),
             stop_during: None,
+            stop_after: None,
             save_typing: SaveTyping::Exact,
             save_overrides: Vec::new(),
             retry: Retry::Skip,
@@ -192,6 +194,9 @@ impl Operator for Script {
     fn finished(&mut self, record: &StepRecord) -> ResultDecision {
         self.finished.retain(|(id, _)| *id != record.id);
         self.finished.push((record.id, record.outcome.clone()));
+        if self.stop_after == Some(record.id) && record.started.is_some() {
+            return ResultDecision::Stop;
+        }
         if self.repeat_once == Some(record.id) && record.can_repeat() {
             self.repeat_once = None;
             return ResultDecision::Repeat;

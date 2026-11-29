@@ -304,3 +304,191 @@ fn final_guard_refuses_to_upload_unsaved_edits_over_a_changed_saved_slot() {
             })
     }));
 }
+
+/// Follow only the cards used in the #277 owner procedure.
+fn owner_procedure(last: StepId) -> Script {
+    use crate::rig_check::runner::Decision;
+    let mut person = Script::run_all();
+    person.default = Decision::Skip;
+    person.stop_after = Some(last);
+    person.overrides = [
+        StepId(0, 1),
+        StepId(0, 2),
+        StepId(1, 1),
+        StepId(2, 1),
+        StepId(1, 2),
+        StepId(3, 1),
+        StepId(3, 3),
+        last,
+        RIG_GUARD,
+    ]
+    .into_iter()
+    .map(|id| (id, Decision::Run))
+    .collect();
+    person
+}
+
+fn report_step<'a>(report: &'a serde_json::Value, id: &str) -> &'a serde_json::Value {
+    report["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|step| step["id"] == id)
+        .unwrap()
+}
+
+fn has_line(lines: &serde_json::Value, text: &str) -> bool {
+    lines
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|line| line.as_str().unwrap().contains(text))
+}
+
+const READ_PROGRAM: &str = "OUT f0 00 01 0c 07 00 3c";
+const UPLOAD_BUFFER: &str = "OUT f0 00 01 0c 07 00 43";
+const STORE_PROGRAM: &str = "OUT f0 00 01 0c 07 00 61";
+
+#[test]
+fn owner_procedure_reports_unsaved_start_and_verified_working_buffer_upload() {
+    let rig = SimRig::shared(Faults::default());
+    let (start, library) = {
+        let mut model = rig.borrow_mut();
+        let index = flash_index(model.variax.selected.unwrap());
+        let saved = with_settings(&model.variax.stored[index], 0.25, 0, 0.0);
+        model.variax.stored[index] = saved;
+        model.variax.active = with_settings(&saved, 0.25, 1, -2.0);
+        (model.variax.active, model.variax.stored.clone())
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let (run, _) = run_on(
+        &mut PracticePort::new(rig.clone()),
+        &mut owner_procedure(StepId(3, 4)),
+        &mut NoReport,
+        RunData {
+            evidence_dir: Some(folder.path().into()),
+            ..RunData::default()
+        },
+    );
+    let plain = render_plain(&run, "practice fixture");
+    let json: serde_json::Value = serde_json::from_str(json_block(&plain).unwrap()).unwrap();
+    assert_eq!(json["stopped_at"], "3.4");
+    let capture = report_step(&json, "3.3");
+    assert_eq!(capture["outcome"], "passed");
+    assert_eq!(
+        std::fs::read(folder.path().join("variax-start/program.bin")).unwrap(),
+        pack(&start)
+    );
+    let backup = report_step(&json, "3.4");
+    assert_eq!(backup["outcome"], "passed");
+    assert!(run.step(StepId(3, 4)).comparisons.iter().any(|diff| {
+        diff.severity == Severity::Report
+            && diff.summary.contains("starting buffer (unsaved changes)")
+    }));
+    assert!(has_line(
+        &backup["technical"],
+        "changed settings: save_tone_position, trim"
+    ));
+    assert!(has_line(&backup["results"], "Back on the saved"));
+    let guard = report_step(&json, "6.2");
+    assert_eq!(guard["outcome"], "passed", "{}", run.rig_state);
+    assert!(has_line(
+        &guard["results"],
+        "restored with your unsaved edits"
+    ));
+    let messages = &run.step(RIG_GUARD).messages;
+    let upload = messages
+        .iter()
+        .position(|line| line.contains(UPLOAD_BUFFER))
+        .unwrap();
+    assert_eq!(
+        messages[..upload]
+            .iter()
+            .filter(|line| line.contains(READ_PROGRAM))
+            .count(),
+        70
+    );
+    assert_eq!(
+        messages[upload + 1..]
+            .iter()
+            .filter(|line| line.contains(READ_PROGRAM))
+            .count(),
+        35
+    );
+    assert!(!plain.contains(STORE_PROGRAM));
+    let model = rig.borrow();
+    assert_eq!(model.variax.working_uploads, 1);
+    assert_eq!(model.variax.active, start);
+    assert_eq!(model.variax.stored, library);
+    assert_eq!(model.variax.stores, 0);
+    assert_eq!(model.podxt.stores, 0);
+}
+
+#[test]
+fn owner_procedure_reports_post_sweep_checksum_pass_or_stop_at_final_guard() {
+    for corrupt in [false, true] {
+        let rig = SimRig::shared(Faults::default());
+        let moved = {
+            let mut model = rig.borrow_mut();
+            model.variax.active = with_settings(&model.variax.active, 0.0, 0, 0.0);
+            let mut moved = with_settings(&model.variax.active, 1.0, 0, 0.0);
+            assert_ne!(moved[CHECKSUM_WORD], model.variax.active[CHECKSUM_WORD]);
+            if corrupt {
+                moved[CHECKSUM_WORD] = model.variax.active[CHECKSUM_WORD];
+            }
+            moved
+        };
+        let source = rig.clone();
+        let mut person = owner_procedure(StepId(7, 2));
+        person.on_card = Some(Box::new(move |id| {
+            if id == RIG_GUARD {
+                // The Practice sweep emits CCs. Supply the sampled buffer separately.
+                source.borrow_mut().variax.active = moved;
+            }
+        }));
+        let (run, _) = run_on(
+            &mut PracticePort::new(rig.clone()),
+            &mut person,
+            &mut NoReport,
+            RunData::default(),
+        );
+        let plain = render_plain(&run, "practice fixture");
+        let json: serde_json::Value = serde_json::from_str(json_block(&plain).unwrap()).unwrap();
+        assert_eq!(json["stopped_at"], "7.2");
+        let capture = report_step(&json, "3.3");
+        assert_eq!(capture["outcome"], "passed");
+        assert!(has_line(&capture["results"], "checksum OK"));
+        let sweep = report_step(&json, "7.2");
+        assert_eq!(sweep["outcome"], "passed");
+        assert!(has_line(&sweep["results"], "tone (CC 79) range 0-127"));
+        assert!(
+            !run.step(StepId(7, 2))
+                .messages
+                .iter()
+                .any(|line| line.contains(READ_PROGRAM))
+        );
+
+        let guard = report_step(&json, "6.2");
+        let (outcome, severity, detail) = if corrupt {
+            (
+                "failed",
+                Severity::Stop,
+                "actual firmware checksum is invalid",
+            )
+        } else {
+            (
+                "passed",
+                Severity::Info,
+                "live tone position and dependent checksum",
+            )
+        };
+        assert_eq!(guard["outcome"], outcome, "{}", run.rig_state);
+        assert_eq!(run.step(RIG_GUARD).comparisons[0].severity, severity);
+        assert!(has_line(&guard["technical"], detail));
+        assert!(has_line(&guard["technical"], "word 1091 ("));
+        assert!(!plain.contains(UPLOAD_BUFFER));
+        assert!(!plain.contains(STORE_PROGRAM));
+        assert_eq!(rig.borrow().variax.stores, 0);
+        assert_eq!(rig.borrow().podxt.stores, 0);
+    }
+}
