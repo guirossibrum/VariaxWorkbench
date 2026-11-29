@@ -1178,20 +1178,27 @@ fn read_on_companion(
     #[cfg(test)]
     let route = attachment.route_class();
     let trace = trace.clone();
+    let recovery = Arc::clone(companion);
+    let key = attachment.key.clone();
     let submitted = companion.submit(
         &attachment.key.attachment,
         Some(&attachment.key),
         Operation::Follow,
         Arc::clone(stop),
+        Some(trace.clone()),
         move |rig, _, cancelled| {
             trace.observe_device(|| {
+                let mut checked_ready = || {
+                    ready();
+                    recovery.record_checked_follow(&key, &trace);
+                };
                 #[cfg(not(test))]
                 let result = follow_on_rig(
                     rig,
                     &request,
                     cancelled,
                     &continuous,
-                    &mut ready,
+                    &mut checked_ready,
                     &mut publish,
                 );
                 #[cfg(test)]
@@ -1201,7 +1208,7 @@ fn read_on_companion(
                     route,
                     cancelled,
                     &continuous,
-                    &mut ready,
+                    &mut checked_ready,
                     &mut publish,
                 );
                 result

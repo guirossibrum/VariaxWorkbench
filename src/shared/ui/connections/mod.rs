@@ -193,10 +193,14 @@ impl Connections {
         if row.status == Status::Disconnected {
             return;
         }
-        row.presence_uncertain = false;
-        // A positive snapshot can repeat during an active read or after it
-        // finishes. Only loss of verification should invalidate that state.
+        let was_uncertain = std::mem::take(&mut row.presence_uncertain);
+        // Repeated verification preserves current progress. A linked
+        // guitar's old failure does not describe a reverified connection.
+        let stale_linked_failure = was_uncertain
+            && row.device.upstream.is_some()
+            && matches!(row.status, Status::Failed(_));
         if matches!(verification, Verification::Verified)
+            && !stale_linked_failure
             && matches!(
                 row.status,
                 Status::Waiting

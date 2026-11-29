@@ -771,3 +771,38 @@ fn visible_connection_cards_record_status_changes_and_keep_details_private() {
     assert_eq!(records[3]["done"], 8);
     assert_eq!(records[4]["severity"], "INFO");
 }
+
+#[test]
+fn guitar_reverification_keeps_current_progress_and_clears_a_stale_failure() {
+    for fail_during_uncertainty in [false, true] {
+        let mut connections = Connections::default();
+        connections.arrived(POD, pod());
+        connections.verified(POD, Verification::Verified);
+        connections.arrived(GUITAR, guitar(Some(POD)));
+        connections.verified(GUITAR, Verification::Verified);
+        let read = started(&mut connections, GUITAR, 60);
+        if fail_during_uncertainty {
+            connections.presence_uncertain(GUITAR);
+        }
+        connections.finished(read, Err("old guitar download failure".into()));
+        if !fail_during_uncertainty {
+            // A repeated positive snapshot alone does not dismiss a current failure.
+            connections.verified(GUITAR, Verification::Verified);
+            assert!(matches!(status(&connections, GUITAR), Status::Failed(_)));
+            connections.presence_uncertain(GUITAR);
+        }
+        connections.verified(GUITAR, Verification::Verified);
+        assert_eq!(status(&connections, GUITAR), &Status::Connected);
+        assert!(!connections.accept_retry(GUITAR));
+
+        assert!(connections.request_download(GUITAR));
+        connections.presence_uncertain(GUITAR);
+        connections.verified(GUITAR, Verification::Verified);
+        assert_eq!(status(&connections, GUITAR), &Status::Waiting);
+        let read = started(&mut connections, GUITAR, 60);
+        connections.finished(read, Ok(()));
+        connections.presence_uncertain(GUITAR);
+        connections.verified(GUITAR, Verification::Verified);
+        assert!(connections.is_complete(GUITAR));
+    }
+}

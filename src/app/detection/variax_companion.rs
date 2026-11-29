@@ -8,14 +8,31 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver},
     },
-    time::Duration,
+    time::{Duration, Instant},
+};
+use variax_workbench::session_log::{
+    ConnectionOutcome, ConnectionReason, ConnectionRoute, ConnectionStage, Endpoint,
+    Operation as TraceOperation, RouteResource, RouteUse, TimedCheckOutcome, TimedCheckPurpose,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::editor) enum Operation {
     Identity,
+    TimedCheck(TimedCheckPurpose),
     Follow,
     Sweep,
+}
+
+impl Operation {
+    fn is_identity(self) -> bool {
+        matches!(self, Self::Identity | Self::TimedCheck(_))
+    }
+
+    fn record_skip(self, trace: &TraceOperation, route: ConnectionRoute, reason: ConnectionReason) {
+        if let Self::TimedCheck(purpose) = self {
+            trace.timed_check(route, purpose, TimedCheckOutcome::Skipped { reason }, None);
+        }
+    }
 }
 
 /// An operation reports checked-release failure separately from its result.
@@ -35,13 +52,30 @@ type Run = Box<dyn FnOnce(&DeviceLock, &AtomicBool, &dyn Fn() -> bool) -> Public
 
 struct Job {
     operation: Operation,
+    trace: Option<TraceOperation>,
+    queued_at: Instant,
     guitar: Option<DeviceKey>,
     stop: Arc<AtomicBool>,
     run: Run,
 }
 
+impl Job {
+    fn cancel_wait(&self, route: ConnectionRoute, reason: ConnectionReason) {
+        if let Some(trace) = &self.trace {
+            trace.route_use(
+                route,
+                RouteResource::NativeLink,
+                RouteUse::not_acquired(reason, self.queued_at.elapsed()),
+                None,
+            );
+            self.operation.record_skip(trace, route, reason);
+        }
+    }
+}
+
 struct Active {
     operation: Operation,
+    trace: Option<TraceOperation>,
     guitar: Option<DeviceKey>,
     stop: Arc<AtomicBool>,
 }
@@ -55,6 +89,8 @@ struct State {
     stopping: bool,
     failed: bool,
     active: Option<Active>,
+    interrupted_follow: Option<(DeviceKey, TraceOperation)>,
+    last_guitar_release: Option<Instant>,
     queue: VecDeque<Job>,
 }
 
@@ -99,10 +135,23 @@ impl Dispatch {
     }
 
     fn replace_guitar(state: &mut State, guitar: Option<DeviceKey>) {
+        let route = state.parent.as_ref().map(Self::route);
+        if let Some(key) = &guitar
+            && state
+                .interrupted_follow
+                .as_ref()
+                .is_some_and(|(previous, _)| previous != key)
+        {
+            state.interrupted_follow = None;
+        }
         state.guitar = guitar.clone();
-        state
-            .queue
-            .retain(|job| job.guitar.is_none() || job.guitar == guitar);
+        state.queue.retain(|job| {
+            let current = job.guitar.is_none() || job.guitar == guitar;
+            if !current && let Some(route) = route {
+                job.cancel_wait(route, ConnectionReason::VerificationLost);
+            }
+            current
+        });
         if let Some(active) = &state.active
             && active.guitar.is_some()
             && active.guitar != guitar
@@ -170,11 +219,19 @@ impl Dispatch {
     }
 
     fn cancel_identity_inner(state: &mut State) {
-        state
-            .queue
-            .retain(|job| job.operation != Operation::Identity);
+        let route = state.parent.as_ref().map(Self::route);
+        state.queue.retain(|job| {
+            if job.operation.is_identity() {
+                if let Some(route) = route {
+                    job.cancel_wait(route, ConnectionReason::VerificationLost);
+                }
+                false
+            } else {
+                true
+            }
+        });
         if let Some(active) = &state.active
-            && active.operation == Operation::Identity
+            && active.operation.is_identity()
         {
             active.stop.store(true, Ordering::Release);
         }
@@ -194,6 +251,30 @@ impl Dispatch {
         self.state.lock().expect("Variax companion").parent.as_ref() == Some(parent)
     }
 
+    fn route(parent: &AttachmentKey) -> ConnectionRoute {
+        super::diagnostics::route(parent, Endpoint::Variax)
+    }
+
+    pub(in crate::editor) fn record_checked_follow(&self, key: &DeviceKey, trace: &TraceOperation) {
+        let mut state = self.state.lock().expect("Variax companion");
+        if state.guitar.as_ref() == Some(key)
+            && state
+                .interrupted_follow
+                .as_ref()
+                .is_some_and(|(previous, _)| previous == key)
+        {
+            let (_, interrupted) = state
+                .interrupted_follow
+                .take()
+                .expect("matching interruption");
+            trace.connection_recovered(
+                Self::route(&key.attachment),
+                ConnectionStage::Follow,
+                &interrupted,
+            );
+        }
+    }
+
     /// None means no operation was accepted. A disconnected reply means an
     /// accepted request was revoked before starting and must not be replayed.
     pub(in crate::editor) fn submit<T: Send + 'static>(
@@ -202,9 +283,11 @@ impl Dispatch {
         guitar: Option<&DeviceKey>,
         operation: Operation,
         stop: Arc<AtomicBool>,
+        trace: Option<TraceOperation>,
         run: impl FnOnce(&DeviceLock, &AtomicBool, &dyn Fn() -> bool) -> Completed<T> + Send + 'static,
     ) -> Result<Option<Receiver<T>>, String> {
         let mut state = self.state.lock().expect("Variax companion");
+        let route = Self::route(parent);
         if state.failed {
             return Err("Variax interface release failed. Reconnect PODxt Live USB.".into());
         }
@@ -216,24 +299,89 @@ impl Dispatch {
         {
             return Err("The verified guitar attachment changed.".into());
         }
+        // A routine Linux check must not take interface 1 away from a
+        // listener or a sweep. Leave the existing polling interval after
+        // release so the next Follow admission does not race a due check.
         let active = state.active.as_ref();
-        if operation == Operation::Identity
-            && (active.is_some_and(|job| job.operation != Operation::Follow)
-                || !state.queue.is_empty())
+        let holder = active.and_then(|job| job.trace.as_ref());
+        let busy = active.is_some() || !state.queue.is_empty();
+        let unavailable = matches!(operation, Operation::TimedCheck(_))
+            && (busy
+                || state.last_guitar_release.is_some_and(|released| {
+                    released.elapsed() < super::LINUX_GUITAR_ABSENT_INTERVAL
+                }))
+            || operation == Operation::Identity
+                && (active.is_some_and(|job| job.operation != Operation::Follow)
+                    || !state.queue.is_empty())
             || active.is_some_and(|job| job.operation == operation)
-            || state.queue.iter().any(|job| job.operation == operation)
-        {
+            || state.queue.iter().any(|job| job.operation == operation);
+        if let Some(trace) = &trace {
+            if busy || unavailable {
+                trace.route_use(
+                    route,
+                    RouteResource::NativeLink,
+                    RouteUse::Waiting {
+                        reason: ConnectionReason::RouteBusy,
+                    },
+                    holder,
+                );
+            }
+            if unavailable {
+                trace.route_use(
+                    route,
+                    RouteResource::NativeLink,
+                    RouteUse::not_acquired(ConnectionReason::RouteBusy, Duration::ZERO),
+                    holder,
+                );
+                operation.record_skip(trace, route, ConnectionReason::RouteBusy);
+            }
+        }
+        if unavailable {
             return Ok(None);
         }
+        if matches!(operation, Operation::Follow | Operation::Sweep) {
+            // Drop an idle check that has not opened the route. An active
+            // check keeps the link until it has finished checked release.
+            state.queue.retain(|job| {
+                if matches!(job.operation, Operation::TimedCheck(_)) {
+                    job.cancel_wait(route, ConnectionReason::RouteBusy);
+                    false
+                } else {
+                    true
+                }
+            });
+        }
         if matches!(operation, Operation::Sweep | Operation::Identity)
-            && let Some(active) = active
+            && let Some(active) = &state.active
             && active.operation == Operation::Follow
+            && !active.stop.swap(true, Ordering::AcqRel)
+            && let (Some(follow), Some(cause), Some(key)) = (&active.trace, &trace, &active.guitar)
         {
-            active.stop.store(true, Ordering::Release);
+            let reason = if operation == Operation::Sweep {
+                ConnectionReason::SupersededByDownload
+            } else {
+                ConnectionReason::SupersededByVerification
+            };
+            follow.route_use(
+                route,
+                RouteResource::NativeLink,
+                RouteUse::Yielded { reason },
+                None,
+            );
+            follow.connection_caused_by(
+                route,
+                ConnectionStage::Follow,
+                ConnectionOutcome::Interrupted,
+                reason,
+                cause,
+            );
+            state.interrupted_follow = Some((key.clone(), follow.clone()));
         }
         let (send, receive) = mpsc::channel();
         let job = Job {
             operation,
+            trace,
+            queued_at: Instant::now(),
             guitar: guitar.cloned(),
             stop,
             run: Box::new(move |rig, stop, cancelled| {
@@ -254,6 +402,16 @@ impl Dispatch {
         }
         self.changed.notify_all();
         Ok(Some(receive))
+    }
+
+    #[cfg(test)]
+    pub(in crate::editor) fn fixture_has_queued_sweep(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap()
+            .queue
+            .iter()
+            .any(|job| job.operation == Operation::Sweep)
     }
 
     #[cfg(test)]
@@ -330,6 +488,7 @@ impl Dispatch {
         if state.failed || state.parent.is_some() {
             return Err("Variax companion is unavailable on this attachment.".into());
         }
+        let route = Self::route(parent);
         state.parent = Some(parent.clone());
         state.stopping = false;
         self.changed.notify_all();
@@ -348,18 +507,48 @@ impl Dispatch {
                     .as_ref()
                     .is_some_and(|key| state.guitar.as_ref() != Some(key))
             {
+                let reason = if job
+                    .guitar
+                    .as_ref()
+                    .is_some_and(|key| state.guitar.as_ref() != Some(key))
+                {
+                    ConnectionReason::StaleAttempt
+                } else {
+                    ConnectionReason::NoOffer
+                };
+                job.cancel_wait(route, reason);
                 continue;
             }
             state.active = Some(Active {
                 operation: job.operation,
+                trace: job.trace.clone(),
                 guitar: job.guitar.clone(),
                 stop: Arc::clone(&job.stop),
             });
             drop(state);
             let should_stop = || job.stop.load(Ordering::Acquire) || cancelled();
+            if let Some(trace) = &job.trace {
+                trace.route_use(
+                    route,
+                    RouteResource::NativeLink,
+                    RouteUse::acquired(job.queued_at.elapsed()),
+                    None,
+                );
+            }
             let publication = (job.run)(rig, &job.stop, &should_stop);
+            if let Some(trace) = &job.trace {
+                let release = if publication.cleanup_failed {
+                    RouteUse::ReleaseUnverified
+                } else {
+                    RouteUse::Released
+                };
+                trace.route_use(route, RouteResource::NativeLink, release, None);
+            }
             state = self.state.lock().expect("Variax companion");
             state.active = None;
+            if matches!(job.operation, Operation::Follow | Operation::Sweep) {
+                state.last_guitar_release = Some(Instant::now());
+            }
             state.failed |= publication.cleanup_failed;
 
             let still_current = job
@@ -377,7 +566,9 @@ impl Dispatch {
                 break;
             }
         }
-        state.queue.clear();
+        for job in state.queue.drain(..) {
+            job.cancel_wait(route, ConnectionReason::LeaseLost);
+        }
         state.parent = None;
         state.stopping = true;
         if state.failed {
@@ -455,6 +646,15 @@ mod tests {
         }
         assert_eq!(std::env::var_os(CHILD), std::env::var_os("XDG_RUNTIME_DIR"));
 
+        use variax_workbench::session_log::{SessionLog, Severity};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(dir.path().into()), Severity::Trace);
+        let follow_trace = TraceOperation::with_log(&log, Endpoint::Variax);
+        let identity_trace = TraceOperation::with_log(&log, Endpoint::Variax);
+        let recovered_trace = TraceOperation::with_log(&log, Endpoint::Variax);
+        let timed_trace = TraceOperation::with_log(&log, Endpoint::Variax);
         let lease = FollowDeviceLock::acquire_passive().unwrap();
         let parent = AttachmentKey {
             path: "fake-port".into(),
@@ -486,6 +686,7 @@ mod tests {
                     Some(&guitar),
                     Operation::Follow,
                     Arc::default(),
+                    Some(follow_trace.clone()),
                     move |_, _, stop| {
                         ready.send(()).unwrap();
                         while !stop() {
@@ -503,6 +704,24 @@ mod tests {
                 .unwrap();
             started.recv_timeout(WAIT).unwrap();
 
+            let defer_timed = || {
+                assert!(
+                    companion
+                        .submit::<()>(
+                            &parent,
+                            None,
+                            Operation::TimedCheck(TimedCheckPurpose::VariaxIdentity),
+                            Arc::default(),
+                            Some(timed_trace.clone()),
+                            |_, _, _| panic!("busy route must not run timed identity"),
+                        )
+                        .unwrap()
+                        .is_none()
+                );
+            };
+            defer_timed();
+            assert!(!follow_released.load(Ordering::Acquire));
+
             let identity_released = Arc::clone(&follow_released);
             let identity = companion
                 .submit(
@@ -510,6 +729,7 @@ mod tests {
                     None,
                     Operation::Identity,
                     Arc::default(),
+                    Some(identity_trace.clone()),
                     move |_, _, _| {
                         assert!(identity_released.load(Ordering::Acquire));
                         Completed {
@@ -530,6 +750,7 @@ mod tests {
                     Some(&guitar),
                     Operation::Sweep,
                     Arc::default(),
+                    None,
                     move |_, _, _| {
                         assert!(follow_released.load(Ordering::Acquire));
                         Completed {
@@ -542,6 +763,9 @@ mod tests {
                 .unwrap()
                 .unwrap();
             sweep.recv_timeout(WAIT).unwrap();
+            defer_timed(); // The sweep just returned the interface.
+
+            companion.record_checked_follow(&guitar, &recovered_trace);
 
             let (ready, started) = mpsc::channel();
             let retiring = companion
@@ -550,6 +774,7 @@ mod tests {
                     Some(&guitar),
                     Operation::Sweep,
                     Arc::default(),
+                    None,
                     move |_, _, stop| {
                         ready.send(()).unwrap();
                         while !stop() {
@@ -565,6 +790,8 @@ mod tests {
                 .unwrap()
                 .unwrap();
             started.recv_timeout(WAIT).unwrap();
+            defer_timed(); // The next sweep has opened but not released it.
+
             companion.observe_presence(Notice::Disconnected);
             companion.register(Some(guitar.clone()));
             assert_eq!(retiring.recv_timeout(WAIT).unwrap(), "restore diagnostic");
@@ -576,6 +803,7 @@ mod tests {
                         Some(&guitar),
                         Operation::Follow,
                         Arc::default(),
+                        None,
                         |_, _, _| -> Completed<()> { panic!("revoked key is inadmissible") }
                     )
                     .is_err()
@@ -592,6 +820,7 @@ mod tests {
                     Some(&returning),
                     Operation::Sweep,
                     Arc::default(),
+                    None,
                     |_, _, _| Completed {
                         result: (),
                         cleanup_failed: true,
@@ -608,6 +837,7 @@ mod tests {
                         Some(&returning),
                         Operation::Follow,
                         Arc::default(),
+                        None,
                         |_, _, _| -> Completed<()> {
                             panic!("failed cleanup quarantines this attachment")
                         }
@@ -616,5 +846,38 @@ mod tests {
             );
             assert!(runner.join().unwrap().is_err());
         });
+
+        drop(guard);
+        let records: Vec<serde_json::Value> = std::fs::read_to_string(log.status().path.unwrap())
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let operation = |trace: &TraceOperation| serde_json::to_value(trace.id()).unwrap();
+        assert!(records.iter().any(|r| r["category"] == "route_use"
+            && r["operation"] == operation(&timed_trace)
+            && r["state"] == "not_acquired"
+            && r["holder_operation"] == operation(&follow_trace)));
+        assert!(records.iter().any(|r| r["category"] == "timed_check"
+            && r["operation"] == operation(&timed_trace)
+            && r["outcome"] == "skipped"));
+        let interrupted = records
+            .iter()
+            .position(|r| {
+                r["operation"] == operation(&follow_trace)
+                    && r["outcome"] == "interrupted"
+                    && r["reason"] == "superseded_by_verification"
+                    && r["caused_by"] == operation(&identity_trace)
+            })
+            .unwrap();
+        let recovered = records
+            .iter()
+            .position(|r| {
+                r["operation"] == operation(&recovered_trace)
+                    && r["outcome"] == "recovered"
+                    && r["caused_by"] == operation(&follow_trace)
+            })
+            .unwrap();
+        assert!(interrupted < recovered);
     }
 }
