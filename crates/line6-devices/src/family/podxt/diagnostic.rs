@@ -25,6 +25,13 @@ pub enum Verification {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecallPhase {
+    Send,
+    ProgramEcho,
+    ControllerEcho,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Observation {
     Attempt {
         read: Read,
@@ -38,6 +45,9 @@ pub enum Observation {
     },
     Bank {
         kind: BankKind,
+    },
+    RecallPhase {
+        phase: RecallPhase,
     },
     Verify {
         check: Verification,

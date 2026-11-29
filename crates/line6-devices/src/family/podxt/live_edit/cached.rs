@@ -1,14 +1,55 @@
 use super::*;
 use crate::session::{Outcome, ReplyKind, Stage};
 
-/// A same-attachment recall candidate. The caller provides exact addressed
-/// bytes, uninterrupted observation through this transaction, and a route
-/// on which global 28 is known to report edit-buffer mutations reliably.
+/// A same-attachment recall candidate with exact addressed bytes and
+/// uninterrupted observation through the transaction. The checked path
+/// also requires a route where global 28 reliably reports device edits.
 pub struct CachedRecall<'a> {
     pub current: &'a EditorBuffer,
     pub source: &'a EditBuffer,
     pub destination: &'a StoredTone,
     pub still_observed: &'a dyn Fn() -> bool,
+}
+
+/// The editor may select a clean saved copy on a continuously observed route.
+/// Send one Program Change. The receiver may observe the echo independently.
+pub fn send_cached_recall<L: Link>(
+    session: &mut Session<L>,
+    target: Location,
+    cache: CachedRecall<'_>,
+    cancelled: impl Fn() -> bool,
+) -> Result<Option<EditorBuffer>, String> {
+    if target.kind() != BankKind::Tones || !session.allows(Operation::PodxtChannelSwitch) {
+        return Err("PODxt tone-channel recall is unavailable.".into());
+    }
+    check_observed_stop(session, &cancelled)?;
+    if cache.destination.location != target
+        || !(cache.still_observed)()
+        || !same_recall_source(&cache.current.tone, cache.source)
+    {
+        return Ok(None);
+    }
+    validate_editor_tone(cache.source)?;
+    validate_editor_tone(&cache.destination.tone)?;
+    let phase = super::diagnostic::Observation::RecallPhase {
+        phase: super::diagnostic::RecallPhase::Send,
+    };
+    session.observe_podxt(phase, Outcome::Started);
+    let sent = session.send(PodxtRequest::Program(target));
+    session.observe_podxt(
+        phase,
+        if sent.is_ok() {
+            Outcome::Sent
+        } else {
+            Outcome::Failed
+        },
+    );
+    sent.map_err(|error| format!("Could not send the channel switch. {error}"))?;
+    Ok(Some(EditorBuffer {
+        channel: target,
+        tone: cache.destination.tone.clone(),
+        packs: cache.current.packs,
+    }))
 }
 
 /// Try a clean recall. A miss is returned only before a Program Change and

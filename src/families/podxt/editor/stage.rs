@@ -963,7 +963,7 @@ impl PodxtEditor {
             if let Some(slot) = playing_channel {
                 ui.strong(format!("Playing · {}", slot.slot_name()));
                 if self.live.playing_unverified() {
-                    ui.weak("Last verified tone · resync required");
+                    ui.weak("Playing tone · resync required");
                 }
             }
             if !current

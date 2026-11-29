@@ -51,6 +51,15 @@ impl RecallLog {
         );
     }
 
+    pub(in crate::editor::podxt_panel::live_panel) fn queued(&self) {
+        self.button(Disposition::Queued);
+    }
+
+    pub(in crate::editor::podxt_panel::live_panel) fn cancel_queued(&self) {
+        self.button(Disposition::Cancelled);
+        self.sync(None, Reason::Cancelled, Evidence::EditorQueue);
+    }
+
     pub(super) fn retained(&self, source: Location) {
         if let Some(source) = channel(source) {
             self.operation.podxt_retained_draft(
