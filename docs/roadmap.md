@@ -9,8 +9,8 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 
 - [ ] [#349](https://github.com/guirossibrum/VariaxWorkbench/issues/349) awaits the owner's first CLI rig check. Further family reads, the combined Device Check settings step and backups need follow-up children.
 - [ ] [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316) tracks the remaining CLI parity work. See the [generated inventory instructions and proposed implementation splits](cli-coverage.md) for pending actions and capabilities.
-- [ ] Real Rig Check CLI runs and continuation remain under [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316). See [Rig Check real continuation](cli-coverage.md#rig-check-real-continuation).
 - [ ] [#347](https://github.com/guirossibrum/VariaxWorkbench/issues/347) tracks close and quit decisions for a scriptable editor session.
+- [ ] The owner’s first Real Rig Check CLI run and continuation on the supported rig remain pending. [#350](https://github.com/guirossibrum/VariaxWorkbench/issues/350) · [Rig Check real continuation](cli-coverage.md#rig-check-real-continuation).
 
 - [ ] [#344](https://github.com/guirossibrum/VariaxWorkbench/issues/344) tracks pending Variax document-session history and clipboard actions, tuning and pickup workflows, and library import and export until their follow-up issues are filed. [Variax CLI coverage](cli-coverage.md#offline-files-and-libraries).
 

@@ -416,13 +416,30 @@ fn diagnostics_reports_the_compiled_default_without_starting_a_session() {
 #[test]
 fn coverage_lists_gui_controls_and_capabilities() {
     let coverage = success(cli(["coverage"]));
+    let real_rows: Vec<_> = coverage
+        .lines()
+        .filter(|line| line.starts_with("| Rig Check ") && line.contains(" (Real) |"))
+        .collect();
+    assert_eq!(
+        real_rows.len(),
+        variax_workbench::rig_check::catalogue::STEPS.len()
+    );
+    assert!(
+        real_rows
+            .iter()
+            .all(|row| row.ends_with(" | Implemented · `rig-check run` |"))
+    );
     for item in [
         "`ShellAction::Help` | Implemented",
         "`PodxtAction::SwapToneSettings` | Pending",
         "`RigCheckControl::ChooseReport` | Implemented · `rig-check report-show`",
-        "`RigCheckControl::ResumeReport` | Pending",
+        "`RigCheckControl::ResumeReport` | Implemented · `rig-check continue`",
+        "`RigCheckControl::OpenSourceReport` | Implemented · `rig-check report-show`",
+        "`RigCheckControl::StartFresh` | Implemented · `rig-check run`",
+        "`RigCheckPrompt::Resume` | Implemented · `rig-check continue`",
+        "`RigCheckPrompt::BeforeRun` | Implemented · `rig-check run`",
         "Rig Check 0.1 Computer and operating system (Practice) | Implemented · `rig-check practice`",
-        "Rig Check 0.1 Computer and operating system (Real) | Pending",
+        "Rig Check 0.1 Computer and operating system (Real) | Implemented · `rig-check run`",
         "`VariaxCommand::WriteToDevice` | Pending",
         "`hd500x/EditPodPreset` · POD HD500X | Implemented · `hd500x edit`",
         "PODxt control/",

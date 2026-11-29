@@ -39,7 +39,14 @@ fn practice(path: &Path, input: &str) -> Output {
 fn rig_check_help_and_command_boundary() {
     assert!(success(cli(["--help"])).contains("rig-check --help"));
     let help = success(cli(["rig-check", "--help"]));
-    for command in ["practice", "report-show", "report-last", "report-copy"] {
+    for command in [
+        "practice",
+        "run",
+        "continue",
+        "report-show",
+        "report-last",
+        "report-copy",
+    ] {
         assert!(help.contains(&format!("rig-check {command}")));
         assert!(
             success(cli(["rig-check", command, "--help"]))
@@ -47,10 +54,14 @@ fn rig_check_help_and_command_boundary() {
         );
     }
     assert!(help.contains("run skipped"));
+    assert!(help.contains("exact typed confirmation"));
+    failure(cli(["rig-check", "run", "--accept"]), "Usage:");
+    failure(cli(["rig-check", "continue", "--accept"]), "Usage:");
     for args in [
         ["rig-check", "real"],
         ["rig-check", "resume"],
         ["rig-check", "practice"],
+        ["rig-check", "continue"],
     ] {
         failure(cli(args), "rig-check practice NEW_REPORT.txt");
     }
@@ -142,6 +153,14 @@ fn previous_reports_can_be_reviewed_and_copied_without_a_checkpoint() {
             .unwrap();
     }
     fs::write(&invalid, "plain text").unwrap();
+    failure(
+        run(["continue".as_ref(), invalid.as_os_str()], ""),
+        "No complete Rig Check report",
+    );
+    failure(
+        run(["continue".as_ref(), latest.as_os_str()], ""),
+        "companion checkpoint is missing or invalid",
+    );
     let text = fs::read_to_string(&latest).unwrap();
     assert_eq!(success(last()), text);
     assert_eq!(success(run(script("report-show"), "")), text);

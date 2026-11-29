@@ -800,13 +800,15 @@ gui_inventory! {
         ChooseReport,
         BrowseLegacyReports,
         PreviewReport,
+        OpenSourceReport,
       ];
       workbench(W::RigCheckReportCopy) => [
         SaveReport,
       ];
-      Split::RigCheckReal.pending() => [
+      workbench(W::RigCheckContinue) => [
         ResumeReport,
-        OpenSourceReport,
+      ];
+      workbench(W::RigCheckRun) => [
         StartFresh,
       ];
     }
@@ -830,8 +832,10 @@ gui_inventory! {
       workbench(W::RigCheckReportCopy) => [
         ReportCopy,
       ];
-      Split::RigCheckReal.pending() => [
+      workbench(W::RigCheckContinue) => [
         Resume,
+      ];
+      workbench(W::RigCheckRun) => [
         BeforeRun,
       ];
     }
