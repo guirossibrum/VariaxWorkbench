@@ -1,6 +1,6 @@
 //! Shared Variax editor working-buffer preparation and send.
 use crate::{
-    edit::TUNING,
+    edit::{TUNING, WIRING},
     hardware_gates::{Gate, is_locked},
     host::{HostEngine, HostOptions, HostParameters, ModelLibrary},
     preset::PresetFile,
@@ -15,9 +15,8 @@ use line6_devices::{
     session::{Link, Session},
 };
 use sha2::{Digest, Sha256};
-use std::{borrow::Cow, io::Read, path::Path, time::Duration};
+use std::{borrow::Cow, io::Read, path::Path};
 
-pub const DEBOUNCE: Duration = Duration::from_millis(120);
 pub const LIVE_EDIT_LOCK_REASON: &str = "Live editing awaits its first owner test.";
 
 pub const MANUAL_EDIT_BUFFER_SEND_LOCKED: bool = true;
@@ -38,6 +37,33 @@ impl Previous {
             tuning_transition: tuning_enabled(before) != tuning_enabled(after),
         }
     }
+}
+
+pub fn tone_only_change(before: &PresetFile, after: &PresetFile) -> Option<f32> {
+    let old = before.parameter(WIRING, 0x200004)?;
+    let new = after.parameter(WIRING, 0x200004)?;
+    if old.bits == new.bits || old.value_type != 1 || new.value_type != 1 {
+        return None;
+    }
+    let mut comparable = before.clone();
+    comparable
+        .set_parameter(WIRING, 0x200004, 1, new.bits)
+        .ok()?;
+    (comparable.as_bytes() == after.as_bytes()).then(|| f32::from_bits(new.bits))
+}
+
+pub fn prepare_tone(preferences: Option<&Path>, position: f32) -> Result<f32, String> {
+    let preferences = preferences.ok_or("Variax live sends require a local app data directory.")?;
+    require_backup(preferences)?;
+    Ok(position)
+}
+
+pub fn send_tone<L: Link>(
+    session: &mut Session<L>,
+    position: f32,
+    stopping: impl FnMut() -> bool,
+) -> Result<(), String> {
+    write::edit_editor(session, Edit::Tone(position), stopping)
 }
 
 pub struct BufferWrite;
@@ -68,10 +94,25 @@ pub fn prepare_send(
     if !model.is_legacy_electric() {
         return Err("Select a legacy electric Variax model first.".into());
     }
+    prepare_rendered(&editor_rendering(preferences)?, model, previous)
+}
+
+pub fn prepare_recalled_send(
+    preferences: Option<&Path>,
+    model: &PresetFile,
+    recalled: &PresetFile,
+) -> Result<(PreparedSend, Previous), String> {
+    let source = editor_rendering(preferences)?;
+    let image = render(recalled, &source.models, false)?;
+    let previous = Previous::new(Box::new(image), recalled, model);
+    let prepared = prepare_rendered(&source, model, Some(&previous))?;
+    Ok((prepared, previous))
+}
+
+fn editor_rendering(preferences: Option<&Path>) -> Result<Rendering, String> {
     let preferences = preferences.ok_or("Variax live sends require a local app data directory.")?;
     require_backup(preferences)?;
-    let source = rendering(preferences)?;
-    prepare_rendered(&source, model, previous)
+    rendering(preferences)
 }
 
 pub(crate) fn prepare_rendered(
@@ -125,6 +166,13 @@ pub(crate) fn send_on<L: Link>(
     previous: Option<&Previous>,
     stopping: impl Fn() -> bool,
 ) -> Result<Image, String> {
+    let checksum = procedures::PROGRAM_BYTES - 3;
+    if transition.is_none()
+        && let Some(previous) = previous
+        && previous.image[..checksum] == image[..checksum]
+    {
+        return Ok(*previous.image);
+    }
     let next = Program::new(name, image)?;
     let muted = transition
         .map(|bytes| Program::new(name, bytes))
@@ -146,8 +194,7 @@ pub(crate) fn send_on<L: Link>(
     write::edit_editor(session, edit, stopping)?;
     let mut sent = *image;
     if let Some(previous) = previous.filter(|_| muted.is_none()) {
-        let checksum = procedures::PROGRAM_BYTES - 3..;
-        sent[checksum.clone()].copy_from_slice(&previous.image[checksum]);
+        sent[checksum..].copy_from_slice(&previous.image[checksum..]);
     }
     Ok(sent)
 }

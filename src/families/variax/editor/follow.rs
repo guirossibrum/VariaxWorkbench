@@ -767,7 +767,8 @@ impl Follow {
         self.snapshot.program.is_some_and(|(preset, at)| {
             self.consumed_program != Some((preset, at))
                 && document.selection().is_some_and(|position| {
-                    position != (usize::from(preset.bank()), usize::from(preset.slot()))
+                    let destination = (usize::from(preset.bank()), usize::from(preset.slot()));
+                    position != destination || document.slot_is_unsent(destination.0, destination.1)
                 })
                 && Self::matches_layout(document)
         })
@@ -793,11 +794,14 @@ impl Follow {
         let (preset, changed) = program;
         let bank = usize::from(preset.bank());
         let slot = usize::from(preset.slot());
-        if !Self::matches_layout(document) || document.selection() == Some((bank, slot)) {
+        let unsent = document.slot_is_unsent(bank, slot);
+        if !Self::matches_layout(document)
+            || (!unsent && document.selection() == Some((bank, slot)))
+        {
             self.consumed_program = Some(program);
             return None;
         }
-        let delay = if document.slot_is_unsent(bank, slot) {
+        let delay = if unsent {
             EDITED_SLOT_SETTLE
         } else {
             SLOT_SETTLE
@@ -1059,11 +1063,18 @@ impl VariaxEditor {
         {
             return;
         }
-        if let Some((value, received)) = self.follow.take_tone_position() {
-            self.follow_settled_slot(ctx, received);
+        self.follow_settled_slot(ctx, Instant::now());
+        // A post-PC knob report belongs to the destination, including while
+        // its unsynchronized draft is waiting to be replayed.
+        if !self.live_edit.selecting()
+            && !self
+                .document
+                .as_ref()
+                .is_some_and(|document| self.follow.pending_selection(document))
+            && let Some((value, _)) = self.follow.take_tone_position()
+        {
             self.follow_tone_position(value);
         }
-        self.follow_settled_slot(ctx, Instant::now());
     }
 
     fn follow_tone_position(&mut self, value: u8) {
@@ -1084,8 +1095,7 @@ impl VariaxEditor {
             match document.apply_with_outcome(|preset| {
                 preset.set_parameter(WIRING, 0x200004, 1, position.to_bits())
             }) {
-                Ok(true) => self.live_tone_followed(position),
-                Ok(false) => {}
+                Ok(_) => {}
                 Err(error) => self.follow.error = Some(error),
             }
         }
@@ -1093,15 +1103,10 @@ impl VariaxEditor {
 
     fn follow_settled_slot(&mut self, ctx: &egui::Context, now: Instant) {
         if let Some(document) = &mut self.document
-            && let Some((bank, slot)) = self.follow.take_settled_slot(document, now, ctx)
+            && let Some(position) = self.follow.take_settled_slot(document, now, ctx)
+            && let Err(error) = self.follow_physical_selection(position)
         {
-            if let Err(error) = document.select(bank, slot) {
-                self.follow.error = Some(error);
-            } else {
-                self.drag_origin = None;
-                self.clear_text_drafts();
-                self.live_selection_followed();
-            }
+            self.follow.error = Some(error);
         }
     }
 }

@@ -1017,22 +1017,24 @@ variax live-edit --yes --confirm
 variax live-edit --cancel
 ```
 
-Stage as many local edits as needed before submitting a send. The first
-send or a change of selection uses a full upload. On a subsequent send
-from the same tab, slot and attachment, the command waits for the editor's
-debounce period and rechecks the full previous image before sending a
-difference. An alternate-tuning enable change uses the editor's tuning
-transition. A stale image stops the operation before the difference.
+Stage local edits before submitting a send. Submit after each change to
+hear the intermediate results. The first send after opening or explicitly selecting a slot uses a full
+upload. A same-slot update on the same attachment uses a
+difference, or CC 79 when only the tone position changed. A tuning enable
+change uses the muted difference and final full upload. An unchanged draft
+produces no send. The editor command has no debounce, difference ACK wait
+or program read-back. To audition a draft after a physical selection, select
+its destination with `variax select BANK SLOT` and submit `variax live-edit`.
 
 Use `--unit ID` from `device list` when several Variax units match. The
 supported Linux USB route verifies the PODxt Live bridge and the guitar.
-The command uses the desktop's verified backup, rendering profile and
-optional Workbench reference under the shared app data directory.
+The command checks the desktop's recorded backup. Program sends use the
+shared rendering profile and optional Workbench reference.
 `--yes` allows device access and `--confirm` authorizes the working-buffer
 update. Ctrl+C requests a stop and checked release. If a send stops
 partway through, check the active guitar model before retrying.
 
-A verified send leaves the document's pending changes intact. Close and
+A send leaves the document's pending changes intact. Close and
 Quit still require a save or explicit discard for a dirty draft. The
 shared live-edit switch remains closed pending the first owner test.
 Stored-preset workflows are covered under [Stores](#stores).

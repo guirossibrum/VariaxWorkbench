@@ -231,7 +231,11 @@ fn execute(
         &Trace::begin(Endpoint::Variax),
         || Ok(inventory(paths)),
         rig,
-        |model, previous| prepare_rendered(source, model, previous),
+        |model, previous, tone| match tone {
+            Some(position) => Ok(Send::Tone(position)),
+            None => prepare_rendered(source, model, previous)
+                .map(|program| Send::Program(Box::new(program))),
+        },
     )
 }
 
@@ -380,13 +384,50 @@ fn manual_send_uses_full_upload_even_with_a_same_selection_baseline() {
         &Trace::begin(Endpoint::Variax),
         || Ok(inventory(&["8-2.1"])),
         &rig,
-        |model, previous| {
+        |model, previous, tone| {
             assert!(previous.is_none());
+            assert!(tone.is_none());
             prepare_rendered(&source, model, previous)
+                .map(|program| Send::Program(Box::new(program)))
         },
     )
     .unwrap();
     assert_eq!(*baseline.unwrap().image, image);
     assert!(document.is_dirty());
     assert_eq!(rig.releases.get(), 3);
+}
+
+#[test]
+fn same_draft_sends_nothing_and_tone_only_change_sends_cc_79() {
+    let source = Rendering::load(std::path::Path::new("unused-preferences-path")).unwrap();
+    let mut document = fixture();
+    document
+        .apply(|preset| preset.set_parameter(crate::edit::WIRING, 0x200005, 0, 1))
+        .unwrap();
+    let image = render(document.preset(), &source.models, false).unwrap();
+    let paths = ["8-2.1"];
+    let mut baseline = Some(Baseline {
+        location: inventory(&paths).pop().unwrap().location.unwrap(),
+        slot: document.selection(),
+        model: document.preset().clone(),
+        image: Box::new(image),
+    });
+    let rig = Fake::default();
+    let report = execute(&rig, &source, &document, None, &mut baseline, &paths).unwrap();
+    assert!(report.contains("unchanged"));
+    assert!(rig.opened.borrow().is_empty());
+
+    document
+        .apply(|preset| preset.set_parameter(crate::edit::WIRING, 0x200004, 1, 0.5f32.to_bits()))
+        .unwrap();
+    let mut steps = vec![identity(guitar_reply())];
+    start(&mut steps);
+    steps.push((vec![0xb0, 79, 63], None));
+    finish(&mut steps);
+    rig.script.replace(steps);
+    execute(&rig, &source, &document, None, &mut baseline, &paths).unwrap();
+    assert_eq!(rig.releases.get(), 3);
+    let baseline = baseline.unwrap();
+    assert_eq!(*baseline.image, image);
+    assert_eq!(baseline.model.as_bytes(), document.preset().as_bytes());
 }

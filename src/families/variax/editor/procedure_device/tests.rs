@@ -231,6 +231,36 @@ fn tuning_transition_sends_difference_then_full_upload_without_ack() {
 }
 
 #[test]
+fn tone_position_sends_only_cc_79_with_truncated_scaling() {
+    let mut wire = Wire::default();
+    wire.enter_editor();
+    wire.send(&[0xb0, 79, 63]);
+    wire.leave_editor();
+    variax_workbench::variax_live_buffer::send_tone(
+        &mut Session::new(&mut wire, &EditOnly, &mut Quiet),
+        0.5,
+        || false,
+    )
+    .unwrap();
+    assert!(wire.expected.is_empty());
+    assert_eq!(wire.time, Duration::from_millis(1100));
+}
+
+#[test]
+fn unchanged_render_sends_nothing() {
+    let mut wire = Wire::default();
+    let previous = Previous {
+        image: Box::new(image(1)),
+        tuning_transition: false,
+    };
+    assert_eq!(
+        wire.run(&previous.image, None, Some(&previous)).unwrap(),
+        *previous.image
+    );
+    assert_eq!(wire.time, Duration::ZERO);
+}
+
+#[test]
 fn get_reads_two_metadata_spans_without_pc_or_retry() {
     let mut wire = Wire::default();
     wire.enter_editor();
@@ -372,16 +402,42 @@ impl super::super::live_edit::EditBufferDevice for CheckedWireDevice {
         &self,
         _: &super::super::live_attachment::Attachment,
         _: &PresetFile,
-        previous: Option<&Previous>,
+        baseline: Option<&super::super::live_edit::EditBaseline>,
         cancel: &AtomicBool,
     ) -> Result<Image, String> {
+        use super::super::live_edit::EditBaseline;
+        let previous = baseline.map(|baseline| match baseline {
+            EditBaseline::Sent(previous) => previous,
+            EditBaseline::Recalled(_) => panic!("fixture never recalls a slot"),
+        });
         let mut wire = Wire::for_recording();
         let download = if let Some(previous) = previous {
-            assert_eq!(*previous.image, image(1));
             assert!(!previous.tuning_transition);
-            let next = image(102);
+            let next = image(if previous.image[0] == 102 { 103 } else { 102 });
             wire.enter_editor();
-            wire.difference();
+            wire.send(HEADER);
+            wire.send(&[
+                0x3b,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                next[0] & 15,
+                next[0] >> 4,
+            ]);
+            wire.send(&[0xf7]);
             wire.leave_editor();
             next
         } else {
@@ -401,6 +457,15 @@ impl super::super::live_edit::EditBufferDevice for CheckedWireDevice {
         );
         assert!(wire.expected.is_empty() && wire.inbox.is_empty());
         result
+    }
+
+    fn tone(
+        &self,
+        _: &super::super::live_attachment::Attachment,
+        _: f32,
+        _: &AtomicBool,
+    ) -> Result<(), String> {
+        panic!("this fixture only handles pickup position")
     }
 
     fn program(
