@@ -54,16 +54,7 @@ pub(super) struct PendingPodEqReset {
 }
 
 fn suggested_tone_name(name: &str) -> String {
-    let cleaned: String = name
-        .chars()
-        .map(|ch| if ch == '/' || ch == '\\' { '-' } else { ch })
-        .collect();
-    let trimmed = cleaned.trim();
-    if trimmed.is_empty() {
-        "podxt-live-tone".into()
-    } else {
-        trimmed.to_owned()
-    }
+    variax_workbench::document::patch_filename(name, "l6t")
 }
 
 fn rejection_text(rejection: &Rejection) -> String {
@@ -3741,9 +3732,28 @@ impl PodxtEditor {
         index: Option<usize>,
         log: diagnostics::CommandLog,
     ) -> Disposition {
+        self.write_logged_copy(services, index, log, false)
+    }
+
+    fn write_stage_pod_copy(
+        &mut self,
+        services: &mut EditorServices<'_>,
+        index: Option<usize>,
+        log: diagnostics::CommandLog,
+    ) -> Disposition {
+        self.write_logged_copy(services, index, log, true)
+    }
+
+    fn write_logged_copy(
+        &mut self,
+        services: &mut EditorServices<'_>,
+        index: Option<usize>,
+        log: diagnostics::CommandLog,
+        adopt: bool,
+    ) -> Disposition {
         let outcome = if let Some(index) = index {
             log.record(Disposition::Accepted);
-            self.write_pod_copy(services, index)
+            self.write_pod_copy_to(services, index, adopt)
         } else {
             self.pod_message = "Select a tone before saving a copy.".into();
             Disposition::Blocked
@@ -3752,7 +3762,12 @@ impl PodxtEditor {
         outcome
     }
 
-    fn write_pod_copy(&mut self, services: &mut EditorServices<'_>, index: usize) -> Disposition {
+    fn write_pod_copy_to(
+        &mut self,
+        services: &mut EditorServices<'_>,
+        index: usize,
+        adopt: bool,
+    ) -> Disposition {
         let is_bundle = self.pod_bundle.is_some();
         let name = if let Some(bundle) = &self.pod_bundle {
             if bundle.as_bytes().get(8..12) == Some(b"L6CO") {
@@ -3777,6 +3792,9 @@ impl PodxtEditor {
             &path,
         ) {
             Ok(()) => {
+                if adopt {
+                    self.stage.path = Some(path.clone());
+                }
                 let kind = if is_bundle {
                     "bank/collection copy"
                 } else {
@@ -3801,7 +3819,7 @@ impl PodxtEditor {
         ui.horizontal_wrapped(|ui| {
             if let Some(log) = ui.button("New tone").podxt_command(PodxtAction::NewTone) {
                 match pod_preset::PodTone::new_podxt_tone_with_author(
-                    "New Tone",
+                    "Default Tone",
                     &self.general_author(),
                 ) {
                     Ok(tone) => self.open_created_document(tone.into_bytes(), log),
@@ -4110,7 +4128,7 @@ impl ProductFamily for Family {
             pod_preset::PodBundleLibrary::parse(bytes.to_vec())
                 .is_ok_and(|bundle| bundle.entry_count() > 0)
         } else {
-            pod_preset::PodTone::parse(bytes.to_vec()).is_ok()
+            pod_preset::PodTone::import_editor_tone(bytes.to_vec()).is_ok()
         }
     }
 
@@ -4126,15 +4144,7 @@ impl ProductFamily for Family {
             .live
             .initialize_tuner(defaults.preferences.as_deref());
         if let TabSource::File(path, bytes) = source {
-            editor.import_pod_document(bytes);
-            editor.stage.path = Some(path);
-            editor
-                .locker
-                .files
-                .use_document_directory(editor.stage.path.as_deref());
-            if editor.pod_library.is_empty() {
-                return Err(editor.pod_message);
-            }
+            editor.open_stage_startup_file(path, bytes)?;
         }
         Ok(Box::new(editor))
     }

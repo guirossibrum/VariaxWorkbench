@@ -295,6 +295,45 @@ fn shell_open_keeps_a_dirty_podxt_document_when_the_prompt_is_cancelled() {
 }
 
 #[test]
+fn named_podxt_ask_save_retains_a_draft_after_collision_and_keeps_the_source_on_rename() {
+    let ctx = egui::Context::default();
+    let mut app = startup_app(&ctx, None);
+    app.new_tab(&super::super::super::FAMILY);
+    app.podxt_mut().table_view_in_test = true;
+    let directory = tempfile::tempdir().unwrap();
+    let source = local_tone(directory.path());
+    let original = std::fs::read(&source).unwrap();
+    let next = directory.path().join("Next.l6t");
+    let named = directory.path().join("Edited File.l6t");
+    std::fs::write(&next, &original).unwrap();
+    std::fs::write(&named, b"existing destination").unwrap();
+    app.dialogs = Box::new(FakeDialogs {
+        pod_open: [Some(source.clone()), Some(next.clone())].into(),
+        ..Default::default()
+    });
+
+    click_text(&ctx, &mut app, "Open…");
+    app.podxt_mut().pod_name = "Edited File".into();
+    assert_eq!(app.podxt_mut().apply_pod_name(), Disposition::Applied);
+    click_text(&ctx, &mut app, "Open…");
+    click_text(&ctx, &mut app, "Yes");
+    click_text(&ctx, &mut app, "Rename");
+    assert!(app.podxt().stage_has_pending_document());
+    assert!(app.podxt().dirty());
+    assert_eq!(std::fs::read(&source).unwrap(), original);
+    assert_eq!(std::fs::read(&named).unwrap(), b"existing destination");
+
+    std::fs::remove_file(&named).unwrap();
+    click_text(&ctx, &mut app, "Yes");
+    click_text(&ctx, &mut app, "Rename");
+    assert!(!app.podxt().stage_has_pending_document());
+    assert_eq!(app.podxt().source_path(), Some(next.as_path()));
+    assert_eq!(std::fs::read(&source).unwrap(), original);
+    let saved = pod_preset::PodTone::parse(std::fs::read(named).unwrap()).unwrap();
+    assert_eq!(saved.name(), "Edited File");
+}
+
+#[test]
 fn connected_file_and_device_library_previews_keep_the_playing_snapshot_until_disconnect() {
     let ctx = egui::Context::default();
     let (mut app, presence) = current_fixture(&ctx);
@@ -331,11 +370,7 @@ fn connected_file_and_device_library_previews_keep_the_playing_snapshot_until_di
     rendered(
         &ctx,
         &mut app,
-        &[
-            "Open another PODxt document",
-            "Dirty Document",
-            "Playing · 1A",
-        ],
+        &["Save Changes?", "Dirty Document", "Playing · 1A"],
     );
     click_text(&ctx, &mut app, "Cancel");
 
@@ -349,7 +384,7 @@ fn connected_file_and_device_library_previews_keep_the_playing_snapshot_until_di
         &["Dirty Document", "Unsaved", "Playing · 1A"],
     );
     click_text(&ctx, &mut app, "2A  Saved Channel");
-    click_text(&ctx, &mut app, "Discard and open");
+    click_text(&ctx, &mut app, "No");
     rendered(&ctx, &mut app, &["Device library copy", "Saved Channel"]);
     assert_eq!(app.podxt().live.snapshot.tone, before);
     assert_eq!(
@@ -647,7 +682,7 @@ fn offline_channel_copy_correlates_cancel_and_discard_without_device_requests() 
     click_text(&ctx, &mut app, "1A  Private Saved");
     assert!(app.podxt().stage_has_pending_document());
     stage_frame(&ctx, &mut app);
-    click_text(&ctx, &mut app, "Discard and open");
+    click_text(&ctx, &mut app, "No");
     assert!(!app.podxt().stage_has_pending_document());
     assert!(!app.podxt().dirty());
     assert_eq!(app.podxt().pod_name, "Private Saved");
@@ -2232,7 +2267,7 @@ fn context_menu_copy_and_save_then_open_keep_the_document_operation() {
     }
     click_text(&ctx, &mut app, "Open as file copy");
     assert!(app.podxt().stage_has_pending_document());
-    click_text(&ctx, &mut app, "Save copy and open");
+    click_text(&ctx, &mut app, "Yes");
     assert!(copy.is_file());
     assert!(!app.podxt().stage_has_pending_document());
     assert_eq!(app.podxt().pod_name, "Private Saved");

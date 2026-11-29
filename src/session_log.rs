@@ -440,6 +440,7 @@ pub enum PodxtAction {
     SaveBeforeGetEditBuffer,
     DiscardBeforeGetEditBuffer,
     CancelGetEditBuffer,
+    OpenToneSettings,
     CopyCurrentSettings,
     PasteCurrentSettings,
     PasteSwapSettings,

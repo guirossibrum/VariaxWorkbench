@@ -3,9 +3,10 @@ use crate::{
     bundle::{Bank, BundleFile},
     preset::PresetFile,
 };
+#[cfg(test)]
+use std::fs;
 use std::{
     collections::BTreeSet,
-    fs,
     path::{Path, PathBuf},
     sync::Arc,
 };

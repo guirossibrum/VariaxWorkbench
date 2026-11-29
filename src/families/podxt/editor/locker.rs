@@ -882,8 +882,11 @@ impl FileBrowser {
                     }
                 }
                 if let Some(log) = copy {
-                    let result = read_file(&path)
-                        .and_then(|bytes| PodTone::parse(bytes).map_err(|error| error.detail()));
+                    let result = read_file(&path).and_then(|bytes| {
+                        PodTone::import_editor_tone(bytes)
+                            .map(|(tone, _)| tone)
+                            .map_err(|error| error.detail())
+                    });
                     log.result(result.is_ok());
                     match result {
                         Ok(tone) => self.clipboard = Some(tone),

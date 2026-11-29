@@ -197,7 +197,10 @@ impl VariaxDocument {
             outcome(&candidate),
         );
         let candidate = candidate?;
-        if self.document.banks().is_none() || !matches!(resolution, Resolution::Report) {
+        if self.document.banks().is_none()
+            || candidate.banks().is_some()
+            || !matches!(resolution, Resolution::Report)
+        {
             self.resolve_dirty(resolution, operation)?;
         }
         self.adopt(candidate);

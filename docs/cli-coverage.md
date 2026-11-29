@@ -212,7 +212,13 @@ The practice files use the desktop samples. The capture commands require a
 complete verified 299-entry backup. `playing-copy` also requires the
 `current-before.syx` capture in the backup manifest. `playing` inspects that retained snapshot without
 changing the draft. Channel copies edit the captured stored tone and use the
-same dirty-document choices as `podxt open`. All saves publish to new paths.
+same dirty-document choices as `podxt open`. Use `--save --confirm` to keep
+the filename of an eligible opened tone or `--save-as FILE` for a new copy.
+Use `podxt save-tone --rename`, `--keep-name --confirm`, or `--cancel` for
+the filename prompt. Compatible PODxt sources open as drafts for Save As.
+Both file editors support `copy-settings`, `paste-settings --confirm`,
+`copy-settings-to-swap`, `paste-settings-from-swap --confirm`, and
+`swap-settings --confirm` for the current patch.
 Device-list export covers tones and both setup banks.
 
 The Tone Locker can copy a listed file to a new destination. Use the existing
@@ -235,6 +241,7 @@ the editor refuses both keys and the existing opaque bytes are preserved.
 ```text
 open variax library.vwb
 variax open model.vwm
+variax save-name --rename
 variax return-library --save-as changed-model.vwm
 variax new-model existing.vwm
 variax new-model new-name.vwm --retry

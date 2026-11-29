@@ -648,7 +648,7 @@ pub(super) fn device_copy(
 
 pub(super) fn create(kind: &str, path: &Path, options: &[String]) -> Result<(), String> {
     let result = match (kind, options) {
-        ("tone", []) => PodTone::new_podxt_tone_with_author("New Tone", &general_author()?)
+        ("tone", []) => PodTone::new_podxt_tone_with_author("Default Tone", &general_author()?)
             .and_then(|tone| tone.save_copy(path)),
         ("tone", [name]) => PodTone::new_podxt_tone_with_author(name, &general_author()?)
             .and_then(|tone| tone.save_copy(path)),
@@ -864,7 +864,7 @@ impl Document for Draft {
             [command, args @ ..] if command == "swap-settings" => self.swap(args, operation),
             [command] if command == "file-actions" => {
                 record(operation, PodxtAction::FileActions, Disposition::Applied);
-                Ok("File actions: inspect, edit, save-as, swap-settings, undo, redo, revert, open and close.\n".into())
+                Ok("File actions: inspect, edit, save, save-as, save-tone, copy-settings, paste-settings, copy-settings-to-swap, paste-settings-from-swap, swap-settings, undo, redo, revert, open and close.\n".into())
             }
             [command, flag] if command == "revert" && flag == "--confirm" => {
                 record(

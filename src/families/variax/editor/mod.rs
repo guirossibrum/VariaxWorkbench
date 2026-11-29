@@ -658,7 +658,9 @@ impl VariaxEditor {
             return Disposition::NoOp;
         }
         match EditorDocument::open(path) {
-            Ok(document) if self.ask_save_needed() => {
+            Ok(document)
+                if self.ask_save_needed() || (self.dirty() && document.banks().is_some()) =>
+            {
                 self.opened_candidate = Some(document);
                 self.pend(GuitarPending::Open(OpenDestination::File));
                 Disposition::Queued
@@ -1806,28 +1808,34 @@ impl VariaxEditor {
         if let Some(error) = &self.error {
             ui.label(error);
         }
+        let choices = if closing {
+            [
+                ("Save As and continue…", "save", Decision::Save),
+                ("Keep editing", "cancel", Decision::Cancel),
+                ("Discard changes", "discard", Decision::Discard),
+            ]
+        } else {
+            [
+                ("Yes", "save", Decision::Save),
+                ("No", "discard", Decision::Discard),
+                ("Cancel", "cancel", Decision::Cancel),
+            ]
+        };
         ui.horizontal(|ui| {
-            let response = ui.button(if closing {
-                "Save As and continue…"
-            } else {
-                "Yes"
-            });
-            #[cfg(test)]
-            services.prompt_buttons.insert("save", response.rect);
-            if diagnostics::decision(&response, Dialog::UnsavedChanges, Decision::Save) {
-                save = true;
-            }
-            let response = ui.button(if closing { "Keep editing" } else { "Cancel" });
-            #[cfg(test)]
-            services.prompt_buttons.insert("cancel", response.rect);
-            if diagnostics::decision(&response, Dialog::UnsavedChanges, Decision::Cancel) {
-                cancel = true;
-            }
-            let response = ui.button(if closing { "Discard changes" } else { "No" });
-            #[cfg(test)]
-            services.prompt_buttons.insert("discard", response.rect);
-            if diagnostics::decision(&response, Dialog::UnsavedChanges, Decision::Discard) {
-                discard = true;
+            for (label, key, decision) in choices {
+                let response = ui.button(label);
+                #[cfg(test)]
+                services.prompt_buttons.insert(key, response.rect);
+                #[cfg(not(test))]
+                let _ = key;
+                if diagnostics::decision(&response, Dialog::UnsavedChanges, decision) {
+                    match decision {
+                        Decision::Save => save = true,
+                        Decision::Discard => discard = true,
+                        Decision::Cancel => cancel = true,
+                        _ => unreachable!("AskSave choice"),
+                    }
+                }
             }
         });
         if cancel {

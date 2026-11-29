@@ -186,6 +186,10 @@ impl Workbench {
                     } else {
                         save();
                     }
+                } else if let Some(editor) = (&mut *entry.editor as &mut dyn std::any::Any)
+                    .downcast_mut::<super::podxt_panel::PodxtEditor>()
+                {
+                    editor.save_stage_command(ctx, services, !matches!(action, ShellAction::Save));
                 } else {
                     entry.editor.save_copy(ctx, services);
                 }

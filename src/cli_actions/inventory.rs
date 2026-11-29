@@ -277,6 +277,7 @@ gui_inventory! {
         RevertFileEdits,
         ConfirmFileRevert,
         CancelFileRevert,
+        OpenToneSettings,
         CopyCurrentSettings,
         PasteCurrentSettings,
         PasteSwapSettings,
