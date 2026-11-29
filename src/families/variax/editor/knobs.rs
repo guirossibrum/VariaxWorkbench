@@ -125,17 +125,20 @@ impl VariaxEditor {
                 &mut auto,
                 "Auto-select Tone/Volume defaults when selecting pickup types",
             )
-            .on_hover_text(
-                "Applies resistance and capacitance defaults for the pickup types. A stored tone bypass is preserved.",
-            );
+            .on_hover_text("Applies resistance and capacitance defaults for the pickup types.");
         #[cfg(test)]
         {
             self.auto_select_checkbox = Some(response.rect);
         }
         if response.changed() {
             let old = self.auto_select_controls;
-            let outcome = self.set_auto_select_controls_recorded(auto);
-            diagnostics::action(
+            let (preference, edit) = self.set_auto_select_controls(auto);
+            let outcome = if preference == Disposition::Failed || edit == Disposition::Failed {
+                Disposition::Failed
+            } else {
+                preference
+            };
+            let _trace = diagnostics::action(
                 EditorAction::AutoSelectControls {
                     old,
                     new: auto,
@@ -143,6 +146,10 @@ impl VariaxEditor {
                 },
                 outcome,
             );
+            #[cfg(feature = "usb")]
+            if edit == Disposition::Applied {
+                self.live_edit.edited(&_trace);
+            }
         }
     }
 
@@ -500,9 +507,9 @@ mod tests {
             *preset = PresetFile::default_legacy_model()?;
             preset.select_model(BODY, 0x0310_0000)?;
             preset.select_model(PICKUP1, 0x0311_0000)?;
+            preset.select_model(PICKUP2, 0x0311_8000)?;
             preset.set_parameter(WIRING, 0x200003, 1, (-0.047_f32).to_bits())
         });
-        app.variax_mut().select_pickup_model(PICKUP2, 0x0311_8000);
         let before = app.variax().document.as_ref().unwrap().as_bytes().to_vec();
         let bypass = "Tone knob bypassed. Choose a positive capacitance to enable it.";
         assert!(text_position(&frame(&ctx, &mut app, vec![]), bypass).is_some());

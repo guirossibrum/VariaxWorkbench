@@ -74,8 +74,9 @@ fn positions(body: &BodyDefinition) -> Result<Vec<Position>, String> {
         }
         positions.push(Position {
             label,
-            inches: defaults.position,
-            degrees,
+            // L6VariaxEditor.ShowPickupPresetDialog bounds both parameters.
+            inches: defaults.position.clamp(0.1, 9.5),
+            degrees: degrees.clamp(-45.0, 45.0),
         });
     }
     Ok(positions)

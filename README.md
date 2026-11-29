@@ -65,7 +65,9 @@ Earlier captures from floating windows using test presets with device discovery 
   or an empty editor. A verified Variax 3.10 archive also supplies a read-only
   selector reference for the ten fixed model banks. The editor and Rig Check
   include a [model library](assets/variax-models/SOURCES.md) for rendering programs. The
-  editor also uses it to offer standard pickup positions offline.
+  editor also uses it to offer standard pickup positions offline. Follow
+  shows physical tone movement and updates the editor tone position when the
+  preset saves it. Clip and DSP overload have separate notices.
 - **PODxt editor.** Verified connections open on the playing tone, with saved
   channels beside the stage. Verified edits are retained as per-channel session
   drafts. Channel switches play the saved tone. The paired Linux and macOS USB

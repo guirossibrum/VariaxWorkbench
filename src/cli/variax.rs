@@ -25,6 +25,7 @@ pub(super) fn print_help() -> Result<(), CommandError> {
          \x20 --set SLOT_HEX PARAM_HEX int|float VALUE\n\
          \x20 --bank-name BANK NAME | --append-default BANK AUTHOR\n\
          \x20 --keep-controls preserves electrical values during pickup model changes.\n\
+         \x20 --apply-pickup-control-defaults sets electrical values from both pickup types.\n\
          \x20 --tuning on|off | --shift STRING STEPS | --shifts S0 S1 S2 S3 S4 S5\n\
          \x20 --flatten | --sharpen | --reset-shifts (preserve the tuning on/off state)\n\
          \x20 --tuning-preset NAME | --load-tuning LIBRARY_DIR NAME (enable alternate tuning)\n\

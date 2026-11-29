@@ -1,7 +1,9 @@
+#[cfg(test)]
+use super::FamilyTab;
 use super::diagnostics::{
-    self, Command, Disposition, EditorAction, Endpoint, Operation, RecallFallback,
+    self, Command, Decision, Dialog, Disposition, EditorAction, Endpoint, Operation, RecallFallback,
 };
-use super::{EditorDocument, FamilyTab, VariaxEditor, egui, live_attachment::Attachment};
+use super::{EditorDocument, VariaxEditor, egui, live_attachment::Attachment};
 use crate::editor::{
     detection::DeviceKey,
     tabs::{DeviceEvent, DeviceTab},
@@ -38,10 +40,11 @@ enum ConnectionNotice {
 struct Snapshot {
     program: Option<(Preset, Instant)>,
     volume: Option<u8>,
-    tone: Option<u8>,
+    tone: Option<(u8, Instant)>,
     tuning_override: Option<bool>,
     clip_until: Option<Instant>,
     dsp_overload: bool,
+    #[cfg(test)]
     queue_overflow: bool,
     notice: Option<ConnectionNotice>,
 }
@@ -57,12 +60,19 @@ impl Snapshot {
                 self.tone = None;
             }
             FollowUpdate::Volume(value) if accept_controller => self.volume = Some(value),
-            FollowUpdate::TonePosition(value) if accept_controller => self.tone = Some(value),
+            FollowUpdate::TonePosition(value) if accept_controller => {
+                self.tone = Some((value, now))
+            }
             FollowUpdate::Volume(_) | FollowUpdate::TonePosition(_) => {}
             FollowUpdate::TuningOverride(enabled) => self.tuning_override = Some(enabled),
             FollowUpdate::Clip => self.clip_until = Some(now + CLIP_PULSE),
             FollowUpdate::DspOverload => self.dsp_overload = true,
-            FollowUpdate::MidiQueueOverflow => self.queue_overflow = true,
+            FollowUpdate::MidiQueueOverflow => {
+                #[cfg(test)]
+                {
+                    self.queue_overflow = true;
+                }
+            }
             FollowUpdate::Connected => {
                 // Retain a queued disconnect until the shell can invalidate its identity.
                 self.notice.get_or_insert(ConnectionNotice::Connected);
@@ -185,6 +195,7 @@ pub(super) struct Follow {
     test_source: Option<Source>,
     snapshot: Snapshot,
     consumed_program: Option<(Preset, Instant)>,
+    consumed_tone: Option<(u8, Instant)>,
     device_event: Option<DeviceEvent>,
     notice: Option<ConnectionNotice>,
     error: Option<String>,
@@ -195,6 +206,12 @@ impl Follow {
     pub(super) fn test_program(&mut self, preset: Preset, at: Instant) {
         self.snapshot
             .receive(FollowUpdate::ProgramChange(preset), at);
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_tone_position(&mut self, position: u8, at: Instant) {
+        self.snapshot
+            .receive(FollowUpdate::TonePosition(position), at);
     }
 
     #[cfg(test)]
@@ -381,6 +398,7 @@ impl Follow {
         self.paused_since = None;
         self.snapshot = Snapshot::default();
         self.consumed_program = None;
+        self.consumed_tone = None;
         if self.notice == Some(ConnectionNotice::Connected) {
             self.notice = None;
         }
@@ -431,7 +449,10 @@ impl Follow {
         let continuous = Arc::new(AtomicBool::new(false));
         let retry_allowed = Arc::new(AtomicBool::new(true));
         let progress = Arc::new(Mutex::new(WorkerProgress {
-            snapshot: self.snapshot,
+            snapshot: Snapshot {
+                dsp_overload: false,
+                ..self.snapshot
+            },
             state: ListenProgress::Starting,
             slot_program: Err(RecallFallback::StaleProof),
         }));
@@ -592,7 +613,9 @@ impl Follow {
         let finished = worker.thread.is_finished();
         let update = worker.progress.lock().ok().map(|mut progress| {
             let notice = progress.snapshot.notice.take();
-            (progress.snapshot, notice, progress.state)
+            let snapshot = progress.snapshot;
+            progress.snapshot.dsp_overload = false;
+            (snapshot, notice, progress.state)
         });
         if let Some((snapshot, notice, state)) = update
             && self.attachment.as_ref() == Some(&worker.attachment)
@@ -619,7 +642,10 @@ impl Follow {
                     if notice.is_some() {
                         self.notice = notice;
                     }
-                    self.snapshot = snapshot;
+                    self.snapshot = Snapshot {
+                        dsp_overload: snapshot.dsp_overload || self.snapshot.dsp_overload,
+                        ..snapshot
+                    };
                     match state {
                         ListenProgress::Listening => self.paused_since = None,
                         ListenProgress::Waiting(since) => {
@@ -660,9 +686,10 @@ impl Follow {
                     self.paused_since.get_or_insert(now);
                     self.resume = Some(now + RESUME_DELAY);
                     self.resume_cause = Some(ResumeCause::ForegroundOperation);
-                    // Retain the display, but do not apply a queued selector
-                    // from before the foreground operation to the document.
+                    // Keep the display while retiring observations from
+                    // before the foreground operation.
                     self.consumed_program = self.snapshot.program;
+                    self.consumed_tone = self.snapshot.tone;
                     ctx.request_repaint_after(RESUME_DELAY);
                 }
                 Ok(ListenEnd::IdentityMiss(reason)) if !cancelled => {
@@ -784,6 +811,44 @@ impl Follow {
         Some((bank, slot))
     }
 
+    fn take_tone_position(&mut self) -> Option<(u8, Instant)> {
+        let observation = self.snapshot.tone?;
+        if self.consumed_tone == Some(observation) {
+            return None;
+        }
+        self.consumed_tone = Some(observation);
+        Some(observation)
+    }
+
+    fn clip_visible(&self, ctx: &egui::Context, now: Instant) -> bool {
+        let Some(until) = self.snapshot.clip_until.filter(|until| *until > now) else {
+            return false;
+        };
+        ctx.request_repaint_after(until - now);
+        true
+    }
+
+    pub(super) fn dsp_overload_pending(&self) -> bool {
+        self.snapshot.dsp_overload
+    }
+
+    pub(super) fn dsp_overload_dialog(&mut self, ctx: &egui::Context) {
+        if !self.dsp_overload_pending() {
+            return;
+        }
+        let modal = egui::Modal::new(egui::Id::new("variax-dsp-overload")).show(ctx, |ui| {
+            ui.heading("DSP Overload");
+            ui.label("DSP Overload!");
+            let ok = ui.button("OK");
+            ok.request_focus();
+            variax_workbench::ui::interaction::button_input(&ok)
+        });
+        if let Some(input) = modal.inner {
+            diagnostics::decision_input(Dialog::DspOverload, Decision::Acknowledge, input);
+            self.snapshot.dsp_overload = false;
+        }
+    }
+
     fn starting(&self) -> bool {
         self.worker.as_ref().is_some_and(|worker| {
             worker
@@ -831,6 +896,13 @@ impl Follow {
                 ui.ctx().request_repaint();
             }
 
+            if following {
+                ui.add_visible(
+                    self.clip_visible(ui.ctx(), now),
+                    egui::Label::new(egui::RichText::new("Clip").color(egui::Color32::LIGHT_RED)),
+                );
+            }
+
             let (message, color) = if let Some(error) = &self.error {
                 (
                     format!("Follow failed. {error}"),
@@ -855,7 +927,7 @@ impl Follow {
                     }
                     remaining.is_zero()
                 });
-                self.live_status(ui.ctx(), now, pause, paused_since.is_some())
+                (self.live_status(pause, paused_since.is_some()), None)
             } else {
                 return;
             };
@@ -894,17 +966,11 @@ impl Follow {
         });
     }
 
-    fn live_status(
-        &self,
-        ctx: &egui::Context,
-        now: Instant,
-        paused: bool,
-        waiting_for_rig: bool,
-    ) -> (String, Option<egui::Color32>) {
+    fn live_status(&self, paused: bool, waiting_for_rig: bool) -> String {
         let snapshot = self.snapshot;
         let mut fields = vec![
             control_position("Observed volume", snapshot.volume),
-            control_position("Observed tone", snapshot.tone),
+            control_position("Observed tone", snapshot.tone.map(|(value, _)| value)),
         ];
         if let Some((preset, _)) = snapshot.program {
             fields.push(format!(
@@ -925,21 +991,7 @@ impl Follow {
         if self.notice == Some(ConnectionNotice::Connected) {
             fields.push("Guitar connected via PODxt Live.".into());
         }
-        let mut color = None;
-        if let Some(until) = snapshot.clip_until.filter(|until| *until > now) {
-            fields.push("Clip".into());
-            color = Some(super::FRET_MARKER);
-            ctx.request_repaint_after(until - now);
-        }
-        if snapshot.queue_overflow {
-            fields.push("MIDI queue overflow".into());
-            color = Some(super::FRET_MARKER);
-        }
-        if snapshot.dsp_overload {
-            fields.push("DSP overload".into());
-            color = Some(egui::Color32::LIGHT_RED);
-        }
-        (fields.join("  ·  "), color)
+        fields.join("  ·  ")
     }
 }
 
@@ -972,7 +1024,7 @@ impl VariaxEditor {
         !self.device_sync.stopped_after_store()
             && !self.follow.deferred_for_podxt
             && !self.is_reading()
-            && !self.blocking_prompt()
+            && !self.blocking_editor_prompt()
             && !self.live_edit.busy()
             && !self.live_edit.selecting()
     }
@@ -993,19 +1045,55 @@ impl VariaxEditor {
         if available {
             self.follow.start_if_ready(ctx, Instant::now());
         }
+        if self.has_historical_guitar_library() {
+            self.follow.consumed_tone = self.follow.snapshot.tone;
+            return;
+        }
         if self.is_reading()
-            || self.has_historical_guitar_library()
             || self.live_edit.busy()
             || self.live_edit.selecting()
-            || self.blocking_prompt()
+            || self.blocking_editor_prompt()
             || self.name_draft.is_some()
             || self.author_draft.is_some()
             || ctx.input(|input| input.pointer.any_down())
         {
             return;
         }
+        if let Some((value, received)) = self.follow.take_tone_position() {
+            self.follow_settled_slot(ctx, received);
+            self.follow_tone_position(value);
+        }
+        self.follow_settled_slot(ctx, Instant::now());
+    }
+
+    fn follow_tone_position(&mut self, value: u8) {
+        use super::WIRING;
+        let Some(document) = self.document.as_mut() else {
+            return;
+        };
+        // L6VariaxEditor.OnParamChange accepts MIDI tone only when the
+        // current model saves the knob position. This is an incoming edit.
+        if document.selected_preset().is_some_and(|preset| {
+            preset.is_legacy_electric()
+                && preset.edit_availability(WIRING, Some(0x200004)).is_ok()
+                && preset
+                    .parameter(WIRING, 0x200004)
+                    .is_some_and(|parameter| parameter.value_type == 1)
+        }) {
+            let position = f32::from(value) / 127.0;
+            match document.apply_with_outcome(|preset| {
+                preset.set_parameter(WIRING, 0x200004, 1, position.to_bits())
+            }) {
+                Ok(true) => self.live_tone_followed(position),
+                Ok(false) => {}
+                Err(error) => self.follow.error = Some(error),
+            }
+        }
+    }
+
+    fn follow_settled_slot(&mut self, ctx: &egui::Context, now: Instant) {
         if let Some(document) = &mut self.document
-            && let Some((bank, slot)) = self.follow.take_settled_slot(document, Instant::now(), ctx)
+            && let Some((bank, slot)) = self.follow.take_settled_slot(document, now, ctx)
         {
             if let Err(error) = document.select(bank, slot) {
                 self.follow.error = Some(error);
@@ -1652,7 +1740,7 @@ mod tests {
     }
 
     #[test]
-    fn verified_follow_reads_live_values_without_editing_the_document() {
+    fn verified_follow_updates_saved_tone_after_the_selector_settles() {
         let (ctx, mut app) = app();
         let editor = app.variax_mut();
         assert!(editor.follow.start(fake_source, &ctx).is_err());
@@ -1662,7 +1750,10 @@ mod tests {
         let document = editor.document.as_mut().unwrap();
         document.select(4, 2).unwrap();
         document
-            .apply(|preset| preset.set_parameter(WIRING, 0x200005, 0, 1))
+            .apply(|preset| {
+                preset.set_parameter(WIRING, 0x200005, 0, 1)?;
+                preset.set_parameter(WIRING, 0x200004, 1, 0.25_f32.to_bits())
+            })
             .unwrap();
         let before = document.as_bytes().to_vec();
         document.select(0, 0).unwrap();
@@ -1673,10 +1764,10 @@ mod tests {
         assert!(editor.follow.busy());
         assert_eq!(snapshot.program.unwrap().0, Preset::new(4, 2).unwrap());
         assert_eq!(snapshot.volume, Some(64));
-        assert_eq!(snapshot.tone, Some(127));
+        assert_eq!(snapshot.tone.map(|(value, _)| value), Some(127));
         assert!(snapshot.clip_until.is_some() && snapshot.dsp_overload);
         assert_eq!(
-            control_position("Observed tone", snapshot.tone),
+            control_position("Observed tone", snapshot.tone.map(|(value, _)| value)),
             "Observed tone 100%"
         );
         let document = editor.document.as_ref().unwrap();
@@ -1685,7 +1776,11 @@ mod tests {
             document.preset().parameter(WIRING, 0x200005).unwrap().bits,
             1
         );
-        assert_eq!(document.as_bytes(), before);
+        assert_ne!(document.as_bytes(), before);
+        assert_eq!(
+            document.preset().parameter(WIRING, 0x200004).unwrap().bits,
+            1.0_f32.to_bits()
+        );
         assert!(document.can_undo());
 
         editor.follow.stop();
@@ -1805,7 +1900,10 @@ mod tests {
             editor.follow.snapshot.program.unwrap().0,
             Preset::new(4, 2).unwrap()
         );
-        assert_eq!(editor.follow.snapshot.tone, Some(127));
+        assert_eq!(
+            editor.follow.snapshot.tone.map(|(value, _)| value),
+            Some(127)
+        );
         let document = editor.document.as_ref().unwrap();
         assert_eq!(document.selection(), selected);
         assert_eq!(document.as_bytes(), before);
@@ -1831,7 +1929,10 @@ mod tests {
         assert_eq!(document.selection(), Some((4, 2)));
         assert_eq!(document.as_bytes(), edited);
         assert!(document.slot_is_dirty(3, 2) && document.can_undo());
-        assert_eq!(editor.follow.snapshot.tone, Some(127));
+        assert_eq!(
+            editor.follow.snapshot.tone.map(|(value, _)| value),
+            Some(127)
+        );
         assert!(editor.take_device_event().is_none());
     }
 
@@ -1967,7 +2068,10 @@ mod tests {
                     });
                     assert!(shows_pause(&ctx, &mut editor.follow));
                     assert_eq!(editor.follow.snapshot.volume, Some(35));
-                    assert_eq!(editor.follow.snapshot.tone, Some(44));
+                    assert_eq!(
+                        editor.follow.snapshot.tone.map(|(value, _)| value),
+                        Some(44)
+                    );
                     assert_eq!(editor.document.as_ref().unwrap().selection(), selected);
                     assert_eq!(OPEN_COUNT.load(Ordering::SeqCst), 1);
                     let waiter = editor
@@ -2007,7 +2111,7 @@ mod tests {
                     editor.follow.resume = Some(Instant::now());
                     poll_follow(editor, &ctx);
                     assert!(shows_pause(&ctx, &mut editor.follow));
-                    let (status, _) = editor.follow.live_status(&ctx, Instant::now(), true, true);
+                    let status = editor.follow.live_status(true, true);
                     assert!(status.contains("Observed volume 28%"));
                     assert!(status.contains("Observed tone 35%"));
                     assert_eq!(OPEN_COUNT.load(Ordering::SeqCst), 1);
@@ -2045,7 +2149,9 @@ mod tests {
                 assert!(editor.follow.resume.is_none() && !editor.follow.busy());
                 assert_eq!(OPEN_COUNT.load(Ordering::SeqCst), 1);
             } else {
-                poll_until(editor, &ctx, |follow| follow.snapshot.tone == Some(105));
+                poll_until(editor, &ctx, |follow| {
+                    follow.snapshot.tone.is_some_and(|(value, _)| value == 105)
+                });
                 assert_eq!(editor.follow.snapshot.volume, Some(64));
                 assert!(editor.follow.paused_since.is_none());
                 assert_eq!(editor.document.as_ref().unwrap().selection(), Some((4, 2)));
@@ -2149,7 +2255,7 @@ mod tests {
                 let follow = &mut app.variax_mut().follow;
                 follow.paused_since = time_paused.map(|elapsed| Instant::now() - elapsed);
                 follow.snapshot.volume = Some(35);
-                follow.snapshot.tone = Some(44);
+                follow.snapshot.tone = Some((44, now));
                 follow.snapshot.program = Some((Preset::new(3, 2).unwrap(), now - SLOT_SETTLE));
                 follow.snapshot.clip_until = Some(now + Duration::from_secs(10));
                 let output = frame(&mut app);
@@ -2283,6 +2389,10 @@ mod tests {
                     let now = Instant::now();
                     publish(FollowUpdate::Volume(64), now);
                     publish(FollowUpdate::ProgramChange(Preset::new(0, 0).unwrap()), now);
+                    publish(
+                        FollowUpdate::TonePosition(63),
+                        now + CONTROLLER_SETTLE + Duration::from_millis(1),
+                    );
                     while !stop.load(Ordering::Relaxed)
                         && !YIELD.load(Ordering::Relaxed)
                         && now.elapsed() < Duration::from_secs(2)
@@ -2313,6 +2423,8 @@ mod tests {
         assert_eq!(follow.snapshot.volume, Some(64));
         assert!(follow.snapshot.program.is_some());
         assert_eq!(follow.consumed_program, follow.snapshot.program);
+        assert!(follow.snapshot.tone.is_some());
+        assert_eq!(follow.take_tone_position(), None);
         assert_eq!(observation.validate(), Err(RecallFallback::ListenerGap));
         assert!(matches!(
             follow.observed_slot(&attachment),
@@ -2342,7 +2454,7 @@ mod tests {
             FollowUpdate::TonePosition(42),
             now + CONTROLLER_SETTLE + Duration::from_millis(1),
         );
-        assert_eq!(follow.snapshot.tone, Some(42));
+        assert_eq!(follow.snapshot.tone.map(|(value, _)| value), Some(42));
 
         assert_eq!(
             follow.take_settled_slot(&document, now + Duration::from_millis(299), &ctx),
@@ -2380,6 +2492,74 @@ mod tests {
         assert_eq!(
             follow.take_settled_slot(&document, next + EDITED_SLOT_SETTLE, &ctx),
             Some((2, 2))
+        );
+    }
+
+    #[test]
+    fn clip_retriggers_for_200_ms_and_dsp_alert_is_acknowledged_once() {
+        let (ctx, mut app) = app();
+        let editor = app.variax_mut();
+        refresh_tests::attach(editor);
+        editor.follow.start(fake_source, &ctx).unwrap();
+        poll_until(editor, &ctx, |follow| follow.dsp_overload_pending());
+        let follow = &mut editor.follow;
+
+        let now = Instant::now();
+        follow.snapshot.receive(FollowUpdate::Clip, now);
+        assert!(follow.clip_visible(&ctx, now + Duration::from_millis(199)));
+        assert!(!follow.clip_visible(&ctx, now + CLIP_PULSE));
+        let retrigger = now + Duration::from_millis(150);
+        follow.snapshot.receive(FollowUpdate::Clip, retrigger);
+        assert!(follow.clip_visible(&ctx, now + CLIP_PULSE));
+        assert!(!follow.clip_visible(&ctx, retrigger + CLIP_PULSE));
+        assert!(
+            !follow
+                .live_status(false, false)
+                .contains("MIDI queue overflow")
+        );
+
+        let frame = |follow: &mut Follow, events| {
+            ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    follow.dsp_overload_dialog(ctx);
+                },
+            )
+        };
+        let capture = diagnostics::TestCapture::open();
+        let guard = capture.activate();
+        let _ = frame(follow, vec![]);
+        let open = frame(follow, vec![]);
+        assert!(open.shapes.iter().any(|shape| matches!(
+            &shape.shape, egui::Shape::Text(text) if text.galley.text() == "DSP Overload!"
+        )));
+        let _ = frame(
+            follow,
+            vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert!(!follow.dsp_overload_pending());
+        follow.listen(&ctx);
+        assert!(!follow.dsp_overload_pending());
+        drop(guard);
+        let (_, records) = capture.finish();
+        assert_eq!(
+            records
+                .iter()
+                .filter(|row| {
+                    row["action"]["dialog"] == "dsp_overload"
+                        && row["action"]["decision"] == "acknowledge"
+                })
+                .count(),
+            1
         );
     }
 

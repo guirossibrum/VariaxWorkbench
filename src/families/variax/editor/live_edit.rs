@@ -473,6 +473,34 @@ impl VariaxEditor {
         self.live_edit.sent = None;
     }
 
+    pub(super) fn live_tone_followed(&mut self, position: f32) {
+        if !self.live_edit.enabled() {
+            return;
+        }
+        let Some(model) = self.live_model() else {
+            return;
+        };
+        let live = &mut self.live_edit;
+        if live.seen.is_none() && live.edit_trace.is_none() {
+            live.seen = Some(model);
+            return;
+        }
+        // Advance only the tone field in the comparison and queued models.
+        // A physical knob turn must neither queue a send nor consume a user edit.
+        for tracked in live
+            .seen
+            .iter_mut()
+            .chain(live.queued.iter_mut().map(|edit| &mut edit.model))
+            .filter(|tracked| tracked.same_location(&model))
+        {
+            // A previously staged local edit may have saved tone disabled.
+            // Preserve that difference so the normal staging path sees it.
+            let _ = tracked
+                .preset
+                .set_parameter(super::WIRING, 0x200004, 1, position.to_bits());
+        }
+    }
+
     /// Returns true when the UI must wait for a device result before selecting.
     pub(super) fn live_select_explicit(
         &mut self,
@@ -1277,6 +1305,49 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn physical_tone_changes_only_saved_positions_and_never_queues_an_echo() {
+        use super::super::WIRING;
+        let (ctx, mut app) = app();
+        let editor = app.variax_mut();
+        editor.open_example();
+        let device = connect(editor, None);
+        editor.live_edit.fake_unlocked = true;
+        editor.live_edit.enabled = true;
+        editor.change(|preset| preset.set_parameter(WIRING, 0x200005, 0, 0));
+        editor.live_selection_followed();
+
+        let now = Instant::now();
+        let before = editor.document.as_ref().unwrap().as_bytes().to_vec();
+        editor.follow.test_tone_position(31, now);
+        editor.advance_follow(&ctx);
+        editor.advance_edit_buffer(now);
+        assert_eq!(editor.document.as_ref().unwrap().as_bytes(), before);
+        assert!(editor.live_edit.queued.is_none());
+
+        editor.change(|preset| preset.set_parameter(WIRING, 0x200005, 0, 1));
+        editor.live_selection_followed();
+        editor.follow.test_tone_position(63, now + DEBOUNCE);
+        editor.advance_follow(&ctx);
+        editor.advance_edit_buffer(now + DEBOUNCE);
+        assert_eq!(editor.float(WIRING, 0x200004), Some(63.0 / 127.0));
+        assert!(editor.live_edit.queued.is_none());
+        assert!(device.calls.lock().unwrap().is_empty());
+
+        editor.change(|preset| preset.rename("Pending local edit"));
+        let staged = now + 2 * DEBOUNCE;
+        editor.advance_edit_buffer(staged);
+        let queued = editor.live_edit.queued.as_ref().unwrap().deadline;
+        editor.follow.test_tone_position(80, staged);
+        editor.advance_follow(&ctx);
+        editor.advance_edit_buffer(staged);
+        let local_edit = editor.live_edit.queued.as_ref().unwrap();
+        assert_eq!(local_edit.deadline, queued);
+        assert_eq!(local_edit.model.preset.name(), "Pending local edit");
+        assert_eq!(editor.float(WIRING, 0x200004), Some(80.0 / 127.0));
+        assert!(device.calls.lock().unwrap().is_empty());
     }
 
     #[test]
