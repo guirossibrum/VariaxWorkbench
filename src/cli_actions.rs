@@ -86,9 +86,13 @@ const fn legacy(command: LegacyCommand) -> Coverage {
 
 /// Render the coverage inventory using the same command specifications as help.
 pub fn inventory_markdown() -> String {
-    let mut output = String::from(
-        "# Workbench CLI action inventory\n\n        See the [tracking splits](./cli-coverage.md). Pending indicates tracked work or a catalogue capability awaiting product scope.\n\n        | GUI action or capability | CLI coverage |\n| --- | --- |\n",
-    );
+    let mut output = String::from(concat!(
+        "# Workbench CLI action inventory\n\n",
+        "See the [tracking splits](./cli-coverage.md). ",
+        "Pending indicates tracked work or a catalogue capability awaiting product scope.\n\n",
+        "| GUI action or capability | CLI coverage |\n",
+        "| --- | --- |\n",
+    ));
     for (name, coverage) in inventory_rows() {
         writeln!(output, "| {name} | {} |", coverage.markdown()).unwrap();
     }

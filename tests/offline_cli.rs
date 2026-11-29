@@ -419,3 +419,27 @@ fn coverage_lists_gui_controls_and_capabilities() {
     }
     assert!(coverage.contains("issues/316"));
 }
+
+#[test]
+fn coverage_renders_a_markdown_table_with_an_unindented_header() {
+    let coverage = success(cli(["coverage"]));
+    let lines: Vec<_> = coverage.lines().collect();
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.starts_with("See the [tracking splits]"))
+    );
+    for line in &lines {
+        if line.trim_start().starts_with('|') {
+            assert!(line.starts_with('|'), "indented table line: {line:?}");
+        }
+    }
+    assert!(
+        lines.windows(2).any(|pair| pair
+            == [
+                "| GUI action or capability | CLI coverage |",
+                "| --- | --- |",
+            ]),
+        "table header must immediately precede the separator"
+    );
+}
