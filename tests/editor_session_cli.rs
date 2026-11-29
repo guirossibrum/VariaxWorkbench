@@ -149,7 +149,7 @@ fn session_help_and_inventory_cover_close_and_family_actions() {
         "VariaxCommand::Undo",
         "VariaxCommand::Redo",
         "VariaxCommand::LiveEditUpdate",
-        "EditorAction::LiveEditing",
+        "EditorAction::LiveSubmit",
         "EditorAction::LiveDispatch",
         "VariaxTransfer::Copy",
         "VariaxTransfer::Paste",

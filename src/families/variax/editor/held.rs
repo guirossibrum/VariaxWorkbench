@@ -1,4 +1,5 @@
 //! Commands borrow the same interface and MIDI stream as guitar Follow.
+use super::live_edit::submit_event;
 use line6_devices::{
     family::variax::{self, FollowUpdate},
     gate::GatePolicy,
@@ -10,16 +11,34 @@ use std::sync::{
     mpsc::{self, SyncSender},
 };
 
+use variax_workbench::session_log::{
+    ConnectionOutcome, ConnectionRoute, ConnectionStage, Disposition, LiveSubmitEvent, Operation,
+};
+
 pub(super) const RECONNECTING: &str = "Reconnecting…";
 
 type Command = Box<dyn FnOnce(&mut Session<'_, &mut dyn Link>, &dyn Fn() -> bool) + Send>;
 
-#[derive(Default)]
+#[cfg_attr(test, derive(Default))]
 pub(super) struct Held {
     offer: Mutex<Option<SyncSender<Command>>>,
+    trace: Option<(Operation, ConnectionRoute)>,
 }
 
 impl Held {
+    pub(super) fn new(trace: Operation, route: ConnectionRoute) -> Self {
+        Self {
+            offer: Mutex::default(),
+            trace: Some((trace, route)),
+        }
+    }
+
+    fn record_session(&self, outcome: ConnectionOutcome) {
+        if let Some((trace, route)) = &self.trace {
+            trace.connection(*route, ConnectionStage::VariaxEditorSession, outcome);
+        }
+    }
+
     pub(super) fn ready(&self) -> bool {
         self.offer
             .lock()
@@ -31,43 +50,72 @@ impl Held {
         &self,
         policy: impl GatePolicy + Send + 'static,
         cancel: &std::sync::Arc<AtomicBool>,
-        trace: Option<variax_workbench::session_log::Operation>,
+        trace: Option<Operation>,
         run: impl FnOnce(&mut Session<'_, &mut dyn Link>, &dyn Fn() -> bool) -> Result<T, String>
         + Send
         + 'static,
     ) -> Result<T, String> {
         let (reply, result) = mpsc::channel();
         let cancel = cancel.clone();
+        let command_trace = trace.clone();
         let command = Box::new(
             move |session: &mut Session<'_, &mut dyn Link>, stopped: &dyn Fn() -> bool| {
+                let record = |event, disposition| {
+                    if let Some(trace) = &command_trace {
+                        submit_event(trace, event, disposition);
+                    }
+                };
                 let cancelled = || stopped() || cancel.load(Ordering::Acquire);
                 let value = if stopped() {
+                    record(LiveSubmitEvent::HolderEnded, Disposition::Blocked);
                     Err(RECONNECTING.into())
                 } else if cancel.load(Ordering::Acquire) {
+                    record(LiveSubmitEvent::Cancelled, Disposition::Cancelled);
                     Err("Guitar operation cancelled.".into())
                 } else {
+                    record(LiveSubmitEvent::Executing, Disposition::Accepted);
                     let exchange = || {
                         session.exchange(&policy, &mut Quiet, |session| run(session, &cancelled))
                     };
-                    match trace {
+                    match &command_trace {
                         Some(trace) => trace.observe_device(exchange),
                         None => exchange(),
                     }
+                    .inspect_err(|_| record(LiveSubmitEvent::ExchangeFailed, Disposition::Failed))
                 };
                 let _ = reply.send(value);
             },
         );
-        self.offer
-            .lock()
-            .expect("guitar connection offer")
-            .as_ref()
-            .ok_or(RECONNECTING)?
-            .try_send(command)
-            .map_err(|error| match error {
-                mpsc::TrySendError::Full(_) => "Device unavailable: guitar command pending.",
-                mpsc::TrySendError::Disconnected(_) => RECONNECTING,
+        let record = |event, disposition| {
+            if let Some(trace) = &trace {
+                submit_event(trace, event, disposition);
+            }
+        };
+        {
+            let offer = self.offer.lock().expect("guitar connection offer");
+            let sender = offer.as_ref().ok_or_else(|| {
+                record(LiveSubmitEvent::HolderNotReady, Disposition::Blocked);
+                RECONNECTING
             })?;
-        result.recv().map_err(|_| RECONNECTING)?
+            sender.try_send(command).map_err(|error| {
+                let (reason, message) = match error {
+                    mpsc::TrySendError::Full(_) => (
+                        LiveSubmitEvent::HolderBusy,
+                        "Device unavailable: guitar command pending.",
+                    ),
+                    mpsc::TrySendError::Disconnected(_) => {
+                        (LiveSubmitEvent::HolderEnded, RECONNECTING)
+                    }
+                };
+                record(reason, Disposition::Blocked);
+                message
+            })?;
+        }
+        record(LiveSubmitEvent::Submitted, Disposition::Queued);
+        result.recv().map_err(|_| {
+            record(LiveSubmitEvent::HolderEnded, Disposition::Blocked);
+            RECONNECTING
+        })?
     }
 
     pub(super) fn serve(
@@ -78,6 +126,7 @@ impl Held {
     ) -> Result<(), String> {
         let (send, receive) = mpsc::sync_channel::<Command>(1);
         *self.offer.lock().expect("guitar connection offer") = Some(send);
+        self.record_session(ConnectionOutcome::Verified);
         let _armed = Armed(self);
         let mut reported_connected = false;
         while !cancelled() {
@@ -105,6 +154,7 @@ struct Armed<'a>(&'a Held);
 impl Drop for Armed<'_> {
     fn drop(&mut self) {
         self.0.offer.lock().expect("guitar connection offer").take();
+        self.0.record_session(ConnectionOutcome::Yielded);
     }
 }
 #[cfg(test)]

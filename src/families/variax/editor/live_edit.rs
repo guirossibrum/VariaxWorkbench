@@ -17,6 +17,7 @@ use std::{
     thread::JoinHandle,
     time::Duration,
 };
+use variax_workbench::session_log::LiveSubmitEvent;
 use variax_workbench::{
     hardware_gates::{Gate, VARIAX_PRESET_SELECT_LOCKED, run_if_unlocked},
     variax_live_buffer::{
@@ -109,6 +110,7 @@ impl Model {
 #[derive(Clone, Copy)]
 enum Action {
     Automatic,
+    ModelChange,
     Tone(f32),
     Select,
     Program(Preset),
@@ -119,9 +121,13 @@ enum Action {
 }
 
 impl Action {
+    fn is_control_change(self) -> bool {
+        matches!(self, Self::Automatic | Self::ModelChange | Self::Tone(_))
+    }
+
     fn command(self) -> Command {
         match self {
-            Self::Automatic | Self::Tone(_) => Command::LiveEditUpdate,
+            Self::Automatic | Self::ModelChange | Self::Tone(_) => Command::LiveEditUpdate,
             Self::Select => Command::LoadSlot,
             Self::Program(_) => Command::SelectDevicePreset,
             Self::Send => Command::SendEditBuffer,
@@ -151,6 +157,10 @@ fn dispatch(trace: &Operation, action: Action, stage: LiveStage, outcome: Dispos
     );
 }
 
+pub(super) fn submit_event(trace: &Operation, event: LiveSubmitEvent, disposition: Disposition) {
+    trace.variax_editor(EditorAction::LiveSubmit { event }, disposition);
+}
+
 struct QueuedEdit {
     model: Model,
     action: Action,
@@ -178,7 +188,6 @@ struct Work {
 pub(super) struct LiveEdit {
     device: Option<Arc<dyn EditBufferDevice>>,
     attachment: Option<Attachment>,
-    enabled: bool,
     generation: u64,
     seen: Option<Model>,
     sent: Option<(Model, Box<Image>)>,
@@ -229,10 +238,6 @@ impl LiveEdit {
             })
     }
 
-    pub(super) fn enabled(&self) -> bool {
-        self.enabled
-    }
-
     pub(super) fn observe(&mut self, attachment: Option<Attachment>) {
         if self.attachment != attachment {
             self.stop();
@@ -269,7 +274,6 @@ impl LiveEdit {
     }
 
     pub(super) fn stop(&mut self) {
-        self.enabled = false;
         self.discard_selections();
         self.seen = None;
         self.discard_queue();
@@ -288,7 +292,9 @@ impl LiveEdit {
             return true;
         }
         match action {
-            Action::Automatic | Action::Tone(_) | Action::Select => live_edit_admission().is_ok(),
+            Action::Automatic | Action::ModelChange | Action::Tone(_) | Action::Select => {
+                live_edit_admission().is_ok()
+            }
             Action::Program(_) => !VARIAX_PRESET_SELECT_LOCKED,
             Action::Send => !MANUAL_EDIT_BUFFER_SEND_LOCKED,
             Action::LibrarianAudition => !LIBRARIAN_AUDITION_LOCKED,
@@ -343,15 +349,14 @@ impl LiveEdit {
         model: Option<Model>,
         selection: Option<Selection>,
         trace: Operation,
-        #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
-        follow: &super::follow::Follow,
+        #[cfg(any(target_os = "linux", target_os = "macos", test))] follow: &super::follow::Follow,
     ) -> Result<(), String> {
         if self.busy() || !self.ready(action) {
             return Err("The Variax edit buffer is unavailable.".into());
         }
         let device = Arc::clone(self.device.as_ref().expect("verified adapter"));
         let attachment = self.attachment.clone().expect("verified attachment");
-        #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
+        #[cfg(any(target_os = "linux", target_os = "macos", test))]
         let attachment = Attachment {
             held: follow.held(&attachment),
             command_trace: Some(trace.clone()),
@@ -474,8 +479,8 @@ impl VariaxEditor {
                 new,
                 ..
             } => Action::Tone(new),
-            EditorAction::Model { .. }
-            | EditorAction::ModelEnabled { .. }
+            EditorAction::Model { .. } => Action::ModelChange,
+            EditorAction::ModelEnabled { .. }
             | EditorAction::ParameterSwitch { .. }
             | EditorAction::ParameterInteger { .. }
             | EditorAction::ParameterNumber { .. }
@@ -490,36 +495,79 @@ impl VariaxEditor {
             } => Action::Automatic,
             _ => return,
         };
-        if self.live_edit.enabled()
-            && self.live_edit.ready(action)
-            && let Some(model) = self.live_model()
-        {
-            // Disabling the only active pickup first enables the other one.
-            // Workbench sends both parameter changes in that order.
-            if let EditorAction::ModelEnabled {
-                slot, new: false, ..
-            } = edit
-                && let Some(other) = match slot {
-                    super::PICKUP1 => Some(super::PICKUP2),
-                    super::PICKUP2 => Some(super::PICKUP1),
-                    _ => None,
-                }
-                && self.live_edit.seen.as_ref().is_some_and(|before| {
-                    before.same_location(&model)
-                        && before
-                            .preset
-                            .model(other)
-                            .is_some_and(|pickup| !pickup.enabled)
-                })
-            {
-                let mut both = model.clone();
-                if both.preset.set_enabled(slot, true).is_ok() {
-                    self.live_edit.stage(both, action, trace.clone());
-                }
-            }
-            self.live_edit.stage(model, action, trace.clone());
-            self.dispatch_live_control();
+        let refusal = if self.live_edit.attachment.is_none() {
+            Some((
+                LiveSubmitEvent::NoVerifiedAttachment,
+                "No verified guitar is connected.",
+            ))
+        } else if self.live_edit.device.is_none() {
+            Some((
+                LiveSubmitEvent::AdapterUnavailable,
+                "Live guitar editing is unavailable on this connection.",
+            ))
+        } else if !self.live_edit.permits(action) {
+            Some((
+                LiveSubmitEvent::GateClosed,
+                "Live guitar editing is closed.",
+            ))
+        } else if self.has_historical_guitar_library() {
+            Some((
+                LiveSubmitEvent::HistoricalLibrary,
+                "This guitar library belongs to a previous connection.",
+            ))
+        } else {
+            None
+        };
+        if let Some((reason, message)) = refusal {
+            self.local_edit(action, trace, reason, message);
+            return;
         }
+        let Some(model) = self.live_model() else {
+            self.local_edit(
+                action,
+                trace,
+                LiveSubmitEvent::NoPlayableModel,
+                "No playable guitar model is selected.",
+            );
+            return;
+        };
+        // Disabling the only active pickup first enables the other one.
+        // Workbench sends both parameter changes in that order.
+        if let EditorAction::ModelEnabled {
+            slot, new: false, ..
+        } = edit
+            && let Some(other) = match slot {
+                super::PICKUP1 => Some(super::PICKUP2),
+                super::PICKUP2 => Some(super::PICKUP1),
+                _ => None,
+            }
+            && self.live_edit.seen.as_ref().is_some_and(|before| {
+                before.same_location(&model)
+                    && before
+                        .preset
+                        .model(other)
+                        .is_some_and(|pickup| !pickup.enabled)
+            })
+        {
+            let mut both = model.clone();
+            if both.preset.set_enabled(slot, true).is_ok() {
+                self.live_edit.stage(both, action, trace.clone());
+            }
+        }
+        self.live_edit.stage(model, action, trace.clone());
+        self.dispatch_live_control();
+    }
+
+    fn local_edit(
+        &mut self,
+        action: Action,
+        trace: &Operation,
+        reason: LiveSubmitEvent,
+        message: &str,
+    ) {
+        dispatch(trace, action, LiveStage::Admission, Disposition::Blocked);
+        submit_event(trace, reason, Disposition::Blocked);
+        self.status = format!("Edited locally. {message}");
     }
 
     pub(super) fn follow_physical_selection(
@@ -607,7 +655,7 @@ impl VariaxEditor {
         }
         let unsent = document.slot_is_unsent(bank, slot);
         let action = if physical {
-            if !unsent || !self.live_edit.enabled() || !self.live_edit.permits_follow_replay() {
+            if !unsent || !self.live_edit.permits_follow_replay() {
                 return None;
             }
             Action::Select
@@ -616,10 +664,8 @@ impl VariaxEditor {
                 u8::try_from(bank).ok()?,
                 u8::try_from(slot).ok()?,
             )?)
-        } else if self.live_edit.enabled() {
-            Action::Select
         } else {
-            return None;
+            Action::Select
         };
         Some((
             action,
@@ -662,7 +708,7 @@ impl VariaxEditor {
             Some(model),
             Some(selection),
             trace.clone(),
-            #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
+            #[cfg(any(target_os = "linux", target_os = "macos", test))]
             &self.follow,
         ) {
             Ok(()) => {
@@ -725,9 +771,7 @@ impl VariaxEditor {
     pub(super) fn live_paste_completed(&mut self) {
         // Copy/Paste changes the library locally. The next explicit edit or
         // model selection can send again from an unknown buffer baseline.
-        let enabled = self.live_edit.enabled();
         self.live_edit.stop();
-        self.live_edit.enabled = enabled;
         self.live_edit.seen = self.live_model();
     }
 
@@ -745,39 +789,6 @@ impl VariaxEditor {
                 .as_ref()
                 .and_then(|doc| doc.selected_preset())
                 .is_some_and(PresetFile::is_legacy_electric)
-    }
-
-    pub(super) fn live_edit_toggle(&mut self, ui: &mut egui::Ui) {
-        let mut enabled = self.live_edit.enabled();
-        let can_enable = self.edit_buffer_available()
-            && self.has_edit_buffer_model()
-            && self.live_edit.ready(Action::Automatic);
-        let toggle = ui.add_enabled(
-            enabled || can_enable,
-            egui::Checkbox::new(&mut enabled, "Live editing"),
-        );
-        if let Err(reason) = live_edit_admission() {
-            ui.weak(reason);
-        }
-        #[cfg(test)]
-        self.slot_file_buttons
-            .insert("live-edit-toggle", toggle.rect);
-        if toggle.changed() {
-            diagnostics::action(
-                EditorAction::LiveEditing {
-                    old: !enabled,
-                    new: enabled,
-                    input: diagnostics::input(&toggle),
-                },
-                Disposition::Applied,
-            );
-            if enabled {
-                self.live_edit.enabled = true;
-                self.live_edit.seen = self.live_model();
-            } else {
-                self.live_edit.stop();
-            }
-        }
     }
 
     pub(super) fn edit_buffer_actions(&mut self, ui: &mut egui::Ui) {
@@ -861,7 +872,7 @@ impl VariaxEditor {
             Some(model),
             None,
             trace.clone(),
-            #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
+            #[cfg(any(target_os = "linux", target_os = "macos", test))]
             &self.follow,
         ) {
             Ok(()) => {
@@ -928,12 +939,12 @@ impl VariaxEditor {
             model,
             None,
             trace.clone(),
-            #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
+            #[cfg(any(target_os = "linux", target_os = "macos", test))]
             &self.follow,
         ) {
             Ok(()) => {
                 self.error = None;
-                if !matches!(action, Action::Automatic | Action::Tone(_)) {
+                if !action.is_control_change() {
                     self.status = match action {
                         Action::Get => "Reading guitar working buffer…",
                         _ => "Updating guitar working buffer…",
@@ -943,8 +954,7 @@ impl VariaxEditor {
             }
             Err(error) => {
                 record(&trace, action, Disposition::Failed);
-                self.live_edit.stop();
-                self.error = Some(error);
+                self.live_edit_failed(action, error);
             }
         }
     }
@@ -992,22 +1002,6 @@ impl VariaxEditor {
             }
         }
         self.start_next_selection();
-        if self.live_edit.ready(Action::Automatic)
-            && self.live_edit.enabled()
-            && !self.live_edit.selecting()
-            && self.edit_buffer_available()
-            && !self.opening_file
-            && !self.follow_selection_pending()
-            && let Some(model) = self.live_model()
-            && self
-                .live_edit
-                .seen
-                .as_ref()
-                .is_none_or(|seen| !seen.same_location(&model))
-        {
-            self.live_edit
-                .stage(model, Action::Automatic, diagnostics::begin());
-        }
         self.dispatch_live_control();
     }
 
@@ -1026,7 +1020,17 @@ impl VariaxEditor {
             return;
         }
         if self.follow_selection_pending() {
-            self.live_edit.discard_queue();
+            if !self.live_edit.queued.is_empty() {
+                self.status = "Edited locally. The guitar selector is changing presets.".into();
+                for queued in &self.live_edit.queued {
+                    submit_event(
+                        &queued.trace,
+                        LiveSubmitEvent::PhysicalSelectionPending,
+                        Disposition::Blocked,
+                    );
+                }
+                self.live_edit.discard_queue();
+            }
             return;
         }
         if let Some(QueuedEdit {
@@ -1037,6 +1041,14 @@ impl VariaxEditor {
         {
             self.start_edit_buffer_with(action, Some(model), trace);
         }
+    }
+
+    fn live_edit_failed(&mut self, action: Action, error: String) {
+        self.live_edit.stop();
+        if action.is_control_change() {
+            self.status = "Guitar edit kept locally.".into();
+        }
+        self.error = Some(error);
     }
 
     fn finish_edit_buffer(&mut self) {
@@ -1071,20 +1083,6 @@ impl VariaxEditor {
             if matches!(work.action, Action::LibrarianAudition) {
                 self.cancel_browser_load();
             }
-            return;
-        }
-        #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
-        if matches!(&result, Err(error) if error == super::held::RECONNECTING) {
-            if let Some(selection) = &work.selection {
-                self.record_selection(selection, Disposition::Blocked);
-            }
-            if matches!(work.action, Action::LibrarianAudition) {
-                self.finish_browser_audition(false);
-            }
-            self.live_edit.sent = None;
-            self.live_edit.recalled = None;
-            self.live_edit.discard_queue();
-            record(&work.trace, work.action, Disposition::Blocked);
             return;
         }
         if let Some(selection) = work.selection {
@@ -1141,7 +1139,10 @@ impl VariaxEditor {
                         .unwrap_or_else(|| "Unexpected Variax audition reply.".into()),
                 );
             }
-            (Action::Automatic | Action::Send | Action::GetPlayback, Ok(Reply::Sent(image))) => {
+            (
+                Action::Automatic | Action::ModelChange | Action::Send | Action::GetPlayback,
+                Ok(Reply::Sent(image)),
+            ) => {
                 record(&work.trace, work.action, Disposition::Applied);
                 self.live_edit.sent = work.model.map(|model| (model, image));
                 self.live_edit.recalled = None;
@@ -1184,8 +1185,8 @@ impl VariaxEditor {
             }
             (_, result) => {
                 record(&work.trace, work.action, Disposition::Failed);
-                self.live_edit.stop();
-                self.error = Some(
+                self.live_edit_failed(
+                    work.action,
                     result
                         .err()
                         .unwrap_or_else(|| "Unexpected Variax edit-buffer result.".into()),
@@ -1197,6 +1198,7 @@ impl VariaxEditor {
 
 #[cfg(test)]
 mod tests {
+    mod held_audition;
     mod selection_tests;
 
     use super::*;
@@ -1403,7 +1405,6 @@ mod tests {
                     },
                     |ctx| {
                         egui::CentralPanel::default().show(ctx, |ui| {
-                            editor.live_edit_toggle(ui);
                             editor.edit_buffer_actions(ui);
                             editor.float_control(
                                 ui,
@@ -1432,9 +1433,6 @@ mod tests {
         click(editor, send);
         complete(editor);
         assert!(editor.error.is_none());
-        let live = editor.slot_file_buttons["live-edit-toggle"].center();
-        click(editor, live);
-        assert!(editor.live_edit.enabled());
 
         let slider = editor.pickup_slider.unwrap();
         let start = Pos2::new(slider.left() + 30., slider.center().y);
@@ -1534,7 +1532,6 @@ mod tests {
         let editor = app.variax_mut();
         editor.open_example();
         let device = connect(editor, None);
-        editor.live_edit.enabled = true;
         editor.change(|preset| preset.set_parameter(WIRING, 0x200005, 0, 0));
         editor.live_selection_followed();
 
@@ -1565,7 +1562,6 @@ mod tests {
         editor.open_example();
         let device = connect(editor, None);
         super::super::refresh::tests::download(editor, &ctx);
-        editor.live_edit.enabled = true;
         let document = editor.document.as_mut().unwrap();
         let origin = document.selection().unwrap();
         document.select(4, 2).unwrap();
@@ -1674,17 +1670,17 @@ mod tests {
         };
         frame(&mut app, vec![]);
         frame(&mut app, vec![]);
-        // Before enabling Live, the example bundle is selected locally.
         let slot = app.variax().bank_slots[&0].center();
         click(&mut app, slot);
+        complete(app.variax_mut());
         assert_eq!(
             app.variax().document.as_ref().unwrap().selection(),
             Some((0, 0))
         );
-        assert!(device.calls.lock().unwrap().is_empty());
+        assert!(matches!(&device.calls.lock().unwrap()[..], [Call::Full(_)]));
+        device.calls.lock().unwrap().clear();
 
         let editor = app.variax_mut();
-        editor.live_edit.enabled = true;
         editor.change(|preset| preset.rename("Keep local draft"));
         let before = editor.document.as_ref().unwrap().as_bytes().to_vec();
         let combo = app.variax().bank_dropdown.unwrap().center();
@@ -1762,9 +1758,16 @@ mod tests {
         let editor = app.variax_mut();
         editor.open_example();
         let device = connect(editor, None);
-        editor.live_edit.enabled = true;
         let first = editor.document.as_ref().unwrap().preset().name().to_owned();
-        editor.advance_edit_buffer();
+        editor.live_control_changed(
+            EditorAction::TuningShift {
+                string: 0,
+                old: Some(0),
+                new: 1,
+                release: false,
+            },
+            &diagnostics::begin(),
+        );
         complete(editor);
         assert_eq!(*device.calls.lock().unwrap(), [Call::Full(first.clone())]);
 
@@ -1849,7 +1852,13 @@ mod tests {
             assert!(
                 editor
                     .live_edit
-                    .start(action, editor.live_model(), None, diagnostics::begin())
+                    .start(
+                        action,
+                        editor.live_model(),
+                        None,
+                        diagnostics::begin(),
+                        &editor.follow
+                    )
                     .is_err()
             );
         }
@@ -1875,7 +1884,6 @@ mod tests {
             before
         );
         assert!(!editor.dirty());
-        assert!(!editor.live_edit.enabled);
     }
 
     #[test]
@@ -1916,7 +1924,6 @@ mod tests {
             )
             .unwrap();
         let device = connect(editor, None);
-        editor.live_edit.enabled = true;
         editor.start_edit_buffer_with(Action::Send, editor.live_model(), diagnostics::begin());
         editor.advance_edit_buffer();
         editor.advance_edit_buffer();
@@ -1936,9 +1943,17 @@ mod tests {
         let (_, mut app) = app();
         let editor = app.variax_mut();
         let (tx, rx) = mpsc::channel();
+        editor.open_example();
         let device = connect(editor, Some(tx));
-        editor.live_edit.enabled = true;
-        editor.advance_edit_buffer();
+        editor.live_control_changed(
+            EditorAction::TuningShift {
+                string: 0,
+                old: Some(0),
+                new: 1,
+                release: false,
+            },
+            &diagnostics::begin(),
+        );
         let timeout = Instant::now() + Duration::from_secs(2);
         while device.calls.lock().unwrap().is_empty() {
             assert!(Instant::now() < timeout);
@@ -1951,7 +1966,6 @@ mod tests {
         complete(editor);
         assert_eq!(device.calls.lock().unwrap().len(), 1);
         assert!(editor.live_edit.queued.is_empty() && editor.live_edit.sent.is_none());
-        assert!(!editor.live_edit.enabled());
         assert!(editor.dirty());
     }
 }

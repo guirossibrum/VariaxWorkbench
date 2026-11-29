@@ -179,11 +179,35 @@ pub enum NumericGesture {
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LiveStage {
+    Admission,
     Queue,
     Coalesce,
     Supersede,
     HoldOff,
     Dispatch,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LiveSubmitEvent {
+    NoVerifiedAttachment,
+    AdapterUnavailable,
+    GateClosed,
+    NoPlayableModel,
+    HistoricalLibrary,
+    PhysicalSelectionPending,
+    MissingPreferences,
+    BackupRequired,
+    CoefficientProfile,
+    PreparationFailed,
+    NoHolder,
+    HolderNotReady,
+    HolderBusy,
+    HolderEnded,
+    Cancelled,
+    Submitted,
+    Executing,
+    ExchangeFailed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -317,10 +341,8 @@ pub enum EditorAction {
         new: bool,
         input: WidgetInput,
     },
-    LiveEditing {
-        old: bool,
-        new: bool,
-        input: WidgetInput,
+    LiveSubmit {
+        event: LiveSubmitEvent,
     },
     AutoSelectControls {
         old: bool,

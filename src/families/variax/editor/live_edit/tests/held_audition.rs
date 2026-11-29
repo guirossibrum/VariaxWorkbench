@@ -1,0 +1,333 @@
+use super::*;
+use crate::editor::variax_panel::{
+    BODY, LibraryOrigin, WIRING,
+    diagnostics::TestCapture,
+    new_files::synthetic_backup,
+    procedure_device::EditorDevice,
+    refresh::tests::{verified_rig, verified_tab_for},
+};
+use line6_devices::{
+    device_lock::DeviceLock,
+    family::variax::{RELEASE_LIBRARY_BRIDGE, VariaxRequest},
+    midi::{Assembler, Event},
+    session::Request as _,
+};
+use std::thread;
+use variax_workbench::{
+    bundle::BundleFile, library_preferences::LibraryPreferences,
+    variax_library::CompletedVariaxBackup, variax_live_buffer::LIVE_MATH_REQUIRED,
+};
+
+const WAIT: Duration = Duration::from_secs(5);
+
+#[test]
+fn default_live_gestures_borrow_the_companion_with_or_without_follow() {
+    const CHILD: &str = "VARIAX_TEST_HELD_AUDITION_RUNTIME";
+    let Some(runtime) = std::env::var_os(CHILD) else {
+        let runtime = tempfile::tempdir().unwrap();
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                &format!(
+                    "{module}::default_live_gestures_borrow_the_companion_with_or_without_follow"
+                ),
+            ])
+            .env(CHILD, runtime.path())
+            .env("XDG_RUNTIME_DIR", runtime.path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        return;
+    };
+    assert_eq!(Some(runtime.clone()), std::env::var_os("XDG_RUNTIME_DIR"));
+    let runtime = std::path::PathBuf::from(runtime);
+    let preferences = runtime.join("editor.conf");
+    let names = std::array::from_fn::<_, 12, _>(|bank| (bank, "Fixture"));
+    let backup = synthetic_backup::make_backup_with_names(&runtime, "fixture", 60, 4, &names);
+    let capture = TestCapture::open();
+    let _trace = capture.activate();
+
+    // Exercise both Follow settings from first connect, and each setting
+    // again after toggling it on an already held connection.
+    for follow_at_open in [true, false] {
+        let (ctx, mut app) = app();
+        let editor = app.variax_mut();
+        let mut detection = verified_rig();
+        let tab = verified_tab_for(&mut detection);
+        let parent = &tab.device.key.attachment;
+        let companion = detection.variax_companion_for_test(parent);
+        editor.observe_device(Some(&tab));
+        editor.follow.use_held_fixture(follow_at_open);
+        editor.live_edit.device = Some(Arc::new(EditorDevice::new(Some(&preferences))));
+        let mut bundle = BundleFile::new_default_bundle().unwrap();
+        let mut preset = bundle.banks()[0].presets()[0].clone();
+        preset.set_parameter(WIRING, 0x200005, 0, 1).unwrap();
+        for slot in 0..5 {
+            bundle.replace(0, slot, &preset).unwrap();
+        }
+        editor
+            .adopt_startup_library(
+                bundle,
+                LibraryOrigin::AttachedDownload(
+                    std::time::SystemTime::UNIX_EPOCH,
+                    tab.device.key.clone(),
+                ),
+            )
+            .unwrap();
+        let attachment = Attachment::verified(&tab).unwrap();
+        if follow_at_open {
+            tone(editor, 0.3);
+            assert_eq!(
+                editor.error.as_deref(),
+                Some(super::super::super::held::RECONNECTING)
+            );
+            assert_eq!(editor.status, "Guitar edit kept locally.");
+        }
+        let stop = AtomicBool::new(false);
+        thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                let rig = DeviceLock::acquire().unwrap();
+                companion
+                    .serve(parent, &rig, &|| stop.load(Ordering::Acquire))
+                    .unwrap();
+            });
+            let finish = scopeguard(&stop, &companion);
+            let deadline = Instant::now() + WAIT;
+            while !companion.owns(parent) {
+                assert!(Instant::now() < deadline);
+                thread::yield_now();
+            }
+            editor.advance_follow(&ctx);
+            while !editor
+                .follow
+                .held(&attachment)
+                .is_some_and(|held| held.ready())
+            {
+                assert!(Instant::now() < deadline);
+                thread::yield_now();
+            }
+            let setup = companion.fixture_writes();
+            let mut relay_on = RELEASE_LIBRARY_BRIDGE;
+            relay_on[6] = 1;
+            assert_eq!(
+                setup,
+                [
+                    line6_devices::identity::REQUEST.to_vec(),
+                    relay_on.to_vec(),
+                    VariaxRequest::SessionOn.bytes(),
+                ]
+            );
+
+            if follow_at_open {
+                // A local prerequisite failure is reported even while the
+                // command holder and verified attachment are healthy.
+                tone(editor, 0.4);
+                assert_eq!(
+                    editor.error.as_deref(),
+                    Some(variax_workbench::variax_live_buffer::BACKUP_REQUIRED)
+                );
+                assert_eq!(companion.fixture_writes(), setup);
+                LibraryPreferences::new(&preferences)
+                    .remember_backup(&CompletedVariaxBackup::import(&backup).unwrap())
+                    .unwrap();
+            }
+
+            for following in [follow_at_open, !follow_at_open] {
+                editor.follow.use_held_fixture(following);
+                assert_eq!(editor.follow.active(), following);
+                let start = companion.fixture_writes().len();
+                let initial = editor.document.as_ref().unwrap().selection().unwrap();
+                for edit in [change_model, change_shift, enable_tuning] {
+                    edit(editor);
+                    assert_eq!(
+                        editor.error.as_deref(),
+                        cfg!(feature = "portable-math").then_some(LIVE_MATH_REQUIRED)
+                    );
+                }
+                tone(editor, 0.5);
+                let destination = (initial.0, (initial.1 + 1) % 5);
+                let preset = Preset::new(destination.0 as u8, destination.1 as u8).unwrap();
+                let trace = diagnostics::begin();
+                assert!(editor.live_select_explicit(destination, WidgetInput::Pointer, trace));
+                assert_eq!(editor.document.as_ref().unwrap().selection(), Some(initial));
+                complete(editor);
+                assert!(editor.error.is_none(), "{:?}", editor.error);
+                assert_eq!(
+                    editor.document.as_ref().unwrap().selection(),
+                    Some(destination)
+                );
+                let writes = companion.fixture_writes();
+                let mut assembler = Assembler::default();
+                let events: Vec<_> = writes[start..]
+                    .iter()
+                    .flat_map(|packet| assembler.feed(packet).unwrap())
+                    .collect();
+                let (program, short) = events.split_at(events.len() - 2);
+                if cfg!(feature = "portable-math") {
+                    assert!(program.is_empty());
+                } else {
+                    assert!(
+                        matches!(program, [
+                            Event::Sysex(full), Event::Sysex(shift),
+                            Event::Sysex(transition), Event::Sysex(tuned),
+                        ] if full[6] == 0x43 && shift[6] == 0x3b && transition[6] == 0x3b && tuned[6] == 0x43),
+                        "expected full model, shift difference and tuning transition"
+                    );
+                }
+                assert_eq!(
+                    short,
+                    [
+                        Event::Short(vec![0xb0, 79, 63]),
+                        Event::Short(vec![0xc0, preset.program_number()]),
+                    ]
+                );
+            }
+
+            editor.follow.stop();
+            let deadline = Instant::now() + WAIT;
+            while editor.follow.busy() {
+                editor.observe_follow(&ctx);
+                assert!(Instant::now() < deadline);
+                thread::yield_now();
+            }
+            assert!(companion.fixture_writes().ends_with(&[
+                VariaxRequest::SessionOff.bytes(),
+                RELEASE_LIBRARY_BRIDGE.to_vec(),
+            ]));
+            drop(finish);
+            worker.join().unwrap();
+        });
+    }
+    let (_, rows) = capture.finish();
+    let count = |event| {
+        rows.iter()
+            .filter(|row| row["action"]["event"] == event)
+            .count()
+    };
+    assert_eq!(count("backup_required"), 1);
+    let (sent, profile_refusals) = if cfg!(feature = "portable-math") {
+        (8, 12)
+    } else {
+        (20, 0)
+    };
+    assert_eq!(count("coefficient_profile"), profile_refusals);
+    assert_eq!(count("submitted"), sent);
+    assert_eq!(count("executing"), sent);
+    assert_eq!(count("holder_busy"), 0);
+    assert_eq!(count("no_holder"), 1);
+    assert!(!rows.iter().any(|row| row["reason"] == "route_busy"));
+    for outcome in ["verified", "yielded"] {
+        assert_eq!(
+            rows.iter()
+                .filter(|row| {
+                    row["stage"] == "variax_editor_session" && row["outcome"] == outcome
+                })
+                .count(),
+            2
+        );
+    }
+}
+
+fn scopeguard<'a>(
+    stop: &'a AtomicBool,
+    companion: &'a crate::editor::detection::variax_companion::Dispatch,
+) -> impl Drop + 'a {
+    struct Stop<'a>(
+        &'a AtomicBool,
+        &'a crate::editor::detection::variax_companion::Dispatch,
+    );
+    impl Drop for Stop<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Release);
+            self.1.stop();
+        }
+    }
+    Stop(stop, companion)
+}
+
+fn change_model(editor: &mut VariaxEditor) {
+    let old = editor.model_id(BODY).unwrap();
+    let new = if old == 0x0310_0003 {
+        0x0310_0004
+    } else {
+        0x0310_0003
+    };
+    let outcome = editor.apply_change(|preset| preset.select_model(BODY, new));
+    assert_eq!(outcome, Disposition::Applied, "{:?}", editor.error);
+    editor.record_edit(
+        EditorAction::Model {
+            slot: BODY,
+            old,
+            new,
+            input: WidgetInput::Pointer,
+        },
+        outcome,
+    );
+    complete(editor);
+}
+
+fn change_shift(editor: &mut VariaxEditor) {
+    let id = variax_workbench::variax_tuning::PITCH;
+    let old = editor.integer(TUNING, id);
+    let new = old.unwrap() - 1;
+    let outcome = editor.apply_change(|preset| preset.set_parameter(TUNING, id, 0, new as u32));
+    assert_eq!(outcome, Disposition::Applied, "{:?}", editor.error);
+    editor.record_edit(
+        EditorAction::TuningShift {
+            string: 0,
+            old,
+            new,
+            release: true,
+        },
+        outcome,
+    );
+    complete(editor);
+}
+
+fn enable_tuning(editor: &mut VariaxEditor) {
+    let old = editor
+        .document
+        .as_ref()
+        .unwrap()
+        .preset()
+        .model(TUNING)
+        .unwrap()
+        .enabled;
+    let outcome = editor.apply_change(|preset| preset.set_enabled(TUNING, !old));
+    assert_eq!(outcome, Disposition::Applied, "{:?}", editor.error);
+    editor.record_edit(
+        EditorAction::ModelEnabled {
+            slot: TUNING,
+            old,
+            new: !old,
+            input: WidgetInput::Pointer,
+        },
+        outcome,
+    );
+    complete(editor);
+}
+
+fn tone(editor: &mut VariaxEditor, new: f32) {
+    let id = 0x200004;
+    let old = editor.float(WIRING, id);
+    let outcome = editor.apply_change(|preset| preset.set_parameter(WIRING, id, 1, new.to_bits()));
+    assert_eq!(outcome, Disposition::Applied, "{:?}", editor.error);
+    editor.record_edit(
+        EditorAction::ParameterNumber {
+            slot: WIRING,
+            parameter: id,
+            old,
+            new,
+            gesture: diagnostics::NumericGesture::Slider,
+            input: WidgetInput::Pointer,
+        },
+        outcome,
+    );
+    complete(editor);
+}

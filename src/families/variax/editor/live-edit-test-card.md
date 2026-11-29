@@ -3,6 +3,7 @@
 The editor has separate compile-time switches for automatic live editing,
 physical draft replay and manual Send Edit Buffer. #410 decision 1 opens
 automatic live editing and explicit preset selection for the first owner run.
+Live editing is the standard behavior, including with Follow selector off.
 Offline tests check the editor sequences against Workbench 1.75.
 
 Use the standard host math build and a verified recorded library backup.
@@ -14,10 +15,10 @@ intermediate image for each tuning transition tested.
 
 1. Connect the supported Variax 600 through PODxt Live, let identity finish,
    and select a downloaded library position. Record the starting position
-   and sound. The editor opens with Live editing off.
-2. Turn the guitar selector to another saved position, let Follow settle,
-   and enable **Live editing**. Move one pickup
-   control in discrete steps and listen to the changes. Check the
+   and sound.
+2. Turn the guitar selector to another saved position and let Follow settle.
+   Change the body or pickup model and move one pickup control in discrete
+   steps. Listen to the changes and check the
    **Modified · not stored on device** marker. Move the editor's saved tone
    position control and listen for the linked tone change. Change the
    alternate-tuning Enable flag. Expect the muted difference followed by the
@@ -28,13 +29,15 @@ intermediate image for each tuning transition tested.
    confirm the physical selector recalls the saved sound while the local
    draft remains in the editor. Physical draft replay and manual **Send
    Edit Buffer** require their separate approved builds.
-4. Turn Live editing off during a local edit. Confirm it stops sending
-   updates. After a disconnect and verified reconnect, confirm Live
-   editing is off and local edits remain in the editor.
+4. Turn Follow selector off. Repeat a model change, a string shift, a
+   saved tone position change and a saved preset click. Check that each
+   plays and the editor keeps its selection when the guitar selector moves.
+   After a disconnect and verified reconnect, confirm local edits remain.
 5. Return to the starting position using the guitar selector. Confirm the
    stored preset still loads as it did before the test. Stop on an
-   error or a busy rig. The editor stops its live session
-   on error and retains the local edits.
+   error or a busy rig. On send failure the editor retains the local edit
+   and shows the reason. Record the time and keep the private session log
+   if the guitar goes silent.
 
 This path addresses the guitar working buffer. Stored-bank operations are
 covered separately by #205.
@@ -48,7 +51,7 @@ Workbench inputs, JDK and Unicorn environment described in
 Use a fresh output directory named `variax-live-reference` beside the
 editor preferences. Keep the files local.
 
-Before turning on Live editing, export the exact planned editor states
+Before the test, export the exact planned editor states
 as `.vwm` copies. Include the initial model, each settled parameter edit,
 the final state after each tuning toggle, every model the test will load,
 and any manual Send candidate. Use discrete edits with planned values. Every changed sample that renders

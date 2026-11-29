@@ -5,9 +5,9 @@ pub(super) struct Attachment {
     pub(super) key: DeviceKey,
     pub(super) path: String,
     pub(super) address: u8,
-    #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
+    #[cfg(any(target_os = "linux", target_os = "macos", test))]
     pub(super) held: Option<std::sync::Arc<super::held::Held>>,
-    #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
+    #[cfg(any(target_os = "linux", target_os = "macos", test))]
     pub(super) command_trace: Option<super::diagnostics::Operation>,
     #[cfg(any(test, target_os = "linux", target_os = "macos"))]
     pub(super) companion:
@@ -128,9 +128,9 @@ impl Attachment {
             key: device.device.key.clone(),
             path: path.into(),
             address,
-            #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
+            #[cfg(any(target_os = "linux", target_os = "macos", test))]
             held: None,
-            #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
+            #[cfg(any(target_os = "linux", target_os = "macos", test))]
             command_trace: None,
             #[cfg(any(test, target_os = "linux", target_os = "macos"))]
             companion: device.device.variax_companion.clone(),

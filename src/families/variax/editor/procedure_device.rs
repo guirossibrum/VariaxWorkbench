@@ -1,10 +1,11 @@
 //! Attachment-scoped adapter for the shared Workbench procedures.
 use super::PresetFile;
-#[cfg(not(test))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 use super::{
-    held::RECONNECTING,
+    diagnostics::{Disposition, Operation},
+    held::{Held, RECONNECTING},
     live_attachment::Attachment,
-    live_edit::{EditBaseline, EditBufferDevice, ProgramSend},
+    live_edit::{EditBaseline, EditBufferDevice, ProgramSend, submit_event},
 };
 use line6_devices::family::variax::{Preset, procedures::Image};
 #[cfg(any(target_os = "linux", test))]
@@ -27,19 +28,23 @@ fn get_on<L: line6_devices::session::Link>(
     model_from_metadata(metadata)
 }
 
-#[cfg(not(test))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 use {
     line6_devices::family::variax,
     std::{
         path::{Path, PathBuf},
         sync::Arc,
     },
-    variax_workbench::variax_live_buffer::{
-        BufferWrite, prepare_recalled_send, prepare_send, prepare_tone, send_tone_connected,
+    variax_workbench::{
+        session_log::LiveSubmitEvent,
+        variax_live_buffer::{
+            BACKUP_REQUIRED, BufferWrite, LIVE_MATH_REQUIRED, LIVE_PREFERENCES_REQUIRED,
+            prepare_recalled_send, prepare_send, prepare_tone, send_tone_connected,
+        },
     },
 };
 
-#[cfg(not(test))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 fn check_cancel(cancel: &AtomicBool) -> Result<(), String> {
     if cancel.load(Ordering::Relaxed) {
         return Err("Variax edit-buffer operation cancelled.".into());
@@ -47,21 +52,44 @@ fn check_cancel(cancel: &AtomicBool) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(test))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 pub(super) struct EditorDevice {
     preferences: Option<PathBuf>,
 }
 
-#[cfg(not(test))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 impl EditorDevice {
     pub(super) fn new(preferences: Option<&Path>) -> Self {
         Self {
             preferences: preferences.map(Path::to_owned),
         }
     }
+
+    fn held(attachment: &Attachment) -> Result<&Held, String> {
+        attachment.held.as_deref().ok_or_else(|| {
+            if let Some(trace) = &attachment.command_trace {
+                submit_event(trace, LiveSubmitEvent::NoHolder, Disposition::Blocked);
+            }
+            RECONNECTING.into()
+        })
+    }
+
+    fn prepare<T>(trace: Option<&Operation>, result: Result<T, String>) -> Result<T, String> {
+        result.inspect_err(|error| {
+            if let Some(trace) = trace {
+                let reason = match error.as_str() {
+                    BACKUP_REQUIRED => LiveSubmitEvent::BackupRequired,
+                    LIVE_MATH_REQUIRED => LiveSubmitEvent::CoefficientProfile,
+                    LIVE_PREFERENCES_REQUIRED => LiveSubmitEvent::MissingPreferences,
+                    _ => LiveSubmitEvent::PreparationFailed,
+                };
+                submit_event(trace, reason, Disposition::Failed);
+            }
+        })
+    }
 }
 
-#[cfg(not(test))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 impl EditBufferDevice for EditorDevice {
     fn supports_get(&self) -> bool {
         cfg!(target_os = "linux")
@@ -75,22 +103,18 @@ impl EditBufferDevice for EditorDevice {
         cancel: &Arc<AtomicBool>,
     ) -> Result<Image, String> {
         check_cancel(cancel)?;
-        let held = attachment.held.as_ref().ok_or(RECONNECTING)?;
-        let (program, previous) = match baseline {
+        let held = Self::held(attachment)?;
+        let preferences = self.preferences.as_deref();
+        let prepared = match baseline {
             Some(EditBaseline::Recalled(recalled)) => {
-                let (program, previous) =
-                    prepare_recalled_send(self.preferences.as_deref(), model, recalled)?;
-                (program, Some(previous))
+                prepare_recalled_send(preferences, model, recalled)
+                    .map(|(program, previous)| (program, Some(previous)))
             }
-            Some(EditBaseline::Sent(previous)) => (
-                prepare_send(self.preferences.as_deref(), model, Some(previous))?,
-                Some(previous.clone()),
-            ),
-            None => (
-                prepare_send(self.preferences.as_deref(), model, None)?,
-                None,
-            ),
+            Some(EditBaseline::Sent(previous)) => prepare_send(preferences, model, Some(previous))
+                .map(|program| (program, Some(previous.clone()))),
+            None => prepare_send(preferences, model, None).map(|program| (program, None)),
         };
+        let (program, previous) = Self::prepare(attachment.command_trace.as_ref(), prepared)?;
         held.exchange(
             BufferWrite,
             cancel,
@@ -106,8 +130,12 @@ impl EditBufferDevice for EditorDevice {
         cancel: &Arc<AtomicBool>,
     ) -> Result<(), String> {
         check_cancel(cancel)?;
-        let position = prepare_tone(self.preferences.as_deref(), position)?;
-        attachment.held.as_ref().ok_or(RECONNECTING)?.exchange(
+        let held = Self::held(attachment)?;
+        let position = Self::prepare(
+            attachment.command_trace.as_ref(),
+            prepare_tone(self.preferences.as_deref(), position),
+        )?;
+        held.exchange(
             BufferWrite,
             cancel,
             attachment.command_trace.clone(),
@@ -125,14 +153,14 @@ impl EditBufferDevice for EditorDevice {
             VariaxPresetSelectPolicy, run_variax_preset_select,
         };
         run_variax_preset_select(|| {
-            let send = attachment.held.as_ref().ok_or(RECONNECTING)?.exchange(
+            Self::held(attachment)?.exchange(
                 VariaxPresetSelectPolicy,
                 cancel,
                 attachment.command_trace.clone(),
-                move |session, _| Ok(variax::select_preset(session, preset)),
+                move |session, _| variax::select_preset(session, preset),
             )?;
             Ok(ProgramSend {
-                send,
+                send: Ok(()),
                 release: Ok(()),
             })
         })
@@ -140,7 +168,7 @@ impl EditBufferDevice for EditorDevice {
 
     #[cfg(target_os = "linux")]
     fn get(&self, attachment: &Attachment, cancel: &Arc<AtomicBool>) -> Result<PresetFile, String> {
-        attachment.held.as_ref().ok_or(RECONNECTING)?.exchange(
+        Self::held(attachment)?.exchange(
             variax_workbench::device_stream::VariaxFollowPolicy,
             cancel,
             attachment.command_trace.clone(),
@@ -150,7 +178,7 @@ impl EditBufferDevice for EditorDevice {
         )
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(not(target_os = "linux"))]
     fn get(&self, _: &Attachment, _: &Arc<AtomicBool>) -> Result<PresetFile, String> {
         Err("Variax working-buffer reads are unavailable on macOS.".into())
     }

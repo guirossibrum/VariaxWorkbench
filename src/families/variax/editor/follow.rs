@@ -157,7 +157,7 @@ struct Worker {
     #[cfg(test)]
     continuous: Arc<AtomicBool>,
     retry_allowed: Arc<AtomicBool>,
-    #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
+    #[cfg(any(target_os = "linux", target_os = "macos", test))]
     held: Arc<super::held::Held>,
     progress: Arc<Mutex<WorkerProgress>>,
     thread: JoinHandle<Result<ListenEnd, String>>,
@@ -206,6 +206,8 @@ pub(super) struct Follow {
     close_deadline: Option<Instant>,
     #[cfg(test)]
     test_source: Option<Source>,
+    #[cfg(test)]
+    held_fixture: bool,
     snapshot: Snapshot,
     consumed_program: Option<(Preset, Instant)>,
     consumed_tone: Option<(u8, Instant)>,
@@ -215,6 +217,12 @@ pub(super) struct Follow {
 }
 
 impl Follow {
+    #[cfg(test)]
+    pub(super) fn use_held_fixture(&mut self, following: bool) {
+        self.held_fixture = true;
+        self.set_following(following);
+    }
+
     #[cfg(test)]
     pub(super) fn test_program(&mut self, preset: Preset, at: Instant) {
         self.snapshot
@@ -305,7 +313,7 @@ impl Follow {
         self.worker.is_some()
     }
 
-    #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
+    #[cfg(any(target_os = "linux", target_os = "macos", test))]
     pub(super) fn held(&self, attachment: &Attachment) -> Option<Arc<super::held::Held>> {
         self.worker
             .as_ref()
@@ -403,19 +411,23 @@ impl Follow {
         self.can_follow() && !self.opted_out && self.error.is_none()
     }
 
+    fn uses_held_connection(&self) -> bool {
+        #[cfg(test)]
+        return self.held_fixture;
+        #[cfg(not(test))]
+        cfg!(any(target_os = "linux", target_os = "macos"))
+    }
+
     fn set_following(&mut self, following: bool) {
         self.opted_out = !following;
         if following {
             self.error = None;
+        } else if self.uses_held_connection() {
+            self.snapshot = Snapshot::default();
+            self.consumed_program = None;
+            self.consumed_tone = None;
         } else {
-            #[cfg(not(all(any(target_os = "linux", target_os = "macos"), not(test))))]
             self.stop();
-            #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
-            {
-                self.snapshot = Snapshot::default();
-                self.consumed_program = None;
-                self.consumed_tone = None;
-            }
         }
     }
 
@@ -490,10 +502,12 @@ impl Follow {
         let worker_continuous = continuous.clone();
         let worker_retry_allowed = retry_allowed.clone();
         let worker_progress = progress.clone();
-        #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
-        let held = Arc::new(super::held::Held::default());
-        #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
+        #[cfg(any(target_os = "linux", target_os = "macos", test))]
+        let held = Arc::new(super::held::Held::new(trace.clone(), route));
+        #[cfg(any(target_os = "linux", target_os = "macos", test))]
         let worker_held = held.clone();
+        #[cfg(test)]
+        let held_fixture = self.held_fixture;
         let thread = std::thread::Builder::new()
             .name("variax-follow".into())
             .spawn(move || {
@@ -518,7 +532,9 @@ impl Follow {
                             &worker_attachment,
                             &worker_stop,
                             worker_continuous.clone(),
-                            #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
+                            #[cfg(test)]
+                            held_fixture.then(|| worker_held.clone()),
+                            #[cfg(not(test))]
                             worker_held.clone(),
                             &worker_trace,
                             ready,
@@ -604,7 +620,7 @@ impl Follow {
             #[cfg(test)]
             continuous,
             retry_allowed,
-            #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
+            #[cfg(any(target_os = "linux", target_os = "macos", test))]
             held,
             progress,
             thread,
@@ -793,10 +809,7 @@ impl Follow {
     fn start_if_ready(&mut self, ctx: &egui::Context, now: Instant) {
         let wants_connection = self.can_follow()
             && self.error.is_none()
-            && (cfg!(all(
-                any(target_os = "linux", target_os = "macos"),
-                not(test)
-            )) || !self.opted_out);
+            && (self.uses_held_connection() || !self.opted_out);
         if self.busy() || !wants_connection {
             return;
         }
@@ -1282,9 +1295,8 @@ fn read_on_companion(
     attachment: &Attachment,
     stop: &Arc<AtomicBool>,
     continuous: Arc<AtomicBool>,
-    #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))] held: Arc<
-        super::held::Held,
-    >,
+    #[cfg(test)] held: Option<Arc<super::held::Held>>,
+    #[cfg(not(test))] held: Arc<super::held::Held>,
     trace: &Operation,
     mut ready: impl FnMut() + Send + 'static,
     mut publish: impl FnMut(FollowUpdate, Instant) + Send + 'static,
@@ -1326,7 +1338,7 @@ fn read_on_companion(
                 let result = paired_follow_fixture::follow(
                     rig,
                     &fixture,
-                    route,
+                    (route, held.as_deref()),
                     cancelled,
                     &continuous,
                     &mut checked_ready,

@@ -1779,11 +1779,7 @@ fn factory_selector_stays_readable_and_preserves_the_current_library_on_laptops(
             let bytes = document.as_bytes().to_vec();
             let library_label = editor.library_label();
             #[cfg(feature = "usb")]
-            let observer_state = (
-                editor.follow.active(),
-                editor.follow.tuning_label(),
-                editor.live_edit.enabled(),
-            );
+            let observer_state = (editor.follow.active(), editor.follow.tuning_label());
 
             let frame = |app: &mut Workbench, events| {
                 render(app, &ctx, size, density, events, egui::Modifiers::NONE)
@@ -1896,11 +1892,7 @@ fn factory_selector_stays_readable_and_preserves_the_current_library_on_laptops(
             assert_eq!(editor.connection_status, connection_label);
             #[cfg(feature = "usb")]
             assert_eq!(
-                (
-                    editor.follow.active(),
-                    editor.follow.tuning_label(),
-                    editor.live_edit.enabled(),
-                ),
+                (editor.follow.active(), editor.follow.tuning_label(),),
                 observer_state
             );
             let document = editor.document.as_mut().unwrap();
