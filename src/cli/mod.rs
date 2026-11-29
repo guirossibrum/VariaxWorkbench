@@ -1,3 +1,4 @@
+mod diagnostics;
 mod files;
 mod legacy;
 mod preset;
@@ -86,7 +87,9 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
     if let Some(Command::Workbench(command)) = command {
         let spec = command.spec();
         let values = &args[spec.path.len()..];
-        if spec.path.len() > 1 && matches!(values, [help] if help == "--help" || help == "-h") {
+        if (spec.path.len() > 1 || command == W::Version)
+            && matches!(values, [help] if help == "--help" || help == "-h")
+        {
             println!(
                 "Usage: variax-workbench {}\n{}",
                 spec.usage(),
@@ -138,10 +141,6 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
             (W::DeviceCapabilities, [family]) => print_device_capabilities(Some(
                 family.to_str().ok_or("family must be valid Unicode")?,
             )),
-            (W::LogDefaultLevel, []) => {
-                println!("{}", variax_workbench::session_log::DEFAULT_LEVEL.label());
-                Ok(())
-            }
             (W::RigCheckPractice, [out]) => rig_check::practice(Path::new(out)),
             (W::RigCheckReportShow, [report]) => rig_check::show(Path::new(report)),
             (W::RigCheckReportLast, [dir]) => rig_check::show_latest(Path::new(dir)),
@@ -149,12 +148,20 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
             (W::RigCheckReportCopy, [report, out]) => {
                 rig_check::copy(Path::new(report), Some(Path::new(out)))
             }
+            (
+                W::Version
+                | W::LogDefaultLevel
+                | W::DiagnosticsStatus
+                | W::LogFolder
+                | W::LogList
+                | W::ExportSessionLog,
+                _,
+            ) => diagnostics::run(command, values),
             (W::Coverage, _) => Err(format!("Usage: variax-workbench {}", spec.usage())),
             (
                 W::PresetInspect
                 | W::PresetRename
                 | W::DeviceCapabilities
-                | W::LogDefaultLevel
                 | W::RigCheckPractice
                 | W::RigCheckReportShow
                 | W::RigCheckReportLast

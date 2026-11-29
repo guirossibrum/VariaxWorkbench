@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, TryRecvError};
 use std::time::Duration;
-use variax_workbench::session_log::{self, Export, LogStatus, SessionLog, SinkState};
+use variax_workbench::session_log::{self, Export, SessionLog, SinkState};
 
 const REFRESH: Duration = Duration::from_millis(50);
 
@@ -121,7 +121,9 @@ impl SessionLogPanel {
             .vscroll(true)
             .show(ctx, |ui| {
                 ui.heading("Session log");
-                ui.label(sink_status(status.as_ref()));
+                ui.label(session_log::status_message(
+                    status.as_ref().map(|status| status.state),
+                ));
                 ui.label(format!(
                     "Minimum level: {}",
                     status.as_ref().map_or("Unavailable", |s| s.level.label())
@@ -205,7 +207,7 @@ impl SessionLogPanel {
                     if let Some(invocation) = invocation {
                         invocation.record(Disposition::Failed);
                     }
-                    Some(export_error(error))
+                    Some(session_log::export_error(error))
                 }
             },
         };
@@ -240,7 +242,7 @@ impl SessionLogPanel {
             (Job::Export { path, .. }, Ok(())) => {
                 Some(format!("Session log exported to {}", path.display()))
             }
-            (Job::Export { .. }, Err(error)) => Some(export_error(error)),
+            (Job::Export { .. }, Err(error)) => Some(session_log::export_error(error)),
             (Job::OpenFolder { .. }, Ok(())) => None,
             (Job::OpenFolder { .. }, Err(error)) => {
                 Some(format!("Could not open log folder: {error}"))
@@ -250,29 +252,10 @@ impl SessionLogPanel {
     }
 }
 
-fn sink_status(status: Option<&LogStatus>) -> &'static str {
-    match status.map(|status| status.state) {
-        None => "Session logging is inactive.",
-        Some(SinkState::Starting) => "Starting the session log…",
-        Some(SinkState::Recording) => "Recording to the session log.",
-        Some(SinkState::SizeLimit) => "The session log has reached its size limit.",
-        Some(SinkState::Unavailable) => "Workbench cannot write the session log.",
-        Some(SinkState::Closed) => "The session log is closed.",
-    }
-}
-
 fn show_path(ui: &mut egui::Ui, label: &str, path: Option<&Path>) {
     ui.label(label);
     let value = path.map_or("Unavailable".into(), Path::to_string_lossy);
     ui.add(egui::Label::new(value.as_ref()).wrap().selectable(true));
-}
-
-fn export_error(error: io::Error) -> String {
-    match error.kind() {
-        io::ErrorKind::AlreadyExists => "That file already exists. Choose a new file name.".into(),
-        io::ErrorKind::WouldBlock => "The session log is busy. Try exporting again.".into(),
-        _ => format!("Could not export session log: {error}"),
-    }
 }
 
 fn open_folder_async(folder: PathBuf) -> io::Result<mpsc::Receiver<io::Result<()>>> {
@@ -280,35 +263,7 @@ fn open_folder_async(folder: PathBuf) -> io::Result<mpsc::Receiver<io::Result<()
     std::thread::Builder::new()
         .name("workbench-open-log-folder".into())
         .spawn(move || {
-            let _ = sender.send(open_folder(&folder));
+            let _ = sender.send(session_log::open_folder(&folder));
         })?;
     Ok(result)
-}
-
-fn open_folder(folder: &Path) -> io::Result<()> {
-    use std::process::{Command, Stdio};
-
-    let folder = std::path::absolute(folder)?;
-    if !folder.metadata()?.is_dir() {
-        return Err(io::Error::other("The log folder is not a directory."));
-    }
-    #[cfg(target_os = "windows")]
-    let program = "explorer.exe";
-    #[cfg(target_os = "macos")]
-    let program = "/usr/bin/open";
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    let program = "xdg-open";
-
-    let status = Command::new(program)
-        .arg(folder)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()?;
-    // Explorer can hand off a request to the desktop and exit with a nonzero status.
-    if cfg!(target_os = "windows") || status.success() {
-        Ok(())
-    } else {
-        Err(io::Error::other(format!("{program} returned {status}")))
-    }
 }
