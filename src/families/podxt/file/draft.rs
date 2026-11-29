@@ -93,12 +93,40 @@ pub fn save_podxt_draft_copy(
         bundle.note_saved();
         for entry in &mut library.tones {
             entry.saved = entry.tone.as_bytes().to_vec();
+            entry.applied_models = false;
         }
     } else {
         let tone = library
             .tone(index)
             .ok_or_else(|| ToneError::format("Select a PODxt tone"))?;
         tone.save_copy(path)?;
+        library.note_saved(index)?;
+    }
+    Ok(())
+}
+
+/// Save the file already opened by the editor, using its last saved bytes as
+/// the replacement baseline.
+pub fn save_podxt_draft_open(
+    library: &mut Library,
+    bundle: Option<&mut PodBundleLibrary>,
+    index: usize,
+    path: &Path,
+) -> Result<(), ToneError> {
+    if let Some(bundle) = bundle {
+        document::save_open(path, &bundle.saved, bundle.as_bytes()).map_err(ToneError::format)?;
+        bundle.note_saved();
+        for entry in &mut library.tones {
+            entry.saved = entry.tone.as_bytes().to_vec();
+            entry.applied_models = false;
+        }
+    } else {
+        let entry = library
+            .tones
+            .get(index)
+            .ok_or_else(|| ToneError::format("Select a PODxt tone"))?;
+        document::save_open(path, &entry.saved, entry.tone.as_bytes())
+            .map_err(ToneError::format)?;
         library.note_saved(index)?;
     }
     Ok(())

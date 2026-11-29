@@ -16,6 +16,9 @@ use variax_workbench::session_log::Operation as TraceOperation;
 mod edit;
 mod follow;
 mod locker;
+mod patch;
+pub(super) use patch::PatchExchange;
+use patch::PatchJob;
 mod recall_cache;
 mod store;
 mod tuner;
@@ -42,6 +45,9 @@ pub(super) struct LivePanel {
     device: Option<detection::DeviceKey>,
     device_tab: bool,
     worker: Option<Worker>,
+    patch_job: Option<PatchJob>,
+    patch_models: Option<(Location, pod_preset::PodTone)>,
+    pub(super) patch_prompt: bool,
     tuner: tuner::Tuner,
     editor: edit::LiveEditor,
     recall_queue: VecDeque<(Location, Option<edit::RecallLog>)>,
@@ -601,6 +607,7 @@ impl LivePanel {
         self.tuner.detach();
         self.cancel();
         self.editor.detach_attachment();
+        self.patch_models = None;
         self.follow.reset();
         self.store.detach();
         self.locker.detach(&mut self.store);
@@ -702,7 +709,11 @@ impl LivePanel {
         if self.follow_read.is_some() {
             return true;
         }
-        self.worker.is_some() || self.editor.busy() || self.store.busy()
+        self.worker.is_some()
+            || self.editor.busy()
+            || self.store.busy()
+            || self.patch_job.is_some()
+            || self.patch_prompt
     }
 
     pub(super) fn shows_operation_progress(&self) -> bool {
@@ -711,6 +722,8 @@ impl LivePanel {
 
     pub(super) fn begin_close(&mut self) {
         self.follow.pause();
+        self.stop_patch();
+        self.patch_prompt = false;
         #[cfg(any(test, target_os = "linux", target_os = "macos"))]
         if let Some(read) = &self.follow_read {
             read.cancel();
@@ -718,6 +731,14 @@ impl LivePanel {
     }
 
     pub(super) fn poll_close(&mut self) -> std::task::Poll<tabs::CloseRelease> {
+        if self.patch_job.is_some() {
+            let Some((_, result)) = self.take_patch_result() else {
+                return std::task::Poll::Pending;
+            };
+            if let Err(error) = result {
+                return std::task::Poll::Ready(tabs::CloseRelease::Checked(Err(error)));
+            }
+        }
         #[cfg(any(test, target_os = "linux", target_os = "macos"))]
         if let Some(read) = &mut self.follow_read {
             let Some((result, _)) = read.poll(&egui::Context::default()) else {
@@ -730,6 +751,8 @@ impl LivePanel {
     }
 
     pub(super) fn cancel(&mut self) {
+        self.stop_patch();
+        self.patch_prompt = false;
         self.cancel_queued_recalls();
         if let Some(log) = self.confirm_refresh.take() {
             log.finish(Disposition::Cancelled);
@@ -1020,6 +1043,13 @@ impl LivePanel {
         {
             self.store.clear_preparation();
         }
+        if let Some((slot, current)) = self.patch_models.take()
+            && slot == buffer.channel
+            && let Ok(payload) = podxt::TonePayload::from_dump(&buffer.tone)
+            && let Ok(updated) = variax_workbench::podxt_edit_buffer::merge(&current, &payload)
+        {
+            self.patch_models = Some((slot, updated));
+        }
         self.snapshot.tone = Some(buffer.tone);
         self.snapshot.packs = Some(buffer.packs);
         self.snapshot.channel = Some(buffer.channel);
@@ -1099,7 +1129,10 @@ impl LivePanel {
                         tone,
                         packs,
                     };
-                    self.editor.accept_follow_edit(buffer.clone(), true);
+                    self.editor.accept_follow(buffer.clone());
+                    if let Ok(payload) = podxt::TonePayload::from_dump(&buffer.tone) {
+                        self.editor.apply_patch_models(payload);
+                    }
                     self.update_playing(buffer);
                 }
             }
@@ -1199,6 +1232,8 @@ impl LivePanel {
             && !self.editor.awaiting_recall_confirmation()
             && !self.editor.has_pending()
             && self.device_ready()
+            && self.patch_job.is_none()
+            && !self.patch_prompt
             && !self.editor.busy()
             && self.worker.is_none()
             && !self.store.busy()
@@ -1371,7 +1406,11 @@ impl LivePanel {
         let ready = self.device_ready();
         if let Some(buffer) = self.editor.poll(
             self.device.as_ref(),
-            self.worker.is_none() && !self.store.busy() && ready,
+            self.worker.is_none()
+                && !self.store.busy()
+                && self.patch_job.is_none()
+                && !self.patch_prompt
+                && ready,
             ctx,
         ) {
             let buffer = buffer.clone();
@@ -1550,13 +1589,24 @@ impl LivePanel {
         let Some(dump) = self.snapshot.tone.as_ref() else {
             return Ok(None);
         };
+        let local = self.patch_models.as_ref().map(|(_, tone)| tone);
+        let edit_dump = local
+            .map(variax_workbench::podxt_edit_buffer::encode)
+            .transpose()?
+            .map(|payload| payload.edit_dump());
         let payload = self
             .editor
-            .stage_payload(dump)
+            .stage_payload(edit_dump.as_ref().unwrap_or(dump))
             .ok_or_else(|| format!("{} · The edit buffer could not be decoded.", dump.name()))?;
-        let tone =
+        let decoded =
             pod_preset::PodTone::from_podxt_payload(&payload, pod_preset::ContainerKind::L6pa)
                 .map_err(|error| format!("{} · {}", dump.name(), error.detail()))?;
+        let tone = match local {
+            Some(local) => local
+                .with_patch_models(&decoded)
+                .map_err(|error| error.detail())?,
+            None => decoded,
+        };
         Ok(Some((tone, self.snapshot.packs.map_or(0, |packs| packs.0))))
     }
 
@@ -1594,6 +1644,7 @@ impl LivePanel {
     pub(super) fn channel_modified(&self, slot: Location) -> bool {
         self.snapshot.channel == Some(slot)
             && (self.editor.has_pending()
+                || self.editor.draft(slot).is_some()
                 || self
                     .cached_channel_comparison(slot)
                     .is_some_and(|comparison| comparison.has_name_or_control_difference()))

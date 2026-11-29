@@ -995,6 +995,22 @@ impl PodTone {
         })
     }
 
+    pub(in crate::families::podxt) fn replace_uninstalled_model(
+        &mut self,
+        selector: &str,
+        fallback: u32,
+        enable: Option<&str>,
+    ) -> Result<(), ToneError> {
+        let table = pod_parameter_table();
+        let row = table.parameter(selector).expect("known model selector");
+        self.write_table_bits(row, None, fallback)?;
+        if let Some(enable) = enable {
+            let row = table.parameter(enable).expect("known model enable");
+            self.write_table_bits(row, None, 0)?;
+        }
+        Ok(())
+    }
+
     /// Change a named model. Values shared by meaning follow the new layout,
     /// even when the old and new models place them at different knob positions.
     pub fn set_table_model(

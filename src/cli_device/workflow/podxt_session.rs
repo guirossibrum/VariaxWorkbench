@@ -1,4 +1,6 @@
 use super::*;
+
+mod patch;
 use crate::{
     cli_device::{
         podxt_edit::intent,
@@ -15,6 +17,18 @@ pub(in crate::cli_device) struct Playing {
     attachment: Location,
     original: EditorBuffer,
     current: EditorBuffer,
+    patch_models: Option<crate::pod_preset::PodTone>,
+}
+
+impl Playing {
+    pub(in crate::cli_device) fn current_patch(
+        &self,
+    ) -> Result<crate::pod_preset::PodTone, String> {
+        if let Some(tone) = &self.patch_models {
+            return Ok(tone.clone());
+        }
+        crate::podxt_edit_buffer::decode(&TonePayload::from_dump(&self.current.tone)?)
+    }
 }
 
 pub(in crate::cli_device) fn send<B: Backend>(
@@ -25,6 +39,9 @@ pub(in crate::cli_device) fn send<B: Backend>(
     inventory: impl FnOnce() -> Result<Vec<Bridge>, String>,
     backend: &B,
 ) -> Result<String, (Disposition, String)> {
+    if let Send::Patch(command, decision) = send {
+        return patch::run(editor, command, decision, unit, trace, inventory, backend);
+    }
     let mut queued = Vec::new();
     let work = || {
         run_if_unlocked(Gate::CurrentSettingsRead, || {
@@ -123,11 +140,16 @@ pub(in crate::cli_device) fn send<B: Backend>(
             attachment,
             original: after.clone(),
             current: after.clone(),
+            patch_models: None,
         });
         if playing.original.channel != after.channel {
             playing.original = after.clone();
         }
         playing.current = after;
+        playing.patch_models = None;
+        if matches!(send, Send::EnterLive) && !editor.manual_dirty {
+            editor.manual = None;
+        }
         return Ok(match send {
             Send::EnterLive => {
                 format!("{channel}: playing tone read. PODxt session is in Live mode.")
@@ -155,6 +177,7 @@ pub(in crate::cli_device) fn send<B: Backend>(
         attachment,
         original: before.clone(),
         current: before.clone(),
+        patch_models: None,
     });
     if !matches!(send, Send::Direct(DirectInput::Set("VOL_PEDAL_LEVEL", _))) {
         editor
@@ -163,10 +186,12 @@ pub(in crate::cli_device) fn send<B: Backend>(
     }
     let channel = after.channel.label();
     playing.current = after;
+    playing.patch_models = None;
     if matches!(send, Send::Apply) {
         editor.targets.clear();
     }
     let mut message = match send {
+        Send::Patch(..) => unreachable!("handled by patch transfer"),
         Send::Apply => {
             if editor.drafts.counts().0 != 0 {
                 format!(
@@ -319,6 +344,7 @@ fn on_link(
         }
     }
     let result = match send {
+        Send::Patch(..) => unreachable!("handled by patch transfer"),
         Send::Apply => apply(
             &mut session,
             &before,

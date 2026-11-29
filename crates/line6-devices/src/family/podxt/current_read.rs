@@ -35,7 +35,18 @@ pub fn read_verified_current_tone<L: Link>(
     check_stop: impl Fn() -> Result<(), String>,
     deadline: Option<Duration>,
     outstanding: &mut bool,
+    observe: impl FnMut(&Event, Duration, bool) -> Result<ToneReadEvent, String>,
+) -> Result<EditBuffer, String> {
+    read_current_tone_in_window(session, check_stop, deadline, outstanding, observe, WINDOW)
+}
+
+pub(super) fn read_current_tone_in_window<L: Link>(
+    session: &mut Session<L>,
+    check_stop: impl Fn() -> Result<(), String>,
+    deadline: Option<Duration>,
+    outstanding: &mut bool,
     mut observe: impl FnMut(&Event, Duration, bool) -> Result<ToneReadEvent, String>,
+    window: Duration,
 ) -> Result<EditBuffer, String> {
     if *outstanding || session.assembler.partial_sysex().is_some() {
         *outstanding = true;
@@ -49,7 +60,7 @@ pub fn read_verified_current_tone<L: Link>(
         let required = if attempt == 1 {
             Duration::ZERO
         } else {
-            WINDOW * 2
+            window * 2
         };
         if deadline.is_some_and(|end| now >= end || now + required > end) {
             return Err("The PODxt tone read reached its time limit.".into());
@@ -60,7 +71,7 @@ pub fn read_verified_current_tone<L: Link>(
         session.send(PodxtRequest::EditBuffer)?;
         let started = session.link.elapsed();
         session.observe_stage(Stage::WaitForReply, Outcome::Started);
-        let end = (started + WINDOW).min(deadline.unwrap_or(Duration::MAX));
+        let end = (started + window).min(deadline.unwrap_or(Duration::MAX));
         let mut reason = "No 168-byte edit-buffer dump arrived.".to_owned();
         let mut incomplete = false;
         let mut reply = None;
@@ -136,7 +147,7 @@ pub fn read_verified_current_tone<L: Link>(
             if let Some(tone) = reply.take() {
                 if attempt > 1 {
                     session.note("Checking for an extra PODxt dump before using the retried tone.");
-                    let end = session.link.elapsed() + WINDOW;
+                    let end = session.link.elapsed() + window;
                     observe_pending(session, &check_stop, end, true, &mut observe, &mut changed)?;
                 }
                 if session.assembler.partial_sysex().is_some() {
@@ -187,7 +198,7 @@ pub fn read_verified_current_tone<L: Link>(
             ));
         }
         let end = session.link.elapsed() + DRAIN;
-        if deadline.is_some_and(|deadline| end + WINDOW * 2 > deadline) {
+        if deadline.is_some_and(|deadline| end + window * 2 > deadline) {
             return Err(format!(
                 "{reason} The PODxt tone read reached its time limit."
             ));

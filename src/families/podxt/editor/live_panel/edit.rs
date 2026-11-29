@@ -599,7 +599,7 @@ fn platform_edit(
 }
 
 #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
-fn with_checked_edit_link<T>(
+pub(super) fn with_checked_edit_link<T>(
     device: &detection::DeviceKey,
     rig: &line6_devices::device_lock::DeviceLock,
     stop: &AtomicBool,
@@ -806,6 +806,20 @@ impl LiveEditor {
 
     pub(super) fn draft_counts(&self) -> (usize, usize) {
         self.drafts.counts()
+    }
+
+    pub(super) fn apply_patch_models(&mut self, payload: TonePayload) {
+        if let Some(active) = &mut self.session {
+            self.drafts
+                .mark_unsynchronized(active.current.channel, payload.clone());
+            active.current.tone = payload.edit_dump();
+        }
+        self.whole_tone_backup = None;
+    }
+
+    pub(super) fn invalidate_patch_read(&mut self) {
+        self.needs_get = true;
+        self.whole_tone_backup = None;
     }
 
     pub(super) fn reconcile_stored(&mut self, stored: &podxt::StoredTone) {

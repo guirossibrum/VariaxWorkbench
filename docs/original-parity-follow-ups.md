@@ -69,6 +69,8 @@ Acceptance
 
 ### Match PODxt edit-buffer Get, Send, Merge and Swap
 
+[#393](https://github.com/guirossibrum/VariaxWorkbench/issues/393) tracks owner acceptance. [Behavior comparison](podxt-edit-buffer-parity.md).
+
 Parity audit P06 and the connected swap portion of S04. Match
 `L6Editor.SendEditBuffer`, `L6PatchManager.RequestEditBuffer` and
 `L6Editor.MergeEditBuffer`, `CopyCurrentPatchToSwapPatch`,

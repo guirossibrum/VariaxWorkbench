@@ -6,12 +6,20 @@ pub(super) struct StoredTone {
     pub(super) tone: PodTone,
     /// Bytes last imported or successfully saved. Compared with the applied tone.
     pub(super) saved: Vec<u8>,
+    pub(super) applied_models: bool,
+}
+
+impl StoredTone {
+    fn dirty(&self) -> bool {
+        self.applied_models || self.tone.as_bytes() != self.saved.as_slice()
+    }
 }
 
 /// In-memory list of individual tone files. This is not a bank format.
 ///
 /// Each tone keeps the bytes last imported or successfully saved. An applied
-/// edit that differs from that baseline is unsaved. Saving or discarding one
+/// edit that differs from that baseline is unsaved. Explicit model transfers
+/// can also mark a tone dirty. Saving or discarding one
 /// tone does not change another tone's baseline.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Library {
@@ -26,7 +34,11 @@ impl Library {
     pub fn import_bytes(&mut self, bytes: Vec<u8>) -> Result<usize, ToneError> {
         let tone = PodTone::parse(bytes)?;
         let saved = tone.as_bytes().to_vec();
-        self.tones.push(StoredTone { tone, saved });
+        self.tones.push(StoredTone {
+            tone,
+            saved,
+            applied_models: false,
+        });
         Ok(self.tones.len() - 1)
     }
 
@@ -398,29 +410,26 @@ impl Library {
         Ok(())
     }
 
+    pub fn mark_models_applied(&mut self, index: usize) {
+        if let Some(entry) = self.tones.get_mut(index) {
+            entry.applied_models = true;
+        }
+    }
+
     pub fn is_dirty(&self, index: usize) -> bool {
-        self.tones
-            .get(index)
-            .is_some_and(|entry| entry.tone.as_bytes() != entry.saved.as_slice())
+        self.tones.get(index).is_some_and(StoredTone::dirty)
     }
 
     pub fn any_dirty(&self) -> bool {
-        self.tones
-            .iter()
-            .any(|entry| entry.tone.as_bytes() != entry.saved.as_slice())
+        self.tones.iter().any(StoredTone::dirty)
     }
 
     pub fn dirty_count(&self) -> usize {
-        self.tones
-            .iter()
-            .filter(|entry| entry.tone.as_bytes() != entry.saved.as_slice())
-            .count()
+        self.tones.iter().filter(|entry| entry.dirty()).count()
     }
 
     pub fn first_dirty(&self) -> Option<usize> {
-        self.tones
-            .iter()
-            .position(|entry| entry.tone.as_bytes() != entry.saved.as_slice())
+        self.tones.iter().position(StoredTone::dirty)
     }
 
     /// Record a successful save of this tone only.
@@ -430,6 +439,7 @@ impl Library {
             .get_mut(index)
             .ok_or_else(|| ToneError::format("tone index is outside the library"))?;
         entry.saved = entry.tone.as_bytes().to_vec();
+        entry.applied_models = false;
         Ok(())
     }
 
@@ -442,6 +452,7 @@ impl Library {
         if entry.tone.as_bytes() != entry.saved.as_slice() {
             entry.tone = PodTone::parse(entry.saved.clone())?;
         }
+        entry.applied_models = false;
         Ok(())
     }
 }

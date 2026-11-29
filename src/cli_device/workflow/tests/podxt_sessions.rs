@@ -564,3 +564,39 @@ fn direct_gestures_share_the_closed_owner_switch_before_discovery() {
         assert!(detail.contains("owner-run"), "{detail}");
     }
 }
+
+#[test]
+fn merge_is_reached_through_original_events_and_has_no_manual_command() {
+    let mut editor = EditSession::default();
+    let (disposition, _) = local(&mut editor, &["merge-edit-buffer", "--yes"]).unwrap_err();
+    assert_eq!(disposition, Disposition::Blocked);
+}
+
+#[test]
+fn parity_send_commands_refuse_before_discovery_and_copy_stays_local() {
+    let mut editor = EditSession::default();
+    editor.manual = Some(crate::pod_preset::PodTone::new_podxt_tone("Manual").unwrap());
+    let trace = Trace::begin(Endpoint::Podxt);
+    local(&mut editor, &["copy-to-swap"]).unwrap();
+    let unavailable = Fake::default();
+    for action in [
+        "send-edit-buffer",
+        "get-edit-buffer",
+        "paste-from-swap",
+        "exchange-swap",
+    ] {
+        let result = attempt(
+            &mut editor,
+            &[action, "--yes", "--confirm"],
+            None,
+            &trace,
+            || panic!("Closed editor send entered discovery"),
+            &unavailable,
+        );
+        let (disposition, message) = result.unwrap_err();
+        assert_eq!(disposition, Disposition::Blocked);
+        assert!(message.contains("#393"));
+    }
+    assert!(unavailable.opened.borrow().is_empty());
+    assert_eq!(editor.current_patch().unwrap().unwrap().name(), "Manual");
+}

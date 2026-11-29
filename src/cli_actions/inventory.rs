@@ -349,6 +349,18 @@ gui_inventory! {
         OpenBackupCopy,
       ];
       workbench(W::DevicePodxtSession) => [
+        EditBufferMenu,
+        GetEditBuffer,
+        SendEditBuffer,
+        CopyEditBufferToSwap,
+        PasteSwapToEditBuffer,
+        ExchangeEditBufferWithSwap,
+        ReportGetEditBufferModels,
+        ContinueGetEditBufferModels,
+        GetEditBufferModelPacksLink,
+        SaveBeforeGetEditBuffer,
+        DiscardBeforeGetEditBuffer,
+        CancelGetEditBuffer,
         DiscardLockerChangesOnClose,
         DiscardDraftsOnClose,
         DiscardStagedEditsOnClose,

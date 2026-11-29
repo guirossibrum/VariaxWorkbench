@@ -154,6 +154,8 @@ enum StageSource {
     #[default]
     File,
     Default,
+    #[cfg(feature = "usb")]
+    ManualEditBuffer,
     Backup(Option<Location>),
     DeviceCopy(Location),
     HistoricalCopy(Location),
@@ -649,6 +651,8 @@ impl PodxtEditor {
         let mut tuner_controls = None;
         ui.horizontal_wrapped(|ui| {
             ui.menu_button("File actions", |ui| {
+                #[cfg(feature = "usb")]
+                self.edit_buffer_menu(ui);
                 if ui
                     .button("Open file editor")
                     .podxt_clicked(PodxtAction::OpenFileEditor)
@@ -798,6 +802,15 @@ impl PodxtEditor {
         }
     }
 
+    #[cfg(feature = "usb")]
+    pub(super) fn adopt_edit_buffer(&mut self, tone: PodTone) -> Result<(), String> {
+        let document = StageDocument::parse(tone.into_bytes(), StageSource::ManualEditBuffer, None)
+            .map_err(|error| error.detail())?;
+        self.adopt_stage_document(document);
+        self.stage.library_highlight = None;
+        Ok(())
+    }
+
     pub(super) fn show_file_stage(&mut self) {
         self.stage.source = StageSource::File;
         #[cfg(feature = "usb")]
@@ -858,6 +871,8 @@ impl PodxtEditor {
                 Some(match self.stage.source {
                     StageSource::File => "File editor · nothing is sent",
                     StageSource::Default => "Default tone · offline",
+                    #[cfg(feature = "usb")]
+                    StageSource::ManualEditBuffer => "Manual tone",
                     StageSource::Backup(_) => "Library backup · offline",
                     StageSource::DeviceCopy(_) => "Device library copy · file only",
                     StageSource::HistoricalCopy(_) => "Previous PODxt library copy · file only",

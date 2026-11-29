@@ -75,6 +75,16 @@ impl Drafts {
         self.previous_attachments.clear();
     }
 
+    pub fn mark_unsynchronized(&mut self, slot: Location, payload: TonePayload) {
+        self.attached.insert(
+            slot.address(),
+            SessionDraft {
+                payload,
+                imported: false,
+            },
+        );
+    }
+
     pub fn record_edit(
         &mut self,
         original: &EditorBuffer,
