@@ -2318,7 +2318,7 @@ impl FamilyTab for VariaxEditor {
                 })
                 .unwrap_or(false)
             {
-                refresh::tests::use_checked_startup_fixture(self);
+                refresh::tests::use_startup_refresh_fixture(self);
             } else if ctx
                 .data(|data| data.get_temp::<bool>(egui::Id::new("test-shell-variax-download")))
                 .unwrap_or(false)

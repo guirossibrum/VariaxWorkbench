@@ -118,6 +118,11 @@ impl Workbench {
         let (key, identity_miss) = match event {
             DeviceEvent::GuitarDisconnected(key) => (key, None),
             DeviceEvent::FollowIdentityMiss(key, reason, trace) => (key, Some((reason, trace))),
+            #[cfg(feature = "usb")]
+            DeviceEvent::GuitarPlaybackWarning(message) => {
+                self.connections.report_diagnostic(message.into());
+                return;
+            }
             DeviceEvent::GuitarCleanupWarning {
                 attachment,
                 message,

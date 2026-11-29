@@ -878,7 +878,7 @@ mod editor_library {
     use super::*;
     use crate::family::variax::{
         PRESETS_PER_BANK,
-        editor_library::{Playback, Task, download},
+        editor_library::{Playback, PlaybackFailure, Task, download, download_on_connect},
         procedures,
         tests::{bank_reply, encode_reply},
     };
@@ -1006,6 +1006,63 @@ mod editor_library {
             result.unwrap();
             assert!(!cleanup_failed);
             assert!(progress.into_iter().eq(Preset::all()));
+            session.link.assert_finished();
+        }
+    }
+
+    #[test]
+    fn connection_refresh_reselects_then_plays_the_working_buffer_twice_when_admitted() {
+        let bytes = packed("Edited");
+        let working = Program::new("Edited", &bytes).unwrap();
+        for fail_post_task in [false, true] {
+            let mut script = start(false);
+            let mut metadata = [0; 96];
+            metadata[..6].copy_from_slice(b"Edited");
+            script.push((FIRST_BLOCK.to_vec(), packets(&encode_reply(&metadata))));
+            script.push((SECOND_BLOCK.to_vec(), packets(&encode_reply(&[0; 96]))));
+            dsp(&mut script, true);
+            for highest in [4, 64, 69, 74, 79, 84, 89, 94, 99, 104, 109, 59] {
+                read_bank(&mut script, highest, true);
+            }
+            dsp(&mut script, false);
+            append(&mut script, &[0xc0, 55]);
+            play_buffer(&mut script, &working);
+            let post_task = script.len();
+            play_buffer(&mut script, &working);
+            if fail_post_task {
+                script.truncate(post_task + 1);
+                append(&mut script, &[0xf7]);
+            }
+            finish(&mut script);
+
+            let mut quiet = Quiet;
+            let mut fake = Fake::from_bytes(Path::VariaxViaPodxt, script);
+            if fail_post_task {
+                fake.fail_at = vec![post_task];
+            }
+            let mut session = Session::new(fake, &AllowAll, &mut quiet);
+            let (result, cleanup_failed) = download_on_connect(
+                &mut session,
+                Some(|metadata: crate::family::variax::PresetMetadata| {
+                    assert_eq!(metadata.name, "Edited");
+                    Ok(bytes)
+                }),
+                || false,
+                |_| {},
+            );
+            let completed = result.unwrap().unwrap();
+            assert!(!cleanup_failed);
+            assert_eq!(completed.library.presets.len(), 60);
+            assert_eq!(completed.library.bank_names.len(), 12);
+            assert_eq!(completed.position.program_number(), 55);
+            assert!(completed.used_fallback);
+            assert_eq!(
+                matches!(
+                    completed.playback_failure,
+                    Some(PlaybackFailure::PostTask(_))
+                ),
+                fail_post_task
+            );
             session.link.assert_finished();
         }
     }

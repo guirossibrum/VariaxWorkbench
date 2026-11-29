@@ -1,4 +1,4 @@
-//! A synthetic interface 1 that only accepts the existing checked sweep wire path.
+//! A synthetic interface 1 for the checked and startup library wire paths.
 use line6_devices::{
     family::variax::{BANKS, Preset, VariaxRequest},
     session::{Link, Path, Request, RouteClass, Stage, observe_boundary},
@@ -12,6 +12,9 @@ pub(super) struct Input {
     preset: u8,
     identities: usize,
     miss: bool,
+    starting_name_matches: Option<&'static [u8]>,
+    expected_return: u8,
+    fail_return: bool,
     programs: Vec<u8>,
     banks: usize,
     reply: Option<Vec<u8>>,
@@ -27,6 +30,9 @@ impl Default for Input {
             preset: ORIGINAL,
             identities: 0,
             miss: false,
+            starting_name_matches: None,
+            expected_return: ORIGINAL,
+            fail_return: false,
             programs: Vec::new(),
             banks: 0,
             reply: None,
@@ -46,6 +52,15 @@ impl Input {
         }
     }
 
+    pub(super) fn edited(matches: &'static [u8], expected_return: u8, fail_return: bool) -> Self {
+        Self {
+            starting_name_matches: Some(matches),
+            expected_return,
+            fail_return,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn finish(self, stats: impl FnOnce(usize, usize, usize)) -> Option<String> {
         observe_boundary(self.route, Stage::Release, || {
             assert!(
@@ -60,11 +75,13 @@ impl Input {
             if self.banks == BANKS.len() {
                 let expected: Vec<_> = Preset::all()
                     .map(Preset::program_number)
-                    .chain([ORIGINAL])
+                    .chain([self.expected_return])
                     .collect();
                 assert_eq!(self.programs, expected);
-                assert_eq!(self.preset, ORIGINAL);
-                assert!(self.reply.is_none(), "restore response must be consumed");
+                if !self.fail_return {
+                    assert_eq!(self.preset, self.expected_return);
+                }
+                assert!(self.reply.is_none(), "all read replies must be consumed");
             }
             Ok(())
         })
@@ -75,8 +92,16 @@ impl Input {
         let mut raw = [0; 96];
         if second {
             raw[95] = self.preset;
+            if self.starting_name_matches.is_some() && self.programs.is_empty() {
+                raw[95] = 0x7f;
+            }
         } else {
-            let name = format!("Preset {}", self.preset);
+            let name = match self.starting_name_matches {
+                Some(matches) if self.programs.is_empty() || matches.contains(&self.preset) => {
+                    "Edited model".to_owned()
+                }
+                _ => format!("Preset {}", self.preset),
+            };
             raw[..name.len()].copy_from_slice(name.as_bytes());
         }
         let mut reply = vec![0xf0, 0, 1, 0x0c, 7, 4, 0x3c];
@@ -124,8 +149,11 @@ impl Link for Input {
             [0xf0, 0, 1, 0x0c, 3, 0x23, state @ (0 | 1), 0xf7] => self.relay = *state == 1,
             [0xc0, program] => {
                 assert!(self.relay && self.session);
-                self.preset = *program;
                 self.programs.push(*program);
+                if self.fail_return && self.banks == BANKS.len() {
+                    return Err("Synthetic preset selection failure.".into());
+                }
+                self.preset = *program;
             }
             [0xf0, 0, 1, 0x0c, 7, 0] | [0x6d] => {}
             [0xf7] => {
