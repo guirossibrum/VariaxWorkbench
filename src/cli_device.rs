@@ -5,6 +5,7 @@ use std::{ffi::OsString, fmt::Write as _, path::PathBuf};
 
 use crate::{
     cli_actions::{WorkbenchCommand, family_id},
+    cli_output::{CommandError, Empty, Envelope, Status},
     rig::{DeviceFamily, ProductProfile},
     session_log::PodxtAction,
 };
@@ -126,13 +127,12 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
         _ => None,
     };
     if let Some(cancel) = cancel
-        && args.len() == 1
-        && args[0] == "--cancel"
+        && matches!(args, [flag] | [flag, _] if flag == "--cancel")
+        && args[1..].iter().all(|arg| arg == "--json")
     {
-        return Ok(Request::new(
-            Action::CancelPodxt(cancel),
-            Some(DeviceFamily::PodXt),
-        ));
+        let mut request = Request::new(Action::CancelPodxt(cancel), Some(DeviceFamily::PodXt));
+        request.json = args.len() == 2;
+        return Ok(request);
     }
     let (action, family, args) = match command {
         W::DeviceList => (Action::List, None, args),
@@ -420,24 +420,66 @@ struct BackupReport {
     captured_entries: usize,
 }
 
-#[derive(Debug, Serialize)]
+impl State {
+    fn status(self) -> Status {
+        #[cfg(any(
+            test,
+            all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+        ))]
+        match self {
+            Self::Refused => return Status::Refused,
+            Self::Incomplete | Self::Unverified | Self::SlotStateUnknown => {
+                return Status::Incomplete;
+            }
+            Self::Cancelled => return Status::Cancelled,
+            _ => {}
+        }
+        Status::Failed
+    }
+}
+
+#[derive(Serialize)]
+struct ReportFields<'a> {
+    units: &'a [UnitReport],
+}
+
+#[derive(Debug)]
 struct Report {
     units: Vec<UnitReport>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    error: Option<String>,
+    error: Option<CommandError>,
+}
+
+impl Serialize for Report {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Envelope::new(
+            self.status(),
+            self.error.as_deref(),
+            ReportFields { units: &self.units },
+        )
+        .serialize(serializer)
+    }
 }
 
 impl Report {
-    fn failed(error: impl Into<String>) -> Self {
+    fn failed(error: impl Into<CommandError>) -> Self {
         Self {
             units: vec![],
             error: Some(error.into()),
         }
     }
 
-    fn render(&self, json: bool) -> Result<String, String> {
+    fn status(&self) -> Status {
+        let Some(error) = &self.error else {
+            return Status::Ok;
+        };
+        self.units
+            .last()
+            .map_or(error.status, |unit| unit.state.status())
+    }
+
+    fn render(&self, json: bool) -> Result<String, CommandError> {
         if json {
-            return serde_json::to_string_pretty(self).map_err(|error| error.to_string());
+            return serde_json::to_string(self).map_err(|error| error.to_string().into());
         }
         let mut output = String::new();
         for unit in &self.units {
@@ -527,7 +569,7 @@ impl Report {
             }
         }
         if let Some(error) = &self.error {
-            writeln!(output, "{error}").unwrap();
+            writeln!(output, "{}", error.detail).unwrap();
         } else if self.units.is_empty() {
             writeln!(output, "No supported USB units observed.").unwrap();
         }
@@ -770,7 +812,31 @@ pub fn print_stream_help(command: WorkbenchCommand) {
     }
 }
 
-pub fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), String> {
+pub fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), CommandError> {
+    let json =
+        command.spec().arguments.contains("--json") && args.iter().any(|arg| arg == "--json");
+    let result = run_device(command, args);
+    if json
+        && let Err(error) = &result
+        && !error.reported
+    {
+        let message = Some(error.detail.as_str());
+        if matches!(
+            command,
+            WorkbenchCommand::DeviceFollow
+                | WorkbenchCommand::DeviceTuner
+                | WorkbenchCommand::DeviceDownload
+        ) {
+            Envelope::new(error.status, message, Empty {}).print()?;
+        } else {
+            Envelope::new(error.status, message, ReportFields { units: &[] }).print()?;
+        }
+        return result.map_err(CommandError::reported);
+    }
+    result
+}
+
+fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), CommandError> {
     use WorkbenchCommand as W;
     if matches!(
         command,
@@ -802,13 +868,15 @@ pub fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), String> {
             return check::run(args, &trace);
         }
     } else {
-        parse(command, args)?
+        parse(command, args).map_err(CommandError::usage)?
     };
     let _guard = crate::session_log::start(crate::session_log::default_data_root());
     let trace = crate::session_log::Operation::begin(crate::session_log::Endpoint::Workbench);
     if let Action::CancelPodxt(action) = request.action {
-        println!("{}", cancel_podxt(action, &trace));
-        return Ok(());
+        return output(
+            Report::failed(CommandError::cancelled(cancel_podxt(action, &trace))),
+            request.json,
+        );
     }
     if matches!(request.action, Action::Follow | Action::Tuner) {
         #[cfg(all(
@@ -818,7 +886,8 @@ pub fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), String> {
         ))]
         {
             use std::io::{Write, stdout};
-            return workflow::stream::run(
+            let mut terminal = None;
+            let result = workflow::stream::run(
                 &request,
                 &trace,
                 system_inventory,
@@ -831,27 +900,36 @@ pub fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), String> {
                         event.render(unit, request.json, request.analog)?
                     )
                     .and_then(|()| output.flush())
-                    .map_err(|error| error.to_string())
+                    .map_err(|error| error.to_string())?;
+                    if let Some(detail) = event.error() {
+                        terminal = Some(CommandError::new(event.status(), detail).reported());
+                    }
+                    Ok(())
                 },
             );
+            return match (terminal, result) {
+                (Some(outcome), _) => Err(outcome),
+                (_, Err(error)) if !request.yes => Err(CommandError::refused(error)),
+                (_, result) => result.map_err(admission_error),
+            };
         }
         #[cfg(not(all(
             not(test),
             feature = "usb",
             any(target_os = "linux", target_os = "macos")
         )))]
-        return Err(if request.yes {
+        return Err(CommandError::refused(if request.yes {
             "Follow and the tuner require a supported USB build."
         } else {
             STREAM_CONSENT
-        }
-        .into());
+        }));
     }
     let report = match &request.action {
         Action::PodxtEdit(edit) => podxt_edit::run(&request, *edit, &trace),
-        Action::List => {
-            discover(&trace, system_inventory).map_or_else(Report::failed, |found| list(&found))
-        }
+        Action::List => discover(&trace, system_inventory).map_or_else(
+            |detail| Report::failed(admission_error(detail)),
+            |found| list(&found),
+        ),
         _ => {
             #[cfg(all(
                 not(test),
@@ -867,7 +945,7 @@ pub fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), String> {
                 any(target_os = "linux", target_os = "macos")
             )))]
             {
-                Report::failed(match &request.action {
+                Report::failed(CommandError::refused(match &request.action {
                     Action::Recall(_) if !request.yes || !request.confirm => RECALL_CONSENT,
                     Action::Recall(_) => "Channel recall requires a supported USB build.",
                     Action::Store(..) => store_refusal(&request)
@@ -891,19 +969,42 @@ pub fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), String> {
                         "Device verification and reads require a supported USB build."
                     }
                     _ => CONSENT,
-                })
+                }))
             }
         }
     };
     output(report, request.json)
 }
 
-fn output(report: Report, json: bool) -> Result<(), String> {
-    println!("{}", report.render(json)?);
+fn output(report: Report, json: bool) -> Result<(), CommandError> {
+    use std::io::{Write as _, stdout};
+    writeln!(stdout().lock(), "{}", report.render(json)?).map_err(|error| error.to_string())?;
+    let status = report.status();
     match report.error {
-        Some(error) if json => Err(error),
-        Some(_) => Err("Device command stopped.".into()),
+        Some(mut error) => {
+            error.status = status;
+            Err(error.reported())
+        }
         None => Ok(()),
+    }
+}
+
+fn admission_error(detail: String) -> CommandError {
+    if (detail.starts_with("hardware gate ")
+        && detail.ends_with("is locked; no device operation was attempted"))
+        || matches!(
+            detail.as_str(),
+            "Stored Variax recall is closed by the editor Live switch."
+                | "Linked Variax recall is closed pending its first owner test."
+                | "Several units match. Run 'device list' and specify --unit ID."
+                | "No matching device unit. Run 'device list' to see available IDs."
+                | "Device Check does not offer that backup on this platform."
+                | "The library backup requires the USB feature."
+        )
+    {
+        CommandError::refused(detail)
+    } else {
+        detail.into()
     }
 }
 

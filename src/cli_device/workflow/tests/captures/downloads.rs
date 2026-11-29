@@ -11,7 +11,7 @@ fn download(
     backend: &CaptureBackend,
     inventory: impl FnOnce() -> Vec<Bridge>,
     mut report: impl FnMut(&str, usize, usize),
-) -> Result<crate::cli_device::workflow::downloads::Completed, String> {
+) -> Result<crate::cli_device::workflow::downloads::Completed, CommandError> {
     let args = args.iter().map(OsString::from).collect::<Vec<_>>();
     crate::cli_device::workflow::downloads::run(
         downloads,

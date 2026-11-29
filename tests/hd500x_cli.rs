@@ -33,7 +33,7 @@ fn success(output: Output) -> String {
 }
 
 fn failure(output: Output, message: &str) {
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(!output.status.success(), "{output:?}");
     assert!(output.stdout.is_empty(), "{output:?}");
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.contains(message), "{stderr}");
@@ -525,8 +525,10 @@ fn hd500x_cancel_skips_input_and_never_creates_output() {
         "edit",
         "choice",
     ] {
+        let output = cli(path, &[command, "--cancel"]);
+        assert_eq!(output.status.code(), Some(130), "{output:?}");
         assert_eq!(
-            success(cli(path, &[command, "--cancel"])),
+            String::from_utf8_lossy(&output.stderr),
             "Cancelled HD Edit command.\n"
         );
     }
@@ -549,7 +551,7 @@ fn session(directory: &Path, commands: &str) -> Output {
 }
 
 fn session_failure(output: Output) -> (String, String) {
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(matches!(output.status.code(), Some(1 | 4)), "{output:?}");
     (
         String::from_utf8(output.stdout).unwrap(),
         String::from_utf8(output.stderr).unwrap(),

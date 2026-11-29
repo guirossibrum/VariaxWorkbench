@@ -30,7 +30,7 @@ fn failure(command: &mut Command, message: &str) {
         stdout,
         stderr,
     } = command.output().unwrap();
-    assert_eq!(status.code(), Some(1));
+    assert!(!status.success());
     assert!(stdout.is_empty());
     let stderr = String::from_utf8(stderr).unwrap();
     assert!(stderr.contains(message), "{stderr}");
@@ -243,17 +243,25 @@ fn active_writer_refuses_external_copy_until_shutdown() {
 fn cancel_has_no_filesystem_effect_and_missing_decisions_are_refused() {
     let data = tempfile::tempdir().unwrap();
     let missing = data.path().join("never-opened.jsonl");
-    let cancelled = success(diagnostics(data.path(), "export-log").arg("--cancel"));
-    assert!(cancelled.contains("canceled"));
-    assert_eq!(
-        success(
-            diagnostics(data.path(), "export-log")
-                .arg("--log")
-                .arg(&missing)
-                .arg("--cancel")
-        ),
-        cancelled,
-    );
+    for command in [
+        diagnostics(data.path(), "export-log")
+            .arg("--cancel")
+            .output()
+            .unwrap(),
+        diagnostics(data.path(), "export-log")
+            .arg("--log")
+            .arg(&missing)
+            .arg("--cancel")
+            .output()
+            .unwrap(),
+    ] {
+        assert_eq!(command.status.code(), Some(130));
+        assert!(command.stdout.is_empty());
+        assert_eq!(
+            String::from_utf8_lossy(&command.stderr),
+            "Session log export canceled.\n"
+        );
+    }
 
     for args in [
         &[][..],

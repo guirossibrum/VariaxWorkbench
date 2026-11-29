@@ -13,7 +13,10 @@ mod launcher;
 pub(crate) use variax_workbench::{APP_VERSION, BUILD_NUMBER};
 
 use std::{env, ffi::OsString, process::ExitCode};
-use variax_workbench::cli_actions::{Command, WorkbenchCommand};
+use variax_workbench::{
+    cli_actions::{Command, WorkbenchCommand},
+    cli_output::CommandError,
+};
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
@@ -27,25 +30,39 @@ fn main() -> ExitCode {
             .name("variax-offline-command".into())
             .stack_size(8 * 1024 * 1024)
             .spawn(move || cli::run(command, args))
-            .map_err(|error| format!("cannot start command worker: {error}"))
-            .and_then(|worker| worker.join().map_err(|_| "command worker panicked".into()))
+            .map_err(|error| CommandError::from(format!("cannot start command worker: {error}")))
+            .and_then(|worker| {
+                worker
+                    .join()
+                    .map_err(|_| CommandError::from("command worker panicked"))
+            })
             .and_then(|result| result)
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("{error}");
-            ExitCode::FAILURE
+            if !error.reported {
+                eprintln!("{}", error.detail);
+            }
+            ExitCode::from(error.status.exit_code())
         }
     }
 }
 
 #[cfg(feature = "gui")]
-fn launch_gui(args: impl Iterator<Item = OsString>) -> Result<(), String> {
-    launcher::launch(args.map(|arg| arg.into_string().unwrap())).map_err(|error| error.to_string())
+fn launch_gui(args: impl Iterator<Item = OsString>) -> Result<(), CommandError> {
+    let args: Vec<_> = args
+        .map(|arg| {
+            arg.into_string()
+                .map_err(|_| CommandError::usage("GUI arguments must be valid Unicode."))
+        })
+        .collect::<Result<_, _>>()?;
+    launcher::launch(args).map_err(|error| error.to_string().into())
 }
 
 #[cfg(not(feature = "gui"))]
-fn launch_gui(_args: impl Iterator<Item = OsString>) -> Result<(), String> {
-    Err("GUI unavailable in this build. Build with the gui feature to use this command.".into())
+fn launch_gui(_args: impl Iterator<Item = OsString>) -> Result<(), CommandError> {
+    Err(CommandError::refused(
+        "GUI unavailable in this build. Build with the gui feature to use this command.",
+    ))
 }

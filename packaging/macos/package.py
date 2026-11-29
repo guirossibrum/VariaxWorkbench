@@ -10,7 +10,9 @@ from pathlib import Path
 
 
 ARCHITECTURES = {"x86_64": (10, 15), "arm64": (11, 0)}
-APPS = {"Variax Workbench": "variax-workbench-gui", "Rig Check": "rig-check"}
+APPS = {"Variax Workbench": ("variax-workbench-gui", "variax-workbench"),
+        "Rig Check": ("rig-check",)}
+BINARIES = {binary for names in APPS.values() for binary in names}
 USB_SYMBOLS = ("libusb_open", "libusb_claim_interface", "libusb_interrupt_transfer")
 ARTWORK_SOURCE = Path(__file__).resolve().parents[2] / "assets" / "ui"
 BUNDLE_ARTWORK = Path("Contents/Resources/assets/ui")
@@ -160,7 +162,7 @@ def verify_load_commands(arch, vtool, otool):
 
 
 def build_usb_outputs(cargo_log):
-    """Find the archive and both executables emitted by this Cargo invocation."""
+    """Find the archive and shipped executables emitted by this Cargo invocation."""
     archives = set()
     binaries = {}
     for line in cargo_log.splitlines():
@@ -170,10 +172,10 @@ def build_usb_outputs(cargo_log):
                 archives.add(Path(row["out_dir"], "libusb-vendored.a"))
         if row["reason"] == "compiler-artifact" and row["executable"]:
             target = row["target"]
-            if "bin" in target["kind"] and target["name"] in APPS.values():
+            if "bin" in target["kind"] and target["name"] in BINARIES:
                 binaries[target["name"]] = Path(row["executable"])
-    if len(archives) != 1 or set(binaries) != set(APPS.values()):
-        raise ValueError("Cargo must report one static libusb archive and both binaries")
+    if len(archives) != 1 or set(binaries) != BINARIES:
+        raise ValueError("Cargo must report one static libusb archive and all shipped binaries")
     return archives.pop(), binaries
 
 
@@ -199,37 +201,52 @@ def verify_usb_archive(arch, log, release_dir):
     if xcrun("lipo", "-archs", archive).split() != [arch]:
         raise ValueError(f"{archive}: expected one {arch} slice")
     require_defined_symbols(xcrun("nm", "-gU", archive), USB_SYMBOLS)
-    print(f"{arch}: verified the Cargo-built static libusb archive and both output paths")
+    print(f"{arch}: verified the Cargo-built static libusb archive and all executable paths")
+
+
+def stage_executables(bundle, title, intel, arm):
+    destination = Path(bundle) / "Contents" / "MacOS"
+    destination.mkdir(parents=True, exist_ok=True)
+    for binary in APPS[title]:
+        path = destination / binary
+        xcrun("lipo", "-create", Path(intel) / binary, Path(arm) / binary, "-output", path)
+        path.chmod(0o755)
+
+
+def verify_binary(bundle, binary, scratch, profile):
+    executable = bundle / "Contents" / "MacOS" / binary
+    if (executable.is_symlink() or not executable.is_file() or not executable.stat().st_size
+            or executable.stat().st_mode & 0o111 == 0):
+        raise ValueError(f"missing or invalid executable: {executable}")
+    arches = xcrun("lipo", "-archs", executable).split()
+    if sorted(arches) != sorted(ARCHITECTURES):
+        raise ValueError(f"{binary}: expected two slices, got {arches}")
+    for arch in ARCHITECTURES:
+        thin = Path(scratch, f"{binary}-{arch}")
+        xcrun("lipo", executable, "-thin", arch, "-output", thin)
+        vtool = xcrun("vtool", "-show-build", thin)
+        otool = xcrun("otool", "-L", thin)
+        print(f"\n{binary} ({arch}): {thin.stat().st_size} bytes")
+        print(f"vtool -show-build\n{vtool}\notool -L\n{otool}", flush=True)
+        if profile == "owner-usb":
+            verify_usb_binary(arch, vtool, otool)
+            require_defined_symbols(xcrun("nm", "-gU", thin), USB_SYMBOLS)
+            print(f"{binary} ({arch}): required libusb symbols are statically linked")
+        else:
+            verify_load_commands(arch, vtool, otool)
 
 
 def verify(mount, scratch, dmg, profile="offline"):
-    for title, binary in APPS.items():
+    for title, binaries in APPS.items():
         bundle = Path(mount, f"{title}.app")
-        if binary == APPS["Variax Workbench"]:
+        if title == "Variax Workbench":
             print(f"Workbench runtime artwork: verified {verify_artwork(bundle)} PNGs and SHA-256 manifest")
-        executable = bundle / "Contents" / "MacOS" / binary
-        arches = xcrun("lipo", "-archs", executable).split()
-        if sorted(arches) != sorted(ARCHITECTURES):
-            raise ValueError(f"{title}: expected two slices, got {arches}")
-        bundle_bytes = sum(file.stat().st_size for file in bundle.rglob("*") if file.is_file())
-        print(f"\n{title}.app: {bundle_bytes} bytes; universal binary: {executable.stat().st_size} bytes")
-        for arch in ARCHITECTURES:
-            thin = Path(scratch, f"{binary}-{arch}")
-            xcrun("lipo", executable, "-thin", arch, "-output", thin)
-            vtool = xcrun("vtool", "-show-build", thin)
-            otool = xcrun("otool", "-L", thin)
-            print(f"\n{title} ({arch}): {thin.stat().st_size} bytes")
-            print(f"vtool -show-build\n{vtool}\notool -L\n{otool}", flush=True)
-            if profile == "owner-usb":
-                verify_usb_binary(arch, vtool, otool)
-                require_defined_symbols(xcrun("nm", "-gU", thin), USB_SYMBOLS)
-                print(f"{title} ({arch}): required libusb symbols are statically linked")
-            else:
-                verify_load_commands(arch, vtool, otool)
+        for binary in binaries:
+            verify_binary(bundle, binary, scratch, profile)
     print(f"\nDisk image: {Path(dmg).stat().st_size} bytes")
 
 
 if __name__ == "__main__":
     commands = {"plist": plist, "artwork": stage_artwork, "image": image, "verify": verify,
-                "verify-usb-archive": verify_usb_archive}
+                "verify-usb-archive": verify_usb_archive, "stage-executables": stage_executables}
     commands[sys.argv[1]](*sys.argv[2:])

@@ -1,3 +1,4 @@
+use variax_workbench::cli_output::CommandError;
 pub(super) mod controls;
 mod record_transform;
 
@@ -40,23 +41,22 @@ Pass --discard --confirm-discard to discard the choice."
     );
 }
 
-pub(super) fn run(command: W, args: &[OsString]) -> Result<(), String> {
+pub(super) fn run(command: W, args: &[OsString]) -> Result<(), CommandError> {
     let usage = || {
-        format!(
+        CommandError::usage(format!(
             "Usage: variax-workbench {}\nRun 'variax-workbench hd500x --help' for details.",
             command.spec().usage()
-        )
+        ))
     };
     if matches!(args, [cancel] if cancel == "--cancel") {
-        println!("Cancelled HD Edit command.");
-        return Ok(());
+        return Err(CommandError::cancelled("Cancelled HD Edit command."));
     }
 
     match (command, args) {
-        (W::HdTransformRecord, [input, output @ ..]) if output.len() <= 1 => {
-            record_transform::run(Path::new(input), output.first().map(Path::new))
-        }
-        (W::HdInspect, [input]) => inspect(Path::new(input)),
+        (W::HdTransformRecord, [input, output @ ..]) if output.len() <= 1 => Ok(
+            record_transform::run(Path::new(input), output.first().map(Path::new))?,
+        ),
+        (W::HdInspect, [input]) => Ok(inspect(Path::new(input))?),
         (W::HdControls, [input, slot]) => {
             let slot = slot_arg(slot)?;
             let (library, summary) = open(Path::new(input))?;
@@ -76,17 +76,17 @@ pub(super) fn run(command: W, args: &[OsString]) -> Result<(), String> {
             let child = SESSION
                 .extract_hd_editor_preset(&mut library, summary.index, setlist, preset)
                 .map_err(rejection)?;
-            save(&library, child.index, output_path(output)?)
+            Ok(save(&library, child.index, output_path(output)?)?)
         }
         (W::HdSaveCopy, [input, output]) => {
             let (library, summary) = open(Path::new(input))?;
-            save(&library, summary.index, output_path(output)?)
+            Ok(save(&library, summary.index, output_path(output)?)?)
         }
         (W::HdEdit, [input, output, slot, edit @ ..]) => {
             let slot = slot_arg(slot)?;
             let (mut library, summary) = open(Path::new(input))?;
             controls::edit(&mut library, summary.index, slot, edit)?;
-            save(&library, summary.index, output_path(output)?)
+            Ok(save(&library, summary.index, output_path(output)?)?)
         }
         (W::HdChoice, [input, slot, kind, model, key, index, decision @ ..]) => {
             let decision = match decision {
@@ -96,7 +96,7 @@ pub(super) fn run(command: W, args: &[OsString]) -> Result<(), String> {
                     ChoiceDecision::Discard
                 }
                 [flag] if flag == "--discard" => {
-                    return Err("Discard requires --confirm-discard.".into());
+                    return Err(CommandError::refused("Discard requires --confirm-discard."));
                 }
                 _ => return Err(usage()),
             };

@@ -1,0 +1,23 @@
+{"bank":"Spank","error":null,"event":"preset","schema":1,"slot":1,"status":"ok","unit":"fixture:8-2"}
+{"error":null,"event":"volume","schema":1,"status":"ok","unit":"fixture:8-2","value":127}
+{"error":null,"event":"tone","schema":1,"status":"ok","unit":"fixture:8-2","value":32}
+{"enabled":true,"error":null,"event":"tuning_override","schema":1,"status":"ok","unit":"fixture:8-2"}
+{"error":null,"event":"connected","schema":1,"status":"ok","unit":"fixture:8-2"}
+{"error":null,"event":"disconnected","schema":1,"status":"ok","unit":"fixture:8-2"}
+{"error":null,"event":"dsp_overload","schema":1,"status":"ok","unit":"fixture:8-2"}
+{"error":null,"event":"midi_queue_overflow","schema":1,"status":"ok","unit":"fixture:8-2"}
+{"error":null,"event":"clip","schema":1,"status":"ok","unit":"fixture:8-2"}
+{"error":null,"event":"tap","schema":1,"status":"ok","unit":"fixture:8-2"}
+{"error":null,"event":"channel","label":"1B","schema":1,"status":"ok","unit":"fixture:8-2"}
+{"error":null,"event":"controller","number":12,"schema":1,"status":"ok","unit":"fixture:8-2","value":31}
+{"active":true,"error":null,"event":"tuner_mode","schema":1,"status":"ok","unit":"fixture:8-2"}
+{"bank":"tones","error":null,"event":"save","schema":1,"slot":"1B","status":"ok","unit":"fixture:8-2"}
+{"bank":"tones","error":null,"event":"saved_tone","name":"Test tone","schema":1,"slot":"1B","status":"ok","unit":"fixture:8-2"}
+{"error":null,"event":"current_tone","name":"Test tone","schema":1,"status":"ok","unit":"fixture:8-2"}
+{"cents":-3,"error":null,"event":"tuner","note":"E","pitch_status":"In tune","schema":1,"status":"ok","unit":"fixture:8-2"}
+{"cents":null,"error":null,"event":"tuner","note":null,"pitch_status":"No signal","schema":1,"status":"ok","unit":"fixture:8-2"}
+{"detail":"Test warning","error":null,"event":"warning","schema":1,"status":"ok","unit":"fixture:8-2"}
+{"error":null,"event":"ended","outcome":"completed","schema":1,"status":"ok","unit":"fixture:8-2"}
+{"error":"Device stream stopped.","event":"ended","outcome":"stopped","schema":1,"status":"cancelled","unit":"fixture:8-2"}
+{"error":"Device disconnected during the stream.","event":"ended","outcome":"disconnected","schema":1,"status":"incomplete","unit":"fixture:8-2"}
+{"detail":"Test failure","error":"Test failure","event":"error","schema":1,"state":"cleanup_failed","status":"failed","unit":"fixture:8-2"}

@@ -11,7 +11,7 @@ mod cli;
 const _: fn(
     Option<variax_workbench::cli_actions::Command>,
     Vec<std::ffi::OsString>,
-) -> Result<(), String> = cli::run;
+) -> Result<(), variax_workbench::cli_output::CommandError> = cli::run;
 
 const VARIAX: &[u8] = include_bytes!("fixtures/editor-preset.vwm");
 
@@ -33,7 +33,7 @@ fn success(output: Output) -> String {
 }
 
 fn failure(output: Output, message: &str) {
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(!output.status.success(), "{output:?}");
     assert!(output.stdout.is_empty(), "{output:?}");
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.contains(message), "{stderr}");
@@ -680,15 +680,14 @@ fn live_edit_help_and_local_decisions_dispatch_without_device_access() {
             .unwrap(),
         "requires --yes and --confirm",
     );
-    assert!(
-        success(
-            command()
-                .args(["device", "try-current-tone", "--cancel"])
-                .output()
-                .unwrap()
-        )
-        .contains("cancelled")
-    );
+    assert!({
+        let output = command()
+            .args(["device", "try-current-tone", "--cancel"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(130), "{output:?}");
+        String::from_utf8_lossy(&output.stderr).contains("cancelled")
+    });
 
     let mut session = command()
         .args(["device", "edit-session", "podxt"])
@@ -706,13 +705,16 @@ fn live_edit_help_and_local_decisions_dispatch_without_device_access() {
 
 #[test]
 fn connected_editor_download_requires_consent_and_has_offline_choices() {
-    for (option, state) in [("--skip", "skipped"), ("--cancel", "cancelled")] {
-        let output = success(cli(["device", "download", "variax", option, "--json"]));
-        let event: serde_json::Value = serde_json::from_str(&output).unwrap();
+    for (option, state, code) in [("--skip", "skipped", 0), ("--cancel", "cancelled", 130)] {
+        let output = cli(["device", "download", "variax", option, "--json"]);
+        assert_eq!(output.status.code(), Some(code), "{output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+        let event: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(event["state"], state);
     }
     let denied = cli(["device", "download", "podxt", "--json"]);
-    assert!(!denied.status.success());
+    assert_eq!(denied.status.code(), Some(3));
+    assert!(denied.stderr.is_empty(), "{denied:?}");
     let event: serde_json::Value = serde_json::from_slice(&denied.stdout).unwrap();
     assert_eq!(event["state"], "refused");
     assert!(event["detail"].as_str().unwrap().contains("--yes"));

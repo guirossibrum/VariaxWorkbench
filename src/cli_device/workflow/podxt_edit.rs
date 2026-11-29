@@ -83,7 +83,7 @@ pub(in crate::cli_device) fn run<B: Backend>(
             Ok(Report { units: vec![row], error })
         })
     })
-    .unwrap_or_else(Report::failed)
+    .unwrap_or_else(|detail| Report::failed(admission_error(detail)))
 }
 
 pub(super) fn on_link(

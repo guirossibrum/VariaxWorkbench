@@ -16,7 +16,7 @@ pub(in crate::cli_device) fn run<B: Backend>(
     data_root: Option<&Path>,
 ) -> Report {
     if let Some(reason) = request.refusal() {
-        return Report::failed(reason);
+        return Report::failed(CommandError::refused(reason));
     }
 
     let result = (|| {
@@ -32,7 +32,7 @@ pub(in crate::cli_device) fn run<B: Backend>(
             run_prepared(request, prepared, trace, inventory, backend)
         })
     })();
-    result.unwrap_or_else(Report::failed)
+    result.unwrap_or_else(|detail| Report::failed(admission_error(detail)))
 }
 
 pub(super) struct Prepared {

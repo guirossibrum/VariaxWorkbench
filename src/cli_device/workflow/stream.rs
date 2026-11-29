@@ -61,6 +61,7 @@ pub(in crate::cli_device) enum Event {
     Tuner {
         note: Option<&'static str>,
         cents: Option<i16>,
+        #[serde(rename = "pitch_status")]
         status: &'static str,
     },
     Warning {
@@ -76,6 +77,28 @@ pub(in crate::cli_device) enum Event {
 }
 
 impl Event {
+    pub(in crate::cli_device) fn status(&self) -> Status {
+        match self {
+            Self::Ended { outcome: "stopped" } => Status::Cancelled,
+            Self::Ended {
+                outcome: "disconnected",
+            } => Status::Incomplete,
+            Self::Error { state, .. } => state.status(),
+            _ => Status::Ok,
+        }
+    }
+
+    pub(in crate::cli_device) fn error(&self) -> Option<&str> {
+        match self {
+            Self::Ended { outcome: "stopped" } => Some("Device stream stopped."),
+            Self::Ended {
+                outcome: "disconnected",
+            } => Some("Device disconnected during the stream."),
+            Self::Error { detail, .. } => Some(detail),
+            _ => None,
+        }
+    }
+
     pub(in crate::cli_device) fn render(
         &self,
         unit: &str,
@@ -89,7 +112,9 @@ impl Event {
                 #[serde(flatten)]
                 event: &'a Event,
             }
-            serde_json::to_string(&Line { unit, event: self }).map_err(|error| error.to_string())
+            Envelope::new(self.status(), self.error(), Line { unit, event: self })
+                .render()
+                .map_err(|error| error.detail)
         } else if analog
             && let Self::Tuner {
                 note: Some(note),

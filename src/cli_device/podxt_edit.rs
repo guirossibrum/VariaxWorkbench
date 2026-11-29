@@ -1,4 +1,4 @@
-use super::Report;
+use super::{CommandError, Report};
 use crate::session_log::{Disposition, Endpoint, Operation};
 use line6_devices::family::podxt::{Control, LiveControl, LiveTarget, Setting, Target, Value};
 use std::ffi::OsString;
@@ -16,8 +16,12 @@ impl Request {
         stage: bool,
         usage: impl Fn() -> String,
     ) -> Result<(Self, &[OsString]), String> {
-        if matches!(args, [cancel] if cancel == "--cancel") {
-            return Ok((Self::Cancel, &[]));
+        if let [cancel, rest @ ..] = args
+            && cancel == "--cancel"
+            && matches!(rest, [] | [_])
+            && rest.iter().all(|arg| arg == "--json")
+        {
+            return Ok((Self::Cancel, rest));
         }
         let [family, key, value, rest @ ..] = args else {
             return Err(usage());
@@ -152,7 +156,9 @@ pub(super) fn run(request: &super::Request, edit: Request, trace: &Operation) ->
         )))]
         {
             let _ = (target, staged, trace);
-            Report::failed("PODxt Live edits and previews require a supported USB build.")
+            Report::failed(CommandError::refused(
+                "PODxt Live edits and previews require a supported USB build.",
+            ))
         }
     })
 }
@@ -173,7 +179,9 @@ pub(super) fn run_with(
                 Disposition::Cancelled,
             );
             trace.finished(false);
-            return Report::failed("PODxt Live edit command cancelled. No device was opened.");
+            return Report::failed(CommandError::cancelled(
+                "PODxt Live edit command cancelled. No device was opened.",
+            ));
         }
     };
     let control = target.control();
@@ -187,7 +195,7 @@ pub(super) fn run_with(
     let report = if disposition == Disposition::Accepted {
         execute(target, staged, &trace)
     } else {
-        Report::failed(EDIT_CONSENT)
+        Report::failed(CommandError::refused(EDIT_CONSENT))
     };
     trace.finished(report.error.is_none());
     report

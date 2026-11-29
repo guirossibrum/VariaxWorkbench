@@ -217,7 +217,7 @@ printf '%s\n' "$checksum"
     def make_private_pair(self):
         pair = self.private_pair
         for name in (
-            "linux/rig-check", "linux/variax-workbench-gui", "linux/catalogue.md",
+            "linux/rig-check", "linux/variax-workbench-gui", "linux/variax-workbench", "linux/catalogue.md",
             "linux/coverage.md", "linux/release-notes.md", "linux/assets/ui/SOURCES.md",
             "linux/assets/ui/shell/fixture.png", "linux/assets/ui/pod-farm/fixture.png",
             f"macos/{DMG}",
@@ -228,6 +228,8 @@ printf '%s\n' "$checksum"
             if name == "linux/variax-workbench-gui":
                 content += b"Variax Workbench log default v1: TRACE\n"
             path.write_bytes(content)
+            if name == "linux/variax-workbench":
+                path.chmod(0o755)
         for platform in ("linux", "macos"):
             lines = [
                 f"Commit {self.revision}", "Build number 1", "Profile owner-usb (gui,portable-math,usb)",
@@ -464,6 +466,36 @@ printf '%s\n' "$checksum"
         self.assert_calls("gnu", "private", "transfer", "transfer")
         downloaded, = self.downloads.iterdir()
         self.assertEqual(downloaded.read_bytes(), (delivery / "macos" / DMG).read_bytes())
+
+    def test_new_owner_set_requires_linux_cli_even_with_matching_checksums(self):
+        self.make_gnu_package()
+        self.record_gnu_package()
+        (self.private_pair / "linux/variax-workbench").unlink()
+        self.write_pair_checksums()
+        result = self.run_release(mode="--owner-delivery")
+        self.assert_failed_without_delivery(result, "gnu", "private")
+        self.assertIn("missing or invalid variax-workbench", result.stderr)
+
+    def test_retry_preserves_legacy_saved_set_without_linux_cli(self):
+        self.make_gnu_package()
+        self.record_gnu_package()
+        self.env["TEST_FAILURE"] = "ssh"
+        delivery = self.assert_transfer_failure_retains_set(self.run_release(mode="--owner-delivery"))
+        cli = delivery / "linux/variax-workbench"
+        cli.unlink()
+        checksums = delivery / "SHA256SUMS"
+        checksums.write_text("".join(
+            line for line in checksums.read_text(encoding="utf-8").splitlines(keepends=True)
+            if not line.endswith("  linux/variax-workbench\n")
+        ), encoding="utf-8")
+        manifest_path = delivery / "release-manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        del manifest["platforms"]["linux"]["files"]["variax-workbench"]
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        self.env["TEST_FAILURE"] = ""
+        result = self.retry_dmg(delivery)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_calls("gnu", "private", "transfer", "transfer")
 
     def test_changed_saved_set_is_refused_before_retry_contacts_mac(self):
         self.make_gnu_package()

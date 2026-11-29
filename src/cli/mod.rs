@@ -11,7 +11,10 @@ mod shell;
 mod variax;
 
 use std::{ffi::OsString, path::Path};
-use variax_workbench::cli_actions::{self, Command, Section, WorkbenchCommand};
+use variax_workbench::{
+    cli_actions::{self, Command, Section, WorkbenchCommand},
+    cli_output::CommandError,
+};
 
 fn section_commands(section: Section) -> impl Iterator<Item = cli_actions::CommandSpec> {
     Command::all()
@@ -73,21 +76,21 @@ fn print_group_help(section: Section) {
     }
 }
 
-fn invalid_usage(section: Section) -> String {
+fn invalid_usage(section: Section) -> CommandError {
     let usages = section_commands(section)
         .map(|spec| spec.usage())
         .collect::<Vec<_>>();
-    format!(
+    CommandError::usage(format!(
         "Usage: variax-workbench {}\nRun 'variax-workbench {} --help' for details.",
         usages.join(" | "),
         section_commands(section)
             .next()
             .expect("nonempty command group")
             .path[0]
-    )
+    ))
 }
 
-pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), String> {
+pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), CommandError> {
     use WorkbenchCommand as W;
     if let Some(Command::Workbench(command)) = command {
         let spec = command.spec();
@@ -155,14 +158,15 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 print!("{}", cli_actions::inventory_markdown());
                 Ok(())
             }
-            (W::PresetInspect, [input]) => preset::inspect(Path::new(input)),
-            (W::PresetRename, [input, output, name]) => preset::rename(
+            (W::PresetInspect, [input]) => Ok(preset::inspect(Path::new(input))?),
+            (W::PresetRename, [input, output, name]) => Ok(preset::rename(
                 Path::new(input),
                 Path::new(output),
-                name.to_str().ok_or("preset name must be valid Unicode")?,
-            ),
+                name.to_str()
+                    .ok_or_else(|| CommandError::usage("preset name must be valid Unicode"))?,
+            )?),
             (W::FileCopy, [_, output]) if output == "--cancel" => files::cancelled(),
-            (W::FileCopy, [input, output]) => files::copy(Path::new(input), Path::new(output)),
+            (W::FileCopy, [input, output]) => Ok(files::copy(Path::new(input), Path::new(output))?),
             (W::FileCopy, _) => Err(invalid_usage(spec.section)),
             (
                 W::VariaxInspect
@@ -233,8 +237,8 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
             (W::RigCheckRun, []) => rig_check::real(None),
             (W::RigCheckContinue, [report]) => rig_check::real(Some(Path::new(report))),
             (W::RigCheckPractice, [out]) => rig_check::practice(Path::new(out)),
-            (W::RigCheckReportShow, [report]) => rig_check::show(Path::new(report)),
-            (W::RigCheckReportLast, [dir]) => rig_check::show_latest(Path::new(dir)),
+            (W::RigCheckReportShow, [report]) => Ok(rig_check::show(Path::new(report))?),
+            (W::RigCheckReportLast, [dir]) => Ok(rig_check::show_latest(Path::new(dir))?),
             (W::RigCheckReportCopy, [report]) => rig_check::copy(Path::new(report), None),
             (W::RigCheckReportCopy, [report, out]) => {
                 rig_check::copy(Path::new(report), Some(Path::new(out)))
@@ -273,7 +277,10 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 _,
             ) => shell::run(command, values),
             (W::RecordingSession, _) => recording::run(values),
-            (W::Coverage, _) => Err(format!("Usage: variax-workbench {}", spec.usage())),
+            (W::Coverage, _) => Err(CommandError::usage(format!(
+                "Usage: variax-workbench {}",
+                spec.usage()
+            ))),
             (
                 W::PresetInspect
                 | W::PresetRename
@@ -323,14 +330,14 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
     legacy::run(None, args)
 }
 
-fn print_device_capabilities(family: Option<&str>) -> Result<(), String> {
+fn print_device_capabilities(family: Option<&str>) -> Result<(), CommandError> {
     match cli_actions::device_help(family) {
         Some(help) => {
             print!("{help}");
             Ok(())
         }
-        None => Err(
-            "Unknown family. Run 'variax-workbench device capabilities' to list family IDs.".into(),
-        ),
+        None => Err(CommandError::usage(
+            "Unknown family. Run 'variax-workbench device capabilities' to list family IDs.",
+        )),
     }
 }

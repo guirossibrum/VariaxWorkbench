@@ -234,7 +234,7 @@ fn variax_follow_streams_notices_and_releases_after_disconnect() {
     assert_eq!(events[1]["value"], 91);
     assert_eq!(
         events[4],
-        json!({"unit":"variax:8-3","event":"preset","bank":"Reso","slot":5})
+        json!({"schema":1,"status":"ok","error":null,"unit":"variax:8-3","event":"preset","bank":"Reso","slot":5})
     );
     assert_eq!(events[9]["outcome"], "disconnected");
     assert_eq!(
@@ -402,8 +402,8 @@ fn tuner_stop_sends_mode_off_before_releasing() {
     assert_eq!(
         events,
         [
-            json!({"unit":"podxt:8-2.1","event":"tuner","note":"E","cents":-20,"status":"Flat"}),
-            json!({"unit":"podxt:8-2.1","event":"ended","outcome":"stopped"}),
+            json!({"schema":1,"status":"ok","error":null,"unit":"podxt:8-2.1","event":"tuner","note":"E","cents":-20,"pitch_status":"Flat"}),
+            json!({"schema":1,"status":"cancelled","error":"Device stream stopped.","unit":"podxt:8-2.1","event":"ended","outcome":"stopped"}),
         ]
     );
 }
@@ -516,4 +516,78 @@ fn broken_output_stops_the_session_and_releases_the_link() {
     .unwrap_err();
     assert!(fake.released.get());
     assert!(error.contains("pipe closed"));
+}
+
+#[test]
+fn every_stream_event_matches_schema_one() {
+    let events = [
+        Event::Preset {
+            bank: "Spank",
+            slot: 1,
+        },
+        Event::Volume { value: 127 },
+        Event::Tone { value: 32 },
+        Event::TuningOverride { enabled: true },
+        Event::Connected,
+        Event::Disconnected,
+        Event::DspOverload,
+        Event::MidiQueueOverflow,
+        Event::Clip,
+        Event::Tap,
+        Event::Channel { label: "1B".into() },
+        Event::Controller {
+            number: 12,
+            value: 31,
+        },
+        Event::TunerMode { active: true },
+        Event::Save {
+            bank: "tones",
+            slot: "1B".into(),
+        },
+        Event::SavedTone {
+            bank: "tones",
+            slot: "1B".into(),
+            name: "Test tone".into(),
+        },
+        Event::CurrentTone {
+            name: "Test tone".into(),
+        },
+        Event::Tuner {
+            note: Some("E"),
+            cents: Some(-3),
+            status: "In tune",
+        },
+        Event::Tuner {
+            note: None,
+            cents: None,
+            status: "No signal",
+        },
+        Event::Warning {
+            detail: "Test warning".into(),
+        },
+        Event::Ended {
+            outcome: "completed",
+        },
+        Event::Ended { outcome: "stopped" },
+        Event::Ended {
+            outcome: "disconnected",
+        },
+        Event::Error {
+            state: State::CleanupFailed,
+            detail: "Test failure".into(),
+        },
+    ];
+    let actual = events
+        .iter()
+        .map(|event| {
+            let line = event.render("fixture:8-2", true, false).unwrap();
+            assert_eq!(line.lines().count(), 1);
+            serde_json::from_str::<Value>(&line).unwrap()
+        })
+        .collect::<Vec<_>>();
+    let expected = include_str!("../../../../tests/fixtures/cli-json/stream-v1.jsonl")
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(actual, expected);
 }

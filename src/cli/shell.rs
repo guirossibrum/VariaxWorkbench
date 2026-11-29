@@ -2,6 +2,7 @@ use std::{
     ffi::OsString,
     path::{Path, PathBuf},
 };
+use variax_workbench::cli_output::{CommandError, Empty, Envelope, Status};
 
 use serde::Serialize;
 use variax_workbench::{
@@ -18,8 +19,25 @@ use variax_workbench::{
     variax_preferences as preferences,
 };
 
-pub(super) fn run(command: W, args: &[OsString]) -> Result<(), String> {
-    let usage = || format!("Usage: variax-workbench {}", command.spec().usage());
+pub(super) fn run(command: W, args: &[OsString]) -> Result<(), CommandError> {
+    let result = run_shell(command, args);
+    if command.spec().arguments.contains("--json")
+        && args.iter().any(|arg| arg == "--json")
+        && let Err(error) = &result
+    {
+        Envelope::new(error.status, Some(&error.detail), Empty {}).print()?;
+        return result.map_err(CommandError::reported);
+    }
+    result
+}
+
+fn run_shell(command: W, args: &[OsString]) -> Result<(), CommandError> {
+    let usage = || {
+        CommandError::usage(format!(
+            "Usage: variax-workbench {}",
+            command.spec().usage()
+        ))
+    };
     match (command, args) {
         (W::HelpLinks, []) => {
             for link in HelpLink::ALL {
@@ -72,6 +90,9 @@ pub(super) fn run(command: W, args: &[OsString]) -> Result<(), String> {
                 }
                 [] => show_preferences(root, false)?,
                 [flag] if flag == "--json" => show_preferences(root, true)?,
+                [cancel, flag] if cancel == "--cancel" && flag == "--json" => {
+                    return super::files::cancelled();
+                }
                 _ => return Err(usage()),
             }
         }
@@ -123,11 +144,12 @@ pub(super) fn run(command: W, args: &[OsString]) -> Result<(), String> {
             }
         }
         (W::VariaxFactory, [bank, options @ ..]) => {
-            let bank = super::variax::index(bank.to_str().unwrap_or_default())?;
+            let bank = super::variax::index(bank.to_str().unwrap_or_default())
+                .map_err(CommandError::usage)?;
             if !(FIRST_MODEL_BANK..=LAST_MODEL_BANK).contains(&bank) {
-                return Err(format!(
+                return Err(CommandError::usage(format!(
                     "Choose a zero-based model bank from {FIRST_MODEL_BANK} through {LAST_MODEL_BANK}."
-                ));
+                )));
             }
             let (options, json) = json_option(options);
             let (root, args) = data_dir_option(options);
@@ -151,7 +173,8 @@ pub(super) fn run(command: W, args: &[OsString]) -> Result<(), String> {
             };
             let (options, json) = json_option(options);
             let mut options = options.iter();
-            let selection = super::variax::take_selection(&mut options)?;
+            let selection =
+                super::variax::take_selection(&mut options).map_err(CommandError::usage)?;
             if !options.as_slice().is_empty() {
                 return Err(usage());
             }
@@ -198,7 +221,18 @@ fn preferences_path(root: Option<&Path>) -> Result<PathBuf, String> {
 fn show_preferences(root: Option<&Path>, json: bool) -> Result<(), String> {
     let settings = preferences::load(&preferences::settings_path(&preferences_path(root)?))?;
     if json {
-        print_json(&settings)?;
+        #[derive(Serialize)]
+        struct Fields {
+            default_author: String,
+            artwork: Option<String>,
+            body_definitions: Option<String>,
+        }
+        let display = |path: OsString| path.to_string_lossy().into_owned();
+        print_json(&Fields {
+            default_author: settings.default_author,
+            artwork: settings.artwork.map(display),
+            body_definitions: settings.body_definitions.map(display),
+        })?;
     } else {
         println!("Default author: {}", settings.default_author);
         println!("Artwork override: {}", display_folder(settings.artwork));
@@ -250,11 +284,9 @@ fn show_folder(root: Option<&Path>, artwork: bool, open: bool) -> Result<(), Str
 }
 
 fn print_json(value: &impl Serialize) -> Result<(), String> {
-    println!(
-        "{}",
-        serde_json::to_string_pretty(value).map_err(|error| error.to_string())?
-    );
-    Ok(())
+    Envelope::new(Status::Ok, None, value)
+        .print()
+        .map_err(|error| error.detail)
 }
 
 fn inspector(
@@ -306,9 +338,11 @@ fn factory_reference(bank: usize, path: &Path, json: bool) -> Result<(), String>
     let positions = &positions[bank - FIRST_MODEL_BANK];
     let label = line6_devices::family::variax::BANKS[bank];
     if json {
-        return print_json(
-            &serde_json::json!({"bank": bank, "name": label, "positions": positions}),
-        );
+        return print_json(&variax_inspection::FactoryBankView {
+            bank,
+            name: label,
+            positions,
+        });
     }
     println!("Variax 3.10 factory settings · {label} · bridge to neck");
     for (index, position) in positions.iter().enumerate() {

@@ -43,7 +43,7 @@ impl Fixture {
 
     fn refused(&self, args: &[&str], expected: &str) {
         let output = self.run(args);
-        assert_eq!(output.status.code(), Some(1), "{args:?}: {output:?}");
+        assert!(!output.status.success(), "{args:?}: {output:?}");
         assert!(output.stdout.is_empty(), "{output:?}");
         let error = String::from_utf8(output.stderr).unwrap();
         assert!(error.contains(expected), "{error:?} missing {expected:?}");
@@ -539,7 +539,9 @@ fn cancelling_skips_missing_inputs_and_creates_no_outputs() {
         &["variax", "convert-backup", "absent", "--cancel"],
         &["variax", "export-html", "absent", "--cancel"],
     ] {
-        assert_eq!(f.success(args), "Cancelled.\n");
+        let output = f.run(args);
+        assert_eq!(output.status.code(), Some(130), "{output:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "Cancelled.\n");
     }
     f.refused(
         &["variax", "edit", "absent", "--output", "--cancel"],
@@ -1081,7 +1083,7 @@ fn session_import_keep_and_replace_resolve_only_after_verified_publication() {
           quit\n",
     );
     let output = fixture.run(&["session", "script.txt"]);
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(!output.status.success(), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stderr).contains("kept.vwb"));
     let log = String::from_utf8(output.stdout).unwrap();
     assert_eq!(log.matches("Local").count(), 2, "{log}");

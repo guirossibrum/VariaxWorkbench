@@ -60,7 +60,11 @@ fn replay(
     refuse: Option<Stage>,
     cancelled: Option<Stage>,
     trace: &Trace,
-) -> (Result<(), String>, String, ProbeSession<FakeRig>) {
+) -> (
+    Result<(), super::super::CommandError>,
+    String,
+    ProbeSession<FakeRig>,
+) {
     let stopped = std::rc::Rc::new(Cell::new(false));
     let mut session = ProbeSession::new(FakeRig {
         rig: SimulatedRig::new(if refuse == Some(Stage::UsbRecognition) {
@@ -125,7 +129,7 @@ fn refusal_at_any_step_stops_before_the_next_consent() {
             &Trace::begin(Endpoint::Workbench),
         );
         assert_eq!(
-            result.unwrap_err(),
+            result.unwrap_err().detail,
             format!("Device Check stopped at step {}.", stage.number())
         );
         assert_eq!(
@@ -148,7 +152,10 @@ fn enter_explicit_no_and_end_of_input_all_decline_the_pending_step() {
     for answers in [b"yes\n\n".as_slice(), b"yes\nno\nyes\n", b"yes\n"] {
         let (result, terminal, session) =
             replay(answers, None, None, &Trace::begin(Endpoint::Workbench));
-        assert_eq!(result.unwrap_err(), "Device Check stopped at step 2.");
+        assert_eq!(
+            result.unwrap_err().detail,
+            "Device Check stopped at step 2."
+        );
         assert_eq!(terminal.matches("[y/N]").count(), 2);
         assert!(terminal.contains("You chose No."));
         assert_eq!(session.backend().rig.identity_calls(), 0);
@@ -164,7 +171,7 @@ fn cancellation_after_the_identity_exchange_does_not_offer_or_read_settings() {
         Some(Stage::Identification),
         &Trace::begin(Endpoint::Workbench),
     );
-    assert_eq!(result.unwrap_err(), "Device Check cancelled.");
+    assert_eq!(result.unwrap_err().detail, "Device Check cancelled.");
     assert_eq!(terminal.matches("[y/N]").count(), 2);
     assert_eq!(session.status(Stage::Identification), StageStatus::Passed);
     assert_eq!(session.backend().rig.calls().settings_reads, 0);

@@ -3,6 +3,7 @@ use std::{ffi::OsString, path::Path, slice};
 use variax_workbench::{
     bundle::BackupBundle,
     cli_actions::WorkbenchCommand as W,
+    cli_output::CommandError,
     document::{EditorDocument, save_new},
     edit::{BODY, PICKUP1, PICKUP2, TUNING},
     preset::PresetFile,
@@ -16,8 +17,13 @@ use variax_workbench::{
     },
 };
 
-pub(super) fn run(command: W, args: &[OsString]) -> Result<(), String> {
-    let usage = || format!("Usage: variax-workbench {}", command.spec().usage());
+pub(super) fn run(command: W, args: &[OsString]) -> Result<(), CommandError> {
+    let usage = || {
+        CommandError::usage(format!(
+            "Usage: variax-workbench {}",
+            command.spec().usage()
+        ))
+    };
     match (command, args) {
         (W::VariaxModels, []) => {
             for model in load_catalog() {
@@ -25,22 +31,22 @@ pub(super) fn run(command: W, args: &[OsString]) -> Result<(), String> {
             }
             Ok(())
         }
-        (W::VariaxTunings, []) => list_tunings(None),
+        (W::VariaxTunings, []) => Ok(list_tunings(None)?),
         (W::VariaxTunings | W::VariaxInspectBackup, [cancel]) if cancel == "--cancel" => {
             cancelled()
         }
-        (W::VariaxTunings, [directory]) => list_tunings(Some(Path::new(directory))),
+        (W::VariaxTunings, [directory]) => Ok(list_tunings(Some(Path::new(directory)))?),
         (W::VariaxSaveTuning, [input, arguments @ ..]) => save_tuning(Path::new(input), arguments),
         (W::VariaxDeleteTuning, [_, _, cancel]) if cancel == "--cancel" => cancelled(),
         (W::VariaxDeleteTuning, [directory, name, confirm]) if confirm == "--confirm" => {
             let directory = Path::new(directory);
             let name = validate_name(unicode(name, "tuning name")?)?;
             let mut library = TuningLibrary::open(directory)?;
-            library.change_saved(directory, name, None)
+            Ok(library.change_saved(directory, name, None)?)
         }
-        (W::VariaxDeleteTuning, [_, _]) => {
-            Err("Deleting a saved tuning requires --confirm.".into())
-        }
+        (W::VariaxDeleteTuning, [_, _]) => Err(CommandError::refused(
+            "Deleting a saved tuning requires --confirm.",
+        )),
         (W::VariaxImportBackup | W::VariaxConvertBackup | W::VariaxExportHtml, [_, cancel])
             if cancel == "--cancel" =>
         {
@@ -66,7 +72,7 @@ pub(super) fn run(command: W, args: &[OsString]) -> Result<(), String> {
         (W::VariaxExportHtml, [input, output]) => {
             let document = EditorDocument::open(Path::new(input))?;
             let html = render_model_list(&document, &load_catalog());
-            save_new(Path::new(output), html.as_bytes())
+            Ok(save_new(Path::new(output), html.as_bytes())?)
         }
         _ => Err(usage()),
     }
@@ -97,7 +103,7 @@ fn list_tunings(directory: Option<&Path>) -> Result<(), String> {
     Ok(())
 }
 
-fn save_tuning(input: &Path, arguments: &[OsString]) -> Result<(), String> {
+fn save_tuning(input: &Path, arguments: &[OsString]) -> Result<(), CommandError> {
     let mut args = arguments.iter();
     let selection = take_selection(&mut args)?;
     let (directory, name, confirm) = match args.as_slice() {
@@ -105,17 +111,19 @@ fn save_tuning(input: &Path, arguments: &[OsString]) -> Result<(), String> {
         [directory, name] => (directory, name, false),
         [directory, name, flag] if flag == "--confirm" => (directory, name, true),
         _ => {
-            return Err(format!(
+            return Err(CommandError::usage(format!(
                 "Usage: variax-workbench {}",
                 W::VariaxSaveTuning.spec().usage()
-            ));
+            )));
         }
     };
     let directory = Path::new(directory);
     let name = validate_name(unicode(name, "tuning name")?)?;
     let mut library = TuningLibrary::open(directory)?;
     if library.presets.contains_key(name) && !confirm {
-        return Err("Replacing a saved tuning requires --confirm.".into());
+        return Err(CommandError::refused(
+            "Replacing a saved tuning requires --confirm.",
+        ));
     }
 
     let mut document = EditorDocument::open(input)?;
@@ -125,7 +133,7 @@ fn save_tuning(input: &Path, arguments: &[OsString]) -> Result<(), String> {
         return Err("Select a model in the bank or collection with --slot BANK SLOT.".into());
     }
     let tuning = Tuning::capture(document.selected_preset().ok_or("No model is selected.")?)?;
-    library.change_saved(directory, name, Some(tuning))
+    Ok(library.change_saved(directory, name, Some(tuning))?)
 }
 
 pub(in crate::cli) enum WorkflowEdit<'a> {

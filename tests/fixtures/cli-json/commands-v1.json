@@ -1,0 +1,223 @@
+{
+  "device backup": {
+    "error": "Device access declined by default. Use --yes to let Workbench open the selected route and send read-only requests.",
+    "schema": 1,
+    "status": "refused",
+    "units": []
+  },
+  "device download": {
+    "detail": "Device access declined by default. Use --yes to let Workbench open the selected route and send read-only requests.",
+    "error": "Device access declined by default. Use --yes to let Workbench open the selected route and send read-only requests.",
+    "read": 0,
+    "schema": 1,
+    "state": "refused",
+    "status": "refused",
+    "total": 0
+  },
+  "device edit": {
+    "error": "PODxt Live access declined. Specify both --yes and --confirm, or use --cancel.",
+    "schema": 1,
+    "status": "refused",
+    "units": []
+  },
+  "device follow": {
+    "error": "Supply --yes to open the selected device for Follow or the tuner.",
+    "schema": 1,
+    "status": "refused"
+  },
+  "device list": {
+    "error": "Usage: variax-workbench device list [--json]",
+    "schema": 1,
+    "status": "failed",
+    "units": []
+  },
+  "device read-current": {
+    "error": "Device access declined by default. Use --yes to let Workbench open the selected route and send read-only requests.",
+    "schema": 1,
+    "status": "refused",
+    "units": []
+  },
+  "device read-unmodified variax": {
+    "error": "Variax library action cancelled.",
+    "schema": 1,
+    "status": "cancelled",
+    "units": []
+  },
+  "device recall": {
+    "error": "Channel recall is declined by default. Supply --yes for device access and --confirm to recall the selected channel.",
+    "schema": 1,
+    "status": "refused",
+    "units": []
+  },
+  "device recall variax": {
+    "error": "Recall declined by default. Use --yes to allow device access and --confirm to select the stored sound.",
+    "schema": 1,
+    "status": "refused",
+    "units": []
+  },
+  "device recall variax-linked": {
+    "error": "Recall declined by default. Use --yes to allow device access and --confirm to select the stored sound.",
+    "schema": 1,
+    "status": "refused",
+    "units": []
+  },
+  "device revert variax": {
+    "error": "Variax library action cancelled.",
+    "schema": 1,
+    "status": "cancelled",
+    "units": []
+  },
+  "device review-current-store": {
+    "error": "Supply --yes for device access and --confirm for the requested PODxt action.",
+    "schema": 1,
+    "status": "refused",
+    "units": []
+  },
+  "device review-locker-channel": {
+    "error": "Supply --yes for device access and --confirm for the requested PODxt action.",
+    "schema": 1,
+    "status": "refused",
+    "units": []
+  },
+  "device stage": {
+    "error": "PODxt Live access declined. Specify both --yes and --confirm, or use --cancel.",
+    "schema": 1,
+    "status": "refused",
+    "units": []
+  },
+  "device status": {
+    "error": "Device access declined by default. Use --yes to let Workbench open the selected route and send read-only requests.",
+    "schema": 1,
+    "status": "refused",
+    "units": []
+  },
+  "device store": {
+    "error": "PODxt Live store is declined by default. Supply --yes for device access and --confirm to store the selected slot.",
+    "schema": 1,
+    "status": "refused",
+    "units": []
+  },
+  "device store-current": {
+    "error": "Supply --yes for device access and --confirm for the requested PODxt action.",
+    "schema": 1,
+    "status": "refused",
+    "units": []
+  },
+  "device sync variax": {
+    "error": "Variax library action cancelled.",
+    "schema": 1,
+    "status": "cancelled",
+    "units": []
+  },
+  "device tuner": {
+    "error": "Supply --yes to open the selected device for Follow or the tuner.",
+    "schema": 1,
+    "status": "refused"
+  },
+  "device verify-current-store-backup": {
+    "error": "Supply --yes for device access and --confirm for the requested PODxt action.",
+    "schema": 1,
+    "status": "refused",
+    "units": []
+  },
+  "device verify-whole-tone-backup": {
+    "error": "Supply --yes for device access and --confirm for the requested PODxt action.",
+    "schema": 1,
+    "status": "refused",
+    "units": []
+  },
+  "device write-to-device variax": {
+    "error": "Variax library action cancelled.",
+    "schema": 1,
+    "status": "cancelled",
+    "units": []
+  },
+  "diagnostics repository": {
+    "branch": "json-fixture",
+    "changed_files": 0,
+    "commit": "(initial)",
+    "error": null,
+    "origin": "https://example.invalid/project",
+    "schema": 1,
+    "status": "ok"
+  },
+  "variax factory-reference": {
+    "error": "Could not open Variax factory presets: factory profile requires the exact archived source SHA-256; matching declarations are insufficient",
+    "schema": 1,
+    "status": "failed"
+  },
+  "variax panel": {
+    "error": null,
+    "models": [
+      {
+        "enabled": true,
+        "id": 0,
+        "name": "Wiring",
+        "parameters": [
+          {
+            "bits": 1132068864,
+            "id": 2097152,
+            "label": "Volume resistance",
+            "unit": "kΩ",
+            "value": "250",
+            "value_type": 1
+          },
+          {
+            "bits": 0,
+            "id": 2097153,
+            "label": "Volume taper",
+            "unit": null,
+            "value": "0",
+            "value_type": 0
+          },
+          {
+            "bits": 1132068864,
+            "id": 2097154,
+            "label": "Tone resistance",
+            "unit": "kΩ",
+            "value": "250",
+            "value_type": 1
+          },
+          {
+            "bits": 1018444032,
+            "id": 2097155,
+            "label": "Tone capacitance",
+            "unit": "µF",
+            "value": "0.021999836",
+            "value_type": 1
+          },
+          {
+            "bits": 1065353216,
+            "id": 2097156,
+            "label": "Tone position",
+            "unit": "fraction",
+            "value": "1",
+            "value_type": 1
+          },
+          {
+            "bits": 0,
+            "id": 2097157,
+            "label": "Save tone-knob position",
+            "unit": null,
+            "value": "0",
+            "value_type": 0
+          }
+        ],
+        "slot": 33619972
+      }
+    ],
+    "panel": "controls",
+    "preset": "Default Patch",
+    "schema": 1,
+    "status": "ok",
+    "unavailable": null
+  },
+  "variax preferences": {
+    "artwork": null,
+    "body_definitions": null,
+    "default_author": "",
+    "error": null,
+    "schema": 1,
+    "status": "ok"
+  }
+}

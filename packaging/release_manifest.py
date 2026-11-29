@@ -134,7 +134,7 @@ def verify(directory, revision, build_number=None):
     return manifest
 
 
-def verify_owner_delivery(directory, revision, build_number, run_id=None):
+def verify_owner_delivery(directory, revision, build_number, run_id=None, *, require_cli=True):
     features = ["gui", "portable-math", "usb"]
     linux = directory / "linux"
     artwork = linux / "assets/ui"
@@ -150,6 +150,8 @@ def verify_owner_delivery(directory, revision, build_number, run_id=None):
         ] + [artwork / "SOURCES.md", *artwork_files[0], *artwork_files[1]],
         "macos": [directory / "macos" / name for name in (OWNER_DMG, "verification.txt")],
     }
+    if require_cli:
+        files["linux"].append(linux / "variax-workbench")
     checksums = (directory / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
     actual_checksums = []
     for name, expected in (("REVISION", revision), ("BUILD_NUMBER", build_number)):
@@ -185,6 +187,8 @@ def verify_owner_delivery(directory, revision, build_number, run_id=None):
         level = verify_report(lines, "TRACE")
         if platform == "linux":
             verify_executable((linux / "variax-workbench-gui").read_bytes(), level)
+            if require_cli and not os.access(linux / "variax-workbench", os.X_OK):
+                raise ValueError("linux: variax-workbench must be executable")
         platforms[platform] = {
             "platform": platform,
             "default_log_level": level,
@@ -249,12 +253,28 @@ def main():
     if local_owner and build_number is None:
         parser.error("local owner delivery requires a build number")
     try:
+        saved = None
+        if args.check_local_owner_delivery:
+            saved = json.loads((args.directory / "release-manifest.json").read_text(encoding="utf-8"))
+            if not isinstance(saved, dict):
+                raise ValueError("invalid saved release manifest")
         if args.record:
             manifest = record(args.directory, args.record, args.revision, build_number)
             name = "manifest.json"
         elif args.owner_delivery or local_owner:
+            require_cli = True
+            if saved is not None:
+                # Rechecking a recorded pre-CLI set uses its original file list.
+                try:
+                    files = saved["platforms"]["linux"]["files"]
+                except (KeyError, TypeError) as error:
+                    raise ValueError("invalid saved Linux release manifest") from error
+                if not isinstance(files, dict):
+                    raise ValueError("invalid saved Linux release file list")
+                require_cli = "variax-workbench" in files
             manifest = verify_owner_delivery(
                 args.directory, args.revision, build_number, args.owner_delivery,
+                require_cli=require_cli,
             )
             name = "release-manifest.json"
         else:
@@ -262,7 +282,7 @@ def main():
             name = "release-manifest.json"
         manifest_path = args.directory / name
         if args.check or args.check_local_owner_delivery:
-            reported = json.loads(manifest_path.read_text(encoding="utf-8"))
+            reported = saved if saved is not None else json.loads(manifest_path.read_text(encoding="utf-8"))
             if reported != manifest:
                 raise ValueError("release set differs from the combined manifest")
         else:

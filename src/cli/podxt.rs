@@ -1,5 +1,6 @@
 use line6_devices::family::podxt::{BankKind, Location};
 use std::{borrow::Cow, ffi::OsString, fmt::Write as _, path::Path, str::FromStr};
+use variax_workbench::cli_output::CommandError;
 use variax_workbench::{
     cli_actions::WorkbenchCommand,
     pod_preset::{
@@ -136,10 +137,10 @@ pub(super) fn print_help() {
     );
 }
 
-pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), String> {
+pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), CommandError> {
     use WorkbenchCommand as W;
     let spec = command.spec();
-    let usage = || format!("Usage: variax-workbench {}", spec.usage());
+    let usage = || CommandError::usage(format!("Usage: variax-workbench {}", spec.usage()));
     if matches!(args, [help] if help == "--help" || help == "-h") {
         println!("{}\n{}", usage(), spec.description);
         print_help();
@@ -152,7 +153,7 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), St
                 .first()
                 .map(|arg| Entry::parse(utf8(arg)?))
                 .transpose()?;
-            inspect(&Document::read(input)?, entry).map_err(|error| error.detail())
+            inspect(&Document::read(input)?, entry).map_err(|error| error.detail().into())
         }
         (W::PodxtControls, [input, options @ ..]) => {
             let (entry, options) = match options {
@@ -180,7 +181,7 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), St
                 packs.unwrap_or_default(),
                 block,
             )
-            .map_err(|error| error.detail())
+            .map_err(|error| error.detail().into())
         }
         (W::PodxtNewTone, [output, name @ ..]) if name.len() <= 1 => {
             let name = name.first().map(utf8).transpose()?.unwrap_or("New Tone");
@@ -193,9 +194,11 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), St
         }),
         (W::PodxtCopy, [input, output]) => write_document(input, output, Document::save_copy),
         (W::PodxtEdit, [input, output, options @ ..]) => {
-            let options = EditOptions::parse(options)?;
+            let options = EditOptions::parse(options).map_err(CommandError::usage)?;
             if output != "--cancel" {
-                options.require_confirmation()?;
+                options
+                    .require_confirmation()
+                    .map_err(CommandError::refused)?;
             }
             write_document(input, output, move |document, path| {
                 let mut document = document;
@@ -216,7 +219,9 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), St
         (W::PodxtRemove, [input, output, entry, flags @ ..]) => {
             let entry = Entry::parse(utf8(entry)?)?;
             if !matches!(flags, [flag] if flag == "--confirm") && output != "--cancel" {
-                return Err("Removing a collection entry requires --confirm.".into());
+                return Err(CommandError::refused(
+                    "Removing a collection entry requires --confirm.",
+                ));
             }
             write_bundle(input, output, |mut bundle, path| {
                 bundle.remove_entry(entry.bank, entry.tone)?;
@@ -294,26 +299,25 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), St
 fn write(
     output: &OsString,
     save: impl FnOnce(&Path) -> Result<(), ToneError>,
-) -> Result<(), String> {
+) -> Result<(), CommandError> {
     write_file(output, |path| save(path).map_err(|error| error.detail()))
 }
 
 fn write_file(
     output: &OsString,
     save: impl FnOnce(&Path) -> Result<(), String>,
-) -> Result<(), String> {
+) -> Result<(), CommandError> {
     if output == "--cancel" {
-        println!("Cancelled. No file was written.");
-        return Ok(());
+        return super::files::cancelled();
     }
-    save(Path::new(output))
+    Ok(save(Path::new(output))?)
 }
 
 fn write_document(
     input: &OsString,
     output: &OsString,
     save: impl FnOnce(Document, &Path) -> Result<(), ToneError>,
-) -> Result<(), String> {
+) -> Result<(), CommandError> {
     write_file(output, |path| {
         save(Document::read(input)?, path).map_err(|error| error.detail())
     })
@@ -323,7 +327,7 @@ fn write_bundle(
     input: &OsString,
     output: &OsString,
     save: impl FnOnce(PodBundleLibrary, &Path) -> Result<(), ToneError>,
-) -> Result<(), String> {
+) -> Result<(), CommandError> {
     write_file(output, |path| {
         save(Document::read(input)?.bundle()?, path).map_err(|error| error.detail())
     })

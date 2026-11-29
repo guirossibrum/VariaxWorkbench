@@ -270,7 +270,6 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
         }
     }
 
-    /// Run through the same report, checkpoint and readiness flow as the wizard.
     pub fn run_checkpointed(
         &mut self,
         port: &mut dyn RigPort,
@@ -278,6 +277,21 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
         legacy: Option<PathBuf>,
         plan: Option<resume::Plan>,
     ) -> Result<(), String> {
+        let run = self.run_checkpointed_record(port, out, legacy, plan)?;
+        if run.start_notice_accepted && run.continuation_pending {
+            return Err(plain_result(&run.rig_state));
+        }
+        Ok(())
+    }
+
+    /// Run through the same report, checkpoint and readiness flow as the wizard.
+    pub fn run_checkpointed_record(
+        &mut self,
+        port: &mut dyn RigPort,
+        out: &Path,
+        legacy: Option<PathBuf>,
+        plan: Option<resume::Plan>,
+    ) -> Result<super::record::RunRecord, String> {
         if let Some(plan) = &plan {
             self.say(&format!("Source report: {}", plan.source.display()));
             self.say(&format!("Continue at {} · {}", plan.target, plan.rig));
@@ -317,10 +331,10 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
         if !sink.last.is_empty() {
             self.say(&format!("Working report: {}", sink.path.display()));
         }
-        if sink.last.is_empty() || (run.start_notice_accepted && run.continuation_pending) {
+        if sink.last.is_empty() {
             return Err(plain_result(&run.rig_state));
         }
-        Ok(())
+        Ok(run)
     }
 
     pub fn into_output(self) -> W {

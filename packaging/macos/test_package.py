@@ -81,11 +81,10 @@ class PackageTests(unittest.TestCase):
             mount = Path(folder) / "mount"
             image = Path(folder) / "owner.dmg"
             image.touch()
-            for title, binary in package.APPS.items():
+            for title in package.APPS:
                 app = mount / f"{title}.app"
-                executable = app / "Contents" / "MacOS" / binary
-                executable.parent.mkdir(parents=True)
-                executable.write_bytes(b"universal")
+                with patch("package.xcrun", side_effect=lambda *args: Path(args[-1]).write_bytes(b"universal")):
+                    package.stage_executables(app, title, "intel", "arm")
                 if title == "Variax Workbench":
                     package.stage_artwork(app)
 
@@ -108,7 +107,14 @@ class PackageTests(unittest.TestCase):
             with patch("package.xcrun", side_effect=tools), contextlib.redirect_stdout(io.StringIO()):
                 unavailable_slice = None
                 package.verify(mount, folder, image, "owner-usb")
-                for name in package.APPS.values():
+                cli = mount / "Variax Workbench.app/Contents/MacOS/variax-workbench"
+                self.assertTrue(cli.is_file())
+                cli.unlink()
+                with self.assertRaisesRegex(ValueError, "missing or invalid executable.*variax-workbench$"):
+                    package.verify(mount, folder, image, "owner-usb")
+                cli.write_bytes(b"universal")
+                cli.chmod(0o755)
+                for name in sorted(package.BINARIES):
                     for arch in package.ARCHITECTURES:
                         unavailable_slice = f"{name}-{arch}"
                         with self.subTest(slice=unavailable_slice), self.assertRaisesRegex(

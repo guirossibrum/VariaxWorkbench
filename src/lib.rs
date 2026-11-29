@@ -55,6 +55,7 @@ pub mod body;
 pub mod cli_actions;
 #[doc(hidden)]
 pub mod cli_device;
+pub mod cli_output;
 pub mod device_probe;
 #[doc(hidden)]
 pub mod device_stream;
