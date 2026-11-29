@@ -1,84 +1,11 @@
 use super::diagnostics::{self, Command, Decision, Dialog, Disposition, EditorAction};
-use super::{BODY, EditorServices, PICKUP2, Path, VariaxEditor, egui, tabs};
+use super::{BODY, EditorServices, PICKUP2, VariaxEditor, egui};
 use variax_workbench::{
-    body::{BODY_DEFINITION_BYTES, BodyDefinition},
     edit::model_allowed,
-    host::ModelLibrary,
+    variax_pickups::{Position, standard_positions},
 };
-
-fn resource(body: u32) -> Option<&'static str> {
-    // Workbench 1.75 coefeng/data/definitions.xml, in asset-ID order.
-    const FILES: [&str; 28] = [
-        "tele_custom.bin",
-        "tele.bin",
-        "tele_thinline.bin",
-        "strat.bin",
-        "lespaul.bin",
-        "lespaul_goldtop.bin",
-        "lespaul_custom.bin",
-        "lespaul_junior.bin",
-        "lespaul_special.bin",
-        "firebird.bin",
-        "gretsch_6120.bin",
-        "gretsch_duojet.bin",
-        "rick_6.bin",
-        "rick_12.bin",
-        "es335.bin",
-        "casino.bin",
-        "es175.bin",
-        "super400.bin",
-        "martin_d28.bin",
-        "martin_d12_28.bin",
-        "martin_018.bin",
-        "guild_f212.bin",
-        "gibson_j200.bin",
-        "dobro.bin",
-        "sitar.bin",
-        "danelectro.bin",
-        "banjo.bin",
-        "tricone.bin",
-    ];
-    FILES.get(body.checked_sub(0x0310_0000)? as usize).copied()
-}
-
-#[derive(Clone, Copy)]
-struct Position {
-    label: &'static str,
-    inches: f32,
-    degrees: f32,
-}
-
-fn override_definition(folder: &Path, body: u32) -> Result<BodyDefinition, String> {
-    let resource = resource(body).ok_or("This body has no standard pickup positions.")?;
-    let path = folder.join(resource);
-    let bytes = tabs::open_candidate(&path, BODY_DEFINITION_BYTES as u64)?;
-    BodyDefinition::parse(&bytes)
-}
-
-fn positions(body: &BodyDefinition) -> Result<Vec<Position>, String> {
-    // The original JNI adapter sets Bridge/Neck true for a loaded body and
-    // uses the resource's presence flag for Middle. The UI multiplies by 45.
-    let mut positions = Vec::new();
-    for (index, (label, defaults)) in ["Bridge", "Middle", "Neck"]
-        .into_iter()
-        .zip(&body.pickup_defaults)
-        .enumerate()
-    {
-        if index == 1 && !body.has_middle {
-            continue;
-        }
-        let degrees = defaults.angle * 45.0;
-        if !defaults.position.is_finite() || !degrees.is_finite() {
-            return Err("Standard pickup positions contain a nonfinite value.".into());
-        }
-        positions.push(Position {
-            label,
-            inches: defaults.position,
-            degrees,
-        });
-    }
-    Ok(positions)
-}
+#[cfg(test)]
+use {super::Path, variax_workbench::body::BODY_DEFINITION_BYTES};
 
 pub(super) struct PickupPositionDialog {
     slot: u32,
@@ -111,20 +38,7 @@ impl VariaxEditor {
         let Some(body) = self.model_id(BODY) else {
             return;
         };
-        let choices = if let Some(folder) = self.body_definitions.as_deref() {
-            override_definition(folder, body)
-                .and_then(|definition| positions(&definition))
-                .map_err(|error| format!("Could not load Workbench body definitions: {error}"))
-        } else {
-            ModelLibrary::built_in()
-                .and_then(|models| {
-                    models
-                        .bodies
-                        .get(&body)
-                        .ok_or_else(|| "This body has no standard pickup positions.".into())
-                })
-                .and_then(positions)
-        };
+        let choices = standard_positions(body, self.body_definitions.as_deref());
         match choices {
             Ok(positions) => {
                 self.error = None;
@@ -218,10 +132,7 @@ impl VariaxEditor {
                 return;
             }
             let position = dialog.positions[dialog.selected];
-            let outcome = self.apply_change(|preset| {
-                preset.set_parameter(dialog.slot, 0x200001, 1, position.degrees.to_bits())?;
-                preset.set_parameter(dialog.slot, 0x200000, 1, position.inches.to_bits())
-            });
+            let outcome = self.apply_change(|preset| position.apply(preset, dialog.slot));
             self.record_edit(
                 diagnostics::EditorAction::Decision {
                     dialog: Dialog::PickupPositions,

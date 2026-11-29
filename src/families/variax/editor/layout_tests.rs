@@ -1,4 +1,4 @@
-use super::{BODY, PICKUP1, SYSTEM, TUNING, Tab, egui, tuning_presets::DETUNE};
+use super::{BODY, PICKUP1, SYSTEM, TUNING, Tab, egui};
 use crate::editor::{EditorDefaults, Workbench, registry, tests::app};
 use variax_workbench::preset::{PresetText, legacy_text_issue};
 use variax_workbench::ui::{
@@ -6,6 +6,7 @@ use variax_workbench::ui::{
     editor_layout::{COLUMN_GAP, TUNING_CHROME_WIDTH, TUNING_TABLE_WIDTH, TWELVE_STRING_COLUMN},
     tuning_panel::scale_x,
 };
+use variax_workbench::variax_tuning::{DETUNE, PITCH};
 
 const SIZES: [egui::Vec2; 2] = [egui::vec2(1120.0, 760.0), egui::vec2(960.0, 680.0)];
 const OUTLINE_TEST_SIZE: egui::Vec2 = egui::vec2(1120.0, 900.0);
@@ -1533,10 +1534,7 @@ fn twelve_string_mix_and_detune_stay_in_the_tuning_band_at_both_densities() {
             frame(&mut app, vec![egui::Event::PointerMoved(semitone)]);
             frame(&mut app, vec![pointer(semitone, true)]);
             frame(&mut app, vec![pointer(semitone, false)]);
-            assert_eq!(
-                app.variax().integer(TUNING, super::tuning_presets::PITCH),
-                Some(7)
-            );
+            assert_eq!(app.variax().integer(TUNING, PITCH), Some(7));
             app.variax_mut().undo();
             assert_eq!(app.variax().document.as_ref().unwrap().as_bytes(), original);
 
@@ -1570,7 +1568,7 @@ fn twelve_string_mix_and_detune_stay_in_the_tuning_band_at_both_densities() {
                         assert_eq!(app.variax().document.as_ref().unwrap().as_bytes(), original);
                     }
                     "Reset" => {
-                        for id in super::tuning_presets::PITCH..super::tuning_presets::PITCH + 6 {
+                        for id in PITCH..PITCH + 6 {
                             assert_eq!(app.variax().integer(TUNING, id), Some(0));
                         }
                         assert_eq!(app.variax().float(TUNING, DETUNE), Some(12.0));

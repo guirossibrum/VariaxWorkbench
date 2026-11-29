@@ -74,12 +74,57 @@ external-change checks. Use `--cancel` in place of the output and confirmation
 arguments to exit without opening the inputs. Existing scripts that use
 `replace-preset` must also supply `--confirm`.
 
-Pending Variax file actions remain on #344 until these next children are filed:
+[#352](https://github.com/guirossibrum/VariaxWorkbench/issues/352) adds these
+offline Variax tuning, pickup and library commands.
 
-- **Variax tuning and pickup workflows** for saved tuning presets, multi-string
-  operations, pickup-position presets, and editor selections and preferences.
-- **Variax library import and export** for opening or converting verified
-  backups, opening previously downloaded libraries, and HTML model lists.
+```sh
+variax-workbench variax models
+variax-workbench variax tunings
+variax-workbench variax edit model.vwm --tuning-preset 'Drop D' --flatten --output tuned.vwm
+variax-workbench variax edit model.vwm --pickup-position 2 neck --output neck.vwm
+variax-workbench variax save-tuning tuned.vwm ./tuning-presets 'Stage tuning'
+variax-workbench variax tunings ./tuning-presets
+variax-workbench variax edit model.vwm --load-tuning ./tuning-presets 'Stage tuning' --output stage.vwm
+variax-workbench variax delete-tuning ./tuning-presets 'Stage tuning' --confirm
+variax-workbench variax inspect-backup BACKUP_DIR
+variax-workbench variax import-backup BACKUP_DIR imported.vwb
+variax-workbench variax convert-backup LEGACY_BACKUP_DIR converted.vwb
+variax-workbench variax export-html imported.vwb models.html
+```
+
+Tuning strings are numbered from 0 (low E) to 5 (high E). Built-in and saved
+tuning loads enable alternate tuning. Explicit shifts, reset and semitone
+transposition preserve its enable state. Twelve-string mix uses fractions from
+0 to 1, and detune uses cents. On a twelve-string body, `--mix-all` sets the
+six mixes together, and `--reset-detune` zeros all six detunes. Standard pickup
+positions use the selected body. Pass `--body-definitions DIRECTORY` to use
+the same optional body-definition files as the GUI. Use `--model` with an ID
+from `variax models` to select a body or pickup. Use `--keep-controls` to keep
+electrical values when selecting a pickup.
+
+The tuning library directory uses the desktop's numbered JSON snapshots.
+Point the commands at the desktop's `tuning-presets` folder to share it.
+`save-tuning` requires `--slot BANK SLOT` for a bank or collection. Replacing
+or deleting a saved tuning requires `--confirm`. Each accepted change
+publishes a new snapshot and preserves the earlier revisions.
+
+`inspect-backup` and `import-backup` use the complete backup admission check,
+including all twelve bank names. `convert-backup` accepts older verified
+60-slot settings backups and uses Workbench defaults for missing bank names.
+The output must be outside the source backup folder. Exported banks contain
+editor settings for the stored slots. Tone positions may reflect the live
+knob. `export-html` works with a model, bank or collection. Import,
+conversion and export publish to a new path. Use `--cancel` in the destination
+or action position shown by the command help to exit before opening inputs.
+
+Use the [offline editor session](#offline-editor-sessions) for document
+history, clipboard and swap, and dirty-document choices. Variax session edits
+accept the same tuning and pickup edit options, one per command.
+The [shell and diagnostics follow-up under #316](#shell-and-diagnostics)
+covers desktop-only inspector focus, pickup foreground and persistent editor
+preferences. The [device reads follow-up under #316](#device-reads) covers
+selecting and reopening a download retained by a device session. An explicitly
+saved `.vwb` can already be opened by path with `variax inspect`.
 
 PODxt [#345](https://github.com/guirossibrum/VariaxWorkbench/issues/345) and
 HD500X [#346](https://github.com/guirossibrum/VariaxWorkbench/issues/346)

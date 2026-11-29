@@ -1,12 +1,16 @@
+mod workflows;
+
 use std::{ffi::OsString, fmt::Write as _, path::Path, slice};
 use variax_workbench::{
     bundle::BundleFile,
     cli_actions::WorkbenchCommand as W,
     document::{EditorDocument, save_new},
+    edit::TUNING,
     preset::{PresetFile, PresetText},
 };
 
 use super::{files::cancelled, legacy::parse_id};
+use workflows::WorkflowEdit;
 
 pub(super) fn print_help() {
     println!(
@@ -18,6 +22,13 @@ pub(super) fn print_help() {
          \x20 --set SLOT_HEX PARAM_HEX int|float VALUE\n\
          \x20 --bank-name BANK NAME | --append-default BANK AUTHOR\n\
          \x20 --keep-controls preserves electrical values during pickup model changes.\n\
+         \x20 --tuning on|off | --shift STRING STEPS | --shifts S0 S1 S2 S3 S4 S5\n\
+         \x20 --flatten | --sharpen | --reset-shifts (preserve the tuning on/off state)\n\
+         \x20 --tuning-preset NAME | --load-tuning LIBRARY_DIR NAME (enable alternate tuning)\n\
+         \x20 --detune STRING CENTS | --reset-detune | --mix STRING FRACTION | --mix-all FRACTION\n\
+         \x20 --pickup-position 1|2 bridge|middle|neck [--body-definitions DIRECTORY]\n\
+         STRING is 0 (low E) through 5 (high E). Mix uses fractions from 0 to 1.\n\
+         Use 'variax tunings' for built-in names and 'variax models' for supported model IDs.\n\
          Use --slot before the edits to select the model in a bank or collection.\n\
          --output creates a new file. --save --confirm replaces the opened file if eligible.\n\
          --cancel exits before opening or writing any files."
@@ -65,6 +76,17 @@ pub(super) fn run(command: W, args: &[OsString]) -> Result<(), String> {
         (W::VariaxNew, [kind, output, flag, author]) if flag == "--author" => {
             create(kind, output, unicode(author, "author")?)
         }
+        (
+            W::VariaxModels
+            | W::VariaxTunings
+            | W::VariaxSaveTuning
+            | W::VariaxDeleteTuning
+            | W::VariaxInspectBackup
+            | W::VariaxImportBackup
+            | W::VariaxConvertBackup
+            | W::VariaxExportHtml,
+            _,
+        ) => workflows::run(command, args),
         _ => Err(usage()),
     }
 }
@@ -141,16 +163,23 @@ pub(super) enum ModelEdit<'a> {
     Model(u32, u32),
     Enable(u32, bool),
     Parameter(u32, u32, u32, u32),
+    Workflow(WorkflowEdit<'a>),
 }
 
 impl ModelEdit<'_> {
-    fn apply(self, preset: &mut PresetFile, auto_controls: bool) -> Result<(), String> {
+    fn apply(
+        self,
+        preset: &mut PresetFile,
+        auto_controls: bool,
+        definitions: Option<&Path>,
+    ) -> Result<(), String> {
         match self {
             Self::Name(name) => preset.rename(name),
             Self::Text(field, value) => preset.set_metadata(field, value),
             Self::Model(slot, id) => preset.select_editor_model(slot, id, auto_controls),
             Self::Enable(slot, enabled) => preset.set_enabled(slot, enabled),
             Self::Parameter(slot, id, kind, bits) => preset.set_parameter(slot, id, kind, bits),
+            Self::Workflow(edit) => edit.apply(preset, definitions),
         }
     }
 }
@@ -163,21 +192,10 @@ pub(super) enum Edit<'a> {
 
 fn edit(input: &Path, options: &[OsString]) -> Result<(), String> {
     let mut options = options.iter();
-    let selection = if options
-        .as_slice()
-        .first()
-        .is_some_and(|arg| arg == "--slot")
-    {
-        options.next();
-        Some(position(
-            next(&mut options, "bank index")?,
-            next(&mut options, "slot index")?,
-        )?)
-    } else {
-        None
-    };
+    let selection = take_selection(&mut options)?;
     let mut edits = Vec::new();
     let mut auto_controls = true;
+    let mut definitions = None;
     let mut confirm = false;
     let mut destination = None;
     while let Some(option) = options.next() {
@@ -197,6 +215,10 @@ fn edit(input: &Path, options: &[OsString]) -> Result<(), String> {
             "--cancel" => Destination::Cancel,
             "--confirm" if !confirm => {
                 confirm = true;
+                continue;
+            }
+            "--body-definitions" if definitions.is_none() => {
+                definitions = Some(Path::new(next(&mut options, "body definitions directory")?));
                 continue;
             }
             "--keep-controls" => {
@@ -231,7 +253,7 @@ fn edit(input: &Path, options: &[OsString]) -> Result<(), String> {
         return Err("Select a model in the bank or collection with --slot BANK SLOT.".into());
     }
     for edit in edits {
-        edit.apply(&mut document, auto_controls)?;
+        edit.apply(&mut document, auto_controls, definitions)?;
     }
     match destination {
         Destination::Copy(output) => document.save_copy(output),
@@ -245,9 +267,12 @@ impl Edit<'_> {
         self,
         document: &mut EditorDocument,
         auto_controls: bool,
+        definitions: Option<&Path>,
     ) -> Result<(), String> {
         match self {
-            Self::Model(edit) => document.apply(|preset| edit.apply(preset, auto_controls)),
+            Self::Model(edit) => {
+                document.apply(|preset| edit.apply(preset, auto_controls, definitions))
+            }
             Self::BankName(bank, name) => {
                 document.select_bank(bank)?;
                 document.rename_selected_bank(name)
@@ -283,8 +308,12 @@ pub(super) fn parse_edit<'a>(
             ));
         }
         "--model" => ModelEdit::Model(parse_id(text("slot ID")?)?, parse_id(text("model ID")?)?),
-        "--enable" => {
-            let slot = parse_id(text("slot ID")?)?;
+        "--enable" | "--tuning" => {
+            let slot = if option == "--tuning" {
+                TUNING
+            } else {
+                parse_id(text("slot ID")?)?
+            };
             let enabled = match text("on|off")? {
                 "on" => true,
                 "off" => false,
@@ -313,11 +342,7 @@ pub(super) fn parse_edit<'a>(
             };
             ModelEdit::Parameter(slot, parameter, kind, bits)
         }
-        _ => {
-            return Err(format!(
-                "Unknown edit option {option:?}. See 'variax edit --help'."
-            ));
-        }
+        _ => ModelEdit::Workflow(WorkflowEdit::parse(option, args)?),
     };
     Ok(Edit::Model(edit))
 }
@@ -342,4 +367,22 @@ pub(super) fn index(value: &str) -> Result<usize, String> {
     value
         .parse()
         .map_err(|_| format!("invalid zero-based index: {value:?}"))
+}
+
+fn take_selection(
+    options: &mut slice::Iter<'_, OsString>,
+) -> Result<Option<(usize, usize)>, String> {
+    if options
+        .as_slice()
+        .first()
+        .is_some_and(|arg| arg == "--slot")
+    {
+        options.next();
+        Ok(Some(position(
+            next(options, "bank index")?,
+            next(options, "slot index")?,
+        )?))
+    } else {
+        Ok(None)
+    }
 }

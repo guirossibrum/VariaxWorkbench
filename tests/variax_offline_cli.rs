@@ -3,9 +3,13 @@ use std::{fs, path::PathBuf, process::Command};
 use variax_workbench::{
     bundle::BundleFile,
     document::{EditorDocument, FILE_BYTES_CEILING},
-    edit::{BODY, PICKUP1, WIRING},
+    edit::{BODY, PICKUP1, PICKUP2, TUNING, WIRING},
     preset::{PresetFile, PresetText},
+    variax_tuning::{DETUNE, MIX, PITCH},
 };
+
+#[path = "../src/families/variax/file/bundle/synthetic_backup.rs"]
+mod synthetic_backup;
 
 const MODEL: &[u8] = include_bytes!("fixtures/synthetic-host-preset.vwm");
 const BANK: &[u8] = include_bytes!("fixtures/synthetic-bank.vwb");
@@ -61,7 +65,21 @@ fn help_and_inventory_advertise_variax_files_and_atomic_copy() {
     assert!(root.contains("file --help"));
     assert!(root.contains("variax --help"));
     let help = f.success(&["variax", "--help"]);
-    for command in ["inspect", "extract", "replace", "edit", "new"] {
+    for command in [
+        "inspect",
+        "extract",
+        "replace",
+        "edit",
+        "new",
+        "models",
+        "tunings",
+        "save-tuning",
+        "delete-tuning",
+        "inspect-backup",
+        "import-backup",
+        "convert-backup",
+        "export-html",
+    ] {
         assert!(help.contains(&format!("variax {command}")));
         assert!(
             f.success(&["variax", command, "--help"])
@@ -77,17 +95,30 @@ fn help_and_inventory_advertise_variax_files_and_atomic_copy() {
         ("`VariaxCommand::ReplaceSlot`", "variax replace"),
         ("`VariaxCommand::Save`", "variax edit"),
         ("`VariaxCommand::NewCollection`", "variax new"),
+        ("`VariaxCommand::ManageTuningPresets`", "variax tunings"),
+        ("`VariaxDecision::Delete`", "variax delete-tuning"),
+        ("`SharedWidget::TuningMixLock`", "variax edit"),
+        ("`SharedWidget::PickupSelect`", "variax edit"),
+        ("`VariaxCommand::PickupPositions`", "variax edit"),
+        (
+            "`VariaxCommand::OpenLibraryBackup`",
+            "variax inspect-backup",
+        ),
+        (
+            "`VariaxCommand::ConvertLibraryBackup`",
+            "variax convert-backup",
+        ),
+        ("`VariaxCommand::ExportHtml`", "variax export-html"),
     ] {
         assert!(
             coverage.contains(&format!("| {row} | Implemented · `{command}` |")),
             "missing {row} for {command}"
         );
     }
-    assert!(coverage.lines().any(|line| {
-        line.contains("VariaxCommand::ManageTuningPresets")
-            && line.contains("Pending")
-            && line.contains("issues/344")
-    }));
+    assert!(coverage.contains("| `VariaxCommand::Undo` | Implemented · `session` |"));
+    assert!(
+        coverage.contains("| `VariaxTransferBuffer::ModelClipboard` | Implemented · `session` |")
+    );
 }
 
 #[test]
@@ -467,6 +498,46 @@ fn cancelling_skips_missing_inputs_and_creates_no_outputs() {
             "--cancel",
         ],
         &["variax", "new", "model", "--cancel"],
+        &[
+            "variax",
+            "edit",
+            "absent",
+            "--load-tuning",
+            "absent-library",
+            "Missing",
+            "--cancel",
+        ],
+        &[
+            "variax",
+            "edit",
+            "absent",
+            "--body-definitions",
+            "absent-definitions",
+            "--pickup-position",
+            "2",
+            "middle",
+            "--cancel",
+        ],
+        &[
+            "variax",
+            "save-tuning",
+            "absent",
+            "--slot",
+            "0",
+            "0",
+            "--cancel",
+        ],
+        &[
+            "variax",
+            "delete-tuning",
+            "absent-library",
+            "Missing",
+            "--cancel",
+        ],
+        &["variax", "inspect-backup", "--cancel"],
+        &["variax", "import-backup", "absent", "--cancel"],
+        &["variax", "convert-backup", "absent", "--cancel"],
+        &["variax", "export-html", "absent", "--cancel"],
     ] {
         assert_eq!(f.success(args), "Cancelled.\n");
     }
@@ -495,4 +566,493 @@ fn variax_open_enforces_the_gui_regular_file_and_size_limits() {
     );
     f.refused(&["variax", "inspect", "."], "regular preset");
     assert_eq!(fs::metadata(&input).unwrap().len(), FILE_BYTES_CEILING + 1);
+}
+
+#[test]
+fn alternate_tuning_edits_use_low_to_high_order_and_preserve_twelve_string_rules() {
+    let f = Fixture::new();
+    f.success(&["variax", "new", "model", "original.vwm"]);
+    let original = f.read("original.vwm");
+    f.success(&[
+        "variax",
+        "edit",
+        "original.vwm",
+        "--model",
+        "02010003",
+        "0310000d",
+        "--tuning-preset",
+        "DADGAD",
+        "--flatten",
+        "--shift",
+        "5",
+        "-12",
+        "--flatten",
+        "--mix-all",
+        "0.25",
+        "--mix",
+        "1",
+        "0.75",
+        "--detune",
+        "3",
+        "-32.5",
+        "--output",
+        "alternate.vwm",
+    ]);
+    let tuned = PresetFile::parse(f.read("alternate.vwm")).unwrap();
+    assert!(tuned.model(TUNING).unwrap().enabled);
+    assert_eq!(
+        tuning_bits(&tuned, PITCH).map(|bits| bits as i32),
+        [-4, -2, -2, -3, -4, -12]
+    );
+    assert_eq!(
+        tuning_bits(&tuned, MIX).map(f32::from_bits),
+        [0.25, 0.75, 0.25, 0.25, 0.25, 0.25]
+    );
+    assert_eq!(
+        tuning_bits(&tuned, DETUNE).map(f32::from_bits),
+        [0., 0., 0., -32.5, 0., 0.]
+    );
+
+    f.success(&[
+        "variax",
+        "edit",
+        "alternate.vwm",
+        "--sharpen",
+        "--tuning",
+        "off",
+        "--reset-shifts",
+        "--shifts",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "--reset-detune",
+        "--output",
+        "off.vwm",
+    ]);
+    let off = PresetFile::parse(f.read("off.vwm")).unwrap();
+    assert!(!off.model(TUNING).unwrap().enabled);
+    assert_eq!(tuning_bits(&off, PITCH), [1, 2, 3, 4, 5, 6]);
+    assert_eq!(tuning_bits(&off, DETUNE), [0; 6]);
+    f.refused(
+        &[
+            "variax",
+            "edit",
+            "original.vwm",
+            "--mix-all",
+            "0.5",
+            "--output",
+            "no.vwm",
+        ],
+        "require a twelve-string body",
+    );
+    f.refused(
+        &[
+            "variax",
+            "edit",
+            "original.vwm",
+            "--shift",
+            "0",
+            "-13",
+            "--output",
+            "no.vwm",
+        ],
+        "outside the supported edit domain",
+    );
+    f.refused(
+        &[
+            "variax",
+            "edit",
+            "alternate.vwm",
+            "--detune",
+            "0",
+            "NaN",
+            "--output",
+            "no.vwm",
+        ],
+        "outside the supported edit domain",
+    );
+    assert_eq!(f.read("original.vwm"), original);
+    assert!(!f.path("no.vwm").exists());
+}
+
+fn tuning_bits(model: &PresetFile, first: u32) -> [u32; 6] {
+    std::array::from_fn(|string| model.parameter(TUNING, first + string as u32).unwrap().bits)
+}
+
+#[test]
+fn tuning_library_round_trips_gui_snapshots_and_requires_confirmation_for_replace_or_delete() {
+    let f = Fixture::new();
+    f.success(&["variax", "new", "bank", "source.vwb"]);
+    f.success(&["variax", "new", "model", "model.vwm"]);
+    f.success(&[
+        "variax",
+        "edit",
+        "source.vwb",
+        "--slot",
+        "2",
+        "1",
+        "--model",
+        "02010003",
+        "0310000d",
+        "--tuning-preset",
+        "Drop D",
+        "--mix-all",
+        "0.5",
+        "--detune",
+        "0",
+        "17",
+        "--output",
+        "tuned.vwb",
+    ]);
+    f.refused(
+        &["variax", "save-tuning", "tuned.vwb", "saved", "Studio"],
+        "Select a model",
+    );
+    f.refused(
+        &["variax", "save-tuning", "model.vwm", "saved", " Drop D "],
+        "built-in tuning",
+    );
+    assert!(!f.path("saved").exists());
+    f.success(&[
+        "variax",
+        "save-tuning",
+        "tuned.vwb",
+        "--slot",
+        "2",
+        "1",
+        "saved",
+        " Studio ",
+    ]);
+    let first = f.read("saved/1.json");
+    let list = f.success(&["variax", "tunings", "saved"]);
+    assert!(list.contains("built-in\t\"DADGAD\""));
+    assert!(list.contains("saved (12 string)\t\"Studio\"\t[-2, 0, 0, 0, 0, 0]"));
+    for (body, output) in [("0310000d", "loaded12.vwm"), ("03100003", "loaded6.vwm")] {
+        f.success(&[
+            "variax",
+            "edit",
+            "model.vwm",
+            "--model",
+            "02010003",
+            body,
+            "--load-tuning",
+            "saved",
+            "Studio",
+            "--output",
+            output,
+        ]);
+        let model = PresetFile::parse(f.read(output)).unwrap();
+        assert!(model.model(TUNING).unwrap().enabled);
+        assert_eq!(
+            tuning_bits(&model, PITCH).map(|bits| bits as i32),
+            [-2, 0, 0, 0, 0, 0]
+        );
+        if output == "loaded12.vwm" {
+            assert_eq!(tuning_bits(&model, MIX), [0.5_f32.to_bits(); 6]);
+            assert_eq!(
+                tuning_bits(&model, DETUNE).map(f32::from_bits),
+                [17., 0., 0., 0., 0., 0.]
+            );
+        }
+    }
+    f.refused(
+        &["variax", "save-tuning", "model.vwm", "saved", "Studio"],
+        "requires --confirm",
+    );
+    f.refused(
+        &["variax", "delete-tuning", "saved", "Studio"],
+        "requires --confirm",
+    );
+    assert!(!f.path("saved/2.json").exists());
+    f.success(&[
+        "variax",
+        "save-tuning",
+        "model.vwm",
+        "saved",
+        "Studio",
+        "--confirm",
+    ]);
+    assert!(
+        f.success(&["variax", "tunings", "saved"])
+            .contains("saved\t\"Studio\"\t[0, 0, 0, 0, 0, 0]")
+    );
+    f.success(&["variax", "delete-tuning", "saved", "Studio", "--confirm"]);
+    assert!(
+        !f.success(&["variax", "tunings", "saved"])
+            .contains("Studio")
+    );
+    assert_eq!(f.read("saved/1.json"), first);
+    assert_eq!(f.read("saved/3.json"), b"{}");
+    f.refused(
+        &[
+            "variax",
+            "edit",
+            "model.vwm",
+            "--load-tuning",
+            "saved",
+            "Studio",
+            "--output",
+            "no.vwm",
+        ],
+        "No saved tuning",
+    );
+}
+
+#[test]
+fn pickup_positions_follow_the_selected_body_and_support_definition_overrides() {
+    let f = Fixture::new();
+    let catalogue = f.success(&["variax", "models"]);
+    assert_eq!(catalogue.lines().count(), 60);
+    assert!(catalogue.contains("body\t03100003\tSpank"));
+    f.success(&["variax", "new", "model", "original.vwm"]);
+    let original = f.read("original.vwm");
+    f.success(&[
+        "variax",
+        "edit",
+        "original.vwm",
+        "--pickup-position",
+        "2",
+        "middle",
+        "--output",
+        "middle.vwm",
+    ]);
+    let middle = PresetFile::parse(f.read("middle.vwm")).unwrap();
+    let defaults = &variax_workbench::host::ModelLibrary::built_in()
+        .unwrap()
+        .bodies[&0x0310_0003]
+        .pickup_defaults[1];
+    assert_eq!(
+        middle.parameter(PICKUP2, 0x200000).unwrap().bits,
+        defaults.position.to_bits()
+    );
+    assert_eq!(
+        middle.parameter(PICKUP2, 0x200001).unwrap().bits,
+        (defaults.angle * 45.0).to_bits()
+    );
+
+    fs::create_dir(f.path("definitions")).unwrap();
+    let mut definition = vec![0; variax_workbench::body::BODY_DEFINITION_BYTES];
+    definition[1..5].copy_from_slice(&2.25_f32.to_be_bytes());
+    definition[5..9].copy_from_slice(&(-0.5_f32).to_be_bytes());
+    f.put("definitions/strat.bin", &definition);
+    f.success(&[
+        "variax",
+        "edit",
+        "original.vwm",
+        "--body-definitions",
+        "definitions",
+        "--pickup-position",
+        "1",
+        "bridge",
+        "--output",
+        "override.vwm",
+    ]);
+    let changed = PresetFile::parse(f.read("override.vwm")).unwrap();
+    assert_eq!(
+        changed.parameter(PICKUP1, 0x200000).unwrap().bits,
+        2.25_f32.to_bits()
+    );
+    assert_eq!(
+        changed.parameter(PICKUP1, 0x200001).unwrap().bits,
+        (-22.5_f32).to_bits()
+    );
+    f.refused(
+        &[
+            "variax",
+            "edit",
+            "original.vwm",
+            "--body-definitions",
+            "definitions",
+            "--pickup-position",
+            "2",
+            "middle",
+            "--output",
+            "no.vwm",
+        ],
+        "no middle pickup position",
+    );
+    f.refused(
+        &[
+            "variax",
+            "edit",
+            "original.vwm",
+            "--model",
+            "02010003",
+            "03100012",
+            "--pickup-position",
+            "1",
+            "bridge",
+            "--output",
+            "no.vwm",
+        ],
+        "unavailable for acoustic",
+    );
+    f.refused(
+        &[
+            "variax",
+            "edit",
+            "original.vwm",
+            "--pickup-position",
+            "1",
+            "neck",
+            "--output",
+            "middle.vwm",
+        ],
+        "middle.vwm",
+    );
+    assert_eq!(f.read("middle.vwm"), middle.as_bytes());
+    assert_eq!(f.read("original.vwm"), original);
+    assert!(!f.path("no.vwm").exists());
+}
+
+#[test]
+fn html_export_uses_the_shared_list_and_escapes_document_text() {
+    let f = Fixture::new();
+    f.success(&["variax", "new", "collection", "empty.l6c"]);
+    f.success(&[
+        "variax",
+        "edit",
+        "empty.l6c",
+        "--bank-name",
+        "0",
+        "A & B",
+        "--append-default",
+        "0",
+        "",
+        "--output",
+        "bank.l6c",
+    ]);
+    f.success(&[
+        "variax",
+        "edit",
+        "bank.l6c",
+        "--slot",
+        "0",
+        "0",
+        "--name",
+        "R < S",
+        "--notes",
+        "<script> & \"quoted\"",
+        "--tuning-preset",
+        "Drop D",
+        "--output",
+        "ready.l6c",
+    ]);
+    let original = f.read("ready.l6c");
+    f.success(&["variax", "export-html", "ready.l6c", "models.html"]);
+    let html = String::from_utf8(f.read("models.html")).unwrap();
+    for fragment in [
+        "A &amp; B",
+        "R &lt; S",
+        "&lt;script&gt; &amp; &quot;quoted&quot;",
+        "D A D G B E",
+        "Spank",
+    ] {
+        assert!(html.contains(fragment), "missing {fragment}");
+    }
+    assert!(!html.contains("<script>"));
+    f.refused(
+        &["variax", "export-html", "empty.l6c", "models.html"],
+        "models.html",
+    );
+    f.put("invalid.vwb", b"bad");
+    f.refused(&["variax", "export-html", "invalid.vwb", "no.html"], "FORM");
+    assert!(!f.path("no.html").exists());
+    assert_eq!(f.read("models.html"), html.as_bytes());
+    assert_eq!(f.read("ready.l6c"), original);
+}
+
+#[test]
+fn backup_commands_admit_verified_captures_and_keep_the_backup_read_only() {
+    let f = Fixture::new();
+    let names = line6_devices::family::variax::BANKS;
+    let all_names: Vec<_> = names.into_iter().enumerate().collect();
+    let complete =
+        synthetic_backup::make_backup_with_names(f.0.path(), "complete", 60, 4, &all_names);
+    let legacy = synthetic_backup::make_backup(f.0.path(), "legacy", 60, 4);
+    let partial = synthetic_backup::make_backup(f.0.path(), "partial", 59, 4);
+    let before = synthetic_backup::snapshot(&complete);
+    let source = complete.file_name().unwrap().to_str().unwrap();
+    let summary = f.success(&["variax", "inspect-backup", source]);
+    assert!(summary.contains("Twin"));
+    assert!(summary.contains("12/12 captured bank names"));
+    f.success(&["variax", "import-backup", source, "imported.vwb"]);
+    let output = f.read("imported.vwb");
+    let bundle = BundleFile::parse(output.clone()).unwrap();
+    assert_eq!(
+        bundle
+            .banks()
+            .iter()
+            .map(|bank| bank.presets().len())
+            .sum::<usize>(),
+        60
+    );
+    assert_eq!(bundle.banks()[0].name, names[0]);
+    assert_eq!(bundle.banks()[0].presets()[0].name(), "Twin");
+    assert!(!summary.contains("Active buffer"));
+
+    let legacy = legacy.file_name().unwrap().to_str().unwrap();
+    f.refused(
+        &["variax", "import-backup", legacy, "no.vwb"],
+        "missing bank-names",
+    );
+    let result = f.success(&["variax", "convert-backup", legacy, "converted.vwb"]);
+    assert!(result.contains("2/12 captured bank names"));
+    assert!(result.contains("live knob"));
+    let converted = BundleFile::parse(f.read("converted.vwb")).unwrap();
+    assert_eq!(converted.banks()[0].name, "Renamed Custom");
+    assert_eq!(converted.banks()[1].name, names[1]);
+    let partial = partial.file_name().unwrap().to_str().unwrap();
+    f.refused(&["variax", "convert-backup", partial, "no.vwb"], "59 of 60");
+    f.refused(
+        &["variax", "import-backup", source, "imported.vwb"],
+        "imported.vwb",
+    );
+    f.refused(
+        &[
+            "variax",
+            "import-backup",
+            source,
+            &format!("{source}/inside.vwb"),
+        ],
+        "outside the Variax backup",
+    );
+
+    assert_eq!(f.read("imported.vwb"), output);
+    assert_eq!(synthetic_backup::snapshot(&complete), before);
+    let unlisted = synthetic_backup::make_backup(f.0.path(), "unlisted", 60, 4);
+    let manifest_path = unlisted.join("MANIFEST.sha256");
+    let manifest = fs::read_to_string(&manifest_path).unwrap();
+    let revised = manifest
+        .lines()
+        .filter(|line| !line.ends_with("  bank-names/00.syx"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    // Replace the manifest only in this synthetic fixture. The bank name file
+    // still exists, but its bytes no longer have a verified manifest entry.
+    let metadata = fs::metadata(&manifest_path).unwrap();
+    #[cfg(windows)]
+    {
+        let mut permissions = metadata.permissions();
+        permissions.set_readonly(false);
+        fs::set_permissions(&manifest_path, permissions).unwrap();
+    }
+    assert!(metadata.permissions().readonly());
+    fs::remove_file(&manifest_path).unwrap();
+    fs::write(&manifest_path, revised).unwrap();
+    f.refused(
+        &["variax", "convert-backup", "unlisted", "no.vwb"],
+        "manifest is missing bank-names/00.syx",
+    );
+    fs::create_dir(f.path("corrupt")).unwrap();
+    f.put("corrupt/identity.syx", b"invalid");
+    f.put("corrupt/MANIFEST.sha256", b"bad  identity.syx\n");
+    f.refused(
+        &["variax", "import-backup", "corrupt", "no.vwb"],
+        "does not match MANIFEST.sha256",
+    );
+    assert!(!f.path("no.vwb").exists());
 }

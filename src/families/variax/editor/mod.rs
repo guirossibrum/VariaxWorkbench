@@ -1,5 +1,5 @@
 use super::*;
-use serde::Deserialize;
+use variax_workbench::variax_models::{ModelArt, load_catalog};
 
 mod body_scene;
 mod connection;
@@ -65,14 +65,6 @@ fn guitar_panel() -> egui::Frame {
         .stroke(egui::Stroke::new(1.0_f32, GUITAR_EDGE))
 }
 
-#[derive(Clone, Deserialize)]
-pub(super) struct ModelArt {
-    kind: String,
-    id: u32,
-    name: String,
-    image: String,
-}
-
 #[derive(Clone, Copy, Debug, Hash, PartialEq)]
 pub(super) enum Tab {
     Body,
@@ -88,11 +80,6 @@ impl From<Tab> for Inspector {
             Tab::Controls => Self::Controls,
         }
     }
-}
-
-fn load_catalog() -> Vec<ModelArt> {
-    serde_json::from_str(include_str!("../../../../assets/model-ui.json"))
-        .expect("bundled model catalog")
 }
 
 fn model_filename_stem(name: &str) -> String {

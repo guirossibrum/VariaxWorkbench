@@ -20,7 +20,9 @@ use variax_workbench::{
     bundle::{BackupBundle, BundleFile},
     factory_reference::FactoryReference,
     firmware::MAX_CONTAINER_BYTES,
-    variax_library::{BackupSource, CompletedVariaxBackup, LibraryPreferences},
+    variax_library::{
+        BackupSource, CompletedVariaxBackup, LibraryPreferences, open_verified_backup,
+    },
 };
 
 // Compile the consumer checkpoint only for headless tests until the shared
@@ -186,9 +188,11 @@ pub(super) struct LibraryImport {
 
 impl LibraryImport {
     fn load(folder: &Path) -> Result<Self, String> {
-        let receipt = CompletedVariaxBackup::import(folder)?;
-        let bundle = BackupBundle::load(receipt.folder())?.into_bundle();
-        Ok(Self { bundle, receipt })
+        let (receipt, backup) = open_verified_backup(folder)?;
+        Ok(Self {
+            bundle: backup.into_bundle(),
+            receipt,
+        })
     }
 }
 

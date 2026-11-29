@@ -20,8 +20,11 @@ const _: fn(std::iter::Empty<String>) -> eframe::Result = launcher::launch;
 
 use std::collections::BTreeMap;
 
-pub use families::variax::file::{bundle, document, edit, preset};
-pub use shared::file::{PathFacts, open_regular_file, path_facts};
+pub use families::variax::file::{
+    bundle, document, edit, html as variax_html, model_catalog as variax_models,
+    pickup_positions as variax_pickups, preset, tuning as variax_tuning,
+};
+pub use shared::file::{PathFacts, open_candidate, open_regular_file, path_facts};
 
 /// The common release build number shown by Workbench and Rig Check.
 pub const BUILD_NUMBER: &str = match option_env!("VARIAX_BUILD_NUMBER") {
