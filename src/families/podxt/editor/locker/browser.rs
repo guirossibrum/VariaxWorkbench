@@ -149,7 +149,10 @@ impl Browser {
         rows
     }
 
-    fn tree(&mut self, ui: &mut egui::Ui) {
+    fn tree(&mut self, ui: &mut egui::Ui) -> Option<Document> {
+        let mut document = None;
+        let mut clicks =
+            crate::editor::shell::LibrarianClicks::new(ui.ctx(), ui.id().with("browser-click"));
         let rows = self.rows();
         let mut drop = None;
         #[cfg(feature = "usb")]
@@ -169,9 +172,31 @@ impl Browser {
                             egui::Button::selectable(self.selection.contains(&item), label),
                         )
                         .interact(egui::Sense::click_and_drag());
-                    if let Some(log) = response
-                        .clone()
-                        .podxt_command(PodxtAction::SelectLibraryItem)
+                    let keyboard = (response.has_focus()
+                        && self.single() == Some(item)
+                        && item.1.is_some())
+                    .then(|| {
+                        ui.input_mut(|input| {
+                            if input.consume_key(egui::Modifiers::NONE, egui::Key::Enter) {
+                                Some(PodxtAction::OpenLockerFile)
+                            } else if input.consume_key(egui::Modifiers::NONE, egui::Key::Space) {
+                                Some(PodxtAction::PreviewLibraryTone)
+                            } else {
+                                None
+                            }
+                        })
+                    })
+                    .flatten();
+                    if let (Some(action), (bank, Some(slot))) = (keyboard, item) {
+                        let log = CommandLog::begin(ui.ctx(), action)
+                            .with_input(PodxtCommandInput::Keyboard);
+                        let tone = self.library.tone(bank, slot);
+                        document = self.open_tone(tone, log);
+                    }
+                    if keyboard.is_none()
+                        && let Some(log) = response
+                            .clone()
+                            .podxt_command(PodxtAction::SelectLibraryItem)
                     {
                         let modifiers = ui.input(|input| input.modifiers);
                         let start = self
@@ -194,7 +219,18 @@ impl Browser {
                             self.anchor = Some(item);
                         }
                         self.name.clone_from(name);
+                        let double = clicks.double_click(&response, item);
                         log.result(true);
+                        if double
+                            && !modifiers.command
+                            && !modifiers.shift
+                            && let (bank, Some(slot)) = item
+                        {
+                            let log = CommandLog::begin(ui.ctx(), PodxtAction::OpenLockerFile)
+                                .with_input(PodxtCommandInput::Pointer);
+                            let tone = self.library.tone(bank, slot);
+                            document = self.open_tone(tone, log);
+                        }
                     }
                     diagnostics::drag_start(&response, PodxtAction::MoveLibraryItem);
                     if response.drag_started() {
@@ -229,6 +265,7 @@ impl Browser {
                     }
                 }
             });
+        clicks.finish(ui.ctx());
         if let Some((from, to, position, copy)) = drop {
             let log = CommandLog::begin(ui.ctx(), PodxtAction::MoveLibraryItem)
                 .with_input(PodxtCommandInput::Pointer);
@@ -245,6 +282,38 @@ impl Browser {
             let result = self.apply_device_drop(&from, to, position);
             self.report(result, log);
         }
+        document
+    }
+
+    fn open_tone(&mut self, tone: Result<PodTone, ToneError>, log: CommandLog) -> Option<Document> {
+        match tone {
+            Ok(tone) => Some(Document::LibraryTone(tone, log)),
+            Err(error) => {
+                self.report::<PodTone>(Err(error), log);
+                None
+            }
+        }
+    }
+
+    fn tone_drop_target(
+        &self,
+        bank: usize,
+        slot: Option<usize>,
+        position: DropPosition,
+    ) -> Result<(usize, usize, bool), ToneError> {
+        let end = |bank| self.library.preset_count(bank).unwrap_or_default();
+        match (slot, position) {
+            (Some(slot), DropPosition::On) => Ok((bank, slot, true)),
+            (Some(slot), edge) => Ok((
+                bank,
+                slot + usize::from(matches!(edge, DropPosition::After)),
+                false,
+            )),
+            (None, DropPosition::On) => Ok((bank, end(bank), false)),
+            (None, DropPosition::After) => Ok((bank, 0, false)),
+            (None, DropPosition::Before) if bank > 0 => Ok((bank - 1, end(bank - 1), false)),
+            _ => Err(ToneError::format("Choose a destination bank or tone.")),
+        }
     }
 
     #[cfg(feature = "usb")]
@@ -256,16 +325,9 @@ impl Browser {
     ) -> Result<(), ToneError> {
         match from {
             Drag::Device(_, tones) => {
-                let start = slot.map_or_else(
-                    || self.library.preset_count(bank).unwrap_or_default(),
-                    |slot| slot + usize::from(matches!(position, DropPosition::After)),
-                );
-                self.library.drop_external_tones(
-                    bank,
-                    start,
-                    slot.is_some() && matches!(position, DropPosition::On),
-                    tones,
-                )
+                let (bank, start, replace) = self.tone_drop_target(bank, slot, position)?;
+                self.library
+                    .drop_external_tones(bank, start, replace, tones)
             }
             Drag::DeviceBank(source) if slot.is_none() => {
                 let start = bank + usize::from(matches!(position, DropPosition::After));
@@ -294,37 +356,20 @@ impl Browser {
             .collect();
         let internal = self.id == from.browser && !copy;
         if !tones.is_empty() {
+            let (bank, start, replace) = self.tone_drop_target(bank, slot, position)?;
             if !internal {
                 let tones = tones
                     .iter()
                     .map(|&(bank, slot)| from.library.tone(bank, slot))
                     .collect::<Result<Vec<_>, _>>()?;
-                let boundary = slot.map_or_else(
-                    || self.library.preset_count(bank).unwrap_or_default(),
-                    |slot| slot + usize::from(matches!(position, DropPosition::After)),
-                );
-                return self.library.drop_external_tones(
-                    bank,
-                    boundary,
-                    slot.is_some() && matches!(position, DropPosition::On),
-                    &tones,
-                );
+                return self
+                    .library
+                    .drop_external_tones(bank, start, replace, &tones);
             }
-            return match (slot, position) {
-                (Some(slot), DropPosition::On) => {
-                    self.library.swap_selected_tones(&tones, (bank, slot))
-                }
-                (Some(slot), position) => self.library.insert_selected_tones(
-                    &tones,
-                    bank,
-                    slot + usize::from(matches!(position, DropPosition::After)),
-                ),
-                (None, DropPosition::On) => self.library.move_selected_tones(&tones, bank),
-                (None, DropPosition::After) => self.library.insert_selected_tones(&tones, bank, 0),
-                (None, DropPosition::Before) if bank > 0 => {
-                    self.library.move_selected_tones(&tones, bank - 1)
-                }
-                _ => Err(ToneError::format("Choose a destination folder or tone.")),
+            return if replace {
+                self.library.swap_selected_tones(&tones, (bank, start))
+            } else {
+                self.library.insert_selected_tones(&tones, bank, start)
             };
         }
         let banks: Vec<_> = from.items.iter().map(|&(bank, _)| bank).collect();
@@ -454,7 +499,7 @@ impl Browser {
         export: &mut Option<SelectedExport>,
         document: &mut Option<Document>,
     ) {
-        self.tree(ui);
+        *document = self.tree(ui);
         self.actions(ui, services, clipboard, export, document);
         if !self.status.is_empty() {
             ui.label(&self.status);

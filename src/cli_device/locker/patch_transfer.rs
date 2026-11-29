@@ -132,6 +132,9 @@ impl Locker {
         unit: Option<&str>,
         trace: &Operation,
     ) -> Result<(), String> {
+        if let Some(reason) = self.device_blocker() {
+            return Err(reason.into());
+        }
         self.transfer_on(unit, trace, &podxt_edit_buffer::Policy, |session| {
             podxt_edit_buffer::Exchange::Send(payload)
                 .run(session, || Native.stopping(), &mut false)

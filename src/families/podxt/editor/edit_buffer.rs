@@ -18,7 +18,7 @@ impl EditorTransfers {
 
 enum AfterSend {
     Report,
-    Locker(Box<stage::StageDocument>),
+    Locker(Box<stage::StageDocument>, CommandLog),
     LockerBundle,
     Select(Option<pod_preset::PodTone>),
     ApplyModels {
@@ -194,11 +194,19 @@ impl PodxtEditor {
         if self.edit_buffer.pending() || self.targeted_transfers.pending() {
             return Err("The PODxt Live is busy or unavailable.".into());
         }
-        self.live
-            .start_patch(ctx, PatchExchange::Send(payload), &log)?;
+        let audition = log
+            .child(PodxtAction::AuditionConnectedLockerTone)
+            .with_input(log.input.unwrap_or(diagnostics::PodxtCommandInput::Other));
+        if let Err(error) = self
+            .live
+            .start_patch(ctx, PatchExchange::Send(payload), &audition)
+        {
+            audition.result(false);
+            return Err(error);
+        }
         self.edit_buffer.pending = Some(Pending::Sending {
-            after: AfterSend::Locker(Box::new(document)),
-            log: log.child(PodxtAction::AuditionConnectedLockerTone),
+            after: AfterSend::Locker(Box::new(document), log),
+            log: audition,
         });
         Ok(())
     }
@@ -304,8 +312,9 @@ impl PodxtEditor {
                 // The original updates the controls after returning from the
                 // send. An I/O failure still leaves the chosen tone in memory.
                 let adopted = match after {
-                    AfterSend::Locker(document) => {
+                    AfterSend::Locker(document, request) => {
                         self.adopt_stage_document(*document);
+                        request.result(result.is_ok());
                         Ok(())
                     }
                     AfterSend::Select(Some(tone)) => self.adopt_edit_buffer(tone),
