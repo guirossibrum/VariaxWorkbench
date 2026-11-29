@@ -332,6 +332,69 @@ impl Drop for RetainedReceiver {
     }
 }
 
+#[test]
+fn tuner_starts_with_cc69_and_reuses_the_receiver_after_stop() {
+    let ctx = egui::Context::default();
+    let (mut app, _) = current_fixture(&ctx);
+    let _log = EditorLog::attach(&ctx, &mut app);
+    // Admit the headless toolbar without providing any valid fallback traffic.
+    app.podxt_mut().live.test_tuner = Some(TunerScript(VecDeque::new()));
+    let panel = &app.podxt().live;
+    let stop = Arc::<AtomicBool>::default();
+    let stop_after_pair = Arc::clone(&stop);
+    let note = podxt::Global::TunerNote;
+    let deviation = podxt::Global::TunerDeviation;
+    let global = |field: podxt::Global| {
+        (
+            PodxtRequest::QueryGlobal(field),
+            vec![0xf0, 0, 1, 0x0c, 3, 0x56, field.id(), 0, 0, 0, 1, 0xf7],
+        )
+    };
+    let receiver = RetainedReceiver::start(
+        panel,
+        vec![
+            (PodxtRequest::TunerMode(true), vec![]),
+            global(note),
+            global(deviation),
+            (PodxtRequest::TunerMode(false), vec![]),
+            (PodxtRequest::TunerMode(true), vec![]),
+            (PodxtRequest::QueryGlobal(note), vec![0xb0, 69, 0]),
+        ],
+        None,
+    );
+    let endpoint = &panel.device.as_ref().unwrap().attachment;
+    let operation = diagnostics::operation(&ctx);
+    let result = tuner::run_on_receiver(
+        &panel.save_ingress,
+        endpoint,
+        &stop,
+        &panel.editor.reply_pending,
+        &operation,
+        move |update| {
+            let ReadUpdate::Tuner(reading) = update else {
+                panic!("expected a tuner reading");
+            };
+            assert_eq!((reading.note, reading.deviation), (Some(1), Some(1)));
+            stop_after_pair.store(true, Ordering::Release);
+        },
+    );
+    assert_eq!(result, Some(Err("PODxt read cancelled.".into())));
+    assert_eq!(receiver.wire_writes.load(Ordering::Acquire), 4);
+    assert!(receiver.closed.try_recv().is_err());
+
+    click_text(&ctx, &mut app, "Tuner");
+    let deadline = Instant::now() + WAIT;
+    while app.podxt().live.worker.is_some() {
+        render_stage(&ctx, &mut app, vec![]);
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    assert_eq!(receiver.wire_writes.load(Ordering::Acquire), 6);
+    assert!(!app.podxt().live.tuner.is_open());
+    assert!(receiver.closed.try_recv().is_err());
+    receiver.finish();
+}
+
 fn startup_library(a: &EditBuffer, b: &EditBuffer) -> Requests {
     let (source, target) = recall_pair();
     let default = valid_dump("Other saved tone");

@@ -37,7 +37,7 @@ pub use live_edit::{
 pub use live_read::{
     FollowNotice, FollowRead, ReadCommand, ReadUpdate, controller_notification, follow_action,
     follow_notification, follow_window, listen_channel_recall, read_follow_notification, read_live,
-    read_live_tracking_reply, save_notification, tuner_window,
+    read_live_tracking_reply, save_notification, tuner_on_verified_session, tuner_window,
 };
 pub use live_settings::{LiveControl, LiveTarget, Setting, SettingMessage};
 pub use procedures::{

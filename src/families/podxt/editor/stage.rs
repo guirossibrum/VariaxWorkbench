@@ -1344,8 +1344,6 @@ impl PodxtEditor {
             if let Some(source) = source {
                 controls::readout(ui, source);
             }
-            #[cfg(feature = "usb")]
-            self.live.tuner_menu(ui);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 controls::readout(ui, "No live audio");
             });

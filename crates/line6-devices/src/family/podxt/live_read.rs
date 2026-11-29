@@ -410,6 +410,24 @@ pub fn tuner_window<L: Link>(
     )
 }
 
+/// Run the interactive tuner on an already-verified, locked PODxt Live session.
+/// The caller supplies the tuner gate policy. The first request is tuner on.
+pub fn tuner_on_verified_session<L: Link>(
+    session: &mut Session<L>,
+    cancelled: impl Fn() -> bool,
+    mut publish: impl FnMut(ReadUpdate),
+) -> Result<(), String> {
+    read_live_on(
+        session,
+        ReadCommand::Tuner,
+        None,
+        false,
+        cancelled,
+        &mut false,
+        &mut publish,
+    )
+}
+
 /// Use Follow on the same already-verified, locked PODxt Live link.
 pub fn follow_action<L: Link>(
     session: &mut Session<L>,
@@ -1612,6 +1630,29 @@ mod tests {
                 (Duration::from_millis(560), None, Some(9)),
             ]
         );
+        fake.assert_finished();
+    }
+
+    #[test]
+    fn verified_tuner_sends_on_without_an_identity_drain() {
+        let mut fake = Fake::new(
+            Path::PodxtMidi,
+            vec![
+                (PodxtRequest::TunerMode(true), vec![]),
+                (
+                    PodxtRequest::QueryGlobal(Global::TunerNote),
+                    vec![vec![0xb0, 69, 0]],
+                ),
+            ],
+        );
+        let mut log = Quiet;
+        let mut session = Session::new(&mut fake, &ReadsOnly { stored: false }, &mut log);
+        let mut updates = Vec::new();
+        tuner_on_verified_session(&mut session, || false, |update| updates.push(update)).unwrap();
+
+        assert_eq!(fake.elapsed(), Duration::from_millis(4));
+        assert_eq!(fake.writes.first().unwrap(), &[0xb0, 69, 127]);
+        assert!(matches!(updates.as_slice(), [ReadUpdate::TunerMode(false)]));
         fake.assert_finished();
     }
 

@@ -383,6 +383,7 @@ impl<P: GatePolicy> GatePolicy for Foreground<P> {
             Operation::PodxtIdentity
                 | Operation::PodxtRead
                 | Operation::PodxtGlobalRead
+                | Operation::PodxtTunerMode
                 | Operation::PodxtPackQuery
                 | Operation::PodxtLibraryRead
                 | Operation::PodxtChannelSwitch

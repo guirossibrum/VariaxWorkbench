@@ -2041,7 +2041,8 @@ fn staged_widgets_log_each_queued_value_without_device_io() {
     render_stage(&ctx, &mut app, vec![egui::Event::Text("70".into())]);
     render_stage(&ctx, &mut app, enter());
 
-    let amp = app.podxt().pod_buttons["pod-block-amp"].left_top() + egui::vec2(11.0, 15.0);
+    // The centered window overlaps the right side of the Amp bypass hit area.
+    let amp = app.podxt().pod_buttons["pod-block-amp"].left_top() + egui::vec2(5.0, 15.0);
     click_position(&ctx, &mut app, amp);
     render_stage(
         &ctx,
@@ -2135,7 +2136,7 @@ fn staged_widgets_log_each_queued_value_without_device_io() {
 
 #[test]
 fn normal_tuner_button_correlates_scripted_queries_off_and_dismissal() {
-    for input in ["toolbar", "menu", "keyboard"] {
+    for input in ["toolbar", "keyboard"] {
         tuner_entry_correlates_scripted_queries_off_and_dismissal(input);
     }
 }
@@ -2161,13 +2162,11 @@ fn tuner_entry_correlates_scripted_queries_off_and_dismissal(input: &str) {
         (PodxtRequest::TunerMode(false), vec![]),
     ])));
     let requests = app.podxt().live.device_requests;
+    let shortcut = ctx.format_shortcut(&tuner::SHORTCUT);
+    let visible = rendered(&ctx, &mut app, &["Tuner", &shortcut]);
+    assert!(!visible.lines().any(|label| label == "Editor"), "{visible}");
     match input {
         "toolbar" => click_text(&ctx, &mut app, "Tuner"),
-        "menu" => {
-            click_text(&ctx, &mut app, "Editor");
-            let key = ctx.format_shortcut(&tuner::SHORTCUT);
-            click_text(&ctx, &mut app, &key);
-        }
         "keyboard" => {
             render_stage(
                 &ctx,
@@ -2203,9 +2202,6 @@ fn tuner_entry_correlates_scripted_queries_off_and_dismissal(input: &str) {
         "pointer"
     };
     assert_eq!(rows[accepted]["action"]["input"], expected_input);
-    if input == "menu" {
-        assert!(position(&rows, |row| row["podxt_action"] == "tuner_menu") < accepted);
-    }
     let dismissed = position(&rows, |row| row["podxt_action"] == "dismiss_tuner");
     assert_eq!(rows[dismissed]["action"]["input"], "keyboard");
     let flow = &rows[accepted..=dismissed];
