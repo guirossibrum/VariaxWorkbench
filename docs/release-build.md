@@ -85,8 +85,8 @@ worker checks that stable and the project's pinned Rust 1.99.1 compiler
 report the same compiler commit. It records the compiler used in the
 manifest, the ZIP's `BUILD.txt`, and the verification report.
 
-`release-manifest.json` records the SHA, build number, per-platform profiles
-and targets, checksums, and supported tests. Windows supports UI and file
+`release-manifest.json` records the SHA, build number, per-platform build
+and math profiles, targets, checksums, and supported tests. Windows supports UI and file
 operations and Rig Check Practice only. Its verification covers unsigned x64
 PE files, Windows system imports, ZIP contents, and internal and detached
 SHA-256 checksums. The manifest records the Linux cross-build origin and
@@ -110,8 +110,14 @@ Run this from Linux when only the private USB pair is needed.
 bash packaging/build-release.sh --owner-usb
 ```
 
-Linux and macOS build both apps with USB and portable math. The command
-checks each package's revision and hashes, puts the Linux executables and
+The Linux USB worker builds with `gui,usb` and reports `host-std-v1`. The
+macOS USB worker builds with `gui,portable-math,usb` and reports
+`software-wide-v1/libm-0.2.16`. Each records the compiled CLI's math profile
+in `verification.txt`. The Windows offline package uses `gui,portable-math`
+and the owner delivery manifest records its `software-wide-v1/libm-0.2.16`
+profile from the verified Windows feature set.
+
+The private pair command checks each package's revision and hashes, puts the Linux executables and
 local DMG under `backups/packages`, and copies the verified DMG to the Mac's
 Downloads folder. Both packages record one source SHA and build number and
 use the local Linux and Mac build hosts. Windows USB is pending. `--revision COMMIT`,

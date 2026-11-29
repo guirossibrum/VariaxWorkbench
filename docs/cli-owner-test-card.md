@@ -11,14 +11,13 @@ check its result before proceeding.
 
 Set `WB` to the absolute path of the **variax-workbench** CLI from the same
 revision, build number and USB profile as the owner package. The current
-[owner release workers](release-build.md) ship `variax-workbench-gui` and
-Rig Check. A delivery using those workers needs a matching CLI executable
-supplied alongside the Linux package or macOS disk image. Ask the Gatekeeper
-for that binary before starting. The separate CLI is built from
-`src/main.rs` with `--bin variax-workbench --no-default-features --features
-gui,portable-math,usb` and the owner package's pinned toolchain, revision,
-build number, target and TRACE log profile. On macOS use the supplied native
-or universal executable authorized for local execution.
+[owner release workers](release-build.md) include the CLI alongside
+Workbench and Rig Check. On Linux, use the sibling `variax-workbench`. On
+macOS, use `Variax Workbench.app/Contents/MacOS/variax-workbench`. Both
+build the CLI with `--bin variax-workbench --no-default-features` and the
+owner package's pinned toolchain, revision, build number, target and TRACE
+log profile. Linux uses `--features gui,usb` (`host-std-v1`). macOS uses
+`--features gui,portable-math,usb` (`software-wide-v1/libm-0.2.16`).
 
 Run from a fresh private folder. Create an empty `captures` subfolder, put a
 copy of a fixed 12-bank library at `draft.vwb` and a known model copy at
@@ -37,6 +36,7 @@ outputs to check the installed build.
 
 ```sh
 "$WB" --version
+"$WB" math-profile
 "$WB" diagnostics status
 "$WB" coverage
 "$WB" device capabilities
@@ -44,8 +44,8 @@ outputs to check the installed build.
 
 - Expect `Variax Workbench VERSION (build NUMBER)`, the diagnostics status
   with `Build default level: TRACE` and the local log folder, and a Markdown
-  coverage inventory with command or issue mappings. Compare the version and
-  build against the delivery manifest. Capabilities prints catalogue models,
+  coverage inventory with command or issue mappings. Compare the version,
+  build and math profile against the delivery manifest. Capabilities prints catalogue models,
   firmware and declared operations. These commands produce text and have no
   JSON fields. Firmware archive inspection is also offline. If testing it,
   provide a local PODxt Live archive as `podxt-firmware.bin` in this folder and expect

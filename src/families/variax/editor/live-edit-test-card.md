@@ -6,8 +6,12 @@ automatic live editing and explicit preset selection for the first owner run.
 Live editing is the standard behavior, including with Follow selector off.
 Offline tests check the editor sequences against Workbench 1.75.
 
-Use the standard host math build and a verified recorded library backup.
-The editor uses the bundled model library. To override it with local data,
+Use a verified recorded library backup and the
+[owner USB package](../../../../docs/release-build.md#private-owner-usb-build).
+Linux uses `gui,usb` (`host-std-v1`). macOS uses
+`gui,portable-math,usb` (`software-wide-v1/libm-0.2.16`). The session log
+records the coefficient profile with each rendered live send. The editor
+uses the bundled model library. To override it with local data,
 place `variax-live-reference/models.tsv` beside the editor preferences,
 along with `variax-live-reference/workbench.sha256`. The override requires
 one Workbench digest per exact 3,276-byte candidate, including the muted
@@ -43,6 +47,9 @@ This path addresses the guitar working buffer. Stored-bank operations are
 covered separately by #205.
 
 ## Prepare the optional local override offline
+
+Use a `host-std-v1` owner build for this exact-original-reference override.
+For the portable profile's owner-approved differences, use the bundled models.
 
 Use the same Mac coefficient oracle and original Java mapping as
 `scripts/verify_factory_programs.py`. The artifact root holds the pinned

@@ -1,7 +1,8 @@
 # Owner-run PODxt Live USB parity on macOS (#274)
 
 The regular offline DMG still uses `gui,portable-math`. The private owner DMG
-builds both Workbench and Rig Check with `gui,portable-math,usb` on the same
+builds both Workbench and Rig Check with `gui,portable-math,usb`
+(`software-wide-v1/libm-0.2.16`) on the same
 reviewed revision. The earlier five-card, identity-only trial was a separate
 milestone.
 

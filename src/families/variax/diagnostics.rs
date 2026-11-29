@@ -341,6 +341,9 @@ pub enum EditorAction {
         new: bool,
         input: WidgetInput,
     },
+    RenderedSend {
+        math_profile: &'static str,
+    },
     LiveSubmit {
         event: LiveSubmitEvent,
     },

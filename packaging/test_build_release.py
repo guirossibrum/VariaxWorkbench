@@ -16,6 +16,11 @@ from windows.pe_fixture import executable
 RUN_ID = "12345"
 RUSTC_COMMIT = "a" * 40
 DMG = OWNER_DMG
+OWNER_BUILD_PROFILES = {
+    "linux": (["gui", "usb"], "host-std-v1"),
+    "macos": (["gui", "portable-math", "usb"], "software-wide-v1/libm-0.2.16"),
+    "windows": (["gui", "portable-math"], "software-wide-v1/libm-0.2.16"),
+}
 SCRIPTS = Path(__file__).resolve().parent
 
 
@@ -231,8 +236,10 @@ printf '%s\n' "$checksum"
             if name == "linux/variax-workbench":
                 path.chmod(0o755)
         for platform in ("linux", "macos"):
+            features, math_profile = OWNER_BUILD_PROFILES[platform]
             lines = [
-                f"Commit {self.revision}", "Build number 1", "Profile owner-usb (gui,portable-math,usb)",
+                f"Commit {self.revision}", "Build number 1",
+                f"Profile owner-usb ({','.join(features)})", f"Math profile {math_profile}",
                 *TARGET_MARKERS[platform], REPORT_PREFIX + "TRACE",
             ]
             if platform == "macos":
@@ -328,9 +335,38 @@ printf '%s\n' "$checksum"
             expected_profile = "offline" if platform == "windows" else "owner-usb"
             self.assertEqual((entry["profile"], entry["revision"], entry["build_number"]),
                              (expected_profile, self.revision, 1))
+            features, math_profile = OWNER_BUILD_PROFILES[platform]
+            self.assertEqual(entry["features"], features)
+            self.assertEqual(entry["math_profile"], math_profile)
             for name, digest in entry["files"].items():
                 self.assertEqual(sha256(delivery / platform / name), digest)
         self.assertFalse((delivery / "mac-download.txt").exists())
+
+    def test_rejects_wrong_or_missing_owner_math_metadata(self):
+        for platform, replacement in (
+            ("linux", "Profile owner-usb (gui,portable-math,usb)"),
+            ("linux", "Math profile software-wide-v1/libm-0.2.16"),
+            ("macos", "Math profile host-std-v1"),
+            ("macos", ""),
+        ):
+            with self.subTest(platform=platform, replacement=replacement):
+                self.git("update-ref", "refs/heads/owner-pin", self.revision)
+                report = self.private_pair / platform / "verification.txt"
+                original = report.read_text(encoding="utf-8")
+                prefix = "Profile " if replacement.startswith("Profile ") else "Math profile "
+                try:
+                    report.write_text("\n".join(
+                        replacement if line.startswith(prefix) else line
+                        for line in original.splitlines()
+                    ), encoding="utf-8")
+                    self.write_pair_checksums()
+                    result = self.run_release()
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn(f"{platform}: expected verification entry {prefix}", result.stderr)
+                    self.assertEqual(list(self.output.glob("*")), [])
+                finally:
+                    report.write_text(original, encoding="utf-8")
+                    self.write_pair_checksums()
 
     def test_wrong_windows_revision_build_profile_or_target(self):
         report = self.hosted / "windows/windows-verification.txt"
@@ -432,6 +468,7 @@ printf '%s\n' "$checksum"
         self.assertTrue(windows["rustc"].startswith("rustc 1.99.1 "))
         self.assertEqual(windows["rustc_commit"], RUSTC_COMMIT)
         self.assertEqual(windows["features"], ["gui", "portable-math"])
+        self.assertEqual(windows["math_profile"], "software-wide-v1/libm-0.2.16")
         self.assertIn("Offline only", manifest["capabilities"]["windows"])
         self.assertIn("approved live USB", manifest["capabilities"]["macos"])
         detached = delivery / "windows/windows.zip.sha256"
@@ -491,6 +528,23 @@ printf '%s\n' "$checksum"
         manifest_path = delivery / "release-manifest.json"
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         del manifest["platforms"]["linux"]["files"]["variax-workbench"]
+        manifest["platforms"]["linux"]["features"] = ["gui", "portable-math", "usb"]
+        for platform, entry in manifest["platforms"].items():
+            del entry["math_profile"]
+            if platform == "windows":
+                continue
+            report = delivery / platform / "verification.txt"
+            old_digest = sha256(report)
+            report.write_text("\n".join(
+                line.replace("Profile owner-usb (gui,usb)", "Profile owner-usb (gui,portable-math,usb)")
+                for line in report.read_text(encoding="utf-8").splitlines()
+                if not line.startswith("Math profile ")
+            ), encoding="utf-8")
+            entry["files"]["verification.txt"] = digest = sha256(report)
+            checksums.write_text(checksums.read_text(encoding="utf-8").replace(
+                f"{old_digest}  {platform}/verification.txt",
+                f"{digest}  {platform}/verification.txt",
+            ), encoding="utf-8")
         manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
         self.env["TEST_FAILURE"] = ""
         result = self.retry_dmg(delivery)

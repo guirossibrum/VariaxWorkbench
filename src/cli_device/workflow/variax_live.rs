@@ -155,7 +155,7 @@ fn run<B: Backend>(
                 let mut log = trace.clone();
                 let mut session = Session::new(link, &BufferWrite, &mut log);
                 session.log_packets = false;
-                send_buffer(&mut session, &program, previous.as_ref(), &stopping)
+                send_buffer(&mut session, &program, previous.as_ref(), trace, &stopping)
             })
         })?;
         if stopping() {
@@ -190,6 +190,7 @@ fn send_buffer<L: Link>(
     session: &mut Session<L>,
     program: &Send,
     previous: Option<&Previous>,
+    trace: &Trace,
     stopping: &dyn Fn() -> bool,
 ) -> Result<Image, Failure> {
     if stopping() {
@@ -209,7 +210,7 @@ fn send_buffer<L: Link>(
         return Err(Failure::cancelled());
     }
     let result = match program {
-        Send::Program(program) => program.send_on(session, previous, stopping),
+        Send::Program(program) => program.send_on(session, previous, trace, stopping),
         Send::Tone(position) => send_tone(session, *position, stopping)
             .map(|()| *previous.expect("tone change has a baseline").image),
     };

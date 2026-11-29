@@ -11,6 +11,13 @@ from log_default import verify_executable, verify_report
 
 from windows.package import GNU_BUILD_ORIGIN, GNU_TARGET, GNU_VERIFICATION, compiler_commit, verify_zip
 
+HOST_MATH_PROFILE = "host-std-v1"
+PORTABLE_MATH_PROFILE = "software-wide-v1/libm-0.2.16"
+OWNER_USB_FEATURES = {
+    "linux": ["gui", "usb"],
+    "macos": ["gui", "portable-math", "usb"],
+}
+
 OWNER_DMG = "Variax Workbench - Owner USB.dmg"
 PACKAGES = {"linux": "*.tar.gz", "macos": "*.dmg", "windows": "*.zip"}
 TARGETS = {
@@ -134,8 +141,8 @@ def verify(directory, revision, build_number=None):
     return manifest
 
 
-def verify_owner_delivery(directory, revision, build_number, run_id=None, *, require_cli=True):
-    features = ["gui", "portable-math", "usb"]
+def verify_owner_delivery(directory, revision, build_number, run_id=None, *,
+                          require_cli=True, legacy_math=False):
     linux = directory / "linux"
     artwork = linux / "assets/ui"
     artwork_files = [list(artwork.glob(f"{group}/*.png")) for group in ("shell", "pod-farm")]
@@ -171,11 +178,16 @@ def verify_owner_delivery(directory, revision, build_number, run_id=None, *, req
             actual_checksums.append(f"{digest}  {path.relative_to(directory).as_posix()}")
         report = (directory / platform / "verification.txt").read_text(encoding="utf-8")
         lines = report.splitlines()
+        features = (OWNER_USB_FEATURES["macos"] if legacy_math
+                    else OWNER_USB_FEATURES[platform])
+        math_profile = PORTABLE_MATH_PROFILE if "portable-math" in features else HOST_MATH_PROFILE
         metadata = {
             "Commit ": revision,
             "Build number ": build_number,
             "Profile ": f"owner-usb ({','.join(features)})",
         }
+        if not legacy_math:
+            metadata["Math profile "] = math_profile
         if platform == "macos":
             metadata["Package SHA-256 "] = digests[OWNER_DMG]
         for prefix, expected in metadata.items():
@@ -199,12 +211,17 @@ def verify_owner_delivery(directory, revision, build_number, run_id=None, *, req
             "targets": TARGETS[platform],
             "files": digests,
         }
+        if not legacy_math:
+            platforms[platform]["math_profile"] = math_profile
     if sorted(actual_checksums) != sorted(checksums):
         raise ValueError("owner pair: SHA256SUMS does not match the verified files")
 
     platforms["windows"] = verify_worker(
         directory / "windows", "windows", revision, build_number, local_windows=run_id is None,
     )
+    if not legacy_math:
+        # The native Windows worker already verifies the offline feature set.
+        platforms["windows"]["math_profile"] = PORTABLE_MATH_PROFILE
     manifest = {
         "revision": revision,
         "build_number": int(build_number),
@@ -263,10 +280,13 @@ def main():
             name = "manifest.json"
         elif args.owner_delivery or local_owner:
             require_cli = True
+            legacy_math = False
             if saved is not None:
                 # Rechecking a recorded pre-CLI set uses its original file list.
                 try:
-                    files = saved["platforms"]["linux"]["files"]
+                    linux = saved["platforms"]["linux"]
+                    files = linux["files"]
+                    legacy_math = "math_profile" not in linux
                 except (KeyError, TypeError) as error:
                     raise ValueError("invalid saved Linux release manifest") from error
                 if not isinstance(files, dict):
@@ -274,7 +294,7 @@ def main():
                 require_cli = "variax-workbench" in files
             manifest = verify_owner_delivery(
                 args.directory, args.revision, build_number, args.owner_delivery,
-                require_cli=require_cli,
+                require_cli=require_cli, legacy_math=legacy_math,
             )
             name = "release-manifest.json"
         else:

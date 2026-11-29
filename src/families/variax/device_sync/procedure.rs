@@ -3,7 +3,7 @@ use crate::{
     hardware_gates::{Gate, is_locked, run_if_unlocked},
     preset::PresetFile,
     variax_library::CompletedVariaxBackup,
-    variax_live_buffer::{PreparedSend, prepare_send, render, rendering},
+    variax_live_buffer::{PreparedSend, Rendering, prepare_send, render},
 };
 use line6_devices::{
     family::variax::{
@@ -286,7 +286,10 @@ pub fn prepare_candidates<'a>(
     targets: impl Iterator<Item = &'a Target>,
     check_cancel: impl Fn() -> Result<(), String>,
 ) -> Result<Vec<Image>, String> {
-    let source = rendering(preferences)?;
+    if crate::math::PROFILE != "host-std-v1" {
+        return Err("Variax writes require the verified host-std-v1 math profile.".into());
+    }
+    let source = Rendering::load(preferences)?;
     targets
         .map(|target| {
             check_cancel()?;

@@ -15,7 +15,7 @@ use line6_devices::{
 use std::thread;
 use variax_workbench::{
     bundle::BundleFile, library_preferences::LibraryPreferences,
-    variax_library::CompletedVariaxBackup, variax_live_buffer::LIVE_MATH_REQUIRED,
+    variax_library::CompletedVariaxBackup,
 };
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -145,10 +145,7 @@ fn default_live_gestures_borrow_the_companion_with_or_without_follow() {
                 let initial = editor.document.as_ref().unwrap().selection().unwrap();
                 for edit in [change_model, change_shift, enable_tuning] {
                     edit(editor);
-                    assert_eq!(
-                        editor.error.as_deref(),
-                        cfg!(feature = "portable-math").then_some(LIVE_MATH_REQUIRED)
-                    );
+                    assert!(editor.error.is_none(), "{:?}", editor.error);
                 }
                 tone(editor, 0.5);
                 let destination = (initial.0, (initial.1 + 1) % 5);
@@ -169,17 +166,13 @@ fn default_live_gestures_borrow_the_companion_with_or_without_follow() {
                     .flat_map(|packet| assembler.feed(packet).unwrap())
                     .collect();
                 let (program, short) = events.split_at(events.len() - 2);
-                if cfg!(feature = "portable-math") {
-                    assert!(program.is_empty());
-                } else {
-                    assert!(
-                        matches!(program, [
+                assert!(
+                    matches!(program, [
                             Event::Sysex(full), Event::Sysex(shift),
                             Event::Sysex(transition), Event::Sysex(tuned),
                         ] if full[6] == 0x43 && shift[6] == 0x3b && transition[6] == 0x3b && tuned[6] == 0x43),
-                        "expected full model, shift difference and tuning transition"
-                    );
-                }
+                    "expected full model, shift difference and tuning transition"
+                );
                 assert_eq!(
                     short,
                     [
@@ -211,14 +204,25 @@ fn default_live_gestures_borrow_the_companion_with_or_without_follow() {
             .count()
     };
     assert_eq!(count("backup_required"), 1);
-    let (sent, profile_refusals) = if cfg!(feature = "portable-math") {
-        (8, 12)
-    } else {
-        (20, 0)
-    };
-    assert_eq!(count("coefficient_profile"), profile_refusals);
-    assert_eq!(count("submitted"), sent);
-    assert_eq!(count("executing"), sent);
+    assert_eq!(count("coefficient_profile"), 0);
+    assert_eq!(count("submitted"), 20);
+    assert_eq!(count("executing"), 20);
+    let rendered: Vec<_> = rows
+        .iter()
+        .filter(|row| row["action"]["id"] == "rendered_send")
+        .collect();
+    assert_eq!(rendered.len(), 12);
+    for row in rendered {
+        assert_eq!(
+            row["action"]["math_profile"],
+            variax_workbench::math::PROFILE
+        );
+        assert!(rows.iter().any(|wire| {
+            wire["operation"] == row["operation"]
+                && wire["category"] == "transport"
+                && wire["observation"]["stage"] == "Send"
+        }));
+    }
     assert_eq!(count("holder_busy"), 0);
     assert_eq!(count("no_holder"), 1);
     assert!(!rows.iter().any(|row| row["reason"] == "route_busy"));

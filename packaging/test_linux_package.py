@@ -29,15 +29,22 @@ class LinuxPackageTests(unittest.TestCase):
                 "cargo": f"""
 mkdir -p "$CARGO_TARGET_DIR/release"
 while (($#)); do
-    if [[ "$1" != --bin ]]; then
-        shift
-        continue
-    fi
-    shift
-    printf '%s\\n' '#!/usr/bin/env bash' \\
-        '# Variax Workbench log default v1: ERROR' '# {revision}' \\
-        'echo ERROR' > "$CARGO_TARGET_DIR/release/$1"
-    shift
+    case "$1" in
+        --features)
+            [[ "$2" == "$TEST_FEATURES" ]]
+            shift 2
+            ;;
+        --bin)
+            printf '%s\\n' '#!/usr/bin/env bash' \\
+                "# Variax Workbench log default v1: $TEST_LEVEL" '# {revision}' \\
+                'case "$1" in' \\
+                "math-profile) echo $TEST_MATH_PROFILE ;;" \\
+                "--log-default-level) echo $TEST_LEVEL ;;" \\
+                '*) exit 2 ;; esac' > "$CARGO_TARGET_DIR/release/$2"
+            shift 2
+            ;;
+        *) shift ;;
+    esac
 done
 """,
             }
@@ -46,19 +53,31 @@ done
                 tool.write_text(f"#!/usr/bin/env bash\nset -euo pipefail\n{body}\n", encoding="utf-8")
                 tool.chmod(0o755)
 
-            target = root / "test-target"
-            output = root / "linux-apps"
-            result = subprocess.run(
-                ["bash", REPO / "packaging/linux/build-apps.sh", revision, "offline", output],
-                cwd=root,
-                env={**os.environ, "PATH": f"{root / 'bin'}:{os.environ['PATH']}", "CARGO_TARGET_DIR": str(target)},
-                text=True, capture_output=True,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-            cli = output / "variax-workbench"
-            self.assertTrue(cli.is_file())
-            self.assertEqual(cli.stat().st_mode & 0o777, 0o755)
-            self.assertEqual(cli.read_bytes(), (target / "release/variax-workbench").read_bytes())
+            for profile, features, level, math_profile in (
+                ("offline", "gui,portable-math", "ERROR", "software-wide-v1/libm-0.2.16"),
+                ("owner-usb", "gui,usb", "TRACE", "host-std-v1"),
+            ):
+                with self.subTest(profile=profile):
+                    target = root / f"test-target-{profile}"
+                    output = root / f"linux-apps-{profile}"
+                    result = subprocess.run(
+                        ["bash", REPO / "packaging/linux/build-apps.sh", revision, profile, output],
+                        cwd=root,
+                        env={
+                            **os.environ, "PATH": f"{root / 'bin'}:{os.environ['PATH']}",
+                            "CARGO_TARGET_DIR": str(target), "TEST_FEATURES": features,
+                            "TEST_LEVEL": level, "TEST_MATH_PROFILE": math_profile,
+                        },
+                        text=True, capture_output=True,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+                    cli = output / "variax-workbench"
+                    self.assertTrue(cli.is_file())
+                    self.assertEqual(cli.stat().st_mode & 0o777, 0o755)
+                    self.assertEqual(cli.read_bytes(), (target / "release/variax-workbench").read_bytes())
+                    report = (output / "verification.txt").read_text(encoding="utf-8").splitlines()
+                    self.assertIn(f"Profile {profile} ({features})", report)
+                    self.assertIn(f"Math profile {math_profile}", report)
 
 
 if __name__ == "__main__":
