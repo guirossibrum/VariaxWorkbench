@@ -12,6 +12,7 @@ pub(in crate::editor) enum JobKind {
     Initial,
     DiscoverGuitar,
     PollLinuxGuitar,
+    PollLinuxBinding,
     RefreshGuitar,
     VerifyGuitarOnReturn,
     ReattachGuitarDriver,
@@ -19,6 +20,10 @@ pub(in crate::editor) enum JobKind {
 }
 
 impl JobKind {
+    pub(super) fn is_linux_poll(self) -> bool {
+        matches!(self, Self::PollLinuxGuitar | Self::PollLinuxBinding)
+    }
+
     pub(super) fn is_manual_guitar_check(self) -> bool {
         matches!(self, Self::RefreshGuitar | Self::ReattachGuitarDriver)
     }
@@ -72,6 +77,11 @@ pub(in crate::editor) enum Guitar {
 
 #[derive(Debug)]
 pub(in crate::editor) enum Outcome {
+    #[cfg_attr(
+        not(all(feature = "usb", target_os = "linux", not(test))),
+        allow(dead_code)
+    )]
+    BindingObserved,
     #[cfg_attr(
         not(any(
             test,
@@ -316,7 +326,7 @@ mod live {
         if is_locked(Gate::OsDiscovery) {
             return unavailable("USB discovery is closed.");
         }
-        if job.kind == JobKind::PollLinuxGuitar {
+        if job.kind.is_linux_poll() {
             // A periodic identity check never asks another passive session
             // or an active editor operation to give up the rig.
             return match FollowDeviceLock::acquire_passive() {
@@ -328,13 +338,15 @@ mod live {
                         Ok(identify_on(lease.rig(), job, cancel, None))
                     })
                     .unwrap_or_else(unavailable);
-                    if matches!(
-                        &outcome,
-                        Outcome::Finished {
-                            guitar: Guitar::CleanupFailed | Guitar::DriverUnbound(_),
-                            ..
-                        }
-                    ) {
+                    if job.kind != JobKind::PollLinuxBinding
+                        && matches!(
+                            &outcome,
+                            Outcome::Finished {
+                                guitar: Guitar::CleanupFailed | Guitar::DriverUnbound(_),
+                                ..
+                            }
+                        )
+                    {
                         lease.cleanup_failed();
                     }
                     outcome
@@ -525,7 +537,7 @@ mod live {
         }
         let outcome = run_if_unlocked(Gate::OsDiscovery, || Ok(identify_on(rig, job, stop, None)))
             .unwrap_or_else(unavailable);
-        if cancelled() && !needs_cleanup(&outcome) {
+        if cancelled() && (job.kind == JobKind::PollLinuxBinding || !needs_cleanup(&outcome)) {
             Outcome::Deferred
         } else {
             outcome
@@ -541,15 +553,18 @@ mod live {
         if cancel.load(Ordering::Relaxed) {
             return unavailable("Identification cancelled.");
         }
+        let Some((path, address)) = job.attachment.usb_location() else {
+            return Outcome::Deferred;
+        };
+        if job.kind == JobKind::PollLinuxBinding {
+            return check_guitar_binding(|| variax_driver_binding(path, address));
+        }
         let metadata = LinuxSysfs::new();
         let Recognition::Recognised {
             device,
             sound_cards,
         } = recognise(&metadata)
         else {
-            return Outcome::Deferred;
-        };
-        let Some((path, address)) = job.attachment.usb_location() else {
             return Outcome::Deferred;
         };
         if device.sysfs_name != path || metadata.usb_device_address(path) != Some(address) {
@@ -931,4 +946,51 @@ mod pod {
             assert!(link.writes.is_empty());
         }
     }
+}
+
+/// The periodic check of a known guitar confirms the existing kernel
+/// binding. Only a checked identity exchange can establish guitar proof.
+#[cfg(all(feature = "usb", target_os = "linux"))]
+fn check_guitar_binding(
+    check: impl FnOnce() -> Result<line6_devices::transport::usb::VariaxDriverBinding, String>,
+) -> Outcome {
+    use line6_devices::transport::usb::VariaxDriverBinding;
+    let guitar = match check() {
+        Ok(VariaxDriverBinding::Expected) => return Outcome::BindingObserved,
+        Ok(VariaxDriverBinding::Unbound) => Guitar::DriverUnbound(
+            "The expected guitar interface driver is unavailable. Use Retry guitar connection to reattach it.".into(),
+        ),
+        Ok(VariaxDriverBinding::Other(driver)) => {
+            Guitar::Unavailable(format!("Unexpected guitar interface driver {driver}."))
+        }
+        Err(error) => Guitar::Unavailable(error),
+    };
+    Outcome::Finished {
+        pod_firmware: None,
+        guitar,
+    }
+}
+
+#[cfg(all(test, feature = "usb", target_os = "linux"))]
+#[test]
+fn a_binding_observation_only_checks_the_expected_driver() {
+    use line6_devices::transport::usb::VariaxDriverBinding;
+    assert!(matches!(
+        check_guitar_binding(|| Ok(VariaxDriverBinding::Expected)),
+        Outcome::BindingObserved
+    ));
+    assert!(matches!(
+        check_guitar_binding(|| Ok(VariaxDriverBinding::Unbound)),
+        Outcome::Finished {
+            guitar: Guitar::DriverUnbound(_),
+            ..
+        }
+    ));
+    assert!(matches!(
+        check_guitar_binding(|| Ok(VariaxDriverBinding::Other("unexpected".into()))),
+        Outcome::Finished {
+            guitar: Guitar::Unavailable(_),
+            ..
+        }
+    ));
 }

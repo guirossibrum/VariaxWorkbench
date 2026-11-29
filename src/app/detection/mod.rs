@@ -441,10 +441,7 @@ impl Bridge {
     }
 
     fn checking_guitar(&self) -> bool {
-        self.queued.is_some()
-            || self
-                .running
-                .is_some_and(|kind| kind != JobKind::PollLinuxGuitar)
+        self.queued.is_some() || self.running.is_some_and(|kind| !kind.is_linux_poll())
     }
 
     fn can_refresh(&self) -> bool {
@@ -458,6 +455,16 @@ impl Bridge {
                 || !matches!(self.guitar, Some((_, GuitarIdentity::Verified(_)))))
     }
 
+    fn linux_poll_kind(&self) -> JobKind {
+        if !self.guitar_verification_uncertain
+            && matches!(self.guitar, Some((_, GuitarIdentity::Verified(_))))
+        {
+            JobKind::PollLinuxBinding
+        } else {
+            JobKind::PollLinuxGuitar
+        }
+    }
+
     fn complete_linux_poll(
         &mut self,
         job: &Job,
@@ -467,7 +474,8 @@ impl Bridge {
     ) {
         if !self.running_guitar_invalidated {
             match &outcome {
-                Outcome::Finished {
+                Outcome::BindingObserved
+                | Outcome::Finished {
                     guitar: Guitar::Verified(_),
                     ..
                 } => {
@@ -481,9 +489,7 @@ impl Bridge {
                     self.linux_guitar_watch
                         .schedule(Some(now + LINUX_GUITAR_ABSENT_INTERVAL));
                 }
-                Outcome::Deferred | Outcome::OtherProcessBusy
-                    if job.kind == JobKind::PollLinuxGuitar =>
-                {
+                Outcome::Deferred | Outcome::OtherProcessBusy if job.kind.is_linux_poll() => {
                     self.running = None;
                     self.linux_guitar_watch
                         .schedule(Some(now + LINUX_GUITAR_ABSENT_INTERVAL));
@@ -514,6 +520,10 @@ impl Bridge {
             }
         }
         match outcome {
+            Outcome::BindingObserved => {
+                self.running = None;
+                self.waiting_for_other_process = false;
+            }
             Outcome::Notices(_) | Outcome::ListenerCleanupFailed => {
                 unreachable!("listener results have their own dispatch")
             }
@@ -997,7 +1007,7 @@ impl DetectionService {
                         bridge.status = "PODxt Live USB identity unverified".into();
                     }
                 } else if let Some(worker) = &mut self.worker
-                    && matches!(worker.job.kind, JobKind::Listen | JobKind::PollLinuxGuitar)
+                    && (worker.job.kind == JobKind::Listen || worker.job.kind.is_linux_poll())
                 {
                     worker.revoke_observation();
                 }
@@ -1222,18 +1232,18 @@ impl DetectionService {
                 .is_some_and(|attachment| {
                     attachment.key == worker.job.attachment && attachment.open_candidate
                 });
-            let ambiguous_bridge =
-                matches!(worker.job.kind, JobKind::Listen | JobKind::PollLinuxGuitar)
-                    && self
-                        .attachments
-                        .values()
-                        .filter(|attachment| attachment.bridge.is_some())
-                        .count()
-                        != 1;
+            let ambiguous_bridge = (worker.job.kind == JobKind::Listen
+                || worker.job.kind.is_linux_poll())
+                && self
+                    .attachments
+                    .values()
+                    .filter(|attachment| attachment.bridge.is_some())
+                    .count()
+                    != 1;
             if ambiguous_bridge
                 || !same_attachment
                     && (worker.job.attachment.registry_id.is_some()
-                        || matches!(worker.job.kind, JobKind::Listen | JobKind::PollLinuxGuitar))
+                        || (worker.job.kind == JobKind::Listen || worker.job.kind.is_linux_poll()))
             {
                 if let Some(attachment) = self.attachments.get_mut(&worker.job.attachment.path)
                     && attachment.key == worker.job.attachment
@@ -1596,7 +1606,7 @@ impl DetectionService {
                         guitar: Guitar::Silent | Guitar::Incomplete,
                         ..
                     }
-                ) || job.kind == JobKind::PollLinuxGuitar
+                ) || job.kind.is_linux_poll()
                     && matches!(&outcome, Outcome::Deferred | Outcome::OtherProcessBusy);
                 if retrying && !bridge.running_guitar_invalidated {
                     diagnostics::reason(
@@ -1706,7 +1716,7 @@ impl DetectionService {
             }
             _ => {}
         }
-        if job.kind == JobKind::PollLinuxGuitar
+        if job.kind.is_linux_poll()
             && (revoked
                 || quitting
                 || !self
@@ -2036,7 +2046,11 @@ impl DetectionService {
                 .deadline()
                 .is_some_and(|deadline| now >= deadline) =>
             {
-                JobKind::PollLinuxGuitar
+                if key.registry_id.is_none() {
+                    bridge.linux_poll_kind()
+                } else {
+                    JobKind::PollLinuxGuitar
+                }
             }
             None => return,
         };
@@ -2063,10 +2077,16 @@ impl DetectionService {
         let cause = cause.cloned();
         let worker_trace = trace.clone();
         let trace_job = job.clone();
+        let timed = kind.is_linux_poll() && key.registry_id.is_none();
+        let operation = if timed {
+            Operation::TimedCheck
+        } else {
+            Operation::Identity
+        };
         let submitted = bridge.companion.submit(
             &key,
             None,
-            Operation::Identity,
+            operation,
             Arc::default(),
             move |rig, stop, cancelled| {
                 VerificationCause::record_presence(cause.as_ref(), &worker_trace, &trace_job);
@@ -2115,7 +2135,8 @@ impl DetectionService {
                     companion.retire_guitar_after_identity();
                 }
                 Completed {
-                    cleanup_failed: linux_guitar_watch::needs_cleanup(&outcome),
+                    cleanup_failed: kind != JobKind::PollLinuxBinding
+                        && linux_guitar_watch::needs_cleanup(&outcome),
                     result: outcome,
                     retired_diagnostic: false,
                 }
@@ -2127,6 +2148,20 @@ impl DetectionService {
                 bridge.running = Some(kind);
                 bridge.trace_cause = None;
                 bridge.companion_identity = Some((job, trace, result));
+            }
+            Ok(None) if timed => {
+                diagnostics::reason(
+                    &trace,
+                    &job,
+                    ConnectionOutcome::Busy,
+                    ConnectionReason::TimedCheck,
+                );
+                let interval = if kind == JobKind::PollLinuxBinding {
+                    LINUX_GUITAR_PRESENT_INTERVAL
+                } else {
+                    LINUX_GUITAR_ABSENT_INTERVAL
+                };
+                bridge.linux_guitar_watch.schedule(Some(now + interval));
             }
             Ok(None) => {}
             Err(_) => {
@@ -2191,10 +2226,10 @@ impl DetectionService {
         #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
         let watch = watch.cloned();
         let queued = queued.or_else(|| {
-            let (attachment, _) = passive?;
+            let (attachment, bridge) = passive?;
             (now >= poll_deadline?).then(|| Job {
                 attachment: attachment.key.clone(),
-                kind: JobKind::PollLinuxGuitar,
+                kind: bridge.linux_poll_kind(),
             })
         });
         #[cfg(test)]

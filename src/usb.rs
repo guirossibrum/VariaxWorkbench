@@ -11,6 +11,7 @@ use crate::{
 };
 use line6_devices::device_lock::DeviceLock;
 use line6_devices::family::variax::transport::VARIAX_VIA_PODXT_LIVE as USB;
+use line6_devices::session::{Boundary, Stage, observe_boundary};
 use line6_devices::transport::usb::UsbInterfaceLink;
 use std::{
     collections::VecDeque,
@@ -275,20 +276,25 @@ impl IdentityTransport for Session {
     fn detach_if_active(&mut self) -> Result<(), IdentityFailure> {
         match self.handle.kernel_driver_active(USB.interface) {
             Ok(false) => Ok(()),
-            Ok(true) => self
-                .handle
-                .detach_kernel_driver(USB.interface)
-                .map_err(|_| IdentityFailure::DetachFailed)
-                .inspect(|_| self.detached = true),
+            Ok(true) => observe_boundary(
+                self.route_class(),
+                Stage::Boundary(Boundary::UsbDriverDetach),
+                || self.handle.detach_kernel_driver(USB.interface),
+            )
+            .map_err(|_| IdentityFailure::DetachFailed)
+            .inspect(|_| self.detached = true),
             Err(_) => Err(IdentityFailure::DetachFailed),
         }
     }
 
     fn claim_interface(&mut self) -> Result<(), IdentityFailure> {
-        self.handle
-            .claim_interface(USB.interface)
-            .map_err(|_| IdentityFailure::ClaimFailed)
-            .inspect(|_| self.claimed = true)
+        observe_boundary(
+            self.route_class(),
+            Stage::Boundary(Boundary::UsbClaim),
+            || self.handle.claim_interface(USB.interface),
+        )
+        .map_err(|_| IdentityFailure::ClaimFailed)
+        .inspect(|_| self.claimed = true)
     }
 
     fn set_alternate(&mut self) -> Result<(), IdentityFailure> {
@@ -343,7 +349,11 @@ impl IdentityTransport for Session {
         if !self.claimed {
             return Ok(());
         }
-        match self.handle.release_interface(USB.interface) {
+        match observe_boundary(
+            self.route_class(),
+            Stage::Boundary(Boundary::UsbInterfaceRelease),
+            || self.handle.release_interface(USB.interface),
+        ) {
             Ok(()) => {
                 self.claimed = false;
                 Ok(())

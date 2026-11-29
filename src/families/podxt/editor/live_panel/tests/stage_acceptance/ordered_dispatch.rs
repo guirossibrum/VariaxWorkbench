@@ -748,18 +748,15 @@ fn paired_linux_startup_and_due_guitar_watch_preserve_clean_normal_sidebar_round
             .iter()
             .find(|entry| entry.family.info().id == "variax")
     }
-    loop {
+    while app.podxt().live.playing_channel() != Some(a) {
         render_stage(&ctx, &mut app, vec![]);
-        if guitar(&app).is_some_and(|entry| entry.has_session_library()) {
-            break;
-        }
         assert!(
-            app.podxt().live.worker.is_none(),
-            "POD bank started before the guitar sweep"
+            guitar(&app).is_none_or(|entry| !entry.has_session_library()),
+            "the guitar swept during the initial POD tone read"
         );
         assert!(
             Instant::now() < deadline,
-            "initial guitar sweep did not complete"
+            "startup current tone did not finish"
         );
         std::thread::yield_now();
     }
@@ -784,9 +781,8 @@ fn paired_linux_startup_and_due_guitar_watch_preserve_clean_normal_sidebar_round
     script.extend(cached_recall::fast_requests(a, b));
     script.extend(cached_recall::fast_requests(b, a));
     let receiver = RetainedReceiver::start_with_idle(panel, script, None, move || {
-        let ran = watch.poll(Instant::now(), || detection::SimulatedOutcome::Finished {
-            pod_firmware: None,
-            guitar: detection::SimulatedGuitar::Verified("3.10"),
+        let ran = watch.poll(Instant::now(), || {
+            detection::SimulatedOutcome::BindingObserved
         })?;
         if ran {
             checked.send(()).unwrap();
@@ -799,6 +795,14 @@ fn paired_linux_startup_and_due_guitar_watch_preserve_clean_normal_sidebar_round
         assert!(
             Instant::now() < deadline,
             "the paired POD bank did not complete"
+        );
+        render_stage(&ctx, &mut app, vec![]);
+        std::thread::yield_now();
+    }
+    while !guitar(&app).is_some_and(|entry| entry.has_session_library()) {
+        assert!(
+            Instant::now() < deadline,
+            "the deferred guitar sweep did not finish"
         );
         render_stage(&ctx, &mut app, vec![]);
         std::thread::yield_now();
@@ -1151,13 +1155,23 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
             assert!(companion.is_current(&old_guitar));
             let after_round_trip = receiver.wire_writes.load(Ordering::Acquire);
 
-            // A quiet identity withdraws control proof without claiming a detach.
+            // A requested check may yield Follow and withdraw control proof
+            // without claiming a detach. A routine check leaves Follow running.
             app.connections.dismiss();
             presence.guitar_verified.set(false);
-            app.detection
-                .as_mut()
-                .unwrap()
-                .make_linux_guitar_poll_due(&parent);
+            if registry_id.is_none() {
+                assert!(
+                    app.detection
+                        .as_mut()
+                        .unwrap()
+                        .queue_guitar_refresh(&parent, false)
+                );
+            } else {
+                app.detection
+                    .as_mut()
+                    .unwrap()
+                    .make_linux_guitar_poll_due(&parent);
+            }
             let deadline = Instant::now() + WAIT;
             loop {
                 assert!(Instant::now() < deadline, "the old guitar remained live");
@@ -1174,8 +1188,9 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
                     .as_ref()
                     .unwrap();
                 assert_eq!(tab.device.key, old_guitar);
-                if tab.verified_attachment().is_none() && !companion.is_current(&old_guitar) {
-                    assert_eq!(tab.device.support, DeviceSupport::PresenceUncertain);
+                if tab.device.support == DeviceSupport::PresenceUncertain {
+                    assert!(tab.verified_attachment().is_none());
+                    assert!(!companion.is_current(&old_guitar));
                     break;
                 }
                 std::thread::yield_now();
@@ -1203,7 +1218,17 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
                 app.next_detection = Instant::now();
                 let screen = stage_frame(&ctx, &mut app);
                 assert!(!screen.contains("Device connections"), "{screen}");
-                if companion.fixture_writes() == expected && !companion.is_current(&old_guitar) {
+                let unverified = app.tabs.entries.iter().any(|entry| {
+                    entry.device.as_ref().is_some_and(|tab| {
+                        tab.device.key == old_guitar
+                            && tab.device.support == DeviceSupport::PresenceUncertain
+                            && tab.verified_attachment().is_none()
+                    })
+                });
+                if companion.fixture_writes() == expected
+                    && !companion.is_current(&old_guitar)
+                    && unverified
+                {
                     break;
                 }
                 std::thread::yield_now();

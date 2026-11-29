@@ -2320,6 +2320,7 @@ struct FakeSync {
     gain: u8,
     update: Option<tabs::SyncUpdate>,
     complete_library: bool,
+    busy: bool,
 }
 
 struct SyncEditor {
@@ -2354,8 +2355,14 @@ impl FamilyTab for SyncEditor {
     }
     fn save_copy(&mut self, _: &egui::Context, _: &mut EditorServices<'_>) {}
 
+    fn busy(&self) -> bool {
+        self.state.borrow().busy
+    }
+
     fn connection_sync_admission(&self, consent: bool) -> tabs::SyncAdmission {
-        if self.consent && !consent {
+        if self.busy() {
+            tabs::SyncAdmission::Busy
+        } else if self.consent && !consent {
             tabs::SyncAdmission::Consent("Temporarily switch presets?")
         } else {
             tabs::SyncAdmission::Ready(self.total)
@@ -2398,8 +2405,15 @@ impl FamilyTab for SyncEditor {
 
 #[cfg(feature = "usb")]
 #[test]
-fn paired_startup_defers_variax_follow_until_the_pod_bank_finishes() {
+fn paired_startup_defers_the_variax_sweep_and_follow_until_pod_checked_release() {
+    use tabs::SyncUpdate::{Finished, Reading};
+    use variax_workbench::session_log::{SessionLog, Severity};
+
     let (ctx, mut app, source) = fixture();
+    let folder = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(folder.path().into()), Severity::Trace);
+    app.session_log_panel.use_log(log.clone());
     app.startup_connection = true;
     source.usb(true, false);
     tick(&ctx, &mut app);
@@ -2407,7 +2421,10 @@ fn paired_startup_defers_variax_follow_until_the_pod_bank_finishes() {
     source.guitar(relay);
     app.next_detection = Instant::now();
     app.poll_detection(&ctx);
-    let pod = Rc::new(RefCell::new(FakeSync::default()));
+    let pod = Rc::new(RefCell::new(FakeSync {
+        busy: true,
+        ..Default::default()
+    }));
     let guitar = Rc::new(RefCell::new(FakeSync::default()));
     for (entry, (state, count)) in app
         .tabs
@@ -2423,21 +2440,67 @@ fn paired_startup_defers_variax_follow_until_the_pod_bank_finishes() {
     }
     let deferred = |app: &Workbench| entries(app)[1].2.defer_variax_follow;
 
-    frame(&ctx, &mut app, vec![]);
-    assert_eq!(guitar.borrow().starts, 1);
+    // The POD initial tone holds the rig before Model Sync can start.
+    let connecting = frame(&ctx, &mut app, vec![]);
+    assert_eq!(guitar.borrow().starts, 0);
     assert_eq!(pod.borrow().starts, 0);
+    assert!(has_label(
+        &connecting.shapes,
+        "Waiting to sync · the PODxt Live connection"
+    ));
+    assert!(!has_label(&connecting.shapes, "Sync failed"));
     assert!(deferred(&app));
 
-    guitar.borrow_mut().update = Some(tabs::SyncUpdate::Finished(Ok(())));
-    frame(&ctx, &mut app, vec![]);
+    pod.borrow_mut().busy = false;
     frame(&ctx, &mut app, vec![]);
     assert_eq!(pod.borrow().starts, 1);
+    pod.borrow_mut().update = Some(Reading(128));
+    let downloading = frame(&ctx, &mut app, vec![]);
+    assert!(!has_label(&downloading.shapes, "Sync failed"));
+    assert_eq!(
+        guitar.borrow().starts,
+        0,
+        "last slot is not checked release"
+    );
     assert!(deferred(&app));
 
-    pod.borrow_mut().update = Some(tabs::SyncUpdate::Finished(Ok(())));
+    pod.borrow_mut().update = Some(Finished(Ok(())));
+    frame(&ctx, &mut app, vec![]);
+    frame(&ctx, &mut app, vec![]);
+    assert_eq!(guitar.borrow().starts, 1);
+    assert!(deferred(&app));
+
+    guitar.borrow_mut().update = Some(Finished(Ok(())));
     frame(&ctx, &mut app, vec![]);
     frame(&ctx, &mut app, vec![]);
     assert!(!deferred(&app));
+
+    drop(guard);
+    let records = connection_records(&fs::read_to_string(log.status().path.unwrap()).unwrap());
+    let locate = |endpoint, stage, outcome| {
+        records
+            .iter()
+            .position(|record| {
+                record["endpoint"] == endpoint
+                    && record["stage"] == stage
+                    && record["outcome"] == outcome
+            })
+            .expect("expected connection record")
+    };
+    let waiting = locate("variax", "preflight", "busy");
+    let pod_finished = locate("podxt", "sweep", "fresh_library");
+    let guitar_started = locate("variax", "sweep", "started");
+    assert!(waiting < pod_finished && pod_finished < guitar_started);
+    assert_eq!(records[waiting]["reason"], "route_busy");
+    assert_eq!(
+        records[guitar_started]["route"],
+        "linux_variax_via_podxt_usb"
+    );
+    assert!(!records.iter().any(|record| {
+        ["failed", "cancelled"]
+            .iter()
+            .any(|outcome| record["outcome"] == *outcome)
+    }));
 }
 
 #[test]
@@ -3237,6 +3300,283 @@ fn retry_verifying_the_first_guitar_after_startup_closes_downloads_automatically
     assert!(!has_label(&completed.shapes, "Download"));
     assert_eq!(app.tabs.active, pod_tab);
     assert_eq!(pod.borrow().starts, 1);
+}
+
+#[cfg(all(feature = "usb", target_os = "linux"))]
+#[test]
+fn manual_guitar_retry_waits_for_a_timed_checks_checked_release() {
+    use super::super::detection::variax_companion::{Completed, Operation as Mode};
+    use line6_devices::{
+        device_lock::FollowDeviceLock,
+        session::{Boundary, RouteClass, Stage, observe_boundary},
+    };
+    use std::sync::{Arc, mpsc};
+    use variax_workbench::session_log::{Endpoint, Operation, SessionLog, Severity};
+
+    const CHILD: &str = "VARIAX_TEST_RETRY_BEHIND_CHECK";
+    const WAIT: Duration = Duration::from_secs(5);
+    let Some(runtime) = std::env::var_os(CHILD) else {
+        let runtime = tempfile::tempdir().unwrap();
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let exact =
+            format!("{module}::manual_guitar_retry_waits_for_a_timed_checks_checked_release");
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &exact])
+            .env(CHILD, runtime.path())
+            .env("XDG_RUNTIME_DIR", runtime.path())
+            .output()
+            .unwrap();
+        assert!(
+            child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+            "{}\n{}",
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr)
+        );
+        return;
+    };
+    assert_eq!(Some(runtime.clone()), std::env::var_os("XDG_RUNTIME_DIR"));
+    let (log, guard) = SessionLog::open_lossless_for_test(
+        Some(PathBuf::from(runtime).join("trace")),
+        Severity::Trace,
+    );
+    let StartupRig {
+        ctx,
+        mut app,
+        pod,
+        guitar,
+        ..
+    } = startup_rig_with_log(Some(log.clone()));
+    pod.borrow_mut().update = Some(tabs::SyncUpdate::Finished(Ok(())));
+    frame(&ctx, &mut app, vec![]);
+    frame(&ctx, &mut app, vec![]);
+    guitar.borrow_mut().update = Some(tabs::SyncUpdate::Finished(
+        Err("Fixture read failed".into()),
+    ));
+    assert!(has_label(&frame(&ctx, &mut app, vec![]).shapes, "Retry"));
+
+    let (_, guitar_tab, guitar_device) = entries(&app)[1];
+    let parent = guitar_device.device.key.attachment.clone();
+    let index = app.tabs.index(guitar_tab).unwrap();
+    let entry = &mut app.tabs.entries[index];
+    entry.editor = entry
+        .family
+        .open(&app.defaults, tabs::TabSource::New)
+        .unwrap();
+    enable_frame_guitar_reader(&ctx);
+    let companion = app
+        .detection
+        .as_ref()
+        .unwrap()
+        .variax_companion_for_test(&parent);
+    let lease = FollowDeviceLock::acquire_passive().unwrap();
+    let trace = Operation::with_log(&log, Endpoint::Variax);
+    let trace_id = serde_json::to_value(trace.id()).unwrap();
+
+    let deadline = Instant::now() + WAIT;
+    std::thread::scope(|scope| {
+        let worker =
+            scope.spawn(|| companion.serve(&parent, lease.rig(), &|| Instant::now() >= deadline));
+        while !companion.owns(&parent) {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        let (ready, started) = mpsc::channel();
+        let (allow_release, release) = mpsc::channel();
+        let timed = companion
+            .submit(
+                &parent,
+                None,
+                Mode::TimedCheck,
+                Arc::default(),
+                move |_, _, stop| {
+                    trace.observe_device(|| {
+                        let result: Result<(), String> = observe_boundary(
+                            RouteClass::LinuxVariaxViaPodxtUsb,
+                            Stage::Boundary(Boundary::UsbDriverAttach),
+                            || {
+                                ready.send(()).unwrap();
+                                release.recv_timeout(WAIT).unwrap();
+                                assert!(
+                                    !stop(),
+                                    "Retry cancelled the check instead of waiting for release"
+                                );
+                                Ok(())
+                            },
+                        );
+                        result.unwrap();
+                    });
+                    Completed {
+                        result: (),
+                        cleanup_failed: false,
+                        retired_diagnostic: false,
+                    }
+                },
+            )
+            .unwrap()
+            .unwrap();
+        started.recv_timeout(WAIT).unwrap();
+
+        let attachment = app
+            .connection_inventory
+            .attachment_for_test("8-2.1", "variax");
+        app.connection_sync_action(connections::Action::Retry(attachment), &ctx);
+        let queued = frame(&ctx, &mut app, vec![]);
+        assert!(has_label(
+            &queued.shapes,
+            "Waiting to sync · the PODxt Live connection"
+        ));
+        assert!(!has_label(&queued.shapes, "Sync failed"));
+        assert!(companion.fixture_sweeps().is_empty());
+
+        allow_release.send(()).unwrap();
+        timed.recv_timeout(WAIT).unwrap();
+        finish_frame_guitar_download(&ctx, &mut app);
+        assert!(app.connections.is_complete(attachment));
+        assert_eq!(companion.fixture_sweeps(), [(1, 61, 12)]);
+        companion.stop();
+        worker.join().unwrap().unwrap();
+    });
+
+    drop(guard);
+    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let records: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let retry = records
+        .iter()
+        .position(|record| {
+            record["action"]["id"] == "retry_download" && record["disposition"] == "queued"
+        })
+        .unwrap();
+    let release = records
+        .iter()
+        .position(|record| {
+            record["operation"] == trace_id
+                && record["observation"]["boundary"] == "UsbDriverAttach"
+                && record["observation"]["outcome"] == "Succeeded"
+        })
+        .unwrap();
+    let identity = records
+        .iter()
+        .position(|record| {
+            record["observation"]["request"] == "VariaxIdentity"
+                && record["observation"]["outcome"] == "Sent"
+        })
+        .unwrap();
+    assert!(retry < release && release < identity);
+    assert!(
+        records[identity..]
+            .iter()
+            .any(|record| record["outcome"] == "fresh_library" && record["endpoint"] == "variax")
+    );
+}
+
+#[cfg(feature = "usb")]
+#[test]
+fn verified_binding_does_not_replace_guitar_proof_lost_by_follow() {
+    use super::super::detection::SimulatedJobKind::{PollLinuxBinding, PollLinuxGuitar};
+    use super::super::tabs::DeviceEvent;
+    use line6_devices::family::variax::FollowIdentityMiss;
+    use variax_workbench::session_log::{Endpoint, SessionLog, Severity};
+
+    let folder = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(folder.path().into()), Severity::Trace);
+    let StartupRig {
+        ctx,
+        mut app,
+        source,
+        pod,
+        guitar,
+    } = startup_rig_with_log(Some(log.clone()));
+    pod.borrow_mut().update = Some(tabs::SyncUpdate::Finished(Ok(())));
+    frame(&ctx, &mut app, vec![]);
+    frame(&ctx, &mut app, vec![]);
+    guitar.borrow_mut().update = Some(tabs::SyncUpdate::Finished(Err(
+        "Stale guitar download".into()
+    )));
+    let failed = frame(&ctx, &mut app, vec![]);
+    assert!(has_label(&failed.shapes, "Sync failed"));
+
+    let (_, tab, device) = entries(&app)[1];
+    let key = device.device.key.clone();
+    let parent = key.attachment.clone();
+    let due = |app: &mut Workbench| {
+        app.detection
+            .as_mut()
+            .unwrap()
+            .make_linux_guitar_poll_due(&parent);
+        tick(&ctx, app);
+    };
+    source
+        .0
+        .borrow_mut()
+        .results
+        .insert(parent.clone(), SimulatedOutcome::BindingObserved);
+    due(&mut app);
+    assert_eq!(
+        source.0.borrow().completed.last().unwrap().kind,
+        PollLinuxBinding
+    );
+    assert!(entries(&app)[1].2.verified_attachment().is_some());
+
+    // A real Follow worker reports this only after its identity attempt
+    // and checked release have finished. The binding can still be healthy.
+    let trace = variax_workbench::session_log::Operation::with_log(&log, Endpoint::Variax);
+    app.apply_device_event(
+        tab,
+        DeviceEvent::FollowIdentityMiss(key.clone(), FollowIdentityMiss::Silent, trace),
+    );
+    let lost = frame(&ctx, &mut app, vec![]);
+    assert!(has_label(&lost.shapes, "Connection temporarily unverified"));
+    assert!(!has_label(&lost.shapes, "Sync failed"));
+    assert!(entries(&app)[1].2.verified_attachment().is_none());
+
+    source.guitar(parent.clone());
+    due(&mut app);
+    assert_eq!(
+        source.0.borrow().completed.last().unwrap().kind,
+        PollLinuxGuitar
+    );
+    let restored = frame(&ctx, &mut app, vec![]);
+    assert_eq!(entries(&app)[1].2.device.key, key);
+    assert!(entries(&app)[1].2.verified_attachment().is_some());
+    assert!(!has_label(
+        &restored.shapes,
+        "Connection temporarily unverified"
+    ));
+    assert!(!has_label(&restored.shapes, "Sync failed"));
+    assert!(!has_label(&restored.shapes, "Stale guitar download"));
+    assert_eq!(guitar.borrow().starts, 1);
+
+    drop(guard);
+    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let records = connection_records(&text);
+    let binding = records
+        .iter()
+        .position(|r| {
+            r["stage"] == "verification"
+                && r["reason"] == "timed_check"
+                && r["outcome"] == "observed"
+        })
+        .unwrap();
+    let loss = records
+        .iter()
+        .position(|r| r["stage"] == "follow" && r["reason"] == "identity_silent")
+        .unwrap();
+    let recovery = records
+        .iter()
+        .enumerate()
+        .skip(loss + 1)
+        .find(|(_, r)| {
+            r["stage"] == "verification" && r["endpoint"] == "variax" && r["outcome"] == "verified"
+        })
+        .unwrap()
+        .0;
+    assert!(binding < loss && loss < recovery);
+    assert_eq!(records[binding]["route"], "linux_variax_via_podxt_usb");
+    assert!(!text.contains("Stale guitar download"));
 }
 
 #[cfg(feature = "usb")]

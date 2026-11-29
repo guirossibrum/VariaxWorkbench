@@ -65,7 +65,8 @@ impl LinuxGuitarWatch {
         let outcome = identify();
         let healthy = matches!(
             &outcome,
-            Outcome::Deferred
+            Outcome::BindingObserved
+                | Outcome::Deferred
                 | Outcome::OtherProcessBusy
                 | Outcome::Finished {
                     guitar: Guitar::Verified(_) | Guitar::Silent | Guitar::Incomplete,

@@ -1222,11 +1222,9 @@ fn verified_scan_and_notice_keep_the_immediate_operation_across_scheduling() {
         pod_firmware: None,
         guitar: Guitar::Silent,
     }));
-    detector
-        .bridge_mut(&key)
-        .unwrap()
-        .linux_guitar_watch
-        .schedule(Some(now));
+    let bridge = detector.bridge_mut(&key).unwrap();
+    bridge.mark_guitar_uncertain();
+    bridge.linux_guitar_watch.schedule(Some(now));
     detector.start_queued(now);
     assert_eq!(
         detector.worker.as_ref().unwrap().job.kind,

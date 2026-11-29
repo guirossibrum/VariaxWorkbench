@@ -36,7 +36,7 @@ pub(super) fn reason(
 }
 
 pub(super) fn started(trace: &Operation, job: &Job) {
-    if job.kind == JobKind::PollLinuxGuitar {
+    if job.kind.is_linux_poll() {
         reason(
             trace,
             job,
@@ -113,6 +113,7 @@ pub(super) fn result(
         }
         other => {
             let (outcome, reason) = match other {
+                Outcome::BindingObserved => (Status::Observed, Some(Reason::TimedCheck)),
                 Outcome::Deferred | Outcome::OtherProcessBusy => {
                     (Status::Busy, Some(Reason::RouteBusy))
                 }
@@ -138,6 +139,9 @@ pub(super) fn result(
         Guitar::Silent => (Status::Unverified, Some(Reason::IdentitySilent)),
         Guitar::Unverified(_) => (Status::Unverified, Some(Reason::UnsupportedIdentity)),
         Guitar::Incomplete => (Status::Incomplete, Some(Reason::IdentityIncomplete)),
+        Guitar::DriverUnbound(_) if job.kind == JobKind::PollLinuxBinding => {
+            (Status::Unavailable, None)
+        }
         Guitar::DriverUnbound(_) | Guitar::CleanupFailed => {
             (Status::CleanupFailed, Some(Reason::CleanupFailed))
         }

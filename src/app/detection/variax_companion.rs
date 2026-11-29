@@ -8,12 +8,13 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::editor) enum Operation {
     Identity,
+    TimedCheck,
     Follow,
     Sweep,
 }
@@ -55,6 +56,7 @@ struct State {
     stopping: bool,
     failed: bool,
     active: Option<Active>,
+    last_guitar_release: Option<Instant>,
     queue: VecDeque<Job>,
 }
 
@@ -172,9 +174,12 @@ impl Dispatch {
     fn cancel_identity_inner(state: &mut State) {
         state
             .queue
-            .retain(|job| job.operation != Operation::Identity);
+            .retain(|job| !matches!(job.operation, Operation::Identity | Operation::TimedCheck));
         if let Some(active) = &state.active
-            && active.operation == Operation::Identity
+            && matches!(
+                active.operation,
+                Operation::Identity | Operation::TimedCheck
+            )
         {
             active.stop.store(true, Ordering::Release);
         }
@@ -216,6 +221,18 @@ impl Dispatch {
         {
             return Err("The verified guitar attachment changed.".into());
         }
+        // A routine Linux check must not take interface 1 away from a
+        // listener or a sweep. Leave the existing polling interval after
+        // release so the next Follow admission does not race a due check.
+        if operation == Operation::TimedCheck
+            && (state.active.is_some()
+                || !state.queue.is_empty()
+                || state.last_guitar_release.is_some_and(|released| {
+                    released.elapsed() < super::LINUX_GUITAR_ABSENT_INTERVAL
+                }))
+        {
+            return Ok(None);
+        }
         let active = state.active.as_ref();
         if operation == Operation::Identity
             && (active.is_some_and(|job| job.operation != Operation::Follow)
@@ -225,8 +242,15 @@ impl Dispatch {
         {
             return Ok(None);
         }
+        if matches!(operation, Operation::Follow | Operation::Sweep) {
+            // Drop an idle check that has not opened the route. An active
+            // check keeps the link until it has finished checked release.
+            state
+                .queue
+                .retain(|job| job.operation != Operation::TimedCheck);
+        }
         if matches!(operation, Operation::Sweep | Operation::Identity)
-            && let Some(active) = active
+            && let Some(active) = &state.active
             && active.operation == Operation::Follow
         {
             active.stop.store(true, Ordering::Release);
@@ -360,6 +384,9 @@ impl Dispatch {
             let publication = (job.run)(rig, &job.stop, &should_stop);
             state = self.state.lock().expect("Variax companion");
             state.active = None;
+            if matches!(job.operation, Operation::Follow | Operation::Sweep) {
+                state.last_guitar_release = Some(Instant::now());
+            }
             state.failed |= publication.cleanup_failed;
 
             let still_current = job
@@ -503,6 +530,23 @@ mod tests {
                 .unwrap();
             started.recv_timeout(WAIT).unwrap();
 
+            let defer_timed = || {
+                assert!(
+                    companion
+                        .submit::<()>(
+                            &parent,
+                            None,
+                            Operation::TimedCheck,
+                            Arc::default(),
+                            |_, _, _| panic!("busy route must not run timed identity"),
+                        )
+                        .unwrap()
+                        .is_none()
+                );
+            };
+            defer_timed();
+            assert!(!follow_released.load(Ordering::Acquire));
+
             let identity_released = Arc::clone(&follow_released);
             let identity = companion
                 .submit(
@@ -542,6 +586,7 @@ mod tests {
                 .unwrap()
                 .unwrap();
             sweep.recv_timeout(WAIT).unwrap();
+            defer_timed(); // The sweep just returned the interface.
 
             let (ready, started) = mpsc::channel();
             let retiring = companion
@@ -565,6 +610,8 @@ mod tests {
                 .unwrap()
                 .unwrap();
             started.recv_timeout(WAIT).unwrap();
+            defer_timed(); // The next sweep has opened but not released it.
+
             companion.observe_presence(Notice::Disconnected);
             companion.register(Some(guitar.clone()));
             assert_eq!(retiring.recv_timeout(WAIT).unwrap(), "restore diagnostic");

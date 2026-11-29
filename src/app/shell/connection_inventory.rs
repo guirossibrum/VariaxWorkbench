@@ -27,6 +27,7 @@ struct Row {
     sync: Sync,
     trace: Option<Operation>,
     attempts: u32,
+    waiting_for_podxt: bool,
 }
 
 #[derive(Default)]
@@ -131,7 +132,7 @@ impl Workbench {
             if let Some(tab) = &mut entry.device {
                 let key = &tab.device.key;
                 tab.defer_variax_follow = key.podxt_upstream().is_some_and(|parent| {
-                    relay == Some(&parent.attachment)
+                    (relay == Some(&parent.attachment) || linux_relay(&parent))
                         && (waiting(&parent).is_some_and(|row| row.startup)
                             || waiting(key).is_some_and(|row| row.auto_variax))
                 });
@@ -141,16 +142,23 @@ impl Workbench {
 
     pub(super) fn poll_connection_sync(&mut self, ctx: &egui::Context) {
         let allow_start = !self.has_prompt() && !self.permit_close;
-        // A paired startup finishes the Variax sweep before the PODxt
-        // bank establishes ordered receive coverage. Late arrivals keep a
-        // bank already in progress ahead of their sweep.
+        // Linux starts the PODxt bank first so its initial foreground tone
+        // read cannot retire the companion during the guitar download.
+        // Keep the existing ordering for paired macOS startup.
         let relays_syncing: BTreeSet<_> = self
             .connection_inventory
             .rows
             .values()
-            .filter(|row| matches!(row.sync, Sync::Pending | Sync::Running(_)))
+            .filter(|row| matches!(row.sync, Sync::Pending | Sync::Approved | Sync::Running(_)))
             .filter_map(|row| row.current.as_ref())
-            .filter(|key| key.family_id == "podxt" && self.verified_connection_tab(key).is_some())
+            .filter(|key| {
+                key.family_id == "podxt"
+                    && (linux_relay(key) || self.verified_connection_tab(key).is_some())
+            })
+            .chain(self.tabs.entries.iter().filter_map(|entry| {
+                let key = &entry.device.as_ref()?.device.key;
+                (key.family_id == "podxt" && linux_relay(key) && entry.editor.busy()).then_some(key)
+            }))
             .cloned()
             .collect();
         let paired_relay = self
@@ -170,7 +178,8 @@ impl Workbench {
             .filter(|key| self.verified_connection_tab(key).is_some())
             .filter_map(DeviceKey::podxt_upstream)
             .filter(|parent| {
-                paired_relay == Some(&parent.attachment)
+                !linux_relay(parent)
+                    && paired_relay == Some(&parent.attachment)
                     && relays_syncing.contains(parent)
                     && self
                         .connection_inventory
@@ -273,21 +282,31 @@ impl Workbench {
             }
             let waiting_for = if sweep_first.contains(key) {
                 Some("the Variax library download")
-            } else if (row.startup || row.auto_variax)
-                && key.podxt_upstream().is_some_and(|parent| {
-                    relays_syncing.contains(&parent) && !sweep_first.contains(&parent)
-                })
-            {
+            } else if key.podxt_upstream().is_some_and(|parent| {
+                (linux_relay(&parent) || row.startup || row.auto_variax)
+                    && relays_syncing.contains(&parent)
+                    && !sweep_first.contains(&parent)
+            }) {
                 Some(PODXT_SYNC_RESOURCE)
             } else {
                 None
             };
             if let Some(resource) = waiting_for {
+                if resource == PODXT_SYNC_RESOURCE && linux_relay(key) && !row.waiting_for_podxt {
+                    trace_root.child(endpoint(key.family_id)).connection_reason(
+                        diagnostics::route(&key.attachment, endpoint(key.family_id)),
+                        ConnectionStage::Preflight,
+                        ConnectionOutcome::Busy,
+                        ConnectionReason::RouteBusy,
+                    );
+                    row.waiting_for_podxt = true;
+                }
                 self.connections
                     .waiting_for_resource(row.attachment, resource);
                 ctx.request_repaint_after(std::time::Duration::from_millis(60));
                 continue;
             }
+            row.waiting_for_podxt = false;
             let admission = entry.editor.connection_sync_admission(
                 row.startup || row.auto_variax || matches!(row.sync, Sync::Approved),
             );
@@ -659,6 +678,7 @@ impl ConnectionInventory {
                 sync: Sync::Pending,
                 trace: None,
                 attempts: 0,
+                waiting_for_podxt: false,
             });
             if row.current.as_ref() != Some(&key) {
                 row.attachment.generation += 1;
@@ -675,18 +695,17 @@ impl ConnectionInventory {
                 row.startup = startup;
                 row.auto_variax = auto_variax;
                 row.attempts = 0;
+                row.waiting_for_podxt = false;
                 row.sync = Sync::Pending;
             }
             let Some(verification) = verification else {
                 connections.presence_uncertain(row.attachment);
                 continue;
             };
-            if !matches!(verification, Verification::Verified)
-                && !matches!(row.sync, Sync::Skipped | Sync::Running(_))
-            {
+            let verified = matches!(verification, Verification::Verified);
+            if !verified && !matches!(row.sync, Sync::Skipped | Sync::Running(_)) {
                 row.sync = Sync::Pending;
             }
-            let verified = matches!(verification, Verification::Verified);
             connections.verified(row.attachment, verification);
             if verified && matches!(row.sync, Sync::Skipped) {
                 connections.skip(row.attachment, "Download skipped");
@@ -700,6 +719,10 @@ pub(super) fn device_name(device: &DetectedDevice) -> &'static str {
         "variax" => "Variax 300/600",
         _ => device.model,
     }
+}
+
+fn linux_relay(key: &DeviceKey) -> bool {
+    key.attachment.usb_location().is_some() && key.attachment.usb_registry_id().is_none()
 }
 
 fn row_key(key: &DeviceKey) -> RowKey {
