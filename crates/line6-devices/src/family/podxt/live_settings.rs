@@ -263,8 +263,8 @@ fn pedal_assignment(value: u16) -> u16 {
 /// A controller message derived from one checked additional setting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SettingMessage {
-    cc: u8,
-    value: u8,
+    pub(super) cc: u8,
+    pub(super) value: u8,
 }
 
 impl SettingMessage {

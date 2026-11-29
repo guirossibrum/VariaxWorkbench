@@ -123,8 +123,10 @@ pub fn pod_variax_link(payload: &[u8; PODXT_PAYLOAD_BYTES]) -> PodVariaxLink {
 
 fn rows() -> impl Iterator<Item = &'static PodParameter> {
     pod_parameter_table().parameters.iter().filter(|row| {
-        row.availability.as_deref() == Some("Live")
-            && !row.tone_offsets.is_empty()
+        matches!(
+            row.availability.as_deref(),
+            Some("Live" | "bass-model only")
+        ) && !row.tone_offsets.is_empty()
             && row.file_field.is_some()
     })
 }
@@ -227,11 +229,17 @@ impl PodTone {
                 .ok_or_else(|| ToneError::format("Missing PODxt model catalog."))?;
             slots.insert(slot_for(row), DecodedModel::new(model.id, true));
         }
+        let amp = pod_parameter_table()
+            .catalog
+            .iter()
+            .find(|model| model.block == "amp" && model.index == payload[32 + 12])
+            .map(|model| model.id);
         for row in rows().filter(|row| {
             matches!(
                 row.file_field,
                 Some(FileField::Enable | FileField::Parameter)
-            )
+            ) && (row.applicable_amp_ids.is_empty()
+                || amp.is_some_and(|id| row.applicable_amp_ids.contains(&id)))
         }) {
             let slot = slot_for(row);
             let model = slots.entry(slot).or_insert_with(|| {

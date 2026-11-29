@@ -38,6 +38,7 @@ pub struct PodParameter {
     applicable_amp_ids: Vec<u32>,
     pub variax_family: Option<u32>,
     tone_encoding: Option<String>,
+    live_encoding: Option<String>,
     #[serde(default)]
     live_cc: Vec<u8>,
     #[serde(default)]
@@ -231,6 +232,14 @@ impl PodParameterTable {
                 let layout = self.layout(&row.block, current_model(&row.block)?)?;
                 layout.knobs.get(&row.key)?
             }
+            key if !row.bass_cab_ids.is_empty() => {
+                let cab = current_model("cab");
+                if cab.is_some_and(|id| row.bass_cab_ids.contains(&id)) {
+                    row.bass_cab_definition.as_deref().unwrap_or(key)
+                } else {
+                    key
+                }
+            }
             key => key,
         };
         let definition = self.definitions.get(definition_key)?;
@@ -283,7 +292,8 @@ impl PodControl<'_> {
         {
             return Some(LiveTarget::Additional(setting, setting.model_index(bits)?));
         }
-        let bytes = encode_tone_field(pod_parameter_table(), self.parameter, bits, true)?;
+        let live_encoding = self.parameter.key != "GATE_THRESH";
+        let bytes = encode_tone_field(pod_parameter_table(), self.parameter, bits, live_encoding)?;
         let &(_, first) = bytes.first()?;
         match control {
             LiveControl::Basic(control) => Some(LiveTarget::Basic(
@@ -299,6 +309,50 @@ impl PodControl<'_> {
                 Some(LiveTarget::Additional(setting, value))
             }
         }
+    }
+
+    fn editor_model_selection(&self, id: u32) -> Result<u32, ToneError> {
+        let selected = if self.choices.iter().any(|(choice, _)| id == *choice) {
+            id
+        } else if pod_parameter_table().catalog.iter().any(|model| {
+            Some(model.block.as_str()) == self.parameter.catalog.as_deref() && model.id == id
+        }) {
+            // The editor's pack check substitutes these models before dispatch.
+            match self.parameter.key.as_str() {
+                "AMP_MODEL" => 0x0002_0000,
+                "CAB_MODEL" => 0x0102_0000,
+                "STOMP_MODEL" => 0x0205_0000,
+                "MOD_MODEL" => 0x0203_0004,
+                "DELAY_MODEL" => 0x0202_0002,
+                _ => return Err(ToneError::format("Model requires an installed pack")),
+            }
+        } else {
+            return Err(ToneError::format("Model is outside the PODxt Live catalog"));
+        };
+        Ok(selected)
+    }
+
+    /// Encode a parameter change using the selected model's editor domain.
+    pub fn direct_change(
+        &self,
+        bits: u32,
+    ) -> Option<line6_devices::family::podxt::controls::direct_edit::Change> {
+        use line6_devices::family::podxt::controls::direct_edit::{Change, Parameter};
+
+        let bits = if self.parameter.catalog.is_some() {
+            self.editor_model_selection(bits).ok()?
+        } else {
+            self.diagnostic_value(bits)?;
+            bits
+        };
+        let parameter = Parameter::from_cc(*self.parameter.live_cc.first()?)?;
+        let bytes = encode_tone_field(pod_parameter_table(), self.parameter, bits, true)?;
+        let value = match bytes.as_slice() {
+            [(_, byte)] => u16::from(*byte),
+            [(_, high), (_, low)] => (u16::from(*high) << 7) | u16::from(*low),
+            _ => return None,
+        };
+        Some(Change { parameter, value })
     }
 
     /// Return the value of a recognized editor field, suppressing opaque or
@@ -902,6 +956,33 @@ impl PodTone {
         Ok(())
     }
 
+    /// Change the model ID in a disconnected editor, preserving its stored PARMs.
+    /// The connected editor can obtain model defaults from its edit-buffer merge.
+    pub fn select_editor_model(
+        &mut self,
+        key: &str,
+        id: u32,
+        packs: u8,
+    ) -> Result<PodModelChange, ToneError> {
+        self.editable_table_tone()?;
+        let row = pod_parameter_table()
+            .parameter(key)
+            .filter(|row| row.catalog.is_some())
+            .ok_or_else(|| ToneError::format("Unknown model selector"))?;
+        let control = self
+            .table_control(row, packs)
+            .ok_or_else(|| ToneError::format("Model selector is unavailable"))?;
+        let selected = control.editor_model_selection(id)?;
+        if control.bits == Some(selected) {
+            return Ok(PodModelChange::default());
+        }
+        self.write_table_bits(row, None, selected)?;
+        Ok(PodModelChange {
+            affected: row.selector.into_iter().collect(),
+            ..Default::default()
+        })
+    }
+
     /// Change a named model. Values shared by meaning follow the new layout,
     /// even when the old and new models place them at different knob positions.
     pub fn set_table_model(
@@ -1086,7 +1167,12 @@ fn encode_tone_field(
 ) -> Option<Vec<(usize, u8)>> {
     let value = f32::from_bits(bits);
     let split = |raw: u16| vec![(raw >> 7) as u8, (raw & 127) as u8];
-    let bytes = match row.tone_encoding.as_deref()? {
+    let encoding = if live {
+        row.live_encoding.as_deref()?
+    } else {
+        row.tone_encoding.as_deref()?
+    };
+    let bytes = match encoding {
         "model-index" => vec![
             table
                 .catalog
@@ -1098,10 +1184,9 @@ fn encode_tone_field(
         "inverted-switch" => vec![if bits != 0 { 0 } else { 127 }],
         "integer" => vec![bits.min(127) as u8],
         "float7-nearest" => vec![((value * 127.0 + 0.5) as i32).clamp(0, 127) as u8],
-        "float14-truncate" => {
-            let raw = value * 16383.0;
-            split(((if live { raw.round() } else { raw }) as u16).min(16383))
-        }
+        "float14-nearest" => split(((value * 16383.0).round() as u16).min(16383)),
+        "float14-truncate" => split(((value * 16383.0) as u16).min(16383)),
+        "gate-db" => vec![(-value).clamp(0.0, 96.0) as u8],
         "gate-db-ranged" => {
             vec![((((value + 96.0) / 96.0) * -96.0 + 96.0) as i32).clamp(0, 127) as u8]
         }

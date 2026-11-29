@@ -152,6 +152,30 @@ lookup.
   tracking lists the corresponding axis. Its tempo tracking lists both.
   The table records the original editor's dependency across the two axes.
 
+## Direct editor gestures (#391)
+
+`L6Editor.HandleParamChange`, `L6PatchManager.ChangeParam` and
+`L6SharcToneMIDITranscoder.EncodeParamChange` send the selected parameter.
+`L6SharcToneEditor.OnParamChange` requests one edit-buffer merge after Amp,
+Stomp, Mod, Delay, Reverb and Wah model changes. Cab changes refresh the Room
+and Mic controls using the local model context. Load Amp Defaults starts
+enabled and selects CC 11. Turning the option off selects CC 12.
+
+`L6SharcToneEditor.UpdateNoteValues` recomputes both active NOTE axes locally
+after Tempo or NOTE changes. Its manual rate-edit branch clears the
+corresponding NOTE locally. `L6SharcToneEditor.Tap` measures whole
+milliseconds, omits a send on the first tap or for a tempo at or below 25
+BPM, and bounds accepted tempos to 30–240 BPM. `L6ParamLabel.EndEdit`
+commits text on Enter and discards the edit on Escape or focus loss.
+`L6Knob.UpdateFromInternalPosition` notifies on changed values while
+dragging, and `L6ControlCore.NotifyThread.NotifyLater` coalesces pending
+notifications by control.
+
+`L6SharcToneEditor.OnEQBandDragged` sends frequency then gain for each drag
+callback. Its EQ reset action writes the eight local band values and
+`L6Editor.SendEditBuffer` sends the whole tone once. The fake-link assertions
+cover those wire sequences. [CLI gestures](cli-coverage.md#podxt-session-modes-tone-recovery-and-device-check).
+
 ## Unknowns
 
 Per-model firmware companion values are unknown for the full catalog. The

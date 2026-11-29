@@ -275,6 +275,7 @@ gui_inventory! {
       ];
       workbench(W::PodxtControls) => [
         SelectStageBlock,
+        ToggleAmpDi,
       ];
       workbench(W::PodxtNewTone) => [
         NewTone,
@@ -330,6 +331,8 @@ gui_inventory! {
         RevertSelectedSlot,
         RevertStagedSlots,
         TapTempo,
+        DirectEdit,
+        ResetLiveEq,
         EnterEdit,
         EnterLive,
         EndEditSession,

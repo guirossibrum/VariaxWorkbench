@@ -7,9 +7,9 @@ use variax_workbench::cli_output::CommandError;
 use variax_workbench::{
     cli_actions::WorkbenchCommand,
     pod_preset::{
-        PodBundleLibrary, PodMetadata, PodModelChange, PodTone, ToneError, UnknownPodDefaults,
-        list_podxt_files, load_complete_podxt_backup, new_podxt_bundle, podxt_tone_from_dump,
-        read_podxt_file, save_podxt_html,
+        PodBundleLibrary, PodMetadata, PodModelChange, PodTone, ToneError, list_podxt_files,
+        load_complete_podxt_backup, new_podxt_bundle, podxt_tone_from_dump, read_podxt_file,
+        save_podxt_html,
     },
 };
 
@@ -487,7 +487,6 @@ pub(super) fn describe_controls(
 pub(super) struct EditOptions<'a> {
     pub(super) entry: Option<Entry>,
     pub(super) packs: u8,
-    keep_amp_settings: bool,
     confirmed: bool,
     pub(super) edits: Vec<Edit<'a>>,
 }
@@ -523,10 +522,7 @@ impl<'a> EditOptions<'a> {
                     packs_seen = true;
                     rest
                 }
-                "--load-amp-defaults" | "--keep-amp-settings" => {
-                    options.keep_amp_settings = flag == "--keep-amp-settings";
-                    remaining
-                }
+                "--load-amp-defaults" | "--keep-amp-settings" => remaining,
                 "--confirm" => {
                     options.confirmed = true;
                     remaining
@@ -604,13 +600,12 @@ impl<'a> EditOptions<'a> {
                     .editor_control(key, self.packs)
                     .ok_or_else(|| ToneError::format(format!("Control {key} is unavailable")))?;
                 if row.parameter.catalog.is_some() {
-                    return tone.set_table_model(
-                        key,
-                        id,
-                        self.packs,
-                        !self.keep_amp_settings,
-                        &UnknownPodDefaults,
-                    );
+                    if !row.choices.iter().any(|(choice, _)| *choice == id) {
+                        return Err(ToneError::format(
+                            "Model is outside the catalog or requires an installed pack",
+                        ));
+                    }
+                    return tone.select_editor_model(key, id, self.packs);
                 } else if row.choices.is_empty() {
                     return Err(ToneError::format(format!(
                         "Use --set for numeric control {key}"

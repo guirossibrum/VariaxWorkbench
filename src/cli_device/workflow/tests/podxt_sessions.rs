@@ -542,3 +542,25 @@ fn whole_tone_transport_verifies_saved_snapshot_and_reads_back_resend_or_replay(
         assert_eq!(fake.closed.get(), 1);
     }
 }
+
+#[test]
+fn direct_gestures_share_the_closed_owner_switch_before_discovery() {
+    let mut editor = EditSession::default();
+    assert!(!editor.keep_amp_settings);
+    local(&mut editor, &["load-amp-defaults", "off"]).unwrap();
+    assert!(editor.keep_amp_settings);
+
+    for words in [
+        &["direct", "set", "DRIVE", "60"][..],
+        &["direct", "choice", "MIC_MODEL", "3"],
+        &["direct", "tap", "2399"],
+        &["direct", "eq-band", "2", "600", "3"],
+        &["direct", "reset-eq"],
+    ] {
+        let mut command = words.to_vec();
+        command.extend(["--yes", "--confirm"]);
+        let (disposition, detail) = local(&mut editor, &command).unwrap_err();
+        assert_eq!(disposition, Disposition::Blocked);
+        assert!(detail.contains("owner-run"), "{detail}");
+    }
+}

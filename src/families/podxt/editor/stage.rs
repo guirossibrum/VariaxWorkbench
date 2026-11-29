@@ -2,10 +2,11 @@ use super::*;
 use diagnostics::{PodxtCommandInput, PodxtFileControl, PodxtGesture, PodxtInput, PodxtSelection};
 use line6_devices::backup::LoadedPodxt;
 use line6_devices::family::podxt::{BankKind, EditBuffer, Location, TonePayload};
-use pod_preset::{
-    ContainerKind, PodControl, PodModelChange, PodTone, UnknownPodDefaults, pod_parameter_table,
+use pod_preset::{ContainerKind, PodControl, PodModelChange, PodTone, pod_parameter_table};
+use variax_workbench::{
+    podxt_live_actions::direct::EQ_BANDS,
+    ui::{assets, chrome, controls, knob::Knob, podxt_art, theme},
 };
-use variax_workbench::ui::{assets, chrome, controls, knob::Knob, podxt_art, theme};
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 enum Block {
@@ -192,6 +193,8 @@ pub(super) struct Stage {
     art: HashMap<&'static str, assets::UiImage>,
     tap: Option<(ToneControlScope, Instant)>,
     tempo_drag: Option<(ToneControlScope, f64)>,
+    eq_drag: Option<(ToneControlScope, usize)>,
+    amp_di: bool,
     preferences: Option<PathBuf>,
     pub(super) backup: Option<LoadedPodxt>,
     source: StageSource,
@@ -1473,6 +1476,7 @@ impl PodxtEditor {
                         .filter(|row| {
                             row.parameter.block == block.group()
                                 && Some(row.parameter.key.as_str()) != block.enable()
+                                && row.parameter.key != "DELAY_XOVER"
                         })
                         .collect();
                     if selected.is_empty() {
@@ -1489,6 +1493,12 @@ impl PodxtEditor {
     }
 
     fn stage_amp(&mut self, ui: &mut egui::Ui, index: usize, rows: &[PodControl<'static>]) {
+        let enabled =
+            index == CURRENT_STAGE || get(rows, "AMP_ENABLE").and_then(|row| row.bits) != Some(0);
+        let cabinet = get(rows, "CAB_MODEL").and_then(|row| row.bits);
+        let has_mic = enabled && cabinet.is_some_and(|id| !matches!(id, 0x0102_0000 | 0x0103_0000));
+        let bass_amp = get(rows, "DI_TO_MODEL").is_some();
+
         egui::Frame::new()
             .fill(theme::BAR)
             .stroke(egui::Stroke::new(1.0_f32, theme::LINE))
@@ -1498,7 +1508,9 @@ impl PodxtEditor {
                 ui.set_min_width(ui.available_width());
                 ui.horizontal_wrapped(|ui| {
                     for key in ["AMP_MODEL", "CAB_MODEL", "MIC_MODEL"] {
-                        if let Some(row) = get(rows, key) {
+                        if let Some(row) = get(rows, key)
+                            && (key != "MIC_MODEL" || has_mic)
+                        {
                             self.stage_control(ui, index, row);
                             let preview = egui::vec2(48.0, 36.0);
                             if key == "CAB_MODEL"
@@ -1522,7 +1534,23 @@ impl PodxtEditor {
                 });
             });
         ui.add_space(theme::SPACE_12);
-        let keys = ["DRIVE", "BASS", "MID", "TREBLE", "PRESENCE", "CHANVOL"];
+        if enabled && bass_amp {
+            let label = if self.stage.amp_di {
+                "Show amp controls"
+            } else {
+                "Show D.I. controls"
+            };
+            if chrome::toolbar_button(ui, label, true, "").podxt_clicked(PodxtAction::ToggleAmpDi) {
+                self.stage.amp_di = !self.stage.amp_di;
+            }
+        }
+        let keys: &[&str] = if !enabled {
+            &["BYPASS_VOL"]
+        } else if bass_amp && self.stage.amp_di {
+            &["DI_TO_MODEL", "DI_DELAY", "DELAY_XOVER"]
+        } else {
+            &["DRIVE", "BASS", "MID", "TREBLE", "PRESENCE", "CHANVOL"]
+        };
         ui.columns(keys.len(), |columns| {
             for (ui, key) in columns.iter_mut().zip(keys) {
                 if let Some(row) = get(rows, key) {
@@ -1530,7 +1558,7 @@ impl PodxtEditor {
                 }
             }
         });
-        if let Some(row) = get(rows, "ROOM_LEVEL") {
+        if enabled && let Some(row) = get(rows, "ROOM_LEVEL") {
             ui.collapsing("A.I.R. settings", |ui| self.stage_control(ui, index, row))
                 .header_response
                 .podxt_clicked(PodxtAction::ToggleAirSettings);
@@ -1544,21 +1572,53 @@ impl PodxtEditor {
         tone: &PodTone,
         rows: &[PodControl<'static>],
     ) {
-        let bands = ["EQ_FREQ1", "EQ_FREQ2", "EQ_FREQ3", "EQ_FREQ4"]
-            .into_iter()
-            .zip(["EQ_GAIN1", "EQ_GAIN2", "EQ_GAIN3", "EQ_GAIN4"]);
-        eq_graph(
-            ui,
-            &bands
-                .clone()
-                .filter_map(|(frequency, gain)| {
-                    Some((value(get(rows, frequency)?)?, value(get(rows, gain)?)?))
-                })
-                .collect::<Vec<_>>(),
-        );
+        let points = EQ_BANDS.map(|(frequency, gain)| {
+            Some((value(get(rows, frequency)?)?, value(get(rows, gain)?)?))
+        });
+        let scope = self.tone_control_scope(index);
+        let mut drag = self
+            .stage
+            .eq_drag
+            .filter(|(previous, _)| *previous == scope)
+            .map(|(_, band)| band);
+        if let Some((band, frequency, gain)) =
+            eq_graph(ui, points, index != CURRENT_STAGE, &mut drag)
+        {
+            let (frequency_key, gain_key) = EQ_BANDS[band];
+            if let (Some(frequency_row), Some(gain_row)) =
+                (get(rows, frequency_key), get(rows, gain_key))
+                && let (Some(frequency_bits), Some(gain_bits)) = (
+                    eq_drag_bits(frequency_row, frequency),
+                    eq_drag_bits(gain_row, gain),
+                )
+            {
+                let result = self.table_edit(index, |tone| {
+                    tone.set_table_parameter(frequency_key, frequency_bits)?;
+                    tone.set_table_parameter(gain_key, gain_bits)?;
+                    Ok(PodModelChange::default())
+                });
+                let disposition = match result {
+                    Ok(()) => Disposition::Applied,
+                    Err(error) => {
+                        self.pod_message = error.detail();
+                        Disposition::Failed
+                    }
+                };
+                let gesture = PodxtGesture::Dial(PodxtInput::Pointer);
+                diagnostics::file_value(
+                    ui.ctx(),
+                    frequency_row,
+                    frequency_bits,
+                    gesture,
+                    disposition,
+                );
+                diagnostics::file_value(ui.ctx(), gain_row, gain_bits, gesture, disposition);
+            }
+        }
+        self.stage.eq_drag = drag.map(|band| (scope, band));
         ui.add_space(theme::SPACE_8);
         ui.columns(4, |columns| {
-            for (band, (ui, (frequency, gain))) in columns.iter_mut().zip(bands).enumerate() {
+            for (band, (ui, (frequency, gain))) in columns.iter_mut().zip(EQ_BANDS).enumerate() {
                 ui.strong(format!("Band {}", band + 1));
                 let layout = if ui.available_width() >= 156.0 {
                     egui::Layout::left_to_right(egui::Align::Min)
@@ -1626,10 +1686,9 @@ impl PodxtEditor {
         }
         let key = row.parameter.key.as_str();
         let packs = self.parameter_panel.packs;
-        let defaults = !self.parameter_panel.keep_amp_settings;
         let result = self.table_edit(index, |tone| {
             if row.parameter.catalog.is_some() {
-                tone.set_table_model(key, bits, packs, defaults, &UnknownPodDefaults)
+                tone.select_editor_model(key, bits, packs)
             } else {
                 tone.set_table_parameter(key, bits)?;
                 Ok(PodModelChange {
@@ -1893,9 +1952,14 @@ impl PodxtEditor {
                     let now = Instant::now();
                     let prior = self.stage.tap.replace((scope, now));
                     if let Some((_, prior)) = prior.filter(|(previous, _)| *previous == scope)
-                        && let Some(bpm) = variax_workbench::podxt_live_actions::tapped_bpm(
-                            now.duration_since(prior),
-                        )
+                        && let Some(bpm) = if index == CURRENT_STAGE {
+                            let bpm = 60.0 / now.duration_since(prior).as_secs_f64();
+                            (30.0..=240.0).contains(&bpm).then_some(bpm)
+                        } else {
+                            variax_workbench::podxt_live_actions::tapped_bpm(
+                                now.duration_since(prior),
+                            )
+                        }
                         && let Some(bits) = row.bits_from_display(bpm)
                     {
                         let input = diagnostics::click_input(&tap).unwrap_or(PodxtInput::Other);
@@ -1959,7 +2023,7 @@ impl PodxtEditor {
                     let defaults = ui
                         .checkbox(&mut amp_defaults, "Load amp defaults")
                         .on_hover_text(
-                            "Shared controls keep their settings until defaults are available.",
+                            "Changes how a connected amp model is selected. File edits keep the stored controls.",
                         );
                     if defaults.changed() {
                         self.parameter_panel.keep_amp_settings = !amp_defaults;
@@ -1994,6 +2058,7 @@ impl PodxtEditor {
                     ) && !matches!(
                         row.parameter.key.as_str(),
                         "TEMPO" | "PEDAL_ASSIGN" | "TWEAK_PARAM" | "VARIAX_FAMILY"
+                            | "DI_TO_MODEL" | "DI_DELAY" | "BYPASS_VOL"
                     ) && !(row.parameter.variax_family.is_some()
                         && row.parameter.key.ends_with("_MODEL"))
                         && row
@@ -2349,16 +2414,29 @@ fn glyph(painter: &egui::Painter, bounds: Rect, block: Block, color: Color32) {
     }
 }
 
-fn eq_graph(ui: &mut egui::Ui, bands: &[(f64, f64)]) {
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 110.0), Sense::hover());
+fn eq_drag_bits(row: &PodControl<'_>, value: f64) -> Option<u32> {
+    let [min, max] = row.display_range()?;
+    row.bits_from_display(value.clamp(min, max))
+}
+
+fn eq_graph(
+    ui: &mut egui::Ui,
+    bands: [Option<(f64, f64)>; 4],
+    enabled: bool,
+    drag: &mut Option<usize>,
+) -> Option<(usize, f64, f64)> {
+    let sense = if enabled {
+        Sense::drag()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 110.0), sense);
     let painter = ui.painter();
     painter.rect_filled(rect, theme::RADIUS_CONTROL, theme::BAR);
     let plot = rect.shrink2(egui::vec2(18.0, 14.0));
-    let hz = |freq: f64| {
-        plot.left() + (freq.clamp(20.0, 20_000.0) / 20.0).log10() as f32 / 3.0 * plot.width()
-    };
-    let db = |gain: f64| plot.center().y - (gain.clamp(-24.0, 24.0) as f32 / 48.0) * plot.height();
+    let span = (18_000.0_f64 / 30.0).ln();
+    let hz = |freq: f64| plot.left() + ((freq / 30.0).ln() / span) as f32 * plot.width();
+    let db = |gain: f64| plot.center().y - (gain as f32 / 40.0) * plot.height();
     painter.hline(
         plot.x_range(),
         plot.center().y,
@@ -2375,10 +2453,8 @@ fn eq_graph(ui: &mut egui::Ui, bands: &[(f64, f64)]) {
             theme::MUTED,
         );
     }
-    let mut points: Vec<_> = bands
-        .iter()
-        .map(|&(f, g)| egui::pos2(hz(f), db(g)))
-        .collect();
+    let positions = bands.map(|band| band.map(|(f, g)| egui::pos2(hz(f), db(g))));
+    let mut points: Vec<_> = positions.into_iter().flatten().collect();
     points.sort_by(|a, b| a.x.total_cmp(&b.x));
     if points.len() > 1 {
         painter.add(egui::Shape::line(
@@ -2389,7 +2465,30 @@ fn eq_graph(ui: &mut egui::Ui, bands: &[(f64, f64)]) {
     for point in points {
         painter.circle_filled(point, 4.0, theme::AMBER);
     }
-    response.on_hover_text("Four stored band settings · log frequency and gain");
+    if !enabled || response.drag_stopped() {
+        *drag = None;
+    }
+    if response.drag_started()
+        && let Some(origin) = ui.input(|input| input.pointer.press_origin())
+    {
+        *drag = positions
+            .iter()
+            .enumerate()
+            .filter_map(|(band, point)| Some((band, point.as_ref()?.distance_sq(origin))))
+            .filter(|(_, distance)| *distance < 25.0)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(band, _)| band);
+    }
+    if response.dragged()
+        && let Some(band) = *drag
+        && let Some(pointer) = response.interact_pointer_pos()
+        && response.drag_delta() != egui::Vec2::ZERO
+    {
+        let x = f64::from((pointer.x - plot.left()) / plot.width());
+        let y = f64::from((plot.center().y - pointer.y) / plot.height());
+        return Some((band, 30.0 * (x * span).exp(), 40.0 * y));
+    }
+    None
 }
 
 #[cfg(test)]
