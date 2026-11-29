@@ -18,11 +18,13 @@ to verify that Follow preserves it.
    300 ms or an edited slot after about one second.
 2. Move the volume and tone knobs after the slot settles. Compare the knob
    movements with **Observed volume** and **Observed tone**. Check that the
-   saved tone position, **Save tone-knob position** setting, and local edit
-   remain as before. In a build approved for live editing, repeat with **Live
-   editing** enabled.
-3. Record any **Clip**, **DSP overload**, or **MIDI queue overflow** notice
-   that occurs during normal playing.
+   editor tone position follows the guitar when **Save tone-knob position**
+   is selected. When it is cleared, only **Observed tone** follows the knob.
+   Confirm unrelated local edits are retained. In a build approved for live
+   editing, repeat with **Live editing** enabled.
+3. Record any **Clip** indicator or **DSP Overload** alert that occurs during
+   normal playing. Acknowledge an overload alert once. Record any MIDI queue
+   overflow from the session diagnostics.
 4. Turn **Follow selector** off and check that further knob movements leave the editor
    view alone. Turn Follow back on before the disconnect check.
 5. Note the selected slot, then unplug the VDI cable while the PODxt stays
@@ -89,7 +91,7 @@ guitar tracking waits or PODxt channel movement is missed. The
   stored slot by program change or loads the unsynchronized model into
   the working buffer. That direction belongs to [#204](https://github.com/guirossibrum/VariaxWorkbench/issues/204).
   The [#275](https://github.com/guirossibrum/VariaxWorkbench/issues/275)
-  Follow path only observes and displays guitar-side changes.
+  Follow path observes guitar-side changes and reflects saved tone in the editor.
 
 ## Tuning override evidence
 

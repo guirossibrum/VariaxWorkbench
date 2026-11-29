@@ -314,6 +314,26 @@ fn edit_applies_shared_pickup_defaults_metadata_and_parameters_in_one_copy() {
         f32::from_bits(manual.parameter(WIRING, 0x200000).unwrap().bits),
         250.0
     );
+    f.success(&[
+        "variax",
+        "edit",
+        "manual.vwm",
+        "--set",
+        "02010004",
+        "200003",
+        "float",
+        "-0.047",
+        "--apply-pickup-control-defaults",
+        "--output",
+        "with-defaults.vwm",
+    ]);
+    let automatic = PresetFile::parse(f.read("with-defaults.vwm")).unwrap();
+    for (parameter, value) in [(0x200000, 500.0_f32), (0x200002, 500.0), (0x200003, 0.047)] {
+        assert_eq!(
+            automatic.parameter(WIRING, parameter).unwrap().bits,
+            value.to_bits()
+        );
+    }
 }
 
 #[test]
@@ -878,6 +898,30 @@ fn pickup_positions_follow_the_selected_body_and_support_definition_overrides() 
             "no.vwm",
         ],
         "no middle pickup position",
+    );
+    definition[1..5].copy_from_slice(&11.0_f32.to_be_bytes());
+    definition[5..9].copy_from_slice(&(-2.0_f32).to_be_bytes());
+    f.put("definitions/strat.bin", &definition);
+    f.success(&[
+        "variax",
+        "edit",
+        "original.vwm",
+        "--body-definitions",
+        "definitions",
+        "--pickup-position",
+        "1",
+        "bridge",
+        "--output",
+        "bounded.vwm",
+    ]);
+    let bounded = PresetFile::parse(f.read("bounded.vwm")).unwrap();
+    assert_eq!(
+        bounded.parameter(PICKUP1, 0x200000).unwrap().bits,
+        9.5_f32.to_bits()
+    );
+    assert_eq!(
+        bounded.parameter(PICKUP1, 0x200001).unwrap().bits,
+        (-45.0_f32).to_bits()
     );
     f.refused(
         &[

@@ -741,6 +741,7 @@ gui_inventory! {
         PickupPositions,
         BankRename,
       ];
+      workbench(W::DeviceFollow) => [DspOverload,];
       workbench(W::VariaxReplace) => [
         SlotReplacement,
       ];

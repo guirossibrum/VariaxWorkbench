@@ -146,6 +146,7 @@ pub(in crate::cli) enum WorkflowEdit<'a> {
     SetAll(u32, f32),
     SavedTuning(&'a Path, &'a str),
     PickupPosition(u32, &'a str),
+    PickupControlDefaults,
 }
 
 impl<'a> WorkflowEdit<'a> {
@@ -190,6 +191,7 @@ impl<'a> WorkflowEdit<'a> {
                 number(text("mix fraction")?)?,
             ),
             "--mix-all" => Self::SetAll(MIX, number(text("mix fraction")?)?),
+            "--apply-pickup-control-defaults" => Self::PickupControlDefaults,
             "--pickup-position" => {
                 let slot = match text("pickup")? {
                     "1" => PICKUP1,
@@ -248,6 +250,7 @@ impl<'a> WorkflowEdit<'a> {
                     .ok_or("No saved tuning with that name.")?
                     .apply(preset)
             }
+            Self::PickupControlDefaults => preset.apply_pickup_control_values(),
             Self::PickupPosition(slot, label) => {
                 preset.edit_availability(slot, None)?;
                 let body = preset.model(BODY).ok_or("The model has no body.")?;

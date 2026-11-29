@@ -62,7 +62,8 @@ impl VariaxEditor {
             return;
         };
         let response = egui::Modal::new(egui::Id::new("variax-pickup-positions")).show(ctx, |ui| {
-            ui.heading("Move Pickup to Standard Positions");
+            ui.heading("Pickup Presets");
+            ui.label("Move Pickup to Standard Positions");
             let choices = egui::ComboBox::from_id_salt("standard-pickup-position")
                 .selected_text(dialog.positions[dialog.selected].label)
                 .show_ui(ui, |ui| {

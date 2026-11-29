@@ -806,6 +806,28 @@ impl VariaxEditor {
         self.apply_change(change);
     }
 
+    fn blocking_editor_prompt(&self) -> bool {
+        #[cfg(feature = "usb")]
+        if self.refresh.confirming() || self.device_sync.prompting() {
+            return true;
+        }
+        #[cfg(all(feature = "usb", any(target_os = "linux", test)))]
+        if self.string_volume.active() {
+            return true;
+        }
+        self.pending.is_some()
+            || self.tuning_dialog.is_some()
+            || self.slot_replacement.is_some()
+            || self.slot_transfer.is_some()
+            || self.direct_transfer.is_some()
+            || self.librarian.confirming()
+            || self.pickup_position_dialog.is_some()
+            || self.bank_rename.is_some()
+            || self.author_preference.is_some()
+            || self.new_file.is_some()
+            || self.new_model_collision.is_some()
+    }
+
     fn apply_change(
         &mut self,
         change: impl FnOnce(&mut PresetFile) -> Result<(), String>,
@@ -1163,27 +1185,22 @@ impl VariaxEditor {
         self.apply_change(|preset| preset.select_editor_model(slot, id, auto))
     }
 
-    #[cfg(test)]
-    pub(super) fn set_auto_select_controls(&mut self, enabled: bool) {
-        self.set_auto_select_controls_recorded(enabled);
-    }
-
-    fn set_auto_select_controls_recorded(&mut self, enabled: bool) -> Disposition {
+    pub(super) fn set_auto_select_controls(&mut self, enabled: bool) -> (Disposition, Disposition) {
         self.auto_select_controls = enabled;
-        let mut outcome = Disposition::Applied;
-        if let Some(path) = self.preferences_path.clone()
-            && let Err(error) = save_auto_select(&path, enabled)
+        let preference = if let Some(path) = &self.preferences_path
+            && let Err(error) = save_auto_select(path, enabled)
         {
             self.error = Some(error);
-            outcome = Disposition::Failed;
-        }
-        if enabled {
-            let edit = self.apply_change(|preset| preset.apply_pickup_control_values());
-            if edit == Disposition::Failed {
-                outcome = edit;
-            }
-        }
-        outcome
+            Disposition::Failed
+        } else {
+            Disposition::Applied
+        };
+        let edit = if enabled {
+            self.apply_change(PresetFile::apply_pickup_control_values)
+        } else {
+            Disposition::NoOp
+        };
+        (preference, edit)
     }
 
     pub(super) fn texture(&mut self, ctx: &egui::Context, relative: &str) -> Option<TextureHandle> {
@@ -1862,6 +1879,7 @@ impl FamilyTab for VariaxEditor {
         {
             self.refresh_confirmation(ctx);
             self.sync_dialog(ctx);
+            self.follow.dsp_overload_dialog(ctx);
         }
         #[cfg(all(feature = "usb", any(target_os = "linux", test)))]
         self.string_volume_dialog(ctx);
@@ -1889,24 +1907,10 @@ impl FamilyTab for VariaxEditor {
     }
     fn blocking_prompt(&self) -> bool {
         #[cfg(feature = "usb")]
-        if self.refresh.confirming() || self.device_sync.prompting() {
+        if self.follow.dsp_overload_pending() {
             return true;
         }
-        #[cfg(all(feature = "usb", any(target_os = "linux", test)))]
-        if self.string_volume.active() {
-            return true;
-        }
-        self.pending.is_some()
-            || self.tuning_dialog.is_some()
-            || self.slot_replacement.is_some()
-            || self.slot_transfer.is_some()
-            || self.direct_transfer.is_some()
-            || self.librarian.confirming()
-            || self.pickup_position_dialog.is_some()
-            || self.bank_rename.is_some()
-            || self.author_preference.is_some()
-            || self.new_file.is_some()
-            || self.new_model_collision.is_some()
+        self.blocking_editor_prompt()
     }
     fn actions(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>) {
         self.new_file_menu(ui, services);

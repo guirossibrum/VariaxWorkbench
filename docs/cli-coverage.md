@@ -150,7 +150,11 @@ six mixes together, and `--reset-detune` zeros all six detunes. Standard pickup
 positions use the selected body. Pass `--body-definitions DIRECTORY` to use
 the same optional body-definition files as the GUI. Use `--model` with an ID
 from `variax models` to select a body or pickup. Use `--keep-controls` to keep
-electrical values when selecting a pickup.
+electrical values when selecting a pickup. Use
+`--apply-pickup-control-defaults` to apply Auto-select's current-model values
+without changing either pickup type. `device follow variax` reports physical
+tone, clip, and DSP overload as stream events. DSP overload is printed once
+per event, so the stream can continue without a dialog acknowledgment.
 
 The tuning library directory uses the desktop's numbered JSON snapshots.
 Point the commands at the desktop's `tuning-presets` folder to share it.

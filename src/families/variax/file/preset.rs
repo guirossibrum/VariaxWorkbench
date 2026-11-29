@@ -499,7 +499,6 @@ impl PresetFile {
     /// Original `L6VariaxEditor.UpdateControlValuesFromPickupModels`.
     /// Either humbucker pickup selects 500 kΩ, 500 kΩ and 0.047 µF.
     /// Otherwise the values are 250 kΩ, 250 kΩ and 0.022 µF.
-    /// Retains the exact capacitance bits when the tone bypass is stored.
     /// Volume taper and the saved tone-knob position stay as they are.
     pub fn apply_pickup_control_values(&mut self) -> Result<(), String> {
         let humbucker = [crate::edit::PICKUP1, crate::edit::PICKUP2]
@@ -515,10 +514,7 @@ impl PresetFile {
         };
         self.set_parameter(crate::edit::WIRING, 0x200000, 1, volume.to_bits())?;
         self.set_parameter(crate::edit::WIRING, 0x200002, 1, tone.to_bits())?;
-        if !self.has_tone_bypass_marker() {
-            self.set_parameter(crate::edit::WIRING, 0x200003, 1, capacitance.to_bits())?;
-        }
-        Ok(())
+        self.set_parameter(crate::edit::WIRING, 0x200003, 1, capacitance.to_bits())
     }
 
     /// Turn a pickup or the alternate tuning on or off.
@@ -1068,7 +1064,7 @@ mod tests {
     }
 
     #[test]
-    fn unrelated_edits_and_pickup_defaults_keep_the_exact_stored_tone_bypass() {
+    fn unrelated_edits_preserve_tone_bypass_until_pickup_defaults_are_applied() {
         use crate::edit::{BODY, PICKUP1, WIRING};
 
         let preset = host_preset();
@@ -1082,12 +1078,18 @@ mod tests {
 
         preset.rename("Edited model").unwrap();
         preset.select_model(BODY, 0x0310_0003).unwrap();
-        preset.select_model(PICKUP1, 0x0311_8000).unwrap();
-        preset.apply_pickup_control_values().unwrap();
+        assert_eq!(preset.parameter(WIRING, 0x200003).unwrap().bits, marker);
+        assert!(preset.has_tone_bypass_marker());
 
+        preset
+            .select_editor_model(PICKUP1, 0x0311_8000, true)
+            .unwrap();
         let reopened = PresetFile::parse(preset.as_bytes().to_vec()).unwrap();
-        assert_eq!(reopened.parameter(WIRING, 0x200003).unwrap().bits, marker);
-        assert!(reopened.has_tone_bypass_marker());
+        assert_eq!(
+            reopened.parameter(WIRING, 0x200003).unwrap().bits,
+            0.047_f32.to_bits()
+        );
+        assert!(!reopened.has_tone_bypass_marker());
         for resistance in [0x200000, 0x200002] {
             assert_eq!(
                 reopened.parameter(WIRING, resistance).unwrap().bits,

@@ -87,6 +87,7 @@ pub enum Dialog {
     LibraryTransfer,
     CollectionEdit,
     PickupPositions,
+    DspOverload,
     TuningPresets,
     FactoryReference,
     Download,
