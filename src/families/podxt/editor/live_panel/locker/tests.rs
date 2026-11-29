@@ -41,10 +41,10 @@ fn send_bundle_stages_only_changes_and_preserves_unassigned_device_bytes() {
 }
 
 #[test]
-fn slot_type_is_checked_and_failed_sync_keeps_edits_staged() {
+fn slot_type_is_checked_and_cancelling_sync_keeps_edits_staged() {
     let raw = fixture("Before", 0);
     let slot = Location::new(BankKind::AmpSetups, 8).unwrap();
-    let mut snapshot = Snapshot {
+    let snapshot = Snapshot {
         library: BTreeMap::from([(slot.address(), raw.clone())]),
         ..Default::default()
     };
@@ -58,25 +58,14 @@ fn slot_type_is_checked_and_failed_sync_keeps_edits_staged() {
     locker.revise(slot, &tone, &snapshot).unwrap();
     assert!(locker.dirty());
 
-    let mut store = store::StorePanel::default();
-    locker.staging.enqueue(Some(slot)).unwrap();
-    locker.awaiting = Some(slot);
-    locker.result(Err(()), &mut snapshot, &mut store);
+    locker.pending_sync = Some(PendingSync {
+        direction: SyncDirection::Write,
+        slots: vec![slot],
+        log: CommandLog::begin(&egui::Context::default(), PodxtAction::QueueSelectedSlot),
+    });
+    locker.cancel();
     assert!(!locker.syncing());
     assert!(locker.dirty());
-
-    locker.staging.enqueue(Some(slot)).unwrap();
-    locker.awaiting = Some(slot);
-    locker.result(
-        Ok(StoredTone {
-            location: slot,
-            tone: raw,
-        }),
-        &mut snapshot,
-        &mut store,
-    );
-    assert!(!locker.dirty());
-    assert!(!locker.syncing());
 }
 
 #[test]

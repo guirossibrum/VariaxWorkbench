@@ -1,4 +1,4 @@
-//! Single-slot G7 store, matched to Line 6 Edit 3.06's host transcript.
+//! G7 store, matched to Line 6 Edit 3.06's host transcript.
 //! The caller must hold the rig lock and pass its own owner-approval gate.
 
 use super::diagnostic::{Observation as Fact, Verification};
@@ -122,16 +122,108 @@ pub fn store_editor_tone<L: Link>(
     control: &StoreControl,
 ) -> Result<EditorStoreResult, String> {
     let slot = confirmation.0.backup.slot();
-    admit_store(session, control, &|| false)?;
-    let candidate = confirmation.0.candidate;
-    control.dispatch()?;
-    let outcome = send_store(session, slot, &candidate, |_| {}, true);
-    Ok(match outcome {
-        Ok(()) => EditorStoreResult::Acknowledged {
-            slot,
-            tone: candidate.edit_dump(),
+    Ok(
+        match store_editor_block(session, [confirmation.0], control, || false)? {
+            EditorBlockResult::Acknowledged(mut entries) => EditorStoreResult::Acknowledged {
+                slot,
+                tone: entries.pop().expect("one submitted slot").tone,
+            },
+            EditorBlockResult::Unknown { reason, .. } => {
+                EditorStoreResult::SlotStateUnknown { slot, reason }
+            }
         },
-        Err(reason) => EditorStoreResult::SlotStateUnknown { slot, reason },
+    )
+}
+
+pub enum EditorBlockResult {
+    Acknowledged(Vec<StoredTone>),
+    Unknown {
+        slots: Vec<Location>,
+        reason: String,
+    },
+}
+
+/// Line 6 Edit 3.06 L6PatchManager.Synchronize_Write and
+/// L6SharcTonePatchManager.EndSendPatchBlock. The caller confirms the whole
+/// prepared block and enforces the editor store approval before opening a link.
+pub fn store_editor_block<L: Link>(
+    session: &mut Session<L>,
+    prepared: impl IntoIterator<Item = PreparedStore>,
+    control: &StoreControl,
+    stopping: impl Fn() -> bool,
+) -> Result<EditorBlockResult, String> {
+    let mut prepared = prepared.into_iter().peekable();
+    if prepared.peek().is_none() {
+        return Ok(EditorBlockResult::Acknowledged(Vec::new()));
+    }
+    admit_store(session, control, &stopping)?;
+    control.dispatch()?;
+    let mut attempted = Vec::new();
+    let outcome: Result<(), String> = (|| {
+        for item in prepared {
+            let slot = item.backup.slot();
+            attempted.push(StoredTone {
+                location: slot,
+                tone: item.candidate.edit_dump(),
+            });
+            session.send(StoreFrame::Tone(slot, &item.candidate))?;
+            if stopping() {
+                break;
+            }
+        }
+        session.send(StoreFrame::Commit)?;
+        wait_for_store(session, true)
+    })();
+    Ok(match outcome {
+        Ok(()) => EditorBlockResult::Acknowledged(attempted),
+        Err(reason) => EditorBlockResult::Unknown {
+            slots: attempted.into_iter().map(|entry| entry.location).collect(),
+            reason,
+        },
+    })
+}
+
+/// The current device patch and its optional unsynchronized image, captured
+/// locally before starting the Sync task.
+pub struct EditorSyncCurrent {
+    pub saved: StoredTone,
+    pub draft: Option<TonePayload>,
+}
+
+pub struct EditorSyncSelection {
+    pub saved: StoredTone,
+    pub edited: Option<EditBuffer>,
+}
+
+/// L6EditorApp.SyncDeviceTask.DoTask reselects the current device patch
+/// through L6PatchManager.SetCurrentPatch after EndSendPatchBlock succeeds.
+pub fn reselect_after_editor_sync<L: Link>(
+    session: &mut Session<L>,
+    current: EditorSyncCurrent,
+    acknowledged: &[StoredTone],
+) -> Result<EditorSyncSelection, String> {
+    let location = current.saved.location;
+    if location.kind() != BankKind::Tones {
+        return Err("The current PODxt Live patch must be a tone channel.".into());
+    }
+    let newly_stored = acknowledged.iter().find(|entry| entry.location == location);
+    if newly_stored.is_none()
+        && let Some(draft) = current.draft
+    {
+        send_editor_patch(session, &draft)?;
+        return Ok(EditorSyncSelection {
+            saved: current.saved,
+            edited: Some(draft.edit_dump()),
+        });
+    }
+    session.send(PodxtRequest::Program(location))?;
+    let saved = newly_stored.map_or(current.saved, |entry| StoredTone {
+        location,
+        tone: entry.tone.clone(),
+    });
+    Ok(EditorSyncSelection {
+        saved,
+        edited: None,
     })
 }
 
@@ -244,6 +336,10 @@ fn wait_for_store<L: Link>(
                     }
                     _ => None,
                 };
+                if reset_on_unrelated_sysex && next.is_some() {
+                    receipt = next;
+                    break;
+                }
                 if next.is_some() && receipt.is_some() {
                     session.observe_reply(
                         Outcome::Rejected,

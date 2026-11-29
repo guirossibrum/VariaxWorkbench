@@ -48,14 +48,21 @@ pub const HELP: &str = "PODxt Tone Locker in an editor session (podxt device-loc
   open SLOT                                Open a device copy in a new editor tab
   queue selected | queue sync               Queue one selected slot or all staged slots
   queue slots SLOT... --confirm             Queue an explicit multi-selection
-  revert selected --confirm | revert staged --confirm
-  backup DIRECTORY                         Choose the Sync backup
-  prepare SLOT                             Verify backup and prepare the next slot
-  store SLOT --yes --confirm [--unit ID]     Confirm and store the prepared slot
+  revert selected|staged --yes --confirm [--unit ID]
+  revert slots SLOT... --yes --confirm [--unit ID]
+                                           Read unmodified slots from the device
+  discard selected|staged --confirm        Discard local edits using the cached baseline
+  backup-device OUTPUT --yes --confirm [--unit ID]
+                                           Read all banks into a new backup bundle
+  backup DIRECTORY                         Choose the verified Sync backup
+  prepare SLOT|batch                        Verify backup and prepare the queued block
+  store SLOT|batch --yes --confirm [--unit ID] [--current TONE-SLOT]
+                                           Confirm and store the whole prepared block
   cancel                                   Cancel Sync and retain staged edits
 
 Use 1A–32D, amp:N or fx:N. After bank selection, bare positive numbers select
-positions in that setup bank. Each store needs its own explicit slot and flags.
+positions in that setup bank. Use the slot name for one queued slot or batch
+for the entire queue. Store sends a single commit per confirmation.
 ";
 
 const INPUT: PodxtCommandInput = PodxtCommandInput::Cli;
@@ -71,7 +78,7 @@ pub struct Locker {
     bank: Option<BankKind>,
     clipboard: Option<PodTone>,
     backup: Option<PathBuf>,
-    prepared: Option<(Slot, PreparedStore)>,
+    prepared: Option<Vec<PreparedStore>>,
     batch: Option<(Operation, PodxtAction)>,
     stopped: bool,
     #[cfg(any(
@@ -253,8 +260,53 @@ impl Locker {
                 return self.read(labels, trace).map(Output::Text);
             }
             [cmd, label, flags @ ..] if cmd == "store" => {
-                let slot = self.slot(label)?;
+                let slot = self.store_target(label)?;
                 return self.store(slot, flags, trace).map(Output::Text);
+            }
+            [cmd, scope, targets @ ..] if cmd == "revert" => {
+                self.idle()?;
+                let split = targets
+                    .iter()
+                    .position(|arg| arg.starts_with("--"))
+                    .unwrap_or(targets.len());
+                let (labels, flags) = targets.split_at(split);
+                let unit = consent(flags)?;
+                let selected = if scope == "slots" && !labels.is_empty() {
+                    Some(
+                        labels
+                            .iter()
+                            .map(|label| self.slot(label))
+                            .collect::<Result<Vec<_>, _>>()?,
+                    )
+                } else if labels.is_empty() {
+                    self.discard_scope(scope)?.map(|slot| vec![slot])
+                } else {
+                    return Err("Choose selected, staged or slots SLOT….".into());
+                };
+                let action = if selected.is_some() {
+                    PodxtAction::RevertSelectedSlot
+                } else {
+                    PodxtAction::RevertStagedSlots
+                };
+                let slots = self.staging.modified_slots(|slot| {
+                    selected
+                        .as_ref()
+                        .is_none_or(|selected| selected.contains(&slot))
+                });
+                if slots.is_empty() {
+                    return Err("No modified slots in the requested selection.".into());
+                }
+                return self
+                    .revert_native(&slots, action, unit, trace)
+                    .map(Output::Text);
+            }
+            [cmd, path, flags @ ..] if cmd == "backup-device" => {
+                let unit = consent(flags)?;
+                self.idle()?;
+                return logged(trace, PodxtAction::SaveDeviceBackup, || {
+                    self.backup_native(Path::new(path), unit, trace)
+                })
+                .map(Output::Text);
             }
             _ => {}
         }
@@ -414,7 +466,7 @@ impl Locker {
                 self.queue(Some(&slots), trace)
             }
             [cmd, target, confirm]
-                if cmd == "revert"
+                if cmd == "discard"
                     && confirm == "--confirm"
                     && matches!(target.as_str(), "selected" | "staged") =>
             {
@@ -451,19 +503,29 @@ impl Locker {
             [cmd, label] if cmd == "prepare" => {
                 let trace = self.step()?;
                 let result = logged(&trace, PodxtAction::PrepareSyncSlot, || {
-                    let slot = self.slot(label)?;
+                    let slot = self.store_target(label)?;
+                    if !self.matches_store_target(slot) {
+                        return Err(
+                            "Name the queued slot, or use batch for the whole queue.".into()
+                        );
+                    }
                     let backup = self
                         .backup
                         .as_deref()
                         .ok_or("Choose the Sync backup first.")?;
-                    let prepared = self.staging.prepare(backup, slot, &self.library)?;
-                    let summary = format!(
-                        "Prepared {}: {:?} → {:?}.\n",
-                        slot.slot_name(),
-                        prepared.original_name(),
-                        prepared.candidate_name()
-                    );
-                    self.prepared = Some((slot, prepared));
+                    let prepared = self.staging.prepare_block(backup, &self.library)?;
+                    let mut summary = String::new();
+                    for (slot, item) in self.staging.queue.iter().zip(&prepared) {
+                        writeln!(
+                            summary,
+                            "Prepared {}: {:?} → {:?}.",
+                            slot.slot_name(),
+                            item.original_name(),
+                            item.candidate_name()
+                        )
+                        .unwrap();
+                    }
+                    self.prepared = Some(prepared);
                     Ok(summary)
                 });
                 trace.finished(result.is_ok());
@@ -568,21 +630,55 @@ impl Locker {
         self.read_native(&slots, unit, trace)
     }
 
-    fn store(&mut self, slot: Slot, flags: &[String], trace: &Operation) -> Result<String, String> {
+    fn discard_scope(&self, scope: &str) -> Result<Option<Slot>, String> {
+        match scope {
+            "selected" => self
+                .selected
+                .map(Some)
+                .ok_or_else(|| "Select a device slot first.".into()),
+            "staged" => Ok(None),
+            _ => Err("Choose selected or staged.".into()),
+        }
+    }
+
+    fn store_target(&self, label: &str) -> Result<Option<Slot>, String> {
+        if label == "batch" {
+            Ok(None)
+        } else {
+            self.slot(label).map(Some)
+        }
+    }
+
+    fn matches_store_target(&self, slot: Option<Slot>) -> bool {
+        match slot {
+            Some(slot) => {
+                self.staging.queue.len() == 1 && self.staging.queue.front() == Some(&slot)
+            }
+            None => !self.staging.queue.is_empty(),
+        }
+    }
+
+    fn store(
+        &mut self,
+        slot: Option<Slot>,
+        flags: &[String],
+        trace: &Operation,
+    ) -> Result<String, String> {
         let result: Result<_, String> = (|| {
-            let unit = consent(flags)?;
+            let (unit, current) = device_options(flags, true)?;
+            let current = current.map(|label| self.slot(label)).transpose()?;
             if self.stopped {
                 return Err(STOPPED.into());
             }
             if !podxt_replacement_store_approved() {
                 return Err(PODXT_STORE_APPROVAL_REQUIRED.into());
             }
-            Ok(unit)
+            Ok((unit, current))
         })();
         let step = self.step();
         let store_trace = step.as_ref().unwrap_or(trace);
         let result = match result {
-            Ok(unit) => self.store_native(slot, unit, store_trace),
+            Ok((unit, current)) => self.store_native(slot, current, unit, store_trace),
             Err(reason) => {
                 store_trace.podxt_command(PodxtAction::StoreSyncSlot, INPUT, Disposition::Blocked);
                 Err(reason)
@@ -613,15 +709,57 @@ impl Locker {
         feature = "usb",
         any(target_os = "linux", target_os = "macos")
     )))]
-    fn store_native(&mut self, _: Slot, _: Option<&str>, _: &Operation) -> Result<String, String> {
+    fn store_native(
+        &mut self,
+        _: Option<Slot>,
+        _: Option<Slot>,
+        _: Option<&str>,
+        _: &Operation,
+    ) -> Result<String, String> {
         Err("Tone Locker device stores require a supported USB build.".into())
+    }
+    #[cfg(not(all(
+        not(test),
+        feature = "usb",
+        any(target_os = "linux", target_os = "macos")
+    )))]
+    fn revert_native(
+        &mut self,
+        _: &[Slot],
+        _: PodxtAction,
+        _: Option<&str>,
+        _: &Operation,
+    ) -> Result<String, String> {
+        Err("Tone Locker device reads require a supported USB build.".into())
+    }
+
+    #[cfg(not(all(
+        not(test),
+        feature = "usb",
+        any(target_os = "linux", target_os = "macos")
+    )))]
+    fn backup_native(
+        &mut self,
+        _: &Path,
+        _: Option<&str>,
+        _: &Operation,
+    ) -> Result<String, String> {
+        Err("Tone Locker device reads require a supported USB build.".into())
     }
 }
 
 fn consent(flags: &[String]) -> Result<Option<&str>, String> {
+    device_options(flags, false).map(|(unit, _)| unit)
+}
+
+fn device_options(
+    flags: &[String],
+    allow_current: bool,
+) -> Result<(Option<&str>, Option<&str>), String> {
     let mut yes = false;
     let mut confirm = false;
     let mut unit = None;
+    let mut current = None;
     let mut flags = flags.iter().map(String::as_str);
     while let Some(flag) = flags.next() {
         match flag {
@@ -635,11 +773,19 @@ fn consent(flags: &[String]) -> Result<Option<&str>, String> {
                         .ok_or("Supply --unit ID.")?,
                 );
             }
+            "--current" if allow_current && current.is_none() => {
+                current = Some(
+                    flags
+                        .next()
+                        .filter(|slot| !slot.starts_with("--"))
+                        .ok_or("Supply --current TONE-SLOT.")?,
+                );
+            }
             _ => return Err(format!("Unexpected device argument {flag:?}.")),
         }
     }
     if yes && confirm {
-        Ok(unit)
+        Ok((unit, current))
     } else {
         Err(CONSENT.into())
     }

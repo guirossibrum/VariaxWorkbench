@@ -87,12 +87,45 @@ pub fn prepare_tone_store(
     Ok(PreparedStore { backup, candidate })
 }
 
+/// Prepare all selected destinations from one verified library image.
+pub fn prepare_editor_block(
+    directory: &FilePath,
+    entries: impl IntoIterator<Item = (Location, TonePayload, TonePayload)>,
+) -> Result<Vec<PreparedStore>, String> {
+    let mut originals = verified_library(directory)?;
+    entries
+        .into_iter()
+        .map(|(slot, baseline, candidate)| {
+            let original = originals
+                .remove(&slot.address())
+                .ok_or("The PODxt store block includes a duplicate slot.")?;
+            if baseline != original {
+                return Err(format!(
+                    "{}: the verified backup and staged baseline differ.",
+                    slot.slot_name()
+                ));
+            }
+            Ok(PreparedStore {
+                backup: VerifiedToneBackup { slot, original },
+                candidate,
+            })
+        })
+        .collect()
+}
+
 /// Validate the manifest, identity and all 299 entries. Retain the exact
 /// destination payload for the addressed read inside the write transaction.
 pub fn verify_tone_backup(
     directory: &FilePath,
     slot: Location,
 ) -> Result<VerifiedToneBackup, String> {
+    let original = verified_library(directory)?
+        .remove(&slot.address())
+        .expect("valid tone slot is in the full library");
+    Ok(VerifiedToneBackup { slot, original })
+}
+
+fn verified_library(directory: &FilePath) -> Result<BTreeMap<u16, TonePayload>, String> {
     if directory
         .file_name()
         .and_then(|name| name.to_str())
@@ -133,20 +166,15 @@ pub fn verify_tone_backup(
     {
         return Err("Select a completed PODxt Live library backup.".into());
     }
-    let mut original = None;
+    let mut originals = BTreeMap::new();
     for location in Location::all(&BankKind::ALL) {
         let name = backup::podxt_entry_name(location);
         let tone = EditBuffer::parse(entry(&name)?)
             .and_then(|dump| TonePayload::from_dump(&dump))
             .map_err(|error| format!("{name}: {error}"))?;
-        if location == slot {
-            original = Some(tone);
-        }
+        originals.insert(location.address(), tone);
     }
-    Ok(VerifiedToneBackup {
-        slot,
-        original: original.expect("valid tone slot is in the full library"),
-    })
+    Ok(originals)
 }
 
 #[cfg(test)]

@@ -23,7 +23,7 @@ fn plan(slot: Location) -> ConfirmedStore {
         },
         candidate: tone(),
     }
-    .confirm(&format!("STORE PODXT {}", slot.label()))
+    .confirm(&format!("STORE PODXT {}", slot.slot_name()))
     .unwrap()
 }
 
@@ -448,5 +448,160 @@ fn unrelated_sysex_restarts_only_the_editors_seven_second_wait() {
         };
         let mut session = Session::new(link, &AllowAll, &mut log);
         assert_eq!(wait_for_store(&mut session, editor).is_ok(), editor);
+    }
+}
+
+#[test]
+fn editor_batch_sends_tone_amp_and_fx_in_one_block_and_uses_first_decisive_reply() {
+    let slots = [
+        slot(127),
+        Location::new(BankKind::AmpSetups, 106).unwrap(),
+        Location::new(BankKind::FxSetups, 63).unwrap(),
+    ];
+    for (receipt, expected) in [(0x50, true), (0x51, false)] {
+        let mut script = vec![(PodxtRequest::Identity.bytes(), vec![identity()])];
+        for slot in slots {
+            let mut bytes = vec![
+                0xf0,
+                0,
+                1,
+                0x0c,
+                3,
+                0x71,
+                0x0a,
+                (slot.address() >> 7) as u8,
+                (slot.address() & 0x7f) as u8,
+            ];
+            bytes.extend(&tone().edit_dump().raw[7..]);
+            script.push((bytes, vec![]));
+        }
+        script.push((
+            vec![0xf0, 0, 1, 0x0c, 3, 0x72, 0xf7],
+            vec![
+                [
+                    [0xf0, 0, 1, 0x0c, 4, 0x50, 0xf7], // Wrong family.
+                    [0xf0, 0, 1, 0x0c, 3, receipt, 0xf7],
+                    [
+                        0xf0,
+                        0,
+                        1,
+                        0x0c,
+                        3,
+                        if expected { 0x51 } else { 0x50 },
+                        0xf7,
+                    ],
+                ]
+                .concat(),
+            ],
+        ));
+        let mut log = Quiet;
+        let mut session = Session::new(
+            Fake::from_bytes(Path::PodxtMidi, script),
+            &AllowAll,
+            &mut log,
+        );
+        let result = store_editor_block(
+            &mut session,
+            slots.map(|slot| plan(slot).0),
+            &StoreControl::default(),
+            || false,
+        )
+        .unwrap();
+        match result {
+            EditorBlockResult::Acknowledged(entries) => {
+                assert!(expected);
+                assert_eq!(
+                    entries
+                        .iter()
+                        .map(|entry| entry.location)
+                        .collect::<Vec<_>>(),
+                    slots
+                );
+                assert!(entries.iter().all(|entry| entry.tone == tone().edit_dump()));
+            }
+            EditorBlockResult::Unknown {
+                slots: attempted,
+                reason,
+            } => {
+                assert!(!expected);
+                assert_eq!(attempted, slots);
+                assert!(reason.contains("03 51"), "{reason}");
+            }
+        }
+        session.link.assert_finished();
+    }
+}
+
+#[test]
+fn editor_batch_cancelled_before_dispatch_sends_no_messages() {
+    let mut log = Quiet;
+    let mut session = Session::new(
+        Fake::from_bytes(Path::PodxtMidi, vec![]),
+        &AllowAll,
+        &mut log,
+    );
+    let result = store_editor_block(
+        &mut session,
+        [plan(slot(0)).0],
+        &StoreControl::default(),
+        || true,
+    );
+    assert!(result.is_err());
+    session.link.assert_finished();
+}
+
+#[test]
+fn editor_sync_reselects_saved_or_unsynchronized_current_patch_without_reads() {
+    let current_slot = slot(12);
+    let saved = tone();
+    let mut bytes = *saved.as_bytes();
+    bytes[0] ^= 1;
+    let draft = TonePayload::from_bytes(bytes).unwrap();
+    for (current_draft, stored_current, expect_edit) in [
+        (false, false, false),
+        (true, false, true),
+        (true, true, false),
+    ] {
+        let expected = if expect_edit {
+            draft.edit_dump().raw
+        } else {
+            vec![0xc0, 12]
+        };
+        let mut log = Quiet;
+        let mut session = Session::new(
+            Fake::from_bytes(Path::PodxtMidi, vec![(expected, vec![])]),
+            &AllowAll,
+            &mut log,
+        );
+        let acknowledged: Vec<_> = stored_current
+            .then(|| StoredTone {
+                location: current_slot,
+                tone: draft.edit_dump(),
+            })
+            .into_iter()
+            .collect();
+        let selection = reselect_after_editor_sync(
+            &mut session,
+            EditorSyncCurrent {
+                saved: StoredTone {
+                    location: current_slot,
+                    tone: saved.edit_dump(),
+                },
+                draft: current_draft.then(|| draft.clone()),
+            },
+            &acknowledged,
+        )
+        .unwrap();
+        assert_eq!(selection.saved.location, current_slot);
+        assert_eq!(
+            selection.saved.tone,
+            if stored_current {
+                draft.edit_dump()
+            } else {
+                saved.edit_dump()
+            }
+        );
+        assert_eq!(selection.edited, expect_edit.then(|| draft.edit_dump()));
+        session.link.assert_finished();
     }
 }
