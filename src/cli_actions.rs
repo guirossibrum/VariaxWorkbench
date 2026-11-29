@@ -43,6 +43,7 @@ impl Split {
         Coverage::Pending {
             issue: match self {
                 Self::Shell => 366,
+                Self::CatalogueOnly => 372,
                 _ => 316,
             },
             split: self,
