@@ -289,6 +289,19 @@ stop and propose splitting the issue.
 
 ## Product scope
 
+**Release 1.0 parity gate (owner decision 2026-11-29, #389).** Match Line 6
+Edit 3.06 functionality for PODxt Live and Variax Workbench 1.75 functionality
+for the supported Variax 300/600 family. Match the original workflows, prompts,
+operation order, messages per action, timing filters, and edit and Sync
+semantics. Use the proven original flows without extra branches, checks or
+retries. USB connection, transfer protocol, drivers and OS integration may
+differ, including link identity and checked release. Preset/channel selection follows the originals: send
+before the selected preset or channel is painted (#386). Any functional
+departure needs an explicit owner decision. Review the
+[original parity audit](docs/original-parity-audit.md) before releasing 1.0.
+Existing hardware gates and owner-run approvals apply. Releases after 1.0 may
+add features and improvements.
+
 The final objective is one Rust app for guitar editing, POD editing, USB audio
 recording/DAW integration, libraries and device-specific maintenance/update
 workflows. Initial rig: Variax 600 + PODxt Live on Linux. Future targets include

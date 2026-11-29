@@ -6,6 +6,28 @@ VariaxWorkbench repository and GUI are the starting point, not a commitment to a
 guitar-only application. This is a target architecture and roadmap, not a claim
 that these features already work.
 
+## Release 1.0 parity gate
+
+Release 1.0 must match Line 6 Edit 3.06 for PODxt Live and Variax Workbench
+1.75 for the supported Variax 300/600 family. Match workflows, prompts, operation
+order, device messages per action, timing filters, and edit and Sync semantics.
+Use the original flows without extra branches, checks or retries. USB
+connection, transfer protocol, drivers and OS integration may differ, including
+identity and checked release for safe ownership of the link. For preset/channel
+selection, send before the new selection is painted, as in both originals.
+Any functional departure needs an explicit owner decision. All hardware
+gates and owner-run approvals apply. [Owner requirement][parity-decision] ·
+[Selection flow decision][selection-decision]
+
+Use the [original parity audit](original-parity-audit.md) to review release
+readiness. Later releases may add features and improve the original workflows.
+The roadmap below describes the longer-term product.
+[Owner follow-up][later-releases]
+
+[parity-decision]: https://github.com/guirossibrum/VariaxWorkbench/issues/389
+[selection-decision]: https://github.com/guirossibrum/VariaxWorkbench/issues/386#issuecomment-7257244277
+[later-releases]: https://github.com/guirossibrum/VariaxWorkbench/issues/389#issuecomment-7257175468
+
 ## First complete rig
 
 Target the user's Variax 600 → VDI → PODxt Live → USB → Linux setup:
