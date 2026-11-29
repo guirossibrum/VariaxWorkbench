@@ -1095,11 +1095,12 @@ matching command takes a bank name and slot 1–5.
 variax-workbench device select variax "T-Model" 1 --unit variax:… --yes --confirm --json
 ```
 
-Complete Device Check on the supported Variax 600 and PODxt Live first. On
-the selected USB route the command sends one Program Change and checks
-release. It reports `sent` after a successful transfer and release. Before
-USB access it requires consent, explicit confirmation and the same
-compile-time approval as the desktop. [Owner test card](variax-preset-select-test-card.md).
+The command checks the PODxt Live identity, then verifies the Variax identity
+on the same guitar link it uses to send one Program Change. Both links use
+the selected USB attachment and one rig lease. The command reports `sent`
+after a successful transfer and checked release. Before USB access it
+requires consent, explicit confirmation and the same compile-time approval
+as the desktop. [Owner test card](variax-preset-select-test-card.md).
 
 [#358](https://github.com/guirossibrum/VariaxWorkbench/issues/358) adds
 stored-guitar recall and checked PODxt-linked model recall.

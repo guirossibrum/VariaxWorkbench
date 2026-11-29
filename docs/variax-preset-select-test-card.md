@@ -28,9 +28,10 @@ presets.
    working-buffer Live switch closed.
 4. Close the editor to release the rig. From the matching owner-test CLI
    build, run `device select variax "T-Model" 1 --unit ID --yes --confirm --json`
-   with the Variax unit ID from Device Check. Confirm one Program Change,
-   checked release and a `sent` result. Record the OS, build and session-log
-   operation IDs.
+   with the Variax unit ID. Confirm the CLI verifies the PODxt Live and Variax
+   identities before its one Program Change. Check USB release, the `sent`
+   result and zero preset reads or resends. Record the OS, build and
+   session-log operation IDs.
 
 The fake-transport tests cover a failed send and verify that the editor keeps
 the previous preset. If a failure occurs on the rig, stop and retain its

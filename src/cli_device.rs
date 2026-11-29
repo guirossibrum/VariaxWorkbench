@@ -814,7 +814,7 @@ pub fn print_variax_select_help() -> Result<(), CommandError> {
     outputln!("Use a guitar bank name and slot 1–5. Quote bank names containing spaces.")?;
     outputln!("Banks: {}", variax::BANKS.join(", "))?;
     outputln!(
-        "Verify the rig using Device Check before selecting. The command sends one Program Change and reports transport success. This path is closed pending its first owner rig test."
+        "The command verifies the PODxt Live and Variax identities, then sends one Program Change and reports transport success. This path is closed pending its first owner rig test."
     )?;
     Ok(())
 }

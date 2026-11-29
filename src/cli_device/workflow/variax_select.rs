@@ -4,6 +4,15 @@ use crate::{
     session_log::{Command, EditorAction, WidgetInput},
 };
 
+struct SelectPolicy;
+
+impl GatePolicy for SelectPolicy {
+    fn allows(&self, operation: Operation) -> bool {
+        (operation == Operation::VariaxIdentity && IdentityOnly.allows(operation))
+            || VariaxPresetSelectPolicy.allows(operation)
+    }
+}
+
 pub(super) fn run<B: Backend>(
     request: &Request,
     preset: variax::Preset,
@@ -25,15 +34,19 @@ pub(super) fn run<B: Backend>(
         },
     );
     let report = if consent {
-        run_variax_preset_select(|| select_on(request, preset, &trace, inventory, backend))
-            .unwrap_or_else(|error| Report::failed(CommandError::refused(error)))
+        run_variax_preset_select(|| {
+            run_if_unlocked(Gate::DeviceCheckCurrentSettingsRead, || {
+                select_on(request, preset, &trace, inventory, backend)
+            })
+        })
+        .unwrap_or_else(|error| Report::failed(CommandError::refused(error)))
     } else {
         Report::failed(CommandError::refused(VARIAX_SELECT_CONSENT))
     };
     let outcome = match report.units.first().map(|unit| unit.state) {
         Some(State::Sent) => Disposition::Applied,
         Some(State::Cancelled) => Disposition::Cancelled,
-        Some(State::Refused) | None => Disposition::Blocked,
+        Some(State::Refused | State::Unverified) | None => Disposition::Blocked,
         _ => Disposition::Failed,
     };
     record_variax_select(&trace, outcome);
@@ -63,13 +76,36 @@ pub(super) fn select_on<B: Backend>(
             )
         })?;
         let lease = backend.begin()?;
+        let stopping = || backend.stopping();
+        let bridge_trace = trace.child(Endpoint::Podxt);
+        let identity = bridge_trace.observe_device(|| {
+            backend.with_link(
+                &lease,
+                location,
+                ProductProfile::PodxtLive,
+                &bridge_trace,
+                |link| verify_on(link, ProductProfile::PodxtLive, &stopping),
+            )
+        })?;
+        if let Some(notice) = FirmwareNotice::podxt(&identity) {
+            return Err(Failure {
+                state: State::Unverified,
+                detail: format!("Bridge identity is unverified. {}", notice.message()),
+            });
+        }
         backend.with_link(&lease, location, ProductProfile::Variax600, trace, |link| {
-            if backend.stopping() {
+            let mut log = Quiet;
+            let mut session = Session::new(link, &SelectPolicy, &mut log);
+            session.log_packets = false;
+            let identity = verify_in(&mut session, ProductProfile::Variax600, &stopping)?;
+            publish_identity(
+                &mut row,
+                Evidence::from_identity(&identity, Family::Variax),
+                None,
+            )?;
+            if stopping() {
                 return Err(Failure::cancelled());
             }
-            let mut log = Quiet;
-            let mut session = Session::new(link, &VariaxPresetSelectPolicy, &mut log);
-            session.log_packets = false;
             variax::select_preset(&mut session, preset).map_err(incomplete)?;
             row.operations.push("device select variax");
             Ok(())
