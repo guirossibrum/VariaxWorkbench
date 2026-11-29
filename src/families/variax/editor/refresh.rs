@@ -1321,12 +1321,19 @@ fn read_library_on(
             let policy = transfer.action();
             let mut session = Session::new(link, &policy, &mut log);
             session.log_packets = false;
-            let (result, bridge_failed) = transfer.run(&mut session, cancelled, |_| {
+            let (result, cleanup_failed) = transfer.run(&mut session, cancelled, |_| {
                 progress.fetch_add(1, Ordering::Relaxed);
             });
             let release_error = session.link.finish().err();
-            let cleanup_failed = bridge_failed || release_error.is_some();
+            let cleanup_failed = cleanup_failed || release_error.is_some();
+            if matches!(result, Ok(None)) && !cleanup_failed {
+                return (
+                    Err(ReadFailure::retry(SyncRetry::VerificationInterrupted)),
+                    false,
+                );
+            }
             let result = result
+                .and_then(|bundle| bundle.ok_or_else(|| "Guitar download cancelled.".into()))
                 .map_err(|message| {
                     let message = with_release_error(message, release_error.clone());
                     ReadFailure {

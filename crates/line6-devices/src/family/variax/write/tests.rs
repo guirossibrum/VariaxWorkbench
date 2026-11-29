@@ -879,6 +879,7 @@ mod editor_library {
     use crate::family::variax::{
         PRESETS_PER_BANK,
         editor_library::{Playback, Task, download},
+        procedures,
         tests::{bank_reply, encode_reply},
     };
     use crate::session::testing::{Fake, packets};
@@ -1010,43 +1011,91 @@ mod editor_library {
     }
 
     #[test]
-    fn metadata_timeout_and_mid_bank_refresh_cancel_stop_before_playback() {
+    fn refresh_mid_bank_stop_discards_partial_bank_and_restores_dsp_at_release() {
+        let mut script = start(true);
+        read_preset(&mut script, 4);
+        read_preset(&mut script, 3);
+        dsp(&mut script, false);
+        finish(&mut script);
+
+        let checks = Cell::new(0);
+        let result = stopped_or_failed_refresh(script, vec![], || {
+            let checked = checks.get();
+            checks.set(checked + 1);
+            checked > 0
+        });
+        assert_eq!(checks.get(), 2);
+        assert_eq!(result, (Ok(None), false));
+    }
+
+    #[test]
+    fn refresh_failures_restore_dsp_at_release() {
+        for (failure, expected) in [
+            ("timeout", "Timed out"),
+            ("invalid metadata", "preset name contains non-ASCII bytes"),
+            ("transport", "simulated write failure"),
+            ("DSP cleanup", "Variax DSP restore failed"),
+        ] {
+            let mut script = start(true);
+            let mut fail_at = Vec::new();
+            match failure {
+                "invalid metadata" => {
+                    let mut invalid = [0; 96];
+                    invalid[0] = 0xff;
+                    append(&mut script, &[0xc0, 4]);
+                    script.push((FIRST_BLOCK.to_vec(), packets(&encode_reply(&invalid))));
+                    script.push((SECOND_BLOCK.to_vec(), packets(&encode_reply(&[0; 96]))));
+                }
+                _ => {
+                    if failure == "transport" {
+                        fail_at.push(script.len());
+                    }
+                    append(&mut script, &[0xc0, 4]);
+                    if failure != "transport" {
+                        append(&mut script, FIRST_BLOCK);
+                    }
+                }
+            }
+            if failure == "DSP cleanup" {
+                fail_at.push(script.len() + 1);
+            }
+            dsp(&mut script, false);
+            finish(&mut script);
+
+            let (result, cleanup_failed) = stopped_or_failed_refresh(script, fail_at, || false);
+            let error = result.unwrap_err();
+            assert!(error.contains(expected), "{error}");
+            assert_eq!(cleanup_failed, failure == "DSP cleanup");
+            if cleanup_failed {
+                assert!(error.starts_with("Timed out"), "{error}");
+            }
+        }
+    }
+
+    fn stopped_or_failed_refresh(
+        script: Script,
+        fail_at: Vec<usize>,
+        stopping: impl Fn() -> bool,
+    ) -> (Result<Option<()>, String>, bool) {
         let bytes = packed("Sound");
         let working = Program::new("Sound", &bytes).unwrap();
-        for timeout in [true, false] {
-            let mut script = start(true);
-            if timeout {
-                append(&mut script, &[0xc0, 4]);
-                append(&mut script, FIRST_BLOCK);
-            } else {
-                read_preset(&mut script, 4);
-            }
-            finish(&mut script);
-            let mut quiet = Quiet;
-            let mut session = Session::new(
-                Fake::from_bytes(Path::VariaxViaPodxt, script),
-                &AllowAll,
-                &mut quiet,
-            );
-            let (result, cleanup_failed) = download(
-                &mut session,
-                Task::Refresh {
-                    name: "Sound",
-                    working: &working,
-                },
-                Playback::Stored(Preset::new(0, 0).unwrap()),
-                || !timeout,
-                |_| panic!("failed preset must not count"),
-                |_| -> Result<(), String> { panic!("failed refresh must not publish") },
-            );
-            assert!(result.unwrap_err().contains(if timeout {
-                "Timed out"
-            } else {
-                "stopped during"
-            }));
-            assert!(!cleanup_failed);
-            session.link.assert_finished();
-        }
+        let mut quiet = Quiet;
+        let mut fake = Fake::from_bytes(Path::VariaxViaPodxt, script);
+        fake.fail_at = fail_at;
+        let mut session = Session::new(fake, &AllowAll, &mut quiet);
+        let result = download(
+            &mut session,
+            Task::Refresh {
+                name: "Sound",
+                working: &working,
+            },
+            Playback::Stored(Preset::new(0, 0).unwrap()),
+            stopping,
+            |preset| assert_eq!(preset.slot(), 0),
+            |_| panic!("stopped or failed Refresh must not publish"),
+        );
+        session.link.assert_finished();
+        result
     }
 
     #[test]
@@ -1058,6 +1107,7 @@ mod editor_library {
             read_bank(&mut script, 4, true);
             append(&mut script, &[0xc0, expected_pc]);
             play_buffer(&mut script, &working);
+            dsp(&mut script, false);
             finish(&mut script);
             let mut quiet = Quiet;
             let mut session = Session::new(
@@ -1066,7 +1116,7 @@ mod editor_library {
                 &mut quiet,
             );
             let checks = Cell::new(0);
-            let (result, _) = download(
+            let (result, cleanup_failed) = download(
                 &mut session,
                 Task::Refresh {
                     name,
@@ -1081,27 +1131,37 @@ mod editor_library {
                 |_| {},
                 |_| -> Result<(), String> { panic!("cancelled refresh must not publish") },
             );
-            assert!(result.unwrap_err().contains("stopped after a bank"));
+            assert_eq!(result, Ok(None));
+            assert!(!cleanup_failed);
             session.link.assert_finished();
         }
+    }
+
+    fn start_patch_block() -> Script {
+        let mut script = vec![(vec![0xf0, 0, 1, 0x0c, 3, 0x23, 1, 0xf7], vec![])];
+        append(&mut script, VARIAX_HEADER);
+        append(&mut script, &[0x2a, 1]);
+        append(&mut script, &[0xf7]);
+        dsp(&mut script, true);
+        script
+    }
+
+    fn finish_patch_block(script: &mut Script) {
+        append(script, VARIAX_HEADER);
+        append(script, &[0x2a, 0]);
+        append(script, &[0xf7]);
+        append(script, BRIDGE_OFF);
     }
 
     #[test]
     fn sync_post_task_is_between_dsp_enable_and_link_release() {
         for writing in [false, true] {
-            let mut script = vec![(vec![0xf0, 0, 1, 0x0c, 3, 0x23, 1, 0xf7], vec![])];
-            append(&mut script, VARIAX_HEADER);
-            append(&mut script, &[0x2a, 1]);
-            append(&mut script, &[0xf7]);
-            dsp(&mut script, true);
+            let mut script = start_patch_block();
             dsp(&mut script, false);
             for _ in 0..=usize::from(writing) {
                 append(&mut script, &[0xc0, 64]);
             }
-            append(&mut script, VARIAX_HEADER);
-            append(&mut script, &[0x2a, 0]);
-            append(&mut script, &[0xf7]);
-            append(&mut script, BRIDGE_OFF);
+            finish_patch_block(&mut script);
             let mut quiet = Quiet;
             let mut session = Session::new(
                 Fake::from_bytes(Path::VariaxViaPodxt, script),
@@ -1123,6 +1183,83 @@ mod editor_library {
             .unwrap();
             session.link.assert_finished();
         }
+    }
+
+    #[test]
+    fn sync_store_failures_restore_dsp_at_release_without_post_task() {
+        let bytes = packed("Sound");
+        let program = Program::new("Sound", &bytes).unwrap();
+        let position = Preset::new(0, 0).unwrap();
+        for (fail_store, reply, expected) in [
+            (true, None, "simulated write failure"),
+            (false, Some(0x74), "Unexpected Variax store acknowledgement"),
+            (false, None, "Timed out waiting for the Variax store reply"),
+        ] {
+            let mut script = start_patch_block();
+            play_buffer(&mut script, &program);
+            append(&mut script, VARIAX_HEADER);
+            append(&mut script, &[0x61, 4]);
+            let store_end = script.len();
+            script.push((
+                vec![0xf7],
+                reply.map_or_else(Vec::new, |command| {
+                    vec![vec![0xf0, 0, 1, 0x0c, 7, 4, command, 0xf7]]
+                }),
+            ));
+            if fail_store {
+                // A failed final write still gets a SysEx terminator.
+                append(&mut script, &[0xf7]);
+            }
+            dsp(&mut script, false);
+            finish_patch_block(&mut script);
+
+            let mut quiet = Quiet;
+            let mut fake = Fake::from_bytes(Path::VariaxViaPodxt, script);
+            if fail_store {
+                fake.fail_at.push(store_end);
+            }
+            let mut session = Session::new(fake, &AllowAll, &mut quiet);
+            let error = editor_patch_block(
+                &mut session,
+                true,
+                |session| {
+                    store_editor_patch(session, position, &program, || false)
+                        .map_err(|error| error.to_string())
+                },
+                |_| panic!("failed Sync must not play back"),
+            )
+            .unwrap_err();
+            assert!(error.contains(expected), "{error}");
+            session.link.assert_finished();
+        }
+    }
+
+    #[test]
+    fn sync_read_invalid_metadata_restores_dsp_at_release_without_post_task() {
+        let mut script = start_patch_block();
+        append(&mut script, &[0xc0, 4]);
+        let mut invalid = [0; 96];
+        invalid[0] = 0xff;
+        script.push((FIRST_BLOCK.to_vec(), packets(&encode_reply(&invalid))));
+        script.push((SECOND_BLOCK.to_vec(), packets(&encode_reply(&[0; 96]))));
+        dsp(&mut script, false);
+        finish_patch_block(&mut script);
+
+        let mut quiet = Quiet;
+        let mut session = Session::new(
+            Fake::from_bytes(Path::VariaxViaPodxt, script),
+            &AllowAll,
+            &mut quiet,
+        );
+        let error = editor_patch_block(
+            &mut session,
+            false,
+            |session| procedures::read_editor_patch(session, Preset::new(0, 0), || false),
+            |_| panic!("failed Sync must not play back"),
+        )
+        .unwrap_err();
+        assert_eq!(error, "preset name contains non-ASCII bytes");
+        session.link.assert_finished();
     }
 
     #[test]
@@ -1156,7 +1293,7 @@ mod editor_library {
                 Ok(())
             },
         );
-        result.unwrap();
+        assert_eq!(result, Ok(Some(())));
         session.link.assert_finished();
     }
 }

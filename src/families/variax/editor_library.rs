@@ -138,9 +138,9 @@ impl Transfer {
         session: &mut Session<L>,
         stopping: impl Fn() -> bool,
         progress: impl FnMut(Preset),
-    ) -> (Result<BundleFile, String>, bool) {
+    ) -> (Result<Option<BundleFile>, String>, bool) {
         if stopping() {
-            return (Err("Variax transfer cancelled.".into()), false);
+            return (Ok(None), false);
         }
         if let Err(error) = procedures::identify(session) {
             return (Err(error), false);

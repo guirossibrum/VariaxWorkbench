@@ -576,6 +576,7 @@ impl<B: Backend, F: FnMut(Progress<'_>) -> Result<(), CommandError>> Selected<'_
                 let transfer = self.transfer.as_ref().expect("prepared Variax transfer");
                 let (bundle, cleanup) = transfer.run(&mut session, stopped, |_| entry());
                 bundle
+                    .and_then(|bundle| bundle.ok_or_else(|| "Variax transfer cancelled.".into()))
                     .map(|bundle| Download {
                         family: DeviceFamily::VariaxWorkbench,
                         bytes: bundle.as_bytes().to_vec(),
