@@ -16,6 +16,7 @@ use std::{
 type Exchange = (Vec<u8>, Option<Vec<u8>>);
 
 mod podxt_edits;
+mod variax_sync;
 
 #[derive(Default)]
 struct Fake {
@@ -23,12 +24,18 @@ struct Fake {
     closed: Cell<usize>,
     cancelled: Cell<bool>,
     cancel_on: Option<Vec<u8>>,
+    cancel_path: Option<Path>,
     refused: bool,
     unverified_pod: bool,
     recall: Option<recall::Scenario>,
     pod_script: RefCell<Option<Vec<Exchange>>>,
     store: Option<store::Scenario>,
     unverified_guitar: bool,
+    guitar_script: RefCell<Option<Vec<Exchange>>>,
+    guitar_script_active: Cell<bool>,
+    pauses: RefCell<Vec<Duration>>,
+    upload_ended: Cell<Option<Duration>>,
+    store_delays: RefCell<Vec<Duration>>,
     release_fails: Option<ProductProfile>,
     #[cfg(feature = "usb")]
     read: Read,
@@ -62,7 +69,20 @@ impl Link for Script<'_> {
         let (expected, reply) = self.steps.pop_front().expect("unexpected device request");
         assert_eq!(bytes, expected);
         self.queued = reply;
-        if self.fake.cancel_on.as_deref() == Some(bytes)
+        if self.path == Path::VariaxViaPodxt && self.fake.guitar_script_active.get() {
+            if bytes.len() > 8 && bytes.last() == Some(&0xf7) {
+                self.fake.upload_ended.set(Some(self.elapsed));
+            }
+            if matches!(bytes, [0x61, _]) {
+                let ended = self.fake.upload_ended.take().expect("full upload");
+                self.fake
+                    .store_delays
+                    .borrow_mut()
+                    .push(self.elapsed - ended);
+            }
+        }
+        if (self.fake.cancel_on.as_deref() == Some(bytes)
+            && self.fake.cancel_path.is_none_or(|path| path == self.path))
             || self
                 .fake
                 .recall
@@ -93,6 +113,7 @@ impl Link for Script<'_> {
     }
     fn pause(&mut self, duration: Duration) {
         self.elapsed += duration;
+        self.fake.pauses.borrow_mut().push(duration);
     }
 }
 
@@ -125,6 +146,9 @@ impl Backend for Fake {
         if self.refused {
             return Err(Failure::refused("Fake open refused."));
         }
+        let guitar_script =
+            profile == ProductProfile::Variax600 && self.guitar_script.borrow().is_some();
+        self.guitar_script_active.set(guitar_script);
         let (path, steps) = if profile == ProductProfile::PodxtLive {
             let mut identity = crate::identity_stage::bridge_reply();
             if self.unverified_pod {
@@ -163,6 +187,10 @@ impl Backend for Fake {
                 }
                 steps
             };
+            let steps = match self.guitar_script.borrow_mut().take() {
+                Some(script) => steps.into_iter().chain(script).collect(),
+                None => steps,
+            };
             (Path::VariaxViaPodxt, steps)
         };
         checked_link(
@@ -180,7 +208,7 @@ impl Backend for Fake {
                 link.fake.closed.set(link.fake.closed.get() + 1);
                 #[cfg(feature = "usb")]
                 let release_fails = link.fake.release_fails == Some(profile)
-                    && (profile == ProductProfile::PodxtLive || read_settings);
+                    && (profile == ProductProfile::PodxtLive || read_settings || guitar_script);
                 #[cfg(not(feature = "usb"))]
                 let release_fails = link.fake.release_fails == Some(profile);
                 if release_fails {

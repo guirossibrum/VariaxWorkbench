@@ -413,6 +413,15 @@ fn offline_capability_help_shows_shared_profiles_without_selecting_a_device() {
     assert!(store_help.contains("device store podxt SLOT BACKUP_DIR --yes --confirm"));
     assert!(store_help.contains("that slot's own backup entry"));
 
+    for verb in ["write-to-device", "read-unmodified", "revert", "sync"] {
+        assert!(help.contains(&format!("device {verb} variax")));
+        let command_help = success(cli(["device", verb, "variax", "--help"]));
+        assert!(command_help.contains("--slot BANK SLOT"));
+        assert!(command_help.contains("--yes --confirm"));
+        assert!(command_help.contains("zero-based"));
+        assert!(command_help.contains("Ctrl+C"));
+    }
+
     let all = success(cli(["device", "capabilities"]));
     for profile in variax_workbench::rig::ProductProfile::ALL {
         assert!(all.contains(profile.label()), "{all}");
@@ -477,7 +486,11 @@ fn coverage_lists_gui_controls_and_capabilities() {
         "`RigCheckPrompt::BeforeRun` | Implemented · `rig-check run`",
         "Rig Check 0.1 Computer and operating system (Practice) | Implemented · `rig-check practice`",
         "Rig Check 0.1 Computer and operating system (Real) | Implemented · `rig-check run`",
-        "`VariaxCommand::WriteToDevice` | Pending",
+        "`VariaxCommand::WriteToDevice` | Implemented · `device write-to-device variax`",
+        "`VariaxCommand::ReadUnmodified` | Implemented · `device read-unmodified variax`",
+        "`VariaxCommand::RevertSlot` | Implemented · `device revert variax`",
+        "`VariaxCommand::Sync` | Implemented · `device sync variax`",
+        "`VariaxDialog::Sync` | Implemented · `device sync variax`",
         "`Device Check · PODxt Live current tone` | Implemented · `device read-current`",
         "`DeviceCheckAuxAction::VariaxBackup` | Implemented · `device backup`",
         "`DeviceCheckAuxAction::PodxtBackup` | Implemented · `device backup`",

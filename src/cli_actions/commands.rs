@@ -106,6 +106,10 @@ command_specs! { WorkbenchCommand {
     DeviceBackup => ["device", "backup"], "variax|podxt --output DIRECTORY [--full] [--unit ID] [--json] [--yes]", "Back up a device library into a new folder. Variax changes presets while reading", Device;
     DevicePodxtStage => ["device", "stage"], "podxt CONTROL VALUE --yes --confirm [--unit ID] [--json] | --cancel", "Validate and preview a PODxt Live control against the playing tone", Device;
     DevicePodxtEdit => ["device", "edit"], "podxt CONTROL VALUE --yes --confirm [--unit ID] [--json] | --cancel", "Send one checked PODxt Live working-buffer edit and verify read-back", Device;
+    DeviceVariaxWrite => ["device", "write-to-device", "variax"], "DRAFT.vwb BACKUP_DIR --slot BANK SLOT [--slot BANK SLOT]... --yes --confirm [--unit ID] [--json] | --cancel", "Store selected Variax models and verify their full read-back", Device;
+    DeviceVariaxReadUnmodified => ["device", "read-unmodified", "variax"], "DRAFT.vwb NEW.vwb --slot BANK SLOT [--slot BANK SLOT]... --yes --confirm [--unit ID] [--json] | --cancel", "Reload saved Variax models into a new library copy", Device;
+    DeviceVariaxRevert => ["device", "revert", "variax"], "DRAFT.vwb NEW.vwb --slot BANK SLOT [--slot BANK SLOT]... --yes --confirm [--unit ID] [--json] | --cancel", "Revert selected draft models to the saved guitar models in a new library copy", Device;
+    DeviceVariaxSync => ["device", "sync", "variax"], "DRAFT.vwb BACKUP_DIR --slot BANK SLOT [--slot BANK SLOT]... --yes --confirm [--unit ID] [--json] | --cancel", "Store and verify modified Variax models at the named positions", Device;
     DeviceCapabilities => ["device", "capabilities"], "[FAMILY]", "List declared models, firmware and capabilities offline", Device;
     HelpLinks => ["diagnostics", "help-links"], "", "Print the desktop Help links without opening them", Diagnostics;
     RepositoryStatus => ["diagnostics", "repository"], "[CHECKOUT] [--json]", "Refresh local Git details without fetching", Diagnostics;

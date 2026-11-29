@@ -22,9 +22,11 @@ mod workflow;
 
 mod check;
 mod podxt_edit;
+mod variax_sync;
 pub use podxt_edit::print_podxt_edit_help;
 mod variax_live;
 pub use variax_live::VariaxLiveEdit;
+pub use variax_sync::print_help as print_variax_sync_help;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Action {
@@ -276,6 +278,8 @@ struct UnitReport {
     stored_slot: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     variax_recall: Option<VariaxRecall>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    variax_sync: Option<variax_sync::ResultRow>,
 }
 
 #[derive(Debug, Serialize)]
@@ -409,6 +413,17 @@ impl Report {
                 )))]
                 match *recall {}
             }
+            if let Some(sync) = &unit.variax_sync {
+                for &(bank, slot) in &sync.verified {
+                    writeln!(output, "  Verified slot {bank} {slot}").unwrap();
+                }
+                for &(bank, slot) in &sync.pending {
+                    writeln!(output, "  Pending guitar slot {bank} {slot}").unwrap();
+                }
+                if let Some(path) = &sync.output {
+                    writeln!(output, "  Saved library copy: {path}").unwrap();
+                }
+            }
             if let Some(settings) = &unit.settings {
                 writeln!(output, "  {}: {:?}", settings.scope, settings.name).unwrap();
                 for (key, value) in &settings.parameters {
@@ -481,6 +496,7 @@ impl Bridge {
             edit: None,
             stored_slot: None,
             variax_recall: None,
+            variax_sync: None,
         }
     }
 }
@@ -618,6 +634,16 @@ pub fn print_help_notes() {
 }
 
 pub fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), String> {
+    use WorkbenchCommand as W;
+    if matches!(
+        command,
+        W::DeviceVariaxWrite
+            | W::DeviceVariaxReadUnmodified
+            | W::DeviceVariaxRevert
+            | W::DeviceVariaxSync
+    ) {
+        return variax_sync::run(command, args);
+    }
     let request = if command == WorkbenchCommand::DeviceCheck {
         #[cfg(test)]
         return Err("Test builds require an injected Device Check session.".into());
@@ -673,9 +699,13 @@ pub fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), String> {
             }
         }
     };
-    println!("{}", report.render(request.json)?);
+    output(report, request.json)
+}
+
+fn output(report: Report, json: bool) -> Result<(), String> {
+    println!("{}", report.render(json)?);
     match report.error {
-        Some(error) if request.json => Err(error),
+        Some(error) if json => Err(error),
         Some(_) => Err("Device command stopped.".into()),
         None => Ok(()),
     }

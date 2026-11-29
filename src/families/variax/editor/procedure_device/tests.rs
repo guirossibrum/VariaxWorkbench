@@ -364,7 +364,7 @@ impl Wire {
             &mut session,
             targets,
             stores,
-            &AtomicBool::new(false),
+            || false,
             |message| notes.push(message),
         );
         assert!(self.expected.is_empty(), "missing requests");
@@ -598,7 +598,7 @@ pub(in crate::editor::variax_panel) fn checked_sync_wire(
         &mut Session::new(&mut wire, &LibraryOnly, &mut Quiet),
         targets,
         stores.as_ref().map(|images| images.as_slice()),
-        cancel,
+        || cancel.load(Ordering::Relaxed),
         |_| {},
     );
     assert!(wire.expected.is_empty() && wire.inbox.is_empty());

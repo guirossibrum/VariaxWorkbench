@@ -1,8 +1,8 @@
 use super::diagnostics::{
     self, Command, Decision, Dialog, Disposition, EditorAction, Operation, WidgetInput,
 };
-use super::{FamilyTab, PresetFile, VariaxEditor, egui, live_attachment::Attachment};
-use line6_devices::family::variax::{Preset, procedures::Image};
+use super::{FamilyTab, VariaxEditor, egui, live_attachment::Attachment};
+use line6_devices::family::variax::Preset;
 use std::{
     path::PathBuf,
     sync::{
@@ -14,54 +14,9 @@ use std::{
     time::Duration,
 };
 use variax_workbench::ui::interaction::button_input;
-
-const WRITE_TO_DEVICE_LOCKED: bool = true;
-const SYNC_TO_DEVICE_LOCKED: bool = true;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Action {
-    WriteSelected,
-    Sync,
-    ReadUnmodified,
-}
-
-impl Action {
-    pub(super) fn permitted(self) -> bool {
-        match self {
-            Self::WriteSelected => !WRITE_TO_DEVICE_LOCKED,
-            Self::Sync => !SYNC_TO_DEVICE_LOCKED,
-            Self::ReadUnmodified => true,
-        }
-    }
-
-    fn command(self) -> Command {
-        match self {
-            Self::WriteSelected => Command::WriteToDevice,
-            Self::Sync => Command::Sync,
-            Self::ReadUnmodified => Command::ReadUnmodified,
-        }
-    }
-
-    pub(super) fn writes(self) -> bool {
-        self != Self::ReadUnmodified
-    }
-}
+pub(super) use variax_workbench::variax_device_sync::{Action, Report, Target};
 
 type Position = (usize, usize);
-type ModelUpdate = (usize, usize, PresetFile);
-
-pub(super) struct Target {
-    pub(super) position: Preset,
-    pub(super) model: PresetFile,
-}
-
-#[derive(Default)]
-pub(super) struct Report {
-    pub(super) verified: Vec<ModelUpdate>,
-    pub(super) images: Vec<(Preset, Box<Image>)>,
-    pub(super) error: Option<String>,
-    pub(super) store_unknown: bool,
-}
 
 enum Prompt {
     Choose(Vec<Position>),
