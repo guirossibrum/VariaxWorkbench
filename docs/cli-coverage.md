@@ -13,9 +13,13 @@ registry. It works with core-only, GUI-only, and USB builds.
 cargo run --offline --no-default-features --bin variax-workbench -- coverage
 ```
 
-Each row names its CLI command or tracking issue. The parent
+The summary reports the implemented, pending, exempt and catalogue-only
+row counts. Each row names its CLI command, tracking issue or reason.
+The parent
 [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316) tracks the
-splits that still need a child issue. There are zero approved exemptions.
+splits that still need a child issue. The owner approved 50 exemptions on
+2026-11-29, covering 13 desktop gestures and 37 catalogue capabilities.
+[Owner decision summary](https://github.com/guirossibrum/VariaxWorkbench/issues/316#issuecomment-7258731876)
 
 The inventory uses the typed Shell, Device Check, Variax, PODxt, HD500X,
 Recording, shared widget, and Rig Check actions from the
@@ -175,8 +179,8 @@ Use the [offline editor session](#offline-editor-sessions) for document
 history, clipboard and swap, and dirty-document choices. Variax session edits
 accept the same tuning and pickup edit options, one per command.
 The [shell and diagnostics commands](#shell-and-diagnostics) cover inspector
-views and persistent editor preferences. Desktop pickup foreground remains
-pending a decision on #366. Use `open-downloaded variax` to reopen a
+views and persistent editor preferences. The owner exempted the desktop
+pickup foreground gesture in #366. Use `open-downloaded variax` to reopen a
 [download retained by a device session](#device-reads). An explicitly saved
 `.vwb` can be opened by path with `variax inspect`.
 
@@ -248,14 +252,15 @@ the new library after successful publication. `render` uses the selected
 Variax 300/600 model and the editor's bundled model definitions to generate a
 program image offline.
 
-Proposed exemptions awaiting owner acceptance:
+The owner approved these four desktop exemptions on 2026-11-29.
+[Owner decision covering #366 and #369](https://github.com/guirossibrum/VariaxWorkbench/issues/366#issuecomment-7258730478)
 
 - **Open model, library, or slot menu.** Opening these menus displays choices
   without changing the selected document or model. Invoke the corresponding
-  action directly. All three menu-open rows stay pending.
+  action directly.
 - **Done in Tuning Presets and OK in Sync's “Nothing to do” dialog.** These
   dismissals leave the model and device unchanged. The CLI prints the results
-  and returns directly. The `Acknowledge` row stays pending.
+  and returns directly.
 
 The HD500X record transform accepts a bounded JSON request, runs policy 1
 on initialized bytes and reports the resulting state and copied segments.
@@ -615,9 +620,12 @@ variax-workbench gui --preset MODEL.vwm --tab pickups --screenshot NEW.png
 - To open an offline editor from the terminal, choose `session` and use
   `new` or `open` with the relevant family.
 
-#### Proposed exemptions awaiting owner decision (#366)
+#### Approved desktop exemptions (#366)
 
-| Pending row | Reason |
+The owner approved these nine desktop rows on 2026-11-29.
+[Owner decision](https://github.com/guirossibrum/VariaxWorkbench/issues/366#issuecomment-7258730478)
+
+| Exempt row | Reason |
 | --- | --- |
 | `ShellAction::Home`, `ShellAction::EditOffline` | These select the desktop Home view and clear tab focus. CLI operations select the desired workflow directly, and offline session tabs and drafts remain accessible. |
 | `ShellAction::OfflineMenu`, `ShellAction::ToolsMenu` | These expand desktop menus. CLI help lists the direct commands for the choices. |
@@ -1418,26 +1426,25 @@ Bank names remain under [#205](https://github.com/guirossibrum/VariaxWorkbench/i
 
 ### Catalogue only capabilities
 
-[#372](https://github.com/guirossibrum/VariaxWorkbench/issues/372) tracks these
-80 pending rows from `c12c5b8e` under #316. The table uses the inventory's
-family selectors and operation names. Each operation applies to every selector
-listed in its row. **Family row** means the profile entry itself. The proposed
-exemptions require an owner decision. Every row remains pending.
+The owner approved exemptions for 37 of the 80 catalogue rows originally
+grouped in #372 and kept 43 pending. Each operation in the table applies to
+every listed family selector. **Family row** means the profile entry itself.
+[Owner decision](https://github.com/guirossibrum/VariaxWorkbench/issues/372#issuecomment-7258730735)
 
-| Family selector | Operations or family row | Rows | Reason and proposal |
+| Family selector | Operations or family row | Rows | Status and reason |
 | --- | --- | ---: | --- |
-| `variax`, `podxt`, `workbench-hd`, `jtv`, `hd500x` | `FlashFirmware`, `ResetDevice` | 10 | **Exemption candidate.** The owner keeps device firmware installation and reset outside current product scope. Offline firmware inspection is a separate workflow. |
-| `variax`, `podxt`, `workbench-hd`, `jtv`, `hd500x` | `InstallModule` | 5 | **Exemption candidate.** The static matrix declares a physical installation operation with no defined app module-install workflow. Revisit if the owner scopes a specific installation operation for a verified target. |
+| `variax`, `podxt`, `workbench-hd`, `jtv`, `hd500x` | `FlashFirmware`, `ResetDevice` | 10 | **Exempt.** The owner keeps device firmware installation and reset outside current product scope. Offline firmware inspection is a separate workflow. |
+| `variax`, `podxt`, `workbench-hd`, `jtv`, `hd500x` | `InstallModule` | 5 | **Exempt.** The static matrix declares a physical installation operation. The app has no defined module-install workflow. |
 | `podxt`, `hd500x` | `StartAudioCapture`, `StopAudioCapture`, `OpenAudioStream` | 6 | **Tracked pending.** Live audio requires a supported, verified route and separate owner authorization to open streams. Capture and stop belong to that same workflow. |
-| `variax`, `workbench-hd`, `jtv` | `SelectRecordRoute`, `StartAudioCapture`, `StopAudioCapture`, `OpenAudioStream` | 12 | **Exemption candidate.** These guitar profiles have no verified audio route of their own. The initial rig uses the PODxt Live as its audio host. Revisit for a verified guitar-specific audio role. |
+| `variax`, `workbench-hd`, `jtv` | `SelectRecordRoute`, `StartAudioCapture`, `StopAudioCapture`, `OpenAudioStream` | 12 | **Tracked pending.** An owner-run external script recorded guitar audio through ALSA on Linux. The owner saw no apparent need for an app change on Linux. Windows and macOS still need testing. |
 | `hd500x` | `SelectRecordRoute` | 1 | **Tracked pending.** The HD500X offline planner needs product-qualified evidence connecting USB endpoints, formats, timing, and callback behavior. Driver defaults alone leave the route unverified. |
-| `variax`, `workbench-hd`, `jtv` | `OpenPodPreset`, `EditPodPreset` | 6 | **Exemption candidate.** These are POD-family file workflows. The guitar profiles have no cross-family codec or conversion contract. |
-| `podxt`, `hd500x` | `OpenGuitarPreset`, `OpenGuitarBank`, `SaveGuitarCopy`, `ApplyFamilyMath` | 8 | **Exemption candidate.** Guitar files and original Variax coefficient identity belong to the guitar family. The POD profiles have no cross-family file or math contract. |
-| `variax`, `podxt`, `workbench-hd`, `jtv` | `InspectOfflineDeviceDescriptor`, `TransformOfflineRecord` | 8 | **Exemption candidate.** These declarations refer to the HD500X Windows descriptor and its source-scoped offline record transformation. None of these profiles has that contract. |
+| `variax`, `workbench-hd`, `jtv` | `OpenPodPreset`, `EditPodPreset` | 6 | **Exempt.** These are POD-family file workflows. The guitar profiles have no cross-family codec or conversion contract. |
+| `podxt`, `hd500x` | `OpenGuitarPreset`, `OpenGuitarBank`, `SaveGuitarCopy`, `ApplyFamilyMath` | 8 | **Exempt.** Guitar files and original Variax coefficient identity belong to the guitar family. |
+| `variax`, `podxt`, `workbench-hd`, `jtv` | `InspectOfflineDeviceDescriptor`, `TransformOfflineRecord` | 8 | **Exempt.** The Windows descriptor and source-scoped offline record transformation are specific to HD500X. |
 | `workbench-hd`, `jtv` | **Family row**, `OpenGuitarPreset`, `OpenGuitarBank`, `SaveGuitarCopy`, `ApplyFamilyMath`, `InspectFirmware` | 12 | **Tracked pending.** Register each family's offline workflows when its preset and bank formats, math, or firmware artifacts have independently verified applicability for the operation. |
 | `workbench-hd`, `jtv` | `ReadInstalledUsbComponent`, `SwitchBank`, `EnumerateUsb`, `OpenMidi`, `SendControl`, `BindDriver` | 12 | **Tracked pending.** Each family needs verified model identity and an eligible native route or connection lifecycle for the operation before app and CLI integration. |
 
-The three cross-family entries cover 22 rows. Similar names across profiles
-refer to different targets. This review found no duplicate of an implemented
-action on the same target. Existing HD500X offline commands and PODxt Live
-offline record-route planning are outside this set.
+The three cross-family entries cover 22 rows. Existing HD500X offline commands
+and PODxt Live offline record-route planning retain their implemented coverage.
+The later HD500X `SendControl` row also remains pending under #372. See
+[live edits](#live-edits) for its scope.

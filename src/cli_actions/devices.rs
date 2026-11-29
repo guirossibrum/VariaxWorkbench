@@ -29,6 +29,32 @@ pub(super) const fn profile_coverage(profile: ProductProfile) -> Coverage {
 
 pub(super) fn capability_coverage(profile: ProductProfile, op: Operation) -> Coverage {
     use Operation::*;
+    use ProductProfile::{Jtv69, PodHd500x, PodxtLive, Variax600, WorkbenchHd};
+
+    let exemption = match (profile, op) {
+        (Variax600 | PodxtLive | WorkbenchHd | Jtv69 | PodHd500x, FlashFirmware | ResetDevice) => {
+            Some("Device firmware installation and reset are outside product scope.")
+        }
+        (Variax600 | PodxtLive | WorkbenchHd | Jtv69 | PodHd500x, InstallModule) => {
+            Some("The app has no defined module-install workflow.")
+        }
+        (Variax600 | WorkbenchHd | Jtv69, OpenPodPreset | EditPodPreset) => {
+            Some("POD preset workflows belong to POD profiles.")
+        }
+        (
+            PodxtLive | PodHd500x,
+            OpenGuitarPreset | OpenGuitarBank | SaveGuitarCopy | ApplyFamilyMath,
+        ) => Some("Guitar files and coefficient math belong to guitar profiles."),
+        (
+            Variax600 | PodxtLive | WorkbenchHd | Jtv69,
+            InspectOfflineDeviceDescriptor | TransformOfflineRecord,
+        ) => Some("The offline descriptor and record transform are specific to HD500X."),
+        _ => None,
+    };
+    if let Some(reason) = exemption {
+        return Coverage::Exempt { issue: 372, reason };
+    }
+
     let pending = match op {
         OpenGuitarPreset if profile == ProductProfile::Variax600 => {
             return workbench(W::PresetInspect);

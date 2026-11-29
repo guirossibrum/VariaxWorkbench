@@ -16,7 +16,6 @@ use crate::rig::{Operation, ProductProfile};
 enum Split {
     OfflineFile,
     PodxtSession,
-    Shell,
     DeviceReads,
     LiveEdits,
     Recall,
@@ -28,7 +27,6 @@ impl Split {
         match self {
             Self::OfflineFile => "offline-files-and-libraries",
             Self::PodxtSession => "podxt-offline-session-adoption",
-            Self::Shell => "shell-and-diagnostics",
             Self::DeviceReads => "device-reads",
             Self::LiveEdits => "live-edits",
             Self::Recall => "recall",
@@ -40,7 +38,6 @@ impl Split {
         // Keep using the parent when a split has no assigned issue.
         Coverage::Pending {
             issue: match self {
-                Self::Shell => 366,
                 Self::CatalogueOnly => 372,
                 _ => 316,
             },
@@ -53,6 +50,7 @@ impl Split {
 enum Coverage {
     Implemented(Command),
     CatalogueOnly(&'static str),
+    Exempt { issue: u16, reason: &'static str },
     Pending { issue: u16, split: Split },
 }
 
@@ -61,6 +59,7 @@ impl Coverage {
         match self {
             Self::Implemented(command) => format!("implemented: {}", command.spec().path.join(" ")),
             Self::CatalogueOnly(reason) => format!("catalogue only: {reason}"),
+            Self::Exempt { issue, reason } => format!("exempt: #{issue} ({reason})"),
             Self::Pending { issue, split } => format!("pending: #{issue} ({})", split.anchor()),
         }
     }
@@ -71,6 +70,9 @@ impl Coverage {
                 format!("Implemented · `{}`", command.spec().path.join(" "))
             }
             Self::CatalogueOnly(reason) => format!("Catalogue only · {reason}"),
+            Self::Exempt { issue, reason } => format!(
+                "Exempt · [#{issue}](https://github.com/guirossibrum/VariaxWorkbench/issues/{issue}) · {reason}"
+            ),
             Self::Pending { issue, split } => format!(
                 "Pending · [#{issue}](https://github.com/guirossibrum/VariaxWorkbench/issues/{issue}) · [{}](./cli-coverage.md#{})",
                 split.anchor().replace('-', " "),
@@ -91,14 +93,33 @@ const fn workbench(command: WorkbenchCommand) -> Coverage {
 
 /// Render the coverage inventory using the same command specifications as help.
 pub fn inventory_markdown() -> String {
+    let rows = inventory_rows();
+    let (mut implemented, mut pending, mut exempt, mut catalogue_only) = (0, 0, 0, 0);
+    for (_, coverage) in &rows {
+        match coverage {
+            Coverage::Implemented(_) => implemented += 1,
+            Coverage::Pending { .. } => pending += 1,
+            Coverage::Exempt { .. } => exempt += 1,
+            Coverage::CatalogueOnly(_) => catalogue_only += 1,
+        }
+    }
+
     let mut output = String::from(concat!(
         "# Workbench CLI action inventory\n\n",
         "See the [tracking splits](./cli-coverage.md). ",
         "Pending indicates tracked work or a catalogue capability awaiting product scope.\n\n",
+    ));
+    writeln!(
+        output,
+        "{} rows · {implemented} implemented · {pending} pending · {exempt} exempt · {catalogue_only} catalogue only\n",
+        rows.len(),
+    )
+    .unwrap();
+    output.push_str(concat!(
         "| GUI action or capability | CLI coverage |\n",
         "| --- | --- |\n",
     ));
-    for (name, coverage) in inventory_rows() {
+    for (name, coverage) in rows {
         writeln!(output, "| {name} | {} |", coverage.markdown()).unwrap();
     }
     output
@@ -182,13 +203,21 @@ mod tests {
     }
 
     #[test]
-    fn action_and_capability_inventory_rows_have_a_command_or_a_tracking_issue() {
+    fn action_and_capability_inventory_rows_have_documented_coverage() {
         fn validate(coverage: Coverage) {
             match coverage {
                 Coverage::Implemented(command) => {
                     assert!(Command::all().any(|item| item == command))
                 }
                 Coverage::CatalogueOnly(reason) => assert!(!reason.is_empty()),
+                Coverage::Exempt { issue, reason } => {
+                    assert!(!reason.is_empty(), "missing reason for #{issue}");
+                    assert!(
+                        include_str!("../docs/cli-coverage.md")
+                            .contains(&format!("/issues/{issue}#issuecomment-")),
+                        "missing owner decision for #{issue}"
+                    );
+                }
                 Coverage::Pending { issue, split } => {
                     assert_ne!(issue, 0, "missing issue for {}", split.anchor());
                     let guide = include_str!("../docs/cli-coverage.md");

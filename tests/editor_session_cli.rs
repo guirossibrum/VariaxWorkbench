@@ -167,8 +167,9 @@ fn session_help_and_inventory_cover_close_and_family_actions() {
         );
     }
     for row in ["OpenModelMenu", "OpenLibraryMenu", "OpenSlotMenu"] {
-        assert!(coverage.contains(&format!("VariaxCommand::{row}` | Pending · [#369]")));
+        assert!(coverage.contains(&format!("VariaxCommand::{row}` | Exempt · [#366]")));
     }
+    assert!(coverage.contains("VariaxDecision::Acknowledge` | Exempt · [#366]"));
     assert!(coverage.contains("PODxt control/vol-pedal (offline file) | Implemented"));
     assert!(coverage.contains("PODxt control/mod-p5 (offline file) | Pending · [#369]"));
     assert!(coverage.contains("PODxt control/delay-p5 (offline file) | Pending · [#369]"));

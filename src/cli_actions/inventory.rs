@@ -19,7 +19,7 @@ use crate::{
     },
 };
 
-use super::{Coverage, OFFLINE_REST_PENDING, Split, WorkbenchCommand as W, workbench};
+use super::{Coverage, Split, WorkbenchCommand as W, workbench};
 
 macro_rules! gui_inventory {
     ($($ty:ident { $($coverage:expr => [$($variant:ident,)+];)+ })+) => {
@@ -68,6 +68,11 @@ const DESKTOP_METADATA: &[(&str, Coverage)] = &[
 
 const PODXT_SESSION_PENDING: Coverage = Split::PodxtSession.pending();
 
+const SHELL_LOG_WRAPPER: Coverage = Coverage::Exempt {
+    issue: 366,
+    reason: "Log wrapper for shell actions with their own coverage rows.",
+};
+
 gui_inventory! {
     Control {
       workbench(W::HdInspect) => [HdOpenFile, Hd500xEditor,];
@@ -84,7 +89,7 @@ gui_inventory! {
       workbench(W::DevicePodxtEdit) => [
         PodxtControl,
       ];
-      Split::Shell.pending() => [
+      SHELL_LOG_WRAPPER => [
         ShellCommand,
       ];
       workbench(W::RecordingSession) => [Recording,];
@@ -93,8 +98,13 @@ gui_inventory! {
       ];
     }
     UiAction {
-      Split::Shell.pending() => [
+      Coverage::Exempt {
+        issue: 366,
+        reason: "Generic desktop button activation log wrapper.",
+      } => [
         Button,
+      ];
+      SHELL_LOG_WRAPPER => [
         ShellCommand,
       ];
       workbench(W::RecordingSession) => [Recording,];
@@ -131,9 +141,17 @@ gui_inventory! {
         DiscardClose,
         SaveClose,
       ];
-      Split::Shell.pending() => [
+      Coverage::Exempt {
+        issue: 366,
+        reason: "Desktop view navigation. CLI commands select the workflow directly.",
+      } => [
         Home,
         EditOffline,
+      ];
+      Coverage::Exempt {
+        issue: 366,
+        reason: "Desktop menu expansion. CLI help lists the commands directly.",
+      } => [
         OfflineMenu,
         ToolsMenu,
       ];
@@ -634,7 +652,10 @@ gui_inventory! {
       ];
       workbench(W::VariaxPanel) => [Inspector,];
       workbench(W::HelpLinks) => [HelpLink,];
-      Split::Shell.pending() => [FrontPickup,];
+      Coverage::Exempt {
+        issue: 366,
+        reason: "Desktop pickup sprite layering.",
+      } => [FrontPickup,];
       workbench(W::DeviceFollow) => [
         Follow,
       ];
@@ -670,7 +691,10 @@ gui_inventory! {
       workbench(W::VariaxFactoryArchive) => [OpenFactoryArchive,];
       workbench(W::VariaxFactory) => [FactoryReference,];
       workbench(W::RepositoryStatus) => [RefreshRepository,];
-      Split::Shell.pending() => [CopyFollowError,];
+      Coverage::Exempt {
+        issue: 366,
+        reason: "Desktop clipboard gesture. CLI Follow prints its own error.",
+      } => [CopyFollowError,];
       workbench(W::DeviceFollow) => [OpenFollowError,];
       workbench(W::VariaxModels) => [OpenModelChoices,];
       workbench(W::VariaxChoices) => [
@@ -681,7 +705,10 @@ gui_inventory! {
         OpenPickupPositionChoices,
       ];
       workbench(W::Session) => [ReturnToLibrary,];
-      OFFLINE_REST_PENDING => [
+      Coverage::Exempt {
+        issue: 366,
+        reason: "Desktop menu expansion. The CLI invokes the selected operation directly.",
+      } => [
         OpenModelMenu,
         OpenLibraryMenu,
         OpenSlotMenu,
@@ -798,7 +825,10 @@ gui_inventory! {
     }
     VariaxDecision {
       workbench(W::Session) => [Discard, Cancel, Confirm, KeepDocument, ReplaceDocument, Retry,];
-      OFFLINE_REST_PENDING => [Acknowledge,];
+      Coverage::Exempt {
+        issue: 366,
+        reason: "Desktop dialog dismissal. The CLI returns after reporting the result.",
+      } => [Acknowledge,];
       workbench(W::VariaxEdit) => [
         Load,
         Save,
