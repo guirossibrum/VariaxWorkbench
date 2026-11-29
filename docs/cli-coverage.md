@@ -658,6 +658,9 @@ fresh. The owner runs the first CLI check on the physical rig.
 
 ### Device reads
 
+Use the [CLI owner test card](cli-owner-test-card.md) for the first
+physical CLI run on the Linux and macOS owner builds.
+
 [#349](https://github.com/guirossibrum/VariaxWorkbench/issues/349) covers
 passive discovery, checked identity and Variax current settings.
 
