@@ -2,10 +2,10 @@ use super::*;
 use crate::{
     cli_device::{
         podxt_edit::intent,
-        podxt_session::{Send, Session as EditSession},
+        podxt_session::{DirectInput, Send, Session as EditSession},
     },
     hardware_gates::{PodxtEditorRead, PodxtEditorWrite},
-    podxt_live_actions::WholeToneWrite,
+    podxt_live_actions::{WholeToneWrite, direct},
 };
 use line6_devices::family::podxt::{
     self, EditorBuffer, EditorEdit, LiveTarget, TonePayload, VerifiedToneBackup, WholeToneSource,
@@ -156,9 +156,11 @@ pub(in crate::cli_device) fn send<B: Backend>(
         original: before.clone(),
         current: before.clone(),
     });
-    editor
-        .drafts
-        .record_edit(&playing.original, &before, &after);
+    if !matches!(send, Send::Direct(DirectInput::Set("VOL_PEDAL_LEVEL", _))) {
+        editor
+            .drafts
+            .record_edit(&playing.original, &before, &after);
+    }
     let channel = after.channel.label();
     playing.current = after;
     if matches!(send, Send::Apply) {
@@ -178,6 +180,7 @@ pub(in crate::cli_device) fn send<B: Backend>(
         Send::Control { .. } => {
             format!("{channel}: live control verified by read-back.")
         }
+        Send::Direct(_) => format!("{channel}: direct edit sent."),
         Send::WholeTone { replay: true, .. } => {
             format!("{channel}: session draft restored and read back.")
         }
@@ -250,6 +253,34 @@ fn on_link(
     } else {
         &PodxtEditorWrite
     };
+    if let Send::Direct(input) = send {
+        let before = &editor
+            .playing
+            .as_ref()
+            .ok_or_else(|| {
+                Failure::refused("Enter Live to read the playing buffer before editing.")
+            })?
+            .current;
+        let edit = match input {
+            DirectInput::Set(key, value) => direct::Edit::displayed(before, key, value),
+            DirectInput::Choice(key, bits) => direct::Edit::choice(before, key, bits),
+            DirectInput::Tap(bpm) => direct::Edit::displayed(before, "TEMPO", bpm),
+            DirectInput::EqBand(band, hz, db) => direct::Edit::eq_band(before, band, hz, db),
+            DirectInput::ResetEq => direct::Edit::reset_eq(before),
+        }
+        .map_err(Failure::refused)?;
+        let mut log = trace.clone();
+        let mut session = Session::new(link, policy, &mut log);
+        session.log_packets = false;
+        podxt::identify_podxt_live(&mut session).map_err(incomplete)?;
+        if stopping() {
+            return Err(Failure::cancelled());
+        }
+        let after = edit
+            .send(&mut session, !editor.keep_amp_settings, &mut false)
+            .map_err(incomplete)?;
+        return Ok((before.clone(), after));
+    }
     if !send.is_read() {
         podxt::check_editor_write(|operation| policy.allows(operation))
             .map_err(Failure::refused)?;
@@ -314,6 +345,7 @@ fn on_link(
                 .map_err(incomplete)
         }
         Send::EnterLive | Send::Recover => unreachable!("read handled above"),
+        Send::Direct(_) => unreachable!("direct gesture handled above"),
         Send::Undo => {
             let snapshot = &editor.playing.as_ref().expect("Undo has snapshot").original;
             podxt::edit_editor_buffer(&mut session, &before, EditorEdit::Undo(snapshot), stopping)

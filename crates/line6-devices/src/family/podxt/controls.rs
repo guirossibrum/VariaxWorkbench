@@ -3,6 +3,8 @@
 //! Some numbers carry two names because the bass and guitar models reuse them.
 //! In the 168-byte edit buffer, controller `n` is stored at byte `39 + n`.
 
+pub mod direct_edit;
+
 pub const CONTROLS: [(u8, &str); 103] = [
     (1, "tweak"),
     (2, "delay_tweak"),

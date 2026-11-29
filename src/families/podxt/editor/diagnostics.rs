@@ -244,6 +244,42 @@ pub(super) fn file_value(
     }
 }
 
+#[cfg(feature = "usb")]
+pub(super) fn direct_value(
+    operation: &Operation,
+    row: &pod_preset::PodControl<'_>,
+    bits: u32,
+    gesture: PodxtGesture,
+    disposition: Disposition,
+) {
+    use line6_devices::family::podxt::controls::direct_edit::Parameter;
+    let Some(new) = row.diagnostic_value(bits) else {
+        return;
+    };
+    let old = row.bits.and_then(|current| row.diagnostic_value(current));
+    if let Some(Parameter::Control(control)) = row.direct_parameter() {
+        operation.podxt_control(
+            control,
+            UiAction::PodxtEdit {
+                scope: PodxtEditScope::Direct,
+                gesture,
+                old,
+                new,
+            },
+            disposition,
+        );
+    } else if let Some(control) = file_control(&row.parameter.key) {
+        operation.podxt_extended_control(
+            control,
+            PodxtEditScope::Direct,
+            gesture,
+            old,
+            new,
+            disposition,
+        );
+    }
+}
+
 fn file_control(key: &str) -> Option<PodxtFileControl> {
     use PodxtFileControl::*;
     Some(match key {
@@ -270,8 +306,14 @@ fn file_control(key: &str) -> Option<PodxtFileControl> {
 }
 
 pub(super) fn file_option(response: &egui::Response, control: PodxtFileControl, new: bool) {
-    operation(&response.ctx).podxt_file_control(
+    let scope = if matches!(control, PodxtFileControl::LoadAmpDefaults) {
+        PodxtEditScope::Direct
+    } else {
+        PodxtEditScope::File
+    };
+    operation(&response.ctx).podxt_extended_control(
         control,
+        scope,
         PodxtGesture::Switch(click_input(response).unwrap_or(PodxtInput::Other)),
         Some(PodxtEditValue::Switch(!new)),
         PodxtEditValue::Switch(new),

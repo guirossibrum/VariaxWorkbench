@@ -21,8 +21,11 @@ pub fn whole_tone_admission(replay: bool) -> Result<(), &'static str> {
 }
 
 pub fn tapped_bpm(interval: Duration) -> Option<f64> {
-    let bpm = 60.0 / interval.as_secs_f64();
-    (30.0..=240.0).contains(&bpm).then_some(bpm)
+    // Line 6 Edit measures whole milliseconds, rejects values at or below
+    // 25 BPM, and bounds accepted values to the Tempo definition.
+    let seconds = interval.as_millis() as f32 / 1000.0;
+    let bpm = 60.0 / seconds;
+    (seconds != 0.0 && bpm > 25.0).then(|| f64::from(bpm.clamp(30.0, 240.0)))
 }
 
 pub struct WholeToneWrite;
@@ -40,5 +43,265 @@ impl GatePolicy for WholeToneWrite {
         } else {
             PodxtEditorWrite.allows(operation)
         }
+    }
+}
+
+/// Validate a direct gesture against the playing model and project the
+/// editor's dependent values into its working copy.
+pub mod direct {
+    use crate::pod_preset::{PodTone, podxt_tone_from_dump};
+    use line6_devices::family::podxt::{EditorBuffer, TonePayload, controls::direct_edit};
+    use line6_devices::session::{Link, Session};
+
+    pub const EQ_BANDS: [(&str, &str); 4] = [
+        ("EQ_FREQ1", "EQ_GAIN1"),
+        ("EQ_FREQ2", "EQ_GAIN2"),
+        ("EQ_FREQ3", "EQ_GAIN3"),
+        ("EQ_FREQ4", "EQ_GAIN4"),
+    ];
+
+    pub struct Edit {
+        changes: Vec<direct_edit::Change>,
+        projected: EditorBuffer,
+        reset_payload: Option<TonePayload>,
+    }
+
+    impl Edit {
+        pub fn parameters(before: &EditorBuffer, changes: &[(&str, u32)]) -> Result<Self, String> {
+            let mut tone = working_tone(before)?;
+            let packs = before.packs.0;
+            let mut projected = before.clone();
+            let mut messages = Vec::with_capacity(changes.len());
+            for &(key, bits) in changes {
+                let row = tone
+                    .editor_control(key, packs)
+                    .ok_or_else(|| format!("Control {key} is unavailable in the playing model."))?;
+                let change = row
+                    .direct_change(bits)
+                    .ok_or_else(|| format!("Value for {key} is outside its live editor domain."))?;
+                let edit = if row.parameter.catalog.is_some() {
+                    tone.select_editor_model(key, bits, packs).map(|_| ())
+                } else {
+                    tone.set_table_parameter(key, bits)
+                };
+                edit.map_err(|error| error.detail())?;
+                if key == "VOL_PEDAL_LEVEL" {
+                    projected.tone.raw[39 + 7] = change.value as u8;
+                } else {
+                    project_parameter(&mut projected, &tone, key);
+                }
+                match key {
+                    "MOD_NOTE" | "DELAY_NOTE" | "TEMPO" => {
+                        for (note, rate) in
+                            [("MOD_NOTE", "MOD_SPEED"), ("DELAY_NOTE", "DELAY_TIME")]
+                        {
+                            if tone
+                                .editor_control(note, packs)
+                                .and_then(|row| row.bits)
+                                .is_some_and(|bits| bits > 0)
+                            {
+                                project_parameter(&mut projected, &tone, rate);
+                            }
+                        }
+                    }
+                    "MOD_SPEED" => project_parameter(&mut projected, &tone, "MOD_NOTE"),
+                    "DELAY_TIME" => project_parameter(&mut projected, &tone, "DELAY_NOTE"),
+                    _ => {}
+                }
+                messages.push(change);
+            }
+            Ok(Self {
+                changes: messages,
+                projected,
+                reset_payload: None,
+            })
+        }
+
+        pub fn displayed(before: &EditorBuffer, key: &str, value: f64) -> Result<Self, String> {
+            let tone = working_tone(before)?;
+            let bits = displayed_bits(&tone, before.packs.0, key, value, false)?;
+            Self::parameters(before, &[(key, bits)])
+        }
+
+        pub fn choice(before: &EditorBuffer, key: &str, bits: u32) -> Result<Self, String> {
+            let tone = working_tone(before)?;
+            let row = tone
+                .editor_control(key, before.packs.0)
+                .ok_or_else(|| format!("Control {key} is unavailable in the playing model."))?;
+            if !row.choices.iter().any(|(choice, _)| *choice == bits) {
+                return Err(format!("Use one of the available choices for {key}."));
+            }
+            Self::parameters(before, &[(key, bits)])
+        }
+
+        pub fn affects_sync(&self) -> bool {
+            self.reset_payload.is_some()
+                || self.changes.iter().any(|change| change.parameter.cc() != 7)
+        }
+
+        pub fn eq_band(
+            before: &EditorBuffer,
+            band: usize,
+            frequency: f64,
+            gain: f64,
+        ) -> Result<Self, String> {
+            let tone = working_tone(before)?;
+            let &(frequency_key, gain_key) = EQ_BANDS
+                .get(band)
+                .ok_or_else(|| "The PODxt Live has four EQ bands.".to_owned())?;
+            let packs = before.packs.0;
+            let frequency = displayed_bits(&tone, packs, frequency_key, frequency, true)?;
+            let gain = displayed_bits(&tone, packs, gain_key, gain, true)?;
+            Self::parameters(before, &[(frequency_key, frequency), (gain_key, gain)])
+        }
+
+        pub fn reset_eq(before: &EditorBuffer) -> Result<Self, String> {
+            let mut tone = working_tone(before)?;
+            tone.reset_podxt_eq().map_err(|error| error.detail())?;
+            let bytes = tone.to_podxt_payload().map_err(|error| error.detail())?;
+            let reset_payload = TonePayload::from_bytes(bytes)?;
+            let mut projected = before.clone();
+            projected.tone.raw[7..167].copy_from_slice(&bytes);
+            Ok(Self {
+                changes: Vec::new(),
+                projected,
+                reset_payload: Some(reset_payload),
+            })
+        }
+
+        pub fn send<L: Link>(
+            &self,
+            session: &mut Session<L>,
+            load_amp_defaults: bool,
+            outstanding: &mut bool,
+        ) -> Result<EditorBuffer, String> {
+            let gesture = self.reset_payload.as_ref().map_or(
+                direct_edit::Gesture::Parameters(&self.changes),
+                direct_edit::Gesture::ResetEq,
+            );
+            let merged = direct_edit::send(
+                session,
+                gesture,
+                self.projected.packs,
+                load_amp_defaults,
+                outstanding,
+            )?;
+            let mut projected = self.projected.clone();
+            if let Some(mut merged) = merged {
+                // MergeEditBuffer copies model data and keeps the patch name.
+                merged.raw[7..39].copy_from_slice(&projected.tone.raw[7..39]);
+                projected.tone = merged;
+            }
+            Ok(projected)
+        }
+    }
+
+    pub fn working_tone(before: &EditorBuffer) -> Result<PodTone, String> {
+        podxt_tone_from_dump(&before.tone, before.channel.kind()).map_err(|error| error.detail())
+    }
+
+    fn displayed_bits(
+        tone: &PodTone,
+        packs: u8,
+        key: &str,
+        value: f64,
+        clamp: bool,
+    ) -> Result<u32, String> {
+        let row = tone
+            .editor_control(key, packs)
+            .ok_or_else(|| format!("Control {key} is unavailable in the playing model."))?;
+        let value = if clamp && let Some([min, max]) = row.display_range() {
+            value.clamp(min, max)
+        } else {
+            value
+        };
+        row.bits_from_display(value)
+            .ok_or_else(|| format!("Value for {key} is outside its live editor domain."))
+    }
+
+    fn project_parameter(projected: &mut EditorBuffer, tone: &PodTone, key: &str) {
+        if let Some(bytes) = tone.table_tone_field(key) {
+            for (offset, value) in bytes {
+                projected.tone.raw[7 + offset] = value;
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use line6_devices::family::podxt::{BankKind, EditBuffer, Location, Packs};
+
+        fn playing() -> EditorBuffer {
+            let mut raw = vec![0; 168];
+            raw[..7].copy_from_slice(&[0xf0, 0, 1, 0x0c, 3, 0x74, 0x0a]);
+            raw[7..39].fill(b' ');
+            raw[39 + 51] = 6;
+            raw[39 + 31] = 6;
+            raw[39 + 89] = 9;
+            raw[39 + 90] = 48;
+            raw[167] = 0xf7;
+            EditorBuffer {
+                channel: Location::new(BankKind::Tones, 0).unwrap(),
+                packs: Packs(15),
+                tone: EditBuffer::parse(raw).unwrap(),
+            }
+        }
+
+        #[test]
+        fn tempo_and_note_refresh_local_companions_without_adding_messages() {
+            let before = playing();
+            let tempo = Edit::displayed(&before, "TEMPO", 100.0).unwrap();
+            assert_eq!(tempo.changes.len(), 1);
+            assert_eq!(tempo.changes[0].value, 1000);
+            let current = working_tone(&tempo.projected).unwrap();
+            let displayed = |key| {
+                let row = current.editor_control(key, 15).unwrap();
+                row.displayed(row.bits.unwrap()).unwrap()
+            };
+            assert!((displayed("MOD_SPEED") - 100.0 / 60.0).abs() < 0.01);
+            assert!((displayed("DELAY_TIME") - 600.0).abs() < 0.2);
+
+            let note = Edit::parameters(&tempo.projected, &[("MOD_NOTE", 4)]).unwrap();
+            assert_eq!(note.changes.len(), 1);
+            assert_eq!(note.changes[0].parameter.cc(), 51);
+            assert_eq!(note.projected.tone.cc(51), 4);
+            assert_eq!(note.projected.tone.cc(31), 6);
+            assert_eq!(note.projected.tone.cc(30), tempo.projected.tone.cc(30));
+
+            let manual = Edit::displayed(&note.projected, "MOD_SPEED", 3.0).unwrap();
+            assert_eq!(manual.changes.len(), 1);
+            assert_eq!(manual.changes[0].parameter.cc(), 29);
+            assert_eq!(manual.projected.tone.cc(51), 0);
+        }
+
+        #[test]
+        fn eq_reset_and_live_volume_have_distinct_payload_rules() {
+            let before = playing();
+            let volume = Edit::displayed(&before, "VOL_PEDAL_LEVEL", 50.0).unwrap();
+            assert_eq!(volume.changes.len(), 1);
+            assert_eq!(volume.changes[0].parameter.cc(), 7);
+            assert_eq!(volume.projected.tone.cc(7), 64);
+            let edit = Edit::reset_eq(&volume.projected).unwrap();
+            assert!(edit.changes.is_empty());
+            assert_eq!(edit.reset_payload.unwrap().as_bytes()[32 + 7], 127);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tap_filters_before_clamping_to_the_tempo_range() {
+        let tap = |ms| tapped_bpm(Duration::from_millis(ms));
+        assert_eq!(tap(0), None);
+        assert_eq!(tap(1), Some(240.0));
+        assert_eq!(tap(250), Some(240.0));
+        assert_eq!(tap(500), Some(120.0));
+        assert_eq!(tap(2399), Some(30.0));
+        assert_eq!(tap(2400), None);
+        assert_eq!(tap(3000), None);
     }
 }

@@ -71,6 +71,7 @@ pub(super) struct LivePanel {
     startup: Option<Startup>,
     sync_result: Option<Result<(), String>>,
     pub(super) live_editing: bool,
+    advanced_edits: bool,
     panel: Option<StagePanel>,
     scroll_to_panel: bool,
     message: Option<String>,
@@ -1609,6 +1610,75 @@ impl LivePanel {
             && self.editor.can_change(control, block)
     }
 
+    pub(super) fn advanced_editing(&self) -> bool {
+        self.advanced_edits
+    }
+
+    pub(super) fn can_edit_directly(&self) -> bool {
+        self.live_editing
+            && !self.advanced_editing()
+            && platform_available()
+            && self.device_ready()
+            && !self.busy()
+            && self.editor.direct_current().is_some()
+            && !self.editor.awaiting_recall_confirmation()
+            && podxt::controls::direct_edit::admission().is_ok()
+            && hardware_gates::PodxtEditorWrite::admitted()
+    }
+
+    pub(super) fn direct_edit(
+        &mut self,
+        prepare: impl FnOnce(
+            &podxt::EditorBuffer,
+        )
+            -> Result<variax_workbench::podxt_live_actions::direct::Edit, String>,
+        amp_defaults: bool,
+        log: &CommandLog,
+    ) -> Disposition {
+        if !self.can_edit_directly() {
+            log.record(Disposition::Blocked);
+            return Disposition::Blocked;
+        }
+        let before = self
+            .editor
+            .direct_current()
+            .expect("direct edit has a playing tone");
+        let edit = match prepare(before) {
+            Ok(edit) => edit,
+            Err(error) => {
+                self.message = Some(error);
+                log.result(false);
+                return Disposition::Failed;
+            }
+        };
+        let affects_sync = edit.affects_sync();
+        #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+        let result = {
+            let device = self.device.as_ref().expect("direct edit has an attachment");
+            self.editor
+                .send_direct_edit(device, edit, amp_defaults, &log.operation)
+        };
+        #[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
+        let result: Result<podxt::EditorBuffer, String> = {
+            let _ = (edit, amp_defaults);
+            Err("Direct editing is unavailable on this route.".into())
+        };
+        match result {
+            Ok(buffer) => {
+                self.editor.accept_follow_edit(buffer.clone(), affects_sync);
+                self.update_playing(buffer);
+                self.message = None;
+                log.result(true);
+                Disposition::Applied
+            }
+            Err(error) => {
+                self.editor.direct_failed(error);
+                log.result(false);
+                Disposition::Failed
+            }
+        }
+    }
+
     pub(super) fn recall(&mut self, slot: Location, ctx: &egui::Context) {
         #[cfg(test)]
         {
@@ -1723,9 +1793,10 @@ impl LivePanel {
         let idle = !self.busy();
         let connected = self.device_ready();
         if self.connected() {
-            if ui
-                .add_enabled(idle && self.live_editing, egui::Button::new("Edit"))
-                .podxt_clicked(PodxtAction::EnterEdit)
+            if self.advanced_editing()
+                && ui
+                    .add_enabled(idle && self.live_editing, egui::Button::new("Edit"))
+                    .podxt_clicked(PodxtAction::EnterEdit)
             {
                 self.enter_edit();
             }
@@ -1777,6 +1848,7 @@ impl LivePanel {
             }
         }
         if !*current
+            && self.advanced_editing()
             && self.has_staged_edits()
             && ui
                 .button("Staged PODxt tone")
@@ -1784,7 +1856,7 @@ impl LivePanel {
         {
             *current = true;
         }
-        if *current {
+        if *current && self.advanced_editing() {
             self.editor.toolbar(
                 ui,
                 self.device.as_ref(),
@@ -2034,7 +2106,27 @@ impl LivePanel {
             .podxt_clicked(PodxtAction::ToggleLiveDiagnostics);
     }
 
+    fn advanced_edit_tools(&mut self, ui: &mut egui::Ui) {
+        let mut enabled = self.advanced_edits;
+        let response = ui.add_enabled(
+            !self.busy() && !self.has_staged_edits(),
+            egui::Checkbox::new(&mut enabled, "Staged editing tools"),
+        );
+        if response.changed() {
+            self.advanced_edits = enabled;
+            let log = self.editor.command_log(PodxtAction::ToggleStagedTools);
+            log.record(Disposition::Applied);
+            if !enabled && !self.live_editing {
+                self.enter_live(
+                    ui.ctx(),
+                    diagnostics::click_input(&response).map(Into::into),
+                );
+            }
+        }
+    }
+
     fn show_advanced(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>) {
+        self.advanced_edit_tools(ui);
         ui.heading("PODxt Live reads");
         ui.horizontal_wrapped(|ui| {
             for (command, title) in diagnostic_reads() {

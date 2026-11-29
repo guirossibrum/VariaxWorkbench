@@ -11112,3 +11112,90 @@ fn table_refuses_foreign_fixed_models_and_opaque_sync_dependencies() {
     );
     assert_eq!(tone, before);
 }
+
+#[test]
+fn original_model_selection_checks_all_pack_masks_and_keeps_parameter_words() {
+    let table = pod_parameter_table();
+    for (key, block, fallback) in [
+        ("AMP_MODEL", "amp", 0x0002_0000),
+        ("CAB_MODEL", "cab", 0x0102_0000),
+        ("STOMP_MODEL", "stomp", 0x0205_0000),
+        ("MOD_MODEL", "mod", 0x0203_0004),
+        ("DELAY_MODEL", "delay", 0x0202_0002),
+        ("REVERB_MODEL", "reverb", 0x0204_0000),
+        ("WAH_MODEL", "wah", 0x0206_0000),
+    ] {
+        for mask in 0..16 {
+            let tone = table_test_tone();
+            let control = tone.editor_control(key, mask).unwrap();
+            let expected: Vec<_> = table
+                .catalog
+                .iter()
+                .filter(|model| model.block == block && (model.pack == 0 || mask & model.pack != 0))
+                .map(|model| (model.id, table.model_name(model.id).unwrap()))
+                .collect();
+            assert_eq!(
+                control
+                    .choices
+                    .iter()
+                    .map(|(id, label)| (*id, label.as_ref()))
+                    .collect::<Vec<_>>(),
+                expected,
+                "{key} pack mask {mask}",
+            );
+            for model in table.catalog.iter().filter(|model| model.block == block) {
+                let expected = if model.pack == 0 || mask & model.pack != 0 {
+                    model.id
+                } else {
+                    fallback
+                };
+                let expected_index = table
+                    .catalog
+                    .iter()
+                    .find(|entry| entry.block == block && entry.id == expected)
+                    .unwrap()
+                    .index;
+                let change = control.direct_change(model.id).unwrap();
+                assert_eq!(change.value, u16::from(expected_index), "{key} {mask}");
+            }
+        }
+    }
+
+    let mut tone = table_test_tone();
+    tone.select_editor_model("STOMP_MODEL", 0x0205_0000, 4)
+        .unwrap();
+    tone.set_table_parameter("STOMP_PARAM3", 0.75f32.to_bits())
+        .unwrap();
+    tone.set_table_parameter("STOMP_PARAM4", 0.25f32.to_bits())
+        .unwrap();
+    tone.select_editor_model("STOMP_MODEL", 0x0205_0001, 4)
+        .unwrap();
+    assert_eq!(
+        table_test_control(&tone, "STOMP_PARAM3").bits,
+        Some(0.75f32.to_bits())
+    );
+    assert_eq!(
+        table_test_control(&tone, "STOMP_PARAM4").bits,
+        Some(0.25f32.to_bits())
+    );
+    assert!(table_test_control(&tone, "STOMP_PARAM5").bits.is_none());
+}
+
+#[test]
+fn cabinet_class_changes_mic_labels_with_unmodified_ordinals() {
+    let mut tone = table_test_tone();
+    tone.select_editor_model("CAB_MODEL", 0x0102_0001, 15)
+        .unwrap();
+    tone.set_table_parameter("MIC_MODEL", 3).unwrap();
+    let mic = table_test_control(&tone, "MIC_MODEL");
+    assert_eq!(mic.choices[3].1, "67 Condenser");
+    tone.select_editor_model("CAB_MODEL", 0x0103_0001, 15)
+        .unwrap();
+    let mic = table_test_control(&tone, "MIC_MODEL");
+    assert_eq!(mic.choices[3].1, "20 Dynamic");
+    assert_eq!(mic.bits, Some(3));
+    for ordinal in 0..4 {
+        let change = mic.direct_change(ordinal).unwrap();
+        assert_eq!((change.parameter.cc(), change.value), (70, ordinal as u16));
+    }
+}

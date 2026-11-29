@@ -1,6 +1,6 @@
 use super::*;
 use egui::{Event, Key, Modifiers};
-use pod_preset::PodMetadata;
+use pod_preset::{PodMetadata, UnknownPodDefaults};
 
 const VIEWPORTS: [[f32; 2]; 3] = [[1301.0, 974.0], [1120.0, 760.0], [960.0, 680.0]];
 
@@ -185,7 +185,7 @@ fn compact_tone_controls_are_visible_and_keyboard_reachable_at_three_sizes() {
                 .all(|label| (label.top() - controls[0].top()).abs() <= 1.0)
         );
         assert!(gui.label("Tap").is_some());
-        assert!(gui.label("Load amp defaults").is_none());
+        assert!(gui.label("Load Amp Defaults").is_none());
         assert!(gui.label("Model packs").is_none());
         assert!(gui.label("Song").is_none());
 
@@ -409,7 +409,7 @@ fn more_tone_settings_keeps_file_pack_choices_and_amp_defaults_together() {
     for _ in 0..16 {
         gui.frame(vec![]);
     }
-    assert!(gui.label("Load amp defaults").is_some());
+    assert!(gui.label("Load Amp Defaults").is_some());
     gui.click("Model packs");
     gui.click("FX Junkie");
     assert_eq!(gui.app.podxt().parameter_panel.packs, 4);
@@ -620,6 +620,7 @@ fn file_widgets_log_committed_values_and_skip_cancelled_edits() {
     use variax_workbench::session_log::{SessionLog, Severity};
 
     let mut tone = linked_tone("Private tone sentinel");
+    tone.set_table_parameter("AMP_ENABLE", 1).unwrap();
     tone.set_metadata(PodMetadata::Song, "Private song sentinel")
         .unwrap();
     let initial_drive = get(&tone.table_controls(0), "DRIVE").unwrap().bits.unwrap();
@@ -736,6 +737,7 @@ fn mixed_input_widget_provenance_uses_the_acting_widget() {
     use variax_workbench::session_log::{SessionLog, Severity};
 
     let mut tone = linked_tone("Provenance");
+    tone.set_table_parameter("AMP_ENABLE", 1).unwrap();
     tone.set_table_model("CAB_MODEL", 0x0102_0007, 0, false, &UnknownPodDefaults)
         .unwrap();
     let mut gui = StageGui::new(VIEWPORTS[0], vec![tone]);

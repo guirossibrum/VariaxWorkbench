@@ -211,3 +211,56 @@ fn opening_replaces_one_document_only_after_dirty_edits_are_resolved() {
     assert!(!editor.pod_dirty());
     assert!(!editor.parameter_panel.can_history(Some(0), false));
 }
+
+#[test]
+fn direct_tap_counts_press_and_focused_space_without_release_or_repeat() {
+    use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput};
+
+    let ctx = egui::Context::default();
+    let mut bounds = Rect::NOTHING;
+    let mut frame = |events| {
+        let mut input = None;
+        let _ = ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 300.0))),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let response = ui.button("Tap");
+                    bounds = response.rect;
+                    input = direct_tap_input(&response);
+                });
+            },
+        );
+        (bounds, input)
+    };
+
+    let position = frame(vec![]).0.center();
+    let pointer = |pressed| Event::PointerButton {
+        pos: position,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let key = |key, pressed, repeat| Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat,
+        modifiers: Modifiers::NONE,
+    };
+    assert!(matches!(
+        frame(vec![Event::PointerMoved(position), pointer(true)]).1,
+        Some(PodxtInput::Pointer)
+    ));
+    assert!(frame(vec![pointer(false)]).1.is_none());
+    assert!(matches!(
+        frame(vec![key(Key::Space, true, false)]).1,
+        Some(PodxtInput::Keyboard)
+    ));
+    assert!(frame(vec![key(Key::Space, true, true)]).1.is_none());
+    assert!(frame(vec![key(Key::Space, false, false)]).1.is_none());
+    assert!(frame(vec![key(Key::Enter, true, false)]).1.is_none());
+}

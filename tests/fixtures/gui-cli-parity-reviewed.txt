@@ -37,6 +37,7 @@ src/families/podxt/editor/diagnostics.rs Response::podxt_command click_input
 src/families/podxt/editor/diagnostics.rs click_input clicked clicked_by key_pressed*2
 src/families/podxt/editor/diagnostics.rs drag_start drag_started
 src/families/podxt/editor/diagnostics.rs file_option click_input
+src/families/podxt/editor/live_panel.rs LivePanel::advanced_edit_tools Checkbox::new changed click_input
 src/families/podxt/editor/live_panel.rs LivePanel::device_check_panel collapsing
 src/families/podxt/editor/live_panel.rs LivePanel::show_advanced Button::new*2 click_input*2 collapsing
 src/families/podxt/editor/live_panel.rs LivePanel::show_current_store Button::new clicked
@@ -89,7 +90,8 @@ src/families/podxt/editor/parameter_panel.rs PodxtEditor::metadata_panel changed
 src/families/podxt/editor/stage.rs PodxtEditor::show_stage pod_button
 src/families/podxt/editor/stage.rs PodxtEditor::stage_amp collapsing
 src/families/podxt/editor/stage.rs PodxtEditor::stage_chain click_input
-src/families/podxt/editor/stage.rs PodxtEditor::stage_control drag_stopped dragged field:changed*3
+src/families/podxt/editor/stage.rs PodxtEditor::direct_tempo_input TextEdit::singleline double_clicked key_pressed*2
+src/families/podxt/editor/stage.rs PodxtEditor::stage_control drag_stopped*2 dragged field:changed*3
 src/families/podxt/editor/stage.rs PodxtEditor::stage_document_prompt button*3 click_input*3
 src/families/podxt/editor/stage.rs PodxtEditor::stage_header TextEdit::singleline button*2 changed click_input key_pressed
 src/families/podxt/editor/stage.rs PodxtEditor::stage_library Button::new Button::selectable click_input menu_button
@@ -99,6 +101,8 @@ src/families/podxt/editor/stage.rs PodxtEditor::stage_strip_choice ComboBox::fro
 src/families/podxt/editor/stage.rs PodxtEditor::stage_strip_tempo DragValue::new changed click_input clicked drag_stopped_id dragged_id
 src/families/podxt/editor/stage.rs PodxtEditor::stage_toolbar Button::new button*2 click_input*2 menu_button
 src/families/podxt/editor/stage.rs Tile::show Sense::click*3 click_input*2
+src/families/podxt/editor/stage.rs direct_tap_input button_pressed
+src/families/podxt/editor/stage.rs eq_graph Sense::drag drag_started drag_stopped dragged
 src/families/podxt/editor/stage.rs stage_choice_items changed click_input selectable_value
 src/families/podxt/editor/stage.rs stage_drag_active drag_started dragged
 src/families/podxt/editor/stage.rs stage_drag_value drag_stopped

@@ -275,6 +275,7 @@ gui_inventory! {
       ];
       workbench(W::PodxtControls) => [
         SelectStageBlock,
+        ToggleAmpDi,
       ];
       workbench(W::PodxtNewTone) => [
         NewTone,
@@ -352,6 +353,7 @@ gui_inventory! {
         DiscardDraftsOnClose,
         DiscardStagedEditsOnClose,
         ApplyStagedEdits,
+        ToggleStagedTools,
         UndoLiveEdits,
         CancelLiveUndo,
         DiscardStagedEdits,
@@ -359,6 +361,8 @@ gui_inventory! {
         RevertSelectedSlot,
         RevertStagedSlots,
         TapTempo,
+        DirectEdit,
+        ResetLiveEq,
         EnterEdit,
         EnterLive,
         EndEditSession,
@@ -430,6 +434,9 @@ gui_inventory! {
       ];
     }
     PodxtFileControl {
+      workbench(W::DevicePodxtSession) => [
+        LoadAmpDefaults,
+      ];
       workbench(W::PodxtEdit) => [
         VolumePedalLevel,
         DelayCrossover,
@@ -449,7 +456,6 @@ gui_inventory! {
         VariaxFamily3Param1,
         VariaxFamily4Model,
         VariaxFamily4Param1,
-        LoadAmpDefaults,
         MetalShop,
         CollectorClassics,
         FxJunkie,
@@ -457,6 +463,9 @@ gui_inventory! {
       ];
     }
     PodxtEditScope {
+      workbench(W::DevicePodxtSession) => [
+        Direct,
+      ];
       workbench(W::PodxtEdit) => [
         File,
       ];

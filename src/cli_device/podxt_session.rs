@@ -25,6 +25,12 @@ pub const HELP: &str = "One command per line. Use quotes for paths and # for com
   end-edit-session --confirm | end-edit-session --cancel
   control CONTROL VALUE --yes --confirm
   tap-tempo INTERVAL_MS [--yes --confirm | --cancel]
+  load-amp-defaults on|off
+  direct set KEY VALUE --yes --confirm
+  direct choice KEY ID --yes --confirm
+  direct tap INTERVAL_MS --yes --confirm
+  direct eq-band BAND FREQUENCY GAIN --yes --confirm
+  direct reset-eq --yes --confirm
   resend-whole-tone VERIFIED_BACKUP --yes --confirm
   replay-draft VERIFIED_BACKUP --yes --confirm
   locker-stage BUNDLE VERIFIED_BACKUP
@@ -34,6 +40,8 @@ pub const HELP: &str = "One command per line. Use quotes for paths and # for com
   quit
 Use device edit --help for control names and values. Control sends in Live mode.
 Tap uses the interval between two taps. In Edit mode it stages tempo locally.
+Direct gestures use one editor event and the current model and pack selection.
+New direct sends remain closed until the owner-run rig test (#391).
 End edit session clears the snapshot and staged controls and retains channel drafts
 for the pending-work decision. Whole-tone sends accept --cancel by itself.
 Discard drops local work. Undo restores the playing buffer.
@@ -46,7 +54,24 @@ pub(super) enum Send<'a> {
     EnterLive,
     Recover,
     Control { target: LiveTarget, tap: bool },
+    Direct(DirectInput<'a>),
     WholeTone { backup: &'a str, replay: bool },
+}
+
+#[cfg_attr(
+    not(any(
+        test,
+        all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+    )),
+    allow(dead_code)
+)]
+#[derive(Clone, Copy)]
+pub(super) enum DirectInput<'a> {
+    Set(&'a str, f64),
+    Choice(&'a str, u32),
+    Tap(f64),
+    EqBand(usize, f64, f64),
+    ResetEq,
 }
 
 impl Send<'_> {
@@ -56,7 +81,11 @@ impl Send<'_> {
             Self::Undo => PodxtAction::UndoLiveEdits,
             Self::EnterLive => PodxtAction::EnterLive,
             Self::Recover => PodxtAction::RecoverEditSession,
-            Self::Control { tap: true, .. } => PodxtAction::TapTempo,
+            Self::Control { tap: true, .. } | Self::Direct(DirectInput::Tap(_)) => {
+                PodxtAction::TapTempo
+            }
+            Self::Direct(DirectInput::ResetEq) => PodxtAction::ResetLiveEq,
+            Self::Direct(_) => PodxtAction::DirectEdit,
             Self::Control { tap: false, .. } => return None,
             Self::WholeTone { replay: true, .. } => PodxtAction::ReplaySessionDraft,
             Self::WholeTone { replay: false, .. } => PodxtAction::ResendWholeTone,
@@ -77,6 +106,15 @@ impl Send<'_> {
 
     fn admit(self, editor: &Session) -> Result<(), CommandError> {
         match self {
+            Self::Direct(_) => {
+                line6_devices::family::podxt::controls::direct_edit::admission()
+                    .map_err(blocked)?;
+                if !editor.live || !editor.targets.is_empty() {
+                    return Err(blocked(
+                        "Enter Live with no staged edits before a direct gesture.",
+                    ));
+                }
+            }
             Self::WholeTone { backup, replay } => {
                 if backup.is_empty() || backup.starts_with('-') {
                     return Err(blocked("Supply a verified backup folder."));
@@ -114,6 +152,7 @@ pub(super) struct Session {
     pub(super) drafts: Drafts,
     locker: LockerDrafts,
     live: bool,
+    pub(super) keep_amp_settings: bool,
     #[cfg(any(
         test,
         all(feature = "usb", any(target_os = "linux", target_os = "macos"))
@@ -329,7 +368,8 @@ impl Session {
                 let bpm = interval
                     .parse::<u64>()
                     .ok()
-                    .and_then(|ms| tapped_bpm(Duration::from_millis(ms)))
+                    .map(|ms| 60.0 / Duration::from_millis(ms).as_secs_f64())
+                    .filter(|bpm| (30.0..=240.0).contains(bpm))
                     .ok_or_else(|| blocked("Use a tap interval of 250 to 2000 milliseconds."))?;
                 let target = LiveTarget::Additional(Setting::Tempo, (bpm * 10.0).round() as u16);
                 if self.live {
@@ -348,6 +388,72 @@ impl Session {
                         "Use tap-tempo INTERVAL_MS to stage tempo in Edit mode.",
                     ))
                 }
+            }
+            ["load-amp-defaults", mode @ ("on" | "off")] => {
+                let old = !self.keep_amp_settings;
+                let enabled = *mode == "on";
+                self.keep_amp_settings = !enabled;
+                let child = trace.child(Endpoint::Podxt);
+                child.podxt_extended_control(
+                    crate::session_log::PodxtFileControl::LoadAmpDefaults,
+                    crate::session_log::PodxtEditScope::Direct,
+                    crate::session_log::PodxtGesture::Switch(crate::session_log::PodxtInput::Other),
+                    Some(crate::session_log::PodxtEditValue::Switch(old)),
+                    crate::session_log::PodxtEditValue::Switch(enabled),
+                    Disposition::Applied,
+                );
+                child.finished(true);
+                Ok(format!("Load Amp Defaults is {mode}."))
+            }
+            ["direct", operation, rest @ ..] => {
+                let number = |text: &str| {
+                    text.parse::<f64>()
+                        .ok()
+                        .filter(|value| value.is_finite())
+                        .ok_or_else(|| blocked("Use a finite number."))
+                };
+                let (input, flags) = match (*operation, rest) {
+                    ("set", [key, value, flags @ ..]) => {
+                        (DirectInput::Set(key, number(value)?), flags)
+                    }
+                    ("choice", [key, choice, flags @ ..]) => {
+                        let id = choice
+                            .strip_prefix("0x")
+                            .map_or_else(|| choice.parse(), |hex| u32::from_str_radix(hex, 16))
+                            .map_err(|_| {
+                                blocked("Use a numeric choice or hexadecimal model ID.")
+                            })?;
+                        (DirectInput::Choice(key, id), flags)
+                    }
+                    ("tap", [interval, flags @ ..]) => {
+                        let bpm = interval
+                            .parse::<u64>()
+                            .ok()
+                            .and_then(|ms| tapped_bpm(Duration::from_millis(ms)))
+                            .ok_or_else(|| {
+                                blocked("Use a tap interval from 1 to 2399 milliseconds.")
+                            })?;
+                        (DirectInput::Tap(bpm), flags)
+                    }
+                    ("eq-band", [band, hz, db, flags @ ..]) => {
+                        let band = band
+                            .parse::<usize>()
+                            .ok()
+                            .filter(|band| (1..=4).contains(band))
+                            .ok_or_else(|| blocked("Use an EQ band from 1 to 4."))?;
+                        (
+                            DirectInput::EqBand(band - 1, number(hz)?, number(db)?),
+                            flags,
+                        )
+                    }
+                    ("reset-eq", flags) => (DirectInput::ResetEq, flags),
+                    _ => {
+                        return Err(blocked(
+                            "Use direct set, choice, tap, eq-band, or reset-eq.",
+                        ));
+                    }
+                };
+                self.send(Send::Direct(input), flags, trace, execute)
             }
             [verb @ ("resend-whole-tone" | "replay-draft"), rest @ ..] => {
                 let replay = *verb == "replay-draft";

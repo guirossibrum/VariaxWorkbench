@@ -1027,9 +1027,20 @@ replay-draft VERIFIED_BACKUP --yes --confirm
 end-edit-session --confirm
 ```
 
-- A session starts in Edit. `tap-tempo` takes the elapsed milliseconds between
+- Staged editing tools are off by default in the desktop editor. The
+  equivalent CLI commands are explicit. A session starts in Edit.
+  `tap-tempo` takes the elapsed milliseconds between
   two taps, from 250 to 2000. Edit stages the resulting tempo for Apply. Live
   uses the panel's checked controller write for `control` and `tap-tempo`.
+- `load-amp-defaults on|off` sets the direct amp selector mode for this
+  session. It starts on. The direct editor sends CC 11 with the option on
+  and CC 12 with it off. Select controls with `direct set KEY VALUE` or
+  `direct choice KEY ID`, using the playing model and installed packs.
+  `direct tap INTERVAL_MS` accepts intervals from 1 to 2399 ms and bounds
+  the resulting tempo to 30–240 BPM. `direct eq-band BAND FREQUENCY GAIN`
+  sends frequency before gain. `direct reset-eq` uses one complete edit
+  buffer. Each direct send requires `--yes --confirm` and shares the
+  closed approval switch for [#391](https://github.com/guirossibrum/VariaxWorkbench/issues/391).
 - `enter-live` reads the playing tone first. `enter-edit` changes the local
   mode. `recover` takes a verified read of the playing buffer on the same
   attachment and refreshes the session. A different playing channel sets a
