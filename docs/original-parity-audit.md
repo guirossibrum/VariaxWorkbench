@@ -139,7 +139,7 @@ display follows the send. Sound first, screen second is the reference behavior.
 | P02. Follow knob, pedal, Tap, tuner, clip, FX recall and device Save | `L6SharcTonePatchManager.OnCC` → `L6SharcToneMIDITranscoder.DecodeCCParamChange` → `L6Editor.OnMIDIParamChange` updates local values. CC 64 is Tap, CC 69 > 63 is tuner on, CC 19 → `L6SharcToneEditor.OnFXSetup` → `MergeEditBuffer` reads `03 75`. `OnSysex` decodes wrapped CC and clip; save notice leads to `RequestDevicePatch` (`03 73` → `03 74`), then `OnMIDISave` refreshes and synchronizes the local copy. | `Follow` → `podxt::follow_window` / `follow_action` → `LivePanel::refresh_current_after_program` or snapshot update. Decodes passive events and refreshes on FX/PC; after tone/FX save it settles for 2.5 s before the addressed refresh. Ordered save coverage also invalidates affected recall-cache evidence. | **Deviation**. Passive CC/tuner/FX/clip recognition overlaps. (a) Ordered receive, gap detection, checked release. (c) Post-save wait, physical clean PC read and editor draft replay from P01 require explicit reconciliation with the original event flow. [#275 evidence](https://github.com/guirossibrum/VariaxWorkbench/issues/275) |
 | P03. Amp, cab, mic, room, gate, compressor, EQ, Stomp, Mod, Delay, Reverb, Wah, Volume, block enables and position, NOTE, Tweak/pedal assignment, metadata | `L6Editor.OnControlChange` → `L6SharcToneEditor.OnParamChange` / `OnEQBandDragged` → `L6Editor.HandleParamChange` → `L6PatchManager.ChangeParam` → `L6SharcTonePatchManager.SendDeviceParamChange` → `L6SharcToneMIDITranscoder.EncodeParamChange`. Single CC, paired CC or SysEx by parameter. Amp model uses CC 12, with the Load Amp Defaults setting reflected in its mode; mic CC 70; Tweak CC 108; Mod speed and delay time have separate high/low values. Model pack, descriptor and NOTE changes update dependent controls. The Amp/Comp switch and DI toggle also dispatch here. Librarian metadata changes are local until transfer. | `PodxtEditor::edit_stage_value_with_ui` → `Editor::queue_stage_target` → `apply_staged_editor_buffer` / `edit_editor_buffer`. The live mapping reuses the typed `LiveControl`/ `Setting` messages and checks pack/slot and current state. Staged Apply, checked reads and Undo add `03 57`, `03 75` and pack queries to the mapped control writes. Offline edits change the file model only. | **Deviation** (c). Direct edit timing, Load Amp Defaults, dependency behavior and parameter/label gaps must be verified per supported model and pack; the wire table documents bounded differences, including mic ordinals. Staged Apply/Undo is additional behavior. [Parameter evidence](podxt-live-parameter-table.md) |
 | P04. Linked Variax family/model and associated controls | `L6SharcToneEditor.SetupBottomPanel` → `SetCurrentVariaxFamily` / `UpdateVariaxPanel` selects the local panel. Electric Model and Tone follow `OnParamChange` → `L6SharcToneMIDITranscoder.EncodeParamChange` / `WrapVariaxMessage` as CC 120 and 121. Ordinary PODxt PC can recall a saved link. | The Stage and CLI select the original four panels locally. The electric controls change the playing buffer with one wrapped message per changed value behind the #392 owner-test switch. The file layout retains the stored family. Checked `LivePanel::recall` sends the PODxt PC to recall saved links. | **Match** on fake transport for the electric editor messages and picker scope. Physical Model and Tone behavior awaits the separate owner run. Acoustic and Bass have local panels and file controls. [#392 evidence](podxt-linked-variax-test-card.md) |
-| P05. Tap and tuner | `L6SharcToneEditor.Tap` updates tempo and NOTE controls through the parameter path. `ShowTuner` / `HideTuner` → `L6TunerDisplay.SetTunerMode` → `L6SharcToneDevice.SetTunerMode`: CC 69 value 127/0. `UpdateTuner` reads globals 22/23 via `03 57` / `03 56`. | Tap routes through the timed edit path and staged/verified `Setting` dispatch. `LivePanel::tuner_command` → `queue_read(Tuner)` → `podxt::tuner_window` uses CC 69 and 22/23, with a bounded session and checked stop. Digital/Analog switch is local. | **Deviation**. Tuner primitive messages match. (a) Checked link release. (b) The bounded tuner session and Digital/Analog popup follow #314. (c) Tap cadence, direct dispatch and NOTE refresh belong with P03. [Owner tuner scope](https://github.com/guirossibrum/VariaxWorkbench/issues/314) |
+| P05. Tap and tuner | `L6SharcToneEditor.Tap` updates tempo and NOTE controls. Tuner uses `L6SharcToneEditor.OnAction`, `L6TunerDisplay` and `L6SharcToneDevice`. | The editor and CLI share the note/deviation polling and tuner cleanup. The approved Digital and Analog popup remains. | **Match** on fake transports for polling, manual mode control and an active session's device-off notice. Device-on auto-open has a closed switch. The remaining Tap behavior belongs with P03. [Tuner trace](#podxt-live-tuner-314) |
 | P06. Send, Get, Merge and Swap edit buffer | `L6EditorApp.OnAction` → `L6Editor.SendEditBuffer` → `L6SharcTonePatchManager.SendDeviceEditBuffer`: `03 74 0A` with 160-byte tone. Get → `L6PatchManager.RequestEditBuffer` → `RequestDeviceEditBuffer` (`03 75` / `03 74`) and selects the response. `MergeEditBuffer` imports selected model data; Swap uses `CopyCurrentPatchToSwapPatch`, `CopySwapPatchToCurrentPatch` and `SwapCurrentPatch`. Copy to swap is local; applying it uses the editor's edit-buffer send path. | `LivePanel::refresh_current` → `queue_read` → `podxt::read_live` / `get_editor_buffer_tracking_reply`; verified reads add global/channel and pack checks and can reconcile live stage, draft and slot separately. `send_whole_tone` has backup/slot/current checks and read-back around the original `03 74` frame, behind `WHOLE_TONE_SEND_APPROVED`. Local swap uses `PodxtEditor::swap_tone_settings`; automatic hardware draft replay remains closed. | **Deviation**. (a) Open, identity, reply framing/ownership and release. (c) Workflow, extra probes, backup-only admission for resend, and parity of applying a swap/get/merge locally versus to the device need owner review. [Whole-tone evidence](podxt-store-test-card.md) |
 | P07. Save current patch, Write selected/Sync, Revert, save/discard choices | `L6Librarian.actionPerformed` → `L6EditorApp.SyncDevice` → `L6PatchManager.Synchronize_Write` / `Synchronize_Read`. Flagged or modified items are processed in topology order. Writes send one `03 71` per slot and one `03 72` for the block, then wait for `03 50`/ `03 51`. Revert reads selected slots using `03 73`/ `03 74`. The shipped Sync dialog shows the modified-item checklist. | The Locker and its CLI use the one-block editor worker and addressed revert. Get Bundle and Save selected export from the staged image. Backup Device reads a separate bundle. The verified backup is admitted locally. | **Match** for the offline message sequences, selected/all targets and current-patch reselection verified in #394. Store switches remain closed. [Store evidence](podxt-store-test-card.md) · [Locker evidence](podxt-tone-locker-test-card.md) |
 | P08. Targeted Get and Send, Save Amp and FX setups, and Librarian setup apply | `L6SharcToneEditor.GetSendCurrentPatch`, `SaveAsAmpSetup`, `SaveAsFXSetup` and `OnSetCurrentPatch`. Targeted Get and Send use Tone slots. Amp save can commit immediately after confirmation. FX save stages for Sync. The Librarian applies the selected setup parameters to the working buffer. | The GUI and CLI share the transfer planners and use the same gated workers. Librarian partial apply keeps the current patch and uploads one working-buffer frame. | **Match** for the offline subsets, staging and send sequences verified in #395 and #406. Owner runs remain pending. [Targeted transfers](#podxt-targeted-patch-transfers-and-setup-saves-395) · [Librarian setup apply](#podxt-librarian-setup-apply-and-device-image-406) |
@@ -211,6 +211,47 @@ settle for 300 ms on a synchronized destination or 1 s on an unsynchronized
 one. `L6VariaxPatchManager._OnCC` filters tone and volume through 250 ms
 after the change. GUI and CLI share the send procedures. The CLI checks
 one submitted draft at a time through the existing typed command.
+
+## PODxt Live tuner (#314)
+
+The shipped Windows and macOS class files for the following call chains
+match byte for byte. This is static package evidence.
+
+- **Open and close.** `L6SharcToneEditor.OnInit` registers the tuner toggle
+  and Editor → Tuner in its busy-disable group. `L6Editor.AddEditorMenuItem`
+  assigns the platform menu accelerator, Ctrl+T on Windows and Command+T
+  on macOS. `L6SharcToneEditor.OnAction` toggles `ShowTuner` and
+  `HideTuner`. `L6TunerDisplay` binds the same accelerator and the Close
+  button to `Hide`. The title-bar close runs `L6Dialog.processWindowEvent`
+  and `Close`. `L6TunerDisplay._Show` holds the MIDI lock around the
+  modal dialog, starts the polling thread and calls `SetTunerMode`.
+  A normal close stops polling and sends one CC 69 value 0 after the
+  CC 69 value 127 sent for opening. `L6SharcToneEditor.OnTunerClosed`
+  clears the active dialog and toolbar toggle.
+- **Poll.** `L6TunerDisplay.TunerThread.Run` calls
+  `L6SharcToneDevice.GetTunerNote` and `GetTunerDeviation` in that order.
+  `QueryGlobalValue` sends one `03 57` for each of globals 22 and 23.
+  It reads the indexed replies, commonly `03 56`, and waits for 100 ms
+  of MIDI silence per query. `L6MIDIManager.WaitForSysexData` and
+  `QueryGlobalValue` dispatch unrelated MIDI and start a fresh wait.
+  After each pair, the dialog uses four 62 ms sleeps to interpolate the
+  needle before the next pair. The thread runs for the lifetime of the
+  dialog. Enable state comes from the mode write and the incoming notice.
+- **Physical notices.** `L6SharcTonePatchManager.OnCC` and `OnSysex`
+  route plain and wrapped CC 69 to `L6SharcToneEditor.OnTunerMode`.
+  Values above 63 call `ShowTuner` and can enter the same write-on path.
+  Lower values call `HideTuner(false)`, which suppresses the off echo.
+  An on notice while the dialog exists leaves the existing dialog in place.
+- **Workbench.** The menu, toolbar, and Ctrl/Command+T share the typed
+  tuner actions. The editor and `device tuner podxt` use the existing mode
+  and pitch messages with the traced silence wait and 248 ms post-pair
+  interval. The editor sends enable before issuing the first query so the
+  original's two threads cannot race for the device busy flag. A physical
+  off ends an active session without echo. The Follow indicator remains
+  passive until the closed device-on auto-open path has its owner test.
+  The approved popup presents the received pair in both views and
+  preserves checked cleanup feedback for X/Escape. Rig Check keeps its
+  own deadline and explicit off cleanup.
 
 ## Editor backups and read-backs (#405)
 

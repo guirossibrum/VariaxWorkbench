@@ -289,5 +289,33 @@ fn tuner_disconnect_cancels_old_worker_and_new_run_has_no_old_reading() {
     assert!(!visible.contains("+17 cents"), "{visible}");
     assert!(!next.stop.load(Ordering::Acquire));
     next.complete(&app, Ok(()));
-    assert!(stage_frame(&ctx, &mut app).contains("Tuner stopped"));
+    assert!(!stage_frame(&ctx, &mut app).contains("Tuner stopped"));
+    assert!(!app.podxt().live.tuner.is_open());
+}
+
+#[test]
+fn command_t_stops_the_worker_once_and_closes_after_release() {
+    let ctx = egui::Context::default();
+    let (mut app, _) = connected_fixture(&ctx);
+    let now = Instant::now();
+    let fake = FakeTuner::start(&mut app, now);
+    assert!(stage_frame(&ctx, &mut app).contains("Starting tuner…"));
+    for pressed in [true, false, true] {
+        render_stage(
+            &ctx,
+            &mut app,
+            vec![egui::Event::Key {
+                key: egui::Key::T,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: egui::Modifiers::CTRL | egui::Modifiers::COMMAND,
+            }],
+        );
+    }
+    assert!(fake.stop.load(Ordering::Acquire));
+    assert!(stage_frame(&ctx, &mut app).contains("Stopping tuner…"));
+    fake.complete(&app, Err("PODxt read cancelled.".into()));
+    assert!(!stage_frame(&ctx, &mut app).contains("Tuner stopped"));
+    assert!(!app.podxt().live.tuner.is_open());
 }

@@ -420,6 +420,41 @@ fn tuner_stop_sends_mode_off_before_releasing() {
 }
 
 #[test]
+fn physical_tuner_exit_reports_off_and_ends_after_checked_release() {
+    use PodxtRequest::*;
+    let fake = Fake {
+        steps: vec![
+            wire(Identity, vec![bridge_reply()]),
+            wire(TunerMode(true), vec![]),
+            wire(QueryGlobal(Global::TunerNote), vec![vec![0xb0, 69, 0]]),
+        ],
+        ..Fake::default()
+    };
+    let mut events = Vec::new();
+    call(
+        WorkbenchCommand::DeviceTuner,
+        &["podxt", "--yes", "--unit", "podxt:8-2.1"],
+        &fake,
+        || Ok(inventory()),
+        |_, event| {
+            assert_eq!(fake.released.get(), matches!(event, Event::Ended { .. }));
+            events.push(event);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        events.as_slice(),
+        [
+            Event::TunerMode { active: false },
+            Event::Ended {
+                outcome: "completed"
+            }
+        ]
+    ));
+}
+
+#[test]
 fn tuner_disconnect_attempts_mode_off_and_preserves_release_failure() {
     let fake = Fake {
         steps: tuner_steps(false),

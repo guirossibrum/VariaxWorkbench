@@ -392,7 +392,7 @@ fn check_cancel(cancelled: &dyn Fn() -> bool) -> Result<(), String> {
     }
 }
 
-/// Run the editor tuner with a shorter diagnostic window, including cleanup.
+/// Run the tuner for a bounded Rig Check window, including cleanup.
 pub fn tuner_window<L: Link>(
     session: &mut Session<L>,
     window: Duration,
@@ -470,7 +470,7 @@ fn read_live_on<L: Link>(
         ReadCommand::Refresh { initial } => reader.refresh(initial),
         ReadCommand::Packs => reader.packs(WINDOW),
         ReadCommand::Globals => reader.globals(),
-        ReadCommand::Tuner => reader.tuner(window.unwrap_or(TUNER_MAX).min(TUNER_MAX)),
+        ReadCommand::Tuner => reader.tuner(window.map(|duration| duration.min(TUNER_MAX))),
         ReadCommand::Follow => reader.follow(window),
     }
 }
@@ -860,28 +860,79 @@ impl<L: Link> Reader<'_, '_, L> {
         Ok(())
     }
 
-    fn tuner(&mut self, window: Duration) -> Result<(), String> {
+    fn tuner(&mut self, window: Option<Duration>) -> Result<(), String> {
+        // The original tuner thread sleeps four times for 250 / 4 ms,
+        // using integer division, after each note/deviation pair.
+        const CADENCE: Duration = Duration::from_millis(248);
         self.check_cancel()?;
         let on = self.session.send(PodxtRequest::TunerMode(true));
         let start = self.session.link.elapsed();
+        let end = window.map(|window| start + window);
+        // The editor and CLI recognize physical exits. Rig Check owns its
+        // own bounded diagnostic and explicitly sends off at completion.
+        let physical_exit = window.is_none();
         let result = on.and_then(|()| {
-            while self.remaining(start + window).is_some() {
-                let note = self.global(Global::TunerNote)?;
-                let deviation = self.global(Global::TunerDeviation)?;
+            while end.is_none_or(|end| self.remaining(end).is_some()) {
+                self.check_cancel()?;
+                let pitch = self.tuner_global(Global::TunerNote, physical_exit)?;
+                let TunerInput::Value(note) = pitch else {
+                    return Ok(true);
+                };
+                let pitch = self.tuner_global(Global::TunerDeviation, physical_exit)?;
+                let TunerInput::Value(deviation) = pitch else {
+                    return Ok(true);
+                };
                 (self.updates.publish)(ReadUpdate::Tuner(TunerReading {
                     at: self.session.link.elapsed().saturating_sub(start),
                     note,
                     deviation,
                 }));
-                self.wait(TUNER_POLL)?;
+                if matches!(
+                    tuner_input(self.session, CADENCE, None, physical_exit, self.cancelled)?,
+                    TunerInput::Off
+                ) {
+                    return Ok(true);
+                }
             }
-            Ok(())
+            Ok(false)
         });
+        if matches!(result, Ok(true)) {
+            // L6SharcToneEditor.HideTuner(false) suppresses a redundant off.
+            (self.updates.publish)(ReadUpdate::TunerMode(false));
+            return Ok(());
+        }
         match (result, self.session.send(PodxtRequest::TunerMode(false))) {
-            (result, Ok(())) => result,
-            (Ok(()), Err(off)) => Err(format!("Tuner off failed: {off}")),
+            (result, Ok(())) => result.map(|_| ()),
+            (Ok(_), Err(off)) => Err(format!("Tuner off failed: {off}")),
             (Err(error), Err(off)) => Err(format!("{error} Tuner off also failed: {off}")),
         }
+    }
+
+    fn tuner_global(&mut self, field: Global, physical_exit: bool) -> Result<TunerInput, String> {
+        self.check_cancel()?;
+        self.session.send(PodxtRequest::QueryGlobal(field))?;
+        let cancelled = self.cancelled;
+        // QueryGlobalValue waits for 100 ms of silence. WaitForSysexData
+        // dispatches short MIDI and starts a new wait too.
+        let started = self.session.link.elapsed();
+        self.session
+            .observe_stage(Stage::WaitForReply, Outcome::Started);
+        let input = tuner_input(
+            self.session,
+            Duration::from_millis(100),
+            Some(field),
+            physical_exit,
+            cancelled,
+        );
+        let (outcome, kind) = match &input {
+            Ok(TunerInput::Value(Some(_))) => (Outcome::Reply, Some(ReplyKind::PodxtGlobal)),
+            Ok(TunerInput::Value(None)) => (Outcome::Timeout, None),
+            Ok(TunerInput::Off) => (Outcome::Cancelled, None),
+            Err(_) => (Outcome::Failed, None),
+        };
+        let elapsed = self.session.link.elapsed().saturating_sub(started);
+        self.session.observe_reply(outcome, kind, Some(elapsed));
+        input
     }
 
     fn follow(&mut self, window: Option<Duration>) -> Result<(), String> {
@@ -980,6 +1031,46 @@ impl Updates<'_> {
             }
         }
     }
+}
+
+#[derive(Clone, Copy)]
+enum TunerInput {
+    Value(Option<u16>),
+    Off,
+}
+
+fn tuner_input<L: Link>(
+    session: &mut Session<L>,
+    wait: Duration,
+    field: Option<Global>,
+    physical_exit: bool,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<TunerInput, String> {
+    let mut end = session.link.elapsed() + wait;
+    while let Some(left) = remaining(session, end) {
+        check_cancel(cancelled)?;
+        let events = session.poll(left.min(POLL))?;
+        let mut value = None;
+        for event in events.into_iter().flatten() {
+            if physical_exit
+                && controller_notification(&event)
+                    .is_some_and(|(cc, val)| cc == TUNER_CC && val <= 63)
+            {
+                return Ok(TunerInput::Off);
+            }
+            if let Some(field) = field {
+                end = session.link.elapsed() + wait;
+                if let Event::Sysex(frame) = event {
+                    value = value.or_else(|| global_value(&frame, field.id()));
+                }
+            }
+        }
+        if value.is_some() {
+            return Ok(TunerInput::Value(value));
+        }
+    }
+    check_cancel(cancelled)?;
+    Ok(TunerInput::Value(None))
 }
 
 /// Tuner mode, clip and save notices carry no edit-buffer change by themselves.
@@ -1477,6 +1568,109 @@ mod tests {
             assert_eq!(fake.fake.writes.last().unwrap(), &[0xb0, 69, 0]);
             fake.fake.assert_finished();
         }
+    }
+
+    #[test]
+    fn tuner_waits_for_silence_between_replies_and_keeps_polling_after_missing_pitch() {
+        let note = PodxtRequest::QueryGlobal(Global::TunerNote);
+        let deviation = PodxtRequest::QueryGlobal(Global::TunerDeviation);
+        let mut traffic = vec![vec![0xb0, 69, 127]; 26];
+        traffic.push(global_reply(Global::TunerNote, 5));
+        let mut fake = Fake::new(
+            Path::PodxtMidi,
+            vec![
+                (PodxtRequest::Identity, packets(&identity())),
+                (PodxtRequest::TunerMode(true), vec![]),
+                (note, traffic),
+                (deviation, vec![]),
+                (note, vec![]),
+                (deviation, vec![global_reply(Global::TunerDeviation, 9)]),
+                (PodxtRequest::TunerMode(false), vec![]),
+            ],
+        );
+        let mut readings = Vec::new();
+        let count = Cell::new(0);
+        assert_eq!(
+            run(
+                &mut fake,
+                ReadCommand::Tuner,
+                || count.get() == 2,
+                |update| {
+                    let ReadUpdate::Tuner(reading) = update else {
+                        panic!("unexpected update")
+                    };
+                    readings.push((reading.at, reading.note, reading.deviation));
+                    count.set(count.get() + 1);
+                }
+            ),
+            Err("PODxt read cancelled.".into())
+        );
+        assert_eq!(
+            readings,
+            [
+                (Duration::from_millis(208), Some(5), None),
+                (Duration::from_millis(560), None, Some(9)),
+            ]
+        );
+        fake.assert_finished();
+    }
+
+    #[test]
+    fn active_tuner_exits_on_plain_or_wrapped_off_without_echo() {
+        for off in [
+            vec![0xb0, 69, 63],
+            vec![0xf0, 0, 1, 0x0c, 3, 0x10, 0, 69, 0, 0xf7],
+        ] {
+            let mut fake = Fake::new(
+                Path::PodxtMidi,
+                vec![
+                    (PodxtRequest::Identity, packets(&identity())),
+                    (PodxtRequest::TunerMode(true), vec![]),
+                    (PodxtRequest::QueryGlobal(Global::TunerNote), vec![off]),
+                ],
+            );
+            let mut updates = Vec::new();
+            run(
+                &mut fake,
+                ReadCommand::Tuner,
+                || false,
+                |event| updates.push(event),
+            )
+            .unwrap();
+            assert!(matches!(updates.as_slice(), [ReadUpdate::TunerMode(false)]));
+            fake.assert_finished();
+        }
+    }
+
+    #[test]
+    fn editor_tuner_can_continue_past_the_diagnostic_limit() {
+        let note = PodxtRequest::QueryGlobal(Global::TunerNote);
+        let deviation = PodxtRequest::QueryGlobal(Global::TunerDeviation);
+        let mut script = vec![
+            (PodxtRequest::Identity, packets(&identity())),
+            (PodxtRequest::TunerMode(true), vec![]),
+        ];
+        for _ in 0..135 {
+            script.extend([(note, vec![]), (deviation, vec![])]);
+        }
+        script.push((PodxtRequest::TunerMode(false), vec![]));
+        let mut fake = Fake::new(Path::PodxtMidi, script);
+        let observed = Cell::new(Duration::ZERO);
+        assert_eq!(
+            run(
+                &mut fake,
+                ReadCommand::Tuner,
+                || observed.get() > TUNER_MAX,
+                |update| {
+                    let ReadUpdate::Tuner(reading) = update else {
+                        panic!("unexpected update")
+                    };
+                    observed.set(reading.at);
+                }
+            ),
+            Err("PODxt read cancelled.".into())
+        );
+        fake.assert_finished();
     }
 
     #[test]

@@ -3,6 +3,12 @@ use variax_workbench::ui::tuner_popup::{
     TunerAction, TunerNote, TunerPopup, TunerReading as DisplayReading, TunerState,
 };
 
+// A physical on notice can start the same CC 69 write path as the menu.
+const DEVICE_TUNER_AUTO_OPEN_LOCKED: bool = true;
+
+pub(super) const SHORTCUT: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::T);
+
 /// One completed note/deviation pair, stamped by the read worker on receipt.
 #[derive(Clone, Copy)]
 pub(super) struct Sample {
@@ -42,6 +48,9 @@ pub(super) struct Tuner {
     log: Option<CommandLog>,
     popup: TunerPopup,
     state: State,
+    pending_device_open: bool,
+    dismiss_after_stop: bool,
+    restore_focus: bool,
     #[cfg(test)]
     pub(super) presentation_time: Option<Instant>,
 }
@@ -69,8 +78,41 @@ impl Tuner {
         !matches!(self.state, State::Hidden)
     }
 
+    pub(super) fn device_notice(&mut self, active: bool) {
+        self.pending_device_open = !DEVICE_TUNER_AUTO_OPEN_LOCKED && active && !self.is_open();
+    }
+
+    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+    pub(super) fn pending_device_open(&self) -> bool {
+        self.pending_device_open
+    }
+
+    pub(super) fn toggle_close(
+        &mut self,
+        ctx: &egui::Context,
+        worker: Option<&Worker>,
+        input: PodxtCommandInput,
+    ) -> bool {
+        if !self.is_open() {
+            return false;
+        }
+        if let State::Running { detached: false } = self.state {
+            let worker = worker.expect("an active tuner owns the read worker");
+            if !worker.stop.load(Ordering::Acquire) {
+                self.dismiss_after_stop = true;
+                worker.cancel_action(PodxtAction::StopTuner, Some(input));
+            }
+        } else if !matches!(self.state, State::Running { .. }) {
+            self.dismiss(ctx, input);
+        }
+        ctx.request_repaint();
+        true
+    }
+
     pub(super) fn started(&mut self, result: Result<(), String>, log: Option<CommandLog>) {
         self.log = log;
+        self.pending_device_open = false;
+        self.dismiss_after_stop = false;
         self.state = match result {
             Ok(()) => State::Running { detached: false },
             Err(error) => State::Error(error),
@@ -78,6 +120,7 @@ impl Tuner {
     }
 
     pub(super) fn detach(&mut self) {
+        self.pending_device_open = false;
         if let State::Running { detached } = &mut self.state {
             *detached = true;
         }
@@ -88,6 +131,15 @@ impl Tuner {
             return;
         };
         let cancelled = stop_requested && read_cancelled(&result);
+        let close = !detached
+            && (!stop_requested || self.dismiss_after_stop)
+            && (result.is_ok() || cancelled);
+        if close {
+            self.log = None;
+            self.state = State::Hidden;
+            self.restore_focus = true;
+            return;
+        }
         self.state = match result {
             Err(error) if !cancelled => State::Error(error),
             _ if detached => State::Disconnected,
@@ -118,12 +170,25 @@ impl Tuner {
         })
     }
 
+    fn dismiss(&mut self, ctx: &egui::Context, input: PodxtCommandInput) {
+        let operation = self
+            .log
+            .take()
+            .map_or_else(|| diagnostics::operation(ctx), |log| log.operation);
+        operation.podxt_command(PodxtAction::DismissTuner, input, Disposition::Accepted);
+        self.state = State::Hidden;
+        self.restore_focus = true;
+    }
+
     pub(super) fn show(
         &mut self,
         ctx: &egui::Context,
         worker: Option<&Worker>,
         focus_target: &egui::Response,
     ) {
+        if std::mem::take(&mut self.restore_focus) {
+            self.popup.restore_focus(focus_target);
+        }
         let Some(state) = Self::presentation(&self.state, worker) else {
             return;
         };
@@ -141,17 +206,9 @@ impl Tuner {
                 ctx.request_repaint();
             }
             Some((TunerAction::Dismiss, input)) => {
-                let operation = self
-                    .log
-                    .take()
-                    .map_or_else(|| diagnostics::operation(ctx), |log| log.operation);
-                operation.podxt_command(
-                    PodxtAction::DismissTuner,
-                    input.into(),
-                    Disposition::Accepted,
-                );
-                self.state = State::Hidden;
+                self.dismiss(ctx, input.into());
                 self.popup.restore_focus(focus_target);
+                self.restore_focus = false;
                 ctx.request_repaint();
             }
             None => {}

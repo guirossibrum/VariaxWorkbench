@@ -516,6 +516,7 @@ pub enum PodxtAction {
     StoreCurrentTone,
     StoreSyncSlot,
     CancelStore,
+    TunerMenu,
     OpenTuner,
     StopTuner,
     DismissTuner,

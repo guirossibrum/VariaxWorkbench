@@ -874,6 +874,7 @@ fn follow_renders_tuner_and_fx_updates_without_replacing_an_edited_file_preview(
                 }
                 "tuner on" => {
                     rendered(&ctx, &mut app, &["Tuner active on POD", "Stage Current"]);
+                    assert!(!app.podxt().live.tuner.is_open());
                     assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&playing));
                 }
                 "tuner off" => {
@@ -2562,6 +2563,12 @@ fn staged_widgets_log_each_queued_value_without_device_io() {
 
 #[test]
 fn normal_tuner_button_correlates_scripted_queries_off_and_dismissal() {
+    for input in ["toolbar", "menu", "keyboard"] {
+        tuner_entry_correlates_scripted_queries_off_and_dismissal(input);
+    }
+}
+
+fn tuner_entry_correlates_scripted_queries_off_and_dismissal(input: &str) {
     let ctx = egui::Context::default();
     let (mut app, _) = current_fixture(&ctx);
     let log = EditorLog::attach(&ctx, &mut app);
@@ -2582,7 +2589,28 @@ fn normal_tuner_button_correlates_scripted_queries_off_and_dismissal() {
         (PodxtRequest::TunerMode(false), vec![]),
     ])));
     let requests = app.podxt().live.device_requests;
-    click_text(&ctx, &mut app, "Tuner");
+    match input {
+        "toolbar" => click_text(&ctx, &mut app, "Tuner"),
+        "menu" => {
+            click_text(&ctx, &mut app, "Editor");
+            let key = ctx.format_shortcut(&tuner::SHORTCUT);
+            click_text(&ctx, &mut app, &key);
+        }
+        "keyboard" => {
+            render_stage(
+                &ctx,
+                &mut app,
+                vec![egui::Event::Key {
+                    key: egui::Key::T,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::CTRL | egui::Modifiers::COMMAND,
+                }],
+            );
+        }
+        _ => unreachable!(),
+    }
     let deadline = Instant::now() + Duration::from_secs(5);
     while app.podxt().live.worker.is_some() {
         render_stage(&ctx, &mut app, vec![]);
@@ -2597,6 +2625,15 @@ fn normal_tuner_button_correlates_scripted_queries_off_and_dismissal() {
     let accepted = position(&rows, |row| {
         row["podxt_action"] == "open_tuner" && row["disposition"] == "accepted"
     });
+    let expected_input = if input == "keyboard" {
+        "keyboard"
+    } else {
+        "pointer"
+    };
+    assert_eq!(rows[accepted]["action"]["input"], expected_input);
+    if input == "menu" {
+        assert!(position(&rows, |row| row["podxt_action"] == "tuner_menu") < accepted);
+    }
     let dismissed = position(&rows, |row| row["podxt_action"] == "dismiss_tuner");
     assert_eq!(rows[dismissed]["action"]["input"], "keyboard");
     let flow = &rows[accepted..=dismissed];

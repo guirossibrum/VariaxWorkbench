@@ -427,7 +427,7 @@ fn offline_capability_help_shows_shared_profiles_without_selecting_a_device() {
     let tuner_help = success(cli(["device", "tuner", "--help"]));
     assert!(tuner_help.contains("device tuner podxt --yes"));
     assert!(tuner_help.contains("--analog"));
-    assert!(tuner_help.contains("60 seconds"));
+    assert!(tuner_help.contains("until you stop it or the PODxt leaves tuner mode"));
 
     let store_help = success(cli(["device", "store", "--help"]));
     assert!(store_help.contains("device store podxt SLOT BACKUP_DIR --yes --confirm"));

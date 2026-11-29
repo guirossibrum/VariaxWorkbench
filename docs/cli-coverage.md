@@ -913,7 +913,7 @@ persistence requires separate owner verification.
 ### Follow and tuner
 
 [#363](https://github.com/guirossibrum/VariaxWorkbench/issues/363) exposes the
-editor's Variax Follow, PODxt Live Follow and bounded PODxt tuner sessions in
+editor's Variax Follow, PODxt Live Follow and PODxt tuner sessions in
 supported Linux and macOS USB builds.
 
 ```sh
@@ -925,8 +925,10 @@ variax-workbench device tuner podxt --yes --analog
 Use `--unit ID` from `device list` when several units of the requested family
 are observed. Follow reports physical notices and any PODxt tone refreshes from
 the editor's checked reader. Variax Follow stops when the guitar disconnects.
-The PODxt tuner enters and exits tuner mode and samples note and signed cents
-for up to 60 seconds. Text samples show signed cents by default. Use
+The PODxt tuner samples note and signed cents until Ctrl+C, device-off, or a
+transport failure. Ctrl+C sends tuner off before checked release. A physical
+off notice ends the stream without echoing tuner off. Text samples show
+signed cents by default. Use
 `--analog` for a meter or `--json` for one object per line, with `unit` and
 `event` on each record. A terminal stop record follows checked release.
 Ctrl+C requests a stop. Both commands use the existing editor setup, read and

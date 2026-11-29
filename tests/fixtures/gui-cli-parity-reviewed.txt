@@ -56,7 +56,9 @@ src/families/podxt/editor/live_panel.rs LivePanel::show_current_store Button::ne
 src/families/podxt/editor/live_panel.rs LivePanel::show_locker Button::new
 src/families/podxt/editor/live_panel.rs LivePanel::stage_status button clicked
 src/families/podxt/editor/live_panel.rs LivePanel::toolbar Button::new*3 Button::selectable button click_input*2
-src/families/podxt/editor/live_panel.rs LivePanel::tuner_command Button::new click_input
+src/families/podxt/editor/live_panel.rs LivePanel::tuner_button Button::new click_input
+src/families/podxt/editor/live_panel.rs LivePanel::tuner_menu clicked menu_button
+src/families/podxt/editor/live_panel.rs LivePanel::tuner_shortcut consume_shortcut
 src/families/podxt/editor/live_panel.rs tone_panel changed checkbox click_input
 src/families/podxt/editor/live_panel/edit.rs LiveEditor::complete_job button*2
 src/families/podxt/editor/live_panel/edit.rs LiveEditor::recall_blocked button

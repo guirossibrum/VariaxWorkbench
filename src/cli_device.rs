@@ -921,8 +921,7 @@ pub fn print_stream_help(command: WorkbenchCommand) -> Result<(), CommandError> 
     )?;
     if command == WorkbenchCommand::DeviceTuner {
         outputln!(
-            "The tuner starts and stops PODxt tuner mode and reads note and deviation for up to {} seconds.",
-            line6_devices::family::podxt::TUNER_MAX.as_secs()
+            "The tuner streams note and deviation until you stop it or the PODxt leaves tuner mode."
         )?;
     }
     Ok(())
