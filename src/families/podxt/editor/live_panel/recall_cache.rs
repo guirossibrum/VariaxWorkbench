@@ -1,8 +1,6 @@
 use super::*;
-use detection::FreshSavedSlot;
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 use detection::SavedSlotRefresh;
-use std::collections::BTreeMap;
 
 /// A detached observer is only used by the scripted legacy-route fixtures.
 #[cfg(test)]
@@ -53,22 +51,15 @@ impl BankRead {
     pub(super) fn finish(self, snapshot: &Snapshot) -> Option<Arc<Bank>> {
         snapshot.complete_tone_bank()?;
         let completed_at = self.ingress.revision();
-        let slots = self
-            .slots
-            .into_iter()
-            .map(|(location, refresh)| {
-                let tone = snapshot.library.get(&location.address())?.clone();
-                let stored = podxt::StoredTone { location, tone };
-                self.ingress
-                    .reconcile_saved_slot(refresh, stored)
-                    .map(|proof| (location.address(), proof))
-            })
-            .collect::<Option<_>>()?;
+        for (location, refresh) in self.slots {
+            let tone = snapshot.library.get(&location.address())?.clone();
+            self.ingress
+                .reconcile_saved_slot(refresh, podxt::StoredTone { location, tone })?;
+        }
         (self.ingress.revision() == completed_at).then(|| {
             Arc::new(Bank {
                 ingress: self.ingress,
                 completed_at,
-                slots,
                 unusable: AtomicBool::new(false),
             })
         })
@@ -78,7 +69,6 @@ impl BankRead {
 pub(super) struct Bank {
     completed_at: u64,
     ingress: Arc<detection::PodxtSaveIngress>,
-    slots: BTreeMap<u16, FreshSavedSlot>,
     unusable: AtomicBool,
 }
 
@@ -91,47 +81,8 @@ impl std::fmt::Debug for Bank {
 }
 
 impl Bank {
-    pub(super) fn slot(&self, slot: Location) -> Option<&podxt::StoredTone> {
-        if self.unusable.load(Ordering::Acquire) {
-            return None;
-        }
-        self.ingress
-            .fresh_saved_slot(slot, self.slots.get(&slot.address())?)
-    }
-
-    pub(super) fn candidate(
-        self: &Arc<Self>,
-        ingress: &Arc<detection::PodxtSaveIngress>,
-        snapshot: &Snapshot,
-        target: Location,
-    ) -> Option<Arc<Self>> {
-        snapshot.complete_tone_bank()?;
-        let source = snapshot.channel?;
-        let playing = snapshot.tone.as_ref()?;
-        if !self
-            .slot(source)
-            .is_some_and(|stored| podxt::same_recall_source(playing, &stored.tone))
-        {
-            return None;
-        }
-        (Arc::ptr_eq(ingress, &self.ingress)
-            && [source, target].into_iter().all(|slot| {
-                self.slot(slot).is_some_and(|stored| {
-                    snapshot.library.get(&slot.address()) == Some(&stored.tone)
-                })
-            }))
-        .then(|| Arc::clone(self))
-    }
-
     pub(super) fn needs_verification(&self) -> bool {
         self.unusable.load(Ordering::Acquire) || self.ingress.revision() != self.completed_at
-    }
-
-    pub(super) fn observes_pair(&self, source: Location, target: Location) -> bool {
-        let revision = self.ingress.revision();
-        self.slot(source).is_some()
-            && self.slot(target).is_some()
-            && self.ingress.revision() == revision
     }
 
     pub(super) fn invalidate(&self) {

@@ -7,10 +7,7 @@ use variax_workbench::session_log::{
 };
 
 use super::*;
-use podxt::{
-    EditorBuffer, EditorRecall, LiveTarget, OutgoingDraft, RecallConfirmation, Target, TonePayload,
-    VerifiedToneBackup,
-};
+use podxt::{EditorBuffer, LiveTarget, Target, TonePayload, VerifiedToneBackup};
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 use podxt::{EditorEdit, WholeToneSource};
 use variax_workbench::podxt_live_drafts::{Drafts, SessionDraft, stage_control};
@@ -26,7 +23,7 @@ pub(super) struct LiveEditor {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(super) ordered_ingress: Option<Arc<detection::PodxtSaveIngress>>,
     session: Option<ActiveEdit>,
-    cached_playing: Option<(Location, Arc<recall_cache::Bank>)>,
+    selected_tone_read: Option<podxt::StoredTone>,
     drafts: Drafts,
     worker: Option<EditWorker>,
     pending: Pending,
@@ -36,7 +33,6 @@ pub(super) struct LiveEditor {
     attachment_session: Arc<()>,
     stage_only: bool,
     needs_get: bool,
-    recall_confirmation: Option<PendingRecall>,
     last_dispatch: Option<Instant>,
     message: Option<Result<String, String>>,
     #[cfg(test)]
@@ -44,7 +40,7 @@ pub(super) struct LiveEditor {
     #[cfg(test)]
     fake_get: bool,
     #[cfg(test)]
-    fake_recall: Option<tests::FakeRecall>,
+    fake_recall: bool,
     #[cfg(test)]
     fake_edit: Option<tests::FakeEdit>,
     #[cfg(test)]
@@ -60,7 +56,7 @@ impl Default for LiveEditor {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             ordered_ingress: None,
             session: None,
-            cached_playing: None,
+            selected_tone_read: None,
             drafts: Drafts::default(),
             worker: None,
             pending: Pending::default(),
@@ -70,7 +66,6 @@ impl Default for LiveEditor {
             attachment_session: Arc::new(()),
             stage_only: true,
             needs_get: false,
-            recall_confirmation: None,
             last_dispatch: None,
             message: None,
             #[cfg(test)]
@@ -78,7 +73,7 @@ impl Default for LiveEditor {
             #[cfg(test)]
             fake_get: false,
             #[cfg(test)]
-            fake_recall: None,
+            fake_recall: false,
             #[cfg(test)]
             fake_edit: None,
             #[cfg(test)]
@@ -183,15 +178,13 @@ impl Action {
 #[derive(Debug)]
 enum EditOutcome {
     Buffer(EditorBuffer),
-    Recall(EditorRecall),
     #[cfg_attr(
         not(any(test, target_os = "linux", target_os = "macos")),
         allow(dead_code)
     )]
-    CachedSelection {
-        source: Location,
+    Selection {
         buffer: EditorBuffer,
-        bank: Arc<recall_cache::Bank>,
+        fetched: bool,
     },
 }
 
@@ -208,7 +201,6 @@ struct EditWorker {
     recall_log: Option<RecallLog>,
     command_log: Option<CommandLog>,
     control_log: Option<Arc<ControlBatch>>,
-    superseded: bool,
     replay: Option<Arc<DraftReplay>>,
     thread: Option<std::thread::JoinHandle<Result<EditOutcome, String>>>,
 }
@@ -249,24 +241,16 @@ struct DraftReplay {
     backup: Arc<VerifiedToneBackup>,
 }
 
-struct PendingRecall {
-    device: detection::DeviceKey,
-    confirmation: RecallConfirmation,
-    log: Option<RecallLog>,
-}
-
-enum RecallAuthorization {
-    Cached(Arc<recall_cache::Bank>),
-    Confirmed(RecallConfirmation),
-    RetainedDraft,
+struct Selection {
+    local_tone: Option<EditBuffer>,
+    packs: Packs,
 }
 
 struct Job {
     recall_log: Option<RecallLog>,
     command_log: Option<CommandLog>,
     control_log: Option<SessionOperation>,
-    recall_authorization: Option<RecallAuthorization>,
-    outgoing_draft: Option<(Location, TonePayload)>,
+    selection: Option<Selection>,
     reply_pending: Arc<AtomicBool>,
     action: Action,
     whole_tone_backup: Option<Arc<VerifiedToneBackup>>,
@@ -293,7 +277,7 @@ fn edit_transaction<'a, G>(
     lock: impl FnOnce() -> Result<G, String>,
     with_link: impl FnOnce(&G, RunOnLink<'a, EditOutcome>) -> Result<EditOutcome, String>,
 ) -> Result<EditOutcome, String> {
-    edit_on_session(job, stop, cfg!(test), |run| {
+    edit_on_session(job, stop, |run| {
         with_session(
             || stop.load(Ordering::Acquire),
             &job.reply_pending,
@@ -314,25 +298,11 @@ type RunEdit<'a> =
 fn edit_on_session<'a>(
     job: &'a Job,
     stop: &'a AtomicBool,
-    allow_cached: bool,
     with_session: impl FnOnce(RunEdit<'a>) -> Result<EditOutcome, String>,
 ) -> Result<EditOutcome, String> {
-    let selected_from_cache = std::rc::Rc::new(std::cell::Cell::new(false));
-    let cached = match (
-        allow_cached,
-        &job.recall_authorization,
-        &job.current,
-        job.action,
-    ) {
-        (true, Some(RecallAuthorization::Cached(bank)), Some(current), Action::Recall(target)) => {
-            Some((bank, current, target))
-        }
-        _ => None,
-    };
     let run = || {
         let stopped = || stop.load(Ordering::Acquire);
-        let selected_in_transaction = selected_from_cache.clone();
-        let result = with_session(Box::new(move |session| {
+        with_session(Box::new(move |session| {
             let edit = match job.action {
                 Action::Get => {
                     return track_reply(&job.reply_pending, |outstanding| {
@@ -341,71 +311,32 @@ fn edit_on_session<'a>(
                     .map(EditOutcome::Buffer);
                 }
                 Action::Recall(slot) => {
-                    if let Some((bank, current, target)) = cached
-                        && let (Some(source), Some(destination)) =
-                            (bank.slot(current.channel), bank.slot(target))
-                    {
-                        let still_observed = || bank.observes_pair(current.channel, target);
-                        let attempt = podxt::send_cached_recall(
-                            session,
-                            target,
-                            podxt::CachedRecall {
-                                current,
-                                source: &source.tone,
-                                destination,
-                                still_observed: &still_observed,
-                            },
-                            stopped,
-                        )?;
-                        if let Some(buffer) = attempt {
-                            selected_in_transaction.set(true);
-                            return Ok(EditOutcome::CachedSelection {
-                                source: current.channel,
-                                buffer,
-                                bank: Arc::clone(bank),
-                            });
+                    podxt::select_channel(session, slot, stopped)?;
+                    let selection = job
+                        .selection
+                        .as_ref()
+                        .expect("channel selection has a local snapshot");
+                    let fetched = selection.local_tone.is_none();
+                    let tone = match &selection.local_tone {
+                        Some(tone) => tone.clone(),
+                        None => {
+                            track_reply(&job.reply_pending, |outstanding| {
+                                podxt::read_selected_channel(session, slot, stopped, outstanding)
+                            })?
+                            .ok_or_else(|| {
+                                format!("No local copy or stored reply for {}.", slot.label())
+                            })?
+                            .tone
                         }
-                    }
-                    if matches!(
-                        job.recall_authorization,
-                        Some(RecallAuthorization::Cached(_))
-                    ) && let Some(log) = &job.recall_log
-                    {
-                        log.sync(
-                            job.current.as_ref().map(|current| current.channel),
-                            Reason::CacheUnavailable,
-                            Evidence::CachedSlot,
-                        );
-                    }
-                    let authorization = job.recall_authorization.as_ref();
-                    let confirmation = match authorization {
-                        Some(RecallAuthorization::Confirmed(confirmation)) => Some(confirmation),
-                        _ => None,
                     };
-                    let draft = job.outgoing_draft.as_ref().map(|(slot, payload)| {
-                        if matches!(authorization, Some(RecallAuthorization::RetainedDraft)) {
-                            OutgoingDraft::Required(*slot, payload)
-                        } else {
-                            OutgoingDraft::Available(*slot, payload)
-                        }
+                    return Ok(EditOutcome::Selection {
+                        buffer: EditorBuffer {
+                            channel: slot,
+                            tone,
+                            packs: selection.packs,
+                        },
+                        fetched,
                     });
-                    let mut observe = |observation: podxt::RecallObservation<'_>| {
-                        if let Some(log) = &job.recall_log {
-                            log.observe(observation);
-                        }
-                    };
-                    return podxt::recall_live_channel_observed(
-                        session,
-                        slot,
-                        confirmation,
-                        draft,
-                        stopped,
-                        job.recall_log
-                            .as_ref()
-                            .filter(|log| line6_devices::session::Log::observing(log.operation()))
-                            .map(|_| &mut observe as &mut dyn FnMut(podxt::RecallObservation<'_>)),
-                    )
-                    .map(EditOutcome::Recall);
                 }
                 Action::ReplayDraft(slot) => {
                     let replay = job
@@ -447,25 +378,7 @@ fn edit_on_session<'a>(
                 stopped,
             )
             .map(EditOutcome::Buffer)
-        }));
-        if let Some((bank, current, target)) = cached {
-            if result.is_err() {
-                bank.invalidate();
-                if selected_from_cache.get() {
-                    // The protocol succeeded but the checked link did not.
-                    job.reply_pending.store(true, Ordering::Release);
-                }
-            } else if selected_from_cache.get()
-                && (stopped() || !bank.observes_pair(current.channel, target))
-            {
-                bank.invalidate();
-                return Err(
-                    "PODxt recall evidence changed before release. Read the playing tone again."
-                        .into(),
-                );
-            }
-        }
-        result
+        }))
     };
     match job.action {
         Action::Get => run(),
@@ -490,18 +403,16 @@ fn ordered_edit(
     {
         return None;
     }
-    let retain = matches!(
-        job.recall_authorization,
-        Some(RecallAuthorization::Cached(_))
-    );
+    let recall = matches!(job.action, Action::Recall(_));
+    let source = job.current.as_ref().map(|current| current.channel);
+    let recall_log = job.recall_log.clone();
     let policy = EditPolicy(job.action);
     let log = job.operation().cloned();
-    let keep_recall_log = job.recall_log.clone();
     let retain_read = device.attachment.usb_registry_id().is_some() && job.action.is_read();
     let job = Arc::clone(job);
     let stop = Arc::clone(stop);
     let run = move |session: &mut MidiSession<'_, &mut dyn Link>| {
-        edit_on_session(&job, &stop, retain, |run| {
+        edit_on_session(&job, &stop, |run| {
             hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
                 hardware_gates::run_if_unlocked(Gate::CurrentSettingsRead, || {
                     check_session_admission(|| stop.load(Ordering::Acquire), &job.reply_pending)?;
@@ -511,26 +422,23 @@ fn ordered_edit(
         })
     };
     use detection::ordered::AfterExchange;
-    if retain {
+    if recall {
         let result = ingress.ordered.submit_cached_recall(
             &device.attachment,
             policy,
             log,
             move |session, _| {
-                run(session).map(|result| {
-                    if let EditOutcome::CachedSelection { buffer, .. } = &result {
+                run(session).map(|result| match &result {
+                    EditOutcome::Selection { buffer, .. } => {
                         let channel = buffer.channel.index() as u8;
                         AfterExchange::RecallSent(result, channel)
-                    } else {
-                        AfterExchange::Release(result)
                     }
+                    EditOutcome::Buffer(_) => unreachable!("channel selection result"),
                 })
             },
         );
-        if let (Some(log), Some(Ok(EditOutcome::CachedSelection { source, .. }))) =
-            (&keep_recall_log, &result)
-        {
-            log.sync(Some(*source), Reason::Sent, Evidence::RetainedRoute);
+        if let (Some(log), Some(Ok(_))) = (recall_log, &result) {
+            log.sync(source, Reason::Sent, Evidence::RetainedRoute);
         }
         result
     } else if retain_read {
@@ -650,11 +558,12 @@ fn platform_edit(
         &job.current,
         &job.original,
         &job.targets,
-        &job.recall_authorization,
-        &job.outgoing_draft,
+        job.selection
+            .as_ref()
+            .map(|selection| (&selection.local_tone, selection.packs)),
         job.operation(),
     );
-    let _ = (EditOutcome::Buffer, EditOutcome::Recall);
+    let _ = EditOutcome::Buffer;
 
     Err("PODxt Live editing is unavailable in this build.".into())
 }
@@ -683,7 +592,6 @@ impl LiveEditor {
     }
 
     pub(super) fn cancel(&mut self) {
-        self.clear_recall_confirmation();
         if !self.stage_only {
             self.pending.clear(Disposition::Cancelled);
         }
@@ -698,7 +606,7 @@ impl LiveEditor {
             worker.device = None;
         }
         self.session = None;
-        self.cached_playing = None;
+        self.selected_tone_read = None;
         self.drafts.end_attachment();
         self.replay_backups.clear();
         self.attachment_session = Arc::new(());
@@ -717,17 +625,7 @@ impl LiveEditor {
 
     #[cfg(test)]
     pub(super) fn use_fake_recall(&mut self) {
-        self.fake_recall = Some(tests::FakeRecall::Clean);
-    }
-
-    #[cfg(test)]
-    pub(super) fn use_fake_recall_after_current_read(&mut self) {
-        self.fake_recall = Some(tests::FakeRecall::AfterCurrentRead);
-    }
-
-    #[cfg(test)]
-    pub(super) fn use_fake_recall_with_changed_source(&mut self) {
-        self.fake_recall = Some(tests::FakeRecall::ChangedSource);
+        self.fake_recall = true;
     }
 
     #[cfg(test)]
@@ -749,14 +647,13 @@ impl LiveEditor {
     #[cfg(test)]
     pub(super) fn publish_test_edit(
         &mut self,
-        device: &detection::DeviceKey,
+        _device: &detection::DeviceKey,
         before: EditorBuffer,
         after: EditorBuffer,
     ) {
         self.accept_follow(before);
         self.complete_job(
             Action::Controls,
-            device,
             false,
             Ok(EditOutcome::Buffer(after)),
             None,
@@ -856,31 +753,17 @@ impl LiveEditor {
         self.pending.clear(Disposition::Cancelled);
     }
 
-    pub(super) fn observe_program(&mut self, slot: Location) -> bool {
-        let expired = self
-            .recall_confirmation
-            .as_ref()
-            .is_some_and(|pending| slot != pending.confirmation.playing().channel);
-        if expired {
-            self.clear_recall_confirmation();
+    pub(super) fn observe_program(&mut self) {
+        if let Some(worker) = &self.worker
+            && matches!(worker.action, Action::ReplayDraft(_))
+        {
+            worker.stop.store(true, Ordering::Release);
         }
-        if let Some(worker) = &mut self.worker {
-            match worker.action {
-                // The app's own program change can reach passive Follow.
-                Action::Recall(target) if slot != target => {
-                    worker.superseded = true;
-                    worker.stop.store(true, Ordering::Release);
-                }
-                Action::ReplayDraft(_) => worker.stop.store(true, Ordering::Release),
-                _ => {}
-            }
-        }
-        expired
     }
 
     pub(super) fn invalidate_follow_selection(&mut self) {
         self.session = None;
-        self.cached_playing = None;
+        self.selected_tone_read = None;
         self.whole_tone_backup = None;
         self.needs_get = true;
     }
@@ -969,20 +852,12 @@ impl LiveEditor {
             worker.stop.store(true, Ordering::Release);
         }
         self.whole_tone_backup = None;
-        let expired = self
-            .recall_confirmation
-            .as_ref()
-            .is_some_and(|pending| !pending.confirmation.matches_playing(&buffer));
         let changed_during_undo = self.queued_undo.is_some()
             && self.session.as_ref().is_none_or(|active| {
                 active.current.channel != buffer.channel || active.current.tone != buffer.tone
             });
         self.completed(Action::Get, Ok(buffer));
-        if expired {
-            self.expire_recall_confirmation();
-        } else {
-            self.message = None;
-        }
+        self.message = None;
         if changed_during_undo {
             self.cancel_queued_undo("The playing tone changed.");
             // The in-flight result predates the newly observed tone.
@@ -999,44 +874,14 @@ impl LiveEditor {
 
     pub(super) fn playing_unverified(&self) -> bool {
         self.needs_get
-            || self
-                .cached_playing
-                .as_ref()
-                .is_some_and(|(slot, bank)| bank.slot(*slot).is_none())
     }
 
     pub(super) fn needs_refresh(&self) -> bool {
         !self.recall_ready()
     }
 
-    pub(super) fn awaiting_recall_confirmation(&self) -> bool {
-        self.recall_confirmation.is_some()
-    }
-
-    fn clear_recall_confirmation(&mut self) {
-        self.dismiss_recall_confirmation(Reason::Expired);
-    }
-
-    fn dismiss_recall_confirmation(&mut self, reason: Reason) {
-        if let Some(PendingRecall {
-            confirmation,
-            log: Some(log),
-            ..
-        }) = self.recall_confirmation.take()
-        {
-            log.sync(
-                Some(confirmation.playing().channel),
-                reason,
-                Evidence::VerifiedPlaying,
-            );
-        }
-    }
-
-    fn expire_recall_confirmation(&mut self) {
-        self.clear_recall_confirmation();
-        self.message = Some(Err(
-            "The playing tone changed. Select the channel again.".into()
-        ));
+    pub(super) fn take_selected_tone_read(&mut self) -> Option<podxt::StoredTone> {
+        self.selected_tone_read.take()
     }
 
     fn admitted(action: Action) -> bool {
@@ -1103,7 +948,7 @@ impl LiveEditor {
         action: Action,
         device: &detection::DeviceKey,
         ctx: &egui::Context,
-        recall_authorization: Option<RecallAuthorization>,
+        selection: Option<Selection>,
         replay: Option<Arc<DraftReplay>>,
         log: Option<EditLog>,
     ) {
@@ -1119,21 +964,15 @@ impl LiveEditor {
         };
         #[cfg(test)]
         let admitted = admitted
-            || self.fake_recall.is_some()
+            || self.fake_recall
                 && matches!(action, Action::Recall(_))
                 && Self::admitted_on(true, action.native_approval(), action);
-        // An initial recall verifies the playing state on the same link
-        // before it can select anything.
-        let fresh_recall = matches!(action, Action::Recall(_))
-            && matches!(
-                recall_authorization,
-                None | Some(RecallAuthorization::Cached(_))
-            );
+        let select_channel = matches!(action, Action::Recall(_));
         if self.worker.is_some()
             || self.reply_pending.load(Ordering::Acquire)
             || !admitted
             || action == Action::ResendWholeTone && self.whole_tone_backup.is_none()
-            || !action.is_read() && !fresh_recall && !self.recall_ready()
+            || !action.is_read() && !select_channel && !self.recall_ready()
             || action == Action::Undo && !self.can_undo()
             || matches!(action, Action::Recall(_)) && (self.stage_only || self.has_pending())
         {
@@ -1145,15 +984,6 @@ impl LiveEditor {
         }
         if let Some(log) = &command_log {
             log.record(Disposition::Accepted);
-        }
-        let retained_recall = matches!(
-            recall_authorization,
-            Some(RecallAuthorization::RetainedDraft)
-        );
-        if retained_recall {
-            self.recall_confirmation = None;
-        } else {
-            self.clear_recall_confirmation();
         }
         let control_log = if matches!(action, Action::Controls | Action::Send) {
             self.pending.log.take()
@@ -1171,27 +1001,11 @@ impl LiveEditor {
         if matches!(action, Action::Get | Action::Recall(_)) {
             self.whole_tone_backup = None;
         }
-        let outgoing_draft = self
-            .session
-            .as_ref()
-            .filter(|_| fresh_recall || retained_recall)
-            .and_then(|active| {
-                let slot = active.current.channel;
-                self.draft(slot).cloned().map(|payload| (slot, payload))
-            });
-        if retained_recall && outgoing_draft.is_none() {
-            if let Some(log) = &recall_log {
-                log.sync(None, Reason::Expired, Evidence::None);
-            }
-            self.expire_recall_confirmation();
-            return;
-        }
         let job = Arc::new(Job {
             recall_log: recall_log.clone(),
             command_log: command_log.clone(),
             control_log: control_log.as_ref().map(|batch| batch.operation.clone()),
-            recall_authorization,
-            outgoing_draft,
+            selection,
             reply_pending: Arc::clone(&self.reply_pending),
             action,
             whole_tone_backup: if action == Action::ResendWholeTone {
@@ -1213,9 +1027,7 @@ impl LiveEditor {
         #[cfg(test)]
         let fake_get = action == Action::Get && self.fake_get;
         #[cfg(test)]
-        let fake_recall = self
-            .fake_recall
-            .filter(|_| matches!(action, Action::Recall(_)));
+        let fake_recall = self.fake_recall && matches!(action, Action::Recall(_));
         #[cfg(test)]
         let fake_edit = self
             .fake_edit
@@ -1235,8 +1047,8 @@ impl LiveEditor {
                         dispatch(&job, &worker_stop)
                     } else if fake_get {
                         tests::fake_get(&job, &worker_stop)
-                    } else if let Some(scenario) = fake_recall {
-                        tests::fake_recall(scenario, &job, &worker_stop)
+                    } else if fake_recall {
+                        tests::fake_recall(&job, &worker_stop)
                     } else if let Some(fake_edit) = fake_edit {
                         fake_edit.run(&job, &worker_stop)
                     } else {
@@ -1271,7 +1083,6 @@ impl LiveEditor {
                     recall_log,
                     command_log,
                     control_log,
-                    superseded: false,
                     replay,
                     thread: Some(thread),
                 });
@@ -1300,12 +1111,13 @@ impl LiveEditor {
     ) -> Option<&EditorBuffer> {
         match result {
             Ok(buffer) => {
-                self.cached_playing = None;
+                self.selected_tone_read = None;
                 let active = self.session.get_or_insert_with(|| ActiveEdit {
                     original: buffer.clone(),
                     current: buffer.clone(),
                 });
-                if active.original.channel != buffer.channel {
+                if active.original.channel != buffer.channel || matches!(action, Action::Recall(_))
+                {
                     active.original = buffer.clone();
                 }
                 active.current = buffer;
@@ -1342,23 +1154,12 @@ impl LiveEditor {
     fn complete_job(
         &mut self,
         action: Action,
-        device: &detection::DeviceKey,
         stopped: bool,
         result: Result<EditOutcome, String>,
         recall_log: Option<RecallLog>,
     ) -> Option<&EditorBuffer> {
         match result {
-            Ok(
-                EditOutcome::Buffer(buffer) | EditOutcome::Recall(EditorRecall::Playing(buffer)),
-            ) => {
-                if let Some(log) = recall_log {
-                    if stopped {
-                        log.sync(None, Reason::Cancelled, Evidence::None);
-                    } else {
-                        log.button(Disposition::Applied);
-                        log.operation().finished(true);
-                    }
-                }
+            Ok(EditOutcome::Buffer(buffer)) => {
                 if matches!(action, Action::Controls | Action::Send | Action::Undo)
                     && !stopped
                     && !self.reply_pending.load(Ordering::Acquire)
@@ -1369,71 +1170,35 @@ impl LiveEditor {
                 }
                 self.completed(action, Ok(buffer))
             }
-            Ok(EditOutcome::CachedSelection {
-                source,
-                buffer,
-                bank,
-            }) => {
-                if stopped
-                    || !bank.observes_pair(source, buffer.channel)
-                    || self.reply_pending.load(Ordering::Acquire)
-                {
-                    bank.invalidate();
-                    return self.complete_job(
-                        action, device, stopped,
-                        Err("PODxt recall evidence changed before display. Read the playing tone again.".into()),
-                        recall_log,
-                    );
-                }
+            Ok(EditOutcome::Selection { buffer, fetched }) if !stopped => {
                 if let Some(log) = recall_log {
-                    log.sync(Some(source), Reason::Sent, Evidence::CachedSlot);
+                    log.sync(
+                        self.session.as_ref().map(|active| active.current.channel),
+                        Reason::Sent,
+                        if fetched {
+                            Evidence::AddressedSlot
+                        } else {
+                            Evidence::CachedSlot
+                        },
+                    );
                     log.button(Disposition::Applied);
                     log.operation().finished(true);
                 }
-                let channel = buffer.channel;
+                let stored = fetched.then(|| podxt::StoredTone {
+                    location: buffer.channel,
+                    tone: buffer.tone.clone(),
+                });
                 self.completed(action, Ok(buffer));
-                self.cached_playing = Some((channel, bank));
+                self.selected_tone_read = stored;
                 self.session.as_ref().map(|active| &active.current)
             }
-            Ok(EditOutcome::Recall(EditorRecall::ConfirmationRequired(confirmation))) => {
-                let playing = confirmation.playing().clone();
-                self.completed(Action::Get, Ok(playing));
-                if !stopped && !self.stage_only && !self.has_pending() {
-                    if let Some(log) = &recall_log {
-                        log.sync(
-                            Some(confirmation.playing().channel),
-                            Reason::ConfirmationRequired,
-                            Evidence::CheckedRelease,
-                        );
-                    }
-                    self.recall_confirmation = Some(PendingRecall {
-                        device: device.clone(),
-                        confirmation,
-                        log: recall_log,
-                    });
-                } else if let Some(log) = recall_log {
-                    log.sync(
-                        Some(confirmation.playing().channel),
-                        Reason::Expired,
-                        Evidence::CheckedRelease,
-                    );
-                }
-                self.message = None;
-                self.session.as_ref().map(|active| &active.current)
-            }
-            Ok(EditOutcome::Recall(EditorRecall::ConfirmationExpired(playing))) => {
+            Ok(EditOutcome::Selection { .. }) => {
                 if let Some(log) = recall_log {
-                    log.sync(
-                        Some(playing.channel),
-                        Reason::Expired,
-                        Evidence::CheckedRelease,
-                    );
+                    log.sync(None, Reason::Cancelled, Evidence::None);
+                    log.operation().finished(false);
                 }
-                self.completed(Action::Get, Ok(playing));
-                self.message = Some(Err(
-                    "The playing tone changed. Select the channel again.".into()
-                ));
-                self.session.as_ref().map(|active| &active.current)
+                self.needs_get = true;
+                None
             }
             Err(error) => {
                 if let Some(log) = recall_log {
@@ -1519,7 +1284,7 @@ impl LiveEditor {
     ) -> Result<EditorBuffer, String> {
         let buffer = match result {
             Ok(EditOutcome::Buffer(buffer)) => buffer,
-            Ok(EditOutcome::Recall(_) | EditOutcome::CachedSelection { .. }) => {
+            Ok(EditOutcome::Selection { .. }) => {
                 return Err("Draft retained. Unexpected replay result.".into());
             }
             Err(error) => return Err(format!("Draft retained. {error}")),
@@ -1576,7 +1341,7 @@ impl LiveEditor {
                 if let Some(log) = &worker.command_log
                     && worker.replay.is_none()
                 {
-                    log.finish(if stopped || worker.superseded {
+                    log.finish(if stopped {
                         Disposition::Cancelled
                     } else if result.is_ok() {
                         Disposition::Applied
@@ -1601,22 +1366,10 @@ impl LiveEditor {
                     self.message = Some(result.map(|_| String::new()));
                     return None;
                 }
-                if worker.superseded {
-                    if let Some(log) = &worker.recall_log {
-                        log.sync(None, Reason::Superseded, Evidence::None);
-                    }
-                    // Follow applies the newer physical selection after this job releases.
-                    self.needs_get = true;
-                    return None;
-                }
                 let selection = match (&worker.action, &result) {
-                    (
-                        Action::Recall(target),
-                        Ok(
-                            EditOutcome::Recall(EditorRecall::Playing(_))
-                            | EditOutcome::CachedSelection { .. },
-                        ),
-                    ) if !stopped => Some(*target),
+                    (Action::Recall(target), Ok(EditOutcome::Selection { .. })) if !stopped => {
+                        Some(*target)
+                    }
                     _ => None,
                 };
                 if let Some(replay) = &worker.replay {
@@ -1656,26 +1409,19 @@ impl LiveEditor {
                 }
                 let recall_log = worker.recall_log.clone();
                 let verified = self
-                    .complete_job(
-                        worker.action,
-                        device,
-                        stopped,
-                        result,
-                        worker.recall_log.take(),
-                    )
+                    .complete_job(worker.action, stopped, result, worker.recall_log.take())
                     .is_some();
                 self.finish_queued_undo(device, read_idle, ctx, stopped, verified);
-                if verified && read_idle {
-                    if let Some(target) = selection {
-                        let operation = worker
-                            .command_log
-                            .as_ref()
-                            .map(|log| &log.operation)
-                            .or_else(|| recall_log.as_ref().map(RecallLog::operation));
-                        self.replay_selected(target, device, ctx, operation);
-                    } else if matches!(worker.action, Action::Recall(_)) {
-                        self.retain_outgoing_device_draft(device, ctx);
-                    }
+                if verified
+                    && read_idle
+                    && let Some(target) = selection
+                {
+                    let operation = worker
+                        .command_log
+                        .as_ref()
+                        .map(|log| &log.operation)
+                        .or_else(|| recall_log.as_ref().map(RecallLog::operation));
+                    self.replay_selected(target, device, ctx, operation);
                 }
                 return if verified {
                     self.session.as_ref().map(|active| &active.current)
@@ -1705,47 +1451,6 @@ impl LiveEditor {
             }
         }
         None
-    }
-
-    fn retain_outgoing_device_draft(&mut self, device: &detection::DeviceKey, ctx: &egui::Context) {
-        let Some(pending) = &self.recall_confirmation else {
-            return;
-        };
-        let confirmation = &pending.confirmation;
-        let playing = confirmation.playing();
-        if pending.device != *device
-            || !confirmation.comparison().can_retain_as_draft()
-            || self.draft(playing.channel).is_some()
-        {
-            return;
-        }
-        let Ok(payload) = TonePayload::from_dump(&playing.tone) else {
-            return;
-        };
-        let target = confirmation.target();
-        let source = playing.channel;
-        let log = pending.log.clone();
-        self.drafts.attached.insert(
-            source.address(),
-            SessionDraft {
-                payload,
-                imported: true,
-            },
-        );
-        // The candidate came from a checked transaction with a clean release.
-        // A continuation may select only if the freshly read outgoing bytes
-        // still exactly match the retained copy.
-        if let Some(log) = &log {
-            log.retained(source);
-        }
-        self.start_job(
-            Action::Recall(target),
-            device,
-            ctx,
-            Some(RecallAuthorization::RetainedDraft),
-            None,
-            log.map(EditLog::Recall),
-        );
     }
 
     fn finish_queued_undo(
@@ -1835,7 +1540,6 @@ impl LiveEditor {
             log.record(Disposition::Blocked);
             return;
         }
-        self.clear_recall_confirmation();
         self.pending.clear(Disposition::Cancelled);
         if self.worker.is_some() {
             let active = self.session.as_ref().expect("Undo request has a snapshot");
@@ -1907,29 +1611,21 @@ impl LiveEditor {
         }
     }
 
-    pub(super) fn recall_with_cache(
+    pub(super) fn select_channel(
         &mut self,
         slot: Location,
         device: &detection::DeviceKey,
         ctx: &egui::Context,
         log: Option<RecallLog>,
-        cache: Option<Arc<recall_cache::Bank>>,
+        local_tone: Option<EditBuffer>,
+        packs: Packs,
     ) {
-        if let Some(pending) = &self.recall_confirmation {
-            self.recall_blocked(log.as_ref());
-            if pending.confirmation.target() != slot {
-                self.message = Some(Ok(
-                    "Cancel the pending switch before selecting another channel.".into(),
-                ));
-            }
-            return;
-        }
         if self.pending.targets.is_empty() {
             self.start_job(
                 Action::Recall(slot),
                 device,
                 ctx,
-                cache.map(RecallAuthorization::Cached),
+                Some(Selection { local_tone, packs }),
                 None,
                 log.map(EditLog::Recall),
             );
@@ -1941,124 +1637,8 @@ impl LiveEditor {
         }
     }
 
-    fn cancel_switch(&mut self) {
-        if let Some(log) = self
-            .recall_confirmation
-            .as_ref()
-            .and_then(|pending| pending.log.as_ref())
-        {
-            log.operation()
-                .podxt_action(PodxtAction::CancelChannelSwitch, Disposition::Cancelled);
-        }
-        self.dismiss_recall_confirmation(Reason::Cancelled);
-        self.message = Some(Ok("Kept the playing tone.".into()));
-    }
-
-    fn take_recall_confirmation(
-        &mut self,
-        device: &detection::DeviceKey,
-    ) -> Option<(RecallConfirmation, Option<RecallLog>)> {
-        let PendingRecall {
-            device: attachment,
-            confirmation,
-            log,
-        } = self.recall_confirmation.take()?;
-        if let Some(log) = &log {
-            log.operation()
-                .podxt_action(PodxtAction::ConfirmChannelSwitch, Disposition::Accepted);
-        }
-        if attachment == *device
-            && !self.stage_only
-            && !self.has_pending()
-            && self.recall_ready()
-            && self
-                .session
-                .as_ref()
-                .is_some_and(|active| confirmation.matches_playing(&active.current))
-        {
-            if let Some(log) = &log {
-                log.sync(
-                    Some(confirmation.playing().channel),
-                    Reason::Confirmed,
-                    Evidence::VerifiedPlaying,
-                );
-            }
-            Some((confirmation, log))
-        } else {
-            if let Some(log) = log {
-                log.sync(
-                    Some(confirmation.playing().channel),
-                    Reason::Expired,
-                    Evidence::VerifiedPlaying,
-                );
-            }
-            self.message = Some(Err(
-                "The recall choice expired. Select the channel again.".into()
-            ));
-            None
-        }
-    }
-
-    pub(super) fn show_recall_confirmation(
-        &mut self,
-        ui: &mut egui::Ui,
-        device: &detection::DeviceKey,
-        idle: bool,
-    ) {
-        let Some(pending) = &self.recall_confirmation else {
-            return;
-        };
-        if pending.device != *device || self.stage_only || self.has_pending() {
-            self.clear_recall_confirmation();
-            return;
-        }
-        let confirmation = &pending.confirmation;
-        let target = confirmation.target();
-        ui.label(format!(
-            "The playing tone differs from the saved tone read from {}. Switch to {} and leave the playing tone behind?",
-            confirmation.playing().channel.label(),
-            target.label(),
-        ));
-        let panel = ui.collapsing("Playing tone comparison", |ui| {
-            egui::ScrollArea::vertical()
-                .max_height(110.0)
-                .show(ui, |ui| {
-                    ui.label(super::comparison_text(
-                        "Addressed saved slot read during this switch",
-                        confirmation.comparison(),
-                    ));
-                });
-        });
-        panel
-            .header_response
-            .podxt_clicked(PodxtAction::ToggleRecallComparison);
-        ui.horizontal_wrapped(|ui| {
-            let cancel = ui.button("Cancel switch");
-            if cancel.clicked() || ui.input(|input| input.key_pressed(egui::Key::Escape)) {
-                self.cancel_switch();
-            } else if ui
-                .add_enabled(
-                    idle && self.admits(Action::Recall(target)),
-                    egui::Button::new(format!("Switch to {} and discard changes", target.label())),
-                )
-                .clicked()
-                && let Some((confirmation, log)) = self.take_recall_confirmation(device)
-            {
-                self.start_job(
-                    Action::Recall(target),
-                    device,
-                    ui.ctx(),
-                    Some(RecallAuthorization::Confirmed(confirmation)),
-                    None,
-                    log.map(EditLog::Recall),
-                );
-            }
-        });
-    }
-
     pub(super) fn set_live(&mut self, on: bool) {
         if !on {
-            self.clear_recall_confirmation();
             if !self.stage_only {
                 self.pending.stop_logging(Disposition::Cancelled);
             }
@@ -2142,7 +1722,6 @@ impl LiveEditor {
         if !self.stage_editable() {
             return;
         }
-        self.clear_recall_confirmation();
         let tap = matches!(gesture, PodxtGesture::Tap(_));
         if !self.pending.targets.contains(&target)
             && let Some(mut change) = self.stage_control_change(target, shown)

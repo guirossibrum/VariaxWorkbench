@@ -408,6 +408,9 @@ fn offline_capability_help_shows_shared_profiles_without_selecting_a_device() {
 
     let recall_help = success(cli(["device", "recall", "--help"]));
     assert!(recall_help.contains("device recall podxt CHANNEL"));
+    let select_help = success(cli(["device", "select", "podxt", "--help"]));
+    assert!(select_help.contains("device select podxt CHANNEL --yes --confirm"));
+    assert!(select_help.contains("one Program Change"));
     assert!(recall_help.contains("--yes"));
     assert!(recall_help.contains("--confirm"));
     assert!(recall_help.contains("Unsaved playing-tone edits block the switch"));
@@ -506,7 +509,7 @@ fn coverage_lists_gui_controls_and_capabilities() {
     for item in [
         "`ShellAction::Help` | Implemented",
         "`PodxtAction::SwapToneSettings` | Implemented · `session`",
-        "`Control::PodxtChannel` | Implemented · `device recall`",
+        "`Control::PodxtChannel` | Implemented · `device select podxt`",
         "`DeviceCheckAuxAction::PlaySavedTone` | Implemented · `device recall`",
         "`PodxtAction::StoreOriginalSlot` | Implemented · `device store`",
         "`PodxtAction::VerifyOriginalStoreBackup` | Implemented · `device store`",
@@ -535,7 +538,7 @@ fn coverage_lists_gui_controls_and_capabilities() {
         "`PodxtAction::ConfirmChannelSwitch` | Implemented · `device recall`",
         "`PodxtAction::ReviewLockerChannel` | Implemented · `device review-locker-channel`",
         "`PodxtAction::DismissLockerChannelReview` | Implemented · `device review-locker-channel`",
-        "`podxt/SwitchBank` · PODxt Live | Implemented · `device recall`",
+        "`podxt/SwitchBank` · PODxt Live | Implemented · `device select podxt`",
         "`RigCheckControl::ChooseReport` | Implemented · `rig-check report-show`",
         "`RigCheckControl::ResumeReport` | Implemented · `rig-check continue`",
         "`RigCheckControl::OpenSourceReport` | Implemented · `rig-check report-show`",

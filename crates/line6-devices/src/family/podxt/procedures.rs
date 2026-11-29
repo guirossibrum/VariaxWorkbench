@@ -363,6 +363,26 @@ pub fn read_stored_tone_tracking_saves<L: Link>(
     cancelled: impl Fn() -> bool,
     outstanding: &mut bool,
 ) -> Result<Option<super::StoredTone>, String> {
+    read_stored_tone_with_notices(session, location, cancelled, outstanding, false)
+}
+
+/// Read a missing local copy after selection while accepting its Program Change echo.
+pub fn read_selected_channel<L: Link>(
+    session: &mut Session<L>,
+    location: Location,
+    cancelled: impl Fn() -> bool,
+    outstanding: &mut bool,
+) -> Result<Option<StoredTone>, String> {
+    read_stored_tone_with_notices(session, location, cancelled, outstanding, true)
+}
+
+fn read_stored_tone_with_notices<L: Link>(
+    session: &mut Session<L>,
+    location: Location,
+    cancelled: impl Fn() -> bool,
+    outstanding: &mut bool,
+    mut expect_echo: bool,
+) -> Result<Option<StoredTone>, String> {
     if !session.allows(crate::gate::Operation::PodxtLibraryRead)
         || session.link.path() != crate::session::Path::PodxtMidi
     {
@@ -384,7 +404,16 @@ pub fn read_stored_tone_tracking_saves<L: Link>(
         },
         StoredRead::Once(None),
         outstanding,
-        |event, _| matches!(event, Event::Sysex(frame) if super::save_notification(frame).is_some()),
+        |event, _| match event {
+            Event::Short(bytes)
+                if expect_echo && bytes.as_slice() == [0xc0, location.index() as u8] =>
+            {
+                expect_echo = false;
+                true
+            }
+            Event::Sysex(frame) => super::save_notification(frame).is_some(),
+            _ => false,
+        },
     )
     .and_then(|tone| match tone {
         Some(tone) if tone.raw[6] == PODXT_LIVE_MEMBER as u8 => {

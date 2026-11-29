@@ -12,7 +12,6 @@ and closed first-test switches still apply.
 
 | Open item | Remaining work |
 | --- | --- |
-| P01 | Decide the ineligible PODxt recall fallback order and verify it on the rig. [#386](https://github.com/guirossibrum/VariaxWorkbench/issues/386) |
 | V11 | Finish Variax direct transfer and connected audition. [#402](https://github.com/guirossibrum/VariaxWorkbench/issues/402) |
 | S01–S04 | Finish file adoption, Save/Save As, New defaults and current-patch clipboard behavior. [#401](https://github.com/guirossibrum/VariaxWorkbench/issues/401) · [#402](https://github.com/guirossibrum/VariaxWorkbench/issues/402) |
 | S05–S07 | Finish connected replacement audition, grouped transfers, browser workflows and export scope. [#402](https://github.com/guirossibrum/VariaxWorkbench/issues/402) |
@@ -95,21 +94,19 @@ display follows the send. Sound first, screen second is the reference behavior.
    `NotifyListenersOfPatchChange` → `L6Editor.OnMIDIPatchChange` →
    `SetCurrentPatch` with outgoing PC suppressed. A local unsynchronized
    destination can still be re-sent.
-3. **Rust click.** `LivePanel::recall` queues eligible requests FIFO.
-   `Editor::recall_with_cache` uses `podxt::send_cached_recall` to send one PC
-   on the retained link, then publishes the stored copy. Send failure
-   keeps the previous destination visible. Ineligible sources still use
-   `recall_live_channel_observed` with current-channel, buffer, saved-slot
-   and pack probes as applicable, then verifies the result before it paints.
+3. **Rust click.** `LivePanel::recall` processes accepted requests FIFO.
+   Each click sends one Program Change, then publishes the local saved tone.
+   A missing copy gets one addressed read after the send. Send failure
+   keeps the previous display. The local unsynchronized app copy stays in
+   its draft while the replay switch is closed.
 4. **Rust footswitch.** The #390 Follow path selects a clean local tone
    without an outgoing PC or buffer read. Unsynchronized replay remains
    behind `AUTOMATIC_DRAFT_REPLAY_APPROVED`.
-5. **Open.** Eligible click order and clean physical selection match.
-   The checked fallback was explicitly retained for ineligible sources,
-   with its final ordering disposition and native acceptance still open.
-   [#386 merge and pending owner decision](https://github.com/guirossibrum/VariaxWorkbench/issues/386#issuecomment-7257225508) ·
-   [Fallback trace](podxt-channel-switch-audit.md#owner-proposal-for-the-checked-fallback) ·
-   [#390](https://github.com/guirossibrum/VariaxWorkbench/issues/390).
+5. **Match.** The release 1.0 click matches the one-shot send and local-copy
+   order. Native owner verification remains on [#386](https://github.com/guirossibrum/VariaxWorkbench/issues/386).
+   [Owner decision](https://github.com/guirossibrum/VariaxWorkbench/issues/386#issuecomment-7259032028) ·
+   [Channel switch audit](podxt-channel-switch-audit.md) ·
+   [Post-1.0 outgoing-tweak protection](https://github.com/guirossibrum/VariaxWorkbench/issues/409).
 
 ### V01. Variax editor preset buttons and physical knob selection
 
@@ -310,7 +307,7 @@ replacement in #406 uses the same marked staging as the targeted transfers.
 
 - **PODxt startup and Refresh (P10):** #397 implements first-refresh
   program and edited globals, and imports the working buffer only when
-  reported edited. The checked recall fallback remains open in P01.
+  reported edited. P01 documents the channel click after startup.
 - **PODxt buffers and controls (P02, P03, P06):** #390, #391 and #393
   landed the ordinary notification reads, direct gestures and buffer
   exchange. File transition and AskSave remainders remain in S01–S04/S08.

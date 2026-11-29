@@ -487,7 +487,7 @@ fn retained_draft_status_survives_file_preview_and_warns_before_close() {
 }
 
 #[test]
-fn playing_channel_update_reveals_the_row_and_live_click_uses_checked_recall() {
+fn playing_channel_update_reveals_the_row_and_live_click_uses_local_copy() {
     let ctx = egui::Context::default();
     let (mut app, _) = current_fixture(&ctx);
     let final_row = "32D  Saved Channel";
@@ -538,78 +538,16 @@ fn playing_channel_update_reveals_the_row_and_live_click_uses_checked_recall() {
     assert_eq!(panel.playing_channel(), Location::tone_from_label("31D"));
     assert_eq!(
         panel.snapshot.tone.as_ref().unwrap().name(),
-        "Recalled tone"
+        "Saved Channel"
     );
     let visible = rendered(&ctx, &mut app, &["Playing · 31D"]);
     assert!(!visible.contains("Read playing tone"));
     assert!(!visible.contains("Reconnect"));
     let target = Location::tone_from_label("31D").unwrap();
-    let rows = operation_for(&log.read(&["Before recall", "Recalled tone"]), target);
-    let checked = position(&rows, |row| row["evidence"] == "addressed_slot");
-    assert_eq!(rows[checked]["source"], 127);
+    let rows = operation_for(&log.read(&["Before recall", "Saved Channel"]), target);
+    let checked = position(&rows, |row| row["evidence"] == "cached_slot");
     assert_eq!(rows[checked]["target"], 123);
     assert!(rows.iter().any(program_sent));
-}
-
-#[test]
-fn live_sidebar_protects_unsaved_tone_after_an_unobserved_device_save() {
-    let ctx = egui::Context::default();
-    let (mut app, _) = current_fixture(&ctx);
-    let source = Location::tone_from_label("32D").unwrap();
-    let target = Location::tone_from_label("1B").unwrap();
-    let cached_source = valid_dump("Before recall");
-    let panel = &mut app.podxt_mut().live;
-    panel
-        .snapshot
-        .library
-        .insert(source.address(), cached_source.clone());
-    let downloaded = panel.snapshot.library.clone();
-    assert_eq!(downloaded.len(), 128);
-
-    // The user has since saved a different Drive value on the POD and
-    // adjusted the live knob back to the downloaded value. The complete
-    // snapshot and a fresh current-buffer read both agree with the old value.
-    let playing = podxt::EditorBuffer {
-        channel: source,
-        tone: cached_source.clone(),
-        packs: Packs(4),
-    };
-    panel.update_playing(playing.clone());
-    panel.editor.accept_follow(playing);
-    assert!(panel.editor.recall_ready());
-    panel.initial_refresh = false;
-    panel.live_editing = true;
-    panel.editor.set_live(true);
-    panel.editor.use_fake_recall_with_changed_source();
-    let requests = panel.device_requests;
-    click_text(&ctx, &mut app, "1B  Saved Channel");
-
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while app.podxt().live.editor.busy() {
-        assert!(
-            Instant::now() < deadline,
-            "fake channel recall did not finish"
-        );
-        std::thread::yield_now();
-        render_stage(&ctx, &mut app, vec![]);
-    }
-
-    let panel = &app.podxt().live;
-    assert_eq!(panel.device_requests, requests + 1);
-    assert!(panel.editor.awaiting_recall_confirmation());
-    assert_eq!(panel.playing_channel(), Some(source));
-    assert_eq!(panel.snapshot.tone.as_ref(), Some(&cached_source));
-    assert_eq!(panel.snapshot.library, downloaded);
-    assert_eq!(panel.stored_tone(target).unwrap().name(), "Saved Channel");
-    let visible = rendered(&ctx, &mut app, &["Switch to 1B and discard changes"]);
-    assert!(!visible.contains("No channel switch was sent."));
-    click_text(&ctx, &mut app, "Cancel switch");
-    let panel = &app.podxt().live;
-    assert!(!panel.editor.awaiting_recall_confirmation());
-    assert!(!panel.editor.busy());
-    assert_eq!(panel.playing_channel(), Some(source));
-    assert_eq!(panel.snapshot.tone.as_ref(), Some(&cached_source));
-    assert_eq!(panel.device_requests, requests + 1);
 }
 
 #[test]
@@ -1040,7 +978,7 @@ fn same_verified_attachment_keeps_the_current_display_and_sends_no_refresh() {
 }
 
 #[test]
-fn home_reopen_checks_the_current_tone_before_checked_recall() {
+fn home_reopen_reads_the_current_tone_then_selects_a_local_copy() {
     let ctx = egui::Context::default();
     let (mut app, _) = current_fixture(&ctx);
     app.connections.dismiss();
@@ -1048,10 +986,7 @@ fn home_reopen_checks_the_current_tone_before_checked_recall() {
     let old_key = app.podxt().live.device.clone().unwrap();
     let requests = app.podxt().live.device_requests;
     app.podxt_mut().live.editor.use_fake_get();
-    app.podxt_mut()
-        .live
-        .editor
-        .use_fake_recall_after_current_read();
+    app.podxt_mut().live.editor.use_fake_recall();
 
     render_stage(&ctx, &mut app, vec![]);
     let close = ctx.data(|data| {
@@ -1102,7 +1037,7 @@ fn home_reopen_checks_the_current_tone_before_checked_recall() {
     assert_eq!(panel.playing_channel(), Location::tone_from_label("1B"));
     assert_eq!(
         panel.snapshot.tone.as_ref().unwrap().name(),
-        "Recalled tone"
+        "Saved Channel"
     );
     assert_eq!(panel.snapshot.library_count, Some(128));
 }
@@ -1218,10 +1153,15 @@ fn known_podxt_return_reuses_addresses_and_checks_new_generation_by_sidebar() {
     assert!(panel.stored_tone(target).is_none());
     rendered(&ctx, &mut app, &["Previous download"]);
     let actual_b = valid_dump("Different saved 2B");
-    let mut checked = recall_source(source, &saved_a);
-    checked.push((PodxtRequest::Stored(source), saved_a.raw.clone()));
-    recall_destination(&mut checked, source, &saved_a, target, &actual_b, &actual_b);
-    expect_action(&steps, Some(target), checked, || Ok(()));
+    expect_action(
+        &steps,
+        Some(target),
+        vec![
+            (PodxtRequest::Program(target), vec![]),
+            (PodxtRequest::Stored(target), actual_b.raw.clone()),
+        ],
+        || Ok(()),
+    );
     click_text(&ctx, &mut app, "2B  Saved 2B");
     finish_action(&ctx, &mut app, &steps);
     assert_eq!(app.podxt().live.playing_channel(), Some(target));
@@ -1507,301 +1447,6 @@ fn program_sent(row: &LogRow) -> bool {
         && row["observation"]["outcome"] == "Sent"
 }
 
-fn assert_recall_checked(rows: &[LogRow], source: Location) {
-    let sent = position(rows, program_sent);
-    let readback = position(rows, |row| {
-        row["reason"] == "verified" && row["evidence"] == "verified_playing"
-    });
-    let finished = position(rows, |row| {
-        row["category"] == "operation_finished" && row["success"] == true
-    });
-    assert_eq!(rows[readback]["source"], source.index());
-    assert!(sent < readback && readback < finished);
-    assert!(
-        rows[readback + 1..finished]
-            .iter()
-            .any(|row| { row["category"] == "checked_release" && row["success"] == true })
-    );
-}
-
-fn recall_destination(
-    requests: &mut Vec<(PodxtRequest, Vec<u8>)>,
-    source: Location,
-    playing: &EditBuffer,
-    target: Location,
-    saved: &EditBuffer,
-    readback: &EditBuffer,
-) {
-    requests.extend([
-        (PodxtRequest::Stored(target), saved.raw.clone()),
-        recall_packs(),
-        (PodxtRequest::EditBuffer, playing.raw.clone()),
-        recall_channel(source),
-        (PodxtRequest::Program(target), vec![]),
-        (PodxtRequest::EditBuffer, readback.raw.clone()),
-        recall_channel(target),
-    ]);
-}
-
-#[test]
-fn connected_sidebar_recall_2a_2b_2a_publishes_only_after_checked_release() {
-    let ctx = egui::Context::default();
-    let (a, b) = recall_pair();
-    let saved_a = valid_dump("Saved 2A");
-    let mut playing_a = saved_a.clone();
-    playing_a.raw[39 + 7] = 91;
-    let (mut app, _, steps, saved_b) = recall_fixture(&ctx, &playing_a, &saved_a);
-    let log = EditorLog::attach(&ctx, &mut app);
-    assert!(!app.podxt().live.channel_modified(a));
-    let library = app.podxt().live.snapshot.library.clone();
-
-    for (source, playing, saved, target, after, row) in [
-        (a, &playing_a, &saved_a, b, &saved_b, "2B  Saved 2B"),
-        (b, &saved_b, &saved_b, a, &saved_a, "2A  Saved 2A"),
-    ] {
-        let mut requests = recall_source(source, playing);
-        requests.push((PodxtRequest::Stored(source), saved.raw.clone()));
-        recall_destination(&mut requests, source, playing, target, after, after);
-        let (read_back, ready) = std::sync::mpsc::channel();
-        let (release, wait) = std::sync::mpsc::channel();
-        expect_action(&steps, Some(target), requests, move || {
-            read_back.send(()).unwrap();
-            wait.recv_timeout(Duration::from_secs(5)).unwrap();
-            Ok(())
-        });
-
-        click_text(&ctx, &mut app, row);
-        ready.recv_timeout(Duration::from_secs(5)).unwrap();
-        rendered(&ctx, &mut app, &[&format!("Playing · {}", source.label())]);
-        assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(playing));
-        release.send(()).unwrap();
-        finish_action(&ctx, &mut app, &steps);
-        let visible = rendered(&ctx, &mut app, &[&format!("Playing · {}", target.label())]);
-        assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(after));
-        assert!(!visible.contains("Read playing tone"));
-        assert!(!visible.contains("Connected · firmware"));
-        assert!(!visible.contains("Live · edit buffer"));
-    }
-    assert_eq!(app.podxt().live.snapshot.library, library);
-    let rows = log.read(&["Saved 2A", "Saved 2B"]);
-    for (source, target) in [(a, b), (b, a)] {
-        let rows = operation_for(&rows, target);
-        let comparison = position(&rows, |row| {
-            row["reason"] == "verified" && row["evidence"] == "addressed_slot"
-        });
-        assert_eq!(rows[comparison]["source"], source.index());
-        assert!(comparison < position(&rows, program_sent));
-        if source == a {
-            assert!(rows.iter().any(|row| {
-                row["reason"] == "volatile_difference"
-                    && row["difference"]
-                        == serde_json::json!({
-                            "kind": "cc", "number": 7, "playing": 91,
-                            "saved": saved_a.cc(7), "class": "volatile"
-                        })
-            }));
-        }
-        assert_recall_checked(&rows, source);
-    }
-}
-
-#[test]
-fn connected_sidebar_consent_survives_volatile_motion_and_second_destination() {
-    let ctx = egui::Context::default();
-    let (a, b) = recall_pair();
-    let mut saved_a = valid_dump("Saved 2A");
-    let mut edited = saved_a.clone();
-    edited.raw[39 + usize::from(Control::Drive.cc())] = 42;
-    let (mut app, _, steps, saved_b) = recall_fixture(&ctx, &edited, &saved_a);
-    let log = EditorLog::attach(&ctx, &mut app);
-    assert!(app.podxt().live.channel_modified(a));
-    // Unknown bytes cannot be assumed to be a known editable parameter.
-    saved_a.raw[23] ^= 1;
-    saved_a.raw[7] = b'X';
-    let mut requests = recall_source(a, &edited);
-    requests.extend([
-        (PodxtRequest::Stored(a), saved_a.raw.clone()),
-        recall_packs(),
-        recall_channel(a),
-    ]);
-    expect_action(&steps, Some(b), requests, || Ok(()));
-    click_text(&ctx, &mut app, "2B  Saved 2B");
-    finish_action(&ctx, &mut app, &steps);
-
-    let affirmative = "Switch to 2B and discard changes";
-    click_text(&ctx, &mut app, "Playing tone comparison");
-    let text = rendered(
-        &ctx,
-        &mut app,
-        &[affirmative, "Addressed saved slot", "drive, CC 13"],
-    );
-    assert!(!text.contains("No channel switch was sent."));
-    click_text(&ctx, &mut app, "1B  Saved Channel");
-    rendered(&ctx, &mut app, &[affirmative, "Cancel the pending switch"]);
-    assert!(steps.lock().unwrap().is_empty());
-
-    let mut moved = edited;
-    moved.raw[39 + 7] = 99;
-    let update = podxt::EditorBuffer {
-        channel: a,
-        tone: moved.clone(),
-        packs: Packs(4),
-    };
-    let panel = &mut app.podxt_mut().live;
-    panel.editor.accept_follow(update.clone());
-    panel.update_playing(update);
-    rendered(&ctx, &mut app, &[affirmative]);
-
-    let mut requests = recall_source(a, &moved);
-    recall_destination(&mut requests, a, &moved, b, &saved_b, &saved_b);
-    expect_action(&steps, Some(b), requests, || Ok(()));
-    click_text(&ctx, &mut app, affirmative);
-    finish_action(&ctx, &mut app, &steps);
-    rendered(&ctx, &mut app, &["Playing · 2B"]);
-    assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&saved_b));
-    let rows = operation_for(&log.read(&["Saved 2A", "Xaved 2A", "Saved 2B"]), b);
-    let name_difference = position(&rows, |row| row["reason"] == "name_difference");
-    assert_eq!(rows[name_difference]["source"], a.index());
-    assert_eq!(rows[name_difference]["evidence"], "addressed_slot");
-    assert!(rows[name_difference]["difference"].is_null());
-    let asked = position(&rows, |row| row["reason"] == "confirmation_required");
-    let approved = position(&rows, |row| row["reason"] == "confirmed");
-    assert!(asked < approved && approved < position(&rows, program_sent));
-    assert!(rows.iter().any(|row| {
-        row["source"] == a.index()
-            && row["evidence"] == "addressed_slot"
-            && row["difference"]
-                == serde_json::json!({
-                    "kind": "cc", "number": 13, "playing": 42, "saved": saved_a.cc(13),
-                    "class": "named"
-                })
-    }));
-    assert_recall_checked(&rows, a);
-}
-
-#[test]
-fn connected_sidebar_distinguishes_cached_and_opaque_comparisons_and_cancel_sends_zero() {
-    let (a, b) = recall_pair();
-    for stale in [false, true] {
-        let ctx = egui::Context::default();
-        let playing = valid_dump("Saved 2A");
-        let mut cached = playing.clone();
-        let mut addressed = playing.clone();
-        // A cached CC difference has no bearing on the checked protection.
-        if stale {
-            cached.raw[39 + usize::from(Control::Drive.cc())] = 25;
-        }
-        addressed.raw[23] ^= 1;
-        addressed.raw[38] ^= 2;
-        let (mut app, _, steps, _) = recall_fixture(&ctx, &playing, &cached);
-        let log = EditorLog::attach(&ctx, &mut app);
-        assert_eq!(app.podxt().live.channel_modified(a), stale);
-        if stale {
-            let details = app.podxt().live.channel_comparison_text(a).unwrap();
-            assert!(details.contains("Cached saved slot"));
-            assert!(details.contains("drive, CC 13"));
-        }
-        let mut requests = recall_source(a, &playing);
-        requests.extend([
-            (PodxtRequest::Stored(a), addressed.raw),
-            recall_packs(),
-            recall_channel(a),
-        ]);
-        expect_action(&steps, Some(b), requests, || Ok(()));
-        click_text(&ctx, &mut app, "2B  Saved 2B");
-        finish_action(&ctx, &mut app, &steps);
-        click_text(&ctx, &mut app, "Playing tone comparison");
-        rendered(
-            &ctx,
-            &mut app,
-            &[
-                "Addressed saved slot",
-                "Opaque dump offsets (zero-based) 23, 38",
-            ],
-        );
-        let before = app.podxt().live.snapshot.library.clone();
-        click_text(&ctx, &mut app, "Cancel switch");
-        rendered(&ctx, &mut app, &["Playing · 2A"]);
-        assert!(!app.podxt().live.editor.awaiting_recall_confirmation());
-        assert!(!app.podxt().live.editor.busy());
-        assert_eq!(app.podxt().live.snapshot.library, before);
-        assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&playing));
-        let rows = operation_for(&log.read(&["Saved 2A", "Saved 2B"]), b);
-        assert_eq!(
-            rows.iter()
-                .filter(|row| row["reason"] == "opaque_difference")
-                .count(),
-            2
-        );
-        for (offset, changed_bits) in [(23, 1), (38, 2)] {
-            assert!(rows.iter().any(|row| {
-                row["source"] == a.index()
-                    && row["evidence"] == "addressed_slot"
-                    && row["difference"]
-                        == serde_json::json!({
-                            "kind": "opaque_bits", "offset": offset, "changed_bits": changed_bits
-                        })
-            }));
-        }
-        assert!(rows.iter().all(|row| row["reason"] != "control_difference"));
-        let cancelled = position(&rows, |row| row["reason"] == "cancelled");
-        assert_eq!(rows[cancelled - 1]["disposition"], "cancelled");
-        assert!(!rows.iter().any(program_sent));
-    }
-}
-
-#[test]
-fn connected_sidebar_keeps_old_highlight_after_uncertain_readback_or_release() {
-    let (a, b) = recall_pair();
-    for release_failed in [false, true] {
-        let ctx = egui::Context::default();
-        let saved_a = valid_dump("Saved 2A");
-        let (mut app, _, steps, saved_b) = recall_fixture(&ctx, &saved_a, &saved_a);
-        let log = EditorLog::attach(&ctx, &mut app);
-        let readback = if release_failed { &saved_b } else { &saved_a };
-        let mut requests = recall_source(a, &saved_a);
-        requests.push((PodxtRequest::Stored(a), saved_a.raw.clone()));
-        recall_destination(&mut requests, a, &saved_a, b, &saved_b, readback);
-        expect_action(&steps, Some(b), requests, move || {
-            if release_failed {
-                Err("USB release failed.".into())
-            } else {
-                Ok(())
-            }
-        });
-
-        click_text(&ctx, &mut app, "2B  Saved 2B");
-        finish_action(&ctx, &mut app, &steps);
-        rendered(
-            &ctx,
-            &mut app,
-            &[
-                "Playing · 2A",
-                "Read playing tone",
-                if release_failed {
-                    "USB release failed"
-                } else {
-                    "The channel switch could not be verified"
-                },
-            ],
-        );
-        assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&saved_a));
-        assert!(app.podxt().live.editor.needs_refresh());
-        let rows = operation_for(&log.read(&["USB release failed.", "Saved 2A"]), b);
-        let sent = position(&rows, program_sent);
-        let readback = position(&rows, |row| row["evidence"] == "verified_playing");
-        let release = position(&rows, |row| row["category"] == "checked_release");
-        let finish = position(&rows, |row| row["category"] == "operation_finished");
-        assert_eq!(
-            rows[readback]["reason"],
-            if release_failed { "verified" } else { "failed" }
-        );
-        assert_eq!(rows[release]["success"], !release_failed);
-        assert_eq!(rows[finish]["success"], false);
-        assert!(sent < readback && readback < release && release < finish);
-    }
-}
-
 #[test]
 fn connected_sidebar_follows_latest_physical_notice_across_recall_release() {
     let ctx = egui::Context::default();
@@ -1809,11 +1454,9 @@ fn connected_sidebar_follows_latest_physical_notice_across_recall_release() {
     let c = Location::tone_from_label("2C").unwrap();
     let d = Location::tone_from_label("2D").unwrap();
     let saved_a = valid_dump("Saved 2A");
-    let (mut app, presence, steps, saved_b) = recall_fixture(&ctx, &saved_a, &saved_a);
+    let (mut app, presence, steps, _) = recall_fixture(&ctx, &saved_a, &saved_a);
     let log = EditorLog::attach(&ctx, &mut app);
-    let mut requests = recall_source(a, &saved_a);
-    requests.push((PodxtRequest::Stored(a), saved_a.raw.clone()));
-    recall_destination(&mut requests, a, &saved_a, b, &saved_b, &saved_b);
+    let requests = cached_recall::fast_requests(b);
     let (read_back, ready) = std::sync::mpsc::channel();
     let (release, wait) = std::sync::mpsc::channel();
     expect_action(&steps, Some(b), requests, move || {
@@ -1874,131 +1517,18 @@ fn fresh_startup_can_show_a_hardware_buffer_difference_without_any_app_edit() {
     let saved = valid_dump("Bridge of Sighs");
     let mut playing = saved.clone();
     playing.raw[39 + usize::from(Control::Drive.cc())] = 42;
-    let (mut app, _, steps, saved_b) = recall_fixture(&ctx, &playing, &saved);
+    let (mut app, _, steps, _) = recall_fixture(&ctx, &playing, &saved);
     rendered(&ctx, &mut app, &["Playing · 2A", "2A !"]);
     assert!(!app.podxt().dirty());
     assert!(app.podxt().live.channel_draft(a).is_none());
     assert!(!app.podxt().live.has_staged_edits());
 
-    // Now simulate the slot being saved on the hardware outside the cached
-    // bank. The fresh addressed read matches the current tone, so the cache
-    // marker cannot block recall or claim a verified unretained edit.
-    let mut requests = recall_source(a, &playing);
-    requests.push((PodxtRequest::Stored(a), playing.raw.clone()));
-    recall_destination(&mut requests, a, &playing, b, &saved_b, &saved_b);
-    expect_action(&steps, Some(b), requests, || Ok(()));
+    expect_action(&steps, Some(b), cached_recall::fast_requests(b), || Ok(()));
     click_text(&ctx, &mut app, "2B  Saved 2B");
     finish_action(&ctx, &mut app, &steps);
     rendered(&ctx, &mut app, &["Playing · 2B"]);
-    assert!(!app.podxt().live.editor.awaiting_recall_confirmation());
+    assert!(app.podxt().live.channel_draft(a).is_none());
     assert_eq!(app.podxt().live.stored_tone(a), Some(&saved));
-}
-
-#[test]
-fn one_sidebar_click_retains_exact_startup_device_edit_before_switching() {
-    let (a, b) = recall_pair();
-    for drift in [false, true] {
-        let ctx = egui::Context::default();
-        let saved = valid_dump("Bridge of Sighs");
-        let mut playing = saved.clone();
-        playing.raw[39 + usize::from(Control::Drive.cc())] = 42;
-        let (mut app, _, steps, saved_b) = recall_fixture(&ctx, &playing, &saved);
-        let log = EditorLog::attach(&ctx, &mut app);
-        rendered(&ctx, &mut app, &["Playing · 2A", "2A !"]);
-        assert!(!app.podxt().dirty());
-
-        let mut requests = recall_source(a, &playing);
-        requests.extend([
-            (PodxtRequest::Stored(a), saved.raw.clone()),
-            recall_packs(),
-            recall_channel(a),
-        ]);
-        expect_action(&steps, Some(b), requests, || Ok(()));
-
-        let mut latest = playing.clone();
-        if drift {
-            latest.raw[39 + 7] = 111;
-        }
-        let mut requests = recall_source(a, &latest);
-        if drift {
-            // Exact retention is stricter than the comparison used to
-            // describe a playing tone. This continuation must not switch.
-            requests.extend([recall_packs(), recall_channel(a)]);
-        } else {
-            requests.push((PodxtRequest::Stored(a), saved.raw.clone()));
-            recall_destination(&mut requests, a, &latest, b, &saved_b, &saved_b);
-        }
-        let (read_back, ready) = std::sync::mpsc::channel();
-        let (release, wait) = std::sync::mpsc::channel();
-        expect_action(&steps, Some(b), requests, move || {
-            read_back.send(()).unwrap();
-            wait.recv_timeout(Duration::from_secs(5)).unwrap();
-            Ok(())
-        });
-
-        click_text(&ctx, &mut app, "2B  Saved 2B");
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while ready.try_recv().is_err() {
-            assert!(Instant::now() < deadline, "retained recall did not run");
-            assert_eq!(app.podxt().live.playing_channel(), Some(a));
-            std::thread::yield_now();
-            render_stage(&ctx, &mut app, vec![]);
-        }
-        let live = &app.podxt().live;
-        assert_eq!(live.playing_channel(), Some(a));
-        assert_eq!(
-            live.channel_draft(a),
-            Some(&podxt::TonePayload::from_dump(&playing).unwrap())
-        );
-        assert!(live.channel_draft_is_imported(a));
-        assert_eq!(live.stored_tone(a), Some(&saved));
-        release.send(()).unwrap();
-        finish_action(&ctx, &mut app, &steps);
-
-        let live = &app.podxt().live;
-        assert_eq!(
-            live.channel_draft(a),
-            Some(&podxt::TonePayload::from_dump(&playing).unwrap())
-        );
-        assert_eq!(live.stored_tone(a), Some(&saved));
-        assert_eq!(live.stored_tone(b), Some(&saved_b));
-        assert!(!live.editor.awaiting_recall_confirmation());
-        assert_eq!(live.playing_channel(), Some(if drift { a } else { b }));
-        if drift {
-            rendered(
-                &ctx,
-                &mut app,
-                &["The playing tone changed. Select the channel again."],
-            );
-        } else {
-            rendered(&ctx, &mut app, &["Playing · 2B", "2A · Draft"]);
-        }
-        let rows = operation_for(&log.read(&["Bridge of Sighs", "Saved 2B"]), b);
-        let release = position(&rows, |row| row["category"] == "checked_release");
-        let retained = position(&rows, |row| row["reason"] == "retained_draft");
-        assert_eq!(rows[release]["success"], true);
-        assert_eq!(rows[retained]["source"], a.index());
-        assert_eq!(rows[retained]["evidence"], "checked_release");
-        assert_eq!(rows[retained]["draft_origin"], "device_buffer");
-        assert!(release < retained);
-        assert!(!rows[..retained].iter().any(program_sent));
-        if drift {
-            assert!(
-                rows[retained + 1..]
-                    .iter()
-                    .any(|row| row["reason"] == "expired")
-            );
-            assert!(!rows.iter().any(program_sent));
-        } else {
-            assert_recall_checked(&rows, a);
-        }
-        assert_eq!(
-            rows.iter()
-                .filter(|row| row["category"] == "checked_release")
-                .count(),
-            2
-        );
-    }
 }
 
 #[test]

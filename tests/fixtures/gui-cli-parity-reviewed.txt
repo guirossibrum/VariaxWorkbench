@@ -60,10 +60,9 @@ src/families/podxt/editor/live_panel.rs LivePanel::tuner_button Button::new clic
 src/families/podxt/editor/live_panel.rs LivePanel::tuner_menu clicked menu_button
 src/families/podxt/editor/live_panel.rs LivePanel::tuner_shortcut consume_shortcut
 src/families/podxt/editor/live_panel.rs tone_panel changed checkbox click_input
-src/families/podxt/editor/live_panel/edit.rs LiveEditor::complete_job button*2
+src/families/podxt/editor/live_panel/edit.rs LiveEditor::complete_job button
 src/families/podxt/editor/live_panel/edit.rs LiveEditor::recall_blocked button
 src/families/podxt/editor/live_panel/edit.rs LiveEditor::show Button::new*4 clicked*3
-src/families/podxt/editor/live_panel/edit.rs LiveEditor::show_recall_confirmation Button::new button clicked*2 collapsing key_pressed
 src/families/podxt/editor/live_panel/edit.rs LiveEditor::toolbar Button::new*2 button*2 clicked*4
 src/families/podxt/editor/live_panel/edit/diagnostics.rs RecallLog::cancel_queued button
 src/families/podxt/editor/live_panel/edit/diagnostics.rs RecallLog::queued button

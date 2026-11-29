@@ -21,6 +21,97 @@ fn log_channel(channel: Channel) -> PodxtChannel {
     PodxtChannel::new(channel.index() as u8).expect("recall accepts tone channels")
 }
 
+pub(super) fn select_channel<B: Backend>(
+    request: &Request,
+    target: Channel,
+    trace: &Trace,
+    inventory: impl FnOnce() -> Result<Vec<Bridge>, String>,
+    backend: &B,
+) -> Report {
+    let trace = trace.child(Endpoint::Podxt);
+    let consent = request.yes && request.confirm;
+    let selection = |disposition| trace.ui(Control::PodxtChannel, UiAction::Button, disposition);
+    selection(if consent {
+        Disposition::Accepted
+    } else {
+        Disposition::Blocked
+    });
+    let result = if consent {
+        run_if_unlocked(Gate::OsDiscovery, || {
+            run_podxt_recall(|| {
+                let bridges = discover(&trace, inventory)?;
+                let mut candidates = list(&bridges).units;
+                let index = select(request, &candidates)?[0];
+                let mut row = candidates.swap_remove(index);
+                let result = trace.observe_device(|| {
+                    let bridge = &bridges[index / 2];
+                    let location = bridge.location.as_ref().ok_or_else(|| {
+                        Failure::refused(
+                            bridge
+                                .detail
+                                .as_deref()
+                                .unwrap_or("The device route is unavailable."),
+                        )
+                    })?;
+                    let lease = backend.begin()?;
+                    let stopping = || backend.stopping();
+                    backend.with_link(
+                        &lease,
+                        location,
+                        ProductProfile::PodxtLive,
+                        &trace,
+                        |link| {
+                            let mut log = trace.clone();
+                            let mut session = Session::new(link, &RecallPolicy, &mut log);
+                            session.log_packets = false;
+                            let identity =
+                                verify_in(&mut session, ProductProfile::PodxtLive, &stopping)?;
+                            publish_identity(
+                                &mut row,
+                                Evidence::from_identity(&identity, Family::Podxt),
+                                None,
+                            )?;
+                            if stopping() {
+                                return Err(Failure::cancelled());
+                            }
+                            podxt::select_channel(&mut session, target, stopping)
+                                .map_err(incomplete)
+                        },
+                    )
+                });
+                let error = match result {
+                    Ok(()) => {
+                        row.state = State::Sent;
+                        row.detail = Some(format!("Program Change sent for {}.", target.label()));
+                        row.operations.push("device select podxt");
+                        selection(Disposition::Applied);
+                        None
+                    }
+                    Err(failure) => {
+                        row.state = failure.state;
+                        row.detail = Some(failure.detail);
+                        selection(if failure.state == State::Cancelled {
+                            Disposition::Cancelled
+                        } else {
+                            Disposition::Failed
+                        });
+                        Some("Channel selection stopped. See the unit result.".into())
+                    }
+                };
+                Ok(Report {
+                    units: vec![row],
+                    error,
+                })
+            })
+        })
+        .unwrap_or_else(|error| Report::failed(CommandError::refused(error)))
+    } else {
+        Report::failed(CommandError::refused(PODXT_SELECT_CONSENT))
+    };
+    trace.finished(result.error.is_none());
+    result
+}
+
 pub(super) fn run<B: Backend>(
     request: &Request,
     target: Channel,

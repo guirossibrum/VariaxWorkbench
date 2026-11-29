@@ -110,6 +110,7 @@ fn every_registered_json_command_has_a_golden_result_from_the_binary() {
         ),
         (W::DeviceStoreCurrent, &["podxt", "1B", "backup", "--json"]),
         (W::DeviceRecallVariax, &["Spank", "1", "--json"]),
+        (W::DeviceSelectPodxt, &["1B", "--json"]),
         (W::DeviceSelectVariax, &["Spank", "1", "--json"]),
         (W::DeviceRecallLinked, &["1B", "--json"]),
         (W::DevicePodxtStage, &["podxt", "drive", "12", "--json"]),

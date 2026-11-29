@@ -1062,6 +1062,10 @@ impl PodxtEditor {
             return;
         }
         let bank = BankKind::Tones;
+        #[cfg(feature = "usb")]
+        let live_selection = self.live.live_editing && self.live.connected();
+        #[cfg(not(feature = "usb"))]
+        let live_selection = false;
         let mut rows = Vec::new();
         #[cfg(feature = "usb")]
         let on_device = self.live.connected() && self.live.has_library_bank(bank);
@@ -1111,6 +1115,7 @@ impl PodxtEditor {
             if let Some(name) = dump
                 .map(EditBuffer::name)
                 .or_else(|| draft.map(TonePayload::name))
+                .or_else(|| live_selection.then(|| "Not loaded".into()))
             {
                 rows.push((slot, dump.cloned(), name, draft.is_some()));
             }
@@ -1125,7 +1130,7 @@ impl PodxtEditor {
             ui.weak(if on_device {
                 "On PODxt Live"
             } else if historical_addresses {
-                "Previous download · verify on selection"
+                "Previous download"
             } else if self.stage.backup.is_some() {
                 "Library backup"
             } else if historical {
@@ -1135,7 +1140,7 @@ impl PodxtEditor {
             });
             #[cfg(feature = "usb")]
             if on_device && self.live.library_needs_verification() {
-                ui.weak("Downloaded names · verify on selection");
+                ui.weak("Downloaded names may be out of date");
             }
             let mut selected = None;
             let mut file_copy = None;
@@ -1165,7 +1170,7 @@ impl PodxtEditor {
                     } else if unsaved {
                         "Unsaved file edits"
                     } else if historical_addresses && current {
-                        "Select an address in Live to check and recall the saved POD tone."
+                        "Select an address in Live to recall the saved POD tone."
                     } else if historical {
                         "Open a copy of the previous connection’s tone."
                     } else if on_device && current {
@@ -1202,9 +1207,8 @@ impl PodxtEditor {
                 }
             });
             #[cfg(feature = "usb")]
-            if let Some((slot, _, draft, _)) = selected
-                && (on_device || historical_addresses || draft)
-                && self.live.live_editing
+            if let Some((slot, _, _, _)) = selected
+                && live_selection
             {
                 self.live.recall(slot, ui.ctx());
                 self.stage.view_current = true;

@@ -138,6 +138,51 @@ impl Scenario {
     }
 }
 
+#[test]
+fn podxt_select_requires_consent_before_discovery() {
+    for flags in [&[][..], &["--yes"][..], &["--confirm"][..]] {
+        let args: Vec<_> = ["1B"].into_iter().chain(flags.iter().copied()).collect();
+        let fake = Fake::default();
+        let report = invoke(W::DeviceSelectPodxt, &args, &fake, || {
+            panic!("selection must get consent before discovery")
+        });
+        assert_eq!(report.error.unwrap().to_string(), PODXT_SELECT_CONSENT);
+        assert!(fake.opened.borrow().is_empty());
+    }
+}
+
+#[test]
+fn podxt_select_sends_one_program_on_the_identified_link() {
+    let target = channel("1B");
+    for release_failed in [false, true] {
+        let fake = Fake {
+            podxt_select: Some(target.index() as u8),
+            pod_script: RefCell::new(Some(vec![
+                step(
+                    PodxtRequest::Identity,
+                    crate::identity_stage::bridge_reply(),
+                ),
+                step(PodxtRequest::Program(target), None),
+            ])),
+            release_fails: release_failed.then_some(ProductProfile::PodxtLive),
+            ..Fake::default()
+        };
+        let report = invoke(
+            W::DeviceSelectPodxt,
+            &["1B", "--yes", "--confirm", "--json"],
+            &fake,
+            fixture,
+        );
+        assert!(fake.preset_sent.get());
+        assert_eq!(fake.closed.get(), 1);
+        assert_eq!(report.error.is_some(), release_failed);
+        if !release_failed {
+            assert_eq!(report.units[0].state, State::Sent);
+            assert_eq!(report.units[0].operations, ["device select podxt"]);
+        }
+    }
+}
+
 const ARGS: &[&str] = &["podxt", "1B", "--yes", "--confirm", "--json"];
 
 fn fake(scenario: Scenario) -> Fake {

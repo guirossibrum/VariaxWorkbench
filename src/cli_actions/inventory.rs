@@ -83,7 +83,7 @@ gui_inventory! {
       workbench(W::PodxtEdit) => [
         PodxtFileControl,
       ];
-      workbench(W::DeviceRecall) => [
+      workbench(W::DeviceSelectPodxt) => [
         PodxtChannel,
       ];
       workbench(W::DevicePodxtEdit) => [

@@ -40,6 +40,7 @@ struct Fake {
     guitar_identity_read_fails: bool,
     guitar_script: RefCell<Option<Vec<Exchange>>>,
     preset_select: Option<(u8, bool)>,
+    podxt_select: Option<u8>,
     preset_sent: Cell<bool>,
     guitar_script_active: Cell<bool>,
     pauses: RefCell<Vec<Duration>>,
@@ -86,6 +87,14 @@ impl Link for Script<'_> {
             if fails {
                 return Err("Fake Program Change failed.".into());
             }
+        }
+        if self.path == Path::PodxtMidi
+            && self
+                .fake
+                .podxt_select
+                .is_some_and(|program| bytes == [0xc0, program])
+        {
+            self.fake.preset_sent.set(true);
         }
         if self.path == Path::VariaxViaPodxt && self.fake.guitar_script_active.get() {
             if bytes.len() > 8 && bytes.last() == Some(&0xf7) {

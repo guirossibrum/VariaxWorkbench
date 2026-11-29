@@ -11,47 +11,6 @@ pub struct CachedRecall<'a> {
     pub still_observed: &'a dyn Fn() -> bool,
 }
 
-/// The editor may select a clean saved copy on a continuously observed route.
-/// Send one Program Change. The receiver may observe the echo independently.
-pub fn send_cached_recall<L: Link>(
-    session: &mut Session<L>,
-    target: Location,
-    cache: CachedRecall<'_>,
-    cancelled: impl Fn() -> bool,
-) -> Result<Option<EditorBuffer>, String> {
-    if target.kind() != BankKind::Tones || !session.allows(Operation::PodxtChannelSwitch) {
-        return Err("PODxt tone-channel recall is unavailable.".into());
-    }
-    check_observed_stop(session, &cancelled)?;
-    if cache.destination.location != target
-        || !(cache.still_observed)()
-        || !same_recall_source(&cache.current.tone, cache.source)
-    {
-        return Ok(None);
-    }
-    validate_editor_tone(cache.source)?;
-    validate_editor_tone(&cache.destination.tone)?;
-    let phase = super::diagnostic::Observation::RecallPhase {
-        phase: super::diagnostic::RecallPhase::Send,
-    };
-    session.observe_podxt(phase, Outcome::Started);
-    let sent = session.send(PodxtRequest::Program(target));
-    session.observe_podxt(
-        phase,
-        if sent.is_ok() {
-            Outcome::Sent
-        } else {
-            Outcome::Failed
-        },
-    );
-    sent.map_err(|error| format!("Could not send the channel switch. {error}"))?;
-    Ok(Some(EditorBuffer {
-        channel: target,
-        tone: cache.destination.tone.clone(),
-        packs: cache.current.packs,
-    }))
-}
-
 /// Try a clean recall. A miss is returned only before a Program Change and
 /// with no global reply outstanding. An error after selection requires a
 /// checked refresh instead of retrying the write.
