@@ -1002,7 +1002,9 @@ replay-draft VERIFIED_BACKUP --yes --confirm
 end-edit-session --confirm
 ```
 
-- A session starts in Edit. `tap-tempo` takes the elapsed milliseconds between
+- Staged editing tools are off by default in the desktop editor. The
+  equivalent CLI commands are explicit. A session starts in Edit.
+  `tap-tempo` takes the elapsed milliseconds between
   two taps, from 250 to 2000. Edit stages the resulting tempo for Apply. Live
   uses the panel's checked controller write for `control` and `tap-tempo`.
 - `load-amp-defaults on|off` sets the direct amp selector mode for this

@@ -123,6 +123,22 @@ pub mod direct {
             Self::parameters(before, &[(key, bits)])
         }
 
+        pub fn choice(before: &EditorBuffer, key: &str, bits: u32) -> Result<Self, String> {
+            let tone = working_tone(before)?;
+            let row = tone
+                .editor_control(key, before.packs.0)
+                .ok_or_else(|| format!("Control {key} is unavailable in the playing model."))?;
+            if !row.choices.iter().any(|(choice, _)| *choice == bits) {
+                return Err(format!("Use one of the available choices for {key}."));
+            }
+            Self::parameters(before, &[(key, bits)])
+        }
+
+        pub fn affects_sync(&self) -> bool {
+            self.reset_payload.is_some()
+                || self.changes.iter().any(|change| change.parameter.cc() != 7)
+        }
+
         pub fn eq_band(
             before: &EditorBuffer,
             band: usize,
@@ -154,7 +170,7 @@ pub mod direct {
         }
 
         pub fn send<L: Link>(
-            self,
+            &self,
             session: &mut Session<L>,
             load_amp_defaults: bool,
             outstanding: &mut bool,
@@ -170,7 +186,7 @@ pub mod direct {
                 load_amp_defaults,
                 outstanding,
             )?;
-            let mut projected = self.projected;
+            let mut projected = self.projected.clone();
             if let Some(mut merged) = merged {
                 // MergeEditBuffer copies model data and keeps the patch name.
                 merged.raw[7..39].copy_from_slice(&projected.tone.raw[7..39]);

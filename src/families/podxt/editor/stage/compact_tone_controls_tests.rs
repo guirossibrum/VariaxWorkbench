@@ -185,7 +185,7 @@ fn compact_tone_controls_are_visible_and_keyboard_reachable_at_three_sizes() {
                 .all(|label| (label.top() - controls[0].top()).abs() <= 1.0)
         );
         assert!(gui.label("Tap").is_some());
-        assert!(gui.label("Load amp defaults").is_none());
+        assert!(gui.label("Load Amp Defaults").is_none());
         assert!(gui.label("Model packs").is_none());
         assert!(gui.label("Song").is_none());
 
@@ -409,7 +409,7 @@ fn more_tone_settings_keeps_file_pack_choices_and_amp_defaults_together() {
     for _ in 0..16 {
         gui.frame(vec![]);
     }
-    assert!(gui.label("Load amp defaults").is_some());
+    assert!(gui.label("Load Amp Defaults").is_some());
     gui.click("Model packs");
     gui.click("FX Junkie");
     assert_eq!(gui.app.podxt().parameter_panel.packs, 4);

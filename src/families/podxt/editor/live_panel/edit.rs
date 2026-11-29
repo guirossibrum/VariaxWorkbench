@@ -599,14 +599,14 @@ fn platform_edit(
 }
 
 #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
-fn with_checked_edit_link(
+fn with_checked_edit_link<T>(
     device: &detection::DeviceKey,
     rig: &line6_devices::device_lock::DeviceLock,
     stop: &AtomicBool,
     reply_pending: &AtomicBool,
     log: Option<&SessionOperation>,
-    run: RunOnLink<'_, EditOutcome>,
-) -> Result<EditOutcome, String> {
+    run: RunOnLink<'_, T>,
+) -> Result<T, String> {
     #[cfg(target_os = "linux")]
     {
         let _ = reply_pending;
@@ -2420,3 +2420,80 @@ impl LiveEditor {
 
 #[cfg(test)]
 pub(super) mod tests;
+
+impl LiveEditor {
+    pub(super) fn direct_current(&self) -> Option<&EditorBuffer> {
+        self.session
+            .as_ref()
+            .filter(|_| self.recall_ready())
+            .map(|active| &active.current)
+    }
+
+    pub(super) fn direct_failed(&mut self, error: String) {
+        self.needs_get = true;
+        self.message = Some(Err(error));
+    }
+
+    #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+    pub(super) fn send_direct_edit(
+        &self,
+        device: &detection::DeviceKey,
+        edit: variax_workbench::podxt_live_actions::direct::Edit,
+        amp_defaults: bool,
+        operation: &SessionOperation,
+    ) -> Result<EditorBuffer, String> {
+        use detection::ordered::AfterExchange;
+        use variax_workbench::hardware_gates::PodxtEditorWrite;
+
+        let pending = &self.reply_pending;
+        let edit = Arc::new(edit);
+        PodxtEditorWrite::run(|| {
+            if let Some(ingress) = &self.ordered_ingress {
+                let pending = Arc::clone(pending);
+                let edit = Arc::clone(&edit);
+                if let Some(result) = ingress.ordered.submit_retained(
+                    &device.attachment,
+                    PodxtEditorWrite,
+                    Some(operation.clone()),
+                    Duration::ZERO,
+                    || false,
+                    move |session, _| {
+                        hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
+                            hardware_gates::run_if_unlocked(Gate::CurrentSettingsRead, || {
+                                check_session_admission(|| false, &pending)?;
+                                track_reply(&pending, |outstanding| {
+                                    edit.send(session, amp_defaults, outstanding)
+                                })
+                                .map(AfterExchange::Retain)
+                            })
+                        })
+                    },
+                ) {
+                    return result;
+                }
+            }
+
+            let stop = AtomicBool::new(false);
+            with_session(
+                || false,
+                pending,
+                || {
+                    line6_devices::device_lock::DeviceLock::acquire()
+                        .map_err(|error| error.to_string())
+                },
+                |rig, run| {
+                    with_checked_edit_link(device, rig, &stop, pending, Some(operation), run)
+                },
+                PodxtEditorWrite,
+                Some(operation.clone()),
+                |session| {
+                    session.require_expected_sysex();
+                    podxt::identify_podxt_live(session)?;
+                    track_reply(pending, |outstanding| {
+                        edit.send(session, amp_defaults, outstanding)
+                    })
+                },
+            )
+        })
+    }
+}

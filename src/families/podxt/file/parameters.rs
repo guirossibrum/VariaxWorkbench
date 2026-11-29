@@ -332,12 +332,24 @@ impl PodControl<'_> {
         Ok(selected)
     }
 
+    pub fn direct_parameter(
+        &self,
+    ) -> Option<line6_devices::family::podxt::controls::direct_edit::Parameter> {
+        use line6_devices::family::podxt::controls::direct_edit::Parameter;
+
+        self.parameter
+            .live_encoding
+            .as_deref()
+            .filter(|encoding| *encoding != "variax-wrapped")?;
+        Parameter::from_cc(*self.parameter.live_cc.first()?)
+    }
+
     /// Encode a parameter change using the selected model's editor domain.
     pub fn direct_change(
         &self,
         bits: u32,
     ) -> Option<line6_devices::family::podxt::controls::direct_edit::Change> {
-        use line6_devices::family::podxt::controls::direct_edit::{Change, Parameter};
+        use line6_devices::family::podxt::controls::direct_edit::Change;
 
         let bits = if self.parameter.catalog.is_some() {
             self.editor_model_selection(bits).ok()?
@@ -345,7 +357,7 @@ impl PodControl<'_> {
             self.diagnostic_value(bits)?;
             bits
         };
-        let parameter = Parameter::from_cc(*self.parameter.live_cc.first()?)?;
+        let parameter = self.direct_parameter()?;
         let bytes = encode_tone_field(pod_parameter_table(), self.parameter, bits, true)?;
         let value = match bytes.as_slice() {
             [(_, byte)] => u16::from(*byte),

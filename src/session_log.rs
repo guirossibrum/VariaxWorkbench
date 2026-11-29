@@ -323,6 +323,7 @@ pub enum ShellInput {
 #[serde(rename_all = "snake_case")]
 pub enum PodxtEditScope {
     File,
+    Direct,
     Staged,
 }
 
@@ -343,8 +344,8 @@ pub enum PodxtGesture {
     Tap(PodxtInput),
 }
 
-/// Canonical values of known controls. File values use the host domain and
-/// staged values use the controller domain.
+/// Canonical values of known controls. File and direct values use the host
+/// domain. Staged values use the controller domain.
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(tag = "encoding", content = "value", rename_all = "snake_case")]
 pub enum PodxtEditValue {
@@ -438,6 +439,7 @@ pub enum PodxtAction {
     ToggleToneMetadata,
     OpenChannelMenu,
     ToggleLiveDiagnostics,
+    ToggleStagedTools,
     ToggleGlobalSettings,
     ToggleToneControlValues,
     ToggleRecallComparison,
@@ -998,12 +1000,24 @@ impl Operation {
         new: PodxtEditValue,
         disposition: Disposition,
     ) {
+        self.podxt_extended_control(id, PodxtEditScope::File, gesture, old, new, disposition);
+    }
+
+    pub fn podxt_extended_control(
+        &self,
+        id: PodxtFileControl,
+        scope: PodxtEditScope,
+        gesture: PodxtGesture,
+        old: Option<PodxtEditValue>,
+        new: PodxtEditValue,
+        disposition: Disposition,
+    ) {
         self.record(
             Severity::Trace,
             Event::Ui {
                 control: Control::PodxtFileControl,
                 action: UiAction::PodxtEdit {
-                    scope: PodxtEditScope::File,
+                    scope,
                     gesture,
                     old,
                     new,

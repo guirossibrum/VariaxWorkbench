@@ -171,6 +171,7 @@ fn send_gesture<L: Link>(
                 }
             }
             if merge {
+                session.require_expected_sysex();
                 *outstanding = true;
                 let tone = read_edit_buffer(session)?;
                 *outstanding = false;

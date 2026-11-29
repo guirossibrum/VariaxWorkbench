@@ -58,6 +58,13 @@ pub(super) enum Send<'a> {
     WholeTone { backup: &'a str, replay: bool },
 }
 
+#[cfg_attr(
+    not(any(
+        test,
+        all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+    )),
+    allow(dead_code)
+)]
 #[derive(Clone, Copy)]
 pub(super) enum DirectInput<'a> {
     Set(&'a str, f64),
@@ -387,8 +394,9 @@ impl Session {
                 let enabled = *mode == "on";
                 self.keep_amp_settings = !enabled;
                 let child = trace.child(Endpoint::Podxt);
-                child.podxt_file_control(
+                child.podxt_extended_control(
                     crate::session_log::PodxtFileControl::LoadAmpDefaults,
+                    crate::session_log::PodxtEditScope::Direct,
                     crate::session_log::PodxtGesture::Switch(crate::session_log::PodxtInput::Other),
                     Some(crate::session_log::PodxtEditValue::Switch(old)),
                     crate::session_log::PodxtEditValue::Switch(enabled),

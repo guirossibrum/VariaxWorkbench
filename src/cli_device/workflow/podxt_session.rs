@@ -156,9 +156,11 @@ pub(in crate::cli_device) fn send<B: Backend>(
         original: before.clone(),
         current: before.clone(),
     });
-    editor
-        .drafts
-        .record_edit(&playing.original, &before, &after);
+    if !matches!(send, Send::Direct(DirectInput::Set("VOL_PEDAL_LEVEL", _))) {
+        editor
+            .drafts
+            .record_edit(&playing.original, &before, &after);
+    }
     let channel = after.channel.label();
     playing.current = after;
     if matches!(send, Send::Apply) {
@@ -261,7 +263,7 @@ fn on_link(
             .current;
         let edit = match input {
             DirectInput::Set(key, value) => direct::Edit::displayed(before, key, value),
-            DirectInput::Choice(key, bits) => direct::Edit::parameters(before, &[(key, bits)]),
+            DirectInput::Choice(key, bits) => direct::Edit::choice(before, key, bits),
             DirectInput::Tap(bpm) => direct::Edit::displayed(before, "TEMPO", bpm),
             DirectInput::EqBand(band, hz, db) => direct::Edit::eq_band(before, band, hz, db),
             DirectInput::ResetEq => direct::Edit::reset_eq(before),

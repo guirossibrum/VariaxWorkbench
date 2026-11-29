@@ -495,6 +495,7 @@ pub(super) fn connected_fixture(ctx: &egui::Context) -> (Workbench, Presence) {
     stage_frame(ctx, &mut app);
     let editor = app.podxt_mut();
     editor.table_view_in_test = true;
+    editor.live.advanced_edits = true;
     assert!(editor.live.connected());
     let slot = Location::new(BankKind::Tones, 17).unwrap();
     for update in [
@@ -508,6 +509,28 @@ pub(super) fn connected_fixture(ctx: &egui::Context) -> (Workbench, Presence) {
         editor.live.snapshot.apply(update, Instant::now());
     }
     (app, presence)
+}
+
+#[test]
+fn ordinary_live_stage_keeps_diagnostics_and_staged_writes_out_of_its_controls() {
+    let ctx = egui::Context::default();
+    let (mut app, _) = connected_fixture(&ctx);
+    let panel = &mut app.podxt_mut().live;
+    panel.advanced_edits = false;
+    panel.live_editing = true;
+    let tone = panel.snapshot.tone.clone().unwrap();
+    let slot = panel.snapshot.channel.unwrap();
+    panel.editor.accept_follow(podxt::EditorBuffer {
+        channel: slot,
+        tone,
+        packs: Packs(0),
+    });
+    let frame = stage_frame(&ctx, &mut app);
+    assert!(frame.contains("Direct PODxt editing awaits its owner-run rig test"));
+    assert!(frame.contains("Store to POD…"));
+    assert!(!frame.contains("Apply to playing tone"));
+    assert!(!frame.contains("Restore playing snapshot"));
+    assert!(!app.podxt().live.can_edit_directly());
 }
 
 #[test]
