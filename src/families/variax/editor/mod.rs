@@ -385,7 +385,6 @@ impl VariaxEditor {
         }
     }
 
-    #[cfg(any(feature = "usb", test))]
     fn adopt_opened_document(&mut self, document: EditorDocument, path: Option<&Path>) {
         self.adopt_opened_document_with_library(document, path, false);
     }
@@ -1674,28 +1673,31 @@ impl VariaxEditor {
     fn unsynced_close_count(&self) -> usize {
         #[cfg(feature = "usb")]
         {
-            let active = self.modified_guitar_positions().len();
+            let count = |document: &EditorDocument| {
+                document
+                    .banks()
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                    .map(|(bank, entry)| {
+                        (0..entry.presets().len())
+                            .filter(|&slot| document.slot_is_unsent(bank, slot))
+                            .count()
+                    })
+                    .sum::<usize>()
+            };
+            let active = self
+                .document
+                .as_ref()
+                .filter(|_| self.has_current_guitar_library())
+                .map_or(0, count);
             let parked = self.parked_library.as_ref().filter(|library| {
                 library
                     .origin
                     .as_ref()
                     .is_some_and(|origin| origin.belongs_to(self.connected_library_attachment()))
             });
-            active
-                + parked.map_or(0, |library| {
-                    library
-                        .document
-                        .banks()
-                        .into_iter()
-                        .flatten()
-                        .enumerate()
-                        .map(|(bank, entry)| {
-                            (0..entry.presets().len())
-                                .filter(|&slot| library.document.slot_is_unsent(bank, slot))
-                                .count()
-                        })
-                        .sum::<usize>()
-                })
+            active + parked.map_or(0, |library| count(&library.document))
         }
         #[cfg(not(feature = "usb"))]
         {
@@ -2059,7 +2061,10 @@ impl VariaxEditor {
     }
 
     fn cancel_pending(&mut self, services: &mut EditorServices<'_>) {
-        if matches!(self.pending, Some(GuitarPending::Open(OpenDestination::Browser))) {
+        if matches!(
+            self.pending,
+            Some(GuitarPending::Open(OpenDestination::Browser))
+        ) {
             self.cancel_browser_load();
         }
         #[cfg(feature = "usb")]

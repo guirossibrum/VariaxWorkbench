@@ -479,7 +479,7 @@ impl FileBrowser {
         }
     }
 
-    fn browser_mut(&mut self, id: usize) -> Option<&mut browser::Browser> {
+    pub(super) fn browser_mut(&mut self, id: usize) -> Option<&mut browser::Browser> {
         if let Some(browser) = self.browser.as_mut().filter(|browser| browser.id == id) {
             Some(browser)
         } else {
