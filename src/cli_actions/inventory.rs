@@ -293,6 +293,7 @@ gui_inventory! {
         OpenToneLocker,
         CloseToneLocker,
       ];
+      workbench(W::Session) => [DetachLibraryBrowser, AuditionConnectedLockerTone,];
       PODXT_SESSION_PENDING => [
         DiscardTextDraft,
       ];

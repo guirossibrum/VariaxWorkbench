@@ -10,7 +10,7 @@ use variax_workbench::session_log::Disposition;
 use variax_workbench::session_log::PodxtDropDirection;
 use variax_workbench::ui::theme;
 
-mod browser;
+pub(super) mod browser;
 mod selected_export;
 
 const TITLE: &str = "Tone Locker";
@@ -45,6 +45,7 @@ impl Document {
             PodxtAction::AuditionLockerFile
                 | PodxtAction::AuditionBackupCopy
                 | PodxtAction::AuditionDeviceCopy
+                | PodxtAction::PreviewLibraryTone
         )
     }
 }
@@ -86,8 +87,14 @@ impl LockerWindow {
         #[cfg(feature = "usb")] editor_tone: Option<&PodTone>,
         document_pending: bool,
     ) -> Option<Document> {
+        let detached_document = if document_pending {
+            None
+        } else {
+            self.files.show_detached(ui, services)
+        };
         if !self.open {
-            return None;
+            self.files.show_selected_export(ui.ctx(), services);
+            return detached_document;
         }
         let id = egui::Id::new(("podxt-tone-locker", services.tab));
         let focus = std::mem::take(&mut self.focus);
@@ -218,7 +225,7 @@ impl LockerWindow {
             }
             ui.ctx().request_repaint();
         }
-        document
+        document.or(detached_document)
     }
 
     #[cfg(feature = "usb")]
@@ -399,6 +406,8 @@ pub(super) struct FileBrowser {
     pub(super) directory: Option<PathBuf>,
     home: Option<PathBuf>,
     pub(super) browser: Option<browser::Browser>,
+    detached: std::collections::BTreeMap<usize, browser::Browser>,
+    next_browser: usize,
     selected_export: Option<selected_export::SelectedExport>,
     files: Vec<PathBuf>,
     folders: Vec<PathBuf>,
@@ -410,7 +419,8 @@ pub(super) struct FileBrowser {
 #[cfg(feature = "usb")]
 #[derive(Clone)]
 pub(super) enum Drag {
-    Device(Location),
+    Device(Vec<Location>, Vec<PodTone>),
+    DeviceBank(pod_preset::PodBundleLibrary),
     File(PathBuf),
 }
 
@@ -418,7 +428,7 @@ pub(super) enum Drag {
 impl Drag {
     fn pending(ctx: &egui::Context) -> Option<PodxtDropDirection> {
         egui::DragAndDrop::payload::<Self>(ctx).map(|payload| match payload.as_ref() {
-            Self::Device(_) => PodxtDropDirection::DeviceOutside,
+            Self::Device(..) | Self::DeviceBank(_) => PodxtDropDirection::DeviceOutside,
             Self::File(_) => PodxtDropDirection::FileOutside,
         })
     }
@@ -434,6 +444,83 @@ pub(super) fn read_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
 }
 
 impl FileBrowser {
+    pub(super) fn browsers(&self) -> impl Iterator<Item = &browser::Browser> {
+        self.browser.iter().chain(self.detached.values())
+    }
+
+    pub(super) fn remove_browser(&mut self, id: usize) {
+        if self
+            .browser
+            .as_ref()
+            .is_some_and(|browser| browser.id == id)
+        {
+            self.browser = None;
+        } else {
+            self.detached.remove(&id);
+        }
+    }
+
+    fn browser_mut(&mut self, id: usize) -> Option<&mut browser::Browser> {
+        if let Some(browser) = self.browser.as_mut().filter(|browser| browser.id == id) {
+            Some(browser)
+        } else {
+            self.detached.get_mut(&id)
+        }
+    }
+
+    fn open_library(&mut self, source: Option<PathBuf>, log: diagnostics::CommandLog) {
+        if let Some(path) = &source {
+            let existing = self
+                .browsers()
+                .find(|browser| browser.source.as_ref() == Some(path))
+                .map(|browser| browser.id);
+            if let Some(id) = existing {
+                if let Some(browser) = self.browser_mut(id) {
+                    browser.focus = true;
+                }
+                log.finish(Disposition::NoOp);
+                return;
+            }
+        }
+        let result = match &source {
+            Some(path) => read_file(path).and_then(|bytes| {
+                pod_preset::PodBundleLibrary::parse(bytes).map_err(|error| error.detail())
+            }),
+            None => pod_preset::new_empty_podxt_collection().map_err(|error| error.detail()),
+        };
+        log.result(result.is_ok());
+        match result {
+            Ok(library) => {
+                let id = self.next_browser;
+                self.next_browser += 1;
+                let mut browser = browser::Browser::new(id, library, source);
+                if self.browser.is_some() {
+                    browser.detached = true;
+                    browser.focus = true;
+                    self.detached.insert(id, browser);
+                } else {
+                    self.browser = Some(browser);
+                }
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
+    fn show_detached(
+        &mut self,
+        ui: &mut egui::Ui,
+        services: &mut EditorServices<'_>,
+    ) -> Option<Document> {
+        let mut document = None;
+        self.detached.retain(|_, browser| {
+            let (closed, selected) =
+                browser.show(ui, services, &mut self.clipboard, &mut self.selected_export);
+            document = selected.or(document.take());
+            !closed
+        });
+        document
+    }
+
     pub(super) fn apply_preferences(
         &mut self,
         settings: &variax_workbench::variax_preferences::Preferences,
@@ -499,6 +586,39 @@ impl FileBrowser {
         services: &mut EditorServices<'_>,
         #[cfg(feature = "usb")] device_tone: Option<&dyn Fn(Location) -> Result<PodTone, String>>,
     ) -> Option<Document> {
+        if self.browser.is_some() {
+            if let Some(log) = ui
+                .button("Open another library…")
+                .podxt_command(PodxtAction::OpenLibraryBrowser)
+            {
+                diagnostics::pick_with_log(
+                    services,
+                    ui.ctx(),
+                    log,
+                    PickRequest::OpenTone,
+                    |editor, path, _, log| {
+                        editor.locker.files.open_library(Some(path), log.clone())
+                    },
+                );
+            }
+            if let Some(log) = ui
+                .button("New empty collection")
+                .podxt_command(PodxtAction::NewLibraryCollection)
+            {
+                self.open_library(None, log);
+            }
+            let browser = self.browser.as_mut().expect("attached browser");
+            let (closed, document) =
+                browser.show(ui, services, &mut self.clipboard, &mut self.selected_export);
+            if closed {
+                self.browser = None;
+            } else if browser.detached {
+                let browser = self.browser.take().expect("detached browser");
+                self.detached.insert(browser.id, browser);
+            }
+            self.show_selected_export(ui.ctx(), services);
+            return document;
+        }
         let mut open_document = None;
         ui.strong("Files");
         if let Some(input) = diagnostics::click_input(&ui.button("Choose folder…")) {
@@ -613,18 +733,23 @@ impl FileBrowser {
         {
             let operation = diagnostics::operation(ui.ctx());
             let input = PodxtCommandInput::Pointer;
-            if let Drag::Device(slot) = drag.as_ref() {
+            if let Drag::Device(slots, tones) = drag.as_ref() {
                 let direction = PodxtDropDirection::DeviceToFiles;
                 if !ui.is_enabled() {
                     operation.podxt_drop(direction, input, Disposition::Blocked);
                 } else if let Some(dir) = &self.directory {
                     operation.podxt_drop(direction, input, Disposition::Accepted);
-                    let destination = dir.join(write_file_name(*slot));
-                    let result = device_tone(*slot)
-                        .and_then(|tone| {
-                            tone.save_copy(&destination).map_err(|error| error.detail())
+                    let result = if let [slot] = slots.as_slice() {
+                        device_tone(*slot).and_then(|tone| {
+                            tone.save_copy(&dir.join(write_file_name(*slot)))
+                                .map_err(|error| error.detail())
                         })
-                        .and_then(|()| self.refresh_files());
+                    } else {
+                        pod_preset::save_selected_podxt_tones(dir, tones)
+                            .map(|_| ())
+                            .map_err(|error| error.detail())
+                    }
+                    .and_then(|()| self.refresh_files());
                     operation.podxt_drop(
                         direction,
                         input,
@@ -636,11 +761,34 @@ impl FileBrowser {
                     );
                     self.status = result.map_or_else(
                         |error| error,
-                        |()| format!("Saved {} → {}", slot.slot_name(), destination.display()),
+                        |()| format!("Saved {} selected entries.", slots.len()),
                     );
                 } else {
                     operation.podxt_drop(direction, input, Disposition::Blocked);
                     self.status = "Choose a folder first.".into();
+                }
+            } else if let Drag::DeviceBank(bundle) = drag.as_ref() {
+                let direction = PodxtDropDirection::DeviceToFiles;
+                if let Some(dir) = &self.directory
+                    && ui.is_enabled()
+                {
+                    let name = format!("{}.l6c", bundle.bank_name(0).unwrap_or("PODxt bank"));
+                    let result = bundle
+                        .save_copy(&dir.join(name))
+                        .map_err(|error| error.detail())
+                        .and_then(|()| self.refresh_files());
+                    operation.podxt_drop(
+                        direction,
+                        input,
+                        if result.is_ok() {
+                            Disposition::Applied
+                        } else {
+                            Disposition::Failed
+                        },
+                    );
+                    self.remember(result, "Saved bank copy.");
+                } else {
+                    operation.podxt_drop(direction, input, Disposition::Blocked);
                 }
             } else {
                 operation.podxt_drop(PodxtDropDirection::FileToFiles, input, Disposition::Blocked);
@@ -648,19 +796,13 @@ impl FileBrowser {
             ui.ctx().request_repaint();
         }
         ui.horizontal_wrapped(|ui| {
-            if self.browser.is_none()
-                && let Some(log) = ui
-                    .button("New empty collection")
-                    .podxt_command(PodxtAction::NewLibraryCollection)
+            if let Some(log) = ui
+                .button("New empty collection")
+                .podxt_command(PodxtAction::NewLibraryCollection)
             {
-                let result = pod_preset::new_empty_podxt_collection();
-                log.result(result.is_ok());
-                match result {
-                    Ok(library) => self.browser = Some(browser::Browser::new(library, None)),
-                    Err(error) => self.status = error.detail(),
-                }
+                self.open_library(None, log);
             }
-            if let Some(path) = &self.file {
+            if let Some(path) = self.file.clone() {
                 let library_file =
                     path.extension()
                         .and_then(|ext| ext.to_str())
@@ -670,7 +812,6 @@ impl FileBrowser {
                                 .any(|kind| ext.eq_ignore_ascii_case(kind))
                         });
                 if library_file
-                    && self.browser.is_none()
                     && let Some(log) = ui
                         .button("Browse library")
                         .podxt_command(PodxtAction::OpenLibraryBrowser)
@@ -684,16 +825,7 @@ impl FileBrowser {
                             })
                         })
                 {
-                    let result = read_file(path).and_then(|bytes| {
-                        pod_preset::PodBundleLibrary::parse(bytes).map_err(|error| error.detail())
-                    });
-                    log.result(result.is_ok());
-                    match result {
-                        Ok(library) => {
-                            self.browser = Some(browser::Browser::new(library, Some(path.clone())))
-                        }
-                        Err(error) => self.status = error,
-                    }
+                    self.open_library(Some(path.clone()), log);
                 }
                 let open = ui
                     .button("Open in editor")
@@ -709,11 +841,19 @@ impl FileBrowser {
                                 .with_input(PodxtCommandInput::Pointer)
                         })
                     });
+                let open = open.or_else(|| {
+                    (!library_file)
+                        .then(|| {
+                            ui.button("Preview")
+                                .podxt_command(PodxtAction::AuditionLockerFile)
+                        })
+                        .flatten()
+                });
                 let copy = ui
                     .button("Copy file tone")
                     .podxt_command(PodxtAction::CopyLockerFileTone);
                 if let Some(log) = open {
-                    match read_file(path) {
+                    match read_file(&path) {
                         Ok(bytes) => open_document = Some(Document::File(path.clone(), bytes, log)),
                         Err(error) => {
                             log.result(false);
@@ -722,7 +862,7 @@ impl FileBrowser {
                     }
                 }
                 if let Some(log) = copy {
-                    let result = read_file(path)
+                    let result = read_file(&path)
                         .and_then(|bytes| PodTone::parse(bytes).map_err(|error| error.detail()));
                     log.result(result.is_ok());
                     match result {
@@ -762,16 +902,6 @@ impl FileBrowser {
         }
         if !self.status.is_empty() {
             ui.label(&self.status);
-        }
-        if let Some(browser) = &mut self.browser {
-            let (closed, document) =
-                browser.show(ui, services, &mut self.clipboard, &mut self.selected_export);
-            if closed {
-                self.browser = None;
-            }
-            if document.is_some() {
-                open_document = document;
-            }
         }
         self.show_selected_export(ui.ctx(), services);
         open_document

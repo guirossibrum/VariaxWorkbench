@@ -64,15 +64,61 @@ impl PodBundleLibrary {
         if from == to {
             return Ok(());
         }
-        let mut order: Vec<_> = self.banks.iter().map(bank_span).collect();
+        let mut order: Vec<_> = (0..self.bank_count()).collect();
         let moving = order.remove(from);
         order.insert(to, moving);
+        self.apply_bank_order(&order)
+    }
+
+    /// Insert selected folders at a boundary in the original tree.
+    pub fn move_selected_folders(
+        &mut self,
+        selection: &[usize],
+        boundary: usize,
+    ) -> Result<(), ToneError> {
+        if boundary > self.bank_count() {
+            return Err(ToneError::format("Folder boundary is outside the library."));
+        }
+        let selected: std::collections::BTreeSet<_> = selection.iter().copied().collect();
+        for &folder in &selected {
+            self.folder(folder)?;
+        }
+        let mut order: Vec<_> = (0..self.bank_count())
+            .filter(|folder| !selected.contains(folder))
+            .collect();
+        let index = boundary - selected.range(..boundary).count();
+        order.splice(index..index, selected);
+        self.apply_bank_order(&order)
+    }
+
+    /// Drop banks on a bank row, pairing the selection with successive rows.
+    pub fn swap_selected_folders(
+        &mut self,
+        selection: &[usize],
+        target: usize,
+    ) -> Result<(), ToneError> {
+        self.folder(target)?;
+        let mut order: Vec<_> = (0..self.bank_count()).collect();
+        for (&source, destination) in selection.iter().zip(target..order.len()) {
+            self.folder(source)?;
+            self.folder(destination)?;
+            if source != target {
+                order.swap(source, destination);
+            }
+        }
+        self.apply_bank_order(&order)
+    }
+
+    fn apply_bank_order(&mut self, order: &[usize]) -> Result<(), ToneError> {
+        if order.iter().copied().eq(0..self.bank_count()) {
+            return Ok(());
+        }
         let mut bytes = Vec::with_capacity(self.bytes.len());
         let mut offset = 0;
-        for (bank, source) in self.banks.iter().zip(order) {
+        for (bank, &source) in self.banks.iter().zip(order) {
             let destination = bank_span(bank);
             bytes.extend_from_slice(&self.bytes[offset..destination.start]);
-            bytes.extend_from_slice(&self.bytes[source]);
+            bytes.extend_from_slice(&self.bytes[bank_span(&self.banks[source])]);
             offset = destination.end;
         }
         bytes.extend_from_slice(&self.bytes[offset..]);
@@ -146,7 +192,19 @@ impl PodBundleLibrary {
         selection: &[(usize, usize)],
         target: usize,
     ) -> Result<(), ToneError> {
-        self.folder(target)?;
+        let end = self.folder(target)?.entry_ranges.len();
+        self.insert_selected_tones(selection, target, end)
+    }
+
+    pub fn insert_selected_tones(
+        &mut self,
+        selection: &[(usize, usize)],
+        target: usize,
+        boundary: usize,
+    ) -> Result<(), ToneError> {
+        if boundary > self.folder(target)?.entry_ranges.len() {
+            return Err(ToneError::format("Tone boundary is outside the folder."));
+        }
         let positions: std::collections::BTreeSet<_> = selection.iter().copied().collect();
         let tones = positions
             .iter()
@@ -155,11 +213,11 @@ impl PodBundleLibrary {
                 self.tone(bank, slot)
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let start = boundary - positions.range((target, 0)..(target, boundary)).count();
         let mut next = self.clone();
         for (bank, slot) in positions.into_iter().rev() {
             next.delete_collection_tone(bank, slot)?;
         }
-        let start = next.preset_count(target).expect("validated folder");
         for (slot, tone) in (start..).zip(&tones) {
             next.insert_tone(target, slot, tone)?;
         }
@@ -176,7 +234,16 @@ impl PodBundleLibrary {
         let mut next = self.clone();
         let count = self.preset_count(target.0).expect("validated bank");
         for (&source, slot) in selection.iter().zip(target.1..count) {
-            next.swap_library_tones(source, (target.0, slot))?;
+            if source != target && source != (target.0, slot) {
+                if !self.membership_editable(target.0)
+                    && next.tone(source.0, source.1)?.container() == ContainerKind::L6as
+                {
+                    return Err(ToneError::format(
+                        "Amp setups cannot be swapped in a fixed bank.",
+                    ));
+                }
+                next.swap_library_tones(source, (target.0, slot))?;
+            }
         }
         *self = next;
         Ok(())
@@ -270,6 +337,80 @@ impl PodBundleLibrary {
             for slot in 0..source_bank.entry_ranges.len() {
                 next.copy_tone_to(target, slot, &source.tone(bank, slot)?)?;
             }
+        }
+        *self = next;
+        Ok(())
+    }
+
+    /// Copy a group onto consecutive rows or insert it at an editable edge.
+    pub fn drop_external_tones(
+        &mut self,
+        bank: usize,
+        start: usize,
+        replace: bool,
+        tones: &[PodTone],
+    ) -> Result<(), ToneError> {
+        let count = self
+            .preset_count(bank)
+            .ok_or_else(|| ToneError::format("Bank is outside the library."))?;
+        if start > count || replace && start == count {
+            return Err(ToneError::format("Tone position is outside the bank."));
+        }
+        let mut next = self.clone();
+        for (position, tone) in (start..).zip(tones) {
+            if replace && position < count {
+                next.copy_tone_to(bank, position, tone)?;
+            } else if self.membership_editable(bank) {
+                next.insert_tone(bank, position, tone)?;
+            } else if !replace {
+                return Err(ToneError::format("Cannot insert into a fixed bank."));
+            } else {
+                break;
+            }
+        }
+        *self = next;
+        Ok(())
+    }
+
+    pub fn drop_external_banks(
+        &mut self,
+        start: usize,
+        replace: bool,
+        source: &Self,
+        banks: &[usize],
+    ) -> Result<(), ToneError> {
+        let count = self.bank_count();
+        if start > count || replace && start == count {
+            return Err(ToneError::format("Bank position is outside the library."));
+        }
+        let mut next = self.clone();
+        for (position, &bank) in (start..).zip(banks) {
+            if !self.collection {
+                if !replace {
+                    return Err(ToneError::format("Cannot insert into a fixed bundle."));
+                }
+                if position == count {
+                    break;
+                }
+                next.copy_bank_from(Some(position), source, bank)?;
+                continue;
+            }
+            let source_bank = source
+                .banks
+                .get(bank)
+                .ok_or_else(|| ToneError::format("Bank is outside the source library."))?;
+            let mut folder = source.bytes[bank_span(source_bank)].to_vec();
+            folder[8..12].copy_from_slice(b"FLDR");
+            let span = if let Some(target) = next.banks.get(position) {
+                next.folder(position)?;
+                let span = bank_span(target);
+                span.start..if replace { span.end } else { span.start }
+            } else {
+                next.bytes.len()..next.bytes.len()
+            };
+            let mut bytes = next.bytes.clone();
+            bytes.splice(span, folder);
+            next.apply_librarian_edit(bytes)?;
         }
         *self = next;
         Ok(())

@@ -268,6 +268,59 @@ impl LockerDrafts {
         Ok(())
     }
 
+    /// Pair selected rows with successive locations in the destination bank.
+    pub fn swap_group(
+        &mut self,
+        sources: &[Location],
+        target: Location,
+        library: &BTreeMap<u16, EditBuffer>,
+    ) -> Result<(), String> {
+        let mut next = self.clone();
+        for (&source, index) in sources.iter().zip(target.index()..target.kind().size()) {
+            let destination = Location::new(target.kind(), index).expect("valid bank index");
+            if source == target || source == destination {
+                continue;
+            }
+            if source.kind() != target.kind() || source.kind() == BankKind::AmpSetups {
+                return Err("Only tones or FX setups of the same bank type can be swapped.".into());
+            }
+            next.swap(source, destination, library)?;
+        }
+        *self = next;
+        Ok(())
+    }
+
+    pub fn drop_tones(
+        &mut self,
+        tones: &[PodTone],
+        target: Location,
+        library: &BTreeMap<u16, EditBuffer>,
+    ) -> Result<(), String> {
+        let mut next = self.clone();
+        for (tone, index) in tones.iter().zip(target.index()..target.kind().size()) {
+            let slot = Location::new(target.kind(), index).expect("valid bank index");
+            next.revise(slot, tone, library)?;
+        }
+        *self = next;
+        Ok(())
+    }
+
+    pub fn drop_banks(
+        &mut self,
+        source: &PodBundleLibrary,
+        banks: &[usize],
+        target: BankKind,
+        library: &BTreeMap<u16, EditBuffer>,
+    ) -> Result<(), String> {
+        let mut next = self.clone();
+        let targets = BankKind::ALL.into_iter().skip_while(|&bank| bank != target);
+        for (&bank, target) in banks.iter().zip(targets) {
+            next.stage_bank(source, bank, target, library)?;
+        }
+        *self = next;
+        Ok(())
+    }
+
     pub fn swap(
         &mut self,
         from: Location,

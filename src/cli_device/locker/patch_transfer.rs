@@ -45,6 +45,76 @@ pub(super) fn action(command: &str) -> Option<Action> {
 }
 
 impl Locker {
+    pub(super) fn audition_locker_tone(
+        &mut self,
+        browser: bool,
+        args: &[String],
+        trace: &Operation,
+    ) -> Result<Output, String> {
+        let action = PodxtAction::AuditionConnectedLockerTone;
+        if args == ["--cancel"] {
+            trace.podxt_command(action, INPUT, Disposition::Cancelled);
+            return Ok(Output::Text("Audition cancelled.\n".into()));
+        }
+        let (path, entry, flags) = match (browser, args) {
+            (true, [path, entry, flags @ ..]) => (path, Some(entry.as_str()), flags),
+            (false, [path, flags @ ..]) => (path, None, flags),
+            _ => return Err(super::HELP.into()),
+        };
+        let unit = consent(flags)?;
+        self.idle()?;
+        if let Err(error) = podxt_edit_buffer::send_admission() {
+            trace.podxt_command(action, INPUT, Disposition::Blocked);
+            return Err(error.into());
+        }
+        logged(trace, action, || {
+            let tone = if let Some(entry) = entry {
+                let (bank, slot) = browser_item(entry)?;
+                bundle_file(path)?
+                    .tone(bank, slot.ok_or("Use BANK:TONE.")?)
+                    .map_err(|error| error.detail())?
+            } else {
+                file_tone(path)?
+            };
+            let payload = podxt_edit_buffer::encode(&tone)?;
+            self.audition_buffer(&payload, unit, trace)?;
+            Ok(Output::Text(
+                "Sent the tone to the PODxt working buffer.\n".into(),
+            ))
+        })
+    }
+
+    #[cfg(all(
+        not(test),
+        feature = "usb",
+        any(target_os = "linux", target_os = "macos")
+    ))]
+    fn audition_buffer(
+        &mut self,
+        payload: &TonePayload,
+        unit: Option<&str>,
+        trace: &Operation,
+    ) -> Result<(), String> {
+        self.transfer_on(unit, trace, &podxt_edit_buffer::Policy, |session| {
+            podxt_edit_buffer::Exchange::Send(payload)
+                .run(session, || Native.stopping(), &mut false)
+                .map(|_| ())
+        })
+    }
+
+    #[cfg(any(
+        test,
+        not(all(feature = "usb", any(target_os = "linux", target_os = "macos")))
+    ))]
+    fn audition_buffer(
+        &mut self,
+        _: &TonePayload,
+        _: Option<&str>,
+        _: &Operation,
+    ) -> Result<(), String> {
+        Err("PODxt audition requires a supported USB route.".into())
+    }
+
     pub(super) fn apply_locker_setup(
         &mut self,
         args: &[String],

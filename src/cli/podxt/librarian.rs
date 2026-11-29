@@ -14,6 +14,11 @@ podxt library paste INPUT OUTPUT BANK:TONE TONE_FILE --confirm
 podxt library move INPUT OUTPUT BANK[:TONE] BANK[:POSITION]
 podxt library move-tones INPUT OUTPUT FOLDER BANK:TONE...
 podxt library swap INPUT OUTPUT TARGET_TONE SOURCE_TONE...
+podxt library swap-folders INPUT OUTPUT TARGET FOLDER...
+podxt library move-folders INPUT OUTPUT BEFORE_POSITION FOLDER...
+podxt library insert-tones INPUT OUTPUT BANK:BEFORE_POSITION BANK:TONE...
+podxt library drop-tones INPUT OUTPUT BANK:POSITION copy|insert SOURCE BANK:TONE...
+podxt library drop-banks INPUT OUTPUT POSITION copy|insert SOURCE BANK...
 podxt library export INPUT OUTPUT
 podxt save-selected INPUT DIRECTORY BANK:TONE...
 All positions are one-based. Use --cancel as OUTPUT to cancel an edit.";
@@ -168,6 +173,49 @@ fn apply(bundle: &mut PodBundleLibrary, action: &str, args: &[&str]) -> Result<(
                 .map(|source| entry(source).map(|entry| (entry.bank, entry.tone)))
                 .collect::<Result<Vec<_>, _>>()?;
             bundle.swap_selected_tones(&sources, (target.bank, target.tone))
+        }
+        ("swap-folders" | "move-folders", [target, sources @ ..]) if !sources.is_empty() => {
+            let selection = sources
+                .iter()
+                .map(|source| position(source))
+                .collect::<Result<Vec<_>, _>>()?;
+            let target = position(target)?;
+            if action == "swap-folders" {
+                bundle.swap_selected_folders(&selection, target)
+            } else {
+                bundle.move_selected_folders(&selection, target)
+            }
+        }
+        ("insert-tones", [target, sources @ ..]) if !sources.is_empty() => {
+            let target = entry(target)?;
+            let sources = sources
+                .iter()
+                .map(|source| entry(source).map(|entry| (entry.bank, entry.tone)))
+                .collect::<Result<Vec<_>, _>>()?;
+            bundle.insert_selected_tones(&sources, target.bank, target.tone)
+        }
+        ("drop-tones" | "drop-banks", [target, mode, source, items @ ..])
+            if !items.is_empty() && matches!(*mode, "copy" | "insert") =>
+        {
+            let source = PodBundleLibrary::parse(read_podxt_file(Path::new(source))?)?;
+            let replace = *mode == "copy";
+            if action == "drop-tones" {
+                let target = entry(target)?;
+                let tones = items
+                    .iter()
+                    .map(|item| {
+                        let item = entry(item)?;
+                        source.tone(item.bank, item.tone)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                bundle.drop_external_tones(target.bank, target.tone, replace, &tones)
+            } else {
+                let banks = items
+                    .iter()
+                    .map(|item| position(item))
+                    .collect::<Result<Vec<_>, _>>()?;
+                bundle.drop_external_banks(position(target)?, replace, &source, &banks)
+            }
         }
         ("paste" | "unlock" | "delete", _) => {
             Err(ToneError::format("Supply --confirm and a valid selection."))

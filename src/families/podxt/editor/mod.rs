@@ -419,17 +419,19 @@ impl PodxtEditor {
         true
     }
 
-    fn unsaved_library_browser(&self, services: &EditorServices<'_>) -> bool {
-        self.locker
-            .files
-            .browser
-            .as_ref()
-            .is_some_and(|browser| browser.dirty())
-            && !services.discard_approved(egui::Id::new("pod-close-library-browser"))
+    fn unsaved_library_browser(
+        &self,
+        services: &EditorServices<'_>,
+    ) -> Option<&locker::browser::Browser> {
+        self.locker.files.browsers().find(|browser| {
+            browser.dirty()
+                && !services
+                    .discard_approved(egui::Id::new(("pod-close-library-browser", browser.id)))
+        })
     }
 
     fn pod_close_remaining(&self, services: &EditorServices<'_>) -> bool {
-        if self.unsaved_library_browser(services) {
+        if self.unsaved_library_browser(services).is_some() {
             return true;
         }
         #[cfg(feature = "usb")]
@@ -454,13 +456,16 @@ impl PodxtEditor {
     }
 
     pub(super) fn pod_quit_dialog(&mut self, services: &mut EditorServices<'_>, ui: &mut egui::Ui) {
-        if self.unsaved_library_browser(services) {
-            ui.label("Save changes to the Tone Locker library before closing?");
+        if let Some(browser) = self.unsaved_library_browser(services) {
+            let id = browser.id;
+            ui.label(format!(
+                "Save changes to {} before closing?",
+                browser.title()
+            ));
             ui.horizontal(|ui| {
                 if let Some(log) = ui
                     .button("Save library copy…")
                     .podxt_command(PodxtAction::SaveLibraryCopy)
-                    && let Some(browser) = &self.locker.files.browser
                 {
                     browser.save(ui.ctx(), services, log, true);
                 }
@@ -469,9 +474,9 @@ impl PodxtEditor {
                     .podxt_command(PodxtAction::DiscardLibraryOnTabClose)
                 {
                     services.defer_discard::<Self>(
-                        egui::Id::new("pod-close-library-browser"),
+                        egui::Id::new(("pod-close-library-browser", id)),
                         move |editor| {
-                            editor.locker.files.browser = None;
+                            editor.locker.files.remove_browser(id);
                             log.result(true);
                         },
                     );

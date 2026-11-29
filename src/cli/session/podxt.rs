@@ -46,6 +46,10 @@ pub(super) const HELP: &str = "PODxt commands for the active tab (positions are 
   podxt locker [DIRECTORY]             Open or refresh the offline Tone Locker
   podxt locker-open INDEX [--cancel | --discard --confirm | --save-as FILE]
   podxt locker-close
+  podxt library-browser open FILE       Open attached, or in a new detached browser
+  podxt library-browser list            List open browsers by ID
+  podxt library-browser detach ID       Move the attached browser to its own window
+  podxt library-browser close ID        Close an individual browser
   new podxt practice FILE amp-effects|stompbox-collection
                                         Save a built-in practice document and open it
   podxt playing-copy BACKUP [--cancel | --discard --confirm | --save-as FILE]
@@ -76,6 +80,8 @@ struct Draft {
     variax_panel: Panel,
     locker: Option<Locker>,
     playing_snapshot: Option<PodTone>,
+    browsers: std::collections::BTreeMap<usize, (PathBuf, bool)>,
+    next_browser: usize,
 }
 
 struct Locker {
@@ -106,6 +112,8 @@ impl Draft {
             variax_panel: Panel::default(),
             locker: None,
             playing_snapshot: None,
+            browsers: Default::default(),
+            next_browser: 1,
         })
     }
 
@@ -334,6 +342,80 @@ impl Draft {
         }
         record(operation, action, Disposition::Applied);
         Ok(format!("Opened {:?} in the active tab.\n", self.source))
+    }
+
+    fn library_browser(
+        &mut self,
+        args: &[String],
+        operation: &Operation,
+    ) -> Result<String, String> {
+        match args {
+            [command, path] if command == "open" => {
+                let path = output_path(path)?
+                    .canonicalize()
+                    .map_err(|error| error.to_string())?;
+                if let Some((&id, _)) = self
+                    .browsers
+                    .iter()
+                    .find(|(_, (source, _))| *source == path)
+                {
+                    record(
+                        operation,
+                        PodxtAction::OpenLibraryBrowser,
+                        Disposition::NoOp,
+                    );
+                    return Ok(format!("Library browser {id} is already open.\n"));
+                }
+                let result = read_podxt_file(&path)
+                    .and_then(PodBundleLibrary::parse)
+                    .map_err(|error| error.detail());
+                record(operation, PodxtAction::OpenLibraryBrowser, outcome(&result));
+                result?;
+                let id = self.next_browser;
+                self.next_browser += 1;
+                let detached = self.browsers.values().any(|(_, detached)| !detached);
+                self.browsers.insert(id, (path, detached));
+                let mode = if detached { "detached" } else { "attached" };
+                Ok(format!("Library browser {id} opened {mode}.\n"))
+            }
+            [command] if command == "list" => {
+                let mut output = String::new();
+                for (id, (path, detached)) in &self.browsers {
+                    let mode = if *detached { "detached" } else { "attached" };
+                    writeln!(output, "{id}  {mode}  {}", path.display()).unwrap();
+                }
+                Ok(output)
+            }
+            [command, id] if matches!(command.as_str(), "detach" | "close") => {
+                let id = id.parse().map_err(|_| "Use a library browser ID.")?;
+                let action = if command == "detach" {
+                    PodxtAction::DetachLibraryBrowser
+                } else {
+                    PodxtAction::CloseLibraryBrowser
+                };
+                let result = self
+                    .browsers
+                    .get_mut(&id)
+                    .ok_or("That library browser is closed.");
+                record(
+                    operation,
+                    action,
+                    match &result {
+                        Ok((_, true)) if command == "detach" => Disposition::NoOp,
+                        _ => outcome(&result),
+                    },
+                );
+                let (_, detached) = result?;
+                if command == "detach" {
+                    *detached = true;
+                    Ok(format!("Library browser {id} is detached.\n"))
+                } else {
+                    self.browsers.remove(&id);
+                    Ok(format!("Library browser {id} closed.\n"))
+                }
+            }
+            _ => Err("Use podxt library-browser open FILE | list | detach ID | close ID.".into()),
+        }
     }
 
     fn entry_command(
@@ -720,6 +802,9 @@ impl Document for Draft {
                     Disposition::Applied,
                 );
                 self.replace(&path, args, PodxtAction::OpenLockerFile, operation)
+            }
+            [command, args @ ..] if command == "library-browser" => {
+                self.library_browser(args, operation)
             }
             [command] if command == "locker-close" => {
                 let disposition = if self.locker.take().is_some() {

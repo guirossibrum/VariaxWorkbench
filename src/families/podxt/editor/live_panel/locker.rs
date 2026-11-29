@@ -1,4 +1,6 @@
-use super::super::locker::{Document, Drag, FileBrowser, bank_group, list_height, read_file};
+use super::super::locker::{
+    Document, Drag, FileBrowser, bank_group, browser::TreeDrag, list_height, read_file,
+};
 use super::*;
 use diagnostics::{PodxtCommandInput, PodxtSelection};
 use podxt::{StoredTone, TonePayload};
@@ -519,7 +521,28 @@ impl Locker {
                                     slot.slot_name()
                                 ));
                             diagnostics::drag_start(&response, PodxtAction::StartLockerDeviceDrag);
-                            response.dnd_set_drag_payload(Drag::Device(slot));
+                            if response.drag_started() {
+                                let slots: Vec<_> = if self.selected_slots.contains(&slot.address())
+                                {
+                                    Location::all(&BankKind::ALL)
+                                        .filter(|slot| {
+                                            self.selected_slots.contains(&slot.address())
+                                        })
+                                        .collect()
+                                } else {
+                                    vec![slot]
+                                };
+                                match slots
+                                    .iter()
+                                    .map(|&source| self.tone(source, snapshot))
+                                    .collect::<Result<Vec<_>, _>>()
+                                {
+                                    Ok(tones) => {
+                                        response.dnd_set_drag_payload(Drag::Device(slots, tones))
+                                    }
+                                    Err(error) => self.remember(Err(error), ""),
+                                }
+                            }
                             if let Some(input) = diagnostics::click_input(&response) {
                                 let old = self.selected;
                                 self.selected_bank = None;
@@ -573,7 +596,9 @@ impl Locker {
                                 let operation = diagnostics::operation(ui.ctx());
                                 let input = PodxtCommandInput::Pointer;
                                 let direction = match payload.as_ref() {
-                                    Drag::Device(_) => PodxtDropDirection::DeviceToDevice,
+                                    Drag::Device(..) | Drag::DeviceBank(_) => {
+                                        PodxtDropDirection::DeviceToDevice
+                                    }
                                     Drag::File(_) => PodxtDropDirection::FileToDevice,
                                 };
                                 if self.syncing() || !ui.is_enabled() {
@@ -582,8 +607,11 @@ impl Locker {
                                 }
                                 operation.podxt_drop(direction, input, Disposition::Accepted);
                                 let result = match payload.as_ref() {
-                                    Drag::Device(from) => {
-                                        self.staging.swap(*from, slot, &snapshot.library)
+                                    Drag::Device(from, _) => {
+                                        self.staging.swap_group(from, slot, &snapshot.library)
+                                    }
+                                    Drag::DeviceBank(_) => {
+                                        Err("Drop a bank onto a bank heading.".into())
                                     }
                                     Drag::File(path) => read_file(path)
                                         .and_then(|bytes| {
@@ -605,8 +633,63 @@ impl Locker {
                                     &format!("Changes staged for {}.", slot.slot_name()),
                                 );
                             }
+                            if let Some(payload) = response.dnd_release_payload::<TreeDrag>() {
+                                let log = CommandLog::begin(
+                                    ui.ctx(),
+                                    PodxtAction::SendDeviceSelectionFromBrowser,
+                                )
+                                .with_input(PodxtCommandInput::Pointer);
+                                if self.syncing() || !ui.is_enabled() {
+                                    log.finish(Disposition::Blocked);
+                                } else {
+                                    let result = payload.tones().and_then(|tones| {
+                                        self.staging.drop_tones(&tones, slot, &snapshot.library)
+                                    });
+                                    log.result(result.is_ok());
+                                    self.remember(result, "Staged for Sync.");
+                                }
+                            }
                         }
                     });
+                    let heading = heading.interact(egui::Sense::click_and_drag());
+                    diagnostics::drag_start(&heading, PodxtAction::StartLockerDeviceDrag);
+                    if heading.drag_started() {
+                        let result = Location::all(&[bank])
+                            .map(|slot| self.tone(slot, snapshot))
+                            .collect::<Result<Vec<_>, _>>()
+                            .and_then(|tones| {
+                                variax_workbench::pod_preset::pod_bundle_from_tones(
+                                    false,
+                                    &[(bank.name(), tones)],
+                                )
+                                .map_err(|error| error.detail())
+                            });
+                        match result {
+                            Ok(bundle) => heading.dnd_set_drag_payload(Drag::DeviceBank(bundle)),
+                            Err(error) => self.remember(Err(error), ""),
+                        }
+                    }
+                    if let Some(payload) = heading.dnd_release_payload::<TreeDrag>() {
+                        let log = CommandLog::begin(
+                            ui.ctx(),
+                            PodxtAction::SendDeviceSelectionFromBrowser,
+                        )
+                        .with_input(PodxtCommandInput::Pointer);
+                        if self.syncing() || !ui.is_enabled() {
+                            log.finish(Disposition::Blocked);
+                        } else {
+                            let result = payload.banks().and_then(|banks| {
+                                self.staging.drop_banks(
+                                    &payload.library,
+                                    &banks,
+                                    bank,
+                                    &snapshot.library,
+                                )
+                            });
+                            log.result(result.is_ok());
+                            self.remember(result, "Staged for Sync.");
+                        }
+                    }
                     heading.context_menu(|ui| {
                         if let Some(log) = ui
                             .button("Select bank")

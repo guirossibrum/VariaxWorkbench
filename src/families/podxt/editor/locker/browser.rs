@@ -6,7 +6,56 @@ use std::{collections::BTreeSet, path::Path};
 type Item = (usize, Option<usize>);
 
 #[derive(Clone)]
-struct TreeDrag(Vec<Item>);
+pub(in super::super) struct TreeDrag {
+    pub(in super::super) browser: usize,
+    pub(in super::super) items: Vec<Item>,
+    pub(in super::super) library: PodBundleLibrary,
+}
+
+#[cfg(feature = "usb")]
+impl TreeDrag {
+    pub(in super::super) fn tones(&self) -> Result<Vec<PodTone>, String> {
+        self.items
+            .iter()
+            .map(|&(bank, slot)| {
+                let slot = slot.ok_or("Drop banks on a bank heading.")?;
+                self.library
+                    .tone(bank, slot)
+                    .map_err(|error| error.detail())
+            })
+            .collect()
+    }
+
+    pub(in super::super) fn banks(&self) -> Result<Vec<usize>, String> {
+        self.items
+            .iter()
+            .map(|&(bank, slot)| slot.map_or(Ok(bank), |_| Err("Drop tones on a tone row.".into())))
+            .collect()
+    }
+}
+
+#[derive(Clone, Copy)]
+enum DropPosition {
+    Before,
+    On,
+    After,
+}
+
+impl DropPosition {
+    fn of(response: &egui::Response) -> Self {
+        let Some(pointer) = response.ctx.pointer_latest_pos() else {
+            return Self::On;
+        };
+        let fraction = (pointer.y - response.rect.top()) / response.rect.height();
+        if fraction < 0.25 {
+            Self::Before
+        } else if fraction > 0.75 {
+            Self::After
+        } else {
+            Self::On
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 enum Confirm {
@@ -16,8 +65,11 @@ enum Confirm {
 }
 
 pub(in super::super) struct Browser {
+    pub(in super::super) id: usize,
+    pub(super) detached: bool,
+    pub(super) focus: bool,
     pub(in super::super) library: PodBundleLibrary,
-    source: Option<PathBuf>,
+    pub(super) source: Option<PathBuf>,
     selection: BTreeSet<Item>,
     anchor: Option<Item>,
     name: String,
@@ -27,8 +79,11 @@ pub(in super::super) struct Browser {
 }
 
 impl Browser {
-    pub(super) fn new(library: PodBundleLibrary, source: Option<PathBuf>) -> Self {
+    pub(super) fn new(id: usize, library: PodBundleLibrary, source: Option<PathBuf>) -> Self {
         Self {
+            id,
+            detached: false,
+            focus: false,
             library,
             source,
             selection: BTreeSet::new(),
@@ -81,6 +136,8 @@ impl Browser {
     fn tree(&mut self, ui: &mut egui::Ui) {
         let rows = self.rows();
         let mut drop = None;
+        #[cfg(feature = "usb")]
+        let mut device_drop = None;
         egui::ScrollArea::vertical()
             .max_height(240.0)
             .show(ui, |ui| {
@@ -122,41 +179,156 @@ impl Browser {
                     }
                     diagnostics::drag_start(&response, PodxtAction::MoveLibraryItem);
                     if response.drag_started() {
-                        let selection = if self.selection.contains(&item) {
-                            self.selection.iter().copied().collect()
+                        let items = if self.selection.contains(&item) {
+                            self.selection
+                                .iter()
+                                .copied()
+                                .filter(|row| row.1.is_some() == item.1.is_some())
+                                .collect()
                         } else {
                             vec![item]
                         };
-                        response.dnd_set_drag_payload(TreeDrag(selection));
+                        response.dnd_set_drag_payload(TreeDrag {
+                            browser: self.id,
+                            items,
+                            library: self.library.clone(),
+                        });
                     }
                     if let Some(source) = response.dnd_release_payload::<TreeDrag>() {
-                        drop = Some((source, item));
+                        drop = Some((source, item, DropPosition::of(&response)));
+                    }
+                    #[cfg(feature = "usb")]
+                    if let Some(source) = response.dnd_release_payload::<Drag>() {
+                        device_drop = Some((source, item, DropPosition::of(&response)));
                     }
                 }
             });
-        if let Some((from, to)) = drop {
+        if let Some((from, to, position)) = drop {
             let log = CommandLog::begin(ui.ctx(), PodxtAction::MoveLibraryItem)
                 .with_input(PodxtCommandInput::Pointer);
-            let tones: Vec<_> = from
-                .0
-                .iter()
-                .filter_map(|&(bank, slot)| Some((bank, slot?)))
-                .collect();
-            let result = match to {
-                (bank, Some(slot)) if !tones.is_empty() => {
-                    self.library.swap_selected_tones(&tones, (bank, slot))
-                }
-                (bank, None) if !tones.is_empty() => self.library.move_selected_tones(&tones, bank),
-                (target, None) => match from.0.as_slice() {
-                    [(bank, None)] => self.library.move_folder(*bank, target),
-                    _ => Err(ToneError::format("Select one folder to reorder.")),
-                },
-                _ => Err(ToneError::format("Choose a matching tone or folder.")),
-            };
+            let result = self.apply_drop(&from, to, position);
             if self.report(result, log).is_some() {
                 self.selection.clear();
                 self.anchor = None;
             }
+        }
+        #[cfg(feature = "usb")]
+        if let Some((from, to, position)) = device_drop {
+            let log = CommandLog::begin(ui.ctx(), PodxtAction::GetDeviceSelectionToBrowser)
+                .with_input(PodxtCommandInput::Pointer);
+            let result = self.apply_device_drop(&from, to, position);
+            self.report(result, log);
+        }
+    }
+
+    #[cfg(feature = "usb")]
+    fn apply_device_drop(
+        &mut self,
+        from: &Drag,
+        (bank, slot): Item,
+        position: DropPosition,
+    ) -> Result<(), ToneError> {
+        match from {
+            Drag::Device(_, tones) => {
+                let start = slot.map_or_else(
+                    || self.library.preset_count(bank).unwrap_or_default(),
+                    |slot| slot + usize::from(matches!(position, DropPosition::After)),
+                );
+                self.library.drop_external_tones(
+                    bank,
+                    start,
+                    slot.is_some() && matches!(position, DropPosition::On),
+                    tones,
+                )
+            }
+            Drag::DeviceBank(source) if slot.is_none() => {
+                let start = bank + usize::from(matches!(position, DropPosition::After));
+                self.library.drop_external_banks(
+                    start,
+                    matches!(position, DropPosition::On),
+                    source,
+                    &[0],
+                )
+            }
+            _ => Err(ToneError::format("Choose a matching bank or tone.")),
+        }
+    }
+
+    fn apply_drop(
+        &mut self,
+        from: &TreeDrag,
+        (bank, slot): Item,
+        position: DropPosition,
+    ) -> Result<(), ToneError> {
+        let tones: Vec<_> = from
+            .items
+            .iter()
+            .filter_map(|&(bank, slot)| Some((bank, slot?)))
+            .collect();
+        let internal = self.id == from.browser;
+        if !tones.is_empty() {
+            if !internal {
+                let tones = tones
+                    .iter()
+                    .map(|&(bank, slot)| from.library.tone(bank, slot))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let boundary = slot.map_or_else(
+                    || self.library.preset_count(bank).unwrap_or_default(),
+                    |slot| slot + usize::from(matches!(position, DropPosition::After)),
+                );
+                return self.library.drop_external_tones(
+                    bank,
+                    boundary,
+                    slot.is_some() && matches!(position, DropPosition::On),
+                    &tones,
+                );
+            }
+            return match (slot, position) {
+                (Some(slot), DropPosition::On) => {
+                    self.library.swap_selected_tones(&tones, (bank, slot))
+                }
+                (Some(slot), position) => self.library.insert_selected_tones(
+                    &tones,
+                    bank,
+                    slot + usize::from(matches!(position, DropPosition::After)),
+                ),
+                (None, DropPosition::On) => self.library.move_selected_tones(&tones, bank),
+                (None, DropPosition::After) => self.library.insert_selected_tones(&tones, bank, 0),
+                (None, DropPosition::Before) if bank > 0 => {
+                    self.library.move_selected_tones(&tones, bank - 1)
+                }
+                _ => Err(ToneError::format("Choose a destination folder or tone.")),
+            };
+        }
+        let banks: Vec<_> = from.items.iter().map(|&(bank, _)| bank).collect();
+        let boundary = match (slot, position) {
+            (None, DropPosition::On) => {
+                return if internal {
+                    self.library.swap_selected_folders(&banks, bank)
+                } else {
+                    self.library
+                        .drop_external_banks(bank, true, &from.library, &banks)
+                };
+            }
+            (None, DropPosition::Before) => bank,
+            (None, DropPosition::After) => bank + 1,
+            (Some(0), DropPosition::Before) => bank + 1,
+            (Some(slot), DropPosition::After)
+                if self.library.preset_count(bank) == Some(slot + 1) =>
+            {
+                bank + 1
+            }
+            _ => {
+                return Err(ToneError::format(
+                    "Choose a bank or a boundary between banks.",
+                ));
+            }
+        };
+        if internal {
+            self.library.move_selected_folders(&banks, boundary)
+        } else {
+            self.library
+                .drop_external_banks(boundary, false, &from.library, &banks)
         }
     }
 
@@ -173,24 +345,39 @@ impl Browser {
         let mut document = None;
         let mut open = true;
         let mut close = false;
-        let title = if self.library.is_collection() {
-            "Collection browser"
+        let id = egui::Id::new(("podxt-library-browser", services.tab, self.id));
+        let title = self.title();
+        if self.detached {
+            let focus = std::mem::take(&mut self.focus);
+            let window = egui::Window::new(title).id(id).open(&mut open);
+            if let Some(response) = window.show(ui.ctx(), |ui| {
+                self.content(ui, services, clipboard, export, &mut document);
+            }) && focus
+            {
+                ui.ctx().move_to_top(response.response.layer_id);
+            }
         } else {
-            "Bundle browser"
-        };
-        egui::Window::new(title)
-            .id(ui.id().with("podxt-library-browser"))
-            .open(&mut open)
-            .show(ui.ctx(), |ui| {
-                if let Some(path) = &self.source {
-                    ui.label(path.file_name().unwrap_or_default().to_string_lossy());
-                }
-                self.tree(ui);
-                self.actions(ui, services, clipboard, export, &mut document);
-                if !self.status.is_empty() {
-                    ui.label(&self.status);
-                }
+            ui.push_id(id, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong(title);
+                    if let Some(log) = ui
+                        .button("Move To Window")
+                        .podxt_command(PodxtAction::DetachLibraryBrowser)
+                    {
+                        self.detached = true;
+                        self.focus = true;
+                        log.result(true);
+                    }
+                    if ui
+                        .button("Close browser")
+                        .podxt_clicked(PodxtAction::CloseLibraryBrowser)
+                    {
+                        open = false;
+                    }
+                });
+                self.content(ui, services, clipboard, export, &mut document);
             });
+        }
         if !open && self.confirm.is_none() {
             let log = CommandLog::begin(ui.ctx(), PodxtAction::CloseLibraryBrowser)
                 .with_input(PodxtCommandInput::Pointer);
@@ -205,6 +392,37 @@ impl Browser {
             close |= self.confirmation(ui.ctx(), services, confirm, log);
         }
         (close, document)
+    }
+
+    pub(in super::super) fn title(&self) -> String {
+        self.source
+            .as_deref()
+            .and_then(Path::file_name)
+            .map_or_else(
+                || {
+                    if self.library.is_collection() {
+                        "Collection browser".into()
+                    } else {
+                        "Bundle browser".into()
+                    }
+                },
+                |name| name.to_string_lossy().into_owned(),
+            )
+    }
+
+    fn content(
+        &mut self,
+        ui: &mut egui::Ui,
+        services: &mut EditorServices<'_>,
+        clipboard: &mut Option<PodTone>,
+        export: &mut Option<SelectedExport>,
+        document: &mut Option<Document>,
+    ) {
+        self.tree(ui);
+        self.actions(ui, services, clipboard, export, document);
+        if !self.status.is_empty() {
+            ui.label(&self.status);
+        }
     }
 
     fn actions(
@@ -264,6 +482,7 @@ impl Browser {
                 .podxt_command(PodxtAction::ExportFileToneList)
             {
                 let library = self.library.clone();
+                let id = self.id;
                 diagnostics::pick_with_log(
                     services,
                     ui.ctx(),
@@ -274,8 +493,11 @@ impl Browser {
                     },
                     move |editor, path, _, log| {
                         let result = library.save_html(&path);
-                        if let Some(browser) = &mut editor.locker.files.browser {
-                            browser.report(result, log.clone());
+                        log.result(result.is_ok());
+                        if let (Err(error), Some(browser)) =
+                            (result, editor.locker.files.browser_mut(id))
+                        {
+                            browser.status = error.detail();
                         }
                     },
                 );
@@ -373,7 +595,12 @@ impl Browser {
             ),
             Confirm::Close => ("Save changes to this library before closing?", "Save"),
         };
-        let modal = egui::Modal::new(egui::Id::new("podxt-library-confirm")).show(ctx, |ui| {
+        let modal = egui::Modal::new(egui::Id::new((
+            "podxt-library-confirm",
+            services.tab,
+            self.id,
+        )))
+        .show(ctx, |ui| {
             ui.label(text);
             ui.horizontal(|ui| {
                 let yes = diagnostics::click_input(&ui.button(yes)).is_some();
@@ -428,6 +655,7 @@ impl Browser {
         close: bool,
     ) {
         let library = self.library.clone();
+        let id = self.id;
         let ext = if library.is_collection() {
             "l6c"
         } else {
@@ -448,7 +676,7 @@ impl Browser {
                 extension: ext.into(),
             },
             move |editor, path, _, log| {
-                if let Some(browser) = &mut editor.locker.files.browser {
+                if let Some(browser) = editor.locker.files.browser_mut(id) {
                     let result = library.save_copy(&path);
                     if browser.report(result, log.clone()).is_some()
                         && browser.library.as_bytes() == library.as_bytes()
