@@ -162,15 +162,20 @@ impl PodParameterTable {
 impl PodParameter {
     pub(crate) fn file_live_control(&self) -> Option<line6_devices::family::podxt::LiveControl> {
         self.file_field?;
-        self.live_control()
+        self.control_by_cc()
     }
 
     pub fn live_control(&self) -> Option<line6_devices::family::podxt::LiveControl> {
+        if self.tone_encoding.as_deref() == Some("constant-127") {
+            return None;
+        }
+        self.control_by_cc()
+    }
+
+    fn control_by_cc(&self) -> Option<line6_devices::family::podxt::LiveControl> {
         use line6_devices::family::podxt::{Control, LiveControl, Setting};
         let cc = *self.live_cc.first()?;
-        if self.availability.as_deref() != Some("Live")
-            || self.tone_encoding.as_deref() == Some("constant-127")
-        {
+        if self.availability.as_deref() != Some("Live") {
             return None;
         }
         Control::ALL

@@ -15,6 +15,7 @@ mod iff_edit;
 mod library;
 mod metadata;
 mod parameters;
+mod practice;
 mod startup;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -27,6 +28,9 @@ pub use history::*;
 pub use library::*;
 pub use metadata::*;
 pub use parameters::*;
+pub use practice::PracticeTone;
+#[doc(hidden)]
+pub use practice::{sample_amp_effects_tone, sample_pod_bundle, sample_stomp_model_tone};
 pub use startup::*;
 pub use tone::*;
 

@@ -1,4 +1,5 @@
 pub(super) mod controls;
+mod record_transform;
 
 use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
@@ -52,6 +53,9 @@ pub(super) fn run(command: W, args: &[OsString]) -> Result<(), String> {
     }
 
     match (command, args) {
+        (W::HdTransformRecord, [input, output @ ..]) if output.len() <= 1 => {
+            record_transform::run(Path::new(input), output.first().map(Path::new))
+        }
         (W::HdInspect, [input]) => inspect(Path::new(input)),
         (W::HdControls, [input, slot]) => {
             let slot = slot_arg(slot)?;

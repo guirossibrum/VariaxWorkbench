@@ -130,6 +130,100 @@ PODxt [#345](https://github.com/guirossibrum/VariaxWorkbench/issues/345) and
 HD500X [#346](https://github.com/guirossibrum/VariaxWorkbench/issues/346)
 track their respective family file workflows.
 
+#### Remaining offline editor actions (#369)
+
+These commands run inside `variax-workbench session`.
+
+```text
+new podxt practice amp.l6t amp-effects
+new podxt practice stomp.l6c stompbox-collection
+podxt playing-copy PODXT_BACKUP
+podxt playing
+podxt channel-view PODXT_BACKUP 1:1
+podxt channel-open PODXT_BACKUP 1:2 --save-as first-draft.l6t
+podxt export-device-list PODXT_BACKUP inventory.html
+podxt locker-save-copy PODXT_BACKUP 2:1 setup.l6a
+podxt locker .
+podxt locker-copy-file 1 duplicate.l6t
+podxt locker-preview-drop file PODXT_BACKUP amp.l6t 1:1 staged-file.bin
+podxt locker-preview-drop device PODXT_BACKUP 1:2 1:1 staged-slot.bin
+podxt locker-cancel-drop file
+```
+
+The practice files use the desktop samples. The capture commands require a
+complete verified 299-entry backup. `playing-copy` also requires the
+`current-before.syx` capture in the backup manifest. `playing` inspects that retained snapshot without
+changing the draft. Channel copies edit the captured stored tone and use the
+same dirty-document choices as `podxt open`. All saves publish to new paths.
+Device-list export covers tones and both setup banks.
+
+The Tone Locker can copy a listed file to a new destination. Use the existing
+`podxt move POSITION` to reorder entries within an editable collection
+folder or fixed bank. The desktop blocks dropping a file onto its own file
+list. Releasing a device or file drag outside a target cancels it, and
+`locker-cancel-drop device|file` records that outcome. The two
+`locker-preview-drop` forms take a file path or a backup slot as the source,
+and a backup slot as the target. They run the desktop's Tone Locker payload
+comparison against that captured slot and save the candidate only when it
+differs. The preview output is the initialized 160-byte tone payload for offline
+inspection. Device store and Sync are separate workflows.
+
+Use `podxt edit --set VOL_PEDAL_LEVEL VALUE` to change the file's stored
+percentage. PODxt wire encoding still writes the canonical value 127 for
+that field. The `mod-p5` and `delay-p5` rows stay pending on #369. The PODxt
+Live model table contains no applicable definition for either control, so
+the editor refuses both keys and the existing opaque bytes are preserved.
+
+```text
+open variax library.vwb
+variax open model.vwm
+variax return-library --save-as changed-model.vwm
+variax new-model existing.vwm
+variax new-model new-name.vwm --retry
+variax open-backup GUITAR_BACKUP imported.vwb --keep
+variax open-backup GUITAR_BACKUP replacement.vwb --replace --confirm
+variax render coefficients.bin
+```
+
+Opening a standalone Variax model parks the library and its selected slot.
+Return can save a new copy, discard with confirmation, or cancel when the model has
+unsaved edits. If a new-model filename collides, use `--retry` with a new path.
+Importing from a verified local backup publishes a fresh library in both
+decision paths. `--keep` retains the draft and `--replace --confirm` opens
+the new library after successful publication. `render` uses the selected
+Variax 300/600 model and the editor's bundled model definitions to generate a
+program image offline.
+
+Proposed exemptions awaiting owner acceptance:
+
+- **Open model, library, or slot menu.** Opening these menus displays choices
+  without changing the selected document or model. Invoke the corresponding
+  action directly. All three menu-open rows stay pending.
+- **Done in Tuning Presets and OK in Sync's “Nothing to do” dialog.** These
+  dismissals leave the model and device unchanged. The CLI prints the results
+  and returns directly. The `Acknowledge` row stays pending.
+
+The HD500X record transform accepts a bounded JSON request, runs policy 1
+on initialized bytes and reports the resulting state and copied segments.
+Supply a new output path to save the JSON atomically, or omit it for stdout.
+
+```sh
+variax-workbench hd500x transform-record request.json result.json
+```
+
+```json
+{
+  "state": {"cursor_a": 2, "cursor_b": 4},
+  "ring": [17, 34, 51, 68, 85, 102, 119, 136],
+  "requested": 3,
+  "transfer": {"direction": "record-to-caller"}
+}
+```
+
+Use `"direction": "caller-to-record"` with a `"caller"` byte array in the
+transfer object to copy in the other direction. Omitted state fields default
+to zero or false. The endpoint remains unverified and locked.
+
 #### HD500X offline files (#346)
 
 Use `variax-workbench hd500x --help` to see the registered commands. `inspect`

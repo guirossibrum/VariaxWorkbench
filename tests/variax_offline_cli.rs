@@ -1056,3 +1056,37 @@ fn backup_commands_admit_verified_captures_and_keep_the_backup_read_only() {
     );
     assert!(!f.path("no.vwb").exists());
 }
+
+#[test]
+fn session_import_keep_and_replace_resolve_only_after_verified_publication() {
+    let fixture = Fixture::new();
+    let names: Vec<_> = line6_devices::family::variax::BANKS
+        .into_iter()
+        .enumerate()
+        .collect();
+    let source =
+        synthetic_backup::make_backup_with_names(fixture.0.path(), "captured", 60, 4, &names);
+    let before = synthetic_backup::snapshot(&source);
+    fixture.put("source.vwm", MODEL);
+    fixture.put(
+        "script.txt",
+        b"open variax source.vwm\n\
+          variax edit --name Local\n\
+          variax open-backup captured kept.vwb --keep\n\
+          variax inspect\n\
+          variax open-backup captured kept.vwb --replace --confirm\n\
+          variax inspect\n\
+          variax open-backup captured replaced.vwb --replace --confirm\n\
+          variax inspect --slot 0 0\n\
+          quit\n",
+    );
+    let output = fixture.run(&["session", "script.txt"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("kept.vwb"));
+    let log = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(log.matches("Local").count(), 2, "{log}");
+    assert!(log.contains("Twin"), "{log}");
+    assert_eq!(fixture.read("kept.vwb"), fixture.read("replaced.vwb"));
+    assert_eq!(fixture.read("source.vwm"), MODEL);
+    assert_eq!(synthetic_backup::snapshot(&source), before);
+}

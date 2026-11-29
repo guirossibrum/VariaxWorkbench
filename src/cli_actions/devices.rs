@@ -53,6 +53,10 @@ pub(super) fn capability_coverage(profile: ProductProfile, op: Operation) -> Cov
             return workbench(W::VariaxInspect);
         }
         SaveGuitarCopy if profile == ProductProfile::Variax600 => return workbench(W::VariaxEdit),
+        ApplyFamilyMath if profile == ProductProfile::Variax600 => return workbench(W::Session),
+        TransformOfflineRecord if profile == ProductProfile::PodHd500x => {
+            return workbench(W::HdTransformRecord);
+        }
         OpenGuitarPreset
         | OpenPodPreset
         | OpenGuitarBank

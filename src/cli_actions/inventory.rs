@@ -19,7 +19,7 @@ use crate::{
     },
 };
 
-use super::{Coverage, PODXT_OFFLINE_PENDING, Split, WorkbenchCommand as W, workbench};
+use super::{Coverage, OFFLINE_REST_PENDING, Split, WorkbenchCommand as W, workbench};
 
 macro_rules! gui_inventory {
     ($($ty:ident { $($coverage:expr => [$($variant:ident,)+];)+ })+) => {
@@ -72,17 +72,10 @@ gui_inventory! {
       workbench(W::HdInspect) => [HdOpenFile, Hd500xEditor,];
       workbench(W::HdEdit) => [HdEffectEnabled,];
       workbench(W::HdControls) => [HdEffectSlot,];
-      Split::OfflineFile.pending() => [
-        SharedWidget,
-      ];
-      Split::OfflineFile.pending() => [
-        VariaxEditor,
-      ];
+      workbench(W::VariaxEdit) => [SharedWidget,];
+      workbench(W::Session) => [VariaxEditor, PodxtCommand,];
       workbench(W::PodxtEdit) => [
         PodxtFileControl,
-      ];
-      PODXT_OFFLINE_PENDING => [
-        PodxtCommand,
       ];
       workbench(W::DeviceRecall) => [
         PodxtChannel,
@@ -108,18 +101,9 @@ gui_inventory! {
         ShellCloseTab,
       ];
       workbench(W::HdInspect) => [Hd500xEditor,];
-      Split::OfflineFile.pending() => [
-        SharedWidget,
-        VariaxEditor,
-        Switch,
-        Dial,
-        Choice,
-      ];
-      PODXT_OFFLINE_PENDING => [
-        PodxtCommand,
-        PodxtSelection,
-        PodxtDrop,
-      ];
+      workbench(W::VariaxEdit) => [SharedWidget,];
+      workbench(W::Session) => [VariaxEditor, PodxtCommand, PodxtSelection, PodxtDrop,];
+      workbench(W::DevicePodxtEdit) => [Switch, Dial, Choice,];
       workbench(W::DeviceCheck) => [
         DeviceCheck,
       ];
@@ -220,7 +204,7 @@ gui_inventory! {
       ];
     }
     PodxtAction {
-      PODXT_OFFLINE_PENDING => [
+      workbench(W::Session) => [
         PracticeAmpAndEffects,
         PracticeStompboxCollection,
         EditPlayingCopy,
@@ -230,8 +214,7 @@ gui_inventory! {
         ExportDeviceList,
         SaveDroppedDeviceCopy,
         DropLockerTone,
-      ];
-      workbench(W::Session) => [
+        StageDroppedLockerTone,
         FileActions,
         RevertFileEdits,
         ConfirmFileRevert,
@@ -391,7 +374,6 @@ gui_inventory! {
         ChooseSyncBackup,
         PrepareSyncSlot,
         CancelSync,
-        StageDroppedLockerTone,
         SelectStoreBank,
         VerifyWholeToneBackup,
       ];
@@ -452,13 +434,11 @@ gui_inventory! {
       ];
     }
     PodxtDropDirection {
-      PODXT_OFFLINE_PENDING => [
+      workbench(W::Session) => [
         DeviceToFiles,
         FileToFiles,
         FileOutside,
         DeviceOutside,
-      ];
-      Split::Stores.pending() => [
         FileToDevice,
         DeviceToDevice,
       ];
@@ -516,8 +496,6 @@ gui_inventory! {
         OfflineEdit,
         OfflineInspect,
         Transfer,
-      ];
-      Split::OfflineFile.pending() => [
         Command,
         PickerAdmission,
         PickerResult,
@@ -575,8 +553,8 @@ gui_inventory! {
       workbench(W::VariaxFactory) => [FactoryReference,];
       workbench(W::RepositoryStatus) => [RefreshRepository,];
       Split::Shell.pending() => [CopyFollowError,];
-      Split::OfflineFile.pending() => [
-        ReturnToLibrary,
+      workbench(W::Session) => [ReturnToLibrary,];
+      OFFLINE_REST_PENDING => [
         OpenModelMenu,
         OpenLibraryMenu,
         OpenSlotMenu,
@@ -682,15 +660,8 @@ gui_inventory! {
       ];
     }
     VariaxDecision {
-      Split::OfflineFile.pending() => [
-        Discard,
-        Cancel,
-        Confirm,
-        KeepDocument,
-        ReplaceDocument,
-        Retry,
-        Acknowledge,
-      ];
+      workbench(W::Session) => [Discard, Cancel, Confirm, KeepDocument, ReplaceDocument, Retry,];
+      OFFLINE_REST_PENDING => [Acknowledge,];
       workbench(W::VariaxEdit) => [
         Load,
         Save,

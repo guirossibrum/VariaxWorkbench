@@ -10,7 +10,8 @@ use super::session::Rejection;
 ///
 /// The cursor names are neutral: the extracted driver uses these fields in
 /// direction-specific helpers, but they are not physical stream labels.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct RecordSnapshot {
     /// Source record qword +0x28.
     pub cursor_a: u32,

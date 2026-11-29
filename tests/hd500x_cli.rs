@@ -869,3 +869,48 @@ hd500x entry 0
     assert_eq!(fs::read(path.join("parent.5xs")).unwrap(), source);
     assert_eq!(fs::read(path.join("choices.5xe")).unwrap(), TYPE12_SOURCE);
 }
+
+#[test]
+fn hd500x_record_transform_runs_both_directions_without_overwriting() {
+    let fixture = tempfile::tempdir().unwrap();
+    let input = fixture.path().join("record.json");
+    let output = fixture.path().join("result.json");
+    let command = |write: bool| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_variax-workbench"));
+        command.args(["hd500x", "transform-record"]).arg(&input);
+        if write {
+            command.arg(&output);
+        }
+        command.output().unwrap()
+    };
+    std::fs::write(
+        &input,
+        r#"{"state":{"cursor_a":2,"cursor_b":4},"ring":[17,34,51,68,85,102,119,136],
+             "requested":3,"transfer":{"direction":"record-to-caller"}}"#,
+    )
+    .unwrap();
+    let read = command(false);
+    assert!(read.status.success(), "{read:?}");
+    let report: serde_json::Value = serde_json::from_slice(&read.stdout).unwrap();
+    assert_eq!(report["caller"], serde_json::json!([85, 102, 119]));
+    assert_eq!(report["state"]["record_to_caller_bytes"], 3);
+    assert_eq!(report["endpoint"], "unverified-and-locked");
+
+    std::fs::write(
+        &input,
+        r#"{"state":{"cursor_a":2,"cursor_b":5},"ring":[17,34,51,68,85,102,119,136],
+             "requested":3,"transfer":{"direction":"caller-to-record","caller":[209,210,211]}}"#,
+    )
+    .unwrap();
+    let write = command(true);
+    assert!(write.status.success(), "{write:?}");
+    let before = std::fs::read(&output).unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&before).unwrap();
+    assert_eq!(
+        report["ring"],
+        serde_json::json!([17, 34, 209, 210, 211, 102, 119, 136])
+    );
+    assert_eq!(report["state"]["caller_to_record_bytes"], 3);
+    assert!(!command(true).status.success());
+    assert_eq!(std::fs::read(&output).unwrap(), before);
+}
