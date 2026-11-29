@@ -159,6 +159,28 @@ impl PodParameterTable {
     }
 }
 
+impl PodParameter {
+    pub(crate) fn file_live_control(&self) -> Option<line6_devices::family::podxt::LiveControl> {
+        self.file_field?;
+        self.live_control()
+    }
+
+    pub fn live_control(&self) -> Option<line6_devices::family::podxt::LiveControl> {
+        use line6_devices::family::podxt::{Control, LiveControl, Setting};
+        let cc = *self.live_cc.first()?;
+        if self.availability.as_deref() != Some("Live")
+            || self.tone_encoding.as_deref() == Some("constant-127")
+        {
+            return None;
+        }
+        Control::ALL
+            .into_iter()
+            .map(LiveControl::Basic)
+            .chain(Setting::ALL.into_iter().map(LiveControl::Additional))
+            .find(|control| control.cc() == cc)
+    }
+}
+
 /// Presentation for a controller in a PODxt Live tone dump. The device
 /// library still decides which controllers may be sent.
 #[cfg(feature = "usb")]
@@ -244,18 +266,7 @@ impl PodControl<'_> {
     }
 
     pub fn live_control(&self) -> Option<line6_devices::family::podxt::LiveControl> {
-        use line6_devices::family::podxt::{Control, LiveControl, Setting};
-        let cc = *self.parameter.live_cc.first()?;
-        if self.parameter.availability.as_deref() != Some("Live")
-            || self.parameter.tone_encoding.as_deref() == Some("constant-127")
-        {
-            return None;
-        }
-        Control::ALL
-            .into_iter()
-            .map(LiveControl::Basic)
-            .chain(Setting::ALL.into_iter().map(LiveControl::Additional))
-            .find(|control| control.cc() == cc)
+        self.parameter.live_control()
     }
 
     #[cfg(feature = "usb")]
@@ -488,6 +499,10 @@ impl PodTone {
             .iter()
             .filter_map(|row| self.table_control(row, packs))
             .collect()
+    }
+
+    pub fn editor_control(&self, key: &str, packs: u8) -> Option<PodControl<'static>> {
+        self.table_control(pod_parameter_table().parameter(key)?, packs)
     }
 
     fn table_control(&self, row: &'static PodParameter, packs: u8) -> Option<PodControl<'static>> {

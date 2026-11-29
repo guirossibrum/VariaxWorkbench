@@ -114,6 +114,39 @@ HD500X will adopt the shared CLI session from
 the close dialog's Save and Close, Discard Unsaved and Keep Editing decisions,
 and retained menu and panel state.
 
+#### PODxt Live files and libraries (#345)
+
+```sh
+variax-workbench podxt --help
+variax-workbench podxt new-collection Set.l6c
+variax-workbench podxt controls Set.l6c 1:1
+variax-workbench podxt edit Set.l6c Set-draft.l6c --entry 1:1 --name "Opening tone" --set TEMPO 132
+variax-workbench podxt duplicate Set-draft.l6c Set-two.l6c 1:1
+variax-workbench podxt remove Set-two.l6c Set-final.l6c 1:2 --confirm
+variax-workbench podxt export Set-final.l6c Set-list.html
+```
+
+`inspect` identifies the file by content and lists bank entries. `controls`
+lists the selected tone's available edit keys, displayed units, and choice IDs.
+Use `--block BLOCK` to inspect one group.
+`edit` applies its requested changes in order and writes one copy after all
+edits validate. Model pack eligibility uses the explicit `--packs` mask.
+`move` reorders entries within a bank or folder and `extract` saves one entry.
+`files` lists Tone Locker filename candidates. `backup-list` and
+`backup-extract` validate a complete saved PODxt library before listing slots
+or producing a tone or setup copy. All indices are one-based.
+
+The PODxt editor's Save Copy policy applies to CLI writes. Use `--cancel` as
+the output argument to cancel before input is opened. Removal and EQ reset
+require `--confirm`.
+
+PODxt adoption of the shared CLI session is tracked in
+[#351](https://github.com/guirossibrum/VariaxWorkbench/issues/351). It covers
+undo, redo, swap settings, and open and close decisions for an active draft.
+The imported backup commands take a directory per invocation. Persistence
+of the selected startup library remains on
+[#345](https://github.com/guirossibrum/VariaxWorkbench/issues/345).
+
 ### Shell and diagnostics
 
 Run `variax-workbench version` for the version and build shown in desktop Help.

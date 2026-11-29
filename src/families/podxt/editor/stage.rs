@@ -204,12 +204,7 @@ impl StageDocument {
 }
 
 pub(super) fn decode_tone(dump: &EditBuffer, kind: BankKind) -> Option<PodTone> {
-    let kind = match kind {
-        BankKind::Tones => ContainerKind::L6pa,
-        BankKind::AmpSetups => ContainerKind::L6as,
-        BankKind::FxSetups => ContainerKind::L6fs,
-    };
-    PodTone::from_podxt_payload(TonePayload::from_dump(dump).ok()?.as_bytes(), kind).ok()
+    pod_preset::podxt_tone_from_dump(dump, kind).ok()
 }
 
 #[derive(Default)]

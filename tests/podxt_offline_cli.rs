@@ -1,0 +1,338 @@
+use std::{
+    ffi::OsStr,
+    fs,
+    process::{Command, Output},
+};
+use variax_workbench::pod_preset::{PodBundleLibrary, PodMetadata, PodTone};
+
+fn cli<I, S>(args: I) -> Output
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    Command::new(env!("CARGO_BIN_EXE_variax-workbench"))
+        .arg("podxt")
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn success(output: Output) -> String {
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn refusal(output: Output, message: &str) {
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert!(text.contains(message), "{text:?}");
+}
+
+#[test]
+fn podxt_help_matches_registry_and_describes_file_safety() {
+    use variax_workbench::cli_actions::{Section, WorkbenchCommand};
+    let help = success(cli(["--help"]));
+    for command in WorkbenchCommand::ALL {
+        let spec = command.spec();
+        if spec.section == Section::Podxt {
+            assert!(help.contains(&spec.usage()), "{help}");
+            let command_help = success(cli([spec.path[1], "--help"]));
+            assert!(command_help.contains(spec.description), "{command_help}");
+        }
+    }
+    assert!(help.contains("--cancel"));
+    assert!(help.contains("require --confirm"));
+}
+
+#[test]
+fn create_edit_copy_and_report_a_tone_through_the_shared_editor() {
+    let temp = tempfile::tempdir().unwrap();
+    let original = temp.path().join("original.L6T");
+    let output = temp.path().join("draft.tone");
+    let copy = temp.path().join("copy.l6t");
+    let html = temp.path().join("list.html");
+    let input = original.to_str().unwrap();
+    let draft = output.to_str().unwrap();
+
+    success(cli(["new-tone", input]));
+    let mut original_bytes = fs::read(&original).unwrap();
+    // Unknown IFF payload with its original odd-byte padding.
+    let opaque = b"JUNK\0\0\0\x03abc\xa5";
+    original_bytes.extend(opaque);
+    let form_size = (original_bytes.len() - 8) as u32;
+    original_bytes[4..8].copy_from_slice(&form_size.to_be_bytes());
+    fs::write(&original, &original_bytes).unwrap();
+    assert!(success(cli(["inspect", input])).contains("name\t\"New Tone\""));
+    assert!(success(cli(["controls", input])).contains("TEMPO\t"));
+    let amp = success(cli(["controls", input, "--block", "amp"]));
+    assert!(amp.contains("AMP_MODEL\tamp\t"));
+    assert!(!amp.contains("TEMPO\t"));
+    assert!(!amp.contains("0x2002f="));
+    let packed = success(cli(["controls", input, "--packs", "1", "--block", "amp"]));
+    assert!(packed.contains("0x2002f="));
+
+    success(cli([
+        "edit",
+        input,
+        draft,
+        "--name",
+        "Take <2>",
+        "--metadata",
+        "author",
+        "A & B",
+        "--set",
+        "TEMPO",
+        "137.5",
+        "--choice",
+        "AMP_MODEL",
+        "0x20014",
+        "--keep-amp-settings",
+    ]));
+
+    let bytes = fs::read(&output).unwrap();
+    assert!(bytes.windows(opaque.len()).any(|window| window == opaque));
+    let edited = PodTone::parse(bytes.clone()).unwrap();
+    assert_eq!(edited.name(), "Take <2>");
+    assert_eq!(
+        edited.metadata(PodMetadata::Author).unwrap().as_deref(),
+        Some("A & B")
+    );
+    let tempo = edited.editor_control("TEMPO", 0).unwrap();
+    assert_eq!(tempo.displayed(tempo.bits.unwrap()), Some(137.5));
+    assert_eq!(edited.amp_model_id(), Some(0x20_014));
+    let reset = temp.path().join("eq-reset.l6t");
+    success(cli([
+        "edit",
+        draft,
+        reset.to_str().unwrap(),
+        "--reset-eq",
+        "--confirm",
+    ]));
+    let mut expected = edited;
+    expected.reset_podxt_eq().unwrap();
+    assert_eq!(fs::read(reset).unwrap(), expected.as_bytes());
+    assert!(success(cli(["inspect", draft])).contains("Author\t\"A & B\""));
+
+    success(cli(["copy", draft, copy.to_str().unwrap()]));
+    assert_eq!(fs::read(copy).unwrap(), bytes);
+    success(cli(["export", draft, html.to_str().unwrap()]));
+    assert!(
+        fs::read_to_string(&html)
+            .unwrap()
+            .contains("Take &lt;2&gt;")
+    );
+    refusal(
+        cli(["export", draft, html.to_str().unwrap()]),
+        html.to_str().unwrap(),
+    );
+    assert_eq!(fs::read(&original).unwrap(), original_bytes);
+
+    let files = success(cli(["files", temp.path().to_str().unwrap()]));
+    assert!(files.contains("original.L6T"));
+    assert!(files.contains("draft.tone"));
+    assert!(!files.contains("list.html"));
+}
+
+#[test]
+fn collection_and_bank_commands_edit_and_manage_exact_copies() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = |name: &str| {
+        temp.path()
+            .join(name)
+            .into_os_string()
+            .into_string()
+            .unwrap()
+    };
+    let collection = path("collection.l6c");
+    let duplicated = path("duplicated.l6c");
+    let edited = path("edited.l6c");
+    let moved = path("moved.l6c");
+    let removed = path("removed.l6c");
+    let extracted = path("extracted.l6t");
+    let fixed = path("fixed.l6b");
+    let fixed_move = path("fixed-moved.l6b");
+    let open = |path: &str| PodBundleLibrary::parse(fs::read(path).unwrap()).unwrap();
+
+    success(cli(["new-collection", &collection]));
+    assert!(success(cli(["inspect", &collection])).contains("format\tFORM/L6CO"));
+    success(cli(["duplicate", &collection, &duplicated, "1:1"]));
+    let duplicate = open(&duplicated);
+    assert_eq!(duplicate.entry_count(), 2);
+    assert_eq!(
+        duplicate.tone(0, 0).unwrap().as_bytes(),
+        duplicate.tone(0, 1).unwrap().as_bytes(),
+    );
+    success(cli([
+        "edit",
+        &duplicated,
+        &edited,
+        "--entry",
+        "1:2",
+        "--name",
+        "Second",
+    ]));
+    assert!(success(cli(["inspect", &edited, "1:2"])).contains("name\t\"Second\""));
+    success(cli(["move", &edited, &moved, "1:2", "1"]));
+    assert_eq!(open(&moved).tone(0, 0).unwrap().name(), "Second");
+    success(cli(["remove", &moved, &removed, "1:2", "--confirm"]));
+    assert_eq!(open(&removed).entry_count(), 1);
+    success(cli(["extract", &removed, &extracted, "1:1"]));
+    assert_eq!(
+        fs::read(extracted).unwrap(),
+        open(&removed).tone(0, 0).unwrap().as_bytes()
+    );
+    assert_eq!(open(&collection).entry_count(), 1);
+
+    success(cli(["new-bank", &fixed]));
+    let fixed_original = fs::read(&fixed).unwrap();
+    let original = open(&fixed);
+    assert_eq!(original.bank_count(), 3);
+    assert_eq!(original.entry_count(), 299);
+    success(cli(["move", &fixed, &fixed_move, "1:1", "2"]));
+    let changed = open(&fixed_move);
+    assert_eq!(
+        changed.tone(0, 0).unwrap().as_bytes(),
+        original.tone(0, 1).unwrap().as_bytes()
+    );
+    assert_eq!(
+        changed.tone(0, 1).unwrap().as_bytes(),
+        original.tone(0, 0).unwrap().as_bytes()
+    );
+    assert_eq!(fs::read(fixed).unwrap(), fixed_original);
+}
+
+#[test]
+fn validation_confirmation_collisions_and_cancellation_leave_inputs_unchanged() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = |name: &str| {
+        temp.path()
+            .join(name)
+            .into_os_string()
+            .into_string()
+            .unwrap()
+    };
+    let tone = path("tone.l6t");
+    let collection = path("collection.l6c");
+    let missing = path("missing");
+    let output = path("must-not-exist");
+    let wrong_target = path("guitar.vwm");
+    fs::write(&wrong_target, include_bytes!("fixtures/editor-preset.vwm")).unwrap();
+    success(cli(["new-tone", &tone]));
+    success(cli(["new-collection", &collection]));
+    let original = fs::read(&tone).unwrap();
+
+    refusal(cli(["copy", &tone, &tone]), &tone);
+    refusal(cli(["copy", &wrong_target, &output]), "is not PODxt Live");
+    refusal(
+        cli(["copy", temp.path().to_str().unwrap(), &output]),
+        "regular file",
+    );
+    refusal(
+        cli(["edit", &tone, &output, "--reset-eq"]),
+        "requires --confirm",
+    );
+    refusal(
+        cli([
+            "edit", &tone, &output, "--name", "Draft", "--set", "TEMPO", "NaN",
+        ]),
+        "outside the editor domain",
+    );
+    refusal(
+        cli(["edit", &tone, &output, "--choice", "AMP_MODEL", "0x2002f"]),
+        "requires an installed pack",
+    );
+    refusal(
+        cli(["remove", &collection, &output, "1:1"]),
+        "requires --confirm",
+    );
+    refusal(
+        cli(["remove", &collection, &output, "1:1", "--confirm"]),
+        "cannot remove the last",
+    );
+    refusal(
+        cli(["extract", &collection, &output, "0:1"]),
+        "positive integers",
+    );
+    refusal(cli(["extract", &collection, &output, "1:2"]), "outside");
+    refusal(cli(["controls", &collection]), "Select a bank");
+
+    for args in [
+        vec!["new-bank", "--cancel"],
+        vec!["copy", &missing, "--cancel"],
+        vec!["edit", &missing, "--cancel", "--reset-eq"],
+        vec!["remove", &missing, "--cancel", "1:1"],
+        vec!["backup-extract", &missing, "--cancel", "1:1"],
+        vec!["export", &missing, "--cancel"],
+    ] {
+        assert_eq!(success(cli(args)), "Cancelled. No file was written.\n");
+    }
+    assert!(!fs::exists(output).unwrap());
+    assert_eq!(fs::read(tone).unwrap(), original);
+    assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 3);
+}
+
+#[test]
+fn saved_library_backup_is_verified_and_extracts_the_right_file_type() {
+    use line6_devices::{
+        backup::BackupFolder,
+        family::podxt::{BankKind, Location, backup::podxt_entry_name},
+    };
+
+    let temp = tempfile::tempdir().unwrap();
+    let mut folder = BackupFolder::create(temp.path(), "podxt").unwrap();
+    folder.record("PODxt Live library backup at 2024-01-01 00:00:00 UTC.".into());
+    folder
+        .file(
+            "identity.syx",
+            &variax_workbench::identity_stage::bridge_reply(),
+        )
+        .unwrap();
+    let payload = PodTone::new_podxt_tone("Saved tone")
+        .unwrap()
+        .to_podxt_payload()
+        .unwrap();
+    let mut dump = vec![0xf0, 0, 1, 0x0c, 3, 0x74, 0x0a];
+    dump.extend(payload);
+    dump.push(0xf7);
+    let slots = Location::all(&BankKind::ALL);
+    for slot in slots {
+        folder.file(&podxt_entry_name(slot), &dump).unwrap();
+    }
+    let directory = folder.finish(true).unwrap();
+    let backup = directory.to_str().unwrap();
+    let extract = temp.path().join("saved.l6a");
+    let output = extract.to_str().unwrap();
+    let list = success(cli(["backup-list", backup]));
+    assert_eq!(list.lines().count(), 299);
+    assert!(list.contains("Saved tone"));
+    let slot = success(cli(["backup-list", backup, "2:1"]));
+    assert_eq!(slot.lines().count(), 1);
+    assert!(slot.starts_with("2:1\t"));
+
+    success(cli(["backup-extract", backup, output, "2:1"]));
+    let saved = PodTone::parse(fs::read(&extract).unwrap()).unwrap();
+    assert_eq!(saved.container().tag(), "L6AS");
+    assert_eq!(saved.name(), "Saved tone");
+
+    let damaged = temp.path().join("damaged-backup");
+    let manifest = fs::read_to_string(directory.join("MANIFEST.sha256")).unwrap();
+    let first_slot = podxt_entry_name(Location::new(BankKind::Tones, 0).unwrap());
+    for line in manifest.lines() {
+        let (_, name) = line.split_once("  ").unwrap();
+        let destination = damaged.join(name);
+        fs::create_dir_all(destination.parent().unwrap()).unwrap();
+        let bytes = if name == first_slot {
+            b"damaged".to_vec()
+        } else {
+            fs::read(directory.join(name)).unwrap()
+        };
+        fs::write(destination, bytes).unwrap();
+    }
+    fs::write(damaged.join("MANIFEST.sha256"), manifest).unwrap();
+    refusal(
+        cli(["backup-list", damaged.to_str().unwrap()]),
+        "does not match MANIFEST.sha256",
+    );
+}

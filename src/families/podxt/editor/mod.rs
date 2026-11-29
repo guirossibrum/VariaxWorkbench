@@ -3411,19 +3411,9 @@ impl PodxtEditor {
             PodMembershipAction::Duplicate => candidate.duplicate_entry(bank, preset),
             PodMembershipAction::Remove => candidate.remove_entry(bank, preset),
             PodMembershipAction::MoveUp if preset > 0 => {
-                if folder_editable {
-                    candidate.reorder_entry(bank, preset, preset - 1)
-                } else {
-                    candidate.reorder_fixed_bank_entry(bank, preset, preset - 1)
-                }
+                candidate.move_entry(bank, preset, preset - 1)
             }
-            PodMembershipAction::MoveDown => {
-                if folder_editable {
-                    candidate.reorder_entry(bank, preset, preset + 1)
-                } else {
-                    candidate.reorder_fixed_bank_entry(bank, preset, preset + 1)
-                }
-            }
+            PodMembershipAction::MoveDown => candidate.move_entry(bank, preset, preset + 1),
             PodMembershipAction::MoveUp => return Disposition::Blocked,
         }
         .and_then(|selected| {
@@ -3479,17 +3469,7 @@ impl PodxtEditor {
     }
 
     fn open_stage_file(&mut self, path: &Path) {
-        match pod_preset::read_regular_bundle(pod_preset::path_facts(path), || {
-            let file = fs::File::open(path)?;
-            let metadata = file.metadata()?;
-            Ok((
-                pod_preset::PathFacts {
-                    regular_file: metadata.is_file(),
-                    len: metadata.len(),
-                },
-                file,
-            ))
-        }) {
+        match pod_preset::read_podxt_file(path) {
             Ok(bytes) => self.import_pod_document(bytes),
             Err(error) => self.pod_message = error.detail(),
         }
@@ -4032,7 +4012,7 @@ impl PodxtEditor {
                             .as_ref()
                             .and_then(|bundle| {
                                 let (bank, slot) = bundle.entry_location(index)?;
-                                Some(format!("{} {}", bundle.bank_name(bank)?, slot + 1))
+                                bundle.entry_label(bank, slot)
                             })
                             .unwrap_or_else(|| (index + 1).to_string());
                         Some((location, tone.name().to_owned()))

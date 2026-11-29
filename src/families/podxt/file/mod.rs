@@ -12,9 +12,7 @@ mod edit;
 mod iff_edit;
 mod library;
 mod metadata;
-#[cfg(any(feature = "podxt-table", test))]
 mod parameters;
-#[cfg(feature = "gui")]
 mod startup;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -24,8 +22,40 @@ pub use bank::*;
 pub use controls::*;
 pub use library::*;
 pub use metadata::*;
-#[cfg(any(feature = "podxt-table", test))]
 pub use parameters::*;
-#[cfg(feature = "gui")]
 pub use startup::*;
 pub use tone::*;
+
+/// Read an offline document using the same bounded input path for the editor and CLI.
+pub fn read_podxt_file(path: &Path) -> Result<Vec<u8>, ToneError> {
+    read_regular_bundle(crate::path_facts(path), || {
+        let file = std::fs::File::open(path)?;
+        let metadata = file.metadata()?;
+        Ok((
+            PathFacts {
+                regular_file: metadata.is_file(),
+                len: metadata.len(),
+            },
+            file,
+        ))
+    })
+}
+
+/// List the supported filename candidates shown by the offline Tone Locker.
+pub fn list_podxt_files(directory: &Path) -> std::io::Result<Vec<std::path::PathBuf>> {
+    let mut files: Vec<_> = std::fs::read_dir(directory)?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| {
+                    ["l6t", "tone", "l6a", "l6s", "l6f", "l6b", "l6c", "vwb"]
+                        .iter()
+                        .any(|kind| ext.eq_ignore_ascii_case(kind))
+                })
+        })
+        .collect();
+    files.sort();
+    Ok(files)
+}

@@ -296,6 +296,19 @@ impl PodBundleLibrary {
         Ok(self.flat_index(bank, to))
     }
 
+    /// Move an existing tone within a collection folder or an admitted fixed bank.
+    pub fn move_entry(&mut self, bank: usize, from: usize, to: usize) -> Result<usize, ToneError> {
+        if self.membership_editable(bank) {
+            self.reorder_entry(bank, from, to)
+        } else {
+            self.reorder_fixed_bank_entry(bank, from, to)
+        }
+    }
+
+    pub fn entry_label(&self, bank: usize, preset: usize) -> Option<String> {
+        Some(format!("{} {}", self.bank_name(bank)?, preset + 1))
+    }
+
     fn membership_order(&self, bank_index: usize) -> Result<Vec<Range<usize>>, ToneError> {
         if !self.membership_editable(bank_index) {
             return Err(ToneError::format(
