@@ -1,0 +1,2 @@
+# PODxt Live USB node, including the Variax relay, for the active local session.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0e41", ATTR{idProduct}=="4650", TAG+="uaccess"

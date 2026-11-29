@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Variax Workbench
+Comment=Edit Line 6 Variax and PODxt Live presets
+Exec=variax-workbench-gui %f
+Icon=io.github.guirossibrum.VariaxWorkbench
+Terminal=false
+Categories=AudioVideo;Audio;
+MimeType=application/x-variax-workbench;
+StartupWMClass=variax-workbench
