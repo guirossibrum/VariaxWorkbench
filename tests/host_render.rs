@@ -1,5 +1,9 @@
 //! Offline complete preset rendering with synthetic resources only.
-use std::process::Command;
+
+mod common;
+
+use common::workbench_command;
+
 fn resources(dir: &std::path::Path) -> std::path::PathBuf {
     let mut entries = String::new();
     for (i, (id, bytes)) in [
@@ -46,7 +50,7 @@ fn complete_file_render_matches_original_java_native_and_refuses_overwrite() {
     .unwrap();
     let output = dir.path().join("rendered.bin");
     let run = || {
-        Command::new(env!("CARGO_BIN_EXE_variax-workbench"))
+        workbench_command!("variax-workbench", dir.path().join("app-data"))
             .arg("render-preset")
             .arg(&preset)
             .arg(&manifest)
@@ -77,7 +81,7 @@ fn invalid_preset_or_missing_resources_create_no_output() {
         include_bytes!("fixtures/synthetic-host-preset.vwm").as_slice(),
     ] {
         std::fs::write(&preset, bytes).unwrap();
-        let result = Command::new(env!("CARGO_BIN_EXE_variax-workbench"))
+        let result = workbench_command!("variax-workbench", dir.path().join("app-data"))
             .arg("render-preset")
             .arg(&preset)
             .arg(&manifest)

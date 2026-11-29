@@ -1,9 +1,7 @@
-use std::{
-    ffi::OsStr,
-    fs,
-    path::Path,
-    process::{Command, Output},
-};
+mod common;
+
+use common::workbench_command;
+use std::{ffi::OsStr, fs, path::Path, process::Output};
 
 // Exercise the in-memory session handoff in the CLI's integration harness.
 #[path = "../src/cli/mod.rs"]
@@ -20,7 +18,8 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    Command::new(env!("CARGO_BIN_EXE_variax-workbench"))
+    let data = tempfile::tempdir().unwrap();
+    workbench_command!("variax-workbench", data.path())
         .args(args)
         .output()
         .unwrap()
@@ -93,10 +92,8 @@ fn append_form_chunk(bytes: &mut Vec<u8>, raw_chunk: &[u8]) {
 #[test]
 fn gui_log_default_reports_the_compiled_level_without_creating_session_data() {
     let data = tempfile::tempdir().unwrap();
-    let workbench = env!("CARGO_BIN_EXE_variax-workbench-gui");
-    let output = Command::new(workbench)
+    let output = workbench_command!("variax-workbench-gui", data.path())
         .arg("--log-default-level")
-        .env("VARIAX_WORKBENCH_DATA_DIR", data.path())
         .output()
         .unwrap();
     assert_eq!(
@@ -146,8 +143,9 @@ fn structured_help_describes_offline_commands_and_build_capabilities() {
 fn gui_dispatch_preserves_launcher_help_version_and_argument_errors() {
     #[cfg(feature = "gui")]
     {
+        let data = tempfile::tempdir().unwrap();
         let direct_gui = |arg| {
-            Command::new(env!("CARGO_BIN_EXE_variax-workbench-gui"))
+            workbench_command!("variax-workbench-gui", data.path())
                 .arg(arg)
                 .output()
                 .unwrap()
@@ -478,9 +476,8 @@ fn offline_capability_help_shows_shared_profiles_without_selecting_a_device() {
 #[test]
 fn diagnostics_reports_the_compiled_default_without_starting_a_session() {
     let data = tempfile::tempdir().unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_variax-workbench"))
+    let output = workbench_command!("variax-workbench", data.path())
         .args(["diagnostics", "log-default-level"])
-        .env("VARIAX_WORKBENCH_DATA_DIR", data.path())
         .output()
         .unwrap();
     assert_eq!(
@@ -687,11 +684,7 @@ fn live_edit_help_and_local_decisions_dispatch_without_device_access() {
     assert!(help.contains("--yes --confirm"));
 
     let data = tempfile::tempdir().unwrap();
-    let command = || {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_variax-workbench"));
-        command.env("VARIAX_WORKBENCH_DATA_DIR", data.path());
-        command
-    };
+    let command = || workbench_command!("variax-workbench", data.path());
     failure(
         command()
             .args(["device", "try-current-tone", "--yes"])

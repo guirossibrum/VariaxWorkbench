@@ -1,4 +1,7 @@
-use std::{fs, path::PathBuf, process::Command};
+mod common;
+
+use common::workbench_command;
+use std::{fs, path::PathBuf};
 
 use variax_workbench::{
     bundle::BundleFile,
@@ -50,7 +53,7 @@ impl Fixture {
     }
 
     fn run(&self, args: &[&str]) -> std::process::Output {
-        Command::new(env!("CARGO_BIN_EXE_variax-workbench"))
+        workbench_command!("variax-workbench", self.0.path().join("app-data"))
             .args(args)
             .current_dir(self.0.path())
             .output()

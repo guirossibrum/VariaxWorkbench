@@ -1,3 +1,6 @@
+mod common;
+
+use common::workbench_command;
 use std::{
     fs,
     io::Write,
@@ -10,14 +13,14 @@ use variax_workbench::recording::{FEED_FRAMES, aiff, parse_wav, sidecar_path, wr
 
 const SYNTHETIC_TAKE: &str = "route 2\nclock 44100\ninput synthetic\nstart\nfeed\nstop\n";
 
-fn cli(args: &[&str]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_variax-workbench"));
+fn cli(root: &Path, args: &[&str]) -> Command {
+    let mut command = workbench_command!("variax-workbench", root.join("app-data"));
     command.args(args);
     command
 }
 
 fn session(directory: &Path, script: &str) -> Output {
-    let mut child = cli(&["recording", "session"])
+    let mut child = cli(directory, &["recording", "session"])
         .current_dir(directory)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -189,12 +192,13 @@ fn eof_with_even_an_empty_armed_take_fails_without_writing() {
 
 #[test]
 fn help_and_inventory_point_to_the_session_and_plan_reports_stay_offline() {
-    let help = cli(&["recording", "--help"]).output().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let help = cli(dir.path(), &["recording", "--help"]).output().unwrap();
     assert!(help.status.success());
     assert!(stdout(&help).contains("variax-workbench recording session"));
     assert!(stdout(&help).contains("save wav|aiff NEW_PATH"));
 
-    let coverage = cli(&["coverage"]).output().unwrap();
+    let coverage = cli(dir.path(), &["coverage"]).output().unwrap();
     assert!(coverage.status.success());
     let rows: Vec<_> = stdout(&coverage)
         .lines()
@@ -203,7 +207,6 @@ fn help_and_inventory_point_to_the_session_and_plan_reports_stay_offline() {
     assert_eq!(rows.len(), 16);
     assert!(rows.iter().all(|row| row.contains("`recording session`")));
 
-    let dir = tempfile::tempdir().unwrap();
     let plan = session(dir.path(), "route 3\nplan\nstatus\nquit\n");
     assert!(stdout(&plan).contains("mode 3"));
     assert!(stdout(&plan).contains("Idle. Device capture is locked."));

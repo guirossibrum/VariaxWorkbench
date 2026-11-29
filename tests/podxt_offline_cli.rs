@@ -1,8 +1,7 @@
-use std::{
-    ffi::OsStr,
-    fs,
-    process::{Command, Output},
-};
+mod common;
+
+use common::workbench_command;
+use std::{ffi::OsStr, fs, process::Output};
 use variax_workbench::pod_preset::{PodBundleLibrary, PodMetadata, PodTone};
 
 fn cli<I, S>(args: I) -> Output
@@ -10,7 +9,8 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    Command::new(env!("CARGO_BIN_EXE_variax-workbench"))
+    let data = tempfile::tempdir().unwrap();
+    workbench_command!("variax-workbench", data.path())
         .arg("podxt")
         .args(args)
         .output()
