@@ -1,4 +1,6 @@
 use super::*;
+
+mod recall;
 use crate::{
     cli_actions::{Unit, UnitSelectionError, resolve_unit},
     firmware_notice::FirmwareNotice,
@@ -133,21 +135,7 @@ fn verify_on(
     let mut log = Quiet;
     let mut session = Session::new(link, &IdentityOnly, &mut log);
     let result = if profile == ProductProfile::PodxtLive {
-        let check = || {
-            if stopping() {
-                Err(variax::IDENTITY_CANCELLED.into())
-            } else {
-                Ok(())
-            }
-        };
-        #[cfg(target_os = "macos")]
-        {
-            line6_devices::family::podxt::discover_unique_identity(&mut session, check)
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            crate::identity_stage::podxt::identify_linux(&mut session, check).map(Some)
-        }
+        verify_podxt(&mut session, stopping)
     } else {
         let delay = cfg!(target_os = "macos").then_some(std::time::Duration::from_secs(2));
         variax::identify_if_present_cancellable(&mut session, delay, stopping)
@@ -159,6 +147,23 @@ fn verify_on(
         Ok(None) => Err(incomplete("No complete identity reply arrived.")),
         Err(error) => Err(incomplete(error)),
     }
+}
+
+fn verify_podxt<L: Link>(
+    session: &mut Session<L>,
+    stopping: &dyn Fn() -> bool,
+) -> Result<Option<Identity>, String> {
+    let check = || {
+        if stopping() {
+            Err(variax::IDENTITY_CANCELLED.into())
+        } else {
+            Ok(())
+        }
+    };
+    #[cfg(target_os = "macos")]
+    return line6_devices::family::podxt::discover_unique_identity(session, check);
+    #[cfg(not(target_os = "macos"))]
+    crate::identity_stage::podxt::identify_linux(session, check).map(Some)
 }
 
 fn incomplete(detail: impl Into<String>) -> Failure {
@@ -237,6 +242,9 @@ pub(super) fn run<B: Backend>(
     inventory: impl FnOnce() -> Result<Vec<Bridge>, String>,
     backend: &B,
 ) -> Report {
+    if let Action::Recall(target) = request.action {
+        return recall::run(request, target, trace, inventory, backend);
+    }
     let stage = if request.action == Action::ReadCurrent {
         crate::device_probe::Stage::SettingsRead
     } else {

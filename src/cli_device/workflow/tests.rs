@@ -1,4 +1,6 @@
 use super::*;
+
+mod recall;
 use WorkbenchCommand as W;
 use line6_devices::{
     family::podxt,
@@ -17,6 +19,7 @@ struct Fake {
     cancelled: Cell<bool>,
     refused: bool,
     unverified_pod: bool,
+    recall: Option<recall::Scenario>,
     unverified_guitar: bool,
     release_fails: Option<ProductProfile>,
     #[cfg(feature = "usb")]
@@ -51,6 +54,13 @@ impl Link for Script<'_> {
         let (expected, reply) = self.steps.pop_front().expect("unexpected device request");
         assert_eq!(bytes, expected);
         self.queued = reply;
+        if self
+            .fake
+            .recall
+            .is_some_and(|scenario| scenario.cancel_on(bytes))
+        {
+            self.fake.cancelled.set(true);
+        }
         #[cfg(feature = "usb")]
         if self.fake.session_off_fails && bytes == variax::VariaxRequest::SessionOff.bytes() {
             return Err("Fake session off write failed.".into());
@@ -107,10 +117,12 @@ impl Backend for Fake {
             if self.unverified_pod {
                 identity[15] = 2;
             }
-            (
-                Path::PodxtMidi,
-                vec![(podxt::PodxtRequest::Identity.bytes(), Some(identity))],
-            )
+            let steps = if let Some(scenario) = self.recall {
+                scenario.steps(identity)
+            } else {
+                vec![(podxt::PodxtRequest::Identity.bytes(), Some(identity))]
+            };
+            (Path::PodxtMidi, steps)
         } else {
             let mut identity = crate::identity_stage::guitar_reply();
             if self.unverified_guitar {
@@ -463,6 +475,11 @@ fn parser_rejects_bad_or_duplicate_selectors_before_workflow() {
         (W::DeviceStatus, &["podxt", "variax"]),
         (W::DeviceStatus, &["--json", "--json"]),
         (W::DeviceReadCurrent, &["podxt", "--yes"]),
+        (W::DeviceRecall, &["podxt"]),
+        (W::DeviceRecall, &["variax", "1A"]),
+        (W::DeviceRecall, &["podxt", "33A"]),
+        (W::DeviceRecall, &["podxt", "é"]),
+        (W::DeviceRecall, &["podxt", "1A", "--confirm", "--confirm"]),
     ] {
         assert!(
             parse(

@@ -102,6 +102,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 W::RigCheckPractice => rig_check::print_practice_help(),
                 W::VariaxEdit => variax::print_help(),
                 _ if spec.section == Section::Hd500x => hd500x::print_help(),
+                W::DeviceRecall => variax_workbench::cli_device::print_recall_help(),
                 W::DeviceStatus | W::DeviceReadCurrent => {
                     variax_workbench::cli_device::print_help_notes();
                 }
@@ -164,7 +165,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 | W::PodxtBackupExtract,
                 _,
             ) => podxt::run(command, values),
-            (W::DeviceList | W::DeviceStatus | W::DeviceReadCurrent, _) => {
+            (W::DeviceList | W::DeviceStatus | W::DeviceReadCurrent | W::DeviceRecall, _) => {
                 variax_workbench::cli_device::run(command, values)
             }
             (W::DeviceCapabilities, []) => print_device_capabilities(None),

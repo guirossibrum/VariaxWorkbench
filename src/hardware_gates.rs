@@ -98,6 +98,28 @@ pub fn run_if_unlocked<T>(
     run_unless_locked(is_locked(gate), gate, operation)
 }
 
+/// Admission shared by the Workbench Live channel switch and the device CLI.
+pub fn run_podxt_recall<T>(run: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    run_if_unlocked(Gate::CurrentSettingsRead, || {
+        run_if_unlocked(Gate::DeviceCheckChannel, || {
+            run_if_unlocked(Gate::FullBackupRead, run)
+        })
+    })
+}
+
+/// Family operations admitted for Workbench Live channel recall.
+pub fn podxt_recall_allows(operation: line6_devices::gate::Operation) -> bool {
+    use line6_devices::gate::Operation::*;
+    match operation {
+        PodxtIdentity | PodxtRead | PodxtGlobalRead | PodxtPackQuery => {
+            !is_locked(Gate::CurrentSettingsRead)
+        }
+        PodxtLibraryRead => !is_locked(Gate::FullBackupRead),
+        PodxtChannelSwitch => !is_locked(Gate::DeviceCheckChannel),
+        _ => false,
+    }
+}
+
 fn run_unless_locked<T>(
     locked: bool,
     gate: Gate,

@@ -336,9 +336,28 @@ Preserve draft vs. live intent, read-back, cancellation and restoration rules.
 
 ### Recall
 
-Add confirmed PODxt channel recall and verified outcome first. Keep Variax
-stored recall and linked model recall in their own children using their
-existing checks and verified return behavior.
+[#354](https://github.com/guirossibrum/VariaxWorkbench/issues/354) adds
+confirmed saved-channel recall for PODxt Live firmware 3.01 in supported USB
+builds.
+
+```sh
+variax-workbench device recall podxt 5B --yes --confirm --json
+```
+
+Use `--unit ID` from `device list` when multiple PODxt units match. The
+native route still has to admit the attachment. `--yes` allows device access
+and `--confirm` authorizes selecting the named channel. Both are required.
+The command refuses unsaved playing-tone edits before Program Change. It
+reports the verified channel, tone name and the linked Variax setting in
+the PODxt tone after checked release. The setting describes what the tone
+can recall. Physical guitar state requires its own read. Ctrl+C requests a
+stop and checked release. After an incomplete or interrupted switch, check
+the playing channel before trying again.
+
+The first physical run awaits the owner. GUI discard confirmation and
+Tone Locker review, Variax stored recall, and direct linked-model recall
+remain tracked under [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316)
+for separate follow-ups.
 
 ### Stores
 
