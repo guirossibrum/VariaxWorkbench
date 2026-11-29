@@ -189,14 +189,21 @@ impl Worker {
             .name("rig-identity".into())
             .spawn(move || {
                 diagnostics::started(&worker_trace, &worker_job);
-                worker_trace.observe_device(|| {
-                    identify(
-                        &worker_job,
-                        &worker_cancel,
-                        &worker_trace,
-                        worker_guitar.as_ref(),
-                    )
-                })
+                diagnostics::timed_check(
+                    &worker_trace,
+                    &worker_job,
+                    || worker_cancel.load(Ordering::Acquire),
+                    || {
+                        worker_trace.observe_device(|| {
+                            identify(
+                                &worker_job,
+                                &worker_cancel,
+                                &worker_trace,
+                                worker_guitar.as_ref(),
+                            )
+                        })
+                    },
+                )
             })
             .inspect_err(|_| {
                 use variax_workbench::session_log::{ConnectionOutcome, ConnectionReason};

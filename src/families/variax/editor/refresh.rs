@@ -1057,6 +1057,7 @@ fn read_on_companion(
         Some(&attachment.key),
         Operation::Sweep,
         Arc::clone(stop),
+        Some(trace.clone()),
         move |rig, _, cancelled| {
             trace.observe_device(|| {
                 if let Some(acquired) = acquired {

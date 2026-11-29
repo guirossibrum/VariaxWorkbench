@@ -2496,6 +2496,10 @@ fn paired_startup_defers_the_variax_sweep_and_follow_until_pod_checked_release()
         records[guitar_started]["route"],
         "linux_variax_via_podxt_usb"
     );
+    assert_eq!(
+        records[waiting]["operation"],
+        records[guitar_started]["operation"]
+    );
     assert!(!records.iter().any(|record| {
         ["failed", "cancelled"]
             .iter()
@@ -3386,8 +3390,9 @@ fn manual_guitar_retry_waits_for_a_timed_checks_checked_release() {
             .submit(
                 &parent,
                 None,
-                Mode::TimedCheck,
+                Mode::TimedCheck(variax_workbench::session_log::TimedCheckPurpose::VariaxIdentity),
                 Arc::default(),
+                Some(trace.clone()),
                 move |_, _, stop| {
                     trace.observe_device(|| {
                         let result: Result<(), String> = observe_boundary(
@@ -3427,6 +3432,13 @@ fn manual_guitar_retry_waits_for_a_timed_checks_checked_release() {
         ));
         assert!(!has_label(&queued.shapes, "Sync failed"));
         assert!(companion.fixture_sweeps().is_empty());
+        while !companion.fixture_has_queued_sweep() {
+            assert!(
+                Instant::now() < deadline,
+                "Retry did not enter the interface queue"
+            );
+            std::thread::yield_now();
+        }
 
         allow_release.send(()).unwrap();
         timed.recv_timeout(WAIT).unwrap();
@@ -3449,14 +3461,33 @@ fn manual_guitar_retry_waits_for_a_timed_checks_checked_release() {
             record["action"]["id"] == "retry_download" && record["disposition"] == "queued"
         })
         .unwrap();
+    let (waiting, sweep) = records
+        .iter()
+        .enumerate()
+        .find(|(_, record)| {
+            record["category"] == "route_use"
+                && record["resource"] == "native_link"
+                && record["state"] == "waiting"
+                && record["holder_operation"] == trace_id
+        })
+        .unwrap();
     let release = records
         .iter()
         .position(|record| {
             record["operation"] == trace_id
-                && record["observation"]["boundary"] == "UsbDriverAttach"
-                && record["observation"]["outcome"] == "Succeeded"
+                && record["category"] == "route_use"
+                && record["state"] == "released"
         })
         .unwrap();
+    let acquired = records
+        .iter()
+        .position(|record| {
+            record["operation"] == sweep["operation"]
+                && record["category"] == "route_use"
+                && record["state"] == "acquired"
+        })
+        .unwrap();
+    assert!(retry < waiting && waiting < release && release < acquired);
     let identity = records
         .iter()
         .position(|record| {
@@ -3464,7 +3495,14 @@ fn manual_guitar_retry_waits_for_a_timed_checks_checked_release() {
                 && record["observation"]["outcome"] == "Sent"
         })
         .unwrap();
-    assert!(retry < release && release < identity);
+    assert!(acquired < identity);
+    assert!(
+        records[identity..]
+            .iter()
+            .any(|record| record["category"] == "connection_card"
+                && record["operation"] == sweep["operation"]
+                && record["status"] == "sync_complete")
+    );
     assert!(
         records[identity..]
             .iter()
@@ -3552,6 +3590,23 @@ fn verified_binding_does_not_replace_guitar_proof_lost_by_follow() {
 
     drop(guard);
     let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let timed: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|record: &serde_json::Value| record["category"] == "timed_check")
+        .collect();
+    assert_eq!(timed.len(), 4);
+    for (records, purpose) in timed
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .zip(["attachment_presence", "variax_identity"])
+    {
+        assert!(records.iter().all(|record| record["purpose"] == purpose));
+        assert_eq!(records[0]["outcome"], "started");
+        assert_eq!(records[1]["outcome"], "verified");
+        assert_eq!(records[0]["operation"], records[1]["operation"]);
+    }
     let records = connection_records(&text);
     let binding = records
         .iter()

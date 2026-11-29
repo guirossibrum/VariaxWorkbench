@@ -1558,6 +1558,7 @@ impl DetectionService {
             bridge.trace_cause = None;
         }
         diagnostics::started(&trace, &job);
+        let outcome = diagnostics::timed_check(&trace, &job, || false, || outcome);
         let guitar = (job.kind == JobKind::Initial).then(|| trace.child(Endpoint::Variax));
         self.apply_outcome_traced(job, outcome, now, &trace, guitar.as_ref());
     }
@@ -2077,39 +2078,40 @@ impl DetectionService {
         let cause = cause.cloned();
         let worker_trace = trace.clone();
         let trace_job = job.clone();
-        let timed = kind.is_linux_poll() && key.registry_id.is_none();
-        let operation = if timed {
-            Operation::TimedCheck
-        } else {
-            Operation::Identity
-        };
+        let timed = diagnostics::timed_purpose(&job);
+        let operation = timed.map_or(Operation::Identity, Operation::TimedCheck);
         let submitted = bridge.companion.submit(
             &key,
             None,
             operation,
             Arc::default(),
+            Some(trace.clone()),
             move |rig, stop, cancelled| {
                 VerificationCause::record_presence(cause.as_ref(), &worker_trace, &trace_job);
                 diagnostics::started(&worker_trace, &trace_job);
-                let outcome = worker_trace.observe_device(|| {
-                    #[cfg(all(target_os = "linux", not(test)))]
-                    let outcome = identity::identify_borrowed(rig, &operation_job, stop, cancelled);
-                    #[cfg(all(target_os = "macos", not(test)))]
-                    let outcome = {
-                        let _ = stop;
-                        identity::identify_borrowed(rig, &operation_job, cancelled)
-                    };
-                    #[cfg(test)]
-                    let outcome = {
-                        let _ = (rig, stop);
-                        if cancelled() {
-                            Outcome::Deferred
-                        } else {
-                            simulated
-                        }
-                    };
-                    outcome
-                });
+                let outcome =
+                    diagnostics::timed_check(&worker_trace, &trace_job, cancelled, || {
+                        worker_trace.observe_device(|| {
+                            #[cfg(all(target_os = "linux", not(test)))]
+                            let outcome =
+                                identity::identify_borrowed(rig, &operation_job, stop, cancelled);
+                            #[cfg(all(target_os = "macos", not(test)))]
+                            let outcome = {
+                                let _ = stop;
+                                identity::identify_borrowed(rig, &operation_job, cancelled)
+                            };
+                            #[cfg(test)]
+                            let outcome = {
+                                let _ = (rig, stop);
+                                if cancelled() {
+                                    Outcome::Deferred
+                                } else {
+                                    simulated
+                                }
+                            };
+                            outcome
+                        })
+                    });
                 if matches!(
                     &outcome,
                     Outcome::Finished {
@@ -2149,7 +2151,7 @@ impl DetectionService {
                 bridge.trace_cause = None;
                 bridge.companion_identity = Some((job, trace, result));
             }
-            Ok(None) if timed => {
+            Ok(None) if timed.is_some() => {
                 diagnostics::reason(
                     &trace,
                     &job,

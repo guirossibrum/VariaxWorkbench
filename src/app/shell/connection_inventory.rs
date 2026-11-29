@@ -10,6 +10,7 @@ use std::{
 };
 use variax_workbench::session_log::{
     ConnectionOutcome, ConnectionReason, ConnectionRoute, ConnectionStage, Operation,
+    RouteResource, RouteUse,
 };
 use variax_workbench::ui::connections::{
     Action, Attachment, Connections, Device, Read, Verification,
@@ -27,7 +28,14 @@ struct Row {
     sync: Sync,
     trace: Option<Operation>,
     attempts: u32,
-    waiting_for_podxt: bool,
+    podxt_wait: Option<PodxtWait>,
+    interrupted: Option<Operation>,
+    cancelled_by_user: bool,
+}
+
+enum PodxtWait {
+    Waiting(Instant),
+    Admitted,
 }
 
 #[derive(Default)]
@@ -161,6 +169,19 @@ impl Workbench {
             }))
             .cloned()
             .collect();
+        let podxt_holders: BTreeMap<_, _> = self
+            .connection_inventory
+            .rows
+            .values()
+            .filter_map(|row| {
+                let key = row.current.as_ref()?;
+                if key.family_id == "podxt" && matches!(row.sync, Sync::Running(_)) {
+                    Some((key.clone(), row.trace.clone()?))
+                } else {
+                    None
+                }
+            })
+            .collect();
         let paired_relay = self
             .detection
             .as_ref()
@@ -203,7 +224,11 @@ impl Workbench {
                 if let Sync::Running(read) = row.sync {
                     self.connections
                         .finished(read, Err("The device tab was closed.".into()));
-                    row.record_sync(ConnectionOutcome::Cancelled);
+                    row.record_sync_reason(
+                        ConnectionOutcome::Cancelled,
+                        ConnectionReason::StaleAttempt,
+                    );
+                    row.finish_podxt_wait(ConnectionReason::StaleAttempt);
                     row.trace = None;
                     row.sync = Sync::Settled;
                 }
@@ -233,7 +258,7 @@ impl Workbench {
                 if verified && matches!(update, SyncUpdate::Finished(Ok(()))) {
                     entry.remember_connection_library();
                 }
-                row.apply_update(&mut self.connections, read, update, ctx);
+                row.apply_update(&mut self.connections, read, update, verified, ctx);
                 continue;
             }
             if !verified {
@@ -274,6 +299,8 @@ impl Workbench {
                     );
                 }
                 self.connections.library_restored(row.attachment);
+                row.finish_podxt_wait(ConnectionReason::NoOffer);
+                row.trace = None;
                 row.sync = Sync::Settled;
                 continue;
             }
@@ -292,21 +319,34 @@ impl Workbench {
                 None
             };
             if let Some(resource) = waiting_for {
-                if resource == PODXT_SYNC_RESOURCE && linux_relay(key) && !row.waiting_for_podxt {
-                    trace_root.child(endpoint(key.family_id)).connection_reason(
-                        diagnostics::route(&key.attachment, endpoint(key.family_id)),
+                if resource == PODXT_SYNC_RESOURCE && linux_relay(key) && row.podxt_wait.is_none() {
+                    let trace = trace_root.child(endpoint(key.family_id));
+                    let route = diagnostics::route(&key.attachment, endpoint(key.family_id));
+                    let holder = key
+                        .podxt_upstream()
+                        .and_then(|parent| podxt_holders.get(&parent));
+                    trace.route_use(
+                        route,
+                        RouteResource::LibraryDownload,
+                        RouteUse::Waiting {
+                            reason: ConnectionReason::RouteBusy,
+                        },
+                        holder,
+                    );
+                    trace.connection_reason(
+                        route,
                         ConnectionStage::Preflight,
                         ConnectionOutcome::Busy,
                         ConnectionReason::RouteBusy,
                     );
-                    row.waiting_for_podxt = true;
+                    row.trace = Some(trace);
+                    row.podxt_wait = Some(PodxtWait::Waiting(Instant::now()));
                 }
                 self.connections
                     .waiting_for_resource(row.attachment, resource);
                 ctx.request_repaint_after(std::time::Duration::from_millis(60));
                 continue;
             }
-            row.waiting_for_podxt = false;
             let admission = entry.editor.connection_sync_admission(
                 row.startup || row.auto_variax || matches!(row.sync, Sync::Approved),
             );
@@ -318,6 +358,8 @@ impl Workbench {
                         self.connections.library_restored(row.attachment);
                     }
                     entry.remember_connection_library();
+                    row.finish_podxt_wait(ConnectionReason::NoOffer);
+                    row.trace = None;
                     row.sync = Sync::Settled;
                 }
                 SyncAdmission::Busy => {
@@ -331,20 +373,36 @@ impl Workbench {
                 SyncAdmission::Blocked(reason) => {
                     self.connections
                         .fail_to_start(row.attachment, reason.into());
+                    row.trace
+                        .get_or_insert_with(|| trace_root.child(endpoint(key.family_id)));
+                    row.record_sync_reason(
+                        ConnectionOutcome::Failed,
+                        ConnectionReason::PublishRefused,
+                    );
+                    row.finish_podxt_wait(ConnectionReason::PublishRefused);
+                    row.trace = None;
                     row.sync = Sync::Settled;
                 }
                 SyncAdmission::Unavailable(reason) => {
                     self.connections.skip(row.attachment, reason);
+                    row.finish_podxt_wait(ConnectionReason::NoOffer);
+                    row.trace = None;
                     row.sync = Sync::Settled;
                 }
                 SyncAdmission::Ready(total) => {
                     if let Some(read) = self.connections.started(row.attachment, total) {
-                        let trace = trace_root.child(endpoint(key.family_id));
+                        let trace = row
+                            .trace
+                            .take()
+                            .unwrap_or_else(|| trace_root.child(endpoint(key.family_id)));
+                        self.connections.observe_sync_status(read, &trace);
+                        row.cancelled_by_user = false;
                         row.attempts = row.attempts.saturating_add(1);
                         row.trace = Some(trace.clone());
                         row.record_sync(ConnectionOutcome::Started);
                         match entry.editor.start_connection_sync(ctx, &trace) {
                             Ok(()) => {
+                                row.admit_podxt_wait();
                                 self.connections.waiting_for_rig(read, PODXT_SYNC_RESOURCE);
                                 row.sync = Sync::Running(read);
                                 ctx.request_repaint();
@@ -353,6 +411,7 @@ impl Workbench {
                                 &mut self.connections,
                                 read,
                                 SyncUpdate::Finished(Err(error)),
+                                verified,
                                 ctx,
                             ),
                         }
@@ -401,8 +460,14 @@ impl Workbench {
                     }
                     self.connections
                         .skip(row.attachment, "Startup download skipped");
-                    row.record_sync(ConnectionOutcome::Cancelled);
+                    row.record_sync_reason(
+                        ConnectionOutcome::Cancelled,
+                        ConnectionReason::UserCancelled,
+                    );
+                    row.finish_podxt_wait(ConnectionReason::UserCancelled);
                     row.trace = None;
+                    row.interrupted = None;
+                    row.cancelled_by_user = false;
                     row.sync = Sync::Skipped;
                 }
                 Sync::Settled | Sync::Skipped => {}
@@ -457,6 +522,9 @@ impl Workbench {
                     || row.startup && matches!(row.sync, Sync::Pending | Sync::RetryAt(_)) =>
             {
                 self.connections.skip(attachment, "Download skipped");
+                row.finish_podxt_wait(ConnectionReason::UserCancelled);
+                row.trace = None;
+                row.interrupted = None;
                 row.sync = Sync::Skipped;
                 Disposition::Cancelled
             }
@@ -480,6 +548,7 @@ impl Workbench {
                         entry.device.as_ref().map(|device| &device.device.key)
                             == row.current.as_ref()
                     }) {
+                        row.cancelled_by_user = true;
                         entry.editor.cancel_connection_sync();
                         Disposition::Cancelled
                     } else {
@@ -487,6 +556,13 @@ impl Workbench {
                     }
                 }
                 Sync::Pending | Sync::Approved | Sync::RetryAt(_) => {
+                    row.record_sync_reason(
+                        ConnectionOutcome::Cancelled,
+                        ConnectionReason::UserCancelled,
+                    );
+                    row.finish_podxt_wait(ConnectionReason::UserCancelled);
+                    row.trace = None;
+                    row.interrupted = None;
                     self.connections
                         .fail_to_start(attachment, "Download cancelled.".into());
                     row.sync = Sync::Settled;
@@ -514,13 +590,61 @@ impl Row {
         }
     }
 
+    fn record_sync_reason(&self, outcome: ConnectionOutcome, reason: ConnectionReason) {
+        if let (Some(trace), Some(key)) = (&self.trace, &self.current) {
+            trace.connection_reason(
+                diagnostics::route(&key.attachment, endpoint(key.family_id)),
+                ConnectionStage::Sweep,
+                outcome,
+                reason,
+            );
+        }
+    }
+
+    fn admit_podxt_wait(&mut self) {
+        if let (Some(PodxtWait::Waiting(started)), Some(trace), Some(key)) =
+            (&self.podxt_wait, &self.trace, &self.current)
+        {
+            trace.route_use(
+                diagnostics::route(&key.attachment, endpoint(key.family_id)),
+                RouteResource::LibraryDownload,
+                RouteUse::acquired(started.elapsed()),
+                None,
+            );
+            self.podxt_wait = Some(PodxtWait::Admitted);
+        }
+    }
+
+    fn finish_podxt_wait(&mut self, reason: ConnectionReason) {
+        if let (Some(wait), Some(trace), Some(key)) =
+            (self.podxt_wait.take(), &self.trace, &self.current)
+        {
+            let transition = match wait {
+                PodxtWait::Waiting(started) => RouteUse::not_acquired(reason, started.elapsed()),
+                PodxtWait::Admitted => RouteUse::Released,
+            };
+            trace.route_use(
+                diagnostics::route(&key.attachment, endpoint(key.family_id)),
+                RouteResource::LibraryDownload,
+                transition,
+                None,
+            );
+        }
+    }
+
     fn apply_update(
         &mut self,
         connections: &mut Connections,
         read: Read,
         update: SyncUpdate,
+        verified: bool,
         ctx: &egui::Context,
     ) {
+        let update = if self.cancelled_by_user && matches!(update, SyncUpdate::Retry(_)) {
+            SyncUpdate::Finished(Err("Download cancelled.".into()))
+        } else {
+            update
+        };
         match update {
             SyncUpdate::WaitingForRig => connections.waiting_for_rig(read, PODXT_SYNC_RESOURCE),
             SyncUpdate::Reading(count) => connections.progress(read, count),
@@ -540,7 +664,7 @@ impl Row {
                     ),
                     SyncRetry::RouteBusy => (ConnectionOutcome::Busy, ConnectionReason::RouteBusy),
                     SyncRetry::VerificationInterrupted => (
-                        ConnectionOutcome::Unverified,
+                        ConnectionOutcome::Interrupted,
                         ConnectionReason::VerificationLost,
                     ),
                 };
@@ -555,29 +679,68 @@ impl Row {
                         VARIAX_RETRY_DELAY,
                     );
                 }
+                if matches!(reason, SyncRetry::VerificationInterrupted)
+                    && self.interrupted.is_none()
+                {
+                    self.interrupted = self.trace.clone();
+                }
+                self.finish_podxt_wait(reason_for_log);
                 self.trace = None;
                 connections.retrying(read, reason.reason());
                 self.sync = Sync::RetryAt(Instant::now() + VARIAX_RETRY_DELAY);
                 ctx.request_repaint_after(VARIAX_RETRY_DELAY);
             }
             SyncUpdate::Retry(reason) => {
-                self.record_sync(ConnectionOutcome::Failed);
+                self.record_sync_reason(
+                    ConnectionOutcome::Failed,
+                    ConnectionReason::TransportFailed,
+                );
+                self.finish_podxt_wait(ConnectionReason::TransportFailed);
                 self.trace = None;
                 connections.finished(read, Err(reason.reason().into()));
                 self.sync = Sync::Settled;
             }
             SyncUpdate::Finished(result) => {
-                if self
-                    .current
-                    .as_ref()
-                    .is_some_and(|key| key.family_id != "variax")
-                {
-                    self.record_sync(if result.is_ok() {
-                        ConnectionOutcome::FreshLibrary
-                    } else {
-                        ConnectionOutcome::Failed
-                    });
+                let cancelled = std::mem::take(&mut self.cancelled_by_user);
+                if cancelled {
+                    self.interrupted = None;
                 }
+                let reason = if cancelled {
+                    ConnectionReason::UserCancelled
+                } else {
+                    ConnectionReason::TransferFailed
+                };
+                if result.is_ok() {
+                    if self
+                        .current
+                        .as_ref()
+                        .is_some_and(|key| key.family_id != "variax")
+                    {
+                        self.record_sync(ConnectionOutcome::FreshLibrary);
+                    }
+                    if let (Some(interrupted), Some(trace), Some(key)) =
+                        (self.interrupted.take(), &self.trace, &self.current)
+                    {
+                        trace.connection_recovered(
+                            diagnostics::route(&key.attachment, endpoint(key.family_id)),
+                            ConnectionStage::Sweep,
+                            &interrupted,
+                        );
+                    }
+                } else {
+                    let (outcome, reason) = if cancelled {
+                        (ConnectionOutcome::Cancelled, reason)
+                    } else if verified {
+                        (ConnectionOutcome::Failed, reason)
+                    } else {
+                        (
+                            ConnectionOutcome::Interrupted,
+                            ConnectionReason::VerificationLost,
+                        )
+                    };
+                    self.record_sync_reason(outcome, reason);
+                }
+                self.finish_podxt_wait(reason);
                 self.trace = None;
                 connections.finished(read, result);
                 self.sync = Sync::Settled;
@@ -617,8 +780,14 @@ impl ConnectionInventory {
                 .is_some_and(|key| !devices.contains_key(key))
             {
                 connections.disconnected(row.attachment);
-                row.record_sync(ConnectionOutcome::Cancelled);
+                row.record_sync_reason(
+                    ConnectionOutcome::Cancelled,
+                    ConnectionReason::ObservedDetach,
+                );
+                row.finish_podxt_wait(ConnectionReason::ObservedDetach);
                 row.trace = None;
+                row.interrupted = None;
+                row.cancelled_by_user = false;
                 row.current = None;
             }
         }
@@ -678,7 +847,9 @@ impl ConnectionInventory {
                 sync: Sync::Pending,
                 trace: None,
                 attempts: 0,
-                waiting_for_podxt: false,
+                podxt_wait: None,
+                interrupted: None,
+                cancelled_by_user: false,
             });
             if row.current.as_ref() != Some(&key) {
                 row.attachment.generation += 1;
@@ -695,7 +866,9 @@ impl ConnectionInventory {
                 row.startup = startup;
                 row.auto_variax = auto_variax;
                 row.attempts = 0;
-                row.waiting_for_podxt = false;
+                row.podxt_wait = None;
+                row.interrupted = None;
+                row.cancelled_by_user = false;
                 row.sync = Sync::Pending;
             }
             let Some(verification) = verification else {

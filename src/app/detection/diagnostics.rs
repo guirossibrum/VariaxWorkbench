@@ -1,7 +1,9 @@
 //! Typed evidence at the detector's scheduling and publication boundaries.
 use super::{AttachmentKey, Guitar, Job, JobKind, Outcome};
+use std::time::Instant;
 use variax_workbench::session_log::{
     ConnectionOutcome, ConnectionReason, ConnectionRoute, ConnectionStage, Endpoint, Operation,
+    TimedCheckOutcome, TimedCheckPurpose,
 };
 
 pub(in crate::editor) fn route(key: &AttachmentKey, endpoint: Endpoint) -> ConnectionRoute {
@@ -46,6 +48,82 @@ pub(super) fn started(trace: &Operation, job: &Job) {
     } else {
         record(trace, job, ConnectionOutcome::Started);
     }
+}
+
+pub(super) fn timed_purpose(job: &Job) -> Option<TimedCheckPurpose> {
+    if !job.kind.is_linux_poll() || job.attachment.usb_registry_id().is_some() {
+        return None;
+    }
+    Some(if job.kind == JobKind::PollLinuxBinding {
+        TimedCheckPurpose::AttachmentPresence
+    } else {
+        TimedCheckPurpose::VariaxIdentity
+    })
+}
+
+pub(super) fn timed_check(
+    trace: &Operation,
+    job: &Job,
+    cancelled: impl Fn() -> bool,
+    run: impl FnOnce() -> Outcome,
+) -> Outcome {
+    let Some(purpose) = timed_purpose(job) else {
+        return run();
+    };
+    let route = route(&job.attachment, Endpoint::Variax);
+    let start = Instant::now();
+    trace.timed_check(route, purpose, TimedCheckOutcome::Started, None);
+    let result = run();
+    use ConnectionReason as Reason;
+    use TimedCheckOutcome as Check;
+    let outcome = match &result {
+        Outcome::Finished {
+            guitar: Guitar::CleanupFailed,
+            ..
+        } => Check::Unverified {
+            reason: Reason::CleanupFailed,
+        },
+        _ if cancelled() => Check::Cancelled {
+            reason: Reason::LeaseLost,
+        },
+        Outcome::BindingObserved
+        | Outcome::Finished {
+            guitar: Guitar::Verified(_),
+            ..
+        } => Check::Verified,
+        Outcome::Deferred | Outcome::OtherProcessBusy => Check::Skipped {
+            reason: Reason::RouteBusy,
+        },
+        Outcome::Finished {
+            guitar: Guitar::Silent,
+            ..
+        } => Check::Unverified {
+            reason: Reason::IdentitySilent,
+        },
+        Outcome::Finished {
+            guitar: Guitar::Incomplete,
+            ..
+        } => Check::Unverified {
+            reason: Reason::IdentityIncomplete,
+        },
+        Outcome::Finished {
+            guitar: Guitar::Unverified(_),
+            ..
+        } => Check::Unverified {
+            reason: Reason::UnsupportedIdentity,
+        },
+        Outcome::Finished {
+            guitar: Guitar::DriverUnbound(_),
+            ..
+        } => Check::Unverified {
+            reason: Reason::VerificationLost,
+        },
+        _ => Check::Unverified {
+            reason: Reason::TransportFailed,
+        },
+    };
+    trace.timed_check(route, purpose, outcome, Some(start.elapsed()));
+    result
 }
 
 #[cfg(all(

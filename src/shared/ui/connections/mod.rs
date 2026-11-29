@@ -194,10 +194,13 @@ impl Connections {
             return;
         }
         let was_uncertain = std::mem::take(&mut row.presence_uncertain);
-        // Repeated verification preserves current progress. A failure from
-        // before or during a loss of proof cannot describe the new connection.
+        // Repeated verification preserves current progress. A linked
+        // guitar's old failure does not describe a reverified connection.
+        let stale_linked_failure = was_uncertain
+            && row.device.upstream.is_some()
+            && matches!(row.status, Status::Failed(_));
         if matches!(verification, Verification::Verified)
-            && !(was_uncertain && matches!(row.status, Status::Failed(_)))
+            && !stale_linked_failure
             && matches!(
                 row.status,
                 Status::Waiting
