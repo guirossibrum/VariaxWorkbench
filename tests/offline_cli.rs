@@ -610,6 +610,140 @@ fn coverage_lists_gui_controls_and_capabilities() {
 }
 
 #[test]
+fn coverage_reports_the_approved_exemptions_and_tracked_capabilities() {
+    let coverage = success(cli(["coverage"]));
+    let (_, table_body) = coverage.split_once("| --- | --- |\n").unwrap();
+    let rows: Vec<_> = table_body
+        .lines()
+        .filter_map(|line| line.strip_prefix("| "))
+        .filter_map(|line| line.split_once(" | "))
+        .collect();
+    let count = |status: &str| {
+        rows.iter()
+            .filter(|(_, entry)| entry.starts_with(status))
+            .count()
+    };
+    assert_eq!(count("Exempt · [#366]"), 13);
+    assert_eq!(count("Exempt · [#372]"), 37);
+    assert_eq!(count("Exempt · "), 50);
+    assert_eq!(count("Pending · [#372]"), 44);
+    assert!(coverage.contains(&format!(
+        "{} rows · {} implemented · {} pending · 50 exempt · {} catalogue only",
+        rows.len(),
+        count("Implemented · "),
+        count("Pending · "),
+        count("Catalogue only · "),
+    )));
+
+    for name in [
+        "Control::ShellCommand",
+        "UiAction::ShellCommand",
+        "UiAction::Button",
+        "ShellAction::Home",
+        "ShellAction::EditOffline",
+        "ShellAction::OfflineMenu",
+        "ShellAction::ToolsMenu",
+        "EditorAction::FrontPickup",
+        "VariaxCommand::CopyFollowError",
+        "VariaxCommand::OpenModelMenu",
+        "VariaxCommand::OpenLibraryMenu",
+        "VariaxCommand::OpenSlotMenu",
+        "VariaxDecision::Acknowledge",
+    ] {
+        assert!(
+            rows.iter().any(|(row, status)| {
+                *row == format!("`{name}`") && status.starts_with("Exempt · [#366]")
+            }),
+            "missing exemption for {name}"
+        );
+    }
+
+    for (families, operations, status) in [
+        (
+            &["variax", "podxt", "workbench-hd", "jtv", "hd500x"][..],
+            &["FlashFirmware", "ResetDevice", "InstallModule"][..],
+            "Exempt · [#372]",
+        ),
+        (
+            &["variax", "workbench-hd", "jtv"],
+            &["OpenPodPreset", "EditPodPreset"],
+            "Exempt · [#372]",
+        ),
+        (
+            &["podxt", "hd500x"],
+            &[
+                "OpenGuitarPreset",
+                "OpenGuitarBank",
+                "SaveGuitarCopy",
+                "ApplyFamilyMath",
+            ],
+            "Exempt · [#372]",
+        ),
+        (
+            &["variax", "podxt", "workbench-hd", "jtv"],
+            &["InspectOfflineDeviceDescriptor", "TransformOfflineRecord"],
+            "Exempt · [#372]",
+        ),
+        (
+            &["variax", "workbench-hd", "jtv"],
+            &[
+                "SelectRecordRoute",
+                "StartAudioCapture",
+                "StopAudioCapture",
+                "OpenAudioStream",
+            ],
+            "Pending · [#372]",
+        ),
+        (
+            &["podxt", "hd500x"],
+            &["StartAudioCapture", "StopAudioCapture", "OpenAudioStream"],
+            "Pending · [#372]",
+        ),
+        (
+            &["hd500x"],
+            &["SelectRecordRoute", "SendControl"],
+            "Pending · [#372]",
+        ),
+        (
+            &["workbench-hd", "jtv"],
+            &[
+                "OpenGuitarPreset",
+                "OpenGuitarBank",
+                "SaveGuitarCopy",
+                "ApplyFamilyMath",
+                "InspectFirmware",
+                "ReadInstalledUsbComponent",
+                "SwitchBank",
+                "EnumerateUsb",
+                "OpenMidi",
+                "SendControl",
+                "BindDriver",
+            ],
+            "Pending · [#372]",
+        ),
+    ] {
+        for family in families {
+            for operation in operations {
+                let prefix = format!("`{family}/{operation}` · ");
+                assert!(
+                    rows.iter().any(|(row, entry)| {
+                        row.starts_with(&prefix) && entry.starts_with(status)
+                    }),
+                    "missing {status} for {family}/{operation}"
+                );
+            }
+        }
+    }
+
+    for family in ["workbench-hd", "jtv"] {
+        let prefix = format!("Family `{family}` · ");
+        assert!(rows.iter().any(|(row, entry)| {
+            row.starts_with(&prefix) && entry.starts_with("Pending · [#372]")
+        }));
+    }
+}
+
+#[test]
 fn coverage_renders_a_markdown_table_with_an_unindented_header() {
     let coverage = success(cli(["coverage"]));
     let lines: Vec<_> = coverage.lines().collect();
