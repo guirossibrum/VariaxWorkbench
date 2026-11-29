@@ -233,7 +233,7 @@ pub(super) struct VariaxEditor {
 }
 
 impl VariaxEditor {
-    #[cfg(test)]
+    #[cfg(all(test, feature = "usb", target_os = "linux"))]
     pub(in crate::editor) fn fixture_selection(&self) -> Option<(usize, usize)> {
         self.document.as_ref()?.selection()
     }

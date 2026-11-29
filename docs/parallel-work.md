@@ -69,6 +69,8 @@ Component changes are requested from lane 2. Lane 2 never edits family editors.
   the same Clippy and tests in `crates/line6-devices` and for
   `tools/variax-probe` when they are touched. Report the test counts before and
   after.
+- Check the GUI-only binary and test targets with
+  `RUSTFLAGS='-D warnings' cargo check --offline --no-default-features --features gui --all-targets`.
 - Commit locally with focused commits. **No push, no PR and no GitHub posts.**
   A Gatekeeper (Claude Code or Codex) reviews, tests the merge result,
   pushes it to `origin/master` and updates the issues (see AGENTS.md).
