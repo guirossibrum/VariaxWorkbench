@@ -13,7 +13,7 @@ use crate::session_log::Endpoint;
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 use crate::session_log::Operation as LogOperation;
 
-#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 use line6_devices::family::podxt;
 #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
 use line6_devices::family::variax::transport::VARIAX_VIA_PODXT_LIVE;
@@ -21,7 +21,7 @@ use line6_devices::family::variax::transport::VARIAX_VIA_PODXT_LIVE;
 use line6_devices::family::{self, variax};
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 use line6_devices::gate::{GatePolicy, Operation};
-#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 use line6_devices::session::Quiet;
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 use line6_devices::session::{Link, Session};
@@ -207,9 +207,7 @@ fn settings_operation(endpoint: Endpoint) -> LogOperation {
 
 #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
 fn read_podxt_on(link: &mut dyn Link) -> Result<(String, Option<FirmwareNotice>), String> {
-    let mut log = Quiet;
-    let mut session = Session::new(link, &DeviceCheckPolicy, &mut log);
-    let tone = podxt::read_current(&mut session)?;
+    let tone = read_podxt_current(link, || Ok(()), |_| Ok(()))?;
     if let Some(notice) = FirmwareNotice::podxt(&tone.identity) {
         return Ok((notice.message(), Some(notice)));
     }
@@ -221,6 +219,17 @@ fn read_podxt_on(link: &mut dyn Link) -> Result<(String, Option<FirmwareNotice>)
     )];
     lines.extend(tone.tone.describe());
     Ok((lines.join(" "), None))
+}
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+pub(crate) fn read_podxt_current(
+    link: &mut dyn Link,
+    check_stop: impl Fn() -> Result<(), String>,
+    check_identity: impl FnOnce(&line6_devices::identity::Identity) -> Result<(), String>,
+) -> Result<podxt::CurrentTone, String> {
+    let mut log = Quiet;
+    let mut session = Session::new(link, &DeviceCheckPolicy, &mut log);
+    podxt::read_current_checked(&mut session, check_stop, check_identity)
 }
 
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]

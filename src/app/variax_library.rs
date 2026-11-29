@@ -44,7 +44,10 @@ impl CompletedVariaxBackup {
         self.manifest_verified_files
     }
 
-    #[cfg(any(all(feature = "usb", target_os = "linux"), all(feature = "gui", test)))]
+    #[cfg(any(
+        all(feature = "usb", any(test, target_os = "linux", target_os = "macos")),
+        all(feature = "gui", test)
+    ))]
     pub(crate) fn verify(
         folder: PathBuf,
         source: BackupSource,

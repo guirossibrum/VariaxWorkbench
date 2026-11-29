@@ -1,0 +1,513 @@
+use super::*;
+use line6_devices::{backup::verified_manifest_entries, family::variax::VariaxRequest};
+use std::path::Path as FilePath;
+
+type Step = (Vec<u8>, Option<Vec<u8>>);
+type ScriptedLink = (ProductProfile, Vec<Step>);
+
+#[derive(Default)]
+struct CaptureBackend {
+    state: Fake,
+    scripts: RefCell<VecDeque<ScriptedLink>>,
+    reopened: Cell<usize>,
+}
+
+impl CaptureBackend {
+    fn new(scripts: Vec<ScriptedLink>) -> Self {
+        Self {
+            scripts: RefCell::new(scripts.into()),
+            ..Self::default()
+        }
+    }
+
+    fn assert_finished(&self, releases: usize) {
+        assert!(self.scripts.borrow().is_empty());
+        assert_eq!(self.state.closed.get(), releases);
+    }
+}
+
+impl Backend for CaptureBackend {
+    type Lease = ();
+
+    fn begin(&self) -> Result<(), Failure> {
+        Ok(())
+    }
+
+    fn stopping(&self) -> bool {
+        self.state.cancelled.get()
+    }
+
+    fn before_variax_reopen(&self) {
+        assert_eq!(self.state.closed.get(), 2);
+        self.reopened.set(self.reopened.get() + 1);
+    }
+
+    fn with_link<T>(
+        &self,
+        _: &(),
+        location: &Location,
+        profile: ProductProfile,
+        trace: &Trace,
+        read: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        let (expected, steps) = self
+            .scripts
+            .borrow_mut()
+            .pop_front()
+            .expect("unexpected open");
+        assert_eq!(profile, expected);
+        self.state
+            .opened
+            .borrow_mut()
+            .push((location.path.clone(), profile));
+        let path = if profile == ProductProfile::PodxtLive {
+            Path::PodxtMidi
+        } else {
+            Path::VariaxViaPodxt
+        };
+        checked_link(
+            Script {
+                fake: &self.state,
+                path,
+                steps: steps.into(),
+                queued: None,
+                elapsed: Duration::ZERO,
+            },
+            trace,
+            read,
+            |link| {
+                assert!(link.steps.is_empty(), "missing requests: {:?}", link.steps);
+                self.state.closed.set(self.state.closed.get() + 1);
+                if self.state.release_fails == Some(profile) {
+                    Err("Fake release failed.".into())
+                } else {
+                    Ok(())
+                }
+            },
+        )
+    }
+}
+
+fn run_command(
+    command: W,
+    args: &[&str],
+    backend: &CaptureBackend,
+    inventory: impl FnOnce() -> Vec<Bridge>,
+) -> Report {
+    let args: Vec<_> = args.iter().map(OsString::from).collect();
+    run(
+        &parse(command, &args).unwrap(),
+        &Trace::begin(Endpoint::Workbench),
+        || Ok(inventory()),
+        backend,
+    )
+}
+
+fn backup(family: &str, root: &FilePath, backend: &CaptureBackend) -> Report {
+    run_command(
+        W::DeviceBackup,
+        &[
+            family,
+            "--output",
+            root.to_str().unwrap(),
+            "--yes",
+            "--json",
+        ],
+        backend,
+        fixture,
+    )
+}
+
+fn pod(steps: Vec<Step>) -> ScriptedLink {
+    (ProductProfile::PodxtLive, steps)
+}
+
+fn guitar(steps: Vec<Step>) -> ScriptedLink {
+    (ProductProfile::Variax600, steps)
+}
+
+fn pod_identity() -> Step {
+    (
+        podxt::PodxtRequest::Identity.bytes(),
+        Some(crate::identity_stage::bridge_reply()),
+    )
+}
+
+fn variax_identity() -> Step {
+    (
+        VariaxRequest::Identity.bytes(),
+        Some(crate::identity_stage::guitar_reply()),
+    )
+}
+
+fn tone_reply() -> Vec<u8> {
+    let mut dump = vec![0; 168];
+    dump[..7].copy_from_slice(&[0xf0, 0, 1, 0x0c, 3, 0x74, 0x0a]);
+    dump[7..12].copy_from_slice(b"Stage");
+    dump[167] = 0xf7;
+    dump
+}
+
+fn tone() -> Step {
+    (podxt::PodxtRequest::EditBuffer.bytes(), Some(tone_reply()))
+}
+
+fn pod_start() -> Vec<Step> {
+    vec![
+        pod_identity(),
+        (
+            podxt::PodxtRequest::InstalledPacks.bytes(),
+            Some(vec![0xf0, 0, 1, 0x0c, 3, 0x0e, 0x0a, 0, 0xf7]),
+        ),
+        pod_identity(),
+        tone(),
+    ]
+}
+
+fn metadata_pair(name: &[u8; 3]) -> [Step; 2] {
+    let mut reply = metadata_reply();
+    reply[7..13].copy_from_slice(
+        &crate::encode_word(u32::from_be_bytes([0, name[0], name[1], name[2]])).unwrap(),
+    );
+    [
+        (VariaxRequest::Metadata1.bytes(), Some(reply)),
+        (VariaxRequest::Metadata2.bytes(), Some(metadata_reply())),
+    ]
+}
+
+fn guitar_sweep(cancel_after_first: bool) -> Vec<Step> {
+    let mut steps = vec![
+        variax_identity(),
+        (vec![0xf0, 0, 1, 0x0c, 3, 0x23, 1, 0xf7], None),
+        (VariaxRequest::SessionOn.bytes(), None),
+    ];
+    let original = b"004";
+    steps.extend(metadata_pair(original));
+    for preset in variax::Preset::all() {
+        steps.push((VariaxRequest::Program(preset).bytes(), None));
+        let tag = format!("{:03}", preset.program_number());
+        steps.extend(metadata_pair(tag.as_bytes().try_into().unwrap()));
+        if cancel_after_first {
+            break;
+        }
+        if preset.slot() == 4 {
+            let mut reply = vec![0xf0, 0, 1, 0x0c, 7, 4, 0x6d];
+            reply.extend(b"Bank");
+            reply.resize(25, 0);
+            reply.push(0xf7);
+            steps.extend([
+                (vec![0xf0, 0, 1, 0x0c, 7, 0], None),
+                (vec![0x6d], None),
+                (vec![0xf7], Some(reply)),
+            ]);
+        }
+    }
+    steps.push((
+        VariaxRequest::Program(variax::Preset::new(0, 0).unwrap()).bytes(),
+        None,
+    ));
+    steps.extend(metadata_pair(original));
+    steps.extend([
+        (VariaxRequest::SessionOff.bytes(), None),
+        (vec![0xf0, 0, 1, 0x0c, 3, 0x23, 0, 0xf7], None),
+    ]);
+    steps
+}
+
+#[test]
+fn podxt_current_tone_publishes_only_after_a_full_reply_and_checked_release() {
+    for (reply, release_fails, expected) in [
+        (Some(tone_reply()), None, State::Verified),
+        (
+            Some(vec![0xf0, 0, 1, 0x0c, 3, 0x74, 0x0a, 0xf7]),
+            None,
+            State::Incomplete,
+        ),
+        (
+            Some(tone_reply()),
+            Some(ProductProfile::PodxtLive),
+            State::CleanupFailed,
+        ),
+    ] {
+        let mut backend = CaptureBackend::new(vec![pod(vec![
+            pod_identity(),
+            (podxt::PodxtRequest::EditBuffer.bytes(), reply),
+        ])]);
+        backend.state.release_fails = release_fails;
+        let report = run_command(W::DeviceReadCurrent, &["podxt", "--yes"], &backend, fixture);
+        backend.assert_finished(1);
+        assert_eq!(report.units[0].state, expected, "{report:?}");
+        if expected == State::Verified {
+            let rendered = report.render(true).unwrap();
+            let json: serde_json::Value = serde_json::from_str(&rendered).unwrap();
+            assert_eq!(json["units"][0]["tone"]["name"], "Stage");
+            assert_eq!(
+                json["units"][0]["tone"]["controller_values"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                128
+            );
+        } else {
+            assert!(report.units[0].tone.is_none());
+        }
+    }
+}
+
+#[test]
+fn refusal_does_not_scan_without_consent_or_read_after_an_identity_mismatch() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().join("new");
+    let backend = CaptureBackend::default();
+    let report = run_command(
+        W::DeviceBackup,
+        &["podxt", "--output", base.to_str().unwrap()],
+        &backend,
+        || panic!("scanned without backup consent"),
+    );
+    assert_eq!(report.error.as_deref(), Some(CONSENT));
+    assert!(!base.exists());
+    let (request, reply) = pod_identity();
+    let mut wrong = reply.unwrap();
+    wrong[15] = 2;
+    for command in [W::DeviceReadCurrent, W::DeviceBackup] {
+        let backend = CaptureBackend::new(vec![pod(vec![(request.clone(), Some(wrong.clone()))])]);
+        let mut args = vec!["podxt", "--yes"];
+        if command == W::DeviceBackup {
+            args.extend(["--output", base.to_str().unwrap()]);
+        }
+        let report = run_command(command, &args, &backend, fixture);
+        backend.assert_finished(1);
+        assert_eq!(report.units[0].state, State::Unverified, "{report:?}");
+    }
+    let (request, reply) = variax_identity();
+    let mut wrong = reply.unwrap();
+    wrong[15] = b'1';
+    let backend = CaptureBackend::new(vec![
+        pod(vec![pod_identity()]),
+        guitar(vec![(request, Some(wrong))]),
+    ]);
+    let report = backup("variax", &root.path().join("wrong-guitar"), &backend);
+    backend.assert_finished(2);
+    assert_eq!(report.units[0].state, State::Unverified, "{report:?}");
+}
+
+#[test]
+fn usb_unit_selection_precedes_open_and_pins_the_selected_location() {
+    let inventory = || {
+        let mut units = fixture();
+        units.push(Bridge {
+            id: "8-3".into(),
+            detail: None,
+            location: Some(Location {
+                path: "8-3".into(),
+                address: 8,
+            }),
+        });
+        units
+    };
+    let backend = CaptureBackend::default();
+    let report = run_command(
+        W::DeviceReadCurrent,
+        &["podxt", "--yes"],
+        &backend,
+        inventory,
+    );
+    assert!(report.error.unwrap().contains("--unit"));
+    let backend = CaptureBackend::new(vec![pod(vec![pod_identity(), tone()])]);
+    let report = run_command(
+        W::DeviceReadCurrent,
+        &["podxt", "--unit", "podxt:8-3", "--yes"],
+        &backend,
+        inventory,
+    );
+    backend.assert_finished(1);
+    assert!(report.error.is_none(), "{report:?}");
+    assert_eq!(backend.state.opened.borrow()[0].0, "8-3");
+}
+
+#[test]
+fn complete_podxt_backup_has_all_299_entries_and_a_verified_manifest() {
+    let root = tempfile::tempdir().unwrap();
+    let mut steps = pod_start();
+    for entry in podxt::Location::all(&podxt::BankKind::ALL) {
+        steps.push((
+            podxt::PodxtRequest::Stored(entry).bytes(),
+            Some(tone_reply()),
+        ));
+    }
+    steps.push(tone());
+    let backend = CaptureBackend::new(vec![pod(steps)]);
+    let report = backup("podxt", root.path(), &backend);
+    backend.assert_finished(1);
+    assert!(report.error.is_none(), "{report:?}");
+    let capture = report.units[0].backup.as_ref().unwrap();
+    assert!(capture.complete);
+    assert_eq!(capture.captured_entries, 299);
+    assert!(verified_manifest_entries(&capture.path).unwrap().len() > 299);
+}
+
+#[test]
+fn incomplete_and_cancelled_podxt_backups_keep_partial_entries() {
+    let first = podxt::Location::new(podxt::BankKind::Tones, 0).unwrap();
+    let second = podxt::Location::new(podxt::BankKind::Tones, 1).unwrap();
+    let first = podxt::PodxtRequest::Stored(first).bytes();
+    for cancelled in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let mut steps = pod_start();
+        steps.push((first.clone(), Some(tone_reply())));
+        let second = podxt::PodxtRequest::Stored(second).bytes();
+        steps.push((second.clone(), None));
+        if !cancelled {
+            steps.push(tone());
+        }
+        let mut backend = CaptureBackend::new(vec![pod(steps)]);
+        backend.state.cancel_on = cancelled.then_some(second);
+        let report = backup("podxt", root.path(), &backend);
+        backend.assert_finished(1);
+        assert_eq!(
+            report.units[0].state,
+            if cancelled {
+                State::Cancelled
+            } else {
+                State::Incomplete
+            },
+            "{report:?}"
+        );
+        assert!(report.error.is_some());
+        assert!(report.render(false).unwrap().contains("Partial backup"));
+        let capture = report.units[0].backup.as_ref().unwrap();
+        assert!(!capture.complete);
+        assert_eq!(capture.captured_entries, 1);
+        assert!(capture.path.to_str().unwrap().ends_with("-INCOMPLETE"));
+        assert!(verified_manifest_entries(&capture.path).is_ok());
+    }
+}
+
+#[test]
+fn variax_silence_retries_on_the_same_handle_then_reopens_after_release() {
+    let root = tempfile::tempdir().unwrap();
+    let no_answer = (VariaxRequest::Identity.bytes(), None);
+    let backend = CaptureBackend::new(vec![
+        pod(vec![pod_identity()]),
+        guitar(vec![no_answer.clone(), no_answer]),
+        guitar(guitar_sweep(false)),
+    ]);
+    let report = backup("variax", root.path(), &backend);
+    backend.assert_finished(3);
+    assert_eq!(backend.reopened.get(), 1);
+    assert!(report.error.is_none(), "{report:?}");
+    let capture = report.units[0].backup.as_ref().unwrap();
+    assert!(capture.complete);
+    assert_eq!(capture.captured_entries, 60);
+    assert!(
+        report.units[0]
+            .detail
+            .as_deref()
+            .unwrap()
+            .contains("A read afterwards matched the original.")
+    );
+    assert!(verified_manifest_entries(&capture.path).is_ok());
+}
+
+#[test]
+fn variax_cancellation_reselects_the_original_then_preserves_the_partial_capture() {
+    let root = tempfile::tempdir().unwrap();
+    let mut backend =
+        CaptureBackend::new(vec![pod(vec![pod_identity()]), guitar(guitar_sweep(true))]);
+    backend.state.cancel_on =
+        Some(VariaxRequest::Program(variax::Preset::new(0, 0).unwrap()).bytes());
+    let report = backup("variax", root.path(), &backend);
+    backend.assert_finished(2);
+    assert_eq!(report.units[0].state, State::Cancelled, "{report:?}");
+    let capture = report.units[0].backup.as_ref().unwrap();
+    assert!(!capture.complete);
+    assert_eq!(capture.captured_entries, 1);
+    assert!(
+        report.units[0]
+            .detail
+            .as_deref()
+            .unwrap()
+            .contains("A read afterwards matched the original.")
+    );
+}
+
+#[test]
+fn locked_backup_gate_stops_before_inventory_or_link_open() {
+    let seen = RefCell::new(Vec::new());
+    let result = admitted_checked(
+        Action::Backup,
+        |gate| {
+            seen.borrow_mut().push(gate);
+            if gate == Gate::DeviceCheckBackup {
+                Err("Device Check backup gate is locked.".into())
+            } else {
+                Ok(())
+            }
+        },
+        || panic!("entered device workflow behind a locked backup gate"),
+    );
+    assert!(result.unwrap_err().contains("backup gate is locked"));
+    assert_eq!(
+        *seen.borrow(),
+        [
+            Gate::OsDiscovery,
+            Gate::IdentityRequest,
+            Gate::DeviceCheckCurrentSettingsRead,
+            Gate::DeviceCheckBackup
+        ]
+    );
+}
+
+#[test]
+fn backup_log_records_a_typed_outcome_without_tone_path_or_unit_values() {
+    use crate::session_log::{SessionLog, Severity};
+
+    let output = tempfile::tempdir().unwrap();
+    let log_folder = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(log_folder.path().into()), Severity::Trace);
+    let trace = Trace::with_log(&log, Endpoint::Workbench);
+    let root = output.path().join("private-output-root");
+    let first = podxt::Location::new(podxt::BankKind::Tones, 0).unwrap();
+    let mut steps = pod_start();
+    steps.push((podxt::PodxtRequest::Stored(first).bytes(), None));
+    steps.push(tone());
+    let backend = CaptureBackend::new(vec![pod(steps)]);
+    let request = parse(
+        W::DeviceBackup,
+        &[
+            "podxt".into(),
+            "--yes".into(),
+            "--output".into(),
+            root.into_os_string(),
+        ],
+    )
+    .unwrap();
+    let report = run(&request, &trace, || Ok(fixture()), &backend);
+    assert_eq!(report.units[0].state, State::Incomplete);
+    backend.assert_finished(1);
+    drop(guard);
+    let logged = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    for private in ["8-2.1", "private-output-root", "Stage"] {
+        assert!(!logged.contains(private), "session log leaked {private}");
+    }
+    let rows: Vec<serde_json::Value> = logged
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    for phase in ["consent", "worker_started", "worker_completed"] {
+        assert!(
+            rows.iter().any(|row| {
+                row["category"] == "device_check_aux"
+                    && row["action"] == "podxt_backup"
+                    && row["phase"] == phase
+            }),
+            "missing backup phase {phase}"
+        );
+    }
+    assert!(
+        rows.iter()
+            .any(|row| row["category"] == "checked_release" && row["success"] == true)
+    );
+}

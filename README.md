@@ -35,8 +35,10 @@ Earlier captures from floating windows using test presets with device discovery 
   and export a selected session log. `variax-workbench gui` opens the desktop
   app in builds with GUI support. [CLI coverage](docs/cli-coverage.md).
 - **Device CLI.** List observed units and check connected identity and firmware.
-  On a supported route, read the Variax working-buffer settings or explicitly
-  confirm a saved PODxt Live channel recall. [Device commands and verification scope](docs/cli-coverage.md#device-reads).
+  On supported routes, read Variax working-buffer settings or the PODxt Live
+  current tone, back up either library with explicit consent, or explicitly
+  confirm a saved PODxt Live channel recall.
+  [Device commands and verification scope](docs/cli-coverage.md#device-reads).
 
 - **Variax editor.** Edit models, pickups, wiring, and tuning. Browse banks and
   collections, undo changes, and save files offline. New tabs start with your

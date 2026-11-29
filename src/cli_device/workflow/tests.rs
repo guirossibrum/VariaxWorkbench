@@ -17,6 +17,7 @@ struct Fake {
     opened: RefCell<Vec<(String, ProductProfile)>>,
     closed: Cell<usize>,
     cancelled: Cell<bool>,
+    cancel_on: Option<Vec<u8>>,
     refused: bool,
     unverified_pod: bool,
     recall: Option<recall::Scenario>,
@@ -54,10 +55,11 @@ impl Link for Script<'_> {
         let (expected, reply) = self.steps.pop_front().expect("unexpected device request");
         assert_eq!(bytes, expected);
         self.queued = reply;
-        if self
-            .fake
-            .recall
-            .is_some_and(|scenario| scenario.cancel_on(bytes))
+        if self.fake.cancel_on.as_deref() == Some(bytes)
+            || self
+                .fake
+                .recall
+                .is_some_and(|scenario| scenario.cancel_on(bytes))
         {
             self.fake.cancelled.set(true);
         }
@@ -474,7 +476,10 @@ fn parser_rejects_bad_or_duplicate_selectors_before_workflow() {
         (W::DeviceStatus, &["--unit", "--yes"]),
         (W::DeviceStatus, &["podxt", "variax"]),
         (W::DeviceStatus, &["--json", "--json"]),
-        (W::DeviceReadCurrent, &["podxt", "--yes"]),
+        (W::DeviceReadCurrent, &["hd500x", "--yes"]),
+        (W::DeviceBackup, &["podxt", "--yes"]),
+        (W::DeviceBackup, &["variax", "--output", "--yes"]),
+        (W::DeviceStatus, &["--output", "somewhere"]),
         (W::DeviceRecall, &["podxt"]),
         (W::DeviceRecall, &["variax", "1A"]),
         (W::DeviceRecall, &["podxt", "33A"]),
@@ -490,3 +495,6 @@ fn parser_rejects_bad_or_duplicate_selectors_before_workflow() {
         );
     }
 }
+
+#[cfg(all(feature = "usb", target_os = "linux"))]
+mod captures;

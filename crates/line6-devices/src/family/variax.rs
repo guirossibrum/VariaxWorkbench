@@ -393,7 +393,15 @@ fn identity_attempt<L: Link>(
 }
 
 fn identify_variax<L: Link>(session: &mut Session<L>) -> Result<Identified, String> {
+    identify_variax_checked(session, |_| Ok(()))
+}
+
+fn identify_variax_checked<L: Link>(
+    session: &mut Session<L>,
+    check_identity: impl FnOnce(&Identity) -> Result<(), String>,
+) -> Result<Identified, String> {
     let identified = identify(session)?;
+    check_identity(&identified.identity)?;
     Trace::Preflight.event().result(
         session,
         require_variax(identified),
@@ -961,6 +969,30 @@ pub fn read_library<L: Link>(
     progress: impl FnMut(&StoredPreset),
 ) -> Result<Library, String> {
     sweep_library(session, || false, progress)
+}
+
+/// Run the Device Check metadata sweep with an identity admission check and
+/// cancellation between reads. Switch-back and cleanup still run after a stop.
+pub fn read_library_checked<L: Link>(
+    session: &mut Session<L>,
+    cancelled: impl FnMut() -> bool,
+    check_identity: impl FnOnce(&Identity) -> Result<(), String>,
+    cleanup_failed: impl FnOnce(),
+    progress: impl FnMut(&StoredPreset),
+) -> Result<Library, String> {
+    let mut cancelled = cancelled;
+    if cancelled() {
+        return Err("Variax library read cancelled.".into());
+    }
+    let identified = identify_variax_checked(session, check_identity)?;
+    sweep_identified_library(session, identified, cancelled, progress, None, None).map_err(
+        |error| {
+            if error.cleanup_failed {
+                cleanup_failed();
+            }
+            error.into()
+        },
+    )
 }
 
 fn sweep_library<L: Link>(

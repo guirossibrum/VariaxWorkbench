@@ -51,6 +51,10 @@ const DESKTOP_METADATA: &[(&str, Coverage)] = &[
         "Device Check · Variax current settings metadata",
         workbench(W::DeviceReadCurrent),
     ),
+    (
+        "Device Check · PODxt Live current tone",
+        workbench(W::DeviceReadCurrent),
+    ),
 ];
 
 const PODXT_SESSION_PENDING: Coverage = Split::PodxtSession.pending();
@@ -189,10 +193,12 @@ gui_inventory! {
       ];
     }
     DeviceCheckAuxAction {
-      Split::DeviceReads.pending() => [
+      workbench(W::DeviceBackup) => [
         VariaxBackup,
-        VariaxFullBackup,
         PodxtBackup,
+      ];
+      Split::DeviceReads.pending() => [
+        VariaxFullBackup,
       ];
       Split::LiveEdits.pending() => [
         TryCurrentTone,

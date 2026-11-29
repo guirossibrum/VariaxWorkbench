@@ -13,11 +13,17 @@ use std::path::Path;
 use crate::hardware_gates::{self, Gate};
 use crate::variax_library::BackupResult;
 
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+use crate::variax_library::BackupIdentity;
 #[cfg(all(not(test), target_os = "linux"))]
-use crate::variax_library::{BackupIdentity, BackupSource, CompletedVariaxBackup};
+use crate::variax_library::{BackupSource, CompletedVariaxBackup};
 
-#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
-use line6_devices::session::Log;
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+use line6_devices::{
+    backup::BackupFolder,
+    identity::Identity,
+    session::{Link, Log},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Which {
@@ -179,7 +185,7 @@ fn run_if_supported(
     }
 }
 
-#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 fn stamp() -> (String, String) {
     use std::time::{SystemTime, UNIX_EPOCH};
     let seconds = SystemTime::now()
@@ -188,10 +194,10 @@ fn stamp() -> (String, String) {
     line6_devices::backup::utc(seconds)
 }
 
-#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 struct BackupPolicy;
 
-#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 impl line6_devices::gate::GatePolicy for BackupPolicy {
     fn allows(&self, operation: line6_devices::gate::Operation) -> bool {
         if hardware_gates::is_locked(Gate::DeviceCheckBackup) {
@@ -230,10 +236,62 @@ impl line6_devices::gate::GatePolicy for BackupPolicy {
 /// Silence after the identity question, or a lost first packet that a second
 /// question on that same open still did not complete. Preset reads are not
 /// included: those already changed the guitar.
-#[cfg(any(test, target_os = "linux"))]
-fn identity_miss(error: &str) -> bool {
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+pub(crate) fn identity_miss(error: &str) -> bool {
     error.contains("nothing arrived from the guitar")
         || error.contains("No complete identity reply after the second request")
+}
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+pub(crate) fn begin_capture(which: Which, root: &Path) -> Result<BackupFolder, String> {
+    let (stamp, when) = stamp();
+    let (family, description) = match which {
+        Which::Variax => (
+            "variax",
+            format!(
+                "Variax library backup at {when}. The guitar changes preset while this runs, then this tries to switch back. Nothing is stored."
+            ),
+        ),
+        Which::Podxt => (
+            "podxt",
+            format!(
+                "PODxt Live library backup at {when}. Stored tones and setups are read by location. The current tone is not changed on purpose. Nothing is stored."
+            ),
+        ),
+    };
+    let mut folder = BackupFolder::create(root, &format!("{family}-library-{stamp}"))?;
+    folder.line(description);
+    Ok(folder)
+}
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+pub(crate) fn retry_variax_connection(folder: &mut BackupFolder, why: &str) {
+    folder.line(format!(
+        "The guitar did not answer ({why}). Giving the driver back and trying the connection once more."
+    ));
+}
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+pub(crate) struct CaptureChecks<'a> {
+    pub stopping: &'a dyn Fn() -> bool,
+    pub identity: &'a dyn Fn(&Identity) -> Result<(), String>,
+    pub cleanup_failed: &'a std::cell::Cell<bool>,
+}
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+impl CaptureChecks<'_> {
+    fn check_stop(&self) -> Result<(), String> {
+        if (self.stopping)() {
+            Err("Library backup cancelled.".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn check_identity(&self, identity: &Identity) -> Result<(), String> {
+        self.check_stop()?;
+        (self.identity)(identity)
+    }
 }
 
 #[cfg(all(not(test), target_os = "linux"))]
@@ -282,8 +340,8 @@ fn close_variax_folder(
     Ok(BackupResult::Variax { backup, notice })
 }
 
-#[cfg(all(not(test), target_os = "linux"))]
-fn backup_identity(
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+pub(crate) fn backup_identity(
     library: &line6_devices::family::variax::Library,
     usb_path: String,
 ) -> BackupIdentity {
@@ -303,15 +361,11 @@ fn backup_identity(
 
 #[cfg(all(not(test), target_os = "linux"))]
 fn backup_variax(root: &Path, mut progress: impl FnMut(&str)) -> Result<BackupResult, String> {
-    use line6_devices::backup::{self, BackupFolder};
+    use line6_devices::backup;
     use line6_devices::family::variax::transport::VARIAX_VIA_PODXT_LIVE;
     use line6_devices::transport::usb::UsbInterfaceLink;
 
-    let (stamp, when) = stamp();
-    let mut folder = BackupFolder::create(root, &format!("variax-library-{stamp}"))?;
-    folder.line(format!(
-        "Variax library backup at {when}. The guitar changes preset while this runs, then this tries to switch back. Nothing is stored."
-    ));
+    let mut folder = begin_capture(Which::Variax, root)?;
     progress("Starting the Variax backup. The guitar will change preset.");
     let mut link = match UsbInterfaceLink::open(VARIAX_VIA_PODXT_LIVE) {
         Ok(link) => link,
@@ -321,10 +375,13 @@ fn backup_variax(root: &Path, mut progress: impl FnMut(&str)) -> Result<BackupRe
         }
     };
     let mut usb_path = link.usb_port_path().ok();
-    let mut lines = Vec::new();
-    let policy = BackupPolicy;
+    let checks = CaptureChecks {
+        stopping: &|| false,
+        identity: &|_| Ok(()),
+        cleanup_failed: &std::cell::Cell::new(false),
+    };
     let (mut library, mut cleanup) =
-        read_variax_on(&mut link, &policy, &mut folder, &mut lines, &mut progress);
+        read_native_variax(&mut link, &mut folder, &checks, &mut progress);
     // Release this USB handle before any second open. finish() already gave
     // interface 1 back; drop closes the handle itself.
     drop(link);
@@ -334,16 +391,14 @@ fn backup_variax(root: &Path, mut progress: impl FnMut(&str)) -> Result<BackupRe
         && let Err(why) = &library
         && identity_miss(why)
     {
-        folder.line(format!(
-            "The guitar did not answer ({why}). Giving the driver back and trying the connection once more."
-        ));
+        retry_variax_connection(&mut folder, why);
         progress("The guitar did not answer. Trying the backup once more.");
         std::thread::sleep(std::time::Duration::from_secs(1));
         match UsbInterfaceLink::open(VARIAX_VIA_PODXT_LIVE) {
             Ok(mut again) => {
                 usb_path = again.usb_port_path().ok();
                 let (library_again, cleanup_again) =
-                    read_variax_on(&mut again, &policy, &mut folder, &mut lines, &mut progress);
+                    read_native_variax(&mut again, &mut folder, &checks, &mut progress);
                 library = library_again;
                 cleanup = cleanup_again;
             }
@@ -352,9 +407,6 @@ fn backup_variax(root: &Path, mut progress: impl FnMut(&str)) -> Result<BackupRe
                 library = Err(error);
             }
         }
-    }
-    for line in &lines {
-        folder.record(line.clone());
     }
     let sweep_complete = library
         .as_ref()
@@ -395,8 +447,8 @@ fn backup_variax(root: &Path, mut progress: impl FnMut(&str)) -> Result<BackupRe
     )
 }
 
-#[cfg(all(not(test), target_os = "linux"))]
-fn variax_summary(library: &line6_devices::family::variax::Library) -> String {
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+pub(crate) fn variax_summary(library: &line6_devices::family::variax::Library) -> String {
     use line6_devices::family::variax;
     let mut text = format!(
         "Variax backup. Original preset {}. Presets read: {} of 60. Bank names read: {} of 12.",
@@ -433,7 +485,7 @@ fn variax_summary(library: &line6_devices::family::variax::Library) -> String {
     text
 }
 
-#[cfg(all(not(test), target_os = "linux"))]
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 fn remember_preset(
     count: &mut u16,
     lines: &mut Vec<String>,
@@ -450,53 +502,70 @@ fn remember_preset(
     progress(&line);
 }
 
-/// One open of interface 1. When the first identity question gets silence,
-/// ask once more before giving the driver back. The shared identity check
-/// still does not resend silence by itself.
 #[cfg(all(not(test), target_os = "linux"))]
-fn read_variax_on(
+fn read_native_variax(
     link: &mut line6_devices::transport::usb::UsbInterfaceLink,
-    policy: &BackupPolicy,
-    folder: &mut line6_devices::backup::BackupFolder,
-    lines: &mut Vec<String>,
-    progress: &mut impl FnMut(&str),
+    folder: &mut BackupFolder,
+    checks: &CaptureChecks<'_>,
+    progress: impl FnMut(&str),
 ) -> (
     Result<line6_devices::family::variax::Library, String>,
     Result<(), String>,
 ) {
-    use line6_devices::family::variax;
-    use line6_devices::session::Session;
-
-    let mut session = Session::new(link, policy, folder);
-    let (detached, claimed) = session.link.state();
-    session.note(format!(
+    let (detached, claimed) = link.state();
+    folder.line(format!(
         "interface 1: kernel driver detached={detached}, claimed={claimed}, altsetting 1"
     ));
+    let library = read_variax_on(link, folder, checks, progress);
+    let cleanup = link.finish();
+    folder.line(match &cleanup {
+        Ok(()) => "interface 1 released and given back to the kernel driver".to_owned(),
+        Err(error) => format!("CLEANUP FAILED: {error}"),
+    });
+    (library, cleanup)
+}
+
+/// Ask again on the same link only after complete silence.
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+pub(crate) fn read_variax_on(
+    link: &mut dyn Link,
+    folder: &mut BackupFolder,
+    checks: &CaptureChecks<'_>,
+    mut progress: impl FnMut(&str),
+) -> Result<line6_devices::family::variax::Library, String> {
+    use line6_devices::{family::variax, session::Session};
+
+    let mut session = Session::new(link, &BackupPolicy, folder);
     session.log_packets = false;
     let mut count = 0u16;
-    let first = variax::read_library(&mut session, |stored| {
-        remember_preset(&mut count, lines, progress, stored);
-    });
-    let library = if first
-        .as_ref()
-        .is_err_and(|error| error.contains("nothing arrived from the guitar"))
+    let mut lines = Vec::new();
+    let mut read = |session: &mut Session<_>, progress: &mut _| {
+        variax::read_library_checked(
+            session,
+            checks.stopping,
+            |identity| checks.check_identity(identity),
+            || checks.cleanup_failed.set(true),
+            |stored| remember_preset(&mut count, &mut lines, progress, stored),
+        )
+    };
+    let first = read(&mut session, &mut progress);
+    let library = if !(checks.stopping)()
+        && first
+            .as_ref()
+            .is_err_and(|error| error.contains("nothing arrived from the guitar"))
     {
         session.note(
             "The guitar sent nothing on the first question. Asking once more on this connection.",
         );
         progress("The guitar did not answer. Asking again.");
-        variax::read_library(&mut session, |stored| {
-            remember_preset(&mut count, lines, progress, stored);
-        })
+        read(&mut session, &mut progress)
     } else {
         first
     };
-    let cleanup = session.link.finish();
-    session.note(match &cleanup {
-        Ok(()) => "interface 1 released and given back to the kernel driver".to_owned(),
-        Err(error) => format!("CLEANUP FAILED: {error}"),
-    });
-    (library, cleanup)
+    for line in lines {
+        folder.record(line);
+    }
+    library
 }
 
 #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
@@ -506,16 +575,17 @@ fn backup_podxt(
     mut progress: impl FnMut(&str),
 ) -> Result<BackupResult, String> {
     use crate::podxt_library::CompletedPodxtBackup;
-    use line6_devices::backup::{self, BackupFolder};
+    use line6_devices::backup;
 
-    let (stamp, when) = stamp();
-    let mut folder = BackupFolder::create(root, &format!("podxt-library-{stamp}"))?;
-    folder.line(format!(
-        "PODxt Live library backup at {when}. Stored tones and setups are read by location. The current tone is not changed on purpose. Nothing is stored."
-    ));
+    let mut folder = begin_capture(Which::Podxt, root)?;
+    let checks = CaptureChecks {
+        stopping: &|| false,
+        identity: &|_| Ok(()),
+        cleanup_failed: &std::cell::Cell::new(false),
+    };
     progress("Starting the PODxt Live backup. The current tone stays put.");
     let read = crate::podxt_live::with_workbench_link(rig, None, |link, endpoint| {
-        let (library, packs_note) = read_podxt_library(link, &mut folder, &mut progress)?;
+        let (library, packs_note) = read_podxt_library(link, &mut folder, &checks, &mut progress)?;
         let complete = library.stopped.is_none();
         backup::save_podxt_library(&mut folder, &library)?;
         Ok((
@@ -537,10 +607,11 @@ fn backup_podxt(
     Ok(BackupResult::Podxt { backup, notice })
 }
 
-#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
-fn read_podxt_library(
-    link: &mut dyn line6_devices::session::Link,
-    folder: &mut line6_devices::backup::BackupFolder,
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+pub(crate) fn read_podxt_library(
+    link: &mut dyn Link,
+    folder: &mut BackupFolder,
+    checks: &CaptureChecks<'_>,
     mut progress: impl FnMut(&str),
 ) -> Result<(line6_devices::family::podxt::Library, String), String> {
     use line6_devices::backup;
@@ -551,7 +622,18 @@ fn read_podxt_library(
     let mut lines = Vec::new();
     let packs_note = {
         let mut session = Session::new(&mut *link, &policy, folder);
-        match podxt::read_packs(&mut session) {
+        let mut refused = false;
+        let packs = podxt::read_packs_checked(
+            &mut session,
+            || checks.check_stop(),
+            |identity| {
+                let result = checks.check_identity(identity);
+                refused = result.is_err();
+                result
+            },
+        );
+        match packs {
+            Err(error) if refused => return Err(error),
             Ok((_, packs)) => {
                 let names = packs.names();
                 let note = if names.is_empty() {
@@ -579,15 +661,21 @@ fn read_podxt_library(
         session.log_packets = false;
         let total: u16 = podxt::BankKind::ALL.iter().map(|kind| kind.size()).sum();
         let mut count = 0u16;
-        podxt::read_library(&mut session, &podxt::BankKind::ALL, |stored| {
-            count += 1;
-            let line = format!(
-                "PODxt Live {count} of {total}. {}",
-                backup::podxt_index_line(stored)
-            );
-            lines.push(line.clone());
-            progress(&line);
-        })
+        podxt::read_library_checked(
+            &mut session,
+            &podxt::BankKind::ALL,
+            checks.stopping,
+            |identity| checks.check_identity(identity),
+            |stored| {
+                count += 1;
+                let line = format!(
+                    "PODxt Live {count} of {total}. {}",
+                    backup::podxt_index_line(stored)
+                );
+                lines.push(line.clone());
+                progress(&line);
+            },
+        )
     };
     for line in &lines {
         folder.record(line.clone());
@@ -597,8 +685,11 @@ fn read_podxt_library(
         .map_err(|error| format!("PODxt Live backup stopped: {error}"))
 }
 
-#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
-fn podxt_summary(library: &line6_devices::family::podxt::Library, packs_note: &str) -> String {
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+pub(crate) fn podxt_summary(
+    library: &line6_devices::family::podxt::Library,
+    packs_note: &str,
+) -> String {
     use line6_devices::family::podxt;
     let total: u16 = podxt::BankKind::ALL.iter().map(|kind| kind.size()).sum();
     let mut text = format!(

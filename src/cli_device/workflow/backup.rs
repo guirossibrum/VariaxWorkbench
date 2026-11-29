@@ -1,0 +1,226 @@
+use super::*;
+use crate::{
+    library_backup::{self, CaptureChecks, Which},
+    podxt_library::CompletedPodxtBackup,
+    variax_library::{BackupSource, CompletedVariaxBackup},
+};
+use line6_devices::{backup as files, family::podxt, session::Log};
+use std::{
+    cell::{Cell, RefCell},
+    path::Path,
+};
+
+pub(super) fn offered(family: Option<DeviceFamily>) -> bool {
+    library_backup::offered_for(which(family))
+}
+
+fn which(family: Option<DeviceFamily>) -> Which {
+    if family == Some(DeviceFamily::PodXt) {
+        Which::Podxt
+    } else {
+        Which::Variax
+    }
+}
+
+pub(super) fn run<B: Backend>(
+    backend: &B,
+    lease: &B::Lease,
+    location: &Location,
+    profile: ProductProfile,
+    trace: &Trace,
+    root: &Path,
+    row: &mut UnitReport,
+) -> Result<(), Failure> {
+    let which = which(Some(profile.family()));
+    let stopping = || backend.stopping();
+    let refused = RefCell::new(None);
+    let cleanup_failed = Cell::new(false);
+    let family = match which {
+        Which::Podxt => Family::Podxt,
+        Which::Variax => Family::Variax,
+    };
+    let identity = |identity: &Identity| {
+        check_identity(identity, family, &stopping, &mut refused.borrow_mut())
+    };
+    let checks = CaptureChecks {
+        stopping: &stopping,
+        identity: &identity,
+        cleanup_failed: &cleanup_failed,
+    };
+    let mut folder = library_backup::begin_capture(which, root).map_err(Failure::refused)?;
+    let mut captured = None;
+    let mut read = |folder: &mut files::BackupFolder| {
+        backend.with_link(lease, location, profile, trace, |link| {
+            let result = match which {
+                Which::Variax => library_backup::read_variax_on(link, folder, &checks, |_| {})
+                    .map(|library| Capture::Variax(Box::new(library))),
+                Which::Podxt => library_backup::read_podxt_library(link, folder, &checks, |_| {})
+                    .map(|(library, packs)| Capture::Podxt(library, packs)),
+            };
+            match result {
+                Ok(capture) => {
+                    captured = Some(capture);
+                    Ok(())
+                }
+                Err(detail) => Err(if cleanup_failed.get() {
+                    Failure {
+                        state: State::CleanupFailed,
+                        detail,
+                    }
+                } else if stopping() {
+                    Failure::cancelled()
+                } else {
+                    refused
+                        .borrow_mut()
+                        .take()
+                        .unwrap_or_else(|| incomplete(detail))
+                }),
+            }
+        })
+    };
+    let mut outcome = read(&mut folder);
+    if which == Which::Variax
+        && !stopping()
+        && let Err(error) = &outcome
+        && error.state == State::Incomplete
+        && library_backup::identity_miss(&error.detail)
+    {
+        library_backup::retry_variax_connection(&mut folder, &error.detail);
+        backend.before_variax_reopen();
+        outcome = if stopping() {
+            Err(Failure::cancelled())
+        } else {
+            read(&mut folder)
+        };
+    }
+    let mut count = 0;
+    let mut summary = String::new();
+    if let Some(capture) = &captured {
+        count = capture.count();
+        summary = capture.summary();
+        let saved = capture.save(&mut folder);
+        if outcome.is_ok() {
+            outcome = if capture.cleanup_failed() {
+                Err(Failure {
+                    state: State::CleanupFailed,
+                    detail: "Device session cleanup failed.".into(),
+                })
+            } else if stopping() {
+                Err(Failure::cancelled())
+            } else if let Err(error) = saved {
+                Err(incomplete(format!("Saving the backup failed: {error}")))
+            } else if !capture.complete() {
+                Err(incomplete(
+                    "The library sweep stopped before all entries were captured.",
+                ))
+            } else {
+                Ok(())
+            };
+        } else if let (Err(failure), Err(error)) = (&mut outcome, saved) {
+            failure
+                .detail
+                .push_str(&format!(" Saving the backup failed: {error}"));
+        }
+        publish_identity(row, capture.evidence()?, None)?;
+    }
+    let complete = outcome.is_ok();
+    if let Err(error) = &outcome {
+        folder.line(format!("PARTIAL BACKUP: {}", error.detail));
+    }
+    let path = folder.finish(complete).map_err(|error| {
+        let detail = format!("Partial backup. {error}");
+        outcome.as_ref().err().map_or_else(
+            || incomplete(detail.clone()),
+            |original| Failure {
+                state: original.state,
+                detail: format!("{} {detail}", original.detail),
+            },
+        )
+    })?;
+    row.backup = Some(BackupReport {
+        path: path.clone(),
+        complete: false,
+        captured_entries: count,
+    });
+    if let Err(mut error) = outcome {
+        error.detail = format!("Partial backup. {} {summary}", error.detail)
+            .trim_end()
+            .to_owned();
+        return Err(error);
+    }
+    captured
+        .expect("a completed backup has a capture")
+        .verify(&path, location)
+        .map_err(incomplete)?;
+    row.backup.as_mut().unwrap().complete = true;
+    row.detail = Some(summary);
+    Ok(())
+}
+
+enum Capture {
+    Variax(Box<variax::Library>),
+    Podxt(podxt::Library, String),
+}
+
+impl Capture {
+    fn count(&self) -> usize {
+        match self {
+            Self::Variax(library) => library.presets.len(),
+            Self::Podxt(library, _) => library.entries.len(),
+        }
+    }
+
+    fn cleanup_failed(&self) -> bool {
+        matches!(self, Self::Variax(library) if library.release_error.is_some())
+    }
+
+    fn complete(&self) -> bool {
+        match self {
+            Self::Variax(library) => library.stopped.is_none(),
+            Self::Podxt(library, _) => library.stopped.is_none(),
+        }
+    }
+
+    fn summary(&self) -> String {
+        match self {
+            Self::Variax(library) => library_backup::variax_summary(library),
+            Self::Podxt(library, packs) => library_backup::podxt_summary(library, packs),
+        }
+    }
+
+    fn save(&self, folder: &mut files::BackupFolder) -> Result<(), String> {
+        match self {
+            Self::Variax(library) => files::save_variax_library(folder, library),
+            Self::Podxt(library, _) => files::save_podxt_library(folder, library),
+        }
+    }
+
+    fn evidence(&self) -> Result<Evidence, Failure> {
+        match self {
+            Self::Variax(library) => Ok(Evidence::from_identity(
+                &library.identified.identity,
+                Family::Variax,
+            )),
+            Self::Podxt(library, _) => Identity::parse(&library.identity_reply)
+                .map(|identity| Evidence::from_identity(&identity, Family::Podxt))
+                .ok_or_else(|| incomplete("The PODxt backup has no complete identity.")),
+        }
+    }
+
+    fn verify(&self, path: &Path, location: &Location) -> Result<(), String> {
+        let now = std::time::SystemTime::now();
+        match self {
+            Self::Variax(library) => CompletedVariaxBackup::verify(
+                path.to_owned(),
+                BackupSource::DeviceCheck,
+                now,
+                library_backup::backup_identity(library, location.path.clone()),
+            )
+            .map(|_| ()),
+            Self::Podxt(_, _) => {
+                CompletedPodxtBackup::verify(path.to_owned(), now, location.path.clone().into())
+                    .map(|_| ())
+            }
+        }
+    }
+}

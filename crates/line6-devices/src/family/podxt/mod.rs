@@ -42,8 +42,8 @@ pub use procedures::{
     read_stored_tone_tracking_saves, restore_channel,
 };
 use procedures::{
-    identify_podxt, observe_attempt, read_edit_buffer, remaining, request_tone, send_control,
-    wait_tone,
+    identify_podxt, identify_podxt_checked, observe_attempt, read_edit_buffer,
+    read_edit_buffer_checked, remaining, request_tone, send_control, wait_tone_checked,
 };
 pub use store::{StoreControl, StoreResult, store_tone, store_tone_observing_wait};
 pub use store_backup::{
@@ -1439,13 +1439,29 @@ fn is_packs_reply(message: &[u8]) -> bool {
 
 /// Identity, then the installed-pack query (reply: 9 bytes, mask at byte 7).
 pub fn read_packs<L: Link>(session: &mut Session<L>) -> Result<(Vec<u8>, Packs), String> {
-    let (identity_reply, _) = identify_podxt(session)?;
-    Ok((identity_reply, query_packs(session)?))
+    read_packs_checked(session, || Ok(()), |_| Ok(()))
+}
+
+pub fn read_packs_checked<L: Link>(
+    session: &mut Session<L>,
+    check_stop: impl Fn() -> Result<(), String>,
+    check_identity: impl FnOnce(&Identity) -> Result<(), String>,
+) -> Result<(Vec<u8>, Packs), String> {
+    let (identity_reply, _) = identify_podxt_checked(session, &check_stop, check_identity)?;
+    Ok((identity_reply, query_packs_checked(session, check_stop)?))
 }
 
 fn query_packs<L: Link>(session: &mut Session<L>) -> Result<Packs, String> {
+    query_packs_checked(session, || Ok(()))
+}
+
+fn query_packs_checked<L: Link>(
+    session: &mut Session<L>,
+    check: impl Fn() -> Result<(), String>,
+) -> Result<Packs, String> {
+    check()?;
     session.send(PodxtRequest::InstalledPacks)?;
-    match session.wait_for(WINDOW, is_packs_reply, false)? {
+    match session.wait_for_checked(WINDOW, is_packs_reply, false, check)? {
         Wait::Found(reply) => Ok(Packs(reply[7])),
         _ => Err("No installed-pack reply arrived.".into()),
     }
@@ -1591,8 +1607,17 @@ pub fn set_linked_variax_model<L: Link>(
 
 /// Identity, then the edit-buffer request only if the reply is a PODxt.
 pub fn read_current<L: Link>(session: &mut Session<L>) -> Result<CurrentTone, String> {
-    let (identity_reply, identity) = identify_podxt(session)?;
-    let tone = read_edit_buffer(session)?;
+    read_current_checked(session, || Ok(()), |_| Ok(()))
+}
+
+/// Read the edit buffer after the caller admits the identity on the same link.
+pub fn read_current_checked<L: Link>(
+    session: &mut Session<L>,
+    check_stop: impl Fn() -> Result<(), String>,
+    check_identity: impl FnOnce(&Identity) -> Result<(), String>,
+) -> Result<CurrentTone, String> {
+    let (identity_reply, identity) = identify_podxt_checked(session, &check_stop, check_identity)?;
+    let tone = read_edit_buffer_checked(session, check_stop)?;
     Ok(CurrentTone {
         identity_reply,
         identity,
@@ -1628,42 +1653,78 @@ pub struct Library {
 pub fn read_library<L: Link>(
     session: &mut Session<L>,
     kinds: &[BankKind],
+    progress: impl FnMut(&StoredTone),
+) -> Result<Library, String> {
+    read_library_impl(session, kinds, None, |_| Ok(()), progress)
+}
+
+/// Read a library using the same addressed requests as Device Check. Retain
+/// entries already captured on a stop, including a transport failure.
+pub fn read_library_checked<L: Link>(
+    session: &mut Session<L>,
+    kinds: &[BankKind],
+    stopping: impl Fn() -> bool,
+    check_identity: impl FnOnce(&Identity) -> Result<(), String>,
+    progress: impl FnMut(&StoredTone),
+) -> Result<Library, String> {
+    read_library_impl(session, kinds, Some(&stopping), check_identity, progress)
+}
+
+fn read_library_impl<L: Link>(
+    session: &mut Session<L>,
+    kinds: &[BankKind],
+    stopping: Option<&dyn Fn() -> bool>,
+    check_identity: impl FnOnce(&Identity) -> Result<(), String>,
     mut progress: impl FnMut(&StoredTone),
 ) -> Result<Library, String> {
-    let (identity_reply, _) = identify_podxt(session)?;
-    let before = read_edit_buffer(session)?;
+    let check_stop = || {
+        if stopping.is_some_and(|stopping| stopping()) {
+            Err("PODxt Live library read cancelled.".to_owned())
+        } else {
+            Ok(())
+        }
+    };
+    check_stop()?;
+    let (identity_reply, _) = identify_podxt_checked(session, check_stop, check_identity)?;
+    let before = read_edit_buffer_checked(session, check_stop)?;
     let mut entries = Vec::new();
-    let mut stopped = None;
-    'banks: for &kind in kinds {
-        session.observe_podxt(Fact::Bank { kind }, Outcome::Started);
-        for location in Location::all(std::slice::from_ref(&kind)) {
-            match request_tone(Some(location), |request, window| {
-                wait_tone(session, request, window)
-            })? {
-                Some(tone) => {
-                    let stored = StoredTone { location, tone };
-                    progress(&stored);
-                    entries.push(stored);
-                    session.listen(STORED_GAP)?;
-                }
-                None => {
-                    stopped = Some(format!(
+    let sweep = (|| {
+        for &kind in kinds {
+            session.observe_podxt(Fact::Bank { kind }, Outcome::Started);
+            for location in Location::all(std::slice::from_ref(&kind)) {
+                check_stop()?;
+                let Some(tone) = request_tone(Some(location), |request, window| {
+                    wait_tone_checked(session, request, window, check_stop)
+                })?
+                else {
+                    return Ok(Some(format!(
                         "{} {}: no 168-byte dump",
-                        location.kind().name(),
+                        kind.name(),
                         location.label()
-                    ));
-                    break 'banks;
-                }
+                    )));
+                };
+                let stored = StoredTone { location, tone };
+                progress(&stored);
+                entries.push(stored);
+                session.listen_checked(STORED_GAP, check_stop)?;
             }
         }
-    }
-    let after = read_edit_buffer(session);
+        Ok(None)
+    })();
+    let (stopped, after) = match sweep {
+        Ok(stopped) => (stopped, read_edit_buffer_checked(session, check_stop)),
+        Err(error) if stopping.is_some() => (
+            Some(error),
+            Err("The library exchange stopped before the closing tone check.".into()),
+        ),
+        Err(error) => return Err(error),
+    };
     Ok(Library {
         identity_reply,
         before,
         after,
         entries,
-        stopped,
+        stopped: stopped.or_else(|| check_stop().err()),
     })
 }
 
