@@ -34,6 +34,7 @@ use std::sync::{
 };
 
 const PULSE: Duration = Duration::from_millis(850);
+const CLIP_PULSE: Duration = Duration::from_millis(100);
 const REPAINT_WHILE_READING: Duration = Duration::from_millis(80);
 
 #[derive(Default)]
@@ -55,7 +56,11 @@ pub(super) struct LivePanel {
     live_since: Option<Instant>,
     linux_program_seen: Option<Instant>,
     linux_follow_due: Option<(Instant, Location, CommandLog)>,
-    linux_follow_read: bool,
+    follow_notices: VecDeque<(Instant, podxt::FollowNotice)>,
+    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+    follow_read_due: Option<Instant>,
+    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+    follow_read: Option<follow::NotificationRead>,
     store: store::StorePanel,
     locker: locker::Locker,
     snapshot: Snapshot,
@@ -177,22 +182,44 @@ impl Snapshot {
             }
             ReadUpdate::TunerMode(active) => self.tuner_mode = active,
             ReadUpdate::Controller { number, value } => {
-                let number = if number == 11 { 12 } else { number };
-                if number < 128
-                    && value < 128
-                    && let Some(byte) = self
-                        .tone
-                        .as_mut()
-                        .and_then(|tone| tone.raw.get_mut(39 + usize::from(number)))
-                {
-                    *byte = value;
+                if let Some(tone) = &mut self.tone {
+                    Self::apply_controller(tone, number, value);
                 }
             }
-            ReadUpdate::Clip => self.clip = Some(now + PULSE),
+            ReadUpdate::Clip => self.clip = Some(now + CLIP_PULSE),
             ReadUpdate::Tap => self.tap = Some(now + PULSE),
             ReadUpdate::Channel(location) => self.channel = Some(location),
             ReadUpdate::SaveNotice(_) => (),
             ReadUpdate::FollowWarning(message) => self.warning = Some(message),
+        }
+    }
+
+    fn apply_controller(tone: &mut EditBuffer, number: u8, value: u8) {
+        if number > 127 || value > 127 {
+            return;
+        }
+        if number == 1 {
+            // The original Tweak handler applies the mapped control directly,
+            // preserving NOTE even when the destination is a timing control.
+            if let Some((primary, low)) = variax_workbench::pod_preset::followed_tweak_ccs(tone) {
+                if let Some(low) = low {
+                    let raw = (16_383.0 * (f32::from(value) / 127.0)) as u16;
+                    tone.raw[39 + usize::from(primary)] = (raw >> 7) as u8;
+                    tone.raw[39 + usize::from(low)] = (raw & 127) as u8;
+                } else {
+                    tone.raw[39 + usize::from(primary)] = value;
+                }
+            }
+            return;
+        }
+        let number = if number == 11 { 12 } else { number };
+        if let Some(byte) = tone.raw.get_mut(39 + usize::from(number)) {
+            *byte = value;
+        }
+        match number {
+            29 | 61 => tone.raw[39 + 51] = 0,
+            30 | 62 => tone.raw[39 + 31] = 0,
+            _ => {}
         }
     }
 }
@@ -558,8 +585,7 @@ impl LivePanel {
                 self.cancel_pending_follow();
                 let log = self.editor.command_log(PodxtAction::FollowPlayingTone);
                 log.record(Disposition::Queued);
-                self.linux_follow_due =
-                    Some((program.observed_at + follow::CHANNEL_SETTLE, target, log));
+                self.linux_follow_due = Some((program.observed_at, target, log));
                 if self.editor.observe_program(target) {
                     self.message =
                         Some("The playing channel changed. Select the channel again.".into());
@@ -646,6 +672,10 @@ impl LivePanel {
     }
 
     pub(super) fn busy(&self) -> bool {
+        #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+        if self.follow_read.is_some() {
+            return true;
+        }
         self.worker.is_some() || self.editor.busy() || self.store.busy()
     }
 
@@ -655,9 +685,21 @@ impl LivePanel {
 
     pub(super) fn begin_close(&mut self) {
         self.follow.pause();
+        #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+        if let Some(read) = &self.follow_read {
+            read.cancel();
+        }
     }
 
     pub(super) fn poll_close(&mut self) -> std::task::Poll<tabs::CloseRelease> {
+        #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+        if let Some(read) = &mut self.follow_read {
+            let Some((result, _)) = read.poll(&egui::Context::default()) else {
+                return std::task::Poll::Pending;
+            };
+            self.follow_read = None;
+            return std::task::Poll::Ready(tabs::CloseRelease::Checked(result.map(|_| ())));
+        }
         self.follow.poll_close()
     }
 
@@ -666,7 +708,7 @@ impl LivePanel {
         self.startup = None;
         self.resume_live = false;
         self.cancel_pending_follow();
-        self.linux_follow_read = false;
+        self.clear_follow_notices();
         self.follow.pause();
         self.editor.cancel();
         self.store.cancel();
@@ -949,11 +991,11 @@ impl LivePanel {
 
     fn accept_editor_read(&mut self, buffer: podxt::EditorBuffer, ctx: &egui::Context) {
         self.update_playing(buffer);
-        self.reveal_playing |= std::mem::take(&mut self.linux_follow_read);
         if self.resume_live {
             self.resume_live = false;
             self.live_editing = true;
             self.live_since = Some(Instant::now());
+            self.save_ingress.set_follow_repaint(Some(ctx));
             self.editor.set_live(true);
             ctx.request_repaint();
         }
@@ -969,30 +1011,249 @@ impl LivePanel {
         }
     }
 
+    fn clear_follow_notices(&mut self) {
+        self.save_ingress.set_follow_repaint(None);
+        self.follow_notices.clear();
+        #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+        {
+            self.follow_read_due = None;
+            drop(self.follow_read.take());
+        }
+    }
+
+    fn select_physical_channel(&mut self, target: Location, ctx: &egui::Context, log: CommandLog) {
+        log.result(true);
+        let known = self.snapshot.library.get(&target.address()).cloned();
+        if let (Some(tone), Some(packs), Some(device)) = (known, self.snapshot.packs, &self.device)
+        {
+            let buffer = podxt::EditorBuffer {
+                channel: target,
+                tone,
+                packs,
+            };
+            self.editor.accept_program_follow(
+                buffer.clone(),
+                Some(target),
+                device,
+                ctx,
+                Some(&log),
+            );
+            self.update_playing(buffer);
+        } else {
+            self.editor.invalidate_follow_selection();
+            self.store.clear_preparation();
+            self.snapshot.channel = Some(target);
+            self.snapshot.tone = None;
+        }
+        self.reveal_playing = true;
+    }
+
+    fn apply_follow_update(&mut self, update: ReadUpdate, now: Instant) {
+        match update {
+            ReadUpdate::Current(mut tone) => {
+                if let (Some(playing), Some(channel), Some(packs)) = (
+                    &self.snapshot.tone,
+                    self.snapshot.channel,
+                    self.snapshot.packs,
+                ) {
+                    // MergeEditBuffer updates the model data of the selected patch.
+                    tone.raw[7..23].copy_from_slice(&playing.raw[7..23]);
+                    let buffer = podxt::EditorBuffer {
+                        channel,
+                        tone,
+                        packs,
+                    };
+                    self.editor.accept_follow_edit(buffer.clone(), true);
+                    self.update_playing(buffer);
+                }
+            }
+            ReadUpdate::Stored(stored) => {
+                if let Some(location) =
+                    self.apply_physical_save(stored.location, Some(stored.tone), now)
+                {
+                    self.reveal_playing |= location.kind() == BankKind::Tones;
+                }
+            }
+            update => {
+                let affects_sync = match &update {
+                    ReadUpdate::Controller { number, .. } => Some(*number != 7),
+                    _ => None,
+                };
+                self.snapshot.apply(update, now);
+                if let (Some(affects_sync), Some(tone), Some(channel), Some(packs)) = (
+                    affects_sync,
+                    self.snapshot.tone.clone(),
+                    self.snapshot.channel,
+                    self.snapshot.packs,
+                ) {
+                    self.store.clear_preparation();
+                    self.editor.accept_follow_edit(
+                        podxt::EditorBuffer {
+                            channel,
+                            tone,
+                            packs,
+                        },
+                        affects_sync,
+                    );
+                }
+            }
+        }
+    }
+
+    fn apply_physical_save(
+        &mut self,
+        location: Location,
+        reply: Option<EditBuffer>,
+        now: Instant,
+    ) -> Option<Location> {
+        // OnMIDISave copies the model data of the selected patch, using
+        // the addressed reply for the hardware name. Amp setups keep their name.
+        let mut tone = self.snapshot.tone.clone().or_else(|| reply.clone())?;
+        if let Some(previous) = self.snapshot.library.get(&location.address()) {
+            tone.raw[7..39].copy_from_slice(&previous.raw[7..39]);
+        } else if reply.is_none() {
+            return None;
+        }
+        if let Some(reply) = reply {
+            tone.raw[7..23].copy_from_slice(&reply.raw[7..23]);
+        }
+        let stored = podxt::StoredTone { location, tone };
+        self.editor.reconcile_physical_save(&stored);
+        if location.kind() == BankKind::Tones
+            && let Some(packs) = self.snapshot.packs
+        {
+            let buffer = podxt::EditorBuffer {
+                channel: location,
+                tone: stored.tone.clone(),
+                packs,
+            };
+            self.editor.accept_saved_follow(buffer.clone());
+            self.update_playing(buffer);
+        }
+        self.snapshot.apply(ReadUpdate::Stored(stored), now);
+        Some(location)
+    }
+
+    fn track_pending_short_messages(&mut self) {
+        // Line 6 Edit tracks the short messages already waiting while
+        // SetCurrentPatch runs. Its latest queued PC clears earlier CCs.
+        // Keep wrapped CC and other SysEx notices in receive order.
+        let latest = self
+            .follow_notices
+            .iter()
+            .take_while(|(_, notice)| {
+                matches!(
+                    notice,
+                    podxt::FollowNotice::Channel(_) | podxt::FollowNotice::Controller(..)
+                )
+            })
+            .enumerate()
+            .filter_map(|(index, (_, notice))| {
+                matches!(notice, podxt::FollowNotice::Channel(_)).then_some(index)
+            })
+            .last();
+        if let Some(index) = latest {
+            self.follow_notices.drain(..index);
+        }
+    }
+
     fn poll_follow(&mut self, ctx: &egui::Context) {
         let eligible = self.live_editing
             && self.recall_queue.is_empty()
             && !self.editor.awaiting_recall_confirmation()
+            && !self.editor.has_pending()
             && self.device_ready()
-            && !self.busy()
+            && !self.editor.busy()
+            && self.worker.is_none()
+            && !self.store.busy()
             && (self.startup.is_none()
                 || self.startup == Some(Startup::Tones)
                     && hardware_gates::is_locked(Gate::FullBackupRead))
-            && self.has_current()
             && !hardware_gates::is_locked(Gate::CurrentSettingsRead);
+        if eligible || !self.live_editing {
+            let mut incoming = self.save_ingress.take_follow();
+            if let Some(since) = self.live_since {
+                incoming.retain(|(at, _)| *at >= since);
+                self.follow_notices.append(&mut incoming);
+            }
+        }
+        #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+        if let Some(read) = &mut self.follow_read {
+            let Some((result, mut notices)) = read.poll(ctx) else {
+                return;
+            };
+            self.follow_read = None;
+            if eligible {
+                match result {
+                    Ok(update) => self.apply_follow_update(update, Instant::now()),
+                    Err(error) => self.message = Some(error),
+                }
+                self.follow_notices.append(&mut notices);
+                self.follow_notices
+                    .make_contiguous()
+                    .sort_by_key(|item| item.0);
+            }
+            return;
+        }
+
         if !eligible {
             self.follow.pause();
-        } else if let Some((due, _, _)) = &self.linux_follow_due {
-            let remaining = due.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                let (_, target, log) = self
-                    .linux_follow_due
-                    .take()
-                    .expect("settled program notice");
-                self.linux_follow_read = true;
-                self.refresh_current_after_program(Some((target, log)), ctx, None);
-            } else {
-                ctx.request_repaint_after(remaining);
+        } else {
+            while let Some(&(at, notice)) = self.follow_notices.front() {
+                #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+                if follow::notification_reads_approved()
+                    && let Some((delay, request)) = notice.read()
+                {
+                    let now = Instant::now();
+                    let due = *self.follow_read_due.get_or_insert(now + delay);
+                    let remaining = due.saturating_duration_since(now);
+                    if !remaining.is_zero() {
+                        ctx.request_repaint_after(remaining);
+                        return;
+                    }
+                    if self.try_start_follow_read(request, ctx) {
+                        self.follow_read_due = None;
+                        self.follow_notices.pop_front();
+                        if let Some(update) = notice.update() {
+                            self.apply_follow_update(update, at);
+                        }
+                    }
+                    return;
+                }
+                self.follow_notices.pop_front();
+                match notice {
+                    podxt::FollowNotice::Channel(target) => {
+                        // Discovery may report the same raw PC on a later frame.
+                        self.linux_program_seen =
+                            Some(self.linux_program_seen.map_or(at, |seen| seen.max(at)));
+                        if self
+                            .linux_follow_due
+                            .as_ref()
+                            .is_some_and(|(seen, _, _)| *seen == at)
+                        {
+                            self.cancel_pending_follow();
+                        }
+                        let log = self.editor.command_log(PodxtAction::FollowPlayingTone);
+                        self.select_physical_channel(target, ctx, log);
+                        self.track_pending_short_messages();
+                        if self.editor.busy() {
+                            return;
+                        }
+                    }
+                    podxt::FollowNotice::Save(location)
+                        if location.kind() == BankKind::AmpSetups =>
+                    {
+                        self.apply_physical_save(location, None, at);
+                    }
+                    _ => {
+                        if let Some(update) = notice.update() {
+                            self.apply_follow_update(update, at);
+                        }
+                    }
+                }
+            }
+            if let Some((_, target, log)) = self.linux_follow_due.take() {
+                self.select_physical_channel(target, ctx, log);
             }
         }
         let passive = self.device.as_ref().filter(|_| eligible);
@@ -1005,7 +1266,6 @@ impl LivePanel {
             .poll(passive, &self.save_ingress, &self.editor.reply_pending, ctx)
         {
             Ok(Some(update)) => {
-                self.reveal_playing |= update.program_target.is_some();
                 if let Some(device) = &self.device {
                     self.editor.accept_program_follow(
                         update.buffer.clone(),
@@ -1022,8 +1282,43 @@ impl LivePanel {
         }
     }
 
+    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+    fn try_start_follow_read(&mut self, request: podxt::FollowRead, ctx: &egui::Context) -> bool {
+        let Some(device) = self.device.clone() else {
+            return false;
+        };
+        let log = self.editor.command_log(PodxtAction::FollowPlayingTone);
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let ordered = self.editor.ordered_ingress.clone();
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let ordered = None;
+        if ordered.is_none() && !self.follow.pause_for_notification(ctx) {
+            // Poll the stopped passive worker while waiting for checked release.
+            let _ = self
+                .follow
+                .poll(None, &self.save_ingress, &self.editor.reply_pending, ctx);
+            return false;
+        }
+        match follow::NotificationRead::start(
+            device,
+            ordered,
+            Arc::clone(&self.editor.reply_pending),
+            request,
+            log,
+            ctx,
+        ) {
+            Ok(read) => self.follow_read = Some(read),
+            Err(error) => self.message = Some(error),
+        }
+        true
+    }
+
     pub(super) fn poll(&mut self, ctx: &egui::Context) {
         self.poll_follow(ctx);
+        #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+        if self.follow_read.is_some() {
+            return;
+        }
         if self.store.busy() {
             self.snapshot.recall_bank = None;
         }
@@ -1047,11 +1342,8 @@ impl LivePanel {
         ) {
             let buffer = buffer.clone();
             self.accept_editor_read(buffer, ctx);
-        } else if !self.editor.busy() {
-            self.linux_follow_read = false;
-            if self.startup != Some(Startup::Current) {
-                self.resume_live = false;
-            }
+        } else if !self.editor.busy() && self.startup != Some(Startup::Current) {
+            self.resume_live = false;
         }
         if !self.busy()
             && !self.editor.awaiting_recall_confirmation()
@@ -1280,15 +1572,10 @@ impl LivePanel {
 
     pub(super) fn refresh_current(&mut self, ctx: &egui::Context) {
         let log = self.editor.command_log(PodxtAction::ReadStartupTone);
-        self.refresh_current_after_program(None, ctx, Some(log));
+        self.refresh_current_logged(ctx, log);
     }
 
-    fn refresh_current_after_program(
-        &mut self,
-        program: Option<(Location, CommandLog)>,
-        ctx: &egui::Context,
-        command: Option<CommandLog>,
-    ) {
+    fn refresh_current_logged(&mut self, ctx: &egui::Context, log: CommandLog) {
         #[cfg(test)]
         {
             self.device_requests += 1;
@@ -1297,14 +1584,8 @@ impl LivePanel {
             && let Some(device) = &self.device
         {
             self.follow.pause();
-            if let Some((target, log)) = program {
-                self.editor.get_after_program(target, device, ctx, log);
-            } else {
-                self.editor.get(device, ctx, command);
-            }
-        } else if let Some((_, log)) = program {
-            log.record(Disposition::Blocked);
-        } else if let Some(log) = command {
+            self.editor.get(device, ctx, Some(log));
+        } else {
             log.record(Disposition::Blocked);
         }
     }
@@ -1414,7 +1695,7 @@ impl LivePanel {
         self.live_editing = false;
         self.live_since = None;
         self.cancel_pending_follow();
-        self.linux_follow_read = false;
+        self.clear_follow_notices();
         self.editor.set_live(false);
         self.follow.reset();
     }
@@ -1427,7 +1708,7 @@ impl LivePanel {
         self.follow.reset();
         let mut log = self.editor.command_log(PodxtAction::EnterLive);
         log.input = input;
-        self.refresh_current_after_program(None, ctx, Some(log));
+        self.refresh_current_logged(ctx, log);
     }
 
     pub(super) fn has_staged_edits(&self) -> bool {
@@ -1491,7 +1772,7 @@ impl LivePanel {
                     .editor
                     .command_log(PodxtAction::ReadPlayingTone)
                     .with_input(input.into());
-                self.refresh_current_after_program(None, ui.ctx(), Some(log));
+                self.refresh_current_logged(ui.ctx(), log);
                 *current = true;
             }
         }

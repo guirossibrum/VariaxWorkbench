@@ -1,17 +1,19 @@
 //! Passive PODxt Live input shared by Variax presence and channel Follow.
+#[cfg(feature = "usb")]
+use eframe::egui;
 #[cfg(any(test, all(feature = "usb", target_os = "linux")))]
 use line6_devices::midi::Assembler;
 #[cfg(all(test, not(feature = "usb")))]
 use line6_devices::midi::{Event, ReceiveObserver};
 #[cfg(feature = "usb")]
 use line6_devices::{
-    family::podxt::{Location, StoredTone, save_notification},
+    family::podxt::{FollowNotice, Location, StoredTone, save_notification},
     midi::{Event, ReceiveObserver},
 };
 use std::time::Instant;
 #[cfg(feature = "usb")]
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     sync::{Arc, Mutex, Weak},
 };
 #[cfg(any(test, all(feature = "usb", target_os = "linux")))]
@@ -54,6 +56,8 @@ struct SaveState {
     last_gap: u64,
     listener: Option<u64>,
     slots: BTreeMap<u16, u64>,
+    follow: VecDeque<(Instant, FollowNotice)>,
+    follow_repaint: Option<egui::Context>,
 }
 
 // These proofs bind addressed bytes to an uninterrupted listener window.
@@ -101,12 +105,25 @@ impl PodxtSaveIngress {
     pub fn interrupt(&self) {
         {
             let mut state = self.state.lock().expect("PODxt save ingress");
+            state.follow.clear();
             if let Some(window) = state.listener.take() {
                 state.gap(window);
             }
         }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         self.ordered.clear();
+    }
+
+    pub fn set_follow_repaint(&self, ctx: Option<&egui::Context>) {
+        let mut state = self.state.lock().expect("PODxt save ingress");
+        state.follow_repaint = ctx.cloned();
+        if ctx.is_none() {
+            state.follow.clear();
+        }
+    }
+
+    pub fn take_follow(&self) -> VecDeque<(Instant, FollowNotice)> {
+        std::mem::take(&mut self.state.lock().expect("PODxt save ingress").follow)
     }
 
     pub fn revision(&self) -> u64 {
@@ -181,6 +198,28 @@ impl SaveListener {
             let revision = state.revision;
             state.slots.insert(slot.address(), revision);
         }
+    }
+
+    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+    pub fn observe_follow(&self, notice: FollowNotice, now: Instant) {
+        let repaint = {
+            let mut state = self.ingress.state.lock().expect("PODxt save ingress");
+            if !state.observes(self.window) {
+                return;
+            }
+            let Some(repaint) = state.follow_repaint.clone() else {
+                return;
+            };
+            if state.follow.len() == 1024 {
+                // Losing input also invalidates the covered recall data.
+                state.follow.clear();
+                state.gap(self.window);
+            } else {
+                state.follow.push_back((now, notice));
+            }
+            repaint
+        };
+        repaint.request_repaint();
     }
 
     /// Capture the window and slot epoch before sending the addressed read.

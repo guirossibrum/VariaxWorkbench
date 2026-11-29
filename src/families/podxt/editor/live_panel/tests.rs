@@ -375,7 +375,7 @@ fn notifications_update_the_current_snapshot_and_saved_preview_independently() {
     assert_eq!(current.cc(12), 12);
     assert_eq!(current.cc(13), 90);
     assert_eq!(snapshot.channel, Some(slot));
-    assert_eq!(snapshot.clip, Some(now + PULSE));
+    assert_eq!(snapshot.clip, Some(now + CLIP_PULSE));
     assert_eq!(snapshot.tap, Some(now + PULSE));
 }
 

@@ -4,8 +4,9 @@ use super::AttachmentKey;
 use super::notice::{self, Notice, PodxtProgram, SaveListener};
 use line6_devices::{
     family::podxt::{
-        LIVE_STATE_CCS, controller_notification,
+        FollowNotice, LIVE_STATE_CCS, controller_notification,
         diagnostic::{Observation as PodxtFact, RecallPhase},
+        follow_notification,
     },
     gate::{GatePolicy, Operation},
     midi::{Event, ReceiveObserver},
@@ -446,9 +447,9 @@ impl Observe<'_> {
         true
     }
 
-    fn controller_echo(&self, event: &Event) {
+    fn controller_echo(&self, event: &Event) -> bool {
         if !controller_notification(event).is_some_and(|(cc, _)| LIVE_STATE_CCS.contains(&cc)) {
-            return;
+            return false;
         }
         let mut echoes = self.echoes.borrow_mut();
         echoes.retain(|echo| echo.sent.elapsed() <= RecallEcho::WINDOW);
@@ -460,32 +461,37 @@ impl Observe<'_> {
                 RecallPhase::ControllerEcho,
                 ReplyKind::Controller,
             );
+            return true;
         }
+        false
     }
 }
 
 impl ReceiveObserver for Observe<'_> {
     fn event(&self, event: &Event) {
         self.saves.event(event);
-        if self.passive.get() {
-            self.controller_echo(event);
-        }
-        match event {
-            Event::Short(message) if self.passive.get() => {
-                if let [status, channel] = message.as_slice()
-                    && status & 0xf0 == 0xc0
-                    && !self.program_echo(*channel)
-                {
+        if self.passive.get()
+            && let Some(notice) = follow_notification(event)
+        {
+            let now = Instant::now();
+            match notice {
+                FollowNotice::Channel(slot) if !self.program_echo(slot.index() as u8) => {
                     self.dispatch.publish_program(
                         PodxtProgram {
-                            channel: *channel,
-                            observed_at: Instant::now(),
+                            channel: slot.index() as u8,
+                            observed_at: now,
                         },
                         self.saves,
                     );
+                    self.saves.observe_follow(notice, now);
                 }
+                FollowNotice::Channel(_) => {}
+                _ if !self.controller_echo(event) => self.saves.observe_follow(notice, now),
+                _ => {}
             }
-            Event::Sysex(frame) => match notice::decode(frame) {
+        }
+        if let Event::Sysex(frame) = event {
+            match notice::decode(frame) {
                 Some(Ok(notice)) => {
                     if let Some((attachment, revoke)) = self.forward_presence {
                         self.dispatch
@@ -501,8 +507,7 @@ impl ReceiveObserver for Observe<'_> {
                     eprintln!("PODxt Variax presence: {error}");
                 }
                 _ => {}
-            },
-            _ => {}
+            }
         }
     }
 

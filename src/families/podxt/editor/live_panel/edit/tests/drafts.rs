@@ -181,7 +181,7 @@ fn packs() -> (Vec<u8>, Vec<u8>) {
     )
 }
 
-fn follow_script(current: &EditorBuffer) -> Script {
+fn current_selection_script(current: &EditorBuffer) -> Script {
     let mut script = preflight(current);
     script.extend([packs(), channel(current.channel)]);
     script
@@ -361,10 +361,12 @@ impl Fixture {
         } else {
             self.panel.recall(target, &self.ctx);
         }
-        assert!(
-            self.panel.editor.worker.is_some(),
-            "selection was not dispatched"
-        );
+        if !physical {
+            assert!(
+                self.panel.editor.worker.is_some(),
+                "selection was not dispatched"
+            );
+        }
     }
 
     fn wait_worker(&self) {
@@ -418,10 +420,7 @@ fn dispatcher_replays_a_retained_draft_for_app_and_footswitch_selection() {
         f.panel.editor.use_session_log(sink.clone());
         f.panel.editor.accept_follow(f.draft.clone());
         f.panel.accept_editor_read(f.draft.clone(), &f.ctx);
-        if physical {
-            f.expect(Action::Follow(f.b.channel), follow_script(&f.b));
-            f.expect(Action::Follow(f.a.channel), follow_script(&f.a));
-        } else {
+        if !physical {
             let mut outgoing = recall_script(&f.draft, &f.b, true);
             outgoing.insert(
                 3,
@@ -442,12 +441,16 @@ fn dispatcher_replays_a_retained_draft_for_app_and_footswitch_selection() {
         );
 
         f.select(f.b.channel, physical);
-        f.finish();
+        if !physical {
+            f.finish();
+        }
         assert!(!f.panel.busy(), "B has no draft");
         assert_eq!(f.panel.snapshot.tone.as_ref(), Some(&f.b.tone));
 
         f.select(f.a.channel, physical);
-        f.finish();
+        if !physical {
+            f.finish();
+        }
         assert_eq!(f.panel.snapshot.tone.as_ref(), Some(&f.a.tone));
         assert_eq!(
             f.panel.editor.progress_label(),
@@ -494,13 +497,45 @@ fn dispatcher_replays_a_retained_draft_for_app_and_footswitch_selection() {
 }
 
 #[test]
-fn replay_requires_the_observed_target_a_matching_backup_and_a_fresh_link() {
+fn a_physical_selection_plans_only_the_dirty_destination_edit_buffer_in_a_fake_transport() {
     let mut f = Fixture::new();
-    // The notice names A but the checked read sees B. Keep following B
-    // without using A's draft or treating B as a selection for replay.
-    f.expect(Action::Follow(f.a.channel), follow_script(&f.b));
+    let written = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&written);
+    let draft = f.draft.clone();
+    f.panel.editor.fake_dispatch = Some(Arc::new(move |job, _| {
+        let replay = job.replay.as_ref().expect("dirty destination");
+        assert_eq!(job.action, Action::ReplayDraft(draft.channel));
+        assert_eq!(replay.payload, TonePayload::from_dump(&draft.tone).unwrap());
+
+        // The reference sends a temporary edit frame on the dirty branch.
+        // This shipment deliberately keeps the physical write route locked.
+        let mut script = Script::from([(draft.tone.raw.clone(), Vec::new())]);
+        let mut link = ScriptedLink {
+            script: &mut script,
+            reply: None,
+            now: Duration::ZERO,
+        };
+        let mut edit_frame = vec![0xf0, 0, 1, 0x0c, 3, 0x74, 0x0a];
+        edit_frame.extend_from_slice(replay.payload.as_bytes());
+        edit_frame.push(0xf7);
+        link.write(&edit_frame)?;
+        assert!(script.is_empty());
+        captured.lock().unwrap().push(edit_frame);
+        Ok(EditOutcome::Buffer(draft.clone()))
+    }));
+    f.select(f.b.channel, true);
+    assert!(written.lock().unwrap().is_empty());
     f.select(f.a.channel, true);
     f.finish();
+    assert_eq!(&*written.lock().unwrap(), &[f.draft.tone.raw.clone()]);
+    f.assert_retained();
+    f.assert_idle();
+}
+
+#[test]
+fn replay_requires_the_observed_target_a_matching_backup_and_a_fresh_link() {
+    let mut f = Fixture::new();
+    f.select(f.b.channel, true);
     assert_eq!(f.panel.snapshot.tone.as_ref(), Some(&f.b.tone));
     f.assert_idle();
 
@@ -559,8 +594,8 @@ fn failed_selection_release_replay_readback_or_replay_release_keeps_the_draft() 
     {
         let mut f = Fixture::new();
         f.expect_release(
-            Action::Follow(f.a.channel),
-            follow_script(&f.a),
+            Action::Recall(f.a.channel),
+            current_selection_script(&f.a),
             move || {
                 if selection_release_fails {
                     Err("selection release failed".into())
@@ -587,7 +622,7 @@ fn failed_selection_release_replay_readback_or_replay_release_keeps_the_draft() 
                 },
             );
         }
-        f.select(f.a.channel, true);
+        f.select(f.a.channel, false);
         f.finish();
         let error = if selection_release_fails {
             "selection release failed"
@@ -608,21 +643,14 @@ fn failed_selection_release_replay_readback_or_replay_release_keeps_the_draft() 
 }
 
 #[test]
-fn a_newer_program_notice_supersedes_a_checked_selection_before_replay_dispatch() {
+fn a_newer_physical_program_supersedes_an_inflight_click_without_a_follow_read() {
     let mut f = Fixture::new();
-    f.expect(Action::Follow(f.a.channel), follow_script(&f.a));
-    f.select(f.a.channel, true);
+    f.expect(Action::Recall(f.a.channel), current_selection_script(&f.a));
+    f.select(f.a.channel, false);
     f.wait_worker();
     f.notice(f.b.channel);
     f.finish();
-    assert!(
-        !f.panel.busy(),
-        "the superseded selection cannot dispatch replay"
-    );
-
-    f.expect(Action::Follow(f.b.channel), follow_script(&f.b));
     f.panel.poll_follow(&f.ctx);
-    f.finish();
     assert_eq!(f.panel.snapshot.tone.as_ref(), Some(&f.b.tone));
     f.assert_retained();
     f.assert_idle();
@@ -632,7 +660,6 @@ fn a_newer_program_notice_supersedes_a_checked_selection_before_replay_dispatch(
 fn stale_replay_completion_cannot_publish_after_a_notice_or_reattachment() {
     for detach in [false, true] {
         let mut f = Fixture::new();
-        f.expect(Action::Follow(f.a.channel), follow_script(&f.a));
         let (closing, wait_for_close) = std::sync::mpsc::channel();
         let (release, wait_for_release) = std::sync::mpsc::channel();
         f.expect_release(
@@ -647,8 +674,8 @@ fn stale_replay_completion_cannot_publish_after_a_notice_or_reattachment() {
             },
         );
 
+        f.select(f.b.channel, true);
         f.select(f.a.channel, true);
-        f.finish();
         wait_for_close.recv_timeout(Duration::from_secs(5)).unwrap();
         f.panel.poll(&f.ctx);
         assert_eq!(f.panel.snapshot.tone.as_ref(), Some(&f.a.tone));

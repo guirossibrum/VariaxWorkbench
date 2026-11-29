@@ -4,6 +4,7 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 
 ## Pending implementation or validation
 
+- [ ] [#390](https://github.com/guirossibrum/VariaxWorkbench/issues/390) awaits the first owner-run PODxt Live notification-read check. GUI automatic notification reads and physical draft replay have separate closed switches. [Owner test card](podxt-live-reads-test-card.md#390-physical-podxt-notifications).
 - [ ] [#387](https://github.com/guirossibrum/VariaxWorkbench/issues/387) awaits emitting the new startup scheduling records in [#384](https://github.com/guirossibrum/VariaxWorkbench/issues/384), labeling the switch waits in [#386](https://github.com/guirossibrum/VariaxWorkbench/issues/386), and verifying the integrated timelines. [Coverage and integration points](session-log-coverage.md).
 - [ ] [#373](https://github.com/guirossibrum/VariaxWorkbench/issues/373) awaits the first owner-run CLI device checks. PODxt whole-tone resend and replay and Variax Send Edit Buffer share their closed desktop approval switches. [Command scope](cli-coverage.md#podxt-session-modes-tone-recovery-and-device-check).
 - [ ] [#343](https://github.com/guirossibrum/VariaxWorkbench/issues/343) needs Gatekeeper verification of ERROR in the built Linux and macOS public executables, including both macOS slices, and TRACE in the corresponding owner packages. [Packaged checklist](session-log.md#gatekeeper-checklist-for-the-packaged-linux-and-macos-owner-runs).

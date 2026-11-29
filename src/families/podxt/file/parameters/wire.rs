@@ -23,6 +23,39 @@ pub fn podxt_tone_from_dump(
     PodTone::from_podxt_payload(payload.as_bytes(), kind)
 }
 
+/// Resolve an incoming expression-pedal Tweak value against the current models.
+#[cfg(feature = "usb")]
+pub fn followed_tweak_ccs(
+    tone: &line6_devices::family::podxt::EditBuffer,
+) -> Option<(u8, Option<u8>)> {
+    let table = pod_parameter_table();
+    let target = table
+        .tweak_targets
+        .ordinals
+        .get(usize::from(tone.cc(108)))?;
+    let selector = match target {
+        TweakTarget::Fixed([selector]) | TweakTarget::Selector(selector) => *selector,
+        TweakTarget::Layout { block, knob } => {
+            let model = table
+                .parameters
+                .iter()
+                .find(|row| row.catalog.as_ref() == Some(block))?;
+            let index = tone.cc(*model.live_cc.first()?);
+            let id = table
+                .catalog
+                .iter()
+                .find(|choice| choice.block == *block && choice.index == index)?
+                .id;
+            u32::try_from(*table.layout(block, id)?.editor_tweak_order.get(*knob)?).ok()?
+        }
+    };
+    let row = table
+        .parameters
+        .iter()
+        .find(|row| row.selector == Some(selector))?;
+    Some((*row.live_cc.first()?, row.live_cc.get(1).copied()))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PodVariaxLink {
     pub family: u8,

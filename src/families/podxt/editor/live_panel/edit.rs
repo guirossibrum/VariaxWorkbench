@@ -138,7 +138,6 @@ impl Pending {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
     Get,
-    Follow(Location),
     ReplayDraft(Location),
     Controls,
     Send,
@@ -161,7 +160,7 @@ impl Action {
     }
 
     fn is_read(self) -> bool {
-        matches!(self, Self::Get | Self::Follow(_))
+        matches!(self, Self::Get)
     }
 
     fn progress_label(self) -> Option<&'static str> {
@@ -170,7 +169,7 @@ impl Action {
 
     fn label(self) -> &'static str {
         match self {
-            Self::Get | Self::Follow(_) => "Read playing tone",
+            Self::Get => "Read playing tone",
             Self::ReplayDraft(_) => "Restore session draft",
             Self::Recall(_) => "Select channel",
             Self::Controls => "Apply live controls",
@@ -210,7 +209,6 @@ struct EditWorker {
     command_log: Option<CommandLog>,
     control_log: Option<Arc<ControlBatch>>,
     superseded: bool,
-    program_read: bool,
     replay: Option<Arc<DraftReplay>>,
     thread: Option<std::thread::JoinHandle<Result<EditOutcome, String>>>,
 }
@@ -336,7 +334,7 @@ fn edit_on_session<'a>(
         let selected_in_transaction = selected_from_cache.clone();
         let result = with_session(Box::new(move |session| {
             let edit = match job.action {
-                Action::Get | Action::Follow(_) => {
+                Action::Get => {
                     return track_reply(&job.reply_pending, |outstanding| {
                         podxt::get_editor_buffer_tracking_reply(session, stopped, outstanding)
                     })
@@ -470,7 +468,7 @@ fn edit_on_session<'a>(
         result
     };
     match job.action {
-        Action::Get | Action::Follow(_) => run(),
+        Action::Get => run(),
         Action::Recall(_) => hardware_gates::run_podxt_recall(run),
         action if action.is_whole_tone_send() => WholeToneWrite::run(run),
         _ => hardware_gates::PodxtEditorWrite::run(run),
@@ -487,10 +485,7 @@ fn ordered_edit(
     // The shared transport accepts reads and recall. Editor mutations and
     // draft replay retain their existing owned path.
     if !LiveEditor::admitted_on(true, job.action.native_approval(), job.action)
-        || !matches!(
-            job.action,
-            Action::Get | Action::Follow(_) | Action::Recall(_)
-        )
+        || !matches!(job.action, Action::Get | Action::Recall(_))
         || device.family_id != "podxt"
     {
         return None;
@@ -580,11 +575,7 @@ fn platform_edit(
             |rig, run| {
                 if matches!(
                     job.action,
-                    Action::Recall(_)
-                        | Action::Follow(_)
-                        | Action::ReplayDraft(_)
-                        | Action::Controls
-                        | Action::Undo
+                    Action::Recall(_) | Action::ReplayDraft(_) | Action::Controls | Action::Undo
                 ) {
                     with_checked_edit_link(
                         device,
@@ -866,12 +857,40 @@ impl LiveEditor {
                     worker.superseded = true;
                     worker.stop.store(true, Ordering::Release);
                 }
-                _ if worker.program_read => worker.superseded = true,
                 Action::ReplayDraft(_) => worker.stop.store(true, Ordering::Release),
                 _ => {}
             }
         }
         expired
+    }
+
+    pub(super) fn invalidate_follow_selection(&mut self) {
+        self.session = None;
+        self.cached_playing = None;
+        self.whole_tone_backup = None;
+        self.needs_get = true;
+    }
+
+    pub(super) fn accept_follow_edit(&mut self, buffer: EditorBuffer, affects_sync: bool) {
+        if affects_sync
+            && let Some(active) = &self.session
+            && active.current.channel == buffer.channel
+        {
+            self.drafts
+                .record_edit(&active.original, &active.current, &buffer);
+        }
+        self.accept_follow(buffer);
+    }
+
+    pub(super) fn reconcile_physical_save(&mut self, stored: &podxt::StoredTone) {
+        self.drafts.attached.remove(&stored.location.address());
+    }
+
+    pub(super) fn accept_saved_follow(&mut self, buffer: EditorBuffer) {
+        self.accept_follow(buffer.clone());
+        if let Some(active) = &mut self.session {
+            active.original = buffer;
+        }
     }
 
     pub(super) fn accept_program_follow(
@@ -976,7 +995,7 @@ impl LiveEditor {
             && !hardware_gates::is_locked(Gate::OsDiscovery)
             && !hardware_gates::is_locked(Gate::CurrentSettingsRead)
             && match action {
-                Action::Get | Action::Follow(_) => true,
+                Action::Get => true,
                 Action::Recall(_) => {
                     !hardware_gates::is_locked(Gate::DeviceCheckChannel)
                         && !hardware_gates::is_locked(Gate::FullBackupRead)
@@ -1089,16 +1108,12 @@ impl LiveEditor {
         let targets = match action {
             Action::Send | Action::Controls => std::mem::take(&mut self.pending.targets),
             Action::Recall(_) => Vec::new(),
-            Action::Get
-            | Action::Follow(_)
-            | Action::Undo
-            | Action::ResendWholeTone
-            | Action::ReplayDraft(_) => {
+            Action::Get | Action::Undo | Action::ResendWholeTone | Action::ReplayDraft(_) => {
                 self.pending.clear(Disposition::Cancelled);
                 Vec::new()
             }
         };
-        if matches!(action, Action::Get | Action::Follow(_) | Action::Recall(_)) {
+        if matches!(action, Action::Get | Action::Recall(_)) {
             self.whole_tone_backup = None;
         }
         let outgoing_draft = self
@@ -1202,7 +1217,6 @@ impl LiveEditor {
                     command_log,
                     control_log,
                     superseded: false,
-                    program_read: matches!(action, Action::Follow(_)),
                     replay,
                     thread: Some(thread),
                 });
@@ -1243,7 +1257,7 @@ impl LiveEditor {
                 self.needs_get = false;
                 let message = match action {
                     Action::Controls | Action::Recall(_) => None,
-                    Action::Get | Action::Follow(_) => Some(format!(
+                    Action::Get => Some(format!(
                         "Edit buffer read from {}.",
                         active.current.channel.label()
                     )),
@@ -1536,8 +1550,7 @@ impl LiveEditor {
                     if let Some(log) = &worker.recall_log {
                         log.sync(None, Reason::Superseded, Evidence::None);
                     }
-                    // A newer program notice will read back the latest selection.
-                    // Keep the previous verified highlight until that read completes.
+                    // Follow applies the newer physical selection after this job releases.
                     self.needs_get = true;
                     return None;
                 }
@@ -1548,12 +1561,7 @@ impl LiveEditor {
                             EditOutcome::Recall(EditorRecall::Playing(_))
                             | EditOutcome::CachedSelection { .. },
                         ),
-                    )
-                    | (Action::Follow(target), Ok(EditOutcome::Buffer(_)))
-                        if !stopped =>
-                    {
-                        Some(*target)
-                    }
+                    ) if !stopped => Some(*target),
                     _ => None,
                 };
                 if let Some(replay) = &worker.replay {
@@ -1828,27 +1836,6 @@ impl LiveEditor {
             })));
         if self.can_get() {
             self.start_job(Action::Get, device, ctx, None, None, log);
-        }
-    }
-
-    pub(super) fn get_after_program(
-        &mut self,
-        target: Location,
-        device: &detection::DeviceKey,
-        ctx: &egui::Context,
-        log: CommandLog,
-    ) {
-        if self.can_get() {
-            // A replay trigger needs the program target and checked release.
-            let action = if self.admits(Action::ReplayDraft(target)) {
-                Action::Follow(target)
-            } else {
-                Action::Get
-            };
-            self.start_job(action, device, ctx, None, None, Some(EditLog::Command(log)));
-            if let Some(worker) = &mut self.worker {
-                worker.program_read = true;
-            }
         }
     }
 

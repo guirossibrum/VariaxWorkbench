@@ -827,8 +827,8 @@ fn follow_renders_tuner_and_fx_updates_without_replacing_an_edited_file_preview(
         "initial",
         "tuner on",
         "tuner off",
-        "save notice",
         "recall",
+        "save notice",
         "save",
     ]);
     let result = transaction(
@@ -878,7 +878,6 @@ fn follow_renders_tuner_and_fx_updates_without_replacing_an_edited_file_preview(
                 }
                 "tuner off" => {
                     // Recall and save notifications follow in this same MIDI packet.
-                    notice_time = Some(clock.get());
                     let visible = rendered(&ctx, &mut app, &["Stage Current"]);
                     assert!(!visible.contains("Tuner active on POD"));
                     assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&playing));
@@ -887,7 +886,8 @@ fn follow_renders_tuner_and_fx_updates_without_replacing_an_edited_file_preview(
                 }
                 "save notice" => {
                     assert_eq!(snapshot.lock().unwrap().library, library_before);
-                    assert_eq!(writes.get(), 2);
+                    notice_time = Some(clock.get());
+                    assert_eq!(writes.get(), 3);
                 }
                 "recall" => {
                     rendered(&ctx, &mut app, &["Edited File", "Unsaved", "Playing · 5B"]);
@@ -1851,58 +1851,29 @@ fn connected_sidebar_follows_latest_physical_notice_across_recall_release() {
     assert_eq!(app.podxt().live.playing_channel(), Some(a));
 
     let latest = valid_dump("Physical 2D");
-    let mut requests = recall_source(d, &latest);
-    requests.extend([recall_packs(), recall_channel(d)]);
-    let (follow_read, follow_ready) = std::sync::mpsc::channel();
-    let (follow_release, follow_wait) = std::sync::mpsc::channel();
-    expect_action(&steps, None, requests, move || {
-        follow_read.send(()).unwrap();
-        follow_wait.recv_timeout(Duration::from_secs(5)).unwrap();
-        Ok(())
-    });
+    app.podxt_mut()
+        .live
+        .snapshot
+        .library
+        .insert(d.address(), latest.clone());
     release.send(()).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while follow_ready.try_recv().is_err() {
-        assert!(
-            Instant::now() < deadline,
-            "latest checked read did not finish"
-        );
-        assert_eq!(app.podxt().live.playing_channel(), Some(a));
-        std::thread::yield_now();
-        render_stage(&ctx, &mut app, vec![]);
-    }
-    assert_eq!(app.podxt().live.playing_channel(), Some(a));
-    follow_release.send(()).unwrap();
     finish_action(&ctx, &mut app, &steps);
+    render_stage(&ctx, &mut app, vec![]);
     rendered(&ctx, &mut app, &["Playing · 2D", "Physical 2D"]);
     assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&latest));
 
     let rows = log.read(&["Physical 2D", "Saved 2A", "Saved 2B"]);
-    let follow = rows
+    let follow: Vec<_> = rows
         .iter()
-        .filter(|row| row["podxt_action"] == "follow_playing_tone");
-    let [first, cancelled, queued, accepted, applied] =
-        follow.collect::<Vec<_>>().try_into().unwrap();
-    assert_eq!(first["disposition"], "queued");
-    assert_eq!(cancelled["disposition"], "cancelled");
-    assert_eq!(cancelled["operation"], first["operation"]);
-    assert_eq!(queued["disposition"], "queued");
-    assert_eq!(accepted["disposition"], "accepted");
-    assert_eq!(applied["disposition"], "applied");
-    assert_eq!(accepted["operation"], queued["operation"]);
-    assert_eq!(accepted["operation"], applied["operation"]);
-    assert!(
-        rows.iter()
-            .any(|row| row["operation"] == accepted["operation"]
-                && row["category"] == "checked_release"
-                && row["success"] == true)
-    );
-    assert!(
-        !rows
+        .filter(|row| row["podxt_action"] == "follow_playing_tone")
+        .collect();
+    assert!(follow.iter().any(|row| row["disposition"] == "applied"));
+    assert!(!rows.iter().any(|row| {
+        follow
             .iter()
-            .any(|row| row["operation"] == first["operation"]
-                && row["observation"]["stage"] == "Send")
-    );
+            .any(|event| event["operation"] == row["operation"])
+            && row["observation"]["stage"] == "Send"
+    }));
 }
 
 #[test]

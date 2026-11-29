@@ -35,3 +35,50 @@ The first run leaves stored slots untouched. Save-notice slot refresh, incoming
 program changes, mid-read disconnect, and gate denial also have fake-transport
 coverage. Report the firmware, completed steps, library counts, tuner cleanup,
 and any changes observed on the unit.
+
+## #390 physical PODxt notifications
+
+Use the verified PODxt Live 3.01 attachment with the tone bank downloaded
+and the app in Live mode. Use an owner build with the GUI notification-read
+switch enabled for the read checks. Keep the separate automatic draft replay
+switch closed. The owner runs this card. Save checks require a verified
+backup, an approved restore procedure and permission for the named test slots.
+
+1. Select two saved channels rapidly on the PODxt. Check that the sidebar
+   and playing tone follow the hardware. The app should send neither a
+   Program Change nor a current-tone read for either physical selection.
+   Click a covered, clean sidebar channel and confirm that the #386 flow
+   sends one Program Change before the selection is displayed. An echo
+   from the PODxt must cause no further sends.
+2. Move Drive, Volume and the wah pedal. Drive and wah update the editor's
+   values and the unsynchronized local tone. Volume changes the displayed
+   value without marking the tone unsynchronized. Turn the tuner on and
+   off on the PODxt and check the mode indicator. Route the expression
+   pedal to Tweak and check that its selected control moves. If the PODxt reports
+   clipping during normal use, check the Clip indicator. These events
+   send no requests. Tuner pitch polling belongs to the separate tuner
+   popup test.
+3. Use Tap and recall an FX setup on the PODxt. Check one current-buffer
+   request per event and the updated tempo, NOTE controls or recalled FX
+   settings after the dump. Change a model that redraws dependent controls
+   and check one current-buffer request. A Cab change updates the controls
+   from incoming values without a read.
+4. With the applicable store approval, save to an approved tone and FX
+   test slot from the PODxt. Check the single addressed read after 2.5
+   seconds, the refreshed slot and the cleared unsynchronized state.
+   A tone save selects the saved destination. An FX setup save leaves
+   the active tone selected. For an approved amp setup save, the app
+   updates an existing local setup without reading the stored address.
+   Restore the test slots using the approved procedure.
+5. Repeat the passive notifications with a normal build. Confirm that
+   Tap, model, FX and save notifications issue no requests while the
+   GUI notification-read switch is closed. A retained draft must remain
+   available locally and a physical selection must never echo the PC.
+
+This trace follows `L6SharcTonePatchManager.OnPC`, `OnCC` and `OnSysex`,
+`L6Editor.OnMIDIPatchChange`, `OnMIDIParamChange` and `OnMIDISave`, and
+`L6SharcToneEditor.OnParamChange`, `OnTapTempo`, `OnFXSetup` and `OnMIDISave`.
+
+`L6MIDIManager.BeginShortMessageTracking` and `TrackPC` explain the short
+messages queued during patch selection. The last tracked PC supersedes
+earlier queued CCs.
