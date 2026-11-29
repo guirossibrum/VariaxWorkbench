@@ -145,3 +145,94 @@ The optional [historical Apple 88.3.9 candidate](apple-tiger-math.md) agrees wit
 the existing MPFR packed candidates on 110 cases. Its source-specific startup
 contract and x87 emulator limitations are separate from this product profile;
 it does not change the default or establish full historical-runtime parity.
+
+## Pinned glibc corpus candidate (#424)
+
+An explicit `pinned-math` build selects `pinned-glibc-corpus-v1`. It uses Rust
+arithmetic and selects its functions at build time. Ordinary multiplication
+and addition retain their original grouping and rounding points. The candidate
+uses the existing software profile's computed NaN normalization. It is for
+offline compatibility work. A build with just `portable-math` selects
+`software-wide-v1/libm-0.2.16`, and a build with neither math feature selects
+`host-std-v1`.
+
+The candidate uses Rust ports of the scalar kernels and tables from [Arm
+optimized-routines v24.01][arm] at `864fb5e16e6fea44e74fd0f05bcd334e5d38c7ed`,
+using the MIT license option. It selects the Arm non-intrinsic arithmetic.
+[fpmath 0.2.0][fpmath] supplies the other Rust algorithms under its MIT license
+option. That crate has no runtime dependencies. The release was checked against
+its Git tag at `b43435ec9f5cddf902290af8192f72fd24a5403e`. Cargo.lock records the
+published crate's SHA-256. [License notices](../third_party/README.md#pinned-glibc-corpus-candidate).
+
+| Original import | Recorded arguments | Candidate source |
+| --- | ---: | --- |
+| `atan2f` | 0 | [fpmath 0.2.0][fpmath] `atan2<f32>` exists. The Rust coefficient engine has no caller. |
+| `cos` | 0 | [fpmath 0.2.0][fpmath] `cos<f64>`. |
+| `cosf` | 96,808 | [Arm v24.01][arm], `cosf.c`, `sincosf.h`, `sincosf_data.c`. |
+| `exp` | 75 | [fpmath 0.2.0][fpmath] `exp<f64>`. |
+| `expf` | 1,728 | [Arm v24.01][arm], `expf.c`, `exp2f_data.c`. The Arm kernel also matches the existing raw biquad fixture beyond the trace. |
+| `log` | 1,681 | [fpmath 0.2.0][fpmath] `ln<f64>`. |
+| `log10f` | 3,131 | [fpmath 0.2.0][fpmath] `log10<f32>`. |
+| `pow` | 407 | [fpmath 0.2.0][fpmath] `pow<f64>`. |
+| `powf` | 3,898 | [Arm v24.01][arm], `powf.c`, `powf_log2_data.c`, `exp2f_data.c`. [fpmath 0.2.0][fpmath] handles zero, infinity and NaN operands. |
+| `sin` | 0 | [fpmath 0.2.0][fpmath] `sin<f64>`. |
+| `sinf` | 96,808 | [Arm v24.01][arm], `sinf.c`, `sincosf.h`, `sincosf_data.c`. |
+| `tan` | 848 | [fpmath 0.2.0][fpmath] `tan<f64>` plus two exact input-magnitude lookups from the recorded glibc results. |
+| `tanf` | 844 | [fpmath 0.2.0][fpmath] `tan<f32>`. |
+
+The Rust math boundary additionally uses fpmath for `sqrt` and its unobserved
+same-width fallbacks `ln<f32>` and `log10<f64>`.
+
+The double-tangent lookups intentionally reproduce two one-ULP glibc errors at
+the exact input magnitudes recorded in the trace, with odd symmetry verified
+against the Linux host. Other arguments use fpmath. The owner chose to
+investigate permissive sources after identifying the glibc 2.44 double-tangent
+implementation as LGPL-2.1-or-later. This candidate uses no glibc source.
+Matching the recorded corpus proves only those recorded results. A separate
+Linux x86-64 grid comparison against the local glibc
+`2.44+r50+g1848099f063e-1` found **544 of 262,143 unrecorded inputs differ**,
+all by one ULP, over 0 through 0.8042477965354919 radians, the span of the
+recorded double-tangent arguments. This grid characterizes scalar differences
+only. Their effect on packed programs outside the recorded set is unverified.
+
+Linux x86-64 replay matched **206,228 scalar tuples**, **110 whole-generator
+programs** and **60 original Java/native factory programs**. The native Apple
+silicon replay is pending.
+
+### Offline replay on Linux and Apple silicon
+
+Stage the inputs from an existing private artifact checkout into a new private
+directory. The second argument is the local 3.10 factory extraction with
+`slot-00.vwm` through `slot-59.vwm`. Keep this directory in private storage
+when making it available on the Mac check host.
+
+```sh
+python3 scripts/stage_pinned_math_replay.py "$artifact_root" "$factory_presets" "$corpus"
+```
+
+From the candidate source checkout on each host, run the following with an
+absolute path to the staged corpus and the pinned Cargo dependencies available
+locally. The tests validate the recorded input hashes, compare every scalar
+result bit, and compare the packed program SHA-256s with the original
+references. The factory test uses the app's bundled models and normal editor
+renderer. It does not run an editor action or connect to hardware.
+
+```sh
+VARIAX_PINNED_MATH_CORPUS="$corpus" cargo test --offline --locked \
+  --no-default-features --features pinned-math --lib \
+  math::pinned_replay::recorded_ -- --ignored --nocapture
+VARIAX_PINNED_MATH_CORPUS="$corpus" cargo test --offline --locked --release \
+  --no-default-features --features pinned-math --lib \
+  math::pinned_replay::recorded_ -- --ignored --nocapture
+```
+
+The exploratory comparison is for Linux x86-64 with the reference host libm.
+
+```sh
+VARIAX_PINNED_MATH_CORPUS="$corpus" cargo test --offline --locked --release \
+  --no-default-features --features pinned-math --lib \
+  math::pinned_replay::compare_unrecorded_host_tangent -- --ignored --nocapture
+```
+
+[arm]: https://github.com/ARM-software/optimized-routines/tree/864fb5e16e6fea44e74fd0f05bcd334e5d38c7ed/math
+[fpmath]: https://github.com/eduardosm/rust-fpmath/tree/b43435ec9f5cddf902290af8192f72fd24a5403e

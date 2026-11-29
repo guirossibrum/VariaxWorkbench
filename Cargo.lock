@@ -729,6 +729,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "fpmath"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9257efc836b1fe3f741279666a5cb3f07de0df811999630ad1734849f18240d7"
+
+[[package]]
 name = "futures-core"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2474,6 +2480,7 @@ version = "0.9.0"
 dependencies = [
  "eframe",
  "flate2",
+ "fpmath",
  "image",
  "libc",
  "libloading",

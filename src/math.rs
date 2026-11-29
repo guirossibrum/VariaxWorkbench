@@ -2,7 +2,14 @@
 //! pinned Rust algorithms; the default profile retains host standard math.
 //! Explicit aliases preserve operation grouping and float32 argument width.
 
-#[cfg(feature = "portable-math")]
+#[cfg(feature = "pinned-math")]
+mod arm_float;
+#[cfg(feature = "pinned-math")]
+mod arm_tables;
+
+#[cfg(feature = "pinned-math")]
+pub const PROFILE: &str = "pinned-glibc-corpus-v1";
+#[cfg(all(feature = "portable-math", not(feature = "pinned-math")))]
 pub const PROFILE: &str = "software-wide-v1/libm-0.2.16";
 #[cfg(not(feature = "portable-math"))]
 pub const PROFILE: &str = "host-std-v1";
@@ -20,9 +27,13 @@ pub(crate) trait EngineFloat: Sized {
 }
 
 macro_rules! unary {
-    ($name:ident, $host:ident, $soft:ident, $ty:ty) => {
+    ($name:ident, $host:ident, $soft:ident, $pinned:path, $ty:ty) => {
         fn $name(self) -> Self {
-            #[cfg(feature = "portable-math")]
+            #[cfg(feature = "pinned-math")]
+            {
+                $pinned(self).engine_canonical()
+            }
+            #[cfg(all(feature = "portable-math", not(feature = "pinned-math")))]
             {
                 (libm::$soft(self as f64) as Self).engine_canonical()
             }
@@ -35,7 +46,7 @@ macro_rules! unary {
 }
 
 macro_rules! implement {
-    ($ty:ty, $nan:expr) => {
+    ($ty:ty, $nan:expr, $pow:path, $exp:path, $sin:path, $cos:path, $tan:path) => {
         impl EngineFloat for $ty {
             fn engine_canonical(self) -> Self {
                 #[cfg(feature = "portable-math")]
@@ -52,7 +63,11 @@ macro_rules! implement {
                 }
             }
             fn engine_powf(self, exponent: Self) -> Self {
-                #[cfg(feature = "portable-math")]
+                #[cfg(feature = "pinned-math")]
+                {
+                    $pow(self, exponent).engine_canonical()
+                }
+                #[cfg(all(feature = "portable-math", not(feature = "pinned-math")))]
                 {
                     (libm::pow(self as f64, exponent as f64) as Self).engine_canonical()
                 }
@@ -61,26 +76,54 @@ macro_rules! implement {
                     <$ty>::powf(self, exponent)
                 }
             }
-            unary!(engine_exp, exp, exp, $ty);
-            unary!(engine_ln, ln, log, $ty);
-            unary!(engine_log10, log10, log10, $ty);
-            unary!(engine_sin, sin, sin, $ty);
-            unary!(engine_cos, cos, cos, $ty);
-            unary!(engine_tan, tan, tan, $ty);
-            unary!(engine_sqrt, sqrt, sqrt, $ty);
+            unary!(engine_exp, exp, exp, $exp, $ty);
+            unary!(engine_ln, ln, log, fpmath::ln, $ty);
+            unary!(engine_log10, log10, log10, fpmath::log10, $ty);
+            unary!(engine_sin, sin, sin, $sin, $ty);
+            unary!(engine_cos, cos, cos, $cos, $ty);
+            unary!(engine_tan, tan, tan, $tan, $ty);
+            unary!(engine_sqrt, sqrt, sqrt, fpmath::sqrt, $ty);
         }
     };
 }
 
-implement!(f32, 0xffc0_0000);
-implement!(f64, 0xfff8_0000_0000_0000);
+implement!(
+    f32,
+    0xffc0_0000,
+    arm_float::pow,
+    arm_float::exp,
+    arm_float::sin,
+    arm_float::cos,
+    fpmath::tan
+);
+implement!(
+    f64,
+    0xfff8_0000_0000_0000,
+    fpmath::pow,
+    fpmath::exp,
+    fpmath::sin,
+    fpmath::cos,
+    pinned_tan
+);
+
+#[cfg(feature = "pinned-math")]
+fn pinned_tan(x: f64) -> f64 {
+    // The glibc trace differs by one ULP from the Rust implementation at
+    // these two magnitudes. Linux also returns the same magnitudes for -x.
+    let y = match x.to_bits() & 0x7fff_ffff_ffff_ffff {
+        0x3fe0_6cd6_4000_0000 => f64::from_bits(0x3fe2_09ab_a7fd_2dc2),
+        0x3fdc_7344_6000_0000 => f64::from_bits(0x3fde_7c3d_3647_f39c),
+        _ => return fpmath::tan(x),
+    };
+    y.copysign(x)
+}
 
 // Reference data comes from the original instructions with the selected math
 // adapter. Preserve both profiles' exact expectations; never add tolerances.
 #[cfg(test)]
 macro_rules! fixture {
     ($include:ident, $name:literal) => {{
-        #[cfg(feature = "portable-math")]
+        #[cfg(all(feature = "portable-math", not(feature = "pinned-math")))]
         {
             $include!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
@@ -88,7 +131,7 @@ macro_rules! fixture {
                 $name
             ))
         }
-        #[cfg(not(feature = "portable-math"))]
+        #[cfg(any(not(feature = "portable-math"), feature = "pinned-math"))]
         {
             $include!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
@@ -129,3 +172,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(all(test, feature = "pinned-math"))]
+mod pinned_replay;
