@@ -14,7 +14,11 @@ use std::{
     time::Duration,
 };
 use variax_workbench::ui::interaction::button_input;
+#[cfg(any(test, target_os = "linux"))]
+use variax_workbench::variax_device_sync::TaskPlayback;
 pub(super) use variax_workbench::variax_device_sync::{Action, Report, Target};
+#[cfg(not(any(test, target_os = "linux")))]
+struct TaskPlayback;
 
 type Position = (usize, usize);
 
@@ -103,6 +107,7 @@ pub(super) fn unavailable(
     _: &Attachment,
     _: (Option<&std::path::Path>, Option<&std::path::Path>),
     _: &[Target],
+    _: Option<&TaskPlayback>,
     _: &AtomicBool,
     _: &mpsc::Sender<String>,
 ) -> Report {
@@ -344,6 +349,32 @@ impl VariaxEditor {
             })
             .collect::<Result<Vec<_>, String>>()?;
         let preferences = self.preferences_path.clone();
+        #[cfg(any(test, target_os = "linux"))]
+        let playback = if TaskPlayback::enabled() {
+            let document = self
+                .document
+                .as_ref()
+                .ok_or("Open a guitar library first.")?;
+            let model = document
+                .selected_preset()
+                .ok_or("Select a Variax model first.")?;
+            let selected = document.selection();
+            let position = selected
+                .and_then(|(bank, slot)| Preset::new(bank.try_into().ok()?, slot.try_into().ok()?));
+            let synchronized =
+                selected.is_some_and(|(bank, slot)| !document.slot_is_unsent(bank, slot));
+            Some(TaskPlayback::prepare(
+                preferences.as_deref(),
+                model,
+                position,
+                synchronized,
+                &targets,
+            )?)
+        } else {
+            None
+        };
+        #[cfg(not(any(test, target_os = "linux")))]
+        let playback: Option<TaskPlayback> = None;
         let imported_backup = self.device_sync.imported_backup.clone();
         let (send, status) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -365,6 +396,7 @@ impl VariaxEditor {
                         &attachment,
                         (preferences.as_deref(), imported_backup.as_deref()),
                         &targets,
+                        playback.as_ref(),
                         &stopping,
                         &send,
                     )

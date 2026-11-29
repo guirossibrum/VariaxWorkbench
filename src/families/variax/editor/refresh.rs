@@ -2,8 +2,8 @@ use super::diagnostics::{
     self, Command, Decision, Dialog, Disposition, EditorAction, Operation, WidgetInput,
 };
 use super::{
-    EditorDocument, FamilyTab, GuitarPending, LibraryOrigin, OpenDestination, VariaxEditor, egui,
-    live_attachment::Attachment,
+    EditorDocument, EditorServices, FamilyTab, GuitarPending, LibraryOrigin, OpenDestination,
+    VariaxEditor, egui, live_attachment::Attachment,
 };
 use crate::editor::{
     detection::DeviceKey,
@@ -26,6 +26,7 @@ use variax_workbench::session_log::{
 use variax_workbench::{
     bundle::BundleFile,
     hardware_gates::{Gate, is_locked},
+    variax_editor_library::{Action as TransferAction, Transfer},
 };
 
 const REFRESH_PREREQUISITES: [Gate; 4] = [
@@ -50,8 +51,29 @@ type RouteCapability = Result<DownloadRoute, &'static str>;
 
 struct Capture {
     bundle: BundleFile,
-    restore: Restore,
+    playback: CapturePlayback,
     release_error: Option<String>,
+}
+
+#[cfg_attr(
+    any(test, not(any(target_os = "linux", target_os = "macos"))),
+    allow(dead_code)
+)]
+enum CapturePlayback {
+    CheckedReturn(Restore),
+    EditorRefresh(Option<variax::Preset>),
+    BackupSaved,
+}
+
+impl Capture {
+    fn diagnostic(&self) -> Option<String> {
+        match &self.playback {
+            CapturePlayback::CheckedReturn(restore) => {
+                cleanup_diagnostic(restore, self.release_error.as_deref())
+            }
+            _ => self.release_error.clone(),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -303,7 +325,9 @@ impl Refresh {
         replace: Option<DocumentView>,
         managed: bool,
         trace: Operation,
+        transfer: Option<Transfer>,
     ) -> Result<(), String> {
+        let transfer = transfer.map(Arc::new);
         let attachment = self
             .attachment
             .clone()
@@ -342,6 +366,7 @@ impl Refresh {
                     &worker_progress,
                     &worker_acquired,
                     &worker_trace,
+                    transfer.clone(),
                 ) {
                     return result;
                 }
@@ -353,10 +378,27 @@ impl Refresh {
                             &worker_stop,
                             &worker_progress,
                             Some(acquired),
+                            transfer.as_deref(),
                         )
                     });
                     #[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
                     acquired.store(true, Ordering::Release);
+                }
+                #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+                if transfer.is_some() {
+                    return worker_trace.observe_device(|| {
+                        read_library_with_wait(
+                            &attachment,
+                            &worker_stop,
+                            &worker_progress,
+                            None,
+                            transfer.as_deref(),
+                        )
+                    });
+                }
+                #[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
+                if transfer.is_some() {
+                    return Err("No Variax librarian transfer adapter is available.".into());
                 }
                 worker_trace.observe_device(|| read(&attachment, &worker_stop, &worker_progress))
             })
@@ -480,12 +522,114 @@ impl VariaxEditor {
                 ConnectionStage::Publication,
                 ConnectionOutcome::Unavailable,
             );
+        } else if TransferAction::Refresh.refusal().is_none() {
+            if !self.modified_guitar_positions().is_empty() {
+                self.refresh.confirmation = Some((read, trace));
+            } else {
+                let replace = self.has_current_guitar_library() || self.untouched_startup_view();
+                self.start_refresh(read, replace, trace);
+            }
         } else if self.has_historical_guitar_library() {
             self.start_refresh(read, false, trace);
         } else if FamilyTab::dirty(self) {
             self.refresh.confirmation = Some((read, trace));
         } else {
             self.start_refresh(read, self.untouched_startup_view(), trace);
+        }
+    }
+
+    fn prepare_original_refresh(&self) -> Result<Option<Transfer>, String> {
+        if TransferAction::Refresh.refusal().is_some() {
+            return Ok(None);
+        }
+        self.prepare_librarian_transfer(None).map(Some)
+    }
+
+    fn prepare_librarian_transfer(&self, destination: Option<PathBuf>) -> Result<Transfer, String> {
+        let document = self.document.as_ref();
+        let synchronized = document
+            .filter(|_| self.has_current_guitar_library())
+            .and_then(|document| {
+                let (bank, slot) = document.selection()?;
+                if destination.is_some() && document.slot_is_unsent(bank, slot) {
+                    return None;
+                }
+                variax::Preset::new(bank.try_into().ok()?, slot.try_into().ok()?)
+            });
+        let default;
+        let model = if let Some(model) = document.and_then(EditorDocument::selected_preset) {
+            model
+        } else {
+            default = super::PresetFile::default_legacy_model_with_author("")?;
+            &default
+        };
+        Transfer::prepare(
+            self.preferences_path.as_deref(),
+            model,
+            synchronized,
+            destination,
+        )
+    }
+
+    pub(super) fn backup_bundle_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        services: &mut EditorServices<'_>,
+    ) {
+        let refusal = TransferAction::SaveBackupBundle.refusal();
+        let button = ui.add_enabled(
+            refusal.is_none() && self.can_request_download() && self.download_capability().is_ok(),
+            egui::Button::new("Save Backup Bundle…"),
+        );
+        if let Some(reason) = refusal {
+            button.on_disabled_hover_text(reason);
+        } else if let Some(trace) = diagnostics::command_button(&button, Command::SaveBackupBundle)
+        {
+            use variax_workbench::rig_check::record::{unix_now, utc_stamp};
+            let request = super::PickRequest::SaveWorkbenchFile {
+                name: format!("Variax backup {}.vwb", utc_stamp(unix_now())),
+                extension: "vwb".into(),
+            };
+            Self::with_operation(&trace, || {
+                diagnostics::request_picker(
+                    services,
+                    ui.ctx(),
+                    request,
+                    Command::SaveBackupBundle,
+                    |editor: &mut VariaxEditor, path, _| {
+                        let Some(path) = path else {
+                            return Disposition::Cancelled;
+                        };
+                        if !editor.can_request_download() || editor.download_capability().is_err() {
+                            return Disposition::Blocked;
+                        }
+                        let result =
+                            editor
+                                .prepare_librarian_transfer(Some(path))
+                                .and_then(|transfer| {
+                                    editor.refresh.start(
+                                        read_library,
+                                        None,
+                                        false,
+                                        diagnostics::begin(),
+                                        Some(transfer),
+                                    )
+                                });
+                        match result {
+                            Ok(()) => {
+                                editor.error = None;
+                                editor.status = "Reading guitar backup bundle…".into();
+                                Disposition::Queued
+                            }
+                            Err(error) => {
+                                editor.error = Some(error);
+                                Disposition::Failed
+                            }
+                        }
+                    },
+                )
+            });
+            ui.close();
         }
     }
 
@@ -509,7 +653,10 @@ impl VariaxEditor {
             && self.name_draft.is_none()
             && self.author_draft.is_none())
         .then(|| DocumentView::capture(self));
-        match self.refresh.start(read, replace, false, trace) {
+        let transfer = self.prepare_original_refresh();
+        match transfer
+            .and_then(|transfer| self.refresh.start(read, replace, false, trace, transfer))
+        {
             Ok(()) => {
                 self.error = None;
                 self.status = "Reading guitar library…".into();
@@ -522,15 +669,20 @@ impl VariaxEditor {
         if !self.refresh.confirming() {
             return;
         }
+        let original = TransferAction::Refresh.refusal().is_none();
         let dialog = egui::Modal::new(egui::Id::new("variax-refresh-confirmation")).show(ctx, |ui| {
             ui.heading("Replace unsaved changes?");
-            ui.label("Download reads the stored presets and bank names. Choose whether to keep this document or replace it after a successful download.");
+            ui.label(if original {
+                "Refresh overwrites the modified models with the stored guitar settings."
+            } else {
+                "Download reads the stored presets and bank names. Choose whether to keep this document or replace it after a successful download."
+            });
             ui.horizontal(|ui| {
-                let cancel = ui.button("Keep editing");
-                let download = ui.button("Download and keep current document");
-                let replace = ui.button("Download and replace");
                 use variax_workbench::ui::interaction::button_input;
-                (button_input(&cancel), button_input(&download), button_input(&replace))
+                let cancel = ui.button(if original { "No" } else { "Keep editing" });
+                let download = (!original).then(|| ui.button("Download and keep current document"));
+                let replace = ui.button(if original { "Yes" } else { "Download and replace" });
+                (button_input(&cancel), download.as_ref().and_then(button_input), button_input(&replace))
             }).inner
         });
         let (cancel, download, replace) = dialog.inner;
@@ -670,7 +822,9 @@ impl VariaxEditor {
         let replace = self
             .untouched_startup_view()
             .then(|| DocumentView::capture(self));
-        self.refresh.start(read, replace, true, trace.clone())?;
+        let transfer = self.prepare_original_refresh()?;
+        self.refresh
+            .start(read, replace, true, trace.clone(), transfer)?;
         self.error = None;
         self.status = "Reading guitar library…".into();
         Ok(())
@@ -768,7 +922,7 @@ impl VariaxEditor {
         };
         let disconnected = self.follow.disconnected();
         let diagnostic = match &result {
-            Ok(capture) => cleanup_diagnostic(&capture.restore, capture.release_error.as_deref()),
+            Ok(capture) => capture.diagnostic(),
             Err(failure) => failure.diagnostic.clone(),
         };
         if let Some(message) = diagnostic {
@@ -789,14 +943,8 @@ impl VariaxEditor {
             );
             return match result {
                 Err(failure) if failure.diagnostic.is_some() => Err(failure),
-                Ok(capture)
-                    if cleanup_diagnostic(&capture.restore, capture.release_error.as_deref())
-                        .is_some() =>
-                {
-                    Err(
-                        with_release_error(restore_notice(&capture.restore), capture.release_error)
-                            .into(),
-                    )
+                Ok(capture) if capture.diagnostic().is_some() => {
+                    Err(capture.diagnostic().expect("cleanup diagnostic").into())
                 }
                 Ok(_) => Err(ReadFailure::retry(SyncRetry::VerificationInterrupted)),
                 Err(failure) => Err(failure),
@@ -813,17 +961,20 @@ impl VariaxEditor {
             return Err("The guitar disconnected during download.".into());
         }
         let result = result.and_then(|capture| {
-            let Restore::Switched { to, verified: true } = capture.restore else {
-                return Err(with_release_error(
-                    restore_notice(&capture.restore),
-                    capture.release_error,
-                )
-                .into());
-            };
-            if let Some(error) = capture.release_error {
-                return Err(error.into());
+            if let Some(diagnostic) = capture.diagnostic() {
+                return Err(diagnostic.into());
             }
-            Ok((capture.bundle, to))
+            let position = match capture.playback {
+                CapturePlayback::CheckedReturn(Restore::Switched { to, verified: true }) => {
+                    Some(to)
+                }
+                CapturePlayback::CheckedReturn(restore) => {
+                    return Err(restore_notice(&restore).into());
+                }
+                CapturePlayback::EditorRefresh(position) => position,
+                CapturePlayback::BackupSaved => return Ok(None),
+            };
+            Ok(Some((capture.bundle, position)))
         });
         if cancelled {
             publish(ConnectionOutcome::Cancelled);
@@ -839,8 +990,17 @@ impl VariaxEditor {
                 .into());
         }
 
-        let result = result.and_then(|(bundle, to)| {
-            let position = (usize::from(to.bank()), usize::from(to.slot()));
+        if matches!(result, Ok(None)) {
+            publish(ConnectionOutcome::Verified);
+            self.error = None;
+            self.status = "Saved the Variax backup bundle.".into();
+            return Ok(());
+        }
+        let result = result.and_then(|capture| {
+            let (bundle, position) = capture.expect("library capture");
+            let position = position.map_or((0, 0), |to| {
+                (usize::from(to.bank()), usize::from(to.slot()))
+            });
             let mut document =
                 EditorDocument::from_bundle(bundle.clone(), "Downloaded Variax library".into())?;
             document.select(position.0, position.1)?;
@@ -1027,6 +1187,7 @@ fn read_on_companion(
     progress: &Arc<AtomicUsize>,
     acquired: &Option<Arc<AtomicBool>>,
     trace: &Operation,
+    #[cfg_attr(test, allow(unused_variables))] transfer: Option<Arc<Transfer>>,
 ) -> Option<ReadResult> {
     use crate::editor::detection::variax_companion::{Completed, Operation};
     use std::time::Instant;
@@ -1064,7 +1225,8 @@ fn read_on_companion(
                     acquired.store(true, Ordering::Release);
                 }
                 #[cfg(not(test))]
-                let (result, cleanup_failed) = read_library_on(rig, &request, &progress, cancelled);
+                let (result, cleanup_failed) =
+                    read_library_on(rig, &request, &progress, cancelled, transfer.as_deref());
                 #[cfg(test)]
                 let (result, cleanup_failed) = {
                     read_sweep_exchange(
@@ -1080,10 +1242,7 @@ fn read_on_companion(
                     )
                 };
                 let retired_diagnostic = match &result {
-                    Ok(capture) => {
-                        cleanup_diagnostic(&capture.restore, capture.release_error.as_deref())
-                            .is_some()
-                    }
+                    Ok(capture) => capture.diagnostic().is_some(),
                     Err(failure) => failure.diagnostic.is_some(),
                 };
                 Completed {
@@ -1113,7 +1272,7 @@ fn read_on_companion(
 
 #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
 fn read_library(attachment: &Attachment, stop: &AtomicBool, progress: &AtomicUsize) -> ReadResult {
-    read_library_with_wait(attachment, stop, progress, None)
+    read_library_with_wait(attachment, stop, progress, None, None)
 }
 
 #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
@@ -1122,6 +1281,7 @@ fn read_library_with_wait(
     stop: &AtomicBool,
     progress: &AtomicUsize,
     acquired: Option<&AtomicBool>,
+    transfer: Option<&Transfer>,
 ) -> ReadResult {
     use line6_devices::device_lock::DeviceLock;
     let cancelled = || stop.load(Ordering::Relaxed);
@@ -1129,7 +1289,7 @@ fn read_library_with_wait(
         Some(acquired) => DeviceLock::acquire_for_download(cancelled, acquired),
         None => DeviceLock::acquire().map_err(|error| error.to_string()),
     }?;
-    read_library_on(&rig, attachment, progress, &cancelled).0
+    read_library_on(&rig, attachment, progress, &cancelled, transfer).0
 }
 
 #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
@@ -1138,6 +1298,7 @@ fn read_library_on(
     attachment: &Attachment,
     progress: &AtomicUsize,
     cancelled: &dyn Fn() -> bool,
+    transfer: Option<&Transfer>,
 ) -> (ReadResult, bool) {
     use variax_workbench::hardware_gates::run_if_unlocked;
     for gate in REFRESH_PREREQUISITES {
@@ -1154,6 +1315,38 @@ fn read_library_on(
     match run_if_unlocked(Gate::FullBackupRead, || {
         Ok(native::open(rig, attachment, cancelled))
     }) {
+        Ok(Ok(link)) if let Some(transfer) = transfer => {
+            use line6_devices::session::{Quiet, Session};
+            let mut log = Quiet;
+            let policy = transfer.action();
+            let mut session = Session::new(link, &policy, &mut log);
+            session.log_packets = false;
+            let (result, bridge_failed) = transfer.run(&mut session, cancelled, |_| {
+                progress.fetch_add(1, Ordering::Relaxed);
+            });
+            let release_error = session.link.finish().err();
+            let cleanup_failed = bridge_failed || release_error.is_some();
+            let result = result
+                .map_err(|message| {
+                    let message = with_release_error(message, release_error.clone());
+                    ReadFailure {
+                        diagnostic: cleanup_failed.then(|| message.clone()),
+                        message,
+                        retry: None,
+                    }
+                })
+                .map(|bundle| Capture {
+                    bundle,
+                    playback: match policy {
+                        TransferAction::Refresh => {
+                            CapturePlayback::EditorRefresh(transfer.position())
+                        }
+                        TransferAction::SaveBackupBundle => CapturePlayback::BackupSaved,
+                    },
+                    release_error,
+                });
+            (result, cleanup_failed)
+        }
         Ok(Ok(link)) => read_sweep_exchange(rig, link, progress, cancelled, |mut link| {
             link.finish().err()
         }),
@@ -1236,7 +1429,7 @@ fn read_sweep_exchange<L: line6_devices::session::Link>(
                 })
                 .map(|bundle| Capture {
                     bundle,
-                    restore: refreshed.restore,
+                    playback: CapturePlayback::CheckedReturn(refreshed.restore),
                     release_error,
                 })
         }
@@ -1371,10 +1564,10 @@ pub(super) mod tests {
         progress.store(60, Ordering::Relaxed);
         Ok(Capture {
             bundle: BundleFile::new_default_bundle()?,
-            restore: Restore::Switched {
+            playback: CapturePlayback::CheckedReturn(Restore::Switched {
                 to: variax::Preset::new(3, 2).unwrap(),
                 verified: true,
-            },
+            }),
             release_error: None,
         })
     }
@@ -1730,10 +1923,10 @@ pub(super) mod tests {
         let busy: ReadLibrary = |_, _, _| Err("PODxt Live is busy with another operation.".into());
         let failed_cleanup: ReadLibrary = |attachment, stop, progress| {
             let mut capture = complete_capture(attachment, stop, progress)?;
-            capture.restore = Restore::Switched {
+            capture.playback = CapturePlayback::CheckedReturn(Restore::Switched {
                 to: variax::Preset::new(3, 2).unwrap(),
                 verified: false,
-            };
+            });
             capture.release_error = Some("Could not release USB interface 1.".into());
             Ok(capture)
         };
@@ -2442,7 +2635,8 @@ pub(super) mod tests {
             },
             |attachment, stop, progress| {
                 let mut capture = complete_capture(attachment, stop, progress)?;
-                capture.restore = Restore::NoUniqueMatch { matches: 2 };
+                capture.playback =
+                    CapturePlayback::CheckedReturn(Restore::NoUniqueMatch { matches: 2 });
                 Ok(capture)
             },
             |attachment, stop, progress| {

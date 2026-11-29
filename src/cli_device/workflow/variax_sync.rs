@@ -2,7 +2,7 @@ use super::super::variax_sync::{Request, ResultRow};
 use super::*;
 use crate::{
     document::{EditorDocument, save_new},
-    variax_device_sync::{self as sync, Target},
+    variax_device_sync::{self as sync, Target, TaskPlayback},
     variax_library::CompletedVariaxBackup,
 };
 use line6_devices::family::variax::{
@@ -26,7 +26,7 @@ pub(in crate::cli_device) fn run<B: Backend>(
         request.action.check_gates()?;
         run_if_unlocked(Gate::DeviceCheckCurrentSettingsRead, || {
             let prepared = Prepared::new(request, data_root, || backend.stopping())?;
-            if prepared.targets.is_empty() {
+            if prepared.targets.is_empty() && prepared.playback.is_none() {
                 return Ok(Report {
                     units: Vec::new(),
                     error: None,
@@ -42,6 +42,7 @@ pub(super) struct Prepared {
     pub(super) document: EditorDocument,
     pub(super) targets: Vec<Target>,
     pub(super) stores: Option<Vec<Image>>,
+    playback: Option<TaskPlayback>,
 }
 
 fn position(preset: Preset) -> (usize, usize) {
@@ -63,6 +64,7 @@ impl Prepared {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error.to_string()),
             }
+            prepared.prepare_playback(request, data_root)?;
             return Ok(prepared);
         }
         let stopping = || {
@@ -102,7 +104,43 @@ impl Prepared {
                 stopping,
             )?);
         }
+        prepared.prepare_playback(request, data_root)?;
         Ok(prepared)
+    }
+
+    fn prepare_playback(
+        &mut self,
+        request: &Request,
+        data_root: Option<&Path>,
+    ) -> Result<(), String> {
+        if !TaskPlayback::enabled() {
+            if request.playing_model.is_some() || request.playing_slot.is_some() {
+                return Err("Variax Sync playback awaits its first owner test.".into());
+            }
+            return Ok(());
+        }
+        let preferences = data_root.map(|root| root.join("editor-preferences.txt"));
+        let model = request
+            .playing_model
+            .as_deref()
+            .map(EditorDocument::open)
+            .transpose()?;
+        let playing = match (&model, request.playing_slot) {
+            (Some(model), _) => model.selected_preset().ok_or("Select the playing model.")?,
+            (None, Some(position)) => {
+                let (bank, slot) = (usize::from(position.bank()), usize::from(position.slot()));
+                &self.document.banks().expect("fixed library")[bank].presets()[slot]
+            }
+            _ => return Err("Provide --playing-slot BANK SLOT or --playing-model FILE.".into()),
+        };
+        self.playback = Some(TaskPlayback::prepare(
+            preferences.as_deref(),
+            playing,
+            request.playing_slot,
+            request.playing_slot.is_some() && request.playing_model.is_none(),
+            &self.targets,
+        )?);
+        Ok(())
     }
 
     pub(super) fn read_draft(request: &Request) -> Result<Self, String> {
@@ -134,6 +172,7 @@ impl Prepared {
             document,
             targets,
             stores: None,
+            playback: None,
         })
     }
 }
@@ -206,10 +245,11 @@ pub(super) fn run_prepared<B: Backend>(
                 state: State::Unverified,
                 detail,
             })?;
-            sync_report = sync::sync_on(
+            sync_report = sync::sync_with_playback(
                 &mut session,
                 &prepared.targets,
                 prepared.stores.as_deref(),
+                prepared.playback.as_ref(),
                 stopping,
                 |notice| {
                     let _ = writeln!(std::io::stderr().lock(), "{notice}");

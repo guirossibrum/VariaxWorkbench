@@ -839,3 +839,290 @@ fn assert_reference(root: &FilePath, session: &Session<'_, Recording>, index: us
         );
     }
 }
+
+mod editor_library {
+    use super::*;
+    use crate::family::variax::{
+        PRESETS_PER_BANK,
+        editor_library::{Playback, Task, download},
+        tests::{bank_reply, encode_reply},
+    };
+    use crate::session::testing::{Fake, packets};
+    use std::cell::Cell;
+
+    type Script = Vec<(Vec<u8>, Vec<Vec<u8>>)>;
+    const VARIAX_HEADER: &[u8] = &[0xf0, 0, 1, 0x0c, 7, 0];
+    const FIRST_BLOCK: &[u8] = &[
+        0xf0, 0, 1, 0x0c, 7, 0, 0x3c, 0, 2, 0, 0, 0, 0, 3, 5, 3, 0, 0, 0, 0xf7,
+    ];
+    const SECOND_BLOCK: &[u8] = &[
+        0xf0, 0, 1, 0x0c, 7, 0, 0x3c, 0, 2, 0, 0, 0, 0, 3, 7, 3, 0, 0, 0, 0xf7,
+    ];
+
+    fn append(script: &mut Script, bytes: &[u8]) {
+        script.push((bytes.to_vec(), vec![]));
+    }
+
+    fn start(refresh: bool) -> Script {
+        let mut result = vec![
+            (vec![0xf0, 0, 1, 0x0c, 3, 0x23, 1, 0xf7], vec![]),
+            (vec![0xf0, 0, 1, 0x0c, 7, 0, 0x2a, 1, 0xf7], vec![]),
+        ];
+        if refresh {
+            dsp(&mut result, true);
+        }
+        result
+    }
+
+    fn dsp(script: &mut Script, bypass: bool) {
+        append(script, VARIAX_HEADER);
+        append(script, &[0x4c, u8::from(bypass)]);
+        append(script, &[0xf7]);
+    }
+
+    fn read_preset(script: &mut Script, program: u8) {
+        append(script, &[0xc0, program]);
+        let mut metadata = [0; 96];
+        metadata[..5].copy_from_slice(b"Sound");
+        script.push((FIRST_BLOCK.to_vec(), packets(&encode_reply(&metadata))));
+        script.push((SECOND_BLOCK.to_vec(), packets(&encode_reply(&[0; 96]))));
+    }
+
+    fn read_bank(script: &mut Script, highest: u8, named: bool) {
+        for program in (highest + 1 - PRESETS_PER_BANK..=highest).rev() {
+            read_preset(script, program);
+        }
+        append(script, VARIAX_HEADER);
+        append(script, &[0x6d]);
+        script.push((
+            vec![0xf7],
+            if named {
+                packets(&bank_reply(b"Bank"))
+            } else {
+                vec![]
+            },
+        ));
+    }
+
+    fn play_buffer(script: &mut Script, program: &Program<'_>) {
+        for chunk in full(program).chunks(BRIDGE_CHUNK) {
+            append(script, chunk);
+        }
+    }
+
+    fn finish(script: &mut Script) {
+        append(script, SESSION_OFF);
+        append(script, BRIDGE_OFF);
+    }
+
+    #[test]
+    fn refresh_and_backup_read_the_same_banks_then_play_clean_or_dirty() {
+        let bytes = packed("Sound");
+        let working = Program::new("Sound", &bytes).unwrap();
+        let current = Preset::new(1, 2).unwrap();
+        for (refresh, dirty) in [(true, false), (true, true), (false, false), (false, true)] {
+            let mut script = start(refresh);
+            for highest in [4, 64, 69, 74, 79, 84, 89, 94, 99, 104, 109, 59] {
+                read_bank(&mut script, highest, highest != 64);
+            }
+            if refresh {
+                dsp(&mut script, false);
+                play_buffer(&mut script, &working);
+            }
+            if dirty {
+                play_buffer(&mut script, &working);
+            } else {
+                append(&mut script, &[0xc0, 62]);
+            }
+            finish(&mut script);
+            let task = if refresh {
+                Task::Refresh {
+                    name: "Sound",
+                    working: &working,
+                }
+            } else {
+                Task::SaveBackupBundle
+            };
+            let playback = if dirty {
+                Playback::Working(&working)
+            } else {
+                Playback::Stored(current)
+            };
+            let mut quiet = Quiet;
+            let mut session = Session::new(
+                Fake::from_bytes(Path::VariaxViaPodxt, script),
+                &AllowAll,
+                &mut quiet,
+            );
+            let mut progress = Vec::new();
+            let (result, cleanup_failed) = download(
+                &mut session,
+                task,
+                playback,
+                || false,
+                |preset| progress.push(preset),
+                |library| {
+                    assert_eq!(library.presets.len(), 60);
+                    assert_eq!(library.bank_names.len(), 11);
+                    assert_eq!(library.bank_names[1].0, 2);
+                    Ok(())
+                },
+            );
+            result.unwrap();
+            assert!(!cleanup_failed);
+            assert!(progress.into_iter().eq(Preset::all()));
+            session.link.assert_finished();
+        }
+    }
+
+    #[test]
+    fn metadata_timeout_and_mid_bank_refresh_cancel_stop_before_playback() {
+        let bytes = packed("Sound");
+        let working = Program::new("Sound", &bytes).unwrap();
+        for timeout in [true, false] {
+            let mut script = start(true);
+            if timeout {
+                append(&mut script, &[0xc0, 4]);
+                append(&mut script, FIRST_BLOCK);
+            } else {
+                read_preset(&mut script, 4);
+            }
+            finish(&mut script);
+            let mut quiet = Quiet;
+            let mut session = Session::new(
+                Fake::from_bytes(Path::VariaxViaPodxt, script),
+                &AllowAll,
+                &mut quiet,
+            );
+            let (result, cleanup_failed) = download(
+                &mut session,
+                Task::Refresh {
+                    name: "Sound",
+                    working: &working,
+                },
+                Playback::Stored(Preset::new(0, 0).unwrap()),
+                || !timeout,
+                |_| panic!("failed preset must not count"),
+                |_| -> Result<(), String> { panic!("failed refresh must not publish") },
+            );
+            assert!(result.unwrap_err().contains(if timeout {
+                "Timed out"
+            } else {
+                "stopped during"
+            }));
+            assert!(!cleanup_failed);
+            session.link.assert_finished();
+        }
+    }
+
+    #[test]
+    fn refresh_cancel_after_bank_reselects_then_uploads_without_post_task() {
+        let bytes = packed("Sound");
+        let working = Program::new("Sound", &bytes).unwrap();
+        for (name, expected_pc) in [("Sound", 0), ("Other", 55)] {
+            let mut script = start(true);
+            read_bank(&mut script, 4, true);
+            append(&mut script, &[0xc0, expected_pc]);
+            play_buffer(&mut script, &working);
+            finish(&mut script);
+            let mut quiet = Quiet;
+            let mut session = Session::new(
+                Fake::from_bytes(Path::VariaxViaPodxt, script),
+                &AllowAll,
+                &mut quiet,
+            );
+            let checks = Cell::new(0);
+            let (result, _) = download(
+                &mut session,
+                Task::Refresh {
+                    name,
+                    working: &working,
+                },
+                Playback::Stored(Preset::new(0, 0).unwrap()),
+                || {
+                    let checked = checks.get();
+                    checks.set(checked + 1);
+                    checked >= 5
+                },
+                |_| {},
+                |_| -> Result<(), String> { panic!("cancelled refresh must not publish") },
+            );
+            assert!(result.unwrap_err().contains("stopped after a bank"));
+            session.link.assert_finished();
+        }
+    }
+
+    #[test]
+    fn sync_post_task_is_between_dsp_enable_and_link_release() {
+        for writing in [false, true] {
+            let mut script = vec![(vec![0xf0, 0, 1, 0x0c, 3, 0x23, 1, 0xf7], vec![])];
+            append(&mut script, VARIAX_HEADER);
+            append(&mut script, &[0x2a, 1]);
+            append(&mut script, &[0xf7]);
+            dsp(&mut script, true);
+            dsp(&mut script, false);
+            for _ in 0..=usize::from(writing) {
+                append(&mut script, &[0xc0, 64]);
+            }
+            append(&mut script, VARIAX_HEADER);
+            append(&mut script, &[0x2a, 0]);
+            append(&mut script, &[0xf7]);
+            append(&mut script, BRIDGE_OFF);
+            let mut quiet = Quiet;
+            let mut session = Session::new(
+                Fake::from_bytes(Path::VariaxViaPodxt, script),
+                &AllowAll,
+                &mut quiet,
+            );
+            let selected = Playback::Stored(Preset::new(1, 0).unwrap());
+            editor_patch_block(
+                &mut session,
+                writing,
+                |_| Ok(()),
+                |session| {
+                    if writing {
+                        selected.send(session)?;
+                    }
+                    selected.send(session)
+                },
+            )
+            .unwrap();
+            session.link.assert_finished();
+        }
+    }
+
+    #[test]
+    fn backup_cancellation_retains_completed_banks_and_skips_playback() {
+        let mut script = start(false);
+        read_bank(&mut script, 4, true);
+        for program in [64, 69, 74, 79, 84, 89, 94, 99, 104, 109, 59] {
+            read_preset(&mut script, program);
+        }
+        finish(&mut script);
+        let mut quiet = Quiet;
+        let mut session = Session::new(
+            Fake::from_bytes(Path::VariaxViaPodxt, script),
+            &AllowAll,
+            &mut quiet,
+        );
+        let checks = Cell::new(0);
+        let (result, _) = download(
+            &mut session,
+            Task::SaveBackupBundle,
+            Playback::Stored(Preset::new(0, 0).unwrap()),
+            || {
+                let checked = checks.get();
+                checks.set(checked + 1);
+                checked >= 5
+            },
+            |_| {},
+            |library| {
+                assert_eq!(library.presets.len(), 5);
+                assert_eq!(library.bank_names.len(), 1);
+                Ok(())
+            },
+        );
+        result.unwrap();
+        session.link.assert_finished();
+    }
+}

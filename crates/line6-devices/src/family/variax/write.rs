@@ -218,6 +218,16 @@ fn transaction<L: Link, T, E: From<String> + std::fmt::Display>(
     bypass_dsp: bool,
     body: impl FnOnce(&mut Session<L>) -> Result<T, E>,
 ) -> Result<T, E> {
+    transaction_with_post(session, operation, bypass_dsp, body, |_| Ok(()))
+}
+
+fn transaction_with_post<L: Link, T, E: From<String> + std::fmt::Display>(
+    session: &mut Session<L>,
+    operation: Operation,
+    bypass_dsp: bool,
+    body: impl FnOnce(&mut Session<L>) -> Result<T, E>,
+    post: impl FnOnce(&mut Session<L>) -> Result<(), E>,
+) -> Result<T, E> {
     if session.link.path() != Path::VariaxViaPodxt || !session.allows(operation) {
         return Err(format!(
             "Variax transaction requires the PODxt Live bridge and {operation:?}."
@@ -235,18 +245,22 @@ fn transaction<L: Link, T, E: From<String> + std::fmt::Display>(
         body(session)
     })();
     // Attempt every cleanup command even when a prior write failed partway.
-    let cleanup: Vec<_> = [
-        Message::DspEnabled(true),
-        Message::Session(false),
-        Message::Bridge(false),
-    ]
-    .into_iter()
-    .filter_map(|message| {
-        send(session, message)
-            .err()
-            .map(|error| format!("{message:?}: {error}"))
-    })
-    .collect();
+    let mut cleanup = Vec::new();
+    let dsp_result = send(session, Message::DspEnabled(true));
+    if let Err(error) = &dsp_result {
+        cleanup.push(format!("DspEnabled(true): {error}"));
+    }
+    let result = result.and_then(|value| {
+        if dsp_result.is_ok() {
+            post(session)?;
+        }
+        Ok(value)
+    });
+    for message in [Message::Session(false), Message::Bridge(false)] {
+        if let Err(error) = send(session, message) {
+            cleanup.push(format!("{message:?}: {error}"));
+        }
+    }
     if cleanup.is_empty() {
         return result;
     }
@@ -531,13 +545,37 @@ pub fn editor_patch_block<L: Link, T>(
     session: &mut Session<L>,
     writing: bool,
     body: impl FnOnce(&mut Session<L>) -> Result<T, String>,
+    post: impl FnOnce(&mut Session<L>) -> Result<(), String>,
 ) -> Result<T, String> {
     let operation = if writing {
         G7
     } else {
         Operation::VariaxPresetSwitch
     };
-    transaction(session, operation, true, body)
+    transaction_with_post(session, operation, true, body, post)
+}
+
+/// Open a bridged session for standalone post-task playback.
+pub fn editor_playback_session<L: Link, T>(
+    session: &mut Session<L>,
+    body: impl FnOnce(&mut Session<L>) -> Result<T, String>,
+) -> Result<T, String> {
+    super::with_bridged_read_session(session, super::span_read::BRIDGE_SETTLE, body)
+}
+
+pub(super) fn editor_library_dsp<L: Link>(
+    session: &mut Session<L>,
+    enabled: bool,
+) -> Result<(), String> {
+    WriteRequest(Operation::VariaxPresetSwitch, Message::DspEnabled(enabled)).send(session)
+}
+
+/// The editor already owns the bridged session during a bulk task.
+pub(super) fn editor_play_buffer<L: Link>(
+    session: &mut Session<L>,
+    program: &Program<'_>,
+) -> Result<(), String> {
+    WriteRequest(G6, Message::Full(&full(program))).send(session)
 }
 
 /// Workbench's SendDevicePatch, within an already enabled patch block.

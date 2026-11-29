@@ -86,6 +86,8 @@ impl Backend for Native {
                 },
             ),
             Kind::VariaxLibrary
+            | Kind::VariaxRefresh
+            | Kind::VariaxBackupBundle
             | Kind::ToneBank
             | Kind::PodxtLibrary
             | Kind::PodxtRefresh { .. } => {

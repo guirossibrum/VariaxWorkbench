@@ -815,6 +815,18 @@ variax-workbench device download podxt --refresh --yes --output refreshed.l6b
   discovery. Ctrl+C requests a stop and checked cleanup. Text or JSON lines
   report the read count and outcome. A partial, stale or stopped read produces
   no editor document.
+- The original Variax librarian routes use `device download variax --refresh
+  --playing-model FILE`, `--backup-bundle --playing-model FILE --output FILE`,
+  and `--adopt-edit-buffer`, each with explicit `--yes` and its first-test
+  switch. For Refresh and Backup Bundle, `--playing-slot BANK SLOT` describes
+  a synchronized current slot using zero-based indices. Without a slot,
+  post-task playback uses the supplied working model. Save Backup Bundle writes
+  a native `.vwb` before playback. The Device Check full-program backup
+  remains available through `device backup variax --full`. Write, Sync,
+  Read Unmodified and Revert accept `--playing-slot` and `--playing-model`
+  for their separately gated playback. For those actions a slot and a model
+  together describe a modified working buffer associated with that slot.
+  [Task scope](original-parity-audit.md#variax-librarian-task-evidence-399)
 - Variax library download reads 60 sets of preset settings and all 12 bank
   names. It selects presets during the sweep and requires verified return to
   the original preset. No edits or stores are sent. `--retry` repeats only

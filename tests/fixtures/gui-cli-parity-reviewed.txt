@@ -160,9 +160,10 @@ src/families/variax/editor/pickup_positions.rs VariaxEditor::pickup_position_dia
 src/families/variax/editor/pickup_positions.rs VariaxEditor::standard_pickup_positions Button::new
 src/families/variax/editor/preferences.rs VariaxEditor::preference_button button
 src/families/variax/editor/preferences.rs VariaxEditor::preference_dialog button*5 button_input*2 changed field:changed*2 text_edit_singleline
+src/families/variax/editor/refresh.rs VariaxEditor::backup_bundle_button Button::new
 src/families/variax/editor/refresh.rs VariaxEditor::draw_download_button Button::new button_input
 src/families/variax/editor/refresh.rs VariaxEditor::open_download_button Button::new
-src/families/variax/editor/refresh.rs VariaxEditor::refresh_confirmation button*3 button_input*3
+src/families/variax/editor/refresh.rs VariaxEditor::refresh_confirmation button*3 button_input*2
 src/families/variax/editor/slot_files.rs VariaxEditor::file_mode_actions Button::new*2
 src/families/variax/editor/slot_files.rs VariaxEditor::library_position ComboBox::from_id_salt button_input selectable_label
 src/families/variax/editor/slot_files.rs VariaxEditor::slot_file_actions Button::new button*2 button_input menu_button*2

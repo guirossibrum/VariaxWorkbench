@@ -60,6 +60,6 @@ mod procedure;
 
 #[cfg(any(test, all(feature = "usb", target_os = "linux")))]
 pub use procedure::{
-    decode_model, model_from_metadata, prepare_candidates, prepare_stores, read_restore_images,
-    sync_on,
+    TaskPlayback, decode_model, model_from_metadata, prepare_candidates, prepare_stores,
+    read_restore_images, sync_on, sync_with_playback,
 };

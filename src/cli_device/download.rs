@@ -16,7 +16,10 @@ use crate::session_log::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
     VariaxLibrary,
+    VariaxRefresh,
+    VariaxBackupBundle,
     EditBuffer,
+    AdoptEditBuffer,
     ToneBank,
     PodxtLibrary,
     PodxtRefresh { initial: bool },
@@ -46,7 +49,9 @@ pub(super) struct Request {
     pub(super) retry: bool,
     choice: Choice,
     json: bool,
-    output: Option<PathBuf>,
+    pub(super) output: Option<PathBuf>,
+    pub(super) playing_model: Option<PathBuf>,
+    pub(super) playing_slot: Option<line6_devices::family::variax::Preset>,
     edited_output: Option<PathBuf>,
 }
 
@@ -74,6 +79,8 @@ impl Request {
             choice: Choice::Decline,
             json: false,
             output: None,
+            playing_model: None,
+            playing_slot: None,
             edited_output: None,
         };
         let mut kind = None;
@@ -116,6 +123,27 @@ impl Request {
                             .into(),
                     );
                 }
+                Some("--playing-model") if request.playing_model.is_none() => {
+                    request.playing_model = Some(
+                        args.next()
+                            .filter(|path| {
+                                !path.is_empty() && !path.as_encoded_bytes().starts_with(b"-")
+                            })
+                            .ok_or_else(usage)?
+                            .into(),
+                    );
+                }
+                Some("--playing-slot") if request.playing_slot.is_none() => {
+                    let mut index = || {
+                        args.next()
+                            .and_then(|arg| arg.to_str()?.parse::<u8>().ok())
+                            .ok_or_else(usage)
+                    };
+                    request.playing_slot = Some(
+                        line6_devices::family::variax::Preset::new(index()?, index()?)
+                            .ok_or_else(usage)?,
+                    );
+                }
                 command if kind.is_none() => {
                     kind = Some(match (family, command) {
                         (_, Some("--library")) => {
@@ -126,6 +154,13 @@ impl Request {
                             }
                         }
                         (DeviceFamily::VariaxWorkbench, Some("--edit-buffer")) => Kind::EditBuffer,
+                        (DeviceFamily::VariaxWorkbench, Some("--adopt-edit-buffer")) => {
+                            Kind::AdoptEditBuffer
+                        }
+                        (DeviceFamily::VariaxWorkbench, Some("--refresh")) => Kind::VariaxRefresh,
+                        (DeviceFamily::VariaxWorkbench, Some("--backup-bundle")) => {
+                            Kind::VariaxBackupBundle
+                        }
                         (DeviceFamily::VariaxWorkbench, Some("--retry-guitar")) => {
                             Kind::RetryGuitar
                         }
@@ -147,14 +182,23 @@ impl Request {
             }
         }
         request.kind = kind.unwrap_or(default_kind);
-        if (request.retry && request.kind != Kind::VariaxLibrary)
+        let transfer = matches!(request.kind, Kind::VariaxRefresh | Kind::VariaxBackupBundle);
+        if (!transfer && (request.playing_model.is_some() || request.playing_slot.is_some()))
+            || (request.kind == Kind::VariaxBackupBundle
+                && request.choice == Choice::Yes
+                && request.output.is_none())
+            || (transfer && request.choice == Choice::Yes && request.playing_model.is_none())
+            || (request.retry && request.kind != Kind::VariaxLibrary)
             || (request.output.is_some() && !request.kind.has_document())
             || (request.edited_output.is_some()
                 && (!matches!(request.kind, Kind::PodxtRefresh { initial: true })
                     || request.output == request.edited_output
                     || request.choice != Choice::Yes))
             || (matches!(request.choice, Choice::Skip | Choice::Cancel)
-                && (request.retry || request.output.is_some()))
+                && (request.retry
+                    || request.output.is_some()
+                    || request.playing_model.is_some()
+                    || request.playing_slot.is_some()))
         {
             return Err(usage());
         }
@@ -379,7 +423,9 @@ impl Downloads {
                 &super::native::Native,
                 |progress| emit(progress, output),
             )?;
-            if let Some(capture) = &result.download {
+            if request.kind != Kind::VariaxBackupBundle
+                && let Some(capture) = &result.download
+            {
                 let library = request
                     .output
                     .as_ref()

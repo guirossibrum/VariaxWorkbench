@@ -3,11 +3,12 @@ use crate::{
     hardware_gates::{Gate, is_locked, run_if_unlocked},
     preset::PresetFile,
     variax_library::CompletedVariaxBackup,
-    variax_live_buffer::{render, rendering},
+    variax_live_buffer::{PreparedSend, prepare_send, render, rendering},
 };
 use line6_devices::{
     family::variax::{
         Preset,
+        editor_library::Playback,
         procedures::{self, Image},
         write::{self, Program},
     },
@@ -40,6 +41,7 @@ impl GatePolicy for Action {
             Operation::VariaxRead => Gate::CurrentSettingsRead,
             Operation::VariaxPresetSwitch => Gate::FullBackupRead,
             Operation::VariaxStoreRestore if self.writes() => Gate::StoreRestore,
+            Operation::VariaxEditBufferWrite if !SYNC_PLAYBACK_LOCKED => Gate::EditBufferWrite,
             _ => return false,
         };
         !is_locked(gate)
@@ -62,60 +64,149 @@ pub fn model_from_metadata(
     PresetFile::from_metadata(&metadata, 0x0007_0004, 0x0310_0000)
 }
 
+const SYNC_PLAYBACK_LOCKED: bool = true;
+
+pub struct TaskPlayback {
+    position: Option<Preset>,
+    synchronized: bool,
+    working: Option<PreparedSend>,
+}
+
+impl TaskPlayback {
+    pub fn enabled() -> bool {
+        !SYNC_PLAYBACK_LOCKED
+    }
+
+    pub fn prepare(
+        preferences: Option<&Path>,
+        model: &PresetFile,
+        position: Option<Preset>,
+        synchronized: bool,
+        targets: &[Target],
+    ) -> Result<Self, String> {
+        if !Self::enabled() {
+            return Err("Variax Sync playback awaits its first owner test.".into());
+        }
+        run_if_unlocked(Gate::EditBufferWrite, || Ok(()))?;
+        let will_synchronize = position.is_some_and(|position| {
+            synchronized || targets.iter().any(|target| target.position == position)
+        });
+        let working = if will_synchronize {
+            None
+        } else {
+            Some(prepare_send(preferences, model, None)?)
+        };
+        Ok(Self {
+            position,
+            synchronized: will_synchronize,
+            working,
+        })
+    }
+
+    fn send<L: Link>(&self, session: &mut Session<L>, writing: bool) -> Result<(), String> {
+        let program = self
+            .working
+            .as_ref()
+            .map(PreparedSend::program)
+            .transpose()?;
+        let playback = if self.synchronized {
+            Playback::Stored(self.position.expect("synchronized position"))
+        } else {
+            Playback::Working(program.as_ref().expect("prepared working buffer"))
+        };
+        if writing && self.position.is_some() {
+            // SyncDeviceTask reselects the current device entry before
+            // DeviceTask invokes OnPostDeviceTask.
+            let _ = playback.send(session);
+        }
+        playback.send(session)
+    }
+}
+
 pub fn sync_on<L: Link>(
     session: &mut Session<L>,
     targets: &[Target],
     stores: Option<&[Image]>,
     stopping: impl Fn() -> bool,
+    notice: impl FnMut(String),
+) -> Report {
+    sync_with_playback(session, targets, stores, None, stopping, notice)
+}
+
+pub fn sync_with_playback<L: Link>(
+    session: &mut Session<L>,
+    targets: &[Target],
+    stores: Option<&[Image]>,
+    playback: Option<&TaskPlayback>,
+    stopping: impl Fn() -> bool,
     mut notice: impl FnMut(String),
 ) -> Report {
     let mut report = Report::default();
     if targets.is_empty() {
+        if let Some(playback) = playback
+            && !stopping()
+        {
+            report.error = write::editor_playback_session(session, |session| {
+                playback.send(session, stores.is_some())
+            })
+            .err();
+        }
         return report;
     }
     if stores.is_some_and(|stores| stores.len() != targets.len()) {
         report.error = Some("Incomplete Variax store preparation.".into());
         return report;
     }
-    let result = write::editor_patch_block(session, stores.is_some(), |session| {
-        for (index, target) in targets.iter().enumerate() {
-            if stopping() {
-                return Err("Cancelled remaining guitar library work.".into());
+    let result = write::editor_patch_block(
+        session,
+        stores.is_some(),
+        |session| {
+            for (index, target) in targets.iter().enumerate() {
+                if stopping() {
+                    return Err("Cancelled remaining guitar library work.".into());
+                }
+                let slot = target.position.slot() + 1;
+                let label = format!("{} {slot}", target.position.bank_name());
+                let model = if let Some(candidate) = stores.map(|images| &images[index]) {
+                    let program = Program::new(target.model.name(), candidate)?;
+                    notice(format!("Storing {label}…"));
+                    write::store_editor_patch(session, target.position, &program, &stopping)
+                        .map_err(|error| {
+                            report.store_unknown =
+                                !matches!(error, procedures::VerifiedStoreError::BeforeCommit(_));
+                            if report.store_unknown {
+                                format!(
+                                    "{label}: {error} {}",
+                                    procedures::spare_warning(target.position)
+                                )
+                            } else {
+                                format!("{label}: {error}")
+                            }
+                        })?;
+                    target.model.clone()
+                } else {
+                    notice(format!("Reading saved {label}…"));
+                    procedures::read_editor_patch(session, Some(target.position), &stopping)
+                        .and_then(model_from_metadata)
+                        .map_err(|error| format!("{label}: {error}"))?
+                };
+                report.verified.push((
+                    usize::from(target.position.bank()),
+                    usize::from(slot - 1),
+                    model,
+                ));
             }
-            let slot = target.position.slot() + 1;
-            let label = format!("{} {slot}", target.position.bank_name());
-            let model = if let Some(candidate) = stores.map(|images| &images[index]) {
-                let program = Program::new(target.model.name(), candidate)?;
-                notice(format!("Storing {label}…"));
-                write::store_editor_patch(session, target.position, &program, &stopping).map_err(
-                    |error| {
-                        report.store_unknown =
-                            !matches!(error, procedures::VerifiedStoreError::BeforeCommit(_));
-                        if report.store_unknown {
-                            format!(
-                                "{label}: {error} {}",
-                                procedures::spare_warning(target.position)
-                            )
-                        } else {
-                            format!("{label}: {error}")
-                        }
-                    },
-                )?;
-                target.model.clone()
-            } else {
-                notice(format!("Reading saved {label}…"));
-                procedures::read_editor_patch(session, Some(target.position), &stopping)
-                    .and_then(model_from_metadata)
-                    .map_err(|error| format!("{label}: {error}"))?
-            };
-            report.verified.push((
-                usize::from(target.position.bank()),
-                usize::from(slot - 1),
-                model,
-            ));
-        }
-        Ok(())
-    });
+            Ok(())
+        },
+        |session| {
+            if let Some(playback) = playback
+                && !stopping()
+            {
+                playback.send(session, stores.is_some())?;
+            }
+            Ok(())
+        },
+    );
     report.error = result.err();
     report
 }

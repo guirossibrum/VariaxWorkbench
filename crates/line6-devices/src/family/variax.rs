@@ -9,6 +9,7 @@
 pub mod backup;
 pub mod diagnostic;
 pub mod driver;
+pub mod editor_library;
 pub mod firmware_read;
 mod follow;
 pub mod procedures;

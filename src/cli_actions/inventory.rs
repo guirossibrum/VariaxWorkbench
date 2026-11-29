@@ -701,6 +701,7 @@ gui_inventory! {
       workbench(W::DeviceDownload) => [
         GetEditBuffer,
         Download,
+        SaveBackupBundle,
       ];
       Split::DeviceReads.pending() => [
         OpenGuitarMenu,

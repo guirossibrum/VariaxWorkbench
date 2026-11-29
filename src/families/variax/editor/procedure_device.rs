@@ -81,7 +81,7 @@ mod linux {
     };
     use variax_workbench::{
         hardware_gates::{Gate, is_locked, run_if_unlocked},
-        variax_device_sync::{prepare_stores, sync_on},
+        variax_device_sync::{TaskPlayback, prepare_stores, sync_with_playback},
         variax_library::CompletedVariaxBackup,
         variax_live_buffer::{BufferWrite, Previous, prepare_send, require_backup},
     };
@@ -187,6 +187,7 @@ mod linux {
         attachment: &Attachment,
         (preferences, imported_backup): (Option<&Path>, Option<&Path>),
         targets: &[Target],
+        playback: Option<&TaskPlayback>,
         cancel: &AtomicBool,
         status: &Sender<String>,
     ) -> Report {
@@ -209,10 +210,11 @@ mod linux {
                 None
             };
             session(attachment, cancel, Mode::Library(action), |session| {
-                report = sync_on(
+                report = sync_with_playback(
                     session,
                     targets,
                     images.as_deref(),
+                    playback,
                     || cancel.load(Ordering::Relaxed),
                     |message| {
                         let _ = status.send(message);
