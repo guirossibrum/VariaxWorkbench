@@ -995,7 +995,7 @@ blocks the send. Apply and Undo use the shared G6 gates and can change only the
 playing buffer.
 
 Use `locker-stage BUNDLE VERIFIED_BACKUP` to compare a fixed three-bank
-L6BA against a complete saved PODxt Live backup and stage its changed slots
+L6BA against a complete saved PODxt Live backup and stage every slot
 locally. `pending` shows the same kinds of unsaved work as the desktop close
 dialog. Use `discard staged --confirm`, `discard drafts --confirm` or
 `discard locker --confirm` to drop the corresponding local work. To discard
@@ -1094,6 +1094,24 @@ any action leaves the library and current patch as they were.
 Attach the Tone Locker with an explicit device read before requesting a
 native send. Both new send routes have separate closed switches pending
 the owner rig tests. See [P08](original-parity-audit.md#podxt-targeted-patch-transfers-and-setup-saves-395).
+
+#### PODxt Librarian setup apply and bundle replacement (#406)
+
+```text
+podxt device-locker apply-setup amp:1 --yes --confirm
+podxt device-locker apply-setup fx:4 --yes --confirm --packs 0x0f
+podxt device-locker model-packs
+podxt device-locker stage-bundle PATH --confirm
+```
+
+Setup apply uses the cached setup and the active PODxt tone. It sends one
+working-buffer upload under the #395 switch. The optional pack mask
+uses already known device information. The consent flags cover continuing
+with substituted models. The desktop's Buy Model Packs button opens the
+same informational URL used by Get Edit Buffer. Bundle replacement marks every
+slot for Sync. Locker status, copies and bundle export use the complete
+in-memory names and file metadata until the next applicable device read.
+[Original flow](original-parity-audit.md#podxt-librarian-setup-apply-and-device-image-406)
 
 #### PODxt session modes, tone recovery and Device Check
 
@@ -1337,7 +1355,7 @@ Use an offline backup or explicitly read the slots with
 `podxt device-locker read 1A 1B --yes --confirm`. Add `--unit ID` from
 `device list` to each device command when several units match. The first
 connection binds the session's Locker to that attachment. Use slots 1A–32D,
-`amp:N` and `fx:N` (one-based). A fixed L6BA stages the changed slots against
+`amp:N` and `fx:N` (one-based). A fixed L6BA stages every slot against
 a complete three-bank baseline. File drops, device copies and the clipboard
 stage changes against the addressed slot, preserving unassigned device bytes.
 `open SLOT` opens a separate editor tab. Use `save-as FILE` for a file copy.
@@ -1348,8 +1366,8 @@ all modified slots. Use the slot name in `prepare` and `store` for a single
 queued slot or `batch` for the whole queue. Prepare verifies the complete
 #222 backup and each staged baseline locally. Store takes one confirmation,
 sends every selected slot in bank order, then sends one commit and waits for
-the device's result. The acknowledged outgoing payload becomes the stored-slot
-image after checked release. When the CLI Locker represents a current device
+the device's result. After checked release, the stored-slot image uses the
+acknowledged payload with the full in-memory document retained. When the CLI Locker represents a current device
 patch, supply its loaded tone channel as `--current SLOT`. After the commit
 acknowledgement, Sync sends one PC for a synchronized patch or sends its
 unsynchronized edit buffer. Both store approval switches are closed.

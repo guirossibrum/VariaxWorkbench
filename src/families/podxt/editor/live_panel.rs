@@ -1419,7 +1419,7 @@ impl LivePanel {
             };
             if let Ok(stored) = result {
                 self.editor.reconcile_stored(&stored);
-                self.locker.accept_read(stored.location);
+                self.locker.forget_retained(stored.location);
                 self.snapshot
                     .library
                     .insert(stored.location.address(), stored.tone);

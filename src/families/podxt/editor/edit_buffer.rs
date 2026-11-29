@@ -333,33 +333,13 @@ impl PodxtEditor {
         if unavailable_models.is_empty() {
             return false;
         }
-        let mut proceed = false;
-        egui::Window::new("Model Packs")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .show(ctx, |ui| {
-                ui.label("These models require packs that are not installed.");
-                for name in unavailable_models {
-                    ui.label(*name);
-                }
-                ui.horizontal(|ui| {
-                    for (label, action) in [
-                        ("Buy Model Packs", PodxtAction::GetEditBufferModelPacksLink),
-                        ("Continue", PodxtAction::ContinueGetEditBufferModels),
-                    ] {
-                        if let Some(input) = diagnostics::click_input(&ui.button(label)) {
-                            log.child(action)
-                                .with_input(input.into())
-                                .finish(Disposition::Applied);
-                            if action == PodxtAction::GetEditBufferModelPacksLink {
-                                ctx.open_url(egui::OpenUrl::new_tab(patch::MODEL_PACKS_URL));
-                            }
-                            proceed = true;
-                        }
-                    }
-                });
-            });
+        let proceed = model_packs_prompt(
+            ctx,
+            unavailable_models,
+            log,
+            PodxtAction::GetEditBufferModelPacksLink,
+            PodxtAction::ContinueGetEditBufferModels,
+        );
         if proceed {
             let Some(Pending::AskSave {
                 incoming,
@@ -445,4 +425,39 @@ impl PodxtEditor {
             log.result(false);
         }
     }
+}
+
+pub(super) fn model_packs_prompt(
+    ctx: &egui::Context,
+    unavailable_models: &[&str],
+    log: &CommandLog,
+    link: PodxtAction,
+    continue_action: PodxtAction,
+) -> bool {
+    let mut proceed = false;
+    egui::Window::new("Model Packs")
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ctx, |ui| {
+            ui.label("These models require packs that are not installed.");
+            for name in unavailable_models {
+                ui.label(*name);
+            }
+            ui.horizontal(|ui| {
+                for (label, action) in [("Buy Model Packs", link), ("Continue", continue_action)] {
+                    if let Some(input) = diagnostics::click_input(&ui.button(label)) {
+                        log.child(action)
+                            .with_input(input.into())
+                            .finish(Disposition::Applied);
+                        if action == link {
+                            ctx.open_url(egui::OpenUrl::new_tab(patch::MODEL_PACKS_URL));
+                        }
+                        proceed = true;
+                    }
+                }
+            });
+        });
+
+    proceed
 }

@@ -186,7 +186,7 @@ impl LockerDrafts {
     }
 
     /// Explicit targeted transfers mark the destination even for equal bytes.
-    pub fn revise_marked(
+    pub fn stage_locker_patch_marked(
         &mut self,
         slot: Location,
         source: &PodTone,
@@ -413,7 +413,7 @@ pub fn stage_bundle(
             let tone = bundle
                 .tone(index, usize::from(slot.index()))
                 .map_err(|error| error.detail())?;
-            staged.revise_marked(slot, &tone, library)?;
+            staged.stage_locker_patch_marked(slot, &tone, library)?;
         }
     }
     Ok(staged.slots)

@@ -68,13 +68,14 @@ impl Locker {
         self.idle()?;
         let action = revert.unwrap_or(PodxtAction::ReadLibrary);
         trace.podxt_command(action, INPUT, Disposition::Accepted);
+        let replaces_staging = revert.is_some() || slots.len() == Slot::all(&BankKind::ALL).count();
         let result = self
             .capture_slots(slots, unit, trace, inventory, backend)
             .and_then(|(tones, result)| {
                 let count = tones.len();
                 if revert.is_some() || result.is_ok() {
                     for tone in tones {
-                        if revert.is_some() || slots.len() == 299 {
+                        if replaces_staging {
                             self.staging.accept_read(tone.location);
                         } else {
                             self.staging.forget_retained(tone.location);

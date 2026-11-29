@@ -108,7 +108,9 @@ fn targeted_send_stages_the_full_tone_even_when_it_matches_flash() {
     let payload = edit_buffer::encode(&candidate).unwrap();
     let mut drafts = crate::podxt_live_drafts::LockerDrafts::default();
     let library = BTreeMap::from([(target.address(), payload.edit_dump())]);
-    drafts.revise_marked(target, &candidate, &library).unwrap();
+    drafts
+        .stage_locker_patch_marked(target, &candidate, &library)
+        .unwrap();
     let draft = &drafts.slots[&target.address()];
     assert_eq!(draft.original, draft.candidate);
 }
@@ -358,4 +360,27 @@ fn librarian_setup_uploads_only_the_original_amp_or_fx_subset() {
         assert_eq!(drafts.attached.len(), 1);
         assert_eq!(drafts.attached[&channel.address()].payload, plan.payload);
     }
+}
+
+#[test]
+fn librarian_setup_resolves_unavailable_models_using_cached_packs() {
+    let current = tone("Working tone");
+    let mut amp = setup(&current, "Amp Setup", ContainerKind::L6as);
+    let gated = pod_parameter_table()
+        .catalog
+        .iter()
+        .find(|model| model.block == "amp" && model.pack != 0)
+        .unwrap();
+    amp.select_editor_model("AMP_MODEL", gated.id, 15).unwrap();
+
+    let installed = apply_librarian_setup(&current, amp.clone(), Some(podxt::Packs(15))).unwrap();
+    assert_eq!(installed.tone.amp_model_id(), Some(gated.id));
+    assert!(installed.unavailable_models.is_empty());
+
+    let unavailable = apply_librarian_setup(&current, amp, Some(podxt::Packs(0))).unwrap();
+    assert_eq!(unavailable.tone.amp_model_id(), Some(0x0002_0000));
+    assert_eq!(
+        unavailable.unavailable_models,
+        [podxt::models::name(gated.id).unwrap()]
+    );
 }

@@ -116,19 +116,56 @@ impl PodTone {
             let target = applied.table_model(&row.slots)?;
             let definition = if row.availability.as_deref() == Some("bass-only") {
                 // PODxt Live has no wire fields or definitions for EQ bands 5 and 6.
-                // The Sharc map can still copy their existing PARM words.
+                // The Sharc map still copies these PARM words in memory.
                 None
             } else {
                 wire::definition(row, target.map(|index| applied.models[index].model_id))
             };
-            if definition.is_none() && row.block == "eq" {
-                let Some(index) = target else { continue };
-                if applied.find_table_parm(index, id)?.is_none() {
-                    continue;
-                }
-            }
             applied.write_table_bits_inner(row, definition, bits, true)?;
         }
         Ok(applied)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn amp_setup_copies_extra_eq_records_without_changing_the_device_encoding() {
+        let bytes = [0; 160];
+        let mut current = PodTone::from_podxt_payload(&bytes, ContainerKind::L6pa).unwrap();
+        let mut setup = PodTone::from_podxt_payload(&bytes, ContainerKind::L6as).unwrap();
+        let mut expected = Vec::new();
+        for (key, word) in [
+            ("EQ_FREQ5", 0.25f32),
+            ("EQ_FREQ6", 0.75),
+            ("EQ_GAIN5", 0.5),
+            ("EQ_GAIN6", 0.125),
+        ] {
+            let row = pod_parameter_table().parameter(key).unwrap();
+            let definition = wire::definition(row, None);
+            if key == "EQ_FREQ5" {
+                current.write_table_bits(row, definition, 0).unwrap();
+            }
+            setup
+                .write_table_bits(row, definition, word.to_bits())
+                .unwrap();
+            expected.push((row, word.to_bits()));
+        }
+        let applied = current.with_librarian_setup(&setup).unwrap();
+        for (row, bits) in expected {
+            let index = applied.table_model(&row.slots).unwrap().unwrap();
+            let id = row.parm.unwrap();
+            let parameter = applied.find_table_parm(index, id).unwrap().unwrap();
+            assert!(matches!(
+                applied.models[index].parameters[parameter],
+                ModelParameter::Recorded { value: ParameterValue::Int { bits: value }, .. } if value == bits
+            ));
+        }
+        assert_eq!(
+            applied.to_podxt_payload().unwrap(),
+            current.to_podxt_payload().unwrap()
+        );
     }
 }

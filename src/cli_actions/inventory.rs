@@ -349,6 +349,8 @@ gui_inventory! {
         SaveAmpSetup,
         SaveFxSetup,
         ApplyLockerSetup,
+        ContinueLockerSetupModels,
+        LockerSetupModelPacksLink,
         ConfirmPatchTransfer,
         CancelPatchTransfer,
         ConfirmAmpOverwrite,

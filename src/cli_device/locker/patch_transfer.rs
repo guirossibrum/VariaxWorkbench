@@ -24,12 +24,14 @@ pub(super) const HELP: &str = "  get-current-patch CHANNEL --yes --confirm [--un
   save-amp-setup --confirm --stage
   save-amp-setup --confirm --write --yes [--unit ID]
   save-fx-setup fx:N [NAME] --confirm
-  apply-setup amp:N|fx:N --yes --confirm [--unit ID]
+  apply-setup amp:N|fx:N --yes --confirm [--unit ID] [--packs MASK]
+  model-packs                             Show the original Model Packs URL
   ACTION --cancel                          Cancel a patch transfer or setup save
 
 Targeted Get uses a cached Tone slot and sends the working buffer. Targeted
 Send and FX Setup stage for Sync. Amp Setup chooses the current amp's slot.
-Use backup DIRECTORY before an immediate Amp Setup write.
+Use backup DIRECTORY before an immediate Amp Setup write. For apply-setup,
+--packs specifies the installed pack mask already known for the PODxt Live.
 ";
 
 pub(super) fn action(command: &str) -> Option<Action> {
@@ -53,6 +55,19 @@ impl Locker {
         let [label, flags @ ..] = args else {
             return Err(HELP.into());
         };
+        let (flags, packs) = match flags {
+            [flags @ .., key, mask] if key == "--packs" => {
+                let mask = match mask.strip_prefix("0x") {
+                    Some(hex) => u8::from_str_radix(hex, 16),
+                    None => mask.parse::<u8>(),
+                }
+                .ok()
+                .filter(|mask| *mask <= 15)
+                .ok_or("Pack mask must be in 0..15.")?;
+                (flags, Some(line6_devices::family::podxt::Packs(mask)))
+            }
+            _ => (flags, None),
+        };
         let unit = consent(flags)?;
         self.idle()?;
         let slot = self.slot(label)?;
@@ -66,12 +81,23 @@ impl Locker {
         trace.podxt_command(action, INPUT, Disposition::Accepted);
         let result = (|| {
             self.check_transfer_attachment()?;
-            let plan = transfer::apply_librarian_setup(&current()?, self.tone(slot)?, None)?;
+            let plan = transfer::apply_librarian_setup(&current()?, self.tone(slot)?, packs)?;
+            if !plan.unavailable_models.is_empty() {
+                trace.podxt_command(
+                    PodxtAction::ContinueLockerSetupModels,
+                    INPUT,
+                    Disposition::Applied,
+                );
+            }
             let sent = self.transfer_buffer(&plan.payload, unit, trace);
-            Ok(Output::ApplyPatch(plan.tone, sent))
+            Ok(Output::ApplyPatch {
+                tone: plan.tone,
+                sent,
+                unavailable_models: plan.unavailable_models,
+            })
         })();
         let disposition = match &result {
-            Ok(Output::ApplyPatch(_, Ok(()))) => Disposition::Applied,
+            Ok(Output::ApplyPatch { sent: Ok(()), .. }) => Disposition::Applied,
             _ => Disposition::Failed,
         };
         trace.podxt_command(action, INPUT, disposition);
@@ -97,7 +123,7 @@ impl Locker {
         trace.podxt_command(action.command(), INPUT, Disposition::Accepted);
         let result = self.transfer_confirmed(action, args, current, trace);
         let disposition = match &result {
-            Ok(Output::ApplyPatch(_, Err(_))) | Err(_) => Disposition::Failed,
+            Ok(Output::ApplyPatch { sent: Err(_), .. }) | Err(_) => Disposition::Failed,
             _ => Disposition::Applied,
         };
         trace.podxt_command(action.command(), INPUT, disposition);
@@ -180,11 +206,15 @@ impl Locker {
                 transfer::buffer_admission()?;
                 self.check_transfer_attachment()?;
                 let result = self.transfer_buffer(&payload, unit, trace);
-                Ok(Output::ApplyPatch(tone, result))
+                Ok(Output::ApplyPatch {
+                    tone,
+                    sent: result,
+                    unavailable_models: Vec::new(),
+                })
             }
             Change::Slot(candidate) => {
                 self.staging
-                    .revise_marked(slot, &candidate, &self.library)?;
+                    .stage_locker_patch_marked(slot, &candidate, &self.library)?;
                 if write {
                     transfer::flash_admission()?;
                     self.check_transfer_attachment()?;
@@ -336,6 +366,40 @@ impl Locker {
 mod tests {
     use super::*;
     use crate::{pod_preset::PodTone, session_log::Endpoint};
+
+    #[test]
+    fn cli_setup_apply_checks_consent_type_and_shared_switch_before_touching_the_tone() {
+        let mut locker = Locker::default();
+        let trace = Operation::begin(Endpoint::Podxt);
+        let mut run = |words: &[&str]| {
+            let args: Vec<_> = words.iter().map(|word| (*word).to_owned()).collect();
+            locker
+                .command(
+                    &args,
+                    || panic!("locked route must not load the tone"),
+                    &trace,
+                )
+                .err()
+                .expect("blocked apply")
+        };
+        assert!(run(&["apply-setup", "amp:1"]).contains("--yes"));
+        assert!(
+            run(&["apply-setup", "1A", "--yes", "--confirm"]).contains("Amp Setup or FX Setup")
+        );
+        assert!(run(&["apply-setup", "amp:1", "--yes", "--confirm"]).contains("#395"));
+        assert!(
+            run(&[
+                "apply-setup",
+                "fx:1",
+                "--yes",
+                "--confirm",
+                "--packs",
+                "0x0f"
+            ])
+            .contains("#395")
+        );
+        assert!(!locker.dirty());
+    }
 
     #[test]
     fn confirmations_cancel_or_stage_without_a_device_connection() {

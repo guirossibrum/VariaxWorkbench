@@ -260,6 +260,10 @@ impl Locker {
         self.staging.accept_read(slot);
     }
 
+    pub(super) fn forget_retained(&mut self, slot: Location) {
+        self.staging.forget_retained(slot);
+    }
+
     fn payload(&self, slot: Location, snapshot: &Snapshot) -> Result<TonePayload, String> {
         self.staging.payload(slot, &snapshot.library)
     }
@@ -279,7 +283,8 @@ impl Locker {
         source: &PodTone,
         snapshot: &Snapshot,
     ) -> Result<(), String> {
-        self.staging.revise_marked(slot, source, &snapshot.library)
+        self.staging
+            .stage_locker_patch_marked(slot, source, &snapshot.library)
     }
 
     fn remember(&mut self, result: Result<(), String>, success: &str) {
@@ -332,8 +337,9 @@ impl Locker {
                     if slot.kind() == BankKind::Tones {
                         action.audition = Some((slot, raise));
                     } else {
-                        let log = CommandLog::begin(columns[1].ctx(), PodxtAction::ApplyLockerSetup)
-                            .with_input(PodxtCommandInput::Pointer);
+                        let log =
+                            CommandLog::begin(columns[1].ctx(), PodxtAction::ApplyLockerSetup)
+                                .with_input(PodxtCommandInput::Pointer);
                         log.record(Disposition::Accepted);
                         action.open = self.setup_action(slot, snapshot, raise, log);
                     }
@@ -633,7 +639,11 @@ impl Locker {
         log: CommandLog,
     ) -> Option<Document> {
         match self.tone(slot, snapshot) {
-            Ok(tone) => Some(Document::ApplySetup { tone, raise_editor, log }),
+            Ok(tone) => Some(Document::ApplySetup {
+                tone,
+                raise_editor,
+                log,
+            }),
             Err(error) => {
                 self.status = error;
                 log.result(false);

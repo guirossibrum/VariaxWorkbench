@@ -93,7 +93,11 @@ pub struct Locker {
 pub enum Output {
     Text(String),
     Open(Slot, PodTone),
-    ApplyPatch(PodTone, Result<(), String>),
+    ApplyPatch {
+        tone: PodTone,
+        sent: Result<(), String>,
+        unavailable_models: Vec<&'static str>,
+    },
 }
 
 impl Locker {
@@ -323,6 +327,11 @@ impl Locker {
             _ => {}
         }
         let result = match args {
+            [cmd] if cmd == "model-packs" => {
+                logged(trace, PodxtAction::LockerSetupModelPacksLink, || {
+                    Ok(format!("{}\n", crate::podxt_edit_buffer::MODEL_PACKS_URL))
+                })
+            }
             [cmd, path] if cmd == "load-backup" => self.load_backup(Path::new(path)),
             [cmd, label] if cmd == "copy" => logged(trace, PodxtAction::CopyDeviceTone, || {
                 let slot = self.slot(label)?;

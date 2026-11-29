@@ -102,7 +102,9 @@ fn channel_review_warns_only_for_a_different_linked_model() {
 fn locker_retains_the_full_document_through_acknowledgement_until_a_device_read() {
     let slot = Location::new(BankKind::FxSetups, 0).unwrap();
     let mut snapshot = Snapshot {
-        library: BTreeMap::from([(slot.address(), fixture("Before", 0))]),
+        library: Location::all(&BankKind::ALL)
+            .map(|location| (location.address(), fixture("Before", 0)))
+            .collect(),
         ..Default::default()
     };
     let mut locker = Locker::default();
@@ -122,6 +124,15 @@ fn locker_retains_the_full_document_through_acknowledgement_until_a_device_read(
     snapshot.library.insert(slot.address(), written.edit_dump());
     assert!(!locker.dirty());
     assert_eq!(locker.tone(slot, &snapshot).unwrap(), document);
+    assert_eq!(
+        locker
+            .staging
+            .bundle(&snapshot.library)
+            .unwrap()
+            .tone(2, 0)
+            .unwrap(),
+        document
+    );
 
     locker.accept_read(slot);
     let refreshed = locker.tone(slot, &snapshot).unwrap();

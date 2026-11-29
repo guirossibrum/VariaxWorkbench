@@ -422,6 +422,8 @@ pub enum PodxtAction {
     SaveAmpSetup,
     SaveFxSetup,
     ApplyLockerSetup,
+    ContinueLockerSetupModels,
+    LockerSetupModelPacksLink,
     ConfirmPatchTransfer,
     CancelPatchTransfer,
     ConfirmAmpOverwrite,
