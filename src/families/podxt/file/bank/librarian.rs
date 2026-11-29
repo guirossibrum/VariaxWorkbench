@@ -592,17 +592,22 @@ mod tests {
     fn grouped_tone_drop_supports_fixed_reorder_and_truncates_copy_at_the_boundary() {
         let tones =
             ["One", "Two", "Three", "Four"].map(|name| PodTone::new_podxt_tone(name).unwrap());
-        let mut bundle = pod_bundle_from_tones(true, &[("Tones", tones.to_vec())]).unwrap();
+        let mut bundle = crate::pod_preset::new_podxt_bundle(true).unwrap();
+        for (slot, tone) in (124..128).zip(&tones) {
+            bundle.copy_tone_to(0, slot, tone).unwrap();
+        }
         let names = |bundle: &PodBundleLibrary| {
-            (0..4)
+            (124..128)
                 .map(|slot| bundle.tone(0, slot).unwrap().name().to_owned())
                 .collect::<Vec<_>>()
         };
         bundle
-            .insert_selected_tones(&[(0, 0), (0, 2)], 0, 4)
+            .insert_selected_tones(&[(0, 124), (0, 126)], 0, 128)
             .unwrap();
         assert_eq!(names(&bundle), ["Two", "Four", "One", "Three"]);
-        bundle.drop_external_tones(0, 3, true, &tones[..2]).unwrap();
+        bundle
+            .drop_external_tones(0, 127, true, &tones[..2])
+            .unwrap();
         assert_eq!(names(&bundle), ["Two", "Four", "One", "One"]);
     }
 

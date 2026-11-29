@@ -289,8 +289,7 @@ impl Locker {
                     if cmd == "drop-file" {
                         self.stage(dest, &file_tone(label)?)
                     } else {
-                        self.staging
-                            .swap_group(&[self.slot(label)?], dest, &self.library)?;
+                        self.staging.swap(self.slot(label)?, dest, &self.library)?;
                         Ok("Swapped slots in the staged library.\n".into())
                     }
                 })();
