@@ -492,3 +492,151 @@ fn denying_the_store_policy_still_allows_ram_restoration() {
     })
     .unwrap();
 }
+
+fn run_editor<T>(
+    mut script: Script,
+    run: impl FnOnce(&mut EditorDialog<'_, '_, Fake>, [f32; 6]) -> Result<T, String>,
+) -> Result<T, String> {
+    finish(&mut script);
+    let mut log = Quiet;
+    let mut session = Session::new(
+        Fake::from_bytes(Path::VariaxViaPodxt, script),
+        &AllowAll,
+        &mut log,
+    );
+    let result = editor::with_editor_dialog_on(&mut session, run);
+    session.link.assert_finished();
+    result
+}
+
+#[test]
+fn editor_initializes_nonzero_sliders_in_order_and_cancel_reencodes_starting_levels() {
+    let mut script = start();
+    script.push(read_levels(ORIGINAL));
+    // Original low E, D, G, B and high E cross a slider tick. The A value
+    // is below one tick. These fixtures include negative endpoints and signs.
+    for words in [
+        [0, 0, 0, 0, 0, 0x7fffff],
+        [0, 0, 0, 0x343957, 0, 0x7fffff],
+        [0, 0, 0xeef9db, 0x343957, 0, 0x7fffff],
+        [0, 0x122d0e, 0xeef9db, 0x343957, 0, 0x7fffff],
+        [0x800000, 0x122d0e, 0xeef9db, 0x343957, 0, 0x7fffff],
+    ] {
+        script.push(write_levels(Levels(words)));
+    }
+    for low_e in [0x3fffff, 0] {
+        script.push(write_levels(Levels([
+            0x800000, 0x122d0e, 0xeef9db, 0x343957, 0, low_e,
+        ])));
+    }
+    // SetStringVolumes re-encodes the initial fractions. For these
+    // negative words that yields one less than the raw value read.
+    script.push(write_levels(Levels([
+        0x800000, 0x123abc, 0xeeeeed, 0x345678, 0xfffffe, 0x7fffff,
+    ])));
+    run_editor(script, |dialog, mut starting| {
+        assert_eq!(starting, [1.0, 0.0, 0.408, 0.133, 0.142, 1.0]);
+        for first in [0.5, 0.0] {
+            starting[0] = first;
+            dialog.preview(starting)?;
+        }
+        dialog.cancel()
+    })
+    .unwrap();
+}
+
+#[test]
+fn editor_ok_sends_one_store_even_without_a_gesture_and_never_reads_back() {
+    let mut script = start();
+    script.push(read_levels(Levels([0; 6])));
+    script.push((STORE_BYTES.to_vec(), vec![]));
+    run_editor(script, |dialog, starting| {
+        assert_eq!(starting, [0.0; 6]);
+        dialog.send_store()
+    })
+    .unwrap();
+}
+
+#[test]
+fn editor_piezo_toggle_and_release_preserve_message_order() {
+    let mut script = start();
+    let zero = Levels([0; 6]);
+    script.push(read_levels(zero));
+    let dsp = |bypass| (vec![0xf0, 0, 1, 0xc, 7, 0, 0x4c, bypass, 0xf7], vec![]);
+    script.extend([dsp(1), dsp(0), dsp(1), write_levels(zero), dsp(0)]);
+    run_editor(script, |dialog, _| {
+        dialog.set_piezo_on(true)?;
+        dialog.set_piezo_on(false)?;
+        dialog.set_piezo_on(true)?;
+        dialog.cancel()
+    })
+    .unwrap();
+}
+
+#[test]
+fn editor_timeout_releases_without_any_dialog_write() {
+    let mut script = start();
+    script.push((READ_BYTES.to_vec(), vec![]));
+    let error = run_editor(script, |_, _| -> Result<(), String> {
+        panic!("dialog must not open without its starting levels")
+    })
+    .unwrap_err();
+    assert!(error.contains("Failed to read string volumes"));
+}
+
+#[test]
+fn editor_switches_refuse_open_store_and_piezo_when_closed() {
+    let mut log = Quiet;
+    let mut session = Session::new(
+        Fake::from_bytes(Path::VariaxViaPodxt, vec![]),
+        &AllowAll,
+        &mut log,
+    );
+    assert!(
+        with_editor_dialog(&mut session, |_, _| -> Result<(), String> {
+            panic!("unapproved dialog")
+        })
+        .unwrap_err()
+        .contains("approval")
+    );
+    session.link.assert_finished();
+
+    let mut script = start();
+    script.push(read_levels(Levels([0; 6])));
+    run_editor(script, |dialog, _| {
+        assert!(dialog.request_store().unwrap_err().contains("approval"));
+        assert!(dialog.set_piezo(true).unwrap_err().contains("approval"));
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn editor_read_gets_a_fresh_wait_after_each_unrelated_sysex() {
+    let mut script = start();
+    let zero = Levels([0; 6]);
+    let (request, mut read) = read_levels(zero);
+    let notice = vec![0xf0, 0, 1, 0xc, 7, 4, 0x4d, 0xf7];
+    // Fake advances 4 ms per packet. The valid reply begins after 520 ms.
+    let mut events = vec![notice; 130];
+    events.append(&mut read);
+    script.push((request, events));
+    script.push(write_levels(zero));
+    run_editor(script, |dialog, _| dialog.cancel()).unwrap();
+}
+
+#[test]
+fn editor_failed_store_releases_without_retry_or_ram_restore() {
+    let mut script = start();
+    script.push(read_levels(Levels([0; 6])));
+    script.push((STORE_BYTES.to_vec(), vec![]));
+    finish(&mut script);
+    let mut link = Fake::from_bytes(Path::VariaxViaPodxt, script);
+    link.fail_at = vec![4];
+    let mut log = Quiet;
+    let mut session = Session::new(link, &AllowAll, &mut log);
+    let error =
+        editor::with_editor_dialog_on(&mut session, |dialog, _| dialog.send_store()).unwrap_err();
+    assert!(error.contains("delivery is uncertain"));
+    session.link.assert_finished();
+}

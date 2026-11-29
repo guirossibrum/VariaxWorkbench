@@ -6,8 +6,8 @@ use crate::{
 
 #[cfg(not(test))]
 pub(in crate::cli_device) fn run_native(
-    root: &std::path::Path,
-    values: [f32; 6],
+    evidence: Option<&std::path::Path>,
+    values: Option<[f32; 6]>,
     store: bool,
     unit: Option<&str>,
     trace: &Trace,
@@ -39,45 +39,93 @@ pub(in crate::cli_device) fn run_native(
             let mut log = trace.clone();
             let mut session = Session::new(link, &StringVolumePolicy, &mut log);
             session.log_packets = false;
-            let name = backup_name().map_err(Failure::refused)?;
             if stopping() {
                 return Err(Failure::cancelled());
             }
-            string_levels::with_temporary_edit(&mut session, root, &name, |edit| {
-                apply(edit, values, store, trace, &stopping, |backup| {
-                    wait_for_close(backup, &stopping)
+            if let Some(root) = evidence {
+                let values = values
+                    .ok_or_else(|| Failure::refused("Specify six levels for the owner test."))?;
+                let name = backup_name().map_err(Failure::refused)?;
+                string_levels::with_temporary_edit(&mut session, root, &name, |edit| {
+                    apply(edit, values, store, trace, &stopping, |backup| {
+                        wait_for_close(
+                            format_args!(
+                                "String levels verified in RAM. Backup: {}.",
+                                backup.display()
+                            ),
+                            &stopping,
+                        )
+                    })
+                    .map_err(|error| {
+                        format!("{error} RAM backup: {}", edit.backup_folder().display())
+                    })
                 })
-                .map_err(|error| format!("{error} RAM backup: {}", edit.backup_folder().display()))
-            })
-            .map_err(incomplete)
+                .map(RunOutcome::Evidence)
+                .map_err(incomplete)
+            } else {
+                string_levels::with_editor_dialog(&mut session, |dialog, starting| {
+                    apply_editor(
+                        values,
+                        starting,
+                        store,
+                        trace,
+                        &stopping,
+                        &mut |action| match action {
+                            EditorRequest::Preview(values) => dialog.preview(values),
+                            EditorRequest::Store => {
+                                run_if_unlocked(Gate::StoreRestore, || dialog.request_store())
+                            }
+                            EditorRequest::Cancel => dialog.cancel(),
+                        },
+                        |starting| {
+                            wait_for_close(
+                                format_args!("Starting levels (E A D G B E): {starting:.3?}."),
+                                &stopping,
+                            )
+                        },
+                    )
+                })
+                .map_err(incomplete)
+            }
         })
     });
     match result {
-        Ok(Outcome::Restored(backup)) => Ok(format!(
+        Ok(RunOutcome::Evidence(Outcome::Restored(backup))) => Ok(format!(
             "Original string levels retained or restored in RAM. Backup: {}",
             backup.display()
         )),
-        Ok(Outcome::Stored { backup, words }) => Ok(format!(
+        Ok(RunOutcome::Evidence(Outcome::Stored { backup, words })) => Ok(format!(
             "Store request sent. Flash persistence is unverified. RAM before request: {words:06X?}. Evidence: {}. Starting backup: {}",
             store_evidence_path(&backup).display(),
             backup.display()
         )),
-        Ok(Outcome::Cancelled(backup)) => Err(CommandError::cancelled(format!(
-            "String Volume Setup cancelled. Original string levels retained or restored in RAM. Backup: {}",
-            backup.display()
-        ))),
+        Ok(RunOutcome::Evidence(Outcome::Cancelled(backup))) => {
+            Err(CommandError::cancelled(format!(
+                "String Volume Setup cancelled. Original string levels retained or restored in RAM. Backup: {}",
+                backup.display()
+            )))
+        }
+        Ok(RunOutcome::Stored(starting)) => Ok(format!(
+            "Starting levels (E A D G B E): {starting:.3?}. Store request sent. Flash persistence is unverified."
+        )),
+        Ok(RunOutcome::Restored) => Ok("Starting string levels restored.".into()),
+        Ok(RunOutcome::Cancelled) => Err(CommandError::cancelled(
+            "String Volume Setup cancelled. Starting levels restored.",
+        )),
         Err(error) => Err(CommandError::new(error.state.status(), error.detail)),
     }
 }
 
 #[cfg(not(test))]
-fn wait_for_close(backup: &std::path::Path, stopping: &dyn Fn() -> bool) -> Result<(), String> {
+fn wait_for_close(
+    message: std::fmt::Arguments<'_>,
+    stopping: &dyn Fn() -> bool,
+) -> Result<(), String> {
     use std::io::{self, BufRead, Write};
     use std::os::fd::AsRawFd;
     writeln!(
         io::stderr().lock(),
-        "String levels verified in RAM. Backup: {}. Press Enter or Ctrl+C to close and restore.",
-        backup.display()
+        "{message} Press Enter or Ctrl+C to close and restore."
     )
     .map_err(|error| format!("Cannot show String Volume Setup prompt: {error}"))?;
     let input = io::stdin();
@@ -115,6 +163,80 @@ fn wait_for_close(backup: &std::path::Path, stopping: &dyn Fn() -> bool) -> Resu
     Ok(())
 }
 
+#[derive(Debug, PartialEq)]
+enum RunOutcome {
+    Stored([f32; 6]),
+    Restored,
+    Cancelled,
+    #[cfg(not(test))]
+    Evidence(Outcome),
+}
+
+#[derive(Debug, PartialEq)]
+enum EditorRequest {
+    Preview([f32; 6]),
+    Store,
+    Cancel,
+}
+
+fn apply_editor(
+    values: Option<[f32; 6]>,
+    starting: [f32; 6],
+    store: bool,
+    trace: &Trace,
+    stopping: &dyn Fn() -> bool,
+    request: &mut impl FnMut(EditorRequest) -> Result<(), String>,
+    wait: impl FnOnce([f32; 6]) -> Result<(), String>,
+) -> Result<RunOutcome, String> {
+    if !stopping()
+        && let Some(values) = values.filter(|values| *values != starting)
+    {
+        let preview = trace.child(Endpoint::Variax);
+        log_level_changes(&preview, starting, values);
+        preview.variax_editor(EditorAction::StringPreview, Disposition::Accepted);
+        let result = preview.observe_device(|| request(EditorRequest::Preview(values)));
+        preview.variax_editor(
+            EditorAction::StringPreview,
+            if result.is_ok() {
+                Disposition::Applied
+            } else {
+                Disposition::Failed
+            },
+        );
+        result?;
+    }
+    if store && !stopping() {
+        decision(trace, Decision::Confirm, Disposition::Accepted);
+        request(EditorRequest::Store)?;
+        return Ok(RunOutcome::Stored(starting));
+    }
+    let waited = if stopping() { Ok(()) } else { wait(starting) };
+    decision(trace, Decision::Cancel, Disposition::Cancelled);
+    request(EditorRequest::Cancel)?;
+    waited?;
+    Ok(if stopping() {
+        RunOutcome::Cancelled
+    } else {
+        RunOutcome::Restored
+    })
+}
+
+fn log_level_changes(trace: &Trace, old_values: [f32; 6], values: [f32; 6]) {
+    for (index, (old, new)) in old_values.into_iter().zip(values).enumerate() {
+        if old != new {
+            trace.variax_editor(
+                EditorAction::StringLevel {
+                    string: index as u8,
+                    old: f64::from(old),
+                    new: f64::from(new),
+                    input: WidgetInput::Other,
+                },
+                Disposition::Queued,
+            );
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum Outcome {
     Restored(PathBuf),
@@ -136,19 +258,7 @@ fn apply(
     if !stopping() {
         let preview = trace.child(Endpoint::Variax);
         let old_values = original.workbench_levels();
-        for (index, (old, new)) in old_values.into_iter().zip(values).enumerate() {
-            if old != new {
-                preview.variax_editor(
-                    EditorAction::StringLevel {
-                        string: index as u8,
-                        old: f64::from(old),
-                        new: f64::from(new),
-                        input: WidgetInput::Other,
-                    },
-                    Disposition::Queued,
-                );
-            }
-        }
+        log_level_changes(&preview, old_values, values);
         let levels = if old_values == values {
             original
         } else {

@@ -1,62 +1,65 @@
 # String Volume Setup · #206 owner test card
 
-**Draft. All three string-level approvals are closed.** Read and temporary
-edit approval are required for the first test. Storage needs its own later
-approval. Use the verified Variax 600 firmware 3.10 through the verified
-PODxt Live firmware 3.01. The six levels are global and can affect every
-model. A preset-library backup does not contain this calibration-like data.
+All string-level switches are closed. Use the verified Variax 600 firmware
+3.10 through the verified PODxt Live firmware 3.01 when the owner approves a
+test. These six calibration-like levels affect every model. A preset-library
+backup excludes them.
 
-## First test · read, preview and Cancel
+## Read, preview and Cancel
 
-1. Note the playing preset and its sound. Open **String Volume Setup…** on
-   the verified guitar tab. The dialog offers six sliders in low E, A, D,
-   G, B, high E order after the initial read and backup finish.
-2. Keep the backup folder shown by the dialog. Verify its `MANIFEST.sha256`
-   and the 18-byte `string-levels-ram.bin`. It holds the six original RAM
-   words in wire order, high E to low E, three big-endian bytes per word.
-   Record the folder and all six starting words before touching a slider.
-3. Lower one string a small amount. Play that string and a neighboring
-   string at comparable strength. Listen for the selected string's level
-   change on the current modeled sound. Wait for verification to finish.
-   The temporary set sends all six words with `0x54` and compares the
-   `0x57` reply with the requested words in RAM.
-4. Press **Cancel**. The six exact initial words are written back and
-   verified against the backup with `0x57` if the levels changed. Check
-   the six RAM words reported on success against the saved 18 bytes.
-   Play the same strings and listen for
-   the original balance. Keep the backup and any private capture. Stop on
-   a failed set, a failed restoration, or a disconnect. Preset selection,
-   preset files and stored library positions are outside this test.
+1. Preserve the private six-word RAM backup with the approved owner test
+   command below before trying the editor. Note the playing model and its
+   sound.
+2. Open **String Volume Setup**. Check the six sliders in E, A, D, G, B, E
+   order and the global-level warning. The first read is one `0x57`.
+   As each nonzero slider initializes, it sends the six positions so far
+   with `0x54`, in low-to-high order.
+3. Lower one string a small amount and listen to that string and a
+   neighboring string. Each slider change sends six words with `0x54`.
+4. Press **Cancel** and check that the starting string balance returns.
+   The editor sends one `0x54` from the starting fractions using the legacy
+   polarity conversion. It then releases the bridge. Any separate RAM
+   observation belongs to the owner test.
+5. Keep the private capture and original evidence. Stop if the starting
+   balance fails to return or the connection is interrupted.
 
-## Later test · separately approved store and persistence
+## Owner evidence procedure
 
-1. Start a fresh setup, preserve its initial RAM backup, change one
-   level, and let the preview verify. **OK** opens a second confirmation.
-   **Send store request** requires the store approval and G7.
-2. The editor first saves the exact six verified RAM words to the backup's
-   sibling `*.before-store-ram.bin`. If saving the evidence fails, the
-   editor refuses to send a store request. Keep both the original backup
-   and the evidence file when it exists.
-3. The shared API reads `0x57` again and only sends one `0x56` if all six
-   words match the saved comparator. **Store request sent** means transport
-   delivery. The presence of an evidence file alone cannot establish
-   delivery. If delivery is uncertain, preserve the evidence and stop.
-   After attempting a store, the editor sends no automatic retry or RAM
-   restore in that session.
-4. Verify persistence only under a separately reviewed owner procedure
-   that reloads the six words from flash and compares them with the
-   pre-store file. The editor's `0x57` read-back is RAM evidence.
-   The persistence and recovery procedure must be agreed before the
-   first store test.
+The CLI `device string-volume test preview BACKUP_DIR LOW_E A D G B HIGH_E`
+requires the separately approved read and edit paths, `--yes`, and
+`--confirm`. It creates a fresh backup folder, verifies
+`MANIFEST.sha256`, and checks temporary set and restore with `0x57`.
+Its 18-byte `string-levels-ram.bin` retains the six original words in
+high-to-low wire order, with three big-endian bytes per word. Keep those
+bytes before proceeding to the editor test. Press Enter to restore the
+starting words and release the link.
 
-#181 traced `0x56` to erase and programming in the PE4-clear window at
-numeric index 4, with no spare. The relationship to the bit-set preset
-window remains unresolved. The dialog makes no flash-verification claim.
-[Device API and trace links](../../../../docs/variax-string-levels.md).
+The separately approved `test store` variant saves
+`*.before-store-ram.bin`, compares a fresh RAM read to the saved value,
+and sends one `0x56`. If evidence cannot be saved or matched, stop.
+After an uncertain store delivery, preserve the evidence and stop.
 
-## Separate dependency · piezo listening
+## Later test · OK and persistence
 
-Workbench 1.75's **Listen to piezo signal** calls `L6VariaxDevice.SetDSPEnabled`
-to change DSP bypass, separate from the global string-level messages. It
-needs a separately approved procedure that restores modeled output on
-exit and handles an interrupted connection while bypassed.
+1. Obtain separate G7 approval and an agreed procedure for recovering the
+   saved global levels before the first store test.
+2. Open the editor dialog, change a level, and press **OK**. Verify one
+   `0x56` after the last slider update and before checked release. A
+   successful send reports delivery.
+3. Verify persistence using the separately approved procedure that reloads
+   the six levels from flash. Compare against the expected saved words.
+   The `0x57` reply shows RAM.
+
+[#181's firmware trace](../../../../docs/variax-string-levels.md) places
+`0x56` erase and programming in the PE4-clear window at numeric index 4,
+with no spare. Its relationship to the bit-set preset window remains
+unresolved.
+
+## Post-1.0 · Piezo
+
+Both shipped Workbench 1.75 dialogs omit the Piezo checkbox from their
+layout. `L6VariaxStringVolumeDialog.OnAction` calls
+`L6VariaxDevice.SetDSPEnabled`; `L6VariaxDevice.OnClose` enables DSP at
+device close. The Rust hidden branch has its own closed switch. Testing it
+would require separate owner approval and a recovery procedure for an
+interrupted link while bypassed.

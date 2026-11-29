@@ -193,7 +193,6 @@ fn exit_codes_are_independent_of_the_output_format() {
                 "device",
                 "string-volume",
                 "preview",
-                "backup",
                 "1",
                 "1",
                 "1",

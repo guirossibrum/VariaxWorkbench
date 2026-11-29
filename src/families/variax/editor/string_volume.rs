@@ -2,11 +2,7 @@ use super::diagnostics::{
     self, Command as UiCommand, Decision, Dialog, Disposition, EditorAction, Operation, WidgetInput,
 };
 use super::{FamilyTab, VariaxEditor, egui, live_attachment::Attachment};
-#[cfg(any(test, target_os = "linux"))]
-use line6_devices::family::variax::string_levels;
-use line6_devices::family::variax::string_levels::{Levels, StoreRequestSent};
 use std::{
-    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -16,33 +12,24 @@ use std::{
     time::Duration,
 };
 use variax_workbench::string_volume::{
-    EDIT_UNAVAILABLE, EditSession, STORE_UNAVAILABLE, editing_approved, save_store_evidence,
-    store_approved, store_evidence_path, verify_ram_backup,
+    EDIT_UNAVAILABLE, STORE_UNAVAILABLE, editing_approved, store_approved,
 };
-#[cfg(all(target_os = "linux", not(test)))]
-use variax_workbench::string_volume::{StringVolumePolicy, backup_name, check_edit_approval};
 use variax_workbench::ui::interaction::button_input;
 
 enum Command {
-    Preview([f32; 6], Option<Operation>),
+    Preview([f32; 6], Operation),
+    Finish(Exit),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Exit {
+    Cancel,
     Store,
-}
-
-enum Update {
-    Ready(Levels, PathBuf),
-    Verified,
-    Store(StoreProgress),
-}
-
-enum StoreProgress {
-    None,
-    EvidenceSaved,
-    Sent(Levels),
 }
 
 struct WorkerIo {
     commands: Receiver<Command>,
-    updates: Sender<Update>,
+    ready: Sender<[f32; 6]>,
     stop: Arc<AtomicBool>,
 }
 
@@ -52,12 +39,10 @@ impl WorkerIo {
     }
 }
 
-fn run_dialog(edit: &mut impl EditSession, io: &WorkerIo, can_store: bool) -> Result<(), String> {
-    let original = edit.original();
-    let backup = edit.backup_folder().to_owned();
-    verify_ram_backup(&backup, original)?;
-    let _ = io.updates.send(Update::Ready(original, backup.clone()));
-    let mut verified = original;
+type Preview<'a> = dyn FnMut([f32; 6]) -> Result<(), String> + 'a;
+
+fn run_dialog(io: &WorkerIo, values: [f32; 6], preview: &mut Preview<'_>) -> Result<Exit, String> {
+    let _ = io.ready.send(values);
     while !io.cancelled()
         && let Ok(command) = io.commands.recv()
     {
@@ -66,78 +51,44 @@ fn run_dialog(edit: &mut impl EditSession, io: &WorkerIo, can_store: bool) -> Re
         }
         match command {
             Command::Preview(values, trace) => {
-                let mut apply = || -> Result<Disposition, String> {
-                    let levels = original.with_workbench_levels(values)?;
-                    if levels == verified {
-                        return Ok(Disposition::NoOp);
-                    }
-                    verified = edit.set_ram(levels)?;
-                    Ok(Disposition::Applied)
-                };
-                if let Some(trace) = trace {
-                    let result = trace.observe_device(apply);
-                    trace.variax_editor(
-                        EditorAction::StringPreview,
-                        *result.as_ref().unwrap_or(&Disposition::Failed),
-                    );
-                    result?;
-                } else {
-                    apply()?;
-                }
-                let _ = io.updates.send(Update::Verified);
+                trace.variax_editor(EditorAction::StringPreview, Disposition::Accepted);
+                let result = trace.observe_device(|| preview(values));
+                trace.variax_editor(
+                    EditorAction::StringPreview,
+                    if result.is_ok() {
+                        Disposition::Applied
+                    } else {
+                        Disposition::Failed
+                    },
+                );
+                result?;
             }
-            Command::Store if can_store => {
-                // This is the same verified value the device API will compare
-                // against a fresh 0x57 read before sending the store request.
-                save_store_evidence(&backup, verified)?;
-                let _ = io.updates.send(Update::Store(StoreProgress::EvidenceSaved));
-                if io.cancelled() {
-                    break;
-                }
-                let StoreRequestSent { ram_before_request } = edit.request_store()?;
-                let _ = io
-                    .updates
-                    .send(Update::Store(StoreProgress::Sent(ram_before_request)));
-                return Ok(());
-            }
-            Command::Store => return Err(STORE_UNAVAILABLE.into()),
+            Command::Finish(exit) => return Ok(exit),
         }
     }
-    edit.restore_ram()
-}
-
-struct Draft {
-    original: Levels,
-    values: [f32; 6],
-    requested: [f32; 6],
-    awaiting_ram: bool,
-    pending_preview: Option<Operation>,
-    backup: PathBuf,
+    Ok(Exit::Cancel)
 }
 
 struct Worker {
     commands: Option<Sender<Command>>,
-    updates: Receiver<Update>,
+    ready: Receiver<[f32; 6]>,
     stop: Arc<AtomicBool>,
-    thread: Option<JoinHandle<Result<(), String>>>,
-    draft: Option<Draft>,
+    thread: Option<JoinHandle<Result<Exit, String>>>,
+    values: Option<[f32; 6]>,
     can_store: bool,
-    confirm_store: bool,
-    finishing: bool,
-    store: StoreProgress,
 }
 
 impl Worker {
     fn spawn(
         can_store: bool,
-        run: impl FnOnce(WorkerIo) -> Result<(), String> + Send + 'static,
+        run: impl FnOnce(WorkerIo) -> Result<Exit, String> + Send + 'static,
     ) -> Result<Self, String> {
         let (commands, receive) = mpsc::channel();
-        let (send, updates) = mpsc::channel();
+        let (ready, updates) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let io = WorkerIo {
             commands: receive,
-            updates: send,
+            ready,
             stop: stop.clone(),
         };
         let thread = thread::Builder::new()
@@ -146,119 +97,43 @@ impl Worker {
             .map_err(|error| format!("Could not start String Volume Setup: {error}"))?;
         Ok(Self {
             commands: Some(commands),
-            updates,
+            ready: updates,
             stop,
             thread: Some(thread),
-            draft: None,
+            values: None,
             can_store,
-            confirm_store: false,
-            finishing: false,
-            store: StoreProgress::None,
         })
     }
 
     fn disconnect(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        if let Some(trace) = self
-            .draft
-            .as_mut()
-            .and_then(|draft| draft.pending_preview.take())
-        {
-            trace.variax_editor(EditorAction::StringPreview, Disposition::Cancelled);
-        }
         self.commands = None;
-        self.finishing = true;
     }
 
-    fn cancel(&mut self) {
-        if !self.finishing {
-            self.disconnect();
-        }
-    }
-
-    fn send_preview(&mut self) {
-        let (Some(commands), Some(draft)) = (&self.commands, &mut self.draft) else {
-            return;
-        };
-        if draft.awaiting_ram {
-            return;
-        }
-        let trace = draft.pending_preview.take();
-        if draft.values == draft.requested {
-            if let Some(trace) = trace {
-                trace.variax_editor(EditorAction::StringPreview, Disposition::NoOp);
-            }
-            return;
-        }
-        if let Some(trace) = &trace {
-            trace.variax_editor(EditorAction::StringPreview, Disposition::Accepted);
-        }
-        if commands
-            .send(Command::Preview(draft.values, trace.clone()))
-            .is_ok()
-        {
-            draft.requested = draft.values;
-            draft.awaiting_ram = true;
-        } else if let Some(trace) = trace {
-            trace.variax_editor(EditorAction::StringPreview, Disposition::Failed);
-        }
-    }
-
-    fn ready_to_store(&self) -> bool {
-        self.can_store
-            && !self.finishing
-            && self
-                .draft
-                .as_ref()
-                .is_some_and(|draft| !draft.awaiting_ram && draft.values == draft.requested)
-    }
-
-    fn store(&mut self) {
-        if self.confirm_store
-            && self.ready_to_store()
+    fn finish(&mut self, exit: Exit) {
+        if (exit == Exit::Cancel || self.can_store)
             && let Some(commands) = self.commands.take()
         {
-            let _ = commands.send(Command::Store);
-            self.finishing = true;
+            let _ = commands.send(Command::Finish(exit));
         }
     }
 
-    fn poll(&mut self) -> Option<Result<(), String>> {
-        let finished = self
+    fn poll(&mut self) -> Option<Result<Exit, String>> {
+        if let Ok(values) = self.ready.try_recv() {
+            self.values = Some(values);
+        }
+        if self
             .thread
             .as_ref()
-            .is_some_and(|thread| thread.is_finished());
-        for update in self.updates.try_iter() {
-            match update {
-                Update::Ready(original, backup) => {
-                    let values = original.workbench_levels();
-                    self.draft = Some(Draft {
-                        original,
-                        values,
-                        requested: values,
-                        awaiting_ram: false,
-                        pending_preview: None,
-                        backup,
-                    });
-                }
-                Update::Verified => {
-                    if let Some(draft) = &mut self.draft {
-                        draft.awaiting_ram = false;
-                    }
-                }
-                Update::Store(progress) => self.store = progress,
-            }
-        }
-        if finished {
-            self.thread.take().map(|thread| {
+            .is_some_and(|thread| thread.is_finished())
+        {
+            return self.thread.take().map(|thread| {
                 thread.join().unwrap_or_else(|_| {
                     Err("String Volume Setup worker stopped unexpectedly.".into())
                 })
-            })
-        } else {
-            self.send_preview();
-            None
+            });
         }
+        None
     }
 }
 
@@ -288,12 +163,7 @@ impl Setup {
 
     pub(super) fn observe(&mut self, attachment: Option<Attachment>) {
         if self.attachment != attachment {
-            if std::mem::take(&mut self.waiting_for_follow) {
-                self.complete(Disposition::Cancelled);
-            }
-            if let Some(worker) = &mut self.worker {
-                worker.disconnect();
-            }
+            self.cancel();
             self.attachment = attachment;
         }
     }
@@ -315,7 +185,15 @@ impl Setup {
             self.complete(Disposition::Cancelled);
         }
         if let Some(worker) = &mut self.worker {
-            worker.cancel();
+            worker.disconnect();
+        }
+    }
+
+    fn cancel_dialog(&mut self) {
+        if let Some(worker) = &mut self.worker {
+            worker.finish(Exit::Cancel);
+        } else {
+            self.cancel();
         }
     }
 }
@@ -325,10 +203,9 @@ impl VariaxEditor {
         if self.connection_status.is_none() {
             return;
         }
-        let ready = cfg!(target_os = "linux")
+        let ready = cfg!(all(feature = "usb", target_os = "linux"))
             && editing_approved()
             && self.string_volume.attachment.is_some()
-            && self.preferences_path.is_some()
             && !self.follow.disconnected()
             && !self.device_sync.stopped_after_store()
             && !self.is_reading()
@@ -356,13 +233,8 @@ impl VariaxEditor {
     pub(super) fn poll_string_volume(&mut self, ctx: &egui::Context) {
         if self.string_volume.waiting_for_follow && !self.follow.busy() {
             self.string_volume.waiting_for_follow = false;
-            if let (Some(attachment), Some(root)) = (
-                self.string_volume.attachment.clone(),
-                self.preferences_path
-                    .as_deref()
-                    .and_then(Path::parent)
-                    .map(|path| path.join("variax-string-level-backups")),
-            ) && !self.follow.disconnected()
+            if let Some(attachment) = self.string_volume.attachment.clone()
+                && !self.follow.disconnected()
             {
                 let trace = self
                     .string_volume
@@ -370,7 +242,11 @@ impl VariaxEditor {
                     .clone()
                     .unwrap_or_else(diagnostics::begin);
                 match Worker::spawn(store_approved(), move |io| {
-                    trace.observe_device(|| edit_attached(&attachment, &root, &io))
+                    trace.observe_device(|| {
+                        edit_attached(&attachment, &|| io.cancelled(), |values, preview| {
+                            run_dialog(&io, values, preview)
+                        })
+                    })
                 }) {
                     Ok(worker) => self.string_volume.worker = Some(worker),
                     Err(error) => {
@@ -385,37 +261,17 @@ impl VariaxEditor {
         if let Some(worker) = &mut self.string_volume.worker
             && let Some(result) = worker.poll()
         {
-            self.status = match (&worker.store, &worker.draft) {
-                (StoreProgress::Sent(levels), Some(draft)) => format!(
-                    "Store request sent. Flash persistence is unverified. RAM before request: {:06X?}. Evidence: {}. Starting backup: {}",
-                    levels.wire_words(),
-                    store_evidence_path(&draft.backup).display(),
-                    draft.backup.display()
-                ),
-                (StoreProgress::EvidenceSaved, Some(draft)) => format!(
-                    "{}Pre-store RAM evidence: {}. Starting backup: {}",
-                    if result.is_ok() {
-                        "Store request not sent. "
-                    } else {
-                        ""
-                    },
-                    store_evidence_path(&draft.backup).display(),
-                    draft.backup.display()
-                ),
-                (_, Some(draft)) if result.is_ok() => format!(
-                    "Original string levels retained or restored in RAM: {:06X?}. Backup: {}",
-                    draft.original.wire_words(),
-                    draft.backup.display()
-                ),
-                (_, Some(draft)) => format!("String-level RAM backup: {}", draft.backup.display()),
-                _ => "String Volume Setup closed.".into(),
-            };
-            let outcome = if result.is_err() {
-                Disposition::Failed
-            } else if worker.stop.load(Ordering::Relaxed) {
-                Disposition::Cancelled
-            } else {
-                Disposition::Applied
+            let outcome = match result {
+                Ok(Exit::Store) => {
+                    self.status =
+                        "String-level store request sent. Flash persistence is unverified.".into();
+                    Disposition::Applied
+                }
+                Ok(Exit::Cancel) => {
+                    self.status = "String Volume Setup cancelled.".into();
+                    Disposition::Cancelled
+                }
+                Err(_) => Disposition::Failed,
             };
             self.error = result.err();
             self.string_volume.worker = None;
@@ -446,133 +302,124 @@ impl VariaxEditor {
             )
         };
         let modal = egui::Modal::new(egui::Id::new("variax-string-volume")).show(ctx, |ui| {
-            ui.heading("String Volume Setup");
-            ui.label("String levels affect every model on this guitar.");
+            ui.heading("String Volume");
             let Some(worker) = &mut self.string_volume.worker else {
                 ui.label("Waiting for Guitar Follow to release the connection…");
                 return button_input(&ui.button("Cancel"));
             };
-            if worker.finishing {
+            let Some(commands) = &worker.commands else {
                 ui.spinner();
                 ui.label("Finishing String Volume Setup…");
                 return None;
-            }
-            let Some(draft) = &mut worker.draft else {
+            };
+            let Some(values) = &mut worker.values else {
                 ui.spinner();
-                ui.label("Reading the six levels and saving the RAM backup…");
+                ui.label("Reading the six string levels…");
                 return button_input(&ui.button("Cancel"));
             };
-            if worker.confirm_store {
-                ui.label("Save the verified RAM evidence and send one request to store these global levels? Flash persistence is checked separately.");
-                if let Some(input) = button_input(&ui.button("Send store request")) {
-                    record(Decision::Write, input, Disposition::Accepted);
-                    worker.store();
-                }
-                return button_input(&ui.button("Cancel"));
-            }
+            ui.label("These levels affect every model. OK saves them to flash. Cancel restores the starting levels.");
             ui.horizontal(|ui| {
-                for (index, (label, value)) in ["Low E", "A", "D", "G", "B", "High E"]
-                    .into_iter()
-                    .zip(&mut draft.values)
-                    .enumerate()
-                {
+                for (index, label) in ["E", "A", "D", "G", "B", "E"].into_iter().enumerate() {
                     ui.vertical_centered(|ui| {
                         ui.set_width(52.0);
-                        ui.label(label);
-                        let old = *value;
+                        ui.label(format!("{:.2}", values[index]));
+                        let old = values[index];
                         let response = ui.add(
-                            egui::Slider::new(value, 0.0..=1.0)
+                            egui::Slider::new(&mut values[index], 0.0..=1.0)
                                 .vertical()
-                                .clamping(egui::SliderClamping::Edits)
                                 .step_by(0.001)
                                 .show_value(false),
                         );
-                        if old != *value {
+                        if old != values[index] {
                             let preview = trace.child(diagnostics::Endpoint::Variax);
-                            if let Some(previous) = draft.pending_preview.replace(preview.clone()) {
-                                previous.variax_editor(EditorAction::StringPreview, Disposition::Coalesced);
-                            }
                             preview.variax_editor(EditorAction::StringLevel {
                                 string: index as u8,
                                 old: f64::from(old),
-                                new: f64::from(*value),
+                                new: f64::from(values[index]),
                                 input: diagnostics::input(&response),
                             }, Disposition::Queued);
+                            if commands.send(Command::Preview(*values, preview.clone())).is_err() {
+                                preview.variax_editor(EditorAction::StringPreview, Disposition::Failed);
+                            }
                         }
                         #[cfg(test)]
                         if index == 0 {
                             self.string_volume.string_level_slider = Some(response.rect);
                         }
-                        ui.label(format!("{value:.2}"));
+                        ui.label(label);
                     });
                 }
             });
-            ui.label(if draft.awaiting_ram || draft.values != draft.requested {
-                "Verifying levels in RAM…"
-            } else {
-                "Levels verified in RAM."
-            });
-            ui.label(format!("RAM backup: {}", draft.backup.display()));
             ui.horizontal(|ui| {
+                let cancel = button_input(&ui.button("Cancel"));
                 let ok = ui
-                    .add_enabled(worker.ready_to_store(), egui::Button::new("OK"))
+                    .add_enabled(worker.can_store, egui::Button::new("OK"))
                     .on_disabled_hover_text(STORE_UNAVAILABLE);
                 if let Some(input) = button_input(&ok) {
                     record(Decision::Confirm, input, Disposition::Accepted);
-                    worker.confirm_store = true;
+                    worker.finish(Exit::Store);
                 }
-                button_input(&ui.button("Cancel"))
-            })
-            .inner
+                cancel
+            }).inner
         });
-        if let Some(input) = modal.inner.or_else(|| diagnostics::modal_dismissal(&modal)) {
-            let cancelling = self
-                .string_volume
-                .worker
-                .as_ref()
-                .is_some_and(|worker| worker.stop.load(Ordering::Relaxed));
-            if !cancelling {
-                record(Decision::Cancel, input, Disposition::Cancelled);
-            }
-            self.string_volume.cancel();
+        if let Some(input) = modal.inner {
+            record(Decision::Cancel, input, Disposition::Cancelled);
+            self.string_volume.cancel_dialog();
         }
     }
 }
 
-#[cfg(all(target_os = "linux", not(test)))]
-fn edit_attached(attachment: &Attachment, root: &Path, io: &WorkerIo) -> Result<(), String> {
+#[cfg(all(feature = "usb", target_os = "linux", not(test)))]
+fn edit_attached(
+    attachment: &Attachment,
+    cancelled: &dyn Fn() -> bool,
+    run: impl FnOnce([f32; 6], &mut Preview<'_>) -> Result<Exit, String>,
+) -> Result<Exit, String> {
     use line6_devices::{
         device_lock::DeviceLock,
+        family::variax::string_levels::with_editor_dialog,
         session::{Quiet, Session},
     };
+    use variax_workbench::{
+        hardware_gates::{Gate, run_if_unlocked},
+        string_volume::{StringVolumePolicy, check_edit_approval},
+    };
+
     check_edit_approval()?;
-    if io.cancelled() {
-        return Ok(());
+    if cancelled() {
+        return Ok(Exit::Cancel);
     }
     let rig = DeviceLock::acquire().map_err(|error| error.to_string())?;
-    if io.cancelled() {
-        return Ok(());
+    if cancelled() {
+        return Ok(Exit::Cancel);
     }
-    let name = backup_name()?;
-    let link = variax_workbench::usb::open_variax_bridge_borrowed(
-        &rig,
-        (&attachment.path, attachment.address),
-    )?;
+    let link = attachment
+        .open_checked(&rig, cancelled)
+        .map_err(|error| error.message)?;
     let mut log = Quiet;
     let mut session = Session::new(link, &StringVolumePolicy, &mut log);
     session.log_packets = false;
-    let result = string_levels::with_temporary_edit(&mut session, root, &name, |edit| {
-        run_dialog(edit, io, store_approved())
+    let result = with_editor_dialog(&mut session, |dialog, values| {
+        let exit = run(values, &mut |values| dialog.preview(values))?;
+        match exit {
+            Exit::Cancel => dialog.cancel()?,
+            Exit::Store => run_if_unlocked(Gate::StoreRestore, || dialog.request_store())?,
+        }
+        Ok(exit)
     });
     match (result, session.link.finish()) {
-        (Ok(()), Ok(())) => Ok(()),
-        (Ok(()), Err(error)) | (Err(error), Ok(())) => Err(error),
+        (Ok(exit), Ok(())) => Ok(exit),
+        (Ok(_), Err(error)) | (Err(error), Ok(())) => Err(error),
         (Err(error), Err(cleanup)) => Err(format!("{error} {cleanup}")),
     }
 }
 
-#[cfg(any(not(target_os = "linux"), test))]
-fn edit_attached(_: &Attachment, _: &Path, _: &WorkerIo) -> Result<(), String> {
+#[cfg(not(all(feature = "usb", target_os = "linux", not(test))))]
+fn edit_attached(
+    _: &Attachment,
+    _: &dyn Fn() -> bool,
+    _: impl FnOnce([f32; 6], &mut Preview<'_>) -> Result<Exit, String>,
+) -> Result<Exit, String> {
     Err("This build cannot open a USB link for String Volume Setup.".into())
 }
 

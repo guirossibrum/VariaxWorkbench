@@ -14,7 +14,7 @@ use std::{
 
 pub const EDIT_UNAVAILABLE: &str =
     "Requires an idle, verified guitar and approval for string-level reads and temporary edits.";
-pub const STORE_UNAVAILABLE: &str = "Storage needs separate approval and verified RAM levels.";
+pub const STORE_UNAVAILABLE: &str = "Storage needs separate owner approval.";
 
 const EDIT_GATES: [Gate; 5] = [
     Gate::OsDiscovery,
