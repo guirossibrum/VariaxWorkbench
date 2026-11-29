@@ -18,6 +18,8 @@ type Exchange = (Vec<u8>, Option<Vec<u8>>);
 mod podxt_edits;
 mod podxt_review;
 mod podxt_sessions;
+#[cfg(feature = "usb")]
+mod try_tone;
 mod variax_sync;
 
 #[derive(Default)]

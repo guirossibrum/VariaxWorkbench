@@ -7,6 +7,8 @@ mod podxt_review;
 mod recall;
 mod store;
 pub(super) mod stream;
+#[cfg(feature = "usb")]
+pub(super) mod try_tone;
 #[cfg(any(test, target_os = "linux"))]
 pub(super) mod variax_live;
 #[cfg(any(test, target_os = "linux"))]

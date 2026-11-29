@@ -401,14 +401,8 @@ fn model_specific_controls_only_appear_with_their_line6_layout() {
 
 #[test]
 fn the_whole_tone_resend_has_its_own_closed_owner_gate() {
-    const {
-        assert!(!WHOLE_TONE_SEND_APPROVED);
-    }
     assert!(!LiveEditor::admitted(Action::ResendWholeTone));
     let replay = Action::ReplayDraft(sample(0, 0).channel);
-    const {
-        assert!(!AUTOMATIC_DRAFT_REPLAY_APPROVED);
-    }
     assert!(!replay.native_approval());
     assert!(!LiveEditor::admitted_on(
         true,

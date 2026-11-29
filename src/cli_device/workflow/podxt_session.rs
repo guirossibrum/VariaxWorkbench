@@ -4,9 +4,12 @@ use crate::{
         podxt_edit::intent,
         podxt_session::{Send, Session as EditSession},
     },
-    hardware_gates::PodxtEditorWrite,
+    hardware_gates::{PodxtEditorRead, PodxtEditorWrite},
+    podxt_live_actions::WholeToneWrite,
 };
-use line6_devices::family::podxt::{self, EditorBuffer, EditorEdit, LiveTarget};
+use line6_devices::family::podxt::{
+    self, EditorBuffer, EditorEdit, LiveTarget, TonePayload, VerifiedToneBackup, WholeToneSource,
+};
 
 pub(in crate::cli_device) struct Playing {
     attachment: Location,
@@ -16,20 +19,29 @@ pub(in crate::cli_device) struct Playing {
 
 pub(in crate::cli_device) fn send<B: Backend>(
     editor: &mut EditSession,
-    send: Send,
+    send: Send<'_>,
     unit: Option<&str>,
     trace: &Trace,
     inventory: impl FnOnce() -> Result<Vec<Bridge>, String>,
     backend: &B,
 ) -> Result<String, (Disposition, String)> {
     let mut queued = Vec::new();
-    let result = PodxtEditorWrite::run(|| {
+    let work = || {
         run_if_unlocked(Gate::CurrentSettingsRead, || {
             if matches!(send, Send::Undo) && editor.playing.is_none() {
                 return Ok(Err(Failure::refused(
                     "There is no captured playing snapshot to Undo.",
                 )));
             }
+            let whole_tone = match send {
+                Send::WholeTone { backup, replay } => {
+                    match prepare_whole_tone(editor, backup, replay) {
+                        Ok(whole_tone) => Some(whole_tone),
+                        Err(failure) => return Ok(Err(failure)),
+                    }
+                }
+                _ => None,
+            };
             let bridges = discover(trace, inventory)?;
             let candidates = list(&bridges).units;
             let index = select_units(Some(DeviceFamily::PodXt), unit, &candidates)?[0];
@@ -63,6 +75,7 @@ pub(in crate::cli_device) fn send<B: Backend>(
                             link,
                             send,
                             editor,
+                            whole_tone.as_ref(),
                             &|| backend.stopping(),
                             trace,
                             &mut queued,
@@ -76,7 +89,14 @@ pub(in crate::cli_device) fn send<B: Backend>(
             });
             Ok(result)
         })
-    });
+    };
+    let result = if send.is_read() {
+        work()
+    } else if matches!(send, Send::WholeTone { .. }) {
+        WholeToneWrite::run(work)
+    } else {
+        PodxtEditorWrite::run(work)
+    };
 
     let (attachment, before, after) = match result {
         Ok(Ok(result)) => result,
@@ -89,7 +109,7 @@ pub(in crate::cli_device) fn send<B: Backend>(
             for (control, old, requested) in queued {
                 trace.podxt_control(
                     control,
-                    intent(true, control)(Some(old), Some(requested)),
+                    intent(matches!(send, Send::Apply), control)(Some(old), Some(requested)),
                     disposition,
                 );
             }
@@ -97,6 +117,24 @@ pub(in crate::cli_device) fn send<B: Backend>(
         }
         Err(error) => return Err((Disposition::Blocked, error)),
     };
+    if send.is_read() {
+        let channel = after.channel.label();
+        let playing = editor.playing.get_or_insert_with(|| Playing {
+            attachment,
+            original: after.clone(),
+            current: after.clone(),
+        });
+        if playing.original.channel != after.channel {
+            playing.original = after.clone();
+        }
+        playing.current = after;
+        return Ok(match send {
+            Send::EnterLive => {
+                format!("{channel}: playing tone read. PODxt session is in Live mode.")
+            }
+            _ => format!("{channel}: edit buffer read. PODxt edit session recovered."),
+        });
+    }
     let mut readback = Vec::new();
     for (control, old, requested) in queued {
         let observed = control.read(&after.tone);
@@ -109,7 +147,7 @@ pub(in crate::cli_device) fn send<B: Backend>(
         ));
         trace.podxt_control(
             control,
-            intent(true, control)(Some(old), Some(observed)),
+            intent(matches!(send, Send::Apply), control)(Some(old), Some(observed)),
             Disposition::Applied,
         );
     }
@@ -123,7 +161,9 @@ pub(in crate::cli_device) fn send<B: Backend>(
         .record_edit(&playing.original, &before, &after);
     let channel = after.channel.label();
     playing.current = after;
-    editor.targets.clear();
+    if matches!(send, Send::Apply) {
+        editor.targets.clear();
+    }
     let mut message = match send {
         Send::Apply => {
             if editor.drafts.counts().0 != 0 {
@@ -135,6 +175,16 @@ pub(in crate::cli_device) fn send<B: Backend>(
             }
         }
         Send::Undo => format!("{channel}: original playing snapshot verified byte for byte."),
+        Send::Control { .. } => {
+            format!("{channel}: live control verified by read-back.")
+        }
+        Send::WholeTone { replay: true, .. } => {
+            format!("{channel}: session draft restored and read back.")
+        }
+        Send::WholeTone { replay: false, .. } => {
+            format!("{channel}: whole tone sent and read back.")
+        }
+        Send::EnterLive | Send::Recover => unreachable!("read handled above"),
     };
     if !readback.is_empty() {
         message.push('\n');
@@ -143,18 +193,69 @@ pub(in crate::cli_device) fn send<B: Backend>(
     Ok(message)
 }
 
+struct WholeTone<'a> {
+    backup: VerifiedToneBackup,
+    draft: Option<&'a TonePayload>,
+}
+
+fn prepare_whole_tone<'a>(
+    editor: &'a EditSession,
+    backup: &str,
+    replay: bool,
+) -> Result<WholeTone<'a>, Failure> {
+    let current = &editor
+        .playing
+        .as_ref()
+        .ok_or_else(|| {
+            Failure::refused("Read the playing edit buffer before sending a whole tone.")
+        })?
+        .current;
+    let draft = if replay {
+        let draft = editor
+            .drafts
+            .attached
+            .get(&current.channel.address())
+            .ok_or_else(|| {
+                Failure::refused(
+                    "There is no retained draft for the playing channel and attachment.",
+                )
+            })?;
+        if TonePayload::from_dump(&current.tone).as_ref() == Ok(&draft.payload) {
+            return Err(Failure::refused(
+                "The retained draft already matches the playing tone.",
+            ));
+        }
+        Some(&draft.payload)
+    } else {
+        None
+    };
+    let backup = podxt::verify_tone_backup(std::path::Path::new(backup), current.channel)
+        .map_err(Failure::refused)?;
+    Ok(WholeTone { backup, draft })
+}
+
 fn on_link(
     link: &mut dyn Link,
-    send: Send,
+    send: Send<'_>,
     editor: &EditSession,
+    whole_tone: Option<&WholeTone<'_>>,
     stopping: &dyn Fn() -> bool,
     trace: &Trace,
     queued: &mut Vec<(podxt::LiveControl, u16, u16)>,
 ) -> Result<(EditorBuffer, EditorBuffer), Failure> {
-    let policy = PodxtEditorWrite;
-    podxt::check_editor_write(|operation| policy.allows(operation)).map_err(Failure::refused)?;
+    let policy: &dyn GatePolicy = if send.is_read() {
+        &PodxtEditorRead
+    } else if whole_tone.is_some() {
+        &WholeToneWrite
+    } else {
+        &PodxtEditorWrite
+    };
+    if !send.is_read() {
+        podxt::check_editor_write(|operation| policy.allows(operation))
+            .map_err(Failure::refused)?;
+    }
     let mut log = trace.clone();
-    let mut session = Session::new(link, &policy, &mut log);
+    let mut session = Session::new(link, policy, &mut log);
     session.log_packets = false;
     let mut outstanding = false;
     let before = podxt::get_editor_buffer_tracking_reply(&mut session, stopping, &mut outstanding)
@@ -169,6 +270,9 @@ fn on_link(
                 incomplete(error)
             }
         })?;
+    if send.is_read() {
+        return Ok((before.clone(), before));
+    }
     if let Some(playing) = &editor.playing {
         if before.channel != playing.current.channel || before.packs != playing.current.packs {
             return Err(Failure::refused(
@@ -192,6 +296,24 @@ fn on_link(
             trace,
             queued,
         ),
+        Send::Control { target, .. } => {
+            queue(&before, &[target], trace, queued, false)?;
+            podxt::edit_editor_buffer(
+                &mut session,
+                &before,
+                EditorEdit::Controls(&[target]),
+                stopping,
+            )
+            .map_err(incomplete)
+        }
+        Send::WholeTone { .. } => {
+            let WholeTone { backup, draft } =
+                whole_tone.expect("whole tone has preflight evidence");
+            let source = draft.map_or(WholeToneSource::Current, WholeToneSource::Payload);
+            podxt::send_whole_tone(&mut session, &before, source, backup, stopping)
+                .map_err(incomplete)
+        }
+        Send::EnterLive | Send::Recover => unreachable!("read handled above"),
         Send::Undo => {
             let snapshot = &editor.playing.as_ref().expect("Undo has snapshot").original;
             podxt::edit_editor_buffer(&mut session, &before, EditorEdit::Undo(snapshot), stopping)
@@ -220,13 +342,24 @@ fn apply(
     trace: &Trace,
     queued: &mut Vec<(podxt::LiveControl, u16, u16)>,
 ) -> Result<EditorBuffer, Failure> {
+    queue(before, targets, trace, queued, true)?;
+    podxt::apply_staged_editor_buffer(session, before, targets, stopping).map_err(incomplete)
+}
+
+fn queue(
+    before: &EditorBuffer,
+    targets: &[LiveTarget],
+    trace: &Trace,
+    queued: &mut Vec<(podxt::LiveControl, u16, u16)>,
+    staged: bool,
+) -> Result<(), Failure> {
     *queued = before.preview_controls(targets).map_err(Failure::refused)?;
     for &(control, old, requested) in &*queued {
         trace.podxt_control(
             control,
-            intent(true, control)(Some(old), Some(requested)),
+            intent(staged, control)(Some(old), Some(requested)),
             Disposition::Queued,
         );
     }
-    podxt::apply_staged_editor_buffer(session, before, targets, stopping).map_err(incomplete)
+    Ok(())
 }

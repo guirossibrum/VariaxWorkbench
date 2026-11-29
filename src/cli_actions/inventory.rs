@@ -107,7 +107,7 @@ gui_inventory! {
       workbench(W::DeviceCheck) => [
         DeviceCheck,
       ];
-      Split::LiveEdits.pending() => [
+      workbench(W::DevicePodxtEdit) => [
         PodxtEdit,
       ];
     }
@@ -187,7 +187,7 @@ gui_inventory! {
         PodxtBackup,
         VariaxFullBackup,
       ];
-      Split::LiveEdits.pending() => [
+      workbench(W::DeviceTryCurrentTone) => [
         TryCurrentTone,
       ];
       workbench(W::DeviceRecall) => [
@@ -316,12 +316,6 @@ gui_inventory! {
         StageDeviceBundle,
         RevertSelectedSlot,
         RevertStagedSlots,
-      ];
-      Split::LiveEdits.pending() => [
-        ApplyPendingAmpOnClose,
-        DiscardPendingAmpOnClose,
-        ApplyPendingEqResetOnClose,
-        DiscardPendingEqResetOnClose,
         TapTempo,
         EnterEdit,
         EnterLive,
@@ -329,6 +323,12 @@ gui_inventory! {
         RecoverEditSession,
         ReplaySessionDraft,
         ResendWholeTone,
+      ];
+      workbench(W::Session) => [
+        ApplyPendingAmpOnClose,
+        DiscardPendingAmpOnClose,
+        ApplyPendingEqResetOnClose,
+        DiscardPendingEqResetOnClose,
       ];
       workbench(W::DevicePodxtStage) => [
         ViewStagedTone,
@@ -632,8 +632,6 @@ gui_inventory! {
       ];
       workbench(W::Session) => [
         LiveEditUpdate,
-      ];
-      Split::LiveEdits.pending() => [
         SendEditBuffer,
       ];
       workbench(W::DeviceRecallVariax) => [

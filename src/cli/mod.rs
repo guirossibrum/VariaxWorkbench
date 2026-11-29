@@ -202,6 +202,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 | W::DeviceStatus
                 | W::DeviceReadCurrent
                 | W::DeviceCheck
+                | W::DeviceTryCurrentTone
                 | W::DeviceBackup
                 | W::DeviceFollow
                 | W::DeviceTuner

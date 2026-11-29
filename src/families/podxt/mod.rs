@@ -1,6 +1,8 @@
 pub mod current_store;
 pub(crate) mod file;
 #[doc(hidden)]
+pub mod live_actions;
+#[doc(hidden)]
 pub mod live_drafts;
 
 use line6_devices::family::podxt;

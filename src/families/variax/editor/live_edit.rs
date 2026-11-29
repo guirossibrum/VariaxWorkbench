@@ -19,10 +19,11 @@ use std::{
 };
 use variax_workbench::{
     hardware_gates::{Gate, VARIAX_LIVE_EDIT_SEND_LOCKED, run_if_unlocked},
-    variax_live_buffer::{DEBOUNCE, LIVE_EDIT_LOCK_REASON, Previous},
+    variax_live_buffer::{
+        DEBOUNCE, LIVE_EDIT_LOCK_REASON, MANUAL_EDIT_BUFFER_SEND_LOCKED, MANUAL_SEND_LOCK_REASON,
+        Previous,
+    },
 };
-
-const MANUAL_EDIT_BUFFER_SEND_LOCKED: bool = true;
 
 /// The adapter holds the rig lock, re-verifies the
 /// attachment, and admits only reference-verified programs. A send result
@@ -613,10 +614,16 @@ impl VariaxEditor {
 
     pub(super) fn edit_buffer_actions(&mut self, ui: &mut egui::Ui) {
         let idle = self.edit_buffer_available() && !self.live_edit.busy();
-        let send = ui.add_enabled(
-            idle && self.has_edit_buffer_model() && self.live_edit.ready(Action::Send),
-            egui::Button::new("Send Edit Buffer"),
-        );
+        let send = ui
+            .add_enabled(
+                idle && self.has_edit_buffer_model() && self.live_edit.ready(Action::Send),
+                egui::Button::new("Send Edit Buffer"),
+            )
+            .on_disabled_hover_text(if MANUAL_EDIT_BUFFER_SEND_LOCKED {
+                MANUAL_SEND_LOCK_REASON
+            } else {
+                "The Variax edit buffer is unavailable."
+            });
         #[cfg(test)]
         self.slot_file_buttons.insert("send-edit-buffer", send.rect);
         if let Some(input) = variax_workbench::ui::interaction::button_input(&send) {

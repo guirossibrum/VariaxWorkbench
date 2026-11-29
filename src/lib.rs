@@ -67,6 +67,8 @@ pub use families::hd500x::document as hd_editor;
 #[doc(hidden)]
 pub use families::podxt::current_store as podxt_current_store;
 #[doc(hidden)]
+pub use families::podxt::live_actions as podxt_live_actions;
+#[doc(hidden)]
 pub use families::podxt::live_drafts as podxt_live_drafts;
 #[doc(hidden)]
 pub use families::variax::device_sync as variax_device_sync;

@@ -20,6 +20,9 @@ use std::{borrow::Cow, io::Read, path::Path, time::Duration};
 pub const DEBOUNCE: Duration = Duration::from_millis(120);
 pub const LIVE_EDIT_LOCK_REASON: &str = "Live editing awaits its first owner test.";
 
+pub const MANUAL_EDIT_BUFFER_SEND_LOCKED: bool = true;
+pub const MANUAL_SEND_LOCK_REASON: &str = "Send Edit Buffer awaits its first owner test.";
+
 pub struct Previous {
     pub image: Box<Image>,
     pub tuning_transition: bool,

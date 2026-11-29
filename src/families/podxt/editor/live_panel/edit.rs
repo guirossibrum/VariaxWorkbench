@@ -16,10 +16,9 @@ use variax_workbench::podxt_live_drafts::{Drafts, SessionDraft, stage_control};
 
 const EDIT_INTERVAL: Duration = Duration::from_millis(150);
 const UNDO_PENDING: &str = "Undo pending while the live control change finishes";
-// #222's full-payload transfer has a separate first-run decision.
-const WHOLE_TONE_SEND_APPROVED: bool = false;
-// Approval of a manual resend does not admit automatic replay.
-const AUTOMATIC_DRAFT_REPLAY_APPROVED: bool = false;
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+use variax_workbench::podxt_live_actions::WholeToneWrite;
+use variax_workbench::podxt_live_actions::whole_tone_admission;
 
 pub(super) struct LiveEditor {
     pub(super) reply_pending: Arc<AtomicBool>,
@@ -150,8 +149,8 @@ enum Action {
 impl Action {
     fn native_approval(self) -> bool {
         match self {
-            Self::ReplayDraft(_) => WHOLE_TONE_SEND_APPROVED && AUTOMATIC_DRAFT_REPLAY_APPROVED,
-            Self::ResendWholeTone => WHOLE_TONE_SEND_APPROVED,
+            Self::ReplayDraft(_) => whole_tone_admission(true).is_ok(),
+            Self::ResendWholeTone => whole_tone_admission(false).is_ok(),
             _ => true,
         }
     }
@@ -234,11 +233,10 @@ impl GatePolicy for EditPolicy {
         if ReadBufferPolicy.allows(operation) {
             return true;
         }
-        match operation {
-            Operation::PodxtLibraryRead => {
-                self.0.is_whole_tone_send() && !hardware_gates::is_locked(Gate::FullBackupRead)
-            }
-            _ => !self.0.is_read() && hardware_gates::PodxtEditorWrite.allows(operation),
+        if self.0.is_whole_tone_send() {
+            WholeToneWrite.allows(operation)
+        } else {
+            !self.0.is_read() && hardware_gates::PodxtEditorWrite.allows(operation)
         }
     }
 }
@@ -477,13 +475,8 @@ fn edit_on_session<'a>(
     match job.action {
         Action::Get | Action::Follow(_) => run(),
         Action::Recall(_) => hardware_gates::run_podxt_recall(run),
-        _ => hardware_gates::PodxtEditorWrite::run(|| {
-            if job.action.is_whole_tone_send() {
-                hardware_gates::run_if_unlocked(Gate::FullBackupRead, run)
-            } else {
-                run()
-            }
-        }),
+        action if action.is_whole_tone_send() => WholeToneWrite::run(run),
+        _ => hardware_gates::PodxtEditorWrite::run(run),
     }
 }
 
@@ -2422,11 +2415,9 @@ impl LiveEditor {
                         && Self::admitted(Action::ResendWholeTone),
                     egui::Button::new(Action::ResendWholeTone.label()),
                 )
-                .on_disabled_hover_text(if WHOLE_TONE_SEND_APPROVED {
-                    "Get the edit buffer and verify the playing channel's backup first."
-                } else {
-                    "The separate #222 owner run is awaiting approval."
-                });
+                .on_disabled_hover_text(whole_tone_admission(false).err().unwrap_or(
+                    "Get the edit buffer and verify the playing channel's backup first.",
+                ));
             if resend.clicked() {
                 action = Some(Action::ResendWholeTone);
             }

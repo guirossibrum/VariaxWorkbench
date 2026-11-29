@@ -554,15 +554,18 @@ impl Request for ToneRequest {
     }
 }
 
-#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 struct TonePolicy {
     gate: Gate,
 }
 
-#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 impl GatePolicy for TonePolicy {
     fn allows(&self, operation: Operation) -> bool {
-        if hardware_gates::is_locked(self.gate) {
+        if hardware_gates::is_locked(self.gate)
+            || self.gate == Gate::DeviceCheckLiveTest
+                && hardware_gates::is_locked(Gate::EditBufferWrite)
+        {
             return false;
         }
         match self.gate {
@@ -667,14 +670,19 @@ pub const fn workbench_link_available() -> bool {
 /// Builds where tone Try or saved-tone switching is open.
 pub fn offered() -> bool {
     workbench_link_available()
-        && (!hardware_gates::is_locked(Gate::DeviceCheckLiveTest)
-            || !hardware_gates::is_locked(Gate::DeviceCheckChannel))
+        && (admit_try(|| Ok(())).is_ok() || !hardware_gates::is_locked(Gate::DeviceCheckChannel))
 }
 
 pub use crate::families::podxt::parse_channel;
 
 pub fn run_try(progress: impl FnMut(&str)) -> Result<String, String> {
-    hardware_gates::run_if_unlocked(Gate::DeviceCheckLiveTest, || run_try_supported(progress))
+    admit_try(|| run_try_supported(progress))
+}
+
+pub(crate) fn admit_try<T>(run: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    hardware_gates::run_if_unlocked(Gate::DeviceCheckLiveTest, || {
+        hardware_gates::run_if_unlocked(Gate::EditBufferWrite, run)
+    })
 }
 
 fn run_try_supported(mut progress: impl FnMut(&str)) -> Result<String, String> {
@@ -689,7 +697,10 @@ fn run_try_supported(mut progress: impl FnMut(&str)) -> Result<String, String> {
             let rig = line6_devices::device_lock::DeviceLock::acquire()
                 .map_err(|error| error.to_string())?;
             progress("Opening the PODxt Live.");
-            with_workbench_link(&rig, None, |link, _| try_live(link, progress))
+            with_workbench_link(&rig, None, |link, _| {
+                progress("Reading the current tone, then changing it and putting it back.");
+                try_current_tone(link, &mut line6_devices::session::Quiet)
+            })
         })
     }
 }
@@ -1273,15 +1284,16 @@ fn finish_workbench_link<L: Link, T>(
     crate::live_families::after_release(result, finish(link))
 }
 
-#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
-fn try_live(link: &mut dyn Link, mut progress: impl FnMut(&str)) -> Result<String, String> {
-    use line6_devices::session::{Quiet, Session};
-    let mut log = Quiet;
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+pub(crate) fn try_current_tone(
+    link: &mut dyn Link,
+    log: &mut dyn line6_devices::session::Log,
+) -> Result<String, String> {
     let policy = TonePolicy {
         gate: Gate::DeviceCheckLiveTest,
     };
-    let mut session = Session::new(link, &policy, &mut log);
-    progress("Reading the current tone, then changing it and putting it back.");
+    let mut session = Session::new(link, &policy, log);
+    session.log_packets = false;
     let test = live_settings_test(&mut session, &device_check_targets())?;
     let summary = test_summary(&test);
     if test.stuck() && test.undone() {

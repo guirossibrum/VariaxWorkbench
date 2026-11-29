@@ -343,3 +343,202 @@ fn cancellation_during_transfer_terminates_the_frame_and_skips_restore() {
     assert_eq!(editor.drafts.counts(), (0, 0));
     assert_eq!(fake.closed.get(), 1);
 }
+
+#[test]
+fn live_read_tap_and_recovery_use_checked_release_and_end_rotates_drafts() {
+    let trace = Trace::begin(Endpoint::Podxt);
+    let mut editor = EditSession::default();
+    let unused = || panic!("operation must stop before discovery");
+    local(&mut editor, &["tap-tempo", "500"]).unwrap();
+    assert_eq!(
+        editor.targets,
+        [podxt::LiveTarget::Additional(podxt::Setting::Tempo, 1200)]
+    );
+    assert!(
+        attempt(
+            &mut editor,
+            &["enter-live", "--yes"],
+            None,
+            &trace,
+            unused,
+            &Fake::default()
+        )
+        .unwrap_err()
+        .1
+        .contains("staged edits")
+    );
+    local(&mut editor, &["discard", "staged", "--confirm"]).unwrap();
+    let mut start = read_playing(40, 0);
+    let frame = start[2].1.as_mut().unwrap();
+    frame[39 + 89] = 7;
+    frame[39 + 90] = 104;
+    let live = fake(start.clone());
+    attempt(
+        &mut editor,
+        &["enter-live", "--yes"],
+        None,
+        &trace,
+        fixture,
+        &live,
+    )
+    .unwrap();
+    assert_eq!(live.closed.get(), 1);
+    let tap = &["tap-tempo", "500", "--yes", "--confirm"];
+    assert!(
+        attempt(
+            &mut editor,
+            &tap[..3],
+            None,
+            &trace,
+            unused,
+            &Fake::default()
+        )
+        .unwrap_err()
+        .1
+        .contains("--confirm")
+    );
+    let before = start[2].clone();
+    let mut steps = start;
+    let (_, mut played) = tone(40, 0);
+    let frame = played.as_mut().unwrap();
+    frame[39 + 89] = 9;
+    frame[39 + 90] = 48;
+    steps.extend([
+        identity(),
+        channel(),
+        before,
+        channel(),
+        (vec![0xb0, 89, 9], None),
+        (vec![0xb0, 90, 48], None),
+        (PodxtRequest::EditBuffer.bytes(), played),
+        channel(),
+    ]);
+    let tapped = fake(steps);
+    let result = attempt(&mut editor, tap, None, &trace, fixture, &tapped).unwrap();
+    assert!(result.contains("read-back 1200"));
+    assert_eq!(tapped.closed.get(), 1);
+    assert_eq!(editor.drafts.counts(), (1, 0));
+
+    local(&mut editor, &["enter-edit"]).unwrap();
+    let mut failed = fake(read_playing(42, 0));
+    failed.release_fails = Some(ProductProfile::PodxtLive);
+    assert!(
+        attempt(
+            &mut editor,
+            &["recover", "--yes"],
+            None,
+            &trace,
+            fixture,
+            &failed
+        )
+        .is_err()
+    );
+    let changed = fake(read_playing(42, 0));
+    assert!(
+        attempt(&mut editor, UNDO, None, &trace, fixture, &changed)
+            .unwrap_err()
+            .1
+            .contains("outside this session")
+    );
+    let recover = fake(read_playing(42, 0));
+    attempt(
+        &mut editor,
+        &["recover", "--yes"],
+        None,
+        &trace,
+        fixture,
+        &recover,
+    )
+    .unwrap();
+    assert_eq!(recover.closed.get(), 1);
+    local(&mut editor, &["end-edit-session", "--confirm"]).unwrap();
+    assert_eq!(editor.drafts.counts(), (0, 1));
+    assert!(editor.playing.is_none());
+    assert!(attempt(&mut editor, UNDO, None, &trace, unused, &Fake::default()).is_err());
+}
+
+#[test]
+fn whole_tone_subcommands_refuse_before_backup_or_discovery_when_switches_are_closed() {
+    use crate::podxt_live_actions::whole_tone_admission;
+    let mut editor = EditSession::default();
+    for (verb, replay) in [("resend-whole-tone", false), ("replay-draft", true)] {
+        assert_eq!(
+            local(&mut editor, &[verb, "absent", "--yes", "--confirm"]).unwrap_err(),
+            (
+                Disposition::Blocked,
+                whole_tone_admission(replay).unwrap_err().into()
+            )
+        );
+        assert_eq!(
+            local(&mut editor, &[verb, "--cancel"]).unwrap_err().0,
+            Disposition::Cancelled
+        );
+    }
+}
+
+#[test]
+fn whole_tone_transport_verifies_saved_snapshot_and_reads_back_resend_or_replay() {
+    use crate::cli_device::podxt_session::Send;
+    use crate::podxt_live_drafts::SessionDraft;
+
+    let folder = tempfile::tempdir().unwrap();
+    let backup = super::store::backup(folder.path());
+    let trace = Trace::begin(Endpoint::Podxt);
+    let mut editor = EditSession::default();
+    let start = fake(read_playing(40, 0));
+    attempt(
+        &mut editor,
+        &["enter-live", "--yes"],
+        None,
+        &trace,
+        fixture,
+        &start,
+    )
+    .unwrap();
+    let slot = crate::families::podxt::parse_channel("5B").unwrap();
+    let draft = podxt::EditBuffer::parse(tone(64, 0).1.unwrap()).unwrap();
+    editor.drafts.attached.insert(
+        slot.address(),
+        SessionDraft {
+            payload: podxt::TonePayload::from_dump(&draft).unwrap(),
+            imported: false,
+        },
+    );
+
+    // The CLI's command admission is tested separately above. Exercise the
+    // transport with injected evidence for both sources.
+    for (replay, value) in [(false, 40), (true, 64)] {
+        let mut script = read_playing(40, 0);
+        let packs = script[3].clone();
+        let candidate = tone(value, 0).1.unwrap();
+        script.extend([
+            identity(),
+            channel(),
+            tone(40, 0),
+            packs,
+            (
+                PodxtRequest::Stored(slot).bytes(),
+                Some(super::store::tone()),
+            ),
+            channel(),
+            (candidate, None),
+            tone(value, 0),
+            channel(),
+        ]);
+        let fake = fake(script);
+        let result = podxt_session::send(
+            &mut editor,
+            Send::WholeTone {
+                backup: backup.to_str().unwrap(),
+                replay,
+            },
+            None,
+            &trace,
+            || Ok(fixture()),
+            &fake,
+        )
+        .unwrap();
+        assert!(result.contains("read back"));
+        assert_eq!(fake.closed.get(), 1);
+    }
+}

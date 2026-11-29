@@ -451,8 +451,14 @@ fn offline_capability_help_shows_shared_profiles_without_selecting_a_device() {
     assert!(pod.contains("podxt  PODxt Live"));
     assert!(pod.contains("Archived firmware 3.01 (0x03010000)"), "{pod}");
     assert!(pod.contains("OpenPodPreset  [offline]  implemented: preset inspect"));
-    assert!(pod.contains("SendControl  [no live route in static matrix]  pending: #316"));
+    assert!(
+        pod.contains("SendControl  [no live route in static matrix]  implemented: device edit")
+    );
     assert!(!pod.contains("Variax 600"));
+    let hd = success(cli(["device", "capabilities", "hd500x"]));
+    assert!(hd.contains(
+        "SendControl  [no live route in static matrix]  pending: #372 (catalogue-only-capabilities)"
+    ));
     failure(cli(["device", "capabilities", "absent"]), "Unknown family");
 }
 
@@ -545,6 +551,21 @@ fn coverage_lists_gui_controls_and_capabilities() {
         "`PodxtAction::DiscardLockerChangesOnClose` | Implemented · `device edit-session`",
         "`PodxtAction::RevertSelectedSlot` | Implemented · `device edit-session`",
         "`PodxtAction::RevertStagedSlots` | Implemented · `device edit-session`",
+        "`PodxtAction::TapTempo` | Implemented · `device edit-session`",
+        "`PodxtAction::EnterEdit` | Implemented · `device edit-session`",
+        "`PodxtAction::EnterLive` | Implemented · `device edit-session`",
+        "`PodxtAction::EndEditSession` | Implemented · `device edit-session`",
+        "`PodxtAction::RecoverEditSession` | Implemented · `device edit-session`",
+        "`PodxtAction::ReplaySessionDraft` | Implemented · `device edit-session`",
+        "`PodxtAction::ResendWholeTone` | Implemented · `device edit-session`",
+        "`PodxtAction::ApplyPendingAmpOnClose` | Implemented · `session`",
+        "`PodxtAction::DiscardPendingAmpOnClose` | Implemented · `session`",
+        "`PodxtAction::ApplyPendingEqResetOnClose` | Implemented · `session`",
+        "`PodxtAction::DiscardPendingEqResetOnClose` | Implemented · `session`",
+        "`UiAction::PodxtEdit` | Implemented · `device edit`",
+        "`podxt/SendControl` · PODxt Live | Implemented · `device edit`",
+        "`VariaxCommand::SendEditBuffer` | Implemented · `session`",
+        "`DeviceCheckAuxAction::TryCurrentTone` | Implemented · `device try-current-tone`",
     ] {
         assert!(coverage.contains(item), "missing {item}");
     }
@@ -605,4 +626,59 @@ fn variax_recall_help_and_coverage_are_available_offline() {
         "BANK SLOT",
     );
     failure(cli(["device", "recall", "variax-linked", "1🎸"]), "channel");
+}
+
+#[test]
+fn live_edit_help_and_local_decisions_dispatch_without_device_access() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let help = success(cli(["device", "edit-session", "--help"]));
+    for action in [
+        "enter-live",
+        "recover",
+        "tap-tempo",
+        "end-edit-session",
+        "replay-draft",
+    ] {
+        assert!(help.contains(action), "{help}");
+    }
+    let help = success(cli(["device", "try-current-tone", "--help"]));
+    assert!(help.contains("--yes --confirm"));
+
+    let data = tempfile::tempdir().unwrap();
+    let command = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_variax-workbench"));
+        command.env("VARIAX_WORKBENCH_DATA_DIR", data.path());
+        command
+    };
+    failure(
+        command()
+            .args(["device", "try-current-tone", "--yes"])
+            .output()
+            .unwrap(),
+        "requires --yes and --confirm",
+    );
+    assert!(
+        success(
+            command()
+                .args(["device", "try-current-tone", "--cancel"])
+                .output()
+                .unwrap()
+        )
+        .contains("cancelled")
+    );
+
+    let mut session = command()
+        .args(["device", "edit-session", "podxt"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let input = b"enter-edit\ntap-tempo 500\npending\nend-edit-session --confirm\nquit\n";
+    session.stdin.take().unwrap().write_all(input).unwrap();
+    let output = success(session.wait_with_output().unwrap());
+    assert!(output.contains("Staged tempo at 120.0 BPM."));
+    assert!(output.contains("PODxt edit session ended."));
 }

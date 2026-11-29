@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    cli_device::variax_live::Mode,
     document::EditorDocument,
     preset::PresetFile,
     session_log::{EditorAction, LiveStage},
@@ -16,13 +17,13 @@ pub(in crate::cli_device) struct Baseline {
 
 #[cfg(not(test))]
 pub(in crate::cli_device) fn run_native(
-    unit: Option<&str>,
+    request: (Option<&str>, Mode),
     document: &EditorDocument,
     baseline: &mut Option<Baseline>,
     trace: &Trace,
 ) -> Result<String, String> {
     run(
-        unit,
+        request,
         document,
         baseline,
         trace,
@@ -37,7 +38,7 @@ pub(in crate::cli_device) fn run_native(
 }
 
 fn run<B: Backend>(
-    unit: Option<&str>,
+    request: (Option<&str>, Mode),
     document: &EditorDocument,
     baseline: &mut Option<Baseline>,
     trace: &Trace,
@@ -45,8 +46,8 @@ fn run<B: Backend>(
     backend: &B,
     prepare: impl FnOnce(&PresetFile, Option<&Previous>) -> Result<PreparedSend, String>,
 ) -> Result<String, String> {
-    use super::super::variax_live::COMMAND;
-
+    let (unit, mode) = request;
+    let command = mode.command();
     let slot = document.selection();
     let prior = baseline.take();
     let result = (|| {
@@ -78,7 +79,9 @@ fn run<B: Backend>(
             )
         })?;
         let previous = prior
-            .filter(|prior| prior.location == *location && prior.slot == slot)
+            .filter(|prior| {
+                matches!(mode, Mode::Automatic) && prior.location == *location && prior.slot == slot
+            })
             .map(|prior| Previous::new(prior.image, &prior.model, model));
 
         let lease = backend.begin()?;
@@ -97,7 +100,7 @@ fn run<B: Backend>(
         }
         trace.variax_editor(
             EditorAction::LiveDispatch {
-                command: COMMAND,
+                command,
                 stage: LiveStage::Dispatch,
             },
             Disposition::Accepted,
@@ -158,10 +161,7 @@ fn run<B: Backend>(
         }
         Err(_) => Disposition::Failed,
     };
-    trace.variax_editor(
-        EditorAction::CommandResult { command: COMMAND },
-        disposition,
-    );
+    trace.variax_editor(EditorAction::CommandResult { command }, disposition);
     result.map_err(|failure| failure.detail)
 }
 
