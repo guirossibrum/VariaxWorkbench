@@ -822,10 +822,12 @@ and Follow competed for interface 1. That refusal identifies the timed check.
 The editor used a separate in-process submission path. With Live disabled,
 control gestures stopped before the dispatch queue in either Follow state.
 With Live enabled, Build 736's Linux and macOS owner USB reports identify
-`portable-math`; the production renderer requires the reviewed
-`host-std-v1` profile and refuses model, shift and tuning-enable sends at
-local preparation. Fake transport reproduces this refusal with Follow in
-either state. CC 79 and saved preset Program Change do not render a program.
+`portable-math`. That build required `host-std-v1` and refused model, shift
+and tuning-enable sends at local preparation. Fake transport reproduced the
+refusal with Follow in either state. The owner approved both profiles in
+[#422](https://github.com/guirossibrum/VariaxWorkbench/issues/422). Each
+rendered working-buffer send now records a `rendered_send` action with
+`math_profile` on the same operation as its transport records. CC 79 and saved preset Program Change do not render a program.
 The traces lack a matching later tone gesture and submit result, so the
 specific stopping point of any later owner tone attempt remains unknown.
 The earlier code also suppressed missing or reconnecting holder errors.

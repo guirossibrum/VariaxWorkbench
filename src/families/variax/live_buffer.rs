@@ -4,6 +4,7 @@ use crate::{
     hardware_gates::{Gate, VARIAX_LIVE_EDIT_SEND_LOCKED, is_locked},
     host::{HostEngine, HostOptions, HostParameters, ModelLibrary},
     preset::PresetFile,
+    session_log::{Disposition, EditorAction, Operation as Trace},
     shared::audition::{WorkingBufferEdit, audition},
     variax_library::{CompletedVariaxBackup, LibraryPreferences},
 };
@@ -19,7 +20,8 @@ use sha2::{Digest, Sha256};
 use std::{borrow::Cow, io::Read, path::Path};
 
 pub const LIVE_PREFERENCES_REQUIRED: &str = "Variax live sends require a local app data directory.";
-pub const LIVE_MATH_REQUIRED: &str = "Variax writes require the verified host-std-v1 math profile.";
+pub const LIVE_MATH_REQUIRED: &str =
+    "Rendered Variax edits require host-std-v1 or software-wide-v1/libm-0.2.16.";
 pub const BACKUP_REQUIRED: &str = "Variax writes require a verified library backup.";
 
 pub const LIVE_EDIT_LOCK_REASON: &str = "Live editing awaits its first owner test.";
@@ -177,7 +179,13 @@ pub fn prepare_recalled_send(
 fn editor_rendering(preferences: Option<&Path>) -> Result<Rendering, String> {
     let preferences = preferences.ok_or(LIVE_PREFERENCES_REQUIRED)?;
     require_backup(preferences)?;
-    rendering(preferences)
+    if !matches!(
+        crate::math::PROFILE,
+        "host-std-v1" | "software-wide-v1/libm-0.2.16"
+    ) {
+        return Err(LIVE_MATH_REQUIRED.into());
+    }
+    Rendering::load(preferences)
 }
 
 pub(crate) fn prepare_rendered(
@@ -210,34 +218,51 @@ impl PreparedSend {
         &self,
         session: &mut Session<L>,
         previous: Option<&Previous>,
+        trace: &Trace,
         stopping: impl Fn() -> bool,
     ) -> Result<Image, String> {
-        send_on(
-            session,
-            &self.name,
-            &self.image,
-            self.transition.as_ref(),
-            previous,
-            stopping,
-        )
+        self.send(session, previous, Some(trace), stopping, Connection::Scoped)
     }
 
     pub fn send_connected<L: Link>(
         &self,
         session: &mut Session<L>,
         previous: Option<&Previous>,
+        trace: Option<&Trace>,
         stopping: impl Fn() -> bool,
+    ) -> Result<Image, String> {
+        self.send(session, previous, trace, stopping, Connection::Held)
+    }
+
+    fn send<L: Link>(
+        &self,
+        session: &mut Session<L>,
+        previous: Option<&Previous>,
+        trace: Option<&Trace>,
+        stopping: impl Fn() -> bool,
+        connection: Connection,
     ) -> Result<Image, String> {
         send_using(
             &self.name,
             &self.image,
             self.transition.as_ref(),
             previous,
-            |edit| send_edit(session, edit, stopping, Connection::Held),
+            |edit| {
+                if let Some(trace) = trace {
+                    trace.variax_editor(
+                        EditorAction::RenderedSend {
+                            math_profile: crate::math::PROFILE,
+                        },
+                        Disposition::Accepted,
+                    );
+                }
+                send_edit(session, edit, stopping, connection)
+            },
         )
     }
 }
 
+#[cfg(all(test, feature = "usb"))]
 pub(crate) fn send_on<L: Link>(
     session: &mut Session<L>,
     name: &str,
@@ -305,13 +330,6 @@ pub fn require_backup(preferences: &Path) -> Result<CompletedVariaxBackup, Strin
     LibraryPreferences::new(preferences)
         .latest_variax_library()
         .ok_or(BACKUP_REQUIRED.into())
-}
-
-pub fn rendering(preferences: &Path) -> Result<Rendering, String> {
-    if crate::math::PROFILE != "host-std-v1" {
-        return Err(LIVE_MATH_REQUIRED.into());
-    }
-    Rendering::load(preferences)
 }
 
 pub struct Rendering {

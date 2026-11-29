@@ -115,11 +115,14 @@ impl EditBufferDevice for EditorDevice {
             None => prepare_send(preferences, model, None).map(|program| (program, None)),
         };
         let (program, previous) = Self::prepare(attachment.command_trace.as_ref(), prepared)?;
+        let trace = attachment.command_trace.clone();
         held.exchange(
             BufferWrite,
             cancel,
-            attachment.command_trace.clone(),
-            move |session, stopping| program.send_connected(session, previous.as_ref(), stopping),
+            trace.clone(),
+            move |session, stopping| {
+                program.send_connected(session, previous.as_ref(), trace.as_ref(), stopping)
+            },
         )
     }
 

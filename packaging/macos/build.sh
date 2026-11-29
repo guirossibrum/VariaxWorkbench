@@ -165,6 +165,10 @@ python3 "$here/../log_default.py" "$expected_level" \
 cli="$mount/Variax Workbench.app/Contents/MacOS/variax-workbench"
 codesign --verify --strict "$cli"
 [[ "$("$cli" diagnostics log-default-level)" == "$expected_level" ]]
+math_profile=$("$cli" math-profile)
+[[ "$math_profile" == software-wide-v1/libm-0.2.16 ]] ||
+    die "Unexpected math profile: $math_profile"
+printf 'Math profile %s\n' "$math_profile" | tee -a "$report"
 if [[ "$profile" == offline ]]; then
     workbench_version=$("$mount/Variax Workbench.app/Contents/MacOS/variax-workbench-gui" --version)
     printf '%s\n' "$workbench_version" | tee -a "$report"

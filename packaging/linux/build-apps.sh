@@ -12,7 +12,7 @@ output=$3
 features=gui,portable-math
 case "$profile" in
     offline) export VARIAX_LOG_PROFILE=v1; expected_level=ERROR ;;
-    owner-usb) features+=,usb; export VARIAX_LOG_PROFILE=owner; expected_level=TRACE ;;
+    owner-usb) features=gui,usb; export VARIAX_LOG_PROFILE=owner; expected_level=TRACE ;;
     *) exit 2 ;;
 esac
 export RUSTUP_TOOLCHAIN=1.99.1 CARGO_NET_OFFLINE=true
@@ -39,3 +39,9 @@ fi
 python3 packaging/log_default.py "$expected_level" "$output/variax-workbench-gui" >> "$output/verification.txt"
 [[ "$("$output/variax-workbench-gui" --log-default-level)" == "$expected_level" ]]
 test -x "$output/variax-workbench"
+math_profile=$("$output/variax-workbench" math-profile)
+case "$profile:$math_profile" in
+    offline:software-wide-v1/libm-0.2.16|owner-usb:host-std-v1) ;;
+    *) printf 'Unexpected math profile: %s\n' "$math_profile" >&2; exit 1 ;;
+esac
+printf 'Math profile %s\n' "$math_profile" >> "$output/verification.txt"
