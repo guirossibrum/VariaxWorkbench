@@ -47,7 +47,7 @@ impl EditBufferDevice for Wire {
         &self,
         _: &Attachment,
         preset: Preset,
-        _: &AtomicBool,
+        _: &Arc<AtomicBool>,
     ) -> Result<ProgramSend, String> {
         let mut log = Quiet;
         let mut session = Session::new(self, &VariaxPresetSelectPolicy, &mut log);
@@ -63,16 +63,16 @@ impl EditBufferDevice for Wire {
         _: &Attachment,
         _: &PresetFile,
         _: Option<&EditBaseline>,
-        _: &AtomicBool,
+        _: &Arc<AtomicBool>,
     ) -> Result<Image, String> {
         panic!("clean preset must not upload an edit buffer")
     }
 
-    fn tone(&self, _: &Attachment, _: f32, _: &AtomicBool) -> Result<(), String> {
+    fn tone(&self, _: &Attachment, _: f32, _: &Arc<AtomicBool>) -> Result<(), String> {
         panic!("clean preset must not send tone")
     }
 
-    fn get(&self, _: &Attachment, _: &AtomicBool) -> Result<PresetFile, String> {
+    fn get(&self, _: &Attachment, _: &Arc<AtomicBool>) -> Result<PresetFile, String> {
         panic!("clean preset must not fetch an edit buffer")
     }
 }

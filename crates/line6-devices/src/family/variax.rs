@@ -15,7 +15,8 @@ mod follow;
 pub mod procedures;
 pub use follow::{
     FollowIdentityMiss, FollowUpdate, decode_follow_event, follow, follow_action, follow_on_link,
-    follow_reporting_cleanup, follow_reporting_preflight, follow_window,
+    follow_reporting_cleanup, follow_reporting_preflight, follow_window, poll_follow_updates,
+    with_editor_connection,
 };
 pub mod slot_read;
 pub mod span_read;

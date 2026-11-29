@@ -5,6 +5,10 @@ pub(super) struct Attachment {
     pub(super) key: DeviceKey,
     pub(super) path: String,
     pub(super) address: u8,
+    #[cfg(all(target_os = "linux", not(test)))]
+    pub(super) held: Option<std::sync::Arc<super::held::Held>>,
+    #[cfg(all(target_os = "linux", not(test)))]
+    pub(super) command_trace: Option<super::diagnostics::Operation>,
     #[cfg(any(test, target_os = "linux", target_os = "macos"))]
     pub(super) companion:
         Option<std::sync::Arc<crate::editor::detection::variax_companion::Dispatch>>,
@@ -124,6 +128,10 @@ impl Attachment {
             key: device.device.key.clone(),
             path: path.into(),
             address,
+            #[cfg(all(target_os = "linux", not(test)))]
+            held: None,
+            #[cfg(all(target_os = "linux", not(test)))]
+            command_trace: None,
             #[cfg(any(test, target_os = "linux", target_os = "macos"))]
             companion: device.device.variax_companion.clone(),
         })

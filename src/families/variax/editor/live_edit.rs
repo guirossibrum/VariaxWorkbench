@@ -36,28 +36,28 @@ pub(super) trait EditBufferDevice: Send + Sync {
         attachment: &Attachment,
         model: &PresetFile,
         baseline: Option<&EditBaseline>,
-        cancel: &AtomicBool,
+        cancel: &Arc<AtomicBool>,
     ) -> Result<Image, String>;
 
     fn tone(
         &self,
         attachment: &Attachment,
         position: f32,
-        cancel: &AtomicBool,
+        cancel: &Arc<AtomicBool>,
     ) -> Result<(), String>;
 
     fn program(
         &self,
         attachment: &Attachment,
         preset: Preset,
-        cancel: &AtomicBool,
+        cancel: &Arc<AtomicBool>,
     ) -> Result<ProgramSend, String>;
 
     fn supports_buffer(&self) -> bool {
         true
     }
 
-    fn get(&self, attachment: &Attachment, cancel: &AtomicBool) -> Result<PresetFile, String>;
+    fn get(&self, attachment: &Attachment, cancel: &Arc<AtomicBool>) -> Result<PresetFile, String>;
 }
 
 pub(super) struct ProgramSend {
@@ -336,12 +336,19 @@ impl LiveEdit {
         model: Option<Model>,
         selection: Option<Selection>,
         trace: Operation,
+        #[cfg(all(target_os = "linux", not(test)))] follow: &super::follow::Follow,
     ) -> Result<(), String> {
         if self.busy() || !self.ready(action) {
             return Err("The Variax edit buffer is unavailable.".into());
         }
         let device = Arc::clone(self.device.as_ref().expect("verified adapter"));
         let attachment = self.attachment.clone().expect("verified attachment");
+        #[cfg(all(target_os = "linux", not(test)))]
+        let attachment = Attachment {
+            held: follow.held(&attachment),
+            command_trace: Some(trace.clone()),
+            ..attachment
+        };
         let request = match action {
             Action::Get => Request::Get,
             Action::Tone(position) => Request::Tone(position),
@@ -642,10 +649,14 @@ impl VariaxEditor {
             return;
         };
         let trace = selection.trace.clone();
-        match self
-            .live_edit
-            .start(action, Some(model), Some(selection), trace.clone())
-        {
+        match self.live_edit.start(
+            action,
+            Some(model),
+            Some(selection),
+            trace.clone(),
+            #[cfg(all(target_os = "linux", not(test)))]
+            &self.follow,
+        ) {
             Ok(()) => {
                 self.error = None;
                 self.status = "Switching guitar preset…".into();
@@ -833,10 +844,14 @@ impl VariaxEditor {
             preset,
         };
         self.live_edit.discard_queue();
-        match self
-            .live_edit
-            .start(action, Some(model), None, trace.clone())
-        {
+        match self.live_edit.start(
+            action,
+            Some(model),
+            None,
+            trace.clone(),
+            #[cfg(all(target_os = "linux", not(test)))]
+            &self.follow,
+        ) {
             Ok(()) => {
                 self.status = "Loading model into the guitar working buffer…".into();
                 Some(Disposition::Queued)
@@ -896,7 +911,14 @@ impl VariaxEditor {
         if matches!(action, Action::Send | Action::GetPlayback) {
             self.live_edit.seen = model.clone();
         }
-        match self.live_edit.start(action, model, None, trace.clone()) {
+        match self.live_edit.start(
+            action,
+            model,
+            None,
+            trace.clone(),
+            #[cfg(all(target_os = "linux", not(test)))]
+            &self.follow,
+        ) {
             Ok(()) => {
                 self.error = None;
                 if !matches!(action, Action::Automatic | Action::Tone(_)) {
@@ -1178,7 +1200,7 @@ mod tests {
             attachment: &Attachment,
             model: &PresetFile,
             baseline: Option<&EditBaseline>,
-            cancel: &AtomicBool,
+            cancel: &Arc<AtomicBool>,
         ) -> Result<Image, String> {
             assert!(attachment == &self.attachment);
             let call = match baseline {
@@ -1212,7 +1234,7 @@ mod tests {
             &self,
             attachment: &Attachment,
             position: f32,
-            _: &AtomicBool,
+            _: &Arc<AtomicBool>,
         ) -> Result<(), String> {
             assert!(attachment == &self.attachment);
             self.calls.lock().unwrap().push(Call::Tone(position));
@@ -1223,7 +1245,7 @@ mod tests {
             &self,
             attachment: &Attachment,
             preset: Preset,
-            _: &AtomicBool,
+            _: &Arc<AtomicBool>,
         ) -> Result<ProgramSend, String> {
             assert!(attachment == &self.attachment);
             self.calls.lock().unwrap().push(Call::Program(preset));
@@ -1233,7 +1255,7 @@ mod tests {
             })
         }
 
-        fn get(&self, attachment: &Attachment, _: &AtomicBool) -> Result<PresetFile, String> {
+        fn get(&self, attachment: &Attachment, _: &Arc<AtomicBool>) -> Result<PresetFile, String> {
             assert!(attachment == &self.attachment);
             self.calls.lock().unwrap().push(Call::Get);
             Ok(self.result.clone())

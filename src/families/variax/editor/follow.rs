@@ -90,10 +90,21 @@ enum ListenEnd {
     IdentityMiss(line6_devices::family::variax::FollowIdentityMiss),
 }
 
+#[cfg(any(test, not(target_os = "linux")))]
 type Source = fn(
     &Attachment,
     &AtomicBool,
     &AtomicBool,
+    &mut dyn FnMut(),
+    &mut dyn FnMut(FollowUpdate, Instant),
+) -> Result<ListenEnd, String>;
+
+#[cfg(all(target_os = "linux", not(test)))]
+type Source = fn(
+    &Attachment,
+    &AtomicBool,
+    &AtomicBool,
+    &super::held::Held,
     &mut dyn FnMut(),
     &mut dyn FnMut(FollowUpdate, Instant),
 ) -> Result<ListenEnd, String>;
@@ -146,6 +157,8 @@ struct Worker {
     #[cfg(test)]
     continuous: Arc<AtomicBool>,
     retry_allowed: Arc<AtomicBool>,
+    #[cfg(all(target_os = "linux", not(test)))]
+    held: Arc<super::held::Held>,
     progress: Arc<Mutex<WorkerProgress>>,
     thread: JoinHandle<Result<ListenEnd, String>>,
 }
@@ -292,6 +305,16 @@ impl Follow {
         self.worker.is_some()
     }
 
+    #[cfg(all(target_os = "linux", not(test)))]
+    pub(super) fn held(&self, attachment: &Attachment) -> Option<Arc<super::held::Held>> {
+        self.worker
+            .as_ref()
+            .filter(|worker| {
+                &worker.attachment == attachment && !worker.stop.load(Ordering::Acquire)
+            })
+            .map(|worker| worker.held.clone())
+    }
+
     pub(super) fn tuning_label(&self) -> Option<&'static str> {
         self.snapshot.tuning_override.map(|enabled| {
             if enabled {
@@ -385,7 +408,14 @@ impl Follow {
         if following {
             self.error = None;
         } else {
+            #[cfg(not(all(target_os = "linux", not(test))))]
             self.stop();
+            #[cfg(all(target_os = "linux", not(test)))]
+            {
+                self.snapshot = Snapshot::default();
+                self.consumed_program = None;
+                self.consumed_tone = None;
+            }
         }
     }
 
@@ -460,6 +490,10 @@ impl Follow {
         let worker_continuous = continuous.clone();
         let worker_retry_allowed = retry_allowed.clone();
         let worker_progress = progress.clone();
+        #[cfg(all(target_os = "linux", not(test)))]
+        let held = Arc::new(super::held::Held::default());
+        #[cfg(all(target_os = "linux", not(test)))]
+        let worker_held = held.clone();
         let thread = std::thread::Builder::new()
             .name("variax-follow".into())
             .spawn(move || {
@@ -484,6 +518,8 @@ impl Follow {
                             &worker_attachment,
                             &worker_stop,
                             worker_continuous.clone(),
+                            #[cfg(all(target_os = "linux", not(test)))]
+                            worker_held.clone(),
                             &worker_trace,
                             ready,
                             publish,
@@ -504,6 +540,8 @@ impl Follow {
                                 &worker_attachment,
                                 &worker_stop,
                                 &worker_continuous,
+                                #[cfg(all(target_os = "linux", not(test)))]
+                                &worker_held,
                                 &mut ready,
                                 &mut publish,
                             )
@@ -563,6 +601,8 @@ impl Follow {
             #[cfg(test)]
             continuous,
             retry_allowed,
+            #[cfg(all(target_os = "linux", not(test)))]
+            held,
             progress,
             thread,
         });
@@ -620,8 +660,7 @@ impl Follow {
         if let Some((snapshot, notice, state)) = update
             && self.attachment.as_ref() == Some(&worker.attachment)
             && (worker.attachment.current_for_companion()
-                || worker.attachment.key.attachment.usb_registry_id().is_some()
-                    && notice == Some(ConnectionNotice::Disconnected))
+                || notice == Some(ConnectionNotice::Disconnected))
         {
             match notice {
                 Some(ConnectionNotice::Disconnected) => {
@@ -642,10 +681,12 @@ impl Follow {
                     if notice.is_some() {
                         self.notice = notice;
                     }
-                    self.snapshot = Snapshot {
-                        dsp_overload: snapshot.dsp_overload || self.snapshot.dsp_overload,
-                        ..snapshot
-                    };
+                    if !self.opted_out {
+                        self.snapshot = Snapshot {
+                            dsp_overload: snapshot.dsp_overload || self.snapshot.dsp_overload,
+                            ..snapshot
+                        };
+                    }
                     match state {
                         ListenProgress::Listening => self.paused_since = None,
                         ListenProgress::Waiting(since) => {
@@ -747,7 +788,10 @@ impl Follow {
     }
 
     fn start_if_ready(&mut self, ctx: &egui::Context, now: Instant) {
-        if self.busy() || !self.wants_follow() {
+        let wants_connection = self.can_follow()
+            && self.error.is_none()
+            && (cfg!(all(target_os = "linux", not(test))) || !self.opted_out);
+        if self.busy() || !wants_connection {
             return;
         }
         if let Some(after) = self.resume
@@ -1020,6 +1064,23 @@ fn control_position(label: &str, value: Option<u8>) -> String {
 
 impl VariaxEditor {
     pub(super) fn follow_panel(&mut self, ui: &mut egui::Ui) {
+        #[cfg(all(target_os = "linux", not(test)))]
+        if self.follow.attachment.is_some()
+            && !self
+                .follow
+                .worker
+                .as_ref()
+                .is_some_and(|worker| worker.held.ready())
+        {
+            if let Some(error) = &self.follow.error {
+                ui.weak(format!(
+                    "Device unavailable: {}",
+                    error.lines().next().unwrap_or(error)
+                ));
+            } else {
+                ui.weak("Reconnecting…");
+            }
+        }
         let available = self.follow_available();
         self.follow.show(ui, available, Instant::now());
     }
@@ -1215,6 +1276,7 @@ fn read_on_companion(
     attachment: &Attachment,
     stop: &Arc<AtomicBool>,
     continuous: Arc<AtomicBool>,
+    #[cfg(all(target_os = "linux", not(test)))] held: Arc<super::held::Held>,
     trace: &Operation,
     mut ready: impl FnMut() + Send + 'static,
     mut publish: impl FnMut(FollowUpdate, Instant) + Send + 'static,
@@ -1248,6 +1310,8 @@ fn read_on_companion(
                     &request,
                     cancelled,
                     &continuous,
+                    #[cfg(target_os = "linux")]
+                    &held,
                     &mut checked_ready,
                     &mut publish,
                 );
@@ -1289,6 +1353,7 @@ fn read_updates(
     attachment: &Attachment,
     stop: &AtomicBool,
     continuous: &AtomicBool,
+    held: &super::held::Held,
     ready: &mut dyn FnMut(),
     publish: &mut dyn FnMut(FollowUpdate, Instant),
 ) -> Result<ListenEnd, String> {
@@ -1313,6 +1378,7 @@ fn read_updates(
         attachment,
         &cancelled,
         continuous,
+        held,
         ready,
         publish,
     );
@@ -1331,11 +1397,12 @@ fn follow_on_rig(
     attachment: &Attachment,
     cancelled: &dyn Fn() -> bool,
     continuous: &AtomicBool,
+    #[cfg(target_os = "linux")] held: &super::held::Held,
     ready: &mut dyn FnMut(),
     publish: &mut dyn FnMut(FollowUpdate, Instant),
 ) -> crate::editor::detection::variax_companion::Completed<Result<ListenEnd, String>> {
     use crate::editor::detection::variax_companion::Completed;
-    use line6_devices::{family::variax::follow_reporting_preflight, session::Session};
+    use line6_devices::{family::variax, session::Session};
     use std::cell::Cell;
     use variax_workbench::{
         device_stream::VariaxFollowPolicy,
@@ -1350,7 +1417,7 @@ fn follow_on_rig(
             if cancelled() {
                 return Ok(ListenEnd::Yielded);
             }
-            let link = attachment.open_checked(rig, cancelled).map_err(|error| {
+            let mut link = attachment.open_checked(rig, cancelled).map_err(|error| {
                 cleanup_uncertain.set(error.cleanup_uncertain);
                 format!("USB open (interface 1): {}", error.message)
             })?;
@@ -1358,22 +1425,35 @@ fn follow_on_rig(
                 ready,
                 listening: false,
             };
-            let mut session = Session::new(link, &VariaxFollowPolicy, &mut log);
+            let mut session = Session::new(
+                &mut link as &mut dyn line6_devices::session::Link,
+                &VariaxFollowPolicy,
+                &mut log,
+            );
             session.log_packets = false;
             let identity_miss = Cell::new(None);
-            let result = follow_reporting_preflight(
+            let on_update = |update| {
+                if matches!(update, FollowUpdate::Disconnected)
+                    && let Some(companion) = &attachment.companion
+                {
+                    companion.observe_presence(crate::editor::detection::Notice::Disconnected);
+                }
+                publish(update, Instant::now());
+            };
+            #[cfg(target_os = "linux")]
+            let result = variax::with_editor_connection(
+                &mut session,
+                cancelled,
+                || cleanup_uncertain.set(true),
+                |miss| identity_miss.set(Some(miss)),
+                |session| held.serve(session, cancelled, on_update),
+            );
+            #[cfg(target_os = "macos")]
+            let result = variax::follow_reporting_preflight(
                 rig,
                 &mut session,
                 cancelled,
-                |update| {
-                    #[cfg(target_os = "macos")]
-                    if matches!(update, FollowUpdate::Disconnected)
-                        && let Some(companion) = &attachment.companion
-                    {
-                        companion.observe_presence(crate::editor::detection::Notice::Disconnected);
-                    }
-                    publish(update, Instant::now());
-                },
+                on_update,
                 || cleanup_uncertain.set(true),
                 |miss| identity_miss.set(Some(miss)),
             );
@@ -1385,7 +1465,7 @@ fn follow_on_rig(
                 .sent
                 .iter()
                 .any(|packet| packet.as_slice() != line6_devices::identity::REQUEST);
-            let release = session.link.finish();
+            let release = link.finish();
             let session_cleanup_failed = cleanup_uncertain.get();
             if release.is_err() {
                 cleanup_uncertain.set(true);

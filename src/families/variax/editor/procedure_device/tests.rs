@@ -403,7 +403,7 @@ impl super::super::live_edit::EditBufferDevice for CheckedWireDevice {
         _: &super::super::live_attachment::Attachment,
         _: &PresetFile,
         baseline: Option<&super::super::live_edit::EditBaseline>,
-        cancel: &AtomicBool,
+        cancel: &std::sync::Arc<AtomicBool>,
     ) -> Result<Image, String> {
         use super::super::live_edit::EditBaseline;
         let previous = baseline.map(|baseline| match baseline {
@@ -463,7 +463,7 @@ impl super::super::live_edit::EditBufferDevice for CheckedWireDevice {
         &self,
         _: &super::super::live_attachment::Attachment,
         _: f32,
-        _: &AtomicBool,
+        _: &std::sync::Arc<AtomicBool>,
     ) -> Result<(), String> {
         panic!("this fixture only handles pickup position")
     }
@@ -472,7 +472,7 @@ impl super::super::live_edit::EditBufferDevice for CheckedWireDevice {
         &self,
         _: &super::super::live_attachment::Attachment,
         _: Preset,
-        _: &AtomicBool,
+        _: &std::sync::Arc<AtomicBool>,
     ) -> Result<super::super::live_edit::ProgramSend, String> {
         panic!("the fixture does not admit Program Change")
     }
@@ -480,7 +480,7 @@ impl super::super::live_edit::EditBufferDevice for CheckedWireDevice {
     fn get(
         &self,
         _: &super::super::live_attachment::Attachment,
-        cancel: &AtomicBool,
+        cancel: &std::sync::Arc<AtomicBool>,
     ) -> Result<PresetFile, String> {
         let mut wire = Wire::for_recording();
         wire.enter_editor();
