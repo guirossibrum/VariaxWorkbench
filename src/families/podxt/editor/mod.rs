@@ -3920,7 +3920,11 @@ impl FamilyTab for PodxtEditor {
                 document_pending,
             ) {
                 let focus_editor = document.raises_editor();
-                self.open_locker_document(document);
+                self.open_locker_document(
+                    document,
+                    #[cfg(feature = "usb")]
+                    ui.ctx(),
+                );
                 if focus_editor || self.stage_has_pending_document() {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
                 }

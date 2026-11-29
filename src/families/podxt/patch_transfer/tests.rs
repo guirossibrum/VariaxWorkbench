@@ -108,7 +108,9 @@ fn targeted_send_stages_the_full_tone_even_when_it_matches_flash() {
     let payload = edit_buffer::encode(&candidate).unwrap();
     let mut drafts = crate::podxt_live_drafts::LockerDrafts::default();
     let library = BTreeMap::from([(target.address(), payload.edit_dump())]);
-    drafts.revise_marked(target, &candidate, &library).unwrap();
+    drafts
+        .stage_locker_patch_marked(target, &candidate, &library)
+        .unwrap();
     let draft = &drafts.slots[&target.address()];
     assert_eq!(draft.original, draft.candidate);
 }
@@ -274,4 +276,111 @@ fn amp_flash_sends_one_addressed_tone_and_commit_and_obeys_ack() {
     );
     let prepared = prepare_flash(&backup, slot, payload).unwrap();
     assert!(send_flash(&mut blocked, prepared, &StoreControl::default()).is_err());
+}
+
+#[test]
+fn librarian_setup_uploads_only_the_original_amp_or_fx_subset() {
+    use crate::pod_preset::PodMetadata;
+    use crate::podxt_live_drafts::Drafts;
+
+    // Independent byte offsets for the PODxt Live wire fields selected by
+    // L6SharcToneEditor.OnSetCurrentPatch.
+    let amp_offsets = [
+        44, 45, 46, 47, 48, 53, 49, 103, 102, 108, 137, 52, 74, 92, 109, 146, 148, 149, 151,
+    ];
+    let fx_offsets = [
+        58, 41, 37, 54, 55, 56, 57, 107, 111, 112, 113, 82, 88, 90, 83, 84, 85, 86, 87, 89, 61, 93,
+        60, 66, 120, 63, 65, 67, 117, 118, 119, 62, 94, 70, 68, 50, 69, 73, 72, 71,
+    ];
+    let mut current_bytes = [0; 160];
+    current_bytes[32 + 111] = 0;
+    current_bytes[32 + 101] = 127; // EQ enabled is outside AMP.
+    current_bytes[32 + 120] = 10; // Linked Variax choice is outside both.
+    current_bytes[32 + 89] = 10; // Tempo is outside FX.
+    let mut current = PodTone::from_podxt_payload(&current_bytes, ContainerKind::L6pa).unwrap();
+    current.rename("Working tone").unwrap();
+    current
+        .set_metadata(PodMetadata::Notes, "Retained tone notes")
+        .unwrap();
+
+    let mut source_bytes = [64; 160];
+    source_bytes[..32].fill(b' ');
+    for (offset, value) in [
+        (44, 2),
+        (102, 1),
+        (103, 2),
+        (107, 3),
+        (90, 3),
+        (120, 3),
+        (69, 3),
+        (83, 4),
+        (63, 4),
+    ] {
+        source_bytes[offset] = value;
+    }
+    for (kind, offsets) in [
+        (ContainerKind::L6as, &amp_offsets[..]),
+        (ContainerKind::L6fs, &fx_offsets[..]),
+    ] {
+        let mut source = PodTone::from_podxt_payload(&source_bytes, kind).unwrap();
+        source.rename("Setup name").unwrap();
+        source
+            .set_metadata(PodMetadata::Notes, "Setup notes")
+            .unwrap();
+        let canonical_source = edit_buffer::encode(&source).unwrap();
+        let canonical_current = edit_buffer::encode(&current).unwrap();
+        let mut expected = *canonical_current.as_bytes();
+        for &offset in offsets {
+            expected[offset] = canonical_source.as_bytes()[offset];
+        }
+        let plan = apply_librarian_setup(&current, source, Some(podxt::Packs(15))).unwrap();
+        assert_eq!(plan.payload.as_bytes(), &expected, "{kind:?}");
+        assert_eq!(plan.tone.name(), current.name());
+        assert_eq!(
+            plan.tone.metadata(PodMetadata::Notes).unwrap(),
+            current.metadata(PodMetadata::Notes).unwrap()
+        );
+        assert!(plan.unavailable_models.is_empty());
+
+        let mut frame = vec![0xf0, 0, 1, 0x0c, 3, 0x74, 0x0a];
+        frame.extend(expected);
+        frame.push(0xf7);
+        let mut quiet = Quiet;
+        let mut session = Session::new(
+            Script::new([identity(), (frame, None)]),
+            &BufferPolicy,
+            &mut quiet,
+        );
+        send_buffer_on(&mut session, &plan.payload, || false).unwrap();
+        assert!(session.link.frames.is_empty());
+
+        let channel = slot(BankKind::Tones, 17);
+        let mut drafts = Drafts::default();
+        drafts.mark_unsynchronized(channel, plan.payload.clone());
+        assert_eq!(drafts.attached.len(), 1);
+        assert_eq!(drafts.attached[&channel.address()].payload, plan.payload);
+    }
+}
+
+#[test]
+fn librarian_setup_resolves_unavailable_models_using_cached_packs() {
+    let current = tone("Working tone");
+    let mut amp = setup(&current, "Amp Setup", ContainerKind::L6as);
+    let gated = pod_parameter_table()
+        .catalog
+        .iter()
+        .find(|model| model.block == "amp" && model.pack != 0)
+        .unwrap();
+    amp.select_editor_model("AMP_MODEL", gated.id, 15).unwrap();
+
+    let installed = apply_librarian_setup(&current, amp.clone(), Some(podxt::Packs(15))).unwrap();
+    assert_eq!(installed.tone.amp_model_id(), Some(gated.id));
+    assert!(installed.unavailable_models.is_empty());
+
+    let unavailable = apply_librarian_setup(&current, amp, Some(podxt::Packs(0))).unwrap();
+    assert_eq!(unavailable.tone.amp_model_id(), Some(0x0002_0000));
+    assert_eq!(
+        unavailable.unavailable_models,
+        [podxt::models::name(gated.id).unwrap()]
+    );
 }

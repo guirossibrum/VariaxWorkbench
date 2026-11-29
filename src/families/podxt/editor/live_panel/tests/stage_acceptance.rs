@@ -2946,3 +2946,46 @@ fn close_prompt_logs_locker_and_staged_tone_discard_without_device_io() {
     }
     assert!(!rows.iter().any(|row| row["category"] == "transport"));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn locker_setup_apply_is_exposed_and_blocked_by_the_targeted_send_switch() {
+    use crate::editor::podxt_panel::locker::tests::HeadlessLocker;
+
+    let ctx = egui::Context::default();
+    let (mut app, _) = connected_fixture(&ctx);
+    let log = EditorLog::attach(&ctx, &mut app);
+    let locker = HeadlessLocker::new(&ctx);
+    locker.set_height(1000.0);
+    for bank in [BankKind::AmpSetups, BankKind::FxSetups] {
+        let slot = Location::new(bank, 0).unwrap();
+        app.podxt_mut()
+            .live
+            .snapshot
+            .library
+            .insert(slot.address(), valid_dump("Private setup"));
+    }
+    locker.click(&ctx, &mut app, false, "Tone Locker");
+    for bank in [BankKind::AmpSetups, BankKind::FxSetups] {
+        let slot = Location::new(bank, 0).unwrap();
+        let group = format!("{} · 1/{} loaded", bank.name(), bank.size());
+        locker.click(&ctx, &mut app, true, &group);
+        let label = locker
+            .labels()
+            .into_iter()
+            .find(|label| label.starts_with(&format!("{} · Private setup", slot.slot_name())))
+            .unwrap();
+        locker.click(&ctx, &mut app, true, &label);
+        locker.click(&ctx, &mut app, true, "Apply setup to current tone");
+    }
+    assert_eq!(app.podxt().live.device_requests, 0);
+    let rows = log.read(&["Private setup"]);
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row["podxt_action"] == "apply_locker_setup"
+                && row["disposition"] == "blocked")
+            .count(),
+        2
+    );
+    assert!(!rows.iter().any(|row| row["category"] == "transport"));
+}

@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use variax_workbench::pod_preset::{
     PodBundleLibrary, PodTone, pod_variax_link, podxt_channel_link_warning,
 };
-use variax_workbench::podxt_live_drafts::{LockerDrafts, decode, stage_bundle};
+use variax_workbench::podxt_live_drafts::{LockerDrafts, stage_bundle};
 use variax_workbench::session_log::PodxtDropDirection;
 
 mod device;
@@ -171,8 +171,10 @@ impl Locker {
             for stored in completion.entries {
                 if worker.log.action == PodxtAction::StoreSyncSlot {
                     editor.reconcile_stored(&stored);
+                    self.accept_stored(stored.location);
+                } else {
+                    self.accept_read(stored.location);
                 }
-                self.accept_stored(stored.location);
                 snapshot
                     .library
                     .insert(stored.location.address(), stored.tone);
@@ -221,6 +223,7 @@ impl Locker {
     }
 
     pub(super) fn detach(&mut self, store: &mut store::StorePanel) {
+        self.staging.clear_retained();
         self.selected = None;
         self.selected_slots.clear();
         self.selected_bank = None;
@@ -250,7 +253,15 @@ impl Locker {
     }
 
     pub(super) fn accept_stored(&mut self, slot: Location) {
-        self.staging.discard_slot(slot);
+        self.staging.accept_stored(slot);
+    }
+
+    pub(super) fn accept_read(&mut self, slot: Location) {
+        self.staging.accept_read(slot);
+    }
+
+    pub(super) fn forget_retained(&mut self, slot: Location) {
+        self.staging.forget_retained(slot);
     }
 
     fn payload(&self, slot: Location, snapshot: &Snapshot) -> Result<TonePayload, String> {
@@ -272,7 +283,8 @@ impl Locker {
         source: &PodTone,
         snapshot: &Snapshot,
     ) -> Result<(), String> {
-        self.staging.revise_marked(slot, source, &snapshot.library)
+        self.staging
+            .stage_locker_patch_marked(slot, source, &snapshot.library)
     }
 
     fn remember(&mut self, result: Result<(), String>, success: &str) {
@@ -325,23 +337,11 @@ impl Locker {
                     if slot.kind() == BankKind::Tones {
                         action.audition = Some((slot, raise));
                     } else {
-                        let command = if raise {
-                            PodxtAction::OpenDeviceCopy
-                        } else {
-                            PodxtAction::AuditionDeviceCopy
-                        };
-                        let log = diagnostics::CommandLog::begin(columns[1].ctx(), command)
-                            .with_input(PodxtCommandInput::Pointer);
-                        match self
-                            .payload(slot, snapshot)
-                            .and_then(|payload| decode(&payload, slot))
-                        {
-                            Ok(tone) => action.open = Some(Document::Device(slot, tone, log)),
-                            Err(error) => {
-                                log.result(false);
-                                self.status = error;
-                            }
-                        }
+                        let log =
+                            CommandLog::begin(columns[1].ctx(), PodxtAction::ApplyLockerSetup)
+                                .with_input(PodxtCommandInput::Pointer);
+                        log.record(Disposition::Accepted);
+                        action.open = self.setup_action(slot, snapshot, raise, log);
                     }
                 }
             });
@@ -488,8 +488,10 @@ impl Locker {
                                 continue;
                             };
                             let staged = self.staging.slots.get(&slot.address());
-                            let name =
-                                staged.map_or_else(|| raw.name(), |tone| tone.candidate.name());
+                            let name = self
+                                .staging
+                                .cached_name(slot)
+                                .map_or_else(|| raw.name(), str::to_owned);
                             let suffix = if staged.is_some() { " ! · staged" } else { "" };
                             let linked = staged
                                 .map(|tone| tone.candidate.clone())
@@ -629,6 +631,27 @@ impl Locker {
         }
     }
 
+    fn setup_action(
+        &mut self,
+        slot: Location,
+        snapshot: &Snapshot,
+        raise_editor: bool,
+        log: CommandLog,
+    ) -> Option<Document> {
+        match self.tone(slot, snapshot) {
+            Ok(tone) => Some(Document::ApplySetup {
+                tone,
+                raise_editor,
+                log,
+            }),
+            Err(error) => {
+                self.status = error;
+                log.result(false);
+                None
+            }
+        }
+    }
+
     fn selection(
         &mut self,
         ui: &mut egui::Ui,
@@ -646,15 +669,24 @@ impl Locker {
         ui.label(format!(
             "PODxt Live slot: {} · {} · {}",
             slot.slot_name(),
-            payload.name(),
+            self.staging
+                .cached_name(slot)
+                .map_or_else(|| payload.name(), str::to_owned),
             pod_variax_link(payload.as_bytes()).label
         ));
         ui.horizontal_wrapped(|ui| {
+            if slot.kind() != BankKind::Tones
+                && let Some(log) = ui
+                    .button("Apply setup to current tone")
+                    .podxt_command(PodxtAction::ApplyLockerSetup)
+            {
+                action.open = self.setup_action(slot, snapshot, true, log);
+            }
             if let Some(log) = ui
                 .button("Open PODxt copy in editor")
                 .podxt_command(PodxtAction::OpenDeviceCopy)
             {
-                match decode(&payload, slot) {
+                match self.tone(slot, snapshot) {
                     Ok(tone) => action.open = Some(Document::Device(slot, tone, log)),
                     Err(error) => {
                         log.result(false);
@@ -666,7 +698,7 @@ impl Locker {
                 .button("Copy device tone")
                 .podxt_command(PodxtAction::CopyDeviceTone)
             {
-                let result = decode(&payload, slot);
+                let result = self.tone(slot, snapshot);
                 log.result(result.is_ok());
                 match result {
                     Ok(tone) => files.clipboard = Some(tone),
@@ -773,12 +805,9 @@ impl Locker {
             match result {
                 Ok(staged) => {
                     self.staging.slots = staged;
-                    self.offer_bundle_sync = !self.staging.slots.is_empty();
-                    self.status = if self.staging.slots.is_empty() {
-                        "Bundle matches the current library.".into()
-                    } else {
-                        "Bundle staged. Use Sync modified slots to write the changes.".into()
-                    };
+                    self.offer_bundle_sync = true;
+                    self.status =
+                        "Bundle staged. Use Sync modified slots to write the changes.".into();
                 }
                 Err(error) => self.status = error,
             }

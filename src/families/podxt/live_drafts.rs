@@ -114,6 +114,7 @@ impl Drafts {
 #[derive(Clone, Default)]
 pub struct LockerDrafts {
     pub slots: BTreeMap<u16, StagedTone>,
+    retained: BTreeMap<u16, PodTone>,
     pub queue: VecDeque<Location>,
 }
 
@@ -124,6 +125,40 @@ impl LockerDrafts {
 
     pub fn discard_slot(&mut self, slot: Location) -> bool {
         self.slots.remove(&slot.address()).is_some()
+    }
+
+    /// A store acknowledges the wire data. The bundle keeps the original
+    /// document, including fields that the device cannot return.
+    pub fn accept_stored(&mut self, slot: Location) {
+        if let Some(staged) = self.slots.remove(&slot.address()) {
+            self.retained.insert(slot.address(), staged.document);
+        } else {
+            self.retained.remove(&slot.address());
+        }
+    }
+
+    pub fn accept_read(&mut self, slot: Location) {
+        self.discard_slot(slot);
+        self.forget_retained(slot);
+    }
+
+    pub fn forget_retained(&mut self, slot: Location) {
+        self.retained.remove(&slot.address());
+    }
+
+    pub fn clear_retained(&mut self) {
+        self.retained.clear();
+    }
+
+    pub fn cached_name(&self, slot: Location) -> Option<&str> {
+        self.document(slot).map(PodTone::name)
+    }
+
+    fn document(&self, slot: Location) -> Option<&PodTone> {
+        self.slots
+            .get(&slot.address())
+            .map(|staged| &staged.document)
+            .or_else(|| self.retained.get(&slot.address()))
     }
 
     pub fn payload(
@@ -151,7 +186,7 @@ impl LockerDrafts {
     }
 
     /// Explicit targeted transfers mark the destination even for equal bytes.
-    pub fn revise_marked(
+    pub fn stage_locker_patch_marked(
         &mut self,
         slot: Location,
         source: &PodTone,
@@ -171,7 +206,13 @@ impl LockerDrafts {
             .get(&slot.address())
             .ok_or("Read this slot first.")?;
         let tone = validated_revision(source, slot, original)?;
-        if force_unsync || tone.candidate != tone.original {
+        let differs = force_unsync
+            || tone.candidate != tone.original
+            || match self.retained.get(&slot.address()) {
+                Some(retained) => source != retained,
+                None => source != &decode(&tone.original, slot)?,
+            };
+        if differs {
             self.slots.insert(slot.address(), tone);
         } else {
             self.discard_slot(slot);
@@ -184,7 +225,10 @@ impl LockerDrafts {
         slot: Location,
         library: &BTreeMap<u16, EditBuffer>,
     ) -> Result<PodTone, String> {
-        decode(&self.payload(slot, library)?, slot)
+        match self.document(slot) {
+            Some(document) => Ok(document.clone()),
+            None => decode(&self.payload(slot, library)?, slot),
+        }
     }
 
     pub fn bundle(&self, library: &BTreeMap<u16, EditBuffer>) -> Result<PodBundleLibrary, String> {
@@ -248,7 +292,10 @@ impl LockerDrafts {
         name: &str,
         library: &BTreeMap<u16, EditBuffer>,
     ) -> Result<(), String> {
-        let mut tone = decode(&self.payload(slot, library)?, slot)?;
+        let mut tone = self.tone(slot, library)?;
+        if tone.name() == name {
+            return Ok(());
+        }
         tone.rename(name).map_err(|error| error.detail())?;
         self.revise(slot, &tone, library)
     }
@@ -285,7 +332,7 @@ impl LockerDrafts {
     pub fn verified(&mut self, slot: Location) {
         if self.queue.front() == Some(&slot) {
             self.queue.pop_front();
-            self.revert(Some(slot));
+            self.accept_stored(slot);
         }
     }
 
@@ -329,6 +376,7 @@ impl LockerDrafts {
 pub struct StagedTone {
     pub original: TonePayload,
     pub candidate: TonePayload,
+    document: PodTone,
 }
 
 fn kind(bank: BankKind) -> ContainerKind {
@@ -356,7 +404,7 @@ pub fn stage_bundle(
     if bundle.as_bytes().get(8..12) != Some(b"L6BA") {
         return Err("Send bundle needs a fixed L6BA bundle.".into());
     }
-    let mut staged = BTreeMap::new();
+    let mut staged = LockerDrafts::default();
     for (index, (name, _, count)) in PODXT_BANKS.into_iter().enumerate() {
         if bundle.bank_name(index) != Some(name) || bundle.preset_count(index) != Some(count) {
             return Err(format!("Send bundle needs {count} entries in {name}."));
@@ -365,15 +413,10 @@ pub fn stage_bundle(
             let tone = bundle
                 .tone(index, usize::from(slot.index()))
                 .map_err(|error| error.detail())?;
-            let original = library
-                .get(&slot.address())
-                .ok_or("Device slot is missing.")?;
-            if let Some(tone) = changed_payload(&tone, slot, original)? {
-                staged.insert(slot.address(), tone);
-            }
+            staged.stage_locker_patch_marked(slot, &tone, library)?;
         }
     }
-    Ok(staged)
+    Ok(staged.slots)
 }
 
 pub fn changed_payload(
@@ -416,5 +459,6 @@ fn validated_revision(
     Ok(StagedTone {
         original,
         candidate: TonePayload::from_bytes(target)?,
+        document: file.clone(),
     })
 }

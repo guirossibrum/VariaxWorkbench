@@ -139,12 +139,20 @@ pub fn decode_get(
     payload: &TonePayload,
     packs: Option<podxt::Packs>,
 ) -> Result<(PodTone, Vec<&'static str>), String> {
+    let mut tone = decode(payload)?;
+    let unavailable = check_installed_models(&mut tone, packs)?;
+    Ok((tone, unavailable))
+}
+
+pub(super) fn check_installed_models(
+    tone: &mut PodTone,
+    packs: Option<podxt::Packs>,
+) -> Result<Vec<&'static str>, String> {
     use podxt::models;
 
-    let mut tone = decode(payload)?;
     let mut unavailable = Vec::new();
     let Some(packs) = packs else {
-        return Ok((tone, unavailable));
+        return Ok(unavailable);
     };
     let amp = tone.amp_model_id();
     let fallback_amp = if amp.is_some_and(|model| (0x0003_0001..=0x0003_001c).contains(&model)) {
@@ -182,7 +190,7 @@ pub fn decode_get(
             unavailable.push(models::name(model).unwrap_or("Unknown PODxt model"));
         }
     }
-    Ok((tone, unavailable))
+    Ok(unavailable)
 }
 
 /// Get always sends after AskSave. A Cancel or failed Save resends the

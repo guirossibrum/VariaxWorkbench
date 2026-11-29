@@ -23,6 +23,12 @@ pub(super) enum Document {
     Backup(Location, PodTone, diagnostics::CommandLog),
     #[cfg(feature = "usb")]
     Device(Location, PodTone, diagnostics::CommandLog),
+    #[cfg(feature = "usb")]
+    ApplySetup {
+        tone: PodTone,
+        raise_editor: bool,
+        log: diagnostics::CommandLog,
+    },
 }
 
 impl Document {
@@ -31,6 +37,8 @@ impl Document {
             Self::File(_, _, log) | Self::LibraryTone(_, log) | Self::Backup(_, _, log) => log,
             #[cfg(feature = "usb")]
             Self::Device(_, _, log) => log,
+            #[cfg(feature = "usb")]
+            Self::ApplySetup { raise_editor, .. } => return *raise_editor,
         };
         !matches!(
             log.action,

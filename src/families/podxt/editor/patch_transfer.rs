@@ -8,6 +8,7 @@ use variax_workbench::session_log::Disposition;
 #[derive(Default)]
 pub(super) struct TargetedTransfers {
     dialog: Option<Dialog>,
+    setup_prompt: Option<(bool, transfer::SetupApplication, CommandLog)>,
     pending: Option<(Completion, CommandLog)>,
 }
 
@@ -37,11 +38,53 @@ enum Completion {
 
 impl TargetedTransfers {
     pub(super) fn pending(&self) -> bool {
-        self.dialog.is_some() || self.pending.is_some()
+        self.dialog.is_some() || self.setup_prompt.is_some() || self.pending.is_some()
     }
 }
 
 impl PodxtEditor {
+    pub(super) fn apply_locker_setup(
+        &mut self,
+        ctx: &egui::Context,
+        setup: pod_preset::PodTone,
+        log: CommandLog,
+    ) {
+        if let Err(error) = transfer::buffer_admission() {
+            log.finish(Disposition::Blocked);
+            self.live.patch_error(error);
+            return;
+        }
+        let result = (|| {
+            if self.edit_buffer.pending()
+                || self.targeted_transfers.pending()
+                || !self.live.can_exchange_patch()
+            {
+                return Err("The PODxt Live is busy or unavailable.".into());
+            }
+            let device = self.stage_is_current();
+            let current = if device {
+                self.live.stage_tone()?.map(|(tone, _)| tone)
+            } else {
+                self.pod_selected
+                    .and_then(|index| self.pod_library.tone(index))
+                    .cloned()
+            }
+            .ok_or("Select a current tone first.")?;
+            let plan = transfer::apply_librarian_setup(&current, setup, self.live.cached_packs())?;
+            if plan.unavailable_models.is_empty() {
+                self.queue_targeted_buffer(ctx, device, plan.tone, plan.payload, &log)
+            } else {
+                self.live.patch_prompt = true;
+                self.targeted_transfers.setup_prompt = Some((device, plan, log.clone()));
+                Ok(())
+            }
+        })();
+        if let Err(error) = result {
+            log.result(false);
+            self.live.patch_error(error);
+        }
+    }
+
     pub(super) fn patch_transfer_commands(&mut self, ui: &mut egui::Ui) {
         if !self.live.connected() {
             return;
@@ -98,6 +141,28 @@ impl PodxtEditor {
     }
 
     pub(super) fn patch_transfer_prompt(&mut self, ctx: &egui::Context) {
+        if let Some((device, plan, log)) = self.targeted_transfers.setup_prompt.take() {
+            if !self.live.patch_prompt {
+                log.finish(Disposition::Cancelled);
+            } else if super::edit_buffer::model_packs_prompt(
+                ctx,
+                &plan.unavailable_models,
+                &log,
+                PodxtAction::LockerSetupModelPacksLink,
+                PodxtAction::ContinueLockerSetupModels,
+            ) {
+                self.live.patch_prompt = false;
+                if let Err(error) =
+                    self.queue_targeted_buffer(ctx, device, plan.tone, plan.payload, &log)
+                {
+                    log.result(false);
+                    self.live.patch_error(error);
+                }
+            } else {
+                self.targeted_transfers.setup_prompt = Some((device, plan, log));
+            }
+            return;
+        }
         let Some(mut dialog) = self.targeted_transfers.dialog.take() else {
             return;
         };
@@ -263,19 +328,7 @@ impl PodxtEditor {
             Change::Unchanged => dialog.log.finish(Disposition::NoOp),
             Change::Current { tone, payload } => {
                 transfer::buffer_admission()?;
-                self.live.start_patch(
-                    ctx,
-                    PatchExchange::TargetedSend(payload.clone()),
-                    &dialog.log,
-                )?;
-                self.targeted_transfers.pending = Some((
-                    Completion::Current {
-                        device: dialog.device_tone,
-                        tone: Box::new(tone),
-                        payload,
-                    },
-                    dialog.log.clone(),
-                ));
+                self.queue_targeted_buffer(ctx, dialog.device_tone, tone, payload, &dialog.log)?;
             }
             Change::Slot(candidate) => {
                 self.live
@@ -306,6 +359,27 @@ impl PodxtEditor {
                 }
             }
         }
+        Ok(())
+    }
+
+    fn queue_targeted_buffer(
+        &mut self,
+        ctx: &egui::Context,
+        device: bool,
+        tone: pod_preset::PodTone,
+        payload: TonePayload,
+        log: &CommandLog,
+    ) -> Result<(), String> {
+        self.live
+            .start_patch(ctx, PatchExchange::TargetedSend(payload.clone()), log)?;
+        self.targeted_transfers.pending = Some((
+            Completion::Current {
+                device,
+                tone: Box::new(tone),
+                payload,
+            },
+            log.clone(),
+        ));
         Ok(())
     }
 

@@ -463,13 +463,24 @@ impl Session {
             trace,
         )? {
             locker::Output::Text(text) => Ok(text),
-            locker::Output::ApplyPatch(tone, sent) => {
+            locker::Output::ApplyPatch {
+                tone,
+                sent,
+                unavailable_models,
+            } => {
                 active
                     .take()
                     .ok_or("Open or select a PODxt editor tab first.")?
                     .apply_podxt_patch(tone)?;
                 sent?;
-                Ok("Applied cached models to the current patch.\n".into())
+                let mut message = String::from("Applied cached models to the current patch.\n");
+                if !unavailable_models.is_empty() {
+                    message.push_str(&format!(
+                        "Replaced unavailable setup models: {}.\n",
+                        unavailable_models.join(", ")
+                    ));
+                }
+                Ok(message)
             }
             locker::Output::Open(slot, tone) => {
                 let document = podxt::device_copy(slot, tone)?;

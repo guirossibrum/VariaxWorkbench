@@ -359,7 +359,7 @@ impl PodTone {
     }
 }
 
-fn definition(row: &PodParameter, model: Option<u32>) -> Option<&'static Definition> {
+pub(super) fn definition(row: &PodParameter, model: Option<u32>) -> Option<&'static Definition> {
     let table = pod_parameter_table();
     let key = match row.definition.as_deref()? {
         "model-specific" => table

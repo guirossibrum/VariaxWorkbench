@@ -355,7 +355,7 @@ fn stage_editor_file_clipboard_and_device_copy_then_revert_and_cancel() {
 }
 
 #[test]
-fn fixed_device_bundle_stages_only_its_changed_slots() {
+fn fixed_device_bundle_stages_every_slot_in_topology_order() {
     use crate::pod_preset::{ContainerKind, pod_bundle_from_tones};
     use line6_devices::family::podxt::{EditBuffer, TonePayload};
 
@@ -393,11 +393,12 @@ fn fixed_device_bundle_stages_only_its_changed_slots() {
             &trace,
             &["stage-bundle", path.to_str().unwrap(), "--confirm"]
         ),
-        "1 changed slots staged.\n"
+        "299 slots staged.\n"
     );
-    assert!(cmd(&mut locker, &trace, &["queue", "sync"]).contains("Next: FX 2"));
+    assert!(cmd(&mut locker, &trace, &["queue", "sync"]).contains("Next: 1A"));
     cmd(&mut locker, &trace, &["backup", backup.to_str().unwrap()]);
-    assert!(cmd(&mut locker, &trace, &["prepare", "fx:2"]).contains("Bundle FX"));
+    assert!(cmd(&mut locker, &trace, &["status"]).contains("FX 2 · staged · \"Bundle FX\""));
+    cmd(&mut locker, &trace, &["prepare", "batch"]);
     let wrong = locker
         .store_with(
             Some(slot(0)),

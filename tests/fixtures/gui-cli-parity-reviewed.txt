@@ -47,7 +47,7 @@ src/families/podxt/editor/diagnostics.rs drag_start drag_started
 src/families/podxt/editor/diagnostics.rs file_option click_input
 src/families/podxt/editor/edit_buffer.rs PodxtEditor::edit_buffer_menu Button::new menu_button
 src/families/podxt/editor/edit_buffer.rs PodxtEditor::edit_buffer_prompt button click_input
-src/families/podxt/editor/edit_buffer.rs PodxtEditor::get_models_prompt button click_input
+src/families/podxt/editor/edit_buffer.rs model_packs_prompt button click_input
 src/families/podxt/editor/live_panel.rs LivePanel::advanced_edit_tools Checkbox::new changed click_input
 src/families/podxt/editor/live_panel.rs LivePanel::device_check_panel collapsing
 src/families/podxt/editor/live_panel.rs LivePanel::refresh_button Button::new button*2 click_input should_close
@@ -69,7 +69,7 @@ src/families/podxt/editor/live_panel/edit/diagnostics.rs RecallLog::requested bu
 src/families/podxt/editor/live_panel/locker.rs Locker::confirm_bundle button*2 click_input*2 should_close
 src/families/podxt/editor/live_panel/locker.rs Locker::confirm_bundle_sync button*2 click_input should_close
 src/families/podxt/editor/live_panel/locker.rs Locker::device_tree Sense::click_and_drag button click_input context_menu dnd_release_payload dnd_set_drag_payload selectable_label
-src/families/podxt/editor/live_panel/locker.rs Locker::selection Button::new*3 button*5 changed text_edit_singleline
+src/families/podxt/editor/live_panel/locker.rs Locker::selection Button::new*3 button*6 changed text_edit_singleline
 src/families/podxt/editor/live_panel/locker.rs Locker::sync Button::new*7 button*2 changed checkbox should_close*2
 src/families/podxt/editor/live_panel/locker.rs Locker::toolbar Button::new*3
 src/families/podxt/editor/live_panel/locker.rs Locker::transfers button*4
