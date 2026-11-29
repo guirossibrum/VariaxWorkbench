@@ -7,9 +7,6 @@ use variax_workbench::variax_preferences::{self as settings, EditorFamily, Gener
 
 #[derive(Default)]
 pub(in crate::editor) struct EditorChrome {
-    pub(super) startup_pending: bool,
-    pub(super) skip_startup_help: bool,
-    startup_family: Option<EditorFamily>,
     help_family: Option<EditorFamily>,
     pub(super) focus_help: bool,
     focus_about: bool,
@@ -17,14 +14,12 @@ pub(in crate::editor) struct EditorChrome {
     pub(super) topic: usize,
     pub(super) preferences: Option<Draft>,
     about: bool,
-    pub(super) help_startup: Option<(EditorFamily, bool, bool)>,
 }
 
 pub(super) struct Draft {
     family: EditorFamily,
     original: settings::Preferences,
     author: String,
-    startup_help: bool,
     double_click: bool,
     pub(super) home: Option<PathBuf>,
     pub(super) home_changed: bool,
@@ -36,7 +31,6 @@ impl Draft {
         Self {
             family,
             author: original.default_author.clone(),
-            startup_help: original.show_help_on_startup,
             double_click: original.double_click_opens_editor,
             home: family.library_home(&original),
             home_changed: false,
@@ -49,8 +43,6 @@ impl Draft {
         GeneralChanges {
             default_author: (self.author != self.original.default_author)
                 .then(|| self.author.clone()),
-            show_help_on_startup: (self.startup_help != self.original.show_help_on_startup)
-                .then_some(self.startup_help),
             double_click_opens_editor: (self.double_click
                 != self.original.double_click_opens_editor)
                 .then_some(self.double_click),
@@ -145,74 +137,10 @@ impl Workbench {
     pub(super) fn open_editor_help(&mut self) {
         if !self.help {
             self.editor_chrome.topic = 0;
-            self.editor_chrome.help_startup = None;
             self.editor_chrome.help_family = supported(self.active_family());
             self.help = true;
         }
         self.editor_chrome.focus_help = true;
-    }
-
-    pub(in crate::editor) fn finish_editor_preferences(&mut self) {
-        self.editor_help_closed();
-        if let (Some(path), Some(family)) = (
-            &self.defaults.preferences,
-            self.editor_chrome.startup_family.take(),
-        ) && let Err(error) =
-            settings::remember_help_version(path, family, variax_workbench::APP_VERSION)
-        {
-            eprintln!("Could not save the editor's last-run version: {error}");
-        }
-    }
-
-    pub(super) fn editor_help_closed(&mut self) {
-        if let Some((family, was, show)) = self.editor_chrome.help_startup.take()
-            && was != show
-            && let Some(path) = &self.defaults.preferences
-        {
-            let result = settings::save_general(
-                path,
-                family,
-                GeneralChanges {
-                    show_help_on_startup: Some(show),
-                    ..GeneralChanges::default()
-                },
-            );
-            self.shell_button(
-                ShellAction::SaveEditorPreferences,
-                family.id(),
-                if result.is_ok() {
-                    Disposition::Applied
-                } else {
-                    Disposition::Failed
-                },
-            );
-            if let Err(error) = result {
-                self.shell_error = Some(error);
-            }
-        }
-    }
-
-    pub(super) fn editor_startup_help(&mut self, id: Option<&str>) {
-        if !self.editor_chrome.startup_pending {
-            return;
-        }
-        let Some(family) = supported(id) else { return };
-        self.editor_chrome.startup_pending = false;
-        self.editor_chrome.startup_family = Some(family);
-        if self.editor_chrome.skip_startup_help {
-            return;
-        }
-        if let Some(path) = self.defaults.preferences.as_deref() {
-            match settings::load(&family.settings_path(path)) {
-                Ok(preferences)
-                    if settings::should_show_help(&preferences, variax_workbench::APP_VERSION) =>
-                {
-                    self.open_editor_help();
-                }
-                Ok(_) => {}
-                Err(error) => self.shell_error = Some(error),
-            }
-        }
     }
 
     pub(super) fn editor_preferences_button(&mut self, ui: &mut egui::Ui, id: Option<&str>) {
@@ -282,16 +210,6 @@ impl Workbench {
         ui.label(topic.body);
         if let Some(picture) = &topic.picture {
             self.editor_help_picture(ui, picture);
-        }
-        if self.editor_chrome.help_startup.is_none()
-            && let Some(path) = &self.defaults.preferences
-        {
-            let show = settings::load(&family.settings_path(path))
-                .map_or(true, |value| value.show_help_on_startup);
-            self.editor_chrome.help_startup = Some((family, show, show));
-        }
-        if let Some((_, _, show)) = &mut self.editor_chrome.help_startup {
-            ui.checkbox(show, "Show help on startup");
         }
         ui.separator();
     }
@@ -401,7 +319,6 @@ impl Workbench {
                 ui.heading("General preferences");
                 ui.label("Default author name");
                 ui.text_edit_singleline(&mut draft.author);
-                ui.checkbox(&mut draft.startup_help, "Show help on startup");
                 ui.checkbox(
                     &mut draft.double_click,
                     if draft.family == EditorFamily::Podxt {

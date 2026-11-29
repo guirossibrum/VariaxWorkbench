@@ -9,10 +9,10 @@ pub struct Preferences {
     pub default_author: String,
     pub artwork: Option<OsString>,
     pub body_definitions: Option<OsString>,
-    pub show_help_on_startup: bool,
+    #[serde(rename = "show_help_on_startup")]
+    legacy_startup_help: bool,
     pub double_click_opens_editor: bool,
     pub library_home: Option<OsString>,
-    pub last_help_version: Option<String>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     optional_dialogs: BTreeSet<String>,
 }
@@ -23,12 +23,18 @@ impl Default for Preferences {
             default_author: String::new(),
             artwork: None,
             body_definitions: None,
-            show_help_on_startup: true,
+            legacy_startup_help: true,
             double_click_opens_editor: true,
             library_home: None,
-            last_help_version: None,
             optional_dialogs: BTreeSet::new(),
         }
+    }
+}
+
+impl Preferences {
+    /// Stored value for the General preferences CLI JSON schema 1.
+    pub fn legacy_startup_help(&self) -> bool {
+        self.legacy_startup_help
     }
 }
 
@@ -72,7 +78,6 @@ impl EditorFamily {
 #[derive(Default)]
 pub struct GeneralChanges {
     pub default_author: Option<String>,
-    pub show_help_on_startup: Option<bool>,
     pub double_click_opens_editor: Option<bool>,
     pub library_home: Option<PathBuf>,
 }
@@ -100,9 +105,6 @@ pub fn save_general(
         if let Some(author) = changes.default_author {
             settings.default_author = author;
         }
-        if let Some(show) = changes.show_help_on_startup {
-            settings.show_help_on_startup = show;
-        }
         if let Some(opens) = changes.double_click_opens_editor {
             settings.double_click_opens_editor = opens;
         }
@@ -115,20 +117,6 @@ pub fn save_general(
 pub fn clear_optional_dialogs(path: &Path, family: EditorFamily) -> Result<(), String> {
     update(&family.settings_path(path), |settings| {
         settings.optional_dialogs.clear()
-    })
-}
-
-pub fn should_show_help(settings: &Preferences, version: &str) -> bool {
-    settings.show_help_on_startup || settings.last_help_version.as_deref() != Some(version)
-}
-
-pub fn remember_help_version(
-    path: &Path,
-    family: EditorFamily,
-    version: &str,
-) -> Result<(), String> {
-    update(&family.settings_path(path), |settings| {
-        settings.last_help_version = Some(version.to_owned());
     })
 }
 
@@ -251,17 +239,18 @@ mod general_tests {
     use super::*;
 
     #[test]
-    fn general_preferences_keep_old_values_and_restart_rules_per_family() {
+    fn general_preferences_preserve_legacy_values_and_are_scoped_per_family() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("editor-preferences.txt");
         let variax = EditorFamily::Variax.settings_path(&path);
         fs::write(
             &variax,
-            br#"{"default_author":"Existing author","optional_dialogs":["translation_warning"]}"#,
+            br#"{"default_author":"Existing author","optional_dialogs":["translation_warning"],"show_help_on_startup":false,"last_help_version":"0.1"}"#,
         )
         .unwrap();
         let legacy = load(&variax).unwrap();
-        assert!(legacy.show_help_on_startup && legacy.double_click_opens_editor);
+        assert!(!legacy.legacy_startup_help());
+        assert!(legacy.double_click_opens_editor);
         assert_eq!(legacy.default_author, "Existing author");
 
         for family in [EditorFamily::Podxt, EditorFamily::Variax] {
@@ -269,24 +258,18 @@ mod general_tests {
                 &path,
                 family,
                 GeneralChanges {
-                    show_help_on_startup: Some(false),
                     double_click_opens_editor: Some(false),
                     library_home: Some(dir.path().to_owned()),
                     ..GeneralChanges::default()
                 },
             )
             .unwrap();
-            let should_show =
-                |version| should_show_help(&load(&family.settings_path(&path)).unwrap(), version);
-            assert!(should_show("1.0"));
-            assert!(should_show("1.0")); // An interrupted startup has not recorded the version.
-            remember_help_version(&path, family, "1.0").unwrap();
-            assert!(!should_show("1.0"));
-            assert!(should_show("1.1"));
-            remember_help_version(&path, family, "1.1").unwrap();
-            assert!(!should_show("1.1"));
             let restarted = load(&family.settings_path(&path)).unwrap();
-            assert!(!restarted.show_help_on_startup && !restarted.double_click_opens_editor);
+            assert_eq!(
+                restarted.legacy_startup_help(),
+                family == EditorFamily::Podxt
+            );
+            assert!(!restarted.double_click_opens_editor);
             assert_eq!(family.library_home(&restarted).as_deref(), Some(dir.path()));
         }
 

@@ -7,8 +7,7 @@ use variax_workbench::device_stream::PODXT_PENDING_REPLY as PENDING_REPLY;
 #[cfg(all(not(target_os = "linux"), not(test), feature = "usb"))]
 use variax_workbench::hardware_gates::Gate;
 use variax_workbench::podxt_inspection::{
-    comparison_text, diagnostic_read_title as title, diagnostic_reads, global_line,
-    tone_control_lines, tone_summary,
+    diagnostic_read_title as title, diagnostic_reads, global_line, tone_control_lines, tone_summary,
 };
 use variax_workbench::session_log::Disposition;
 use variax_workbench::session_log::Operation as TraceOperation;
@@ -1723,26 +1722,6 @@ impl LivePanel {
             self.snapshot.tone.as_ref()?,
             self.stored_tone(slot)?,
         ))
-    }
-
-    pub(super) fn channel_comparison_text(&self, slot: Location) -> Option<String> {
-        let pending = self.playing_channel() == Some(slot) && self.editor.has_pending();
-        let comparison = self.cached_channel_comparison(slot);
-        let mut details = String::new();
-        if pending {
-            details.push_str("PODxt edits are queued.\n");
-        }
-        if let Some(comparison) = comparison
-            && (comparison.name_changed
-                || !comparison.controls.is_empty()
-                || !comparison.opaque_offsets.is_empty())
-        {
-            details.push_str(&comparison_text(
-                "Cached saved slot compared with the editor's last playing readback",
-                &comparison,
-            ));
-        }
-        (!details.is_empty()).then_some(details)
     }
 
     pub(super) fn stored_tone(&self, slot: Location) -> Option<&EditBuffer> {

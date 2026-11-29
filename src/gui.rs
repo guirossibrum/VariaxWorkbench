@@ -536,9 +536,6 @@ impl eframe::App for Workbench {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        if self.permit_close {
-            self.finish_editor_preferences();
-        }
         if self.permit_close
             && let Some(window) = &self.window_preferences
             && let Err(error) = window.save()

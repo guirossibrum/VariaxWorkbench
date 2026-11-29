@@ -143,8 +143,6 @@ impl Workbench {
                 startup_panel: options.tab,
             },
         );
-        app.editor_chrome.startup_pending = options.screenshot.is_none();
-        app.editor_chrome.skip_startup_help = options.preset.is_some() || options.tab.is_some();
         if let Some(path) = options.preset {
             app.shell_error = app.open_file(path).err();
         } else if options.tab.is_some() || options.screenshot.is_some() {
@@ -837,7 +835,6 @@ impl Workbench {
         }
         self.shell_shortcuts(ctx);
         let active_family = self.active_family();
-        self.editor_startup_help(active_family);
         let variax_active = active_family == Some("variax");
         // The first frame needs room for wrapped commands before the panel has a saved height.
         egui::TopBottomPanel::top("header")
@@ -1152,7 +1149,6 @@ impl Workbench {
             }
             self.help = help_visible;
             if !self.help {
-                self.editor_help_closed();
                 self.shell_invocation(ShellAction::Help, ShellInput::Window, "")
                     .record(Disposition::Applied);
             }

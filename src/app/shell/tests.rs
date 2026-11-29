@@ -320,6 +320,53 @@ fn app_quit_checks_every_dirty_tab_and_keeps_all_tabs_when_cancelled() {
 }
 
 #[test]
+fn startup_keeps_help_closed_for_first_run_current_and_older_preferences() {
+    use variax_workbench::variax_preferences::EditorFamily;
+
+    let directory = tempfile::tempdir().unwrap();
+    for family in [EditorFamily::Variax, EditorFamily::Podxt] {
+        for legacy in [
+            None,
+            Some((true, variax_workbench::APP_VERSION)),
+            Some((false, "0.1.0")),
+        ] {
+            let root = tempfile::tempdir_in(directory.path()).unwrap();
+            let ctx = egui::Context::default();
+            let options = parse_options(
+                ["--data-dir".into(), root.path().display().to_string()],
+                root.path(),
+            )
+            .unwrap();
+            if let Some((startup_help, version)) = legacy {
+                fs::write(
+                    family.settings_path(&options.preferences),
+                    serde_json::to_vec(&serde_json::json!({
+                        "show_help_on_startup": startup_help,
+                        "last_help_version": version,
+                    }))
+                    .unwrap(),
+                )
+                .unwrap();
+            }
+
+            let mut app = Workbench::from_options(&ctx, options);
+            app.theme_polled = Instant::now();
+            app.startup_connection = false;
+            let factory = registry::FAMILIES
+                .iter()
+                .copied()
+                .find(|factory| factory.info().id == family.id())
+                .unwrap();
+            app.new_tab(factory);
+            for _ in 0..2 {
+                let _ = ctx.run(layout_input(1120.0, 760.0, 1.0), |ctx| app.render(ctx));
+                assert!(!app.help, "{family:?} startup with {legacy:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn question_mark_opens_help_without_blocking_the_frame() {
     let (send, receive) = std::sync::mpsc::channel();
     std::thread::spawn(move || {

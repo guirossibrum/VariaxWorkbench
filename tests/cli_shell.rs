@@ -380,10 +380,19 @@ fn podxt_general_preferences_drive_new_tones_and_offline_editor_windows() {
         ""
     );
 
-    ok(&mut cli(
-        root,
-        &["variax", "preferences", "--startup-help", "off"],
-    ));
+    fs::write(
+        root.join("variax-preferences.json"),
+        br#"{"show_help_on_startup":false,"last_help_version":"0.1.0"}"#,
+    )
+    .unwrap();
+    for family in ["variax", "podxt"] {
+        let output = ok(&mut cli(root, &[family, "preferences"]));
+        assert!(!output.contains("Show help on startup"));
+        reject(
+            &mut cli(root, &[family, "preferences", "--startup-help", "on"]),
+            &format!("Usage: variax-workbench {family} preferences"),
+        );
+    }
     let variax_general = json(&mut cli(
         root,
         &["variax", "preferences", "--general", "--json"],

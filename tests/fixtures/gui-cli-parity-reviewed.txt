@@ -14,8 +14,8 @@ src/app/shell/detect.rs detect_choice Button::new
 src/app/shell/device_check_stage.rs Workbench::device_check_running_window clicked open(&mut)
 src/app/shell/editor_chrome.rs LibrarianClicks::double_click clicked_by double_clicked triple_clicked
 src/app/shell/editor_chrome.rs LibrarianClicks::finish primary_clicked
-src/app/shell/editor_chrome.rs Workbench::editor_chrome_dialogs button*4 button_input*4 checkbox*2 open(&mut) should_close text_edit_singleline
-src/app/shell/editor_chrome.rs Workbench::editor_help_contents button_input checkbox selectable_label
+src/app/shell/editor_chrome.rs Workbench::editor_chrome_dialogs button*4 button_input*4 checkbox open(&mut) should_close text_edit_singleline
+src/app/shell/editor_chrome.rs Workbench::editor_help_contents button_input selectable_label
 src/app/shell/editor_chrome.rs Workbench::editor_help_menu button*2 button_input*3 menu_button
 src/app/shell/editor_chrome.rs Workbench::editor_preferences_button button button_input
 src/app/shell/editor_chrome.rs Workbench::editor_window_menu button button_input*2 menu_button

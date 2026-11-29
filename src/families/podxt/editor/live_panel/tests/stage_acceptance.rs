@@ -424,6 +424,29 @@ fn connected_file_and_device_library_previews_keep_the_playing_snapshot_until_di
 }
 
 #[test]
+fn modified_playing_channel_hover_keeps_the_click_hint() {
+    let ctx = egui::Context::default();
+    let (mut app, _) = connected_fixture(&ctx);
+    ctx.style_mut(|style| {
+        style.interaction.tooltip_delay = 0.0;
+        style.interaction.show_tooltips_only_when_still = false;
+    });
+    let slot = Location::tone_from_label("5B").unwrap();
+    assert!(app.podxt().live.channel_modified(slot));
+    let row = "5B !  Saved 5B";
+    rendered(&ctx, &mut app, &[row, "Modified · not stored on device"]);
+    let frame = render_stage(&ctx, &mut app, vec![]);
+    let position = visible_text(&frame, row).unwrap();
+    render_stage(&ctx, &mut app, vec![egui::Event::PointerMoved(position)]);
+    let visible = rendered(
+        &ctx,
+        &mut app,
+        &["Select a channel in Live to recall it, or right-click to open a file copy."],
+    );
+    assert!(!visible.contains("Cached saved slot compared"));
+}
+
+#[test]
 fn retained_draft_status_survives_file_preview_and_warns_before_close() {
     let ctx = egui::Context::default();
     let (mut app, presence) = current_fixture(&ctx);
