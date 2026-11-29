@@ -12,6 +12,10 @@ use std::{
     time::Duration,
 };
 
+type Exchange = (Vec<u8>, Option<Vec<u8>>);
+
+mod podxt_edits;
+
 #[derive(Default)]
 struct Fake {
     opened: RefCell<Vec<(String, ProductProfile)>>,
@@ -21,6 +25,7 @@ struct Fake {
     refused: bool,
     unverified_pod: bool,
     recall: Option<recall::Scenario>,
+    pod_script: RefCell<Option<Vec<Exchange>>>,
     unverified_guitar: bool,
     release_fails: Option<ProductProfile>,
     #[cfg(feature = "usb")]
@@ -42,7 +47,7 @@ enum Read {
 struct Script<'a> {
     fake: &'a Fake,
     path: Path,
-    steps: VecDeque<(Vec<u8>, Option<Vec<u8>>)>,
+    steps: VecDeque<Exchange>,
     queued: Option<Vec<u8>>,
     elapsed: Duration,
 }
@@ -119,7 +124,9 @@ impl Backend for Fake {
             if self.unverified_pod {
                 identity[15] = 2;
             }
-            let steps = if let Some(scenario) = self.recall {
+            let steps = if let Some(script) = self.pod_script.borrow_mut().take() {
+                script
+            } else if let Some(scenario) = self.recall {
                 scenario.steps(identity)
             } else {
                 vec![(podxt::PodxtRequest::Identity.bytes(), Some(identity))]

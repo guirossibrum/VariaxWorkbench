@@ -19,6 +19,9 @@ mod native;
 ))]
 mod workflow;
 
+mod podxt_edit;
+pub use podxt_edit::print_podxt_edit_help;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
     List,
@@ -26,6 +29,7 @@ enum Action {
     ReadCurrent,
     Recall(line6_devices::family::podxt::Location),
     Backup,
+    PodxtEdit(podxt_edit::Request),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -42,28 +46,29 @@ struct Request {
 fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String> {
     use WorkbenchCommand as W;
     let usage = || format!("Usage: variax-workbench {}", command.spec().usage());
-    let (action, args) = if command == W::DeviceRecall {
-        match args {
+    let (action, family, args) = match command {
+        W::DeviceList => (Action::List, None, args),
+        W::DeviceStatus => (Action::Status, None, args),
+        W::DeviceReadCurrent => (Action::ReadCurrent, None, args),
+        W::DeviceBackup => (Action::Backup, None, args),
+        W::DeviceRecall => match args {
             [family, channel, rest @ ..] if family == "podxt" => {
                 let channel =
                     crate::families::podxt::parse_channel(channel.to_str().ok_or_else(usage)?)?;
-                (Action::Recall(channel), rest)
+                (Action::Recall(channel), Some(DeviceFamily::PodXt), rest)
             }
             _ => return Err(usage()),
+        },
+        W::DevicePodxtStage | W::DevicePodxtEdit => {
+            let (edit, rest) =
+                podxt_edit::Request::parse(args, command == W::DevicePodxtStage, usage)?;
+            (Action::PodxtEdit(edit), Some(DeviceFamily::PodXt), rest)
         }
-    } else {
-        let action = match command {
-            W::DeviceList => Action::List,
-            W::DeviceStatus => Action::Status,
-            W::DeviceReadCurrent => Action::ReadCurrent,
-            W::DeviceBackup => Action::Backup,
-            _ => return Err(usage()),
-        };
-        (action, args)
+        _ => return Err(usage()),
     };
     let mut request = Request {
         action,
-        family: matches!(action, Action::Recall(_)).then_some(DeviceFamily::PodXt),
+        family,
         unit: None,
         json: false,
         yes: false,
@@ -76,7 +81,10 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
     });
     while let Some(arg) = args.next().transpose()? {
         match arg {
-            "--confirm" if matches!(action, Action::Recall(_)) && !request.confirm => {
+            "--confirm"
+                if matches!(action, Action::Recall(_) | Action::PodxtEdit(_))
+                    && !request.confirm =>
+            {
                 request.confirm = true;
             }
             "--json" if !request.json => request.json = true,
@@ -136,6 +144,11 @@ enum State {
         test,
         all(feature = "usb", any(target_os = "linux", target_os = "macos"))
     ))]
+    Staged,
+    #[cfg(any(
+        test,
+        all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+    ))]
     Unverified,
     #[cfg(any(
         test,
@@ -178,6 +191,8 @@ struct UnitReport {
     tone: Option<ToneReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     backup: Option<BackupReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    edit: Option<podxt_edit::ResultRow>,
 }
 
 #[derive(Debug, Serialize)]
@@ -272,6 +287,9 @@ impl Report {
                 };
                 writeln!(output, "  {status} backup: {}", backup.path.display()).unwrap();
             }
+            if let Some(edit) = &unit.edit {
+                writeln!(output, "  {}", edit.summary()).unwrap();
+            }
             if let Some(settings) = &unit.settings {
                 writeln!(output, "  {}: {:?}", settings.scope, settings.name).unwrap();
                 for (key, value) in &settings.parameters {
@@ -341,6 +359,7 @@ impl Bridge {
             recall: None,
             tone: None,
             backup: None,
+            edit: None,
         }
     }
 }
@@ -430,6 +449,7 @@ pub fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), String> {
     let _guard = crate::session_log::start(crate::session_log::default_data_root());
     let trace = crate::session_log::Operation::begin(crate::session_log::Endpoint::Workbench);
     let report = match request.action {
+        Action::PodxtEdit(edit) => podxt_edit::run(&request, edit, &trace),
         Action::List => {
             discover(&trace, system_inventory).map_or_else(Report::failed, |found| list(&found))
         }

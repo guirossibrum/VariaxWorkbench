@@ -1,3 +1,5 @@
+pub(super) mod podxt_edit;
+
 use super::*;
 
 mod recall;
@@ -471,6 +473,14 @@ pub(super) fn run<B: Backend>(
                         } else {
                             "device read-current variax"
                         });
+                    }
+                    if is_pod
+                        && cfg!(feature = "usb")
+                        && !is_locked(Gate::CurrentSettingsRead)
+                        && crate::hardware_gates::PodxtEditorWrite::admitted()
+                    {
+                        row.operations
+                            .extend(["device stage podxt", "device edit podxt"]);
                     }
                     #[cfg(feature = "usb")]
                     if backup::offered(Some(selection_family(is_pod))) {

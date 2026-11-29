@@ -131,7 +131,7 @@ fn inventory_rows() -> Vec<(String, Coverage)> {
         ));
         rows.push((
             format!("PODxt control/{} (staged or live)", control.name()),
-            Split::LiveEdits.pending(),
+            workbench(WorkbenchCommand::DevicePodxtEdit),
         ));
     }
     for step in crate::rig_check::catalogue::STEPS {

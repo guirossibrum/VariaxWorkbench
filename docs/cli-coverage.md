@@ -473,9 +473,38 @@ program backup, and editor-specific device reads remain follow-ups on
 
 ### Live edits
 
-Start with one family's staged validation and one existing checked buffer edit.
-Split the other family and the remaining controls into bounded children.
-Preserve draft vs. live intent, read-back, cancellation and restoration rules.
+[#359](https://github.com/guirossibrum/VariaxWorkbench/issues/359) exposes
+the PODxt Live 3.01 editor's checked controls and settings.
+
+```sh
+variax-workbench device stage podxt drive 64 --yes --confirm
+variax-workbench device edit podxt drive 64 --yes --confirm --json
+variax-workbench device edit podxt gate-threshold -35 --yes --confirm
+```
+
+Use either command's `--help` to list the controls and value formats. Both
+commands require `--yes` for device access and `--confirm` for the selected
+operation. Use `--unit ID` from `device list` when several PODxt units match.
+The native route must still admit that attachment.
+
+`stage` reads and validates the target against the current playing tone and
+its model packs. The preview ends with the command without writing an edit.
+`edit` is a separate request. It takes a fresh snapshot, uses the live panel's
+checked controller path, and reports read-back after checked release.
+The reported values use controller encoding. A changed working buffer is an
+unsaved draft and can be lost when changing channels or powering off. The
+command does not store presets, change channels, or replay drafts.
+
+Use `--cancel` on its own to exit before discovery. Ctrl+C requests
+cancellation and checked release. If an edit may already have reached the
+unit, read the playing buffer before retrying or restoring. The CLI does
+not automatically restore or resend after an interrupted or mismatched edit.
+The first physical run awaits the owner.
+
+Multi-control staged apply and discard, playing-snapshot Undo, other live
+panel actions and Variax live editing remain under
+[#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316)
+for separate follow-ups.
 
 ### Recall
 

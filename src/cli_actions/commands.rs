@@ -100,6 +100,8 @@ command_specs! { WorkbenchCommand {
     DeviceRecall => ["device", "recall"], "podxt CHANNEL [--unit ID] [--json] [--yes] [--confirm]", "Recall a saved PODxt Live channel and verify the playing tone", Device;
     DeviceReadCurrent => ["device", "read-current"], "variax|podxt [--unit ID] [--json] [--yes]", "Read verified Variax settings or the PODxt Live current tone", Device;
     DeviceBackup => ["device", "backup"], "variax|podxt --output DIRECTORY [--unit ID] [--json] [--yes]", "Back up a device library into a new folder. Variax changes presets while reading", Device;
+    DevicePodxtStage => ["device", "stage"], "podxt CONTROL VALUE --yes --confirm [--unit ID] [--json] | --cancel", "Validate and preview a PODxt Live control against the playing tone", Device;
+    DevicePodxtEdit => ["device", "edit"], "podxt CONTROL VALUE --yes --confirm [--unit ID] [--json] | --cancel", "Send one checked PODxt Live working-buffer edit and verify read-back", Device;
     DeviceCapabilities => ["device", "capabilities"], "[FAMILY]", "List declared models, firmware and capabilities offline", Device;
     DiagnosticsStatus => ["diagnostics", "status"], "[--log FILE]", "Show CLI logging status or inspect a selected session log", Diagnostics;
     LogFolder => ["diagnostics", "log-folder"], "[--data-dir DIR] [--open]", "Print the log folder and optionally open it in the file manager", Diagnostics;

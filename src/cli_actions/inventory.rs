@@ -81,7 +81,7 @@ gui_inventory! {
       workbench(W::DeviceRecall) => [
         PodxtChannel,
       ];
-      Split::LiveEdits.pending() => [
+      workbench(W::DevicePodxtEdit) => [
         PodxtControl,
       ];
       Split::Shell.pending() => [
@@ -319,7 +319,6 @@ gui_inventory! {
         TapTempo,
         EnterEdit,
         EnterLive,
-        ViewStagedTone,
         ApplyStagedEdits,
         UndoLiveEdits,
         CancelLiveUndo,
@@ -328,6 +327,9 @@ gui_inventory! {
         RecoverEditSession,
         ReplaySessionDraft,
         ResendWholeTone,
+      ];
+      workbench(W::DevicePodxtStage) => [
+        ViewStagedTone,
       ];
       Split::Shell.pending() => [
         OpenModelPacks,
@@ -417,7 +419,7 @@ gui_inventory! {
       workbench(W::PodxtEdit) => [
         File,
       ];
-      Split::LiveEdits.pending() => [
+      workbench(W::DevicePodxtStage) => [
         Staged,
       ];
     }

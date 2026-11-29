@@ -395,6 +395,14 @@ fn offline_capability_help_shows_shared_profiles_without_selecting_a_device() {
     assert!(recall_help.contains("--confirm"));
     assert!(recall_help.contains("Unsaved playing-tone edits block the switch."));
 
+    for verb in ["stage", "edit"] {
+        let edit_help = success(cli(["device", verb, "--help"]));
+        assert!(edit_help.contains("--yes --confirm"));
+        assert!(edit_help.contains("drive"));
+        assert!(edit_help.contains("gate-threshold"));
+        assert!(edit_help.contains("delay-time"));
+    }
+
     let all = success(cli(["device", "capabilities"]));
     for profile in variax_workbench::rig::ProductProfile::ALL {
         assert!(all.contains(profile.label()), "{all}");
@@ -460,7 +468,10 @@ fn coverage_lists_gui_controls_and_capabilities() {
         "`DeviceCheckAuxAction::PodxtBackup` | Implemented · `device backup`",
         "`DeviceCheckAuxAction::VariaxFullBackup` | Pending",
         "`hd500x/EditPodPreset` · POD HD500X | Implemented · `hd500x edit`",
-        "PODxt control/",
+        "PODxt control/drive (staged or live) | Implemented · `device edit`",
+        "PODxt control/tempo (staged or live) | Implemented · `device edit`",
+        "`PodxtEditScope::Staged` | Implemented · `device stage`",
+        "`PodxtAction::UndoLiveEdits` | Pending",
     ] {
         assert!(coverage.contains(item), "missing {item}");
     }
