@@ -96,7 +96,8 @@ src/families/podxt/editor/mod.rs PodxtEditor::pod_button_enabled clicked
 src/families/podxt/editor/mod.rs PodxtEditor::pod_button_response Button::new
 src/families/podxt/editor/mod.rs PodxtEditor::pod_eq_reset_quit_dialog button*3
 src/families/podxt/editor/mod.rs PodxtEditor::pod_pedalboard Button::new*2 clicked*2 pod_button*2 pod_button_enabled*6
-src/families/podxt/editor/mod.rs PodxtEditor::pod_quit_dialog button*12 click_input
+src/families/podxt/editor/mod.rs PodxtEditor::pod_quit_dialog button*9
+src/families/podxt/editor/mod.rs PodxtEditor::pod_tone_close_dialog button*3 click_input
 src/families/podxt/editor/mod.rs PodxtEditor::pod_window clicked collapsing menu_button pod_button*5 pod_button_enabled*3 selectable_label
 src/families/podxt/editor/mod.rs PodxtEditor::practice_tone_menu ComboBox::from_id_salt selectable_label
 src/families/podxt/editor/mod.rs PodxtEditor::show_new_documents Button::new button*2 clicked

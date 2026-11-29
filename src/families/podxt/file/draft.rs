@@ -72,6 +72,23 @@ pub fn save_open_podxt_bundle(
     Ok(())
 }
 
+pub fn save_open_podxt_draft_bundle(
+    library: &mut Library,
+    bundle: &mut PodBundleLibrary,
+    source: &Path,
+) -> Result<(), ToneError> {
+    save_open_podxt_bundle(bundle, source)?;
+    note_bundle_tones_saved(library);
+    Ok(())
+}
+
+fn note_bundle_tones_saved(library: &mut Library) {
+    for entry in &mut library.tones {
+        entry.saved = entry.tone.as_bytes().to_vec();
+        entry.applied_models = false;
+    }
+}
+
 pub fn podxt_bundle_tones(bundle: &PodBundleLibrary) -> Result<Library, ToneError> {
     let mut library = Library::default();
     for index in 0..bundle.entry_count() {
@@ -149,10 +166,7 @@ pub fn save_podxt_draft_copy(
     if let Some(bundle) = bundle {
         bundle.save_copy(path)?;
         bundle.note_saved();
-        for entry in &mut library.tones {
-            entry.saved = entry.tone.as_bytes().to_vec();
-            entry.applied_models = false;
-        }
+        note_bundle_tones_saved(library);
     } else {
         let tone = library
             .tone(index)
@@ -174,10 +188,7 @@ pub fn save_podxt_draft_open(
     if let Some(bundle) = bundle {
         document::save_open(path, &bundle.saved, bundle.as_bytes()).map_err(ToneError::format)?;
         bundle.note_saved();
-        for entry in &mut library.tones {
-            entry.saved = entry.tone.as_bytes().to_vec();
-            entry.applied_models = false;
-        }
+        note_bundle_tones_saved(library);
     } else {
         let entry = library
             .tones

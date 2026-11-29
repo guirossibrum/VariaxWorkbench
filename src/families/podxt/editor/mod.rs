@@ -634,16 +634,16 @@ impl PodxtEditor {
                 #[cfg(test)]
                 services.prompt_buttons.insert("save", response.rect);
                 save_continue = diagnostics::click_input(&response);
+                let response = ui.button("No");
+                #[cfg(test)]
+                services.prompt_buttons.insert("discard", response.rect);
+                discard = response.podxt_command(PodxtAction::DiscardToneOnClose);
                 let response = ui.button("Cancel");
                 #[cfg(test)]
                 services.prompt_buttons.insert("cancel", response.rect);
                 if response.podxt_cancelled(PodxtAction::KeepEditingOnClose) {
                     cancel = true;
                 }
-                let response = ui.button("No");
-                #[cfg(test)]
-                services.prompt_buttons.insert("discard", response.rect);
-                discard = response.podxt_command(PodxtAction::DiscardToneOnClose);
             });
         });
         if cancel {
@@ -810,14 +810,14 @@ impl PodxtEditor {
                 #[cfg(test)]
                 services.prompt_buttons.insert("save", response.rect);
                 save_continue = diagnostics::click_input(&response);
-                let response = ui.button("Cancel");
-                #[cfg(test)]
-                services.prompt_buttons.insert("cancel", response.rect);
-                cancel = response.podxt_cancelled(PodxtAction::KeepEditingOnClose);
                 let response = ui.button("No");
                 #[cfg(test)]
                 services.prompt_buttons.insert("discard", response.rect);
                 discard = response.podxt_command(PodxtAction::DiscardBankOnClose);
+                let response = ui.button("Cancel");
+                #[cfg(test)]
+                services.prompt_buttons.insert("cancel", response.rect);
+                cancel = response.podxt_cancelled(PodxtAction::KeepEditingOnClose);
             });
         });
         if cancel {
@@ -828,14 +828,10 @@ impl PodxtEditor {
                 .with_input(input.into());
             let saved = if let (Some(path), Some(bundle)) = (&self.stage.path, &mut self.pod_bundle)
             {
-                let result = pod_preset::save_open_podxt_bundle(bundle, path);
+                let result =
+                    pod_preset::save_open_podxt_draft_bundle(&mut self.pod_library, bundle, path);
                 let outcome = match result {
                     Ok(()) => {
-                        for index in 0..self.pod_library.len() {
-                            self.pod_library
-                                .note_saved(index)
-                                .expect("library entry in range");
-                        }
                         self.pod_message = format!("Saved {}", path.display());
                         Disposition::Applied
                     }

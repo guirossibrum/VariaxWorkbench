@@ -715,8 +715,12 @@ impl Document for Draft {
             && self.named_file
             && let Some(bundle) = &mut self.bundle
         {
-            variax_workbench::pod_preset::save_open_podxt_bundle(bundle, &self.source)
-                .map_err(|error| error.detail())
+            variax_workbench::pod_preset::save_open_podxt_draft_bundle(
+                &mut self.library,
+                bundle,
+                &self.source,
+            )
+            .map_err(|error| error.detail())
         } else {
             self.save(destination)
         };
