@@ -512,11 +512,7 @@ impl PodxtEditor {
     }
 
     pub(super) fn pod_dirty(&self) -> bool {
-        self.pod_library.any_dirty()
-            || self
-                .pod_bundle
-                .as_ref()
-                .is_some_and(pod_preset::PodBundleLibrary::is_dirty)
+        pod_preset::podxt_draft_dirty(&self.pod_library, self.pod_bundle.as_ref())
     }
 
     fn pod_has_staged_amp_choice(&self) -> bool {
@@ -984,7 +980,7 @@ impl PodxtEditor {
     fn discard_pod_at(&mut self, index: usize) -> bool {
         match self.pod_library.revert_unsaved(index) {
             Ok(()) => {
-                self.parameter_panel.clear_tone_history(index);
+                self.parameter_panel.history.clear_tone_history(index);
                 let staged_amp = self.pod_amp_model_pending;
                 self.refresh_selected_pod_name();
                 self.restore_staged_amp_if_origin_matches(staged_amp);
@@ -2489,14 +2485,7 @@ impl PodxtEditor {
 
     fn pod_flat_index(&self, bank: usize, channel: usize) -> Option<usize> {
         if let Some(bundle) = &self.pod_bundle {
-            if channel >= bundle.preset_count(bank)? {
-                return None;
-            }
-            let mut index = 0;
-            for earlier in 0..bank {
-                index += bundle.preset_count(earlier)?;
-            }
-            Some(index + channel)
+            bundle.entry_index(bank, channel)
         } else if bank == 0 && channel < self.pod_library.len() {
             Some(channel)
         } else {
@@ -2692,25 +2681,11 @@ impl PodxtEditor {
     fn revert_pod_edits(&mut self) -> bool {
         self.pod_revert_confirm = false;
         let staged_amp = self.pod_amp_model_pending;
-        if self.pod_bundle.is_some() {
-            let result = self
-                .pod_bundle
-                .as_mut()
-                .map_or(Ok(()), pod_preset::PodBundleLibrary::revert);
-            if let Err(error) = result.and_then(|()| self.refresh_pod_library_from_bundle()) {
-                self.pod_message = error.detail();
-                return false;
-            }
-        } else {
-            let dirty: Vec<_> = (0..self.pod_library.len())
-                .filter(|index| self.pod_library.is_dirty(*index))
-                .collect();
-            for index in dirty {
-                if let Err(error) = self.pod_library.revert_unsaved(index) {
-                    self.pod_message = error.detail();
-                    return false;
-                }
-            }
+        if let Err(error) =
+            pod_preset::revert_podxt_draft(&mut self.pod_library, self.pod_bundle.as_mut())
+        {
+            self.pod_message = error.detail();
+            return false;
         }
         self.clear_pod_stages();
         self.parameter_panel.clear_history();
@@ -3184,25 +3159,24 @@ impl PodxtEditor {
         index: usize,
         bytes: Vec<u8>,
     ) -> Result<(), pod_preset::ToneError> {
-        let old_eq_context = self
-            .pod_library
-            .tone(index)
-            .and_then(|tone| tone.podxt_eq_reset_context().ok());
-        let old_amp_id = self
+        let prior = self.pod_library.tone(index).cloned();
+        pod_preset::replace_podxt_draft_tone(
+            &mut self.pod_library,
+            &mut self.pod_bundle,
+            index,
+            bytes,
+        )?;
+        self.pod_tone_replaced(index, prior.as_ref());
+        Ok(())
+    }
+
+    fn pod_tone_replaced(&mut self, index: usize, prior: Option<&pod_preset::PodTone>) {
+        let old_eq_context = prior.and_then(|tone| tone.podxt_eq_reset_context().ok());
+        let old_amp_id = prior.and_then(pod_preset::PodTone::amp_model_id);
+        let new_amp_id = self
             .pod_library
             .tone(index)
             .and_then(pod_preset::PodTone::amp_model_id);
-        let mut library = self.pod_library.clone();
-        library.replace(index, bytes.clone())?;
-        let new_amp_id = library
-            .tone(index)
-            .and_then(pod_preset::PodTone::amp_model_id);
-        let mut bundle = self.pod_bundle.clone();
-        if let Some(bundle) = &mut bundle {
-            bundle.replace_entry(index, bytes)?;
-        }
-        self.pod_library = library;
-        self.pod_bundle = bundle;
         self.pod_document_generation = self.pod_document_generation.wrapping_add(1);
         if self
             .pod_cab_pending
@@ -3231,7 +3205,6 @@ impl PodxtEditor {
         {
             self.pod_amp_model_pending = None;
         }
-        Ok(())
     }
 
     fn apply_pod_eq_reset(&mut self, expected: Option<&PendingPodEqReset>) -> bool {
@@ -3355,13 +3328,7 @@ impl PodxtEditor {
             ));
         }
         let bundle = pod_preset::PodBundleLibrary::parse(bytes)?;
-        let mut library = Library::default();
-        for index in 0..bundle.entry_count() {
-            let (bank_index, preset_index) = bundle
-                .entry_location(index)
-                .ok_or_else(|| pod_preset::ToneError::format("POD bundle index became invalid"))?;
-            library.import_bytes(bundle.tone(bank_index, preset_index)?.into_bytes())?;
-        }
+        let library = pod_preset::podxt_bundle_tones(&bundle)?;
         self.pod_library = library;
         self.pod_bundle = Some(bundle);
         self.parameter_panel.clear_history();
@@ -3378,15 +3345,12 @@ impl PodxtEditor {
     }
 
     fn refresh_pod_library_from_bundle(&mut self) -> Result<(), pod_preset::ToneError> {
-        let mut library = Library::default();
-        if let Some(bundle) = &self.pod_bundle {
-            for index in 0..bundle.entry_count() {
-                let (bank_index, preset_index) = bundle.entry_location(index).ok_or_else(|| {
-                    pod_preset::ToneError::format("POD bundle index became invalid")
-                })?;
-                library.import_bytes(bundle.tone(bank_index, preset_index)?.into_bytes())?;
-            }
-        }
+        let library = self
+            .pod_bundle
+            .as_ref()
+            .map(pod_preset::podxt_bundle_tones)
+            .transpose()?
+            .unwrap_or_default();
         self.pod_library = library;
         self.parameter_panel.clear_history();
         self.pod_cab_pending = None;
@@ -3416,17 +3380,7 @@ impl PodxtEditor {
             PodMembershipAction::MoveDown => candidate.move_entry(bank, preset, preset + 1),
             PodMembershipAction::MoveUp => return Disposition::Blocked,
         }
-        .and_then(|selected| {
-            let mut library = Library::default();
-            for index in 0..candidate.entry_count() {
-                let (bank_index, preset_index) =
-                    candidate.entry_location(index).ok_or_else(|| {
-                        pod_preset::ToneError::format("POD bundle index became invalid")
-                    })?;
-                library.import_bytes(candidate.tone(bank_index, preset_index)?.into_bytes())?;
-            }
-            Ok((selected, library))
-        });
+        .and_then(|selected| Ok((selected, pod_preset::podxt_bundle_tones(&candidate)?)));
         match result {
             Ok((selected, library)) => {
                 self.pod_bundle = Some(candidate);
@@ -3905,66 +3859,43 @@ impl PodxtEditor {
     }
 
     fn write_pod_copy(&mut self, services: &mut EditorServices<'_>, index: usize) -> Disposition {
-        if let Some(bundle) = &self.pod_bundle {
-            let name = if bundle.as_bytes().get(8..12) == Some(b"L6CO") {
-                "PODxt Live Collection.l6c"
+        let is_bundle = self.pod_bundle.is_some();
+        let name = if let Some(bundle) = &self.pod_bundle {
+            if bundle.as_bytes().get(8..12) == Some(b"L6CO") {
+                "PODxt Live Collection.l6c".into()
             } else {
-                "PODxt Live Bundle.l6b"
-            };
-            let Some(path) = services.dialogs.save_pod_tone(name) else {
-                self.pod_message = "Save cancelled. No file was written.".into();
-                return Disposition::Cancelled;
-            };
-            match bundle.save_copy(&path) {
-                Ok(()) => {
-                    if let Some(bundle) = &mut self.pod_bundle {
-                        bundle.note_saved();
-                    }
-                    for tone_index in 0..self.pod_library.len() {
-                        if self.pod_library.is_dirty(tone_index) {
-                            let _ = self.pod_library.note_saved(tone_index);
-                        }
-                    }
-                    self.pod_message = format!(
-                        "Saved a new bank/collection copy at {}. Existing files were not replaced. Nothing was sent.",
-                        path.display()
-                    );
-                    return Disposition::Applied;
-                }
-                Err(error) => {
-                    self.pod_message = error.detail();
-                    return Disposition::Failed;
-                }
+                "PODxt Live Bundle.l6b".into()
             }
-        }
-        let Some((bytes, suggested)) = self
-            .pod_library
-            .tone(index)
-            .map(|tone| (tone.as_bytes().to_vec(), suggested_tone_name(tone.name())))
-        else {
+        } else if let Some(tone) = self.pod_library.tone(index) {
+            suggested_tone_name(tone.name())
+        } else {
             self.pod_message = "Select a tone before saving a copy.".into();
             return Disposition::Blocked;
         };
-        let Some(path) = services.dialogs.save_pod_tone(&suggested) else {
+        let Some(path) = services.dialogs.save_pod_tone(&name) else {
             self.pod_message = "Save cancelled. No file was written.".into();
             return Disposition::Cancelled;
         };
-        match Session::initial_rig().save_pod_copy(RoleKind::Pod, &path, &bytes) {
-            Ok(()) => match self.pod_library.note_saved(index) {
-                Ok(()) => {
-                    self.pod_message = format!(
-                        "Saved a new copy at {}. Existing files were not replaced. Nothing was sent.",
-                        path.display()
-                    );
-                    Disposition::Applied
-                }
-                Err(error) => {
-                    self.pod_message = error.detail();
-                    Disposition::Failed
-                }
-            },
+        match pod_preset::save_podxt_draft_copy(
+            &mut self.pod_library,
+            self.pod_bundle.as_mut(),
+            index,
+            &path,
+        ) {
+            Ok(()) => {
+                let kind = if is_bundle {
+                    "bank/collection copy"
+                } else {
+                    "copy"
+                };
+                self.pod_message = format!(
+                    "Saved a new {kind} at {}. Existing files were not replaced. Nothing was sent.",
+                    path.display()
+                );
+                Disposition::Applied
+            }
             Err(error) => {
-                self.pod_message = rejection_text(&error);
+                self.pod_message = error.detail();
                 Disposition::Failed
             }
         }
@@ -4111,25 +4042,8 @@ impl FamilyTab for PodxtEditor {
         }
     }
     fn pending_changes(&self) -> tabs::PendingChanges {
-        let mut pending = Vec::new();
-        if let Some(bundle) = &self.pod_bundle {
-            if self.pod_dirty() {
-                let kind = if bundle.as_bytes().get(8..12) == Some(b"L6CO") {
-                    "collection"
-                } else {
-                    "bank"
-                };
-                pending.push(format!("Offline PODxt {kind} edits"));
-            }
-        } else {
-            for index in 0..self.pod_library.len() {
-                if self.pod_library.is_dirty(index)
-                    && let Some(tone) = self.pod_library.tone(index)
-                {
-                    pending.push(format!("Tone {}: {}", index + 1, tone.name()));
-                }
-            }
-        }
+        let mut pending =
+            pod_preset::podxt_pending_file_changes(&self.pod_library, self.pod_bundle.as_ref());
         if self.pod_has_staged_amp_choice() {
             pending.push("Staged offline amp choice".into());
         }

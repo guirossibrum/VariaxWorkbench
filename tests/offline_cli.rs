@@ -437,7 +437,7 @@ fn coverage_lists_gui_controls_and_capabilities() {
     );
     for item in [
         "`ShellAction::Help` | Implemented",
-        "`PodxtAction::SwapToneSettings` | Pending",
+        "`PodxtAction::SwapToneSettings` | Implemented · `session`",
         "`Control::PodxtChannel` | Implemented · `device recall`",
         "`DeviceCheckAuxAction::PlaySavedTone` | Implemented · `device recall`",
         "`PodxtAction::ConfirmChannelSwitch` | Pending",

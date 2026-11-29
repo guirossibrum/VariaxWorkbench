@@ -1,0 +1,105 @@
+//! The offline file state shared by the PODxt editor and CLI session.
+
+use super::*;
+
+pub fn parse_podxt_draft(bytes: Vec<u8>) -> Result<(Library, Option<PodBundleLibrary>), ToneError> {
+    if matches!(bytes.get(8..12), Some(b"L6BA" | b"L6CO")) {
+        let bundle = PodBundleLibrary::parse(bytes)?;
+        let library = podxt_bundle_tones(&bundle)?;
+        Ok((library, Some(bundle)))
+    } else {
+        let mut library = Library::default();
+        library.import_bytes(bytes)?;
+        Ok((library, None))
+    }
+}
+
+pub fn podxt_bundle_tones(bundle: &PodBundleLibrary) -> Result<Library, ToneError> {
+    let mut library = Library::default();
+    for index in 0..bundle.entry_count() {
+        let (bank, slot) = bundle.entry_location(index).expect("entry index in range");
+        library.import_bytes(bundle.tone(bank, slot)?.into_bytes())?;
+    }
+    Ok(library)
+}
+
+pub fn podxt_draft_dirty(library: &Library, bundle: Option<&PodBundleLibrary>) -> bool {
+    library.any_dirty() || bundle.is_some_and(PodBundleLibrary::is_dirty)
+}
+
+pub fn podxt_pending_file_changes(
+    library: &Library,
+    bundle: Option<&PodBundleLibrary>,
+) -> Vec<String> {
+    if let Some(bundle) = bundle {
+        if !podxt_draft_dirty(library, Some(bundle)) {
+            return Vec::new();
+        }
+        let kind = if bundle.as_bytes().get(8..12) == Some(b"L6CO") {
+            "collection"
+        } else {
+            "bank"
+        };
+        return vec![format!("Offline PODxt {kind} edits")];
+    }
+    (0..library.len())
+        .filter(|&index| library.is_dirty(index))
+        .filter_map(|index| {
+            let tone = library.tone(index)?;
+            Some(format!("Tone {}: {}", index + 1, tone.name()))
+        })
+        .collect()
+}
+
+/// Restore every entry to the last imported or saved state.
+pub fn revert_podxt_draft(
+    library: &mut Library,
+    bundle: Option<&mut PodBundleLibrary>,
+) -> Result<(), ToneError> {
+    if let Some(bundle) = bundle {
+        bundle.revert()?;
+        *library = podxt_bundle_tones(bundle)?;
+    } else {
+        for index in 0..library.len() {
+            library.revert_unsaved(index)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn replace_podxt_draft_tone(
+    library: &mut Library,
+    bundle: &mut Option<PodBundleLibrary>,
+    index: usize,
+    bytes: Vec<u8>,
+) -> Result<(), ToneError> {
+    let mut candidate = library.clone();
+    candidate.replace(index, bytes.clone())?;
+    if let Some(bundle) = bundle {
+        bundle.replace_entry(index, bytes)?;
+    }
+    *library = candidate;
+    Ok(())
+}
+
+pub fn save_podxt_draft_copy(
+    library: &mut Library,
+    bundle: Option<&mut PodBundleLibrary>,
+    index: usize,
+    path: &Path,
+) -> Result<(), ToneError> {
+    if let Some(bundle) = bundle {
+        bundle.save_copy(path)?;
+        bundle.note_saved();
+        for entry in &mut library.tones {
+            entry.saved = entry.tone.as_bytes().to_vec();
+        }
+    } else {
+        let tone = library
+            .tone(index)
+            .ok_or_else(|| ToneError::format("Select a PODxt tone"))?;
+        tone.save_copy(path)?;
+        library.note_saved(index)?;
+    }
+    Ok(())
+}

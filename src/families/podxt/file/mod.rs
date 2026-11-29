@@ -8,7 +8,9 @@ use std::{ops::Range, path::Path};
 
 mod bank;
 mod controls;
+mod draft;
 mod edit;
+mod history;
 mod iff_edit;
 mod library;
 mod metadata;
@@ -20,6 +22,8 @@ mod tone;
 
 pub use bank::*;
 pub use controls::*;
+pub use draft::*;
+pub use history::*;
 pub use library::*;
 pub use metadata::*;
 pub use parameters::*;

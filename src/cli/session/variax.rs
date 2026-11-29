@@ -63,13 +63,13 @@ impl Document for EditorDocument {
         }
     }
 
-    fn history(&mut self, redo: bool) -> Disposition {
+    fn history(&mut self, redo: bool, _: &Operation) -> Result<Disposition, String> {
         match redo {
             true if self.can_redo() => self.redo(),
             false if self.can_undo() => self.undo(),
-            _ => return Disposition::NoOp,
+            _ => return Ok(Disposition::NoOp),
         }
-        Disposition::Applied
+        Ok(Disposition::Applied)
     }
 
     fn recovery(&self) -> (&str, &[u8]) {

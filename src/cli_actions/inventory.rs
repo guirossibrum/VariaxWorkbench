@@ -225,7 +225,7 @@ gui_inventory! {
         SaveDroppedDeviceCopy,
         DropLockerTone,
       ];
-      PODXT_SESSION_PENDING => [
+      workbench(W::Session) => [
         FileActions,
         RevertFileEdits,
         ConfirmFileRevert,
@@ -238,9 +238,6 @@ gui_inventory! {
         DiscardAndOpen,
         CancelOpen,
         KeepEditingOnClose,
-        DiscardLockerChangesOnClose,
-        DiscardDraftsOnClose,
-        DiscardTextDraft,
         SaveToneAndClose,
         DiscardToneOnClose,
         SaveBankAndClose,
@@ -248,6 +245,9 @@ gui_inventory! {
         ManageEntry,
         OpenToneLocker,
         CloseToneLocker,
+      ];
+      PODXT_SESSION_PENDING => [
+        DiscardTextDraft,
       ];
       workbench(W::PodxtInspect) => [
         OpenFileEditor,
@@ -303,6 +303,8 @@ gui_inventory! {
         OpenBackupCopy,
       ];
       Split::LiveEdits.pending() => [
+        DiscardLockerChangesOnClose,
+        DiscardDraftsOnClose,
         DiscardStagedEditsOnClose,
         ApplyPendingAmpOnClose,
         DiscardPendingAmpOnClose,

@@ -8,6 +8,7 @@ use std::{
 use variax_workbench::{
     document::EditorDocument,
     edit::TUNING,
+    pod_preset::{PodBundleLibrary, PodMetadata, PodTone},
     preset::{PresetFile, PresetText},
     session_log::{DEFAULT_LEVEL, Severity},
     variax_tuning::PITCH,
@@ -84,7 +85,7 @@ fn failure(output: &Output) -> String {
 }
 
 #[test]
-fn session_help_and_inventory_cover_close_and_variax_transfers() {
+fn session_help_and_inventory_cover_close_and_family_actions() {
     let fixture = Fixture::new();
     let help = success(fixture.command().arg("--help").output().unwrap());
     for command in [
@@ -92,6 +93,8 @@ fn session_help_and_inventory_cover_close_and_variax_transfers() {
         "close [--cancel",
         "quit  [--cancel",
         "variax paste BUFFER --confirm",
+        "podxt swap-settings [--confirm]",
+        "podxt locker-open INDEX",
     ] {
         assert!(help.contains(command), "Missing {command} in {help}");
     }
@@ -116,6 +119,25 @@ fn session_help_and_inventory_cover_close_and_variax_transfers() {
         "VariaxTransfer::Swap",
         "VariaxTransferBuffer::BankClipboard",
         "VariaxTransferBuffer::ModelSwap",
+        "PodxtAction::FileActions",
+        "PodxtAction::RevertFileEdits",
+        "PodxtAction::ConfirmFileRevert",
+        "PodxtAction::CancelFileRevert",
+        "PodxtAction::CaptureSwapBuffer",
+        "PodxtAction::SwapToneSettings",
+        "PodxtAction::UndoFileEdit",
+        "PodxtAction::RedoFileEdit",
+        "PodxtAction::SaveCopyAndOpen",
+        "PodxtAction::DiscardAndOpen",
+        "PodxtAction::CancelOpen",
+        "PodxtAction::KeepEditingOnClose",
+        "PodxtAction::SaveToneAndClose",
+        "PodxtAction::DiscardToneOnClose",
+        "PodxtAction::SaveBankAndClose",
+        "PodxtAction::DiscardBankOnClose",
+        "PodxtAction::ManageEntry",
+        "PodxtAction::OpenToneLocker",
+        "PodxtAction::CloseToneLocker",
     ] {
         assert!(
             coverage.contains(&format!("| `{row}` | Implemented · `session` |")),
@@ -356,4 +378,281 @@ close --save --confirm
     for (source, destination) in banks[0].presets().iter().zip(banks[1].presets()) {
         assert_eq!(source.as_bytes(), destination.as_bytes());
     }
+}
+
+fn pod_tone(path: &Path) -> PodTone {
+    PodTone::parse(fs::read(path).unwrap()).unwrap()
+}
+
+fn pod_bank(path: &Path) -> PodBundleLibrary {
+    PodBundleLibrary::parse(fs::read(path).unwrap()).unwrap()
+}
+
+fn tempo(tone: &PodTone) -> f64 {
+    let control = tone.editor_control("TEMPO", 0).unwrap();
+    control.displayed(control.bits.unwrap()).unwrap()
+}
+
+#[test]
+fn podxt_collection_keeps_per_tone_history_and_swaps_only_settings() {
+    let fixture = Fixture::new();
+    let output = success(fixture.script(
+        r#"
+new podxt collection 'original set.l6c'
+podxt entry
+podxt duplicate
+podxt select 1:1
+podxt edit --name First
+podxt edit --set TEMPO 132
+podxt swap-settings
+podxt select 1:2
+undo
+podxt edit --name Second
+podxt edit --metadata author 'Second author'
+podxt edit --set TEMPO 143
+podxt swap-settings --confirm
+save-as exchanged.l6c
+undo
+save-as undone.l6c
+redo
+save-as redone.l6c
+podxt select 1:1
+podxt swap-settings --confirm
+undo
+podxt select 1:2
+podxt block amp
+podxt controls
+close --save-as final.l6c
+quit
+"#,
+    ));
+    for status in [
+        "Entry actions:",
+        "Nothing to undo.",
+        "Undo applied.",
+        "Redo applied.",
+        "AMP_MODEL\tamp",
+        "Closed tab 1.",
+    ] {
+        assert!(output.contains(status), "{output}");
+    }
+    assert!(!output.contains("TEMPO\t"), "{output}");
+    let original = pod_bank(&fixture.path("original set.l6c"));
+    assert_eq!(original.entry_count(), 1);
+    assert_eq!(original.tone(0, 0).unwrap().name(), "New Tone");
+    let undone = pod_bank(&fixture.path("undone.l6c"));
+    assert_eq!(tempo(&undone.tone(0, 1).unwrap()), 143.0);
+    for file in ["exchanged.l6c", "redone.l6c", "final.l6c"] {
+        let bundle = pod_bank(&fixture.path(file));
+        let first = bundle.tone(0, 0).unwrap();
+        let second = bundle.tone(0, 1).unwrap();
+        assert_eq!(first.name(), "First");
+        assert_eq!(second.name(), "Second");
+        assert_eq!(
+            second.metadata(PodMetadata::Author).unwrap().as_deref(),
+            Some("Second author")
+        );
+        assert_eq!(tempo(&first), 132.0);
+        assert_eq!(tempo(&second), 132.0);
+    }
+}
+
+#[test]
+fn podxt_fixed_bank_navigation_refuses_close_and_reverts_to_saved_copy() {
+    let fixture = Fixture::new();
+    let output = fixture.stdin(
+        r#"new podxt bank original.l6b
+podxt edit --entry 1:2 --name 'Bank draft'
+podxt select 2:1
+undo
+podxt select 1:2
+close
+close --cancel
+save --confirm
+save-as baseline.l6b
+podxt edit --name 'Discard this'
+podxt revert --cancel
+podxt revert --confirm
+undo
+podxt edit --name 'Quit copy'
+quit --save-as final.l6b
+"#,
+    );
+    let errors = failure(&output);
+    assert!(
+        errors.contains("Tab 1: \"Offline PODxt bank edits\""),
+        "{errors}"
+    );
+    assert!(errors.contains("PODxt files use Save Copy"), "{errors}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    for status in [
+        "Close cancelled.",
+        "Revert cancelled.",
+        "Reverted PODxt file edits.",
+        "Session closed.",
+    ] {
+        assert!(stdout.contains(status), "{stdout}");
+    }
+    assert_eq!(stdout.matches("Nothing to undo.").count(), 2, "{stdout}");
+    let original = pod_bank(&fixture.path("original.l6b"));
+    let baseline = pod_bank(&fixture.path("baseline.l6b"));
+    let final_copy = pod_bank(&fixture.path("final.l6b"));
+    assert_eq!(original.tone(0, 1).unwrap().name(), "New Tone 2");
+    assert_eq!(baseline.tone(0, 1).unwrap().name(), "Bank draft");
+    assert_eq!(final_copy.tone(0, 1).unwrap().name(), "Quit copy");
+    assert_eq!(original.tone(1, 0).unwrap(), final_copy.tone(1, 0).unwrap());
+}
+
+#[test]
+fn podxt_replace_and_close_require_decisions_and_keep_drafts_on_failed_save() {
+    let fixture = Fixture::new();
+    let output = fixture.script(
+        r#"new podxt tone replacement.l6t Replacement
+new podxt tone original.l6t Original
+podxt edit --name 'Private POD draft'
+podxt open missing.l6t
+podxt open missing.l6t --cancel
+podxt open missing.l6t --discard --confirm
+podxt locker .
+podxt locker-open 3 --save-as original.l6t
+podxt inspect selected
+podxt locker-open 3 --save-as preserved.l6t
+undo
+podxt inspect selected
+podxt locker-close
+podxt edit --name 'Discarded text'
+podxt open original.l6t --discard --confirm
+podxt edit --name 'Close discard'
+close --discard
+close --discard --confirm
+quit
+"#,
+    );
+    let errors = failure(&output);
+    for expected in [
+        "Opening another file requires",
+        "Tone 1: Private POD draft",
+        "missing.l6t:",
+        "original.l6t",
+        "Use --cancel, --discard --confirm",
+    ] {
+        assert!(errors.contains(expected), "{errors}");
+    }
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    for status in [
+        "Open cancelled.",
+        "name\t\"Private POD draft\"",
+        "Nothing to undo.",
+        "name\t\"Replacement\"",
+        "Closed tab 2.",
+    ] {
+        assert!(stdout.contains(status), "{stdout}");
+    }
+    assert_eq!(
+        pod_tone(&fixture.path("preserved.l6t")).name(),
+        "Private POD draft"
+    );
+    assert_eq!(pod_tone(&fixture.path("original.l6t")).name(), "Original");
+    assert_eq!(
+        pod_tone(&fixture.path("replacement.l6t")).name(),
+        "Replacement"
+    );
+
+    let log = fixture
+        .path("app-data/logs")
+        .read_dir()
+        .unwrap()
+        .map(Result::unwrap)
+        .find(|entry| entry.path().extension().is_some_and(|ext| ext == "jsonl"))
+        .unwrap();
+    let log = fs::read_to_string(log.path()).unwrap();
+    for private in [
+        "missing.l6t",
+        "original.l6t",
+        "Private POD draft",
+        "Discarded text",
+    ] {
+        assert!(!log.contains(private), "{log}");
+    }
+    if DEFAULT_LEVEL == Severity::Trace {
+        for field in [
+            "\"input\":\"cli\"",
+            "\"podxt_action\":\"save_copy_and_open\"",
+            "\"podxt_action\":\"discard_tone_on_close\"",
+        ] {
+            assert!(log.contains(field), "Missing {field} in {log}");
+        }
+    }
+}
+
+#[test]
+fn mixed_session_quit_lists_each_dirty_tab_and_requires_confirmed_discard() {
+    let fixture = Fixture::new();
+    let output = fixture.stdin(
+        r#"open variax 'original model.vwm'
+variax edit --name 'Guitar draft'
+new podxt collection set.l6c
+podxt duplicate
+quit
+quit --cancel
+quit --save-as only-one.l6c
+tab
+quit --discard --confirm
+"#,
+    );
+    let errors = failure(&output);
+    for expected in [
+        "Tab 1: \"Variax model: Guitar draft\"",
+        "Tab 2: \"Offline PODxt collection edits\"",
+        "requires exactly one dirty tab",
+    ] {
+        assert!(errors.contains(expected), "{errors}");
+    }
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("Quit cancelled."), "{stdout}");
+    assert!(stdout.contains(">* 2 podxt"), "{stdout}");
+    assert!(stdout.contains("Session closed."), "{stdout}");
+    assert_eq!(pod_bank(&fixture.path("set.l6c")).entry_count(), 1);
+    assert_eq!(fs::read(fixture.path("original model.vwm")).unwrap(), MODEL);
+    assert!(!fixture.path("only-one.l6c").exists());
+    assert_eq!(fixture.path("recovery").read_dir().unwrap().count(), 0);
+}
+
+#[test]
+fn podxt_dirty_eof_recovers_tone_and_collection_with_pending_evidence() {
+    let fixture = Fixture::new();
+    let output = fixture.stdin(
+        r#"new podxt tone original.l6t Original
+podxt edit --name 'EOF Tone'
+new podxt collection original.l6c
+podxt edit --name 'EOF Entry'
+podxt duplicate
+open variax 'original model.vwm'
+"#,
+    );
+    let errors = failure(&output);
+    for expected in [
+        "End of input.",
+        "Tab 1: \"Tone 1: EOF Tone\"",
+        "Tab 2: \"Offline PODxt collection edits\"",
+        "Recovered tab 1 to ",
+        "Recovered tab 2 to ",
+    ] {
+        assert!(errors.contains(expected), "{errors}");
+    }
+    let recovered = fixture
+        .path("recovery")
+        .read_dir()
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert_eq!(recovered.read_dir().unwrap().count(), 2);
+    assert_eq!(pod_tone(&recovered.join("tab-1.l6t")).name(), "EOF Tone");
+    let collection = pod_bank(&recovered.join("tab-2.l6c"));
+    assert_eq!(collection.entry_count(), 2);
+    assert_eq!(collection.tone(0, 1).unwrap().name(), "EOF Entry");
+    assert_eq!(pod_tone(&fixture.path("original.l6t")).name(), "Original");
+    assert_eq!(pod_bank(&fixture.path("original.l6c")).entry_count(), 1);
 }

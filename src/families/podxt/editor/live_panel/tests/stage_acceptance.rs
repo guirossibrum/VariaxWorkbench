@@ -2195,7 +2195,13 @@ fn local_swap_buffer_frames_preserve_tone_metadata_and_position_history() {
         app.podxt().pod_message,
         "Captured settings in the Swap Buffer."
     );
-    let captured = app.podxt().parameter_panel.swap_buffer.clone().unwrap();
+    let captured = app
+        .podxt()
+        .parameter_panel
+        .history
+        .swap_buffer
+        .clone()
+        .unwrap();
     assert!(!app.podxt().pod_dirty());
     assert!(!app.podxt().parameter_panel.can_history(Some(0), false));
     click_text(&ctx, &mut app, button);
@@ -2217,7 +2223,13 @@ fn local_swap_buffer_frames_preserve_tone_metadata_and_position_history() {
     render_stage(&ctx, &mut app, vec![key_event(egui::Key::Enter, true)]);
     render_stage(&ctx, &mut app, vec![key_event(egui::Key::Enter, false)]);
     assert_eq!(app.podxt().pod_message, "Swapped tone settings locally.");
-    let swapped = app.podxt().parameter_panel.swap_buffer.clone().unwrap();
+    let swapped = app
+        .podxt()
+        .parameter_panel
+        .history
+        .swap_buffer
+        .clone()
+        .unwrap();
 
     let assert_tone = |app: &Workbench, index, expected: &PodTone, drive| {
         let tone = app.podxt().pod_library.tone(index).unwrap();
@@ -2236,7 +2248,14 @@ fn local_swap_buffer_frames_preserve_tone_metadata_and_position_history() {
 
     click_text(&ctx, &mut app, "Undo");
     assert_eq!(app.podxt().pod_library.tone(1), Some(&b));
-    let buffer = |app: &Workbench| app.podxt().parameter_panel.swap_buffer.clone().unwrap();
+    let buffer = |app: &Workbench| {
+        app.podxt()
+            .parameter_panel
+            .history
+            .swap_buffer
+            .clone()
+            .unwrap()
+    };
     assert!(Arc::ptr_eq(&buffer(&app), &captured));
     assert!(!app.podxt().pod_dirty());
     assert!(!app.podxt().parameter_panel.can_history(Some(1), false));

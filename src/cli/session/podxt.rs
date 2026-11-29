@@ -1,0 +1,601 @@
+use std::{
+    ffi::OsString,
+    fmt::Write as _,
+    path::{Path, PathBuf},
+};
+use variax_workbench::{
+    pod_preset::{
+        Library, PodBundleLibrary, PodTone, PodxtSwap, PodxtToneHistory, ToneError,
+        list_podxt_files, new_podxt_bundle, parse_podxt_draft, podxt_bundle_tones,
+        podxt_pending_file_changes, read_podxt_file, replace_podxt_draft_tone, revert_podxt_draft,
+        save_podxt_draft_copy,
+    },
+    session_log::{
+        Disposition, Operation, PodxtAction, PodxtCommandInput, PodxtSelection, PodxtStageBlock,
+    },
+};
+
+use crate::cli::podxt::{
+    Edit, EditOptions, Entry, describe_bundle, describe_controls, describe_tone, pack_mask,
+    position,
+};
+
+use super::{Document, Family, Resolution, outcome, output_path};
+
+pub(super) const HELP: &str = "PODxt commands for the active tab (positions are one-based):
+
+  new podxt tone FILE [NAME]            Create and open a tone
+  new podxt bank|collection FILE       Create and open a bank or collection
+  podxt inspect [selected]             List file entries or inspect the selected tone
+  podxt select BANK:TONE               Select a tone without editing
+  podxt block BLOCK|all                Select a control group or show all
+  podxt controls [--packs MASK]        List controls in the current block, or all blocks
+  podxt edit [--entry BANK:TONE] EDIT  Apply one edit option from podxt edit --help
+  podxt swap-settings [--confirm]     Capture settings, then exchange them with the buffer
+  podxt file-actions                   List available document actions
+  podxt revert --confirm | --cancel   Restore the last saved file state
+  podxt entry                          List available actions for the selected entry
+  podxt duplicate | remove --confirm | move POSITION
+  podxt open FILE [--cancel | --discard --confirm | --save-as FILE]
+                                        Replace the active document
+  podxt locker [DIRECTORY]             Open or refresh the offline Tone Locker
+  podxt locker-open INDEX [--cancel | --discard --confirm | --save-as FILE]
+  podxt locker-close
+
+Use save-as FILE, close --save-as FILE, or quit --save-as FILE for a Save Copy.
+";
+
+const INPUT: PodxtCommandInput = PodxtCommandInput::Cli;
+
+struct Draft {
+    source: PathBuf,
+    library: Library,
+    bundle: Option<PodBundleLibrary>,
+    history: PodxtToneHistory,
+    selected: Option<usize>,
+    block: Option<PodxtStageBlock>,
+    locker: Option<Locker>,
+}
+
+struct Locker {
+    directory: PathBuf,
+    files: Vec<PathBuf>,
+}
+
+impl Draft {
+    fn open(path: &Path) -> Result<Self, ToneError> {
+        let (library, bundle) = parse_podxt_draft(read_podxt_file(path)?)?;
+        Ok(Self {
+            source: path.to_owned(),
+            selected: (!library.is_empty()).then_some(0),
+            library,
+            bundle,
+            history: PodxtToneHistory::default(),
+            block: None,
+            locker: None,
+        })
+    }
+
+    fn selected(&self) -> Result<usize, String> {
+        self.selected.ok_or_else(|| "Select a PODxt tone.".into())
+    }
+
+    fn tone(&self) -> Result<&PodTone, String> {
+        self.library
+            .tone(self.selected()?)
+            .ok_or_else(|| "Select a PODxt tone.".into())
+    }
+
+    fn location(&self) -> Option<(usize, usize)> {
+        let index = self.selected?;
+        self.bundle
+            .as_ref()
+            .map_or(Some((0, index)), |bundle| bundle.entry_location(index))
+    }
+
+    fn entry_index(&self, entry: Entry) -> Result<usize, String> {
+        self.bundle
+            .as_ref()
+            .and_then(|bundle| bundle.entry_index(entry.bank, entry.tone))
+            .ok_or_else(|| "BANK:TONE must select an existing bank or collection entry.".into())
+    }
+
+    fn select(&mut self, index: usize, operation: &Operation) {
+        let old = self.location();
+        let changed = self.selected != Some(index);
+        self.selected = Some(index);
+        let new = self.location();
+        let ordinal = |value: Option<usize>| value.and_then(|value| u32::try_from(value).ok());
+        let old_bank = old.map(|(bank, _)| bank);
+        let new_bank = new.map(|(bank, _)| bank);
+        if old_bank != new_bank {
+            operation.podxt_selection(
+                PodxtSelection::FileBank {
+                    old: ordinal(old_bank),
+                    new: ordinal(new_bank),
+                },
+                INPUT,
+                Disposition::Applied,
+            );
+        }
+        operation.podxt_selection(
+            PodxtSelection::FileTone {
+                old: ordinal(old.map(|(_, tone)| tone)),
+                new: ordinal(new.map(|(_, tone)| tone)),
+            },
+            INPUT,
+            if changed {
+                Disposition::Applied
+            } else {
+                Disposition::NoOp
+            },
+        );
+    }
+
+    fn edit(&mut self, args: &[String], operation: &Operation) -> Result<String, String> {
+        let args: Vec<_> = args.iter().map(OsString::from).collect();
+        let options = EditOptions::parse(&args)?;
+        options.require_confirmation()?;
+        let [edit] = options.edits.as_slice() else {
+            return Err("Supply one edit option per line.".into());
+        };
+        let index = match options.entry {
+            Some(entry) => self.entry_index(entry)?,
+            None => self.selected()?,
+        };
+        let tone = self
+            .library
+            .tone(index)
+            .expect("selected tone exists")
+            .clone();
+        let result = self.history.edit(
+            index,
+            &tone,
+            options.packs,
+            |tone| options.apply_edit(tone, edit),
+            |bytes| replace_podxt_draft_tone(&mut self.library, &mut self.bundle, index, bytes),
+        );
+        let changed = result.map_err(|error| error.detail())?;
+        if options.entry.is_some() {
+            self.select(index, operation);
+        }
+        let action = match edit {
+            Edit::Name(_) => Some(PodxtAction::ApplyName),
+            Edit::Metadata(..) => Some(PodxtAction::ApplyMetadata),
+            Edit::ResetEq => Some(PodxtAction::ResetEq),
+            _ => None,
+        };
+        if let Some(action) = action {
+            record(
+                operation,
+                action,
+                if changed {
+                    Disposition::Applied
+                } else {
+                    Disposition::NoOp
+                },
+            );
+        }
+        Ok(if changed {
+            "Edited PODxt tone.\n"
+        } else {
+            "Tone is unchanged.\n"
+        }
+        .into())
+    }
+
+    fn swap(&mut self, flags: &[String], operation: &Operation) -> Result<String, String> {
+        let action = if self.history.swap_buffer.is_some() {
+            if flags != ["--confirm"] {
+                return Err("Exchanging tone settings requires --confirm.".into());
+            }
+            PodxtAction::SwapToneSettings
+        } else {
+            if !flags.is_empty() && flags != ["--confirm"] {
+                return Err("Use podxt swap-settings [--confirm].".into());
+            }
+            PodxtAction::CaptureSwapBuffer
+        };
+        let index = self.selected()?;
+        let tone = self.tone()?.clone();
+        let result = self.history.swap(index, &tone, |bytes| {
+            replace_podxt_draft_tone(&mut self.library, &mut self.bundle, index, bytes)
+        });
+        let (message, disposition) = match result {
+            Ok(PodxtSwap::Captured) => (
+                "Captured settings in the Swap Buffer.\n",
+                Disposition::Applied,
+            ),
+            Ok(PodxtSwap::Exchanged) => ("Swapped tone settings locally.\n", Disposition::Applied),
+            Ok(PodxtSwap::NoChange) => (
+                "This tone already matches the Swap Buffer.\n",
+                Disposition::NoOp,
+            ),
+            Err(error) => {
+                record(operation, action, Disposition::Failed);
+                return Err(error.detail());
+            }
+        };
+        record(operation, action, disposition);
+        Ok(message.into())
+    }
+
+    fn revert(&mut self, operation: &Operation) -> Result<(), ToneError> {
+        revert_podxt_draft(&mut self.library, self.bundle.as_mut())?;
+        if self
+            .selected
+            .is_none_or(|index| index >= self.library.len())
+        {
+            self.selected = (!self.library.is_empty()).then_some(0);
+        }
+        self.history.clear_history();
+        record(
+            operation,
+            PodxtAction::ConfirmFileRevert,
+            Disposition::Applied,
+        );
+        Ok(())
+    }
+
+    fn replace(
+        &mut self,
+        path: &Path,
+        args: &[String],
+        action: PodxtAction,
+        operation: &Operation,
+    ) -> Result<String, String> {
+        let resolution = Resolution::parse(args)?;
+        if let Resolution::Cancel = resolution {
+            record(operation, PodxtAction::CancelOpen, Disposition::Cancelled);
+            return Ok("Open cancelled.\n".into());
+        }
+        if matches!(resolution, Resolution::Report) {
+            let pending = self.pending_changes();
+            if !pending.is_empty() {
+                record(operation, action, Disposition::Blocked);
+                return Err(format!(
+                    "Opening another file requires --save-as FILE, --discard --confirm, or --cancel.\n  {}",
+                    pending.join("\n  ")
+                ));
+            }
+        }
+        let candidate =
+            Draft::open(path).map_err(|error| format!("{}: {}", path.display(), error.detail()))?;
+        match resolution {
+            Resolution::Save(destination) => {
+                let result = self.save(destination);
+                record(operation, PodxtAction::SaveCopyAndOpen, outcome(&result));
+                result?;
+            }
+            Resolution::Discard => {
+                record(operation, PodxtAction::DiscardAndOpen, Disposition::Applied)
+            }
+            _ => {}
+        }
+        // As in the desktop editor, replacing the document clears its entry
+        // history but keeps the Swap Buffer and the selected control block.
+        self.source = candidate.source;
+        self.library = candidate.library;
+        self.bundle = candidate.bundle;
+        self.selected = candidate.selected;
+        self.history.clear_history();
+        record(operation, action, Disposition::Applied);
+        Ok(format!("Opened {:?} in the active tab.\n", self.source))
+    }
+
+    fn entry_command(
+        &mut self,
+        action: PodxtAction,
+        to: Option<usize>,
+        operation: &Operation,
+    ) -> Result<String, String> {
+        let (bank, tone) = self.location().ok_or("Select an entry first.")?;
+        let mut bundle = self
+            .bundle
+            .clone()
+            .ok_or("Entry management requires a bank or collection.")?;
+        let index = match action {
+            PodxtAction::DuplicateEntry => bundle.duplicate_entry(bank, tone),
+            PodxtAction::RemoveEntry => bundle.remove_entry(bank, tone),
+            _ => bundle.move_entry(bank, tone, to.expect("move destination")),
+        }
+        .map_err(|error| error.detail())?;
+        self.library = podxt_bundle_tones(&bundle).map_err(|error| error.detail())?;
+        self.bundle = Some(bundle);
+        self.history.clear_history();
+        self.select(index, operation);
+        record(operation, action, Disposition::Applied);
+        Ok("Updated PODxt library entries.\n".into())
+    }
+
+    fn locker(&mut self, directory: Option<&str>, operation: &Operation) -> Result<String, String> {
+        let directory = directory
+            .map(Path::new)
+            .or_else(|| {
+                self.locker
+                    .as_ref()
+                    .map(|locker| locker.directory.as_path())
+            })
+            .or_else(|| {
+                self.source
+                    .parent()
+                    .filter(|path| !path.as_os_str().is_empty())
+            })
+            .unwrap_or(Path::new("."));
+        let files = list_podxt_files(directory).map_err(|error| error.to_string())?;
+        let mut output = String::new();
+        for (index, path) in files.iter().enumerate() {
+            writeln!(
+                output,
+                "{}\t{:?}",
+                index + 1,
+                path.file_name().expect("listed file name")
+            )
+            .unwrap();
+        }
+        self.locker = Some(Locker {
+            directory: directory.to_owned(),
+            files,
+        });
+        record(operation, PodxtAction::OpenToneLocker, Disposition::Applied);
+        Ok(output)
+    }
+
+    fn extension(&self) -> &'static str {
+        match self.bundle.as_ref().map(PodBundleLibrary::as_bytes) {
+            Some(bytes) if bytes.get(8..12) == Some(b"L6CO") => "l6c",
+            Some(_) => "l6b",
+            None => "l6t",
+        }
+    }
+}
+
+fn record(operation: &Operation, action: PodxtAction, disposition: Disposition) {
+    operation.podxt_command(action, INPUT, disposition);
+}
+
+pub(super) fn open(path: &Path) -> Result<Box<dyn Document>, String> {
+    Draft::open(path)
+        .map(|draft| Box::new(draft) as Box<dyn Document>)
+        .map_err(|error| format!("{}: {}", path.display(), error.detail()))
+}
+
+pub(super) fn create(kind: &str, path: &Path, options: &[String]) -> Result<(), String> {
+    let result = match (kind, options) {
+        ("tone", []) => PodTone::new_podxt_tone("New Tone").and_then(|tone| tone.save_copy(path)),
+        ("tone", [name]) => PodTone::new_podxt_tone(name).and_then(|tone| tone.save_copy(path)),
+        ("bank" | "collection", []) => {
+            new_podxt_bundle(kind == "bank").and_then(|bundle| bundle.save_copy(path))
+        }
+        _ => {
+            return Err("Use new podxt tone FILE [NAME] or new podxt bank|collection FILE.".into());
+        }
+    };
+    result.map_err(|error| error.detail())
+}
+
+impl Document for Draft {
+    fn family(&self) -> Family {
+        Family::Podxt
+    }
+
+    fn source(&self) -> &Path {
+        &self.source
+    }
+
+    fn pending_changes(&self) -> Vec<String> {
+        podxt_pending_file_changes(&self.library, self.bundle.as_ref())
+    }
+
+    fn save(&mut self, destination: Option<&Path>) -> Result<(), String> {
+        let path =
+            destination.ok_or("PODxt files use Save Copy. Supply a new path with save-as FILE.")?;
+        let index = self.selected.unwrap_or(0);
+        save_podxt_draft_copy(&mut self.library, self.bundle.as_mut(), index, path)
+            .map_err(|error| error.detail())?;
+        self.source = path.to_owned();
+        Ok(())
+    }
+
+    fn close_trace(
+        &self,
+        operation: &Operation,
+        resolution: Resolution<'_>,
+        disposition: Disposition,
+    ) {
+        let action = match (self.bundle.is_some(), resolution) {
+            (_, Resolution::Cancel) => PodxtAction::KeepEditingOnClose,
+            (true, Resolution::Save(_)) => PodxtAction::SaveBankAndClose,
+            (false, Resolution::Save(_)) => PodxtAction::SaveToneAndClose,
+            (true, Resolution::Discard) => PodxtAction::DiscardBankOnClose,
+            (false, Resolution::Discard) => PodxtAction::DiscardToneOnClose,
+            (_, Resolution::Report) => return,
+        };
+        record(operation, action, disposition);
+    }
+
+    fn history(&mut self, redo: bool, operation: &Operation) -> Result<Disposition, String> {
+        let result = if let Some(index) = self.selected {
+            let tone = self.tone()?.clone();
+            self.history.step(index, &tone, redo, |bytes| {
+                replace_podxt_draft_tone(&mut self.library, &mut self.bundle, index, bytes)
+            })
+        } else {
+            Ok(false)
+        };
+        let disposition = match &result {
+            Ok(true) => Disposition::Applied,
+            Ok(false) => Disposition::NoOp,
+            Err(_) => Disposition::Failed,
+        };
+        let action = if redo {
+            PodxtAction::RedoFileEdit
+        } else {
+            PodxtAction::UndoFileEdit
+        };
+        record(operation, action, disposition);
+        result.map(|_| disposition).map_err(|error| error.detail())
+    }
+
+    fn recovery(&self) -> (&str, &[u8]) {
+        let bytes = self.bundle.as_ref().map_or_else(
+            || self.library.tone(0).expect("tone document").as_bytes(),
+            PodBundleLibrary::as_bytes,
+        );
+        (self.extension(), bytes)
+    }
+
+    fn command(&mut self, words: &[String], operation: &Operation) -> Result<String, String> {
+        match words {
+            [command] if command == "inspect" => self
+                .bundle
+                .as_ref()
+                .map_or_else(
+                    || describe_tone(self.library.tone(0).expect("tone document")),
+                    describe_bundle,
+                )
+                .map_err(|error| error.detail()),
+            [command, selected] if command == "inspect" && selected == "selected" => {
+                describe_tone(self.tone()?).map_err(|error| error.detail())
+            }
+            [command, selector] if command == "select" => {
+                let index = self.entry_index(Entry::parse(selector)?)?;
+                self.select(index, operation);
+                Ok(format!("Selected PODxt entry {selector}.\n"))
+            }
+            [command, block] if command == "block" => {
+                let new = if block.eq_ignore_ascii_case("all") {
+                    None
+                } else {
+                    Some(PodxtStageBlock::ALL.into_iter()
+                        .find(|candidate| candidate.group().eq_ignore_ascii_case(block))
+                        .ok_or("Choose gate, wah, stomp, amp, compressor, eq, 'volume pedal', mod, delay, reverb or all.")?)
+                };
+                let old = std::mem::replace(&mut self.block, new);
+                operation.podxt_selection(
+                    PodxtSelection::StageBlock { old, new },
+                    INPUT,
+                    if old == new {
+                        Disposition::NoOp
+                    } else {
+                        Disposition::Applied
+                    },
+                );
+                Ok(format!(
+                    "Selected {} controls.\n",
+                    new.map_or("all", PodxtStageBlock::group)
+                ))
+            }
+            [command, args @ ..] if command == "controls" => {
+                let packs = match args {
+                    [] => 0,
+                    [flag, mask] if flag == "--packs" => pack_mask(&OsString::from(mask))?,
+                    _ => return Err("Use podxt controls [--packs MASK].".into()),
+                };
+                describe_controls(self.tone()?, packs, self.block.map(PodxtStageBlock::group))
+                    .map_err(|error| error.detail())
+            }
+            [command, args @ ..] if command == "edit" => self.edit(args, operation),
+            [command, args @ ..] if command == "swap-settings" => self.swap(args, operation),
+            [command] if command == "file-actions" => {
+                record(operation, PodxtAction::FileActions, Disposition::Applied);
+                Ok("File actions: inspect, edit, save-as, swap-settings, undo, redo, revert, open and close.\n".into())
+            }
+            [command, flag] if command == "revert" && flag == "--confirm" => {
+                record(
+                    operation,
+                    PodxtAction::RevertFileEdits,
+                    Disposition::Accepted,
+                );
+                self.revert(operation).map_err(|error| error.detail())?;
+                Ok("Reverted PODxt file edits.\n".into())
+            }
+            [command, flag] if command == "revert" && flag == "--cancel" => {
+                record(
+                    operation,
+                    PodxtAction::CancelFileRevert,
+                    Disposition::Cancelled,
+                );
+                Ok("Revert cancelled.\n".into())
+            }
+            [command, ..] if command == "revert" => {
+                Err("Use podxt revert --confirm or --cancel.".into())
+            }
+            [command] if command == "entry" => {
+                let (bank, _) = self.location().ok_or("Select an entry first.")?;
+                let bundle = self
+                    .bundle
+                    .as_ref()
+                    .ok_or("Entry management requires a bank or collection.")?;
+                let actions = if bundle.membership_editable(bank) {
+                    "duplicate, remove --confirm, move POSITION"
+                } else if bundle.fixed_bank_reorder_editable(bank) {
+                    "move POSITION"
+                } else {
+                    "none"
+                };
+                record(operation, PodxtAction::ManageEntry, Disposition::Applied);
+                Ok(format!("Entry actions: {actions}.\n"))
+            }
+            [command] if command == "duplicate" => {
+                self.entry_command(PodxtAction::DuplicateEntry, None, operation)
+            }
+            [command, flag] if command == "remove" && flag == "--confirm" => {
+                self.entry_command(PodxtAction::RemoveEntry, None, operation)
+            }
+            [command, ..] if command == "remove" => {
+                Err("Removing a collection entry requires --confirm.".into())
+            }
+            [command, target] if command == "move" => {
+                let (_, from) = self.location().ok_or("Select an entry first.")?;
+                let to = position(target)?;
+                if to == from && self.bundle.is_some() {
+                    return Ok("Entry is already at that position.\n".into());
+                }
+                let action = if to < from {
+                    PodxtAction::MoveEntryUp
+                } else {
+                    PodxtAction::MoveEntryDown
+                };
+                self.entry_command(action, Some(to), operation)
+            }
+            [command, path, args @ ..] if command == "open" => self.replace(
+                output_path(path)?,
+                args,
+                PodxtAction::OpenToneFile,
+                operation,
+            ),
+            [command, directory @ ..] if command == "locker" && directory.len() <= 1 => {
+                self.locker(directory.first().map(String::as_str), operation)
+            }
+            [command, index, args @ ..] if command == "locker-open" => {
+                let index = position(index)?;
+                let path = self
+                    .locker
+                    .as_ref()
+                    .and_then(|locker| locker.files.get(index))
+                    .cloned()
+                    .ok_or("Open the Tone Locker and select a listed file.")?;
+                operation.podxt_selection(
+                    PodxtSelection::LockerFile {
+                        old: None,
+                        new: u32::try_from(index).ok(),
+                    },
+                    INPUT,
+                    Disposition::Applied,
+                );
+                self.replace(&path, args, PodxtAction::OpenLockerFile, operation)
+            }
+            [command] if command == "locker-close" => {
+                let disposition = if self.locker.take().is_some() {
+                    Disposition::Applied
+                } else {
+                    Disposition::NoOp
+                };
+                record(operation, PodxtAction::CloseToneLocker, disposition);
+                Ok("Tone Locker closed.\n".into())
+            }
+            _ => Err("Invalid PODxt session command. Enter help for the command list.".into()),
+        }
+    }
+}
