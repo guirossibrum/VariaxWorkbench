@@ -1,7 +1,9 @@
+mod hd500x;
 mod podxt;
 mod variax;
 
 use std::{
+    borrow::Cow,
     collections::BTreeMap,
     ffi::OsString,
     fmt::Write as _,
@@ -24,7 +26,7 @@ Paths are relative to the working directory. Use single quotes around Windows pa
   new FAMILY KIND FILE [OPTIONS]        Create and open a new file
   tab [ID]                              List tabs or select one
   save --confirm                        Save an active Variax tab to its source
-  save-as FILE                          Save to a new path and adopt it
+  save-as FILE                          Save to a new path
   undo | redo                           Use the active tab's history
   close [--cancel | --discard --confirm | --save --confirm | --save-as FILE]
   quit  [--cancel | --discard --confirm | --save --confirm | --save-as FILE]
@@ -33,7 +35,7 @@ Paths are relative to the working directory. Use single quotes around Windows pa
 Close affects the active tab. Quit checks every tab. With pending changes,
 use the listed evidence to decide how to save or explicitly discard them.
 For different decisions per tab, use tab ID and close on each affected tab.
-PODxt uses Save Copy. Quit with --save-as FILE requires exactly one dirty tab.
+PODxt and HD500X use Save Copy. Quit with --save-as FILE requires one dirty tab.
 Dirty EOF is an error and reports the location of private recovery copies.
 ";
 
@@ -42,20 +44,35 @@ trait Document {
     fn source(&self) -> &Path;
     fn pending_changes(&self) -> Vec<String>;
     fn save(&mut self, destination: Option<&Path>) -> Result<(), String>;
+    fn saved_path<'a>(&'a self, _destination: Option<&'a Path>) -> &'a Path {
+        self.source()
+    }
+    fn save_close(
+        &mut self,
+        destination: Option<&Path>,
+        _operation: &Operation,
+    ) -> Result<(), String> {
+        self.save(destination)
+    }
     fn history(&mut self, redo: bool, operation: &Operation) -> Result<Disposition, String>;
     fn close_trace(
-        &self,
+        &mut self,
         _operation: &Operation,
         _resolution: Resolution<'_>,
         _result: Disposition,
     ) {
     }
     fn recovery(&self) -> (&str, &[u8]);
+    fn recovery_files(&self, tab: TabId) -> Vec<(String, Cow<'_, [u8]>)> {
+        let (extension, bytes) = self.recovery();
+        vec![(format!("tab-{tab}.{extension}"), Cow::Borrowed(bytes))]
+    }
     fn command(&mut self, words: &[String], operation: &Operation) -> Result<String, String>;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Family {
+    Hd500x,
     Variax,
     Podxt,
 }
@@ -63,10 +80,11 @@ enum Family {
 impl Family {
     fn find(id: &str) -> Result<Self, String> {
         match id {
+            "hd500x" => Ok(Self::Hd500x),
             "variax" => Ok(Self::Variax),
             "podxt" => Ok(Self::Podxt),
             _ => Err(format!(
-                "Family {id:?} is unavailable in offline sessions. Use variax or podxt."
+                "Family {id:?} is unavailable in offline sessions. Use variax, podxt or hd500x."
             )),
         }
     }
@@ -75,6 +93,7 @@ impl Family {
         match self {
             Self::Variax => "variax",
             Self::Podxt => "podxt",
+            Self::Hd500x => "hd500x",
         }
     }
 
@@ -82,6 +101,7 @@ impl Family {
         match self {
             Self::Variax => Endpoint::Variax,
             Self::Podxt => Endpoint::Podxt,
+            Self::Hd500x => Endpoint::Hd500x,
         }
     }
 
@@ -89,6 +109,7 @@ impl Family {
         match self {
             Self::Variax => variax::open(path),
             Self::Podxt => podxt::open(path),
+            Self::Hd500x => hd500x::open(path),
         }
     }
 
@@ -96,6 +117,7 @@ impl Family {
         match self {
             Self::Variax => variax::create(kind, path, options),
             Self::Podxt => podxt::create(kind, path, options),
+            Self::Hd500x => Err("Open an existing H5EP, H5ES or H5EB file for HD500X.".into()),
         }
     }
 }
@@ -136,7 +158,12 @@ pub(super) fn run(args: &[OsString]) -> Result<(), String> {
 }
 
 fn help() -> String {
-    format!("{HELP}\n{}\n{}", variax::HELP, podxt::HELP)
+    format!(
+        "{HELP}\n{}\n{}\n{}",
+        variax::HELP,
+        podxt::HELP,
+        hd500x::HELP
+    )
 }
 
 type TabId = u64;
@@ -412,7 +439,7 @@ impl Session {
             action,
             outcome(&result),
         );
-        result.map(|()| format!("Saved {:?}\n", document.source()))
+        result.map(|()| format!("Saved {:?}\n", document.saved_path(destination)))
     }
 
     fn history(&mut self, redo: bool, operation: &Operation) -> Result<String, String> {
@@ -475,7 +502,10 @@ impl Session {
             record_shell(operation, ShellAction::CancelClose, Disposition::Cancelled);
             for (id, trace) in &targets {
                 if !self.tabs[id].pending_changes().is_empty() {
-                    self.tabs[id].close_trace(trace, resolution, Disposition::Cancelled);
+                    self.tabs
+                        .get_mut(id)
+                        .expect("close target exists")
+                        .close_trace(trace, resolution, Disposition::Cancelled);
                 }
             }
             return Ok(if all_tabs {
@@ -501,7 +531,7 @@ impl Session {
                         continue;
                     }
                     let document = self.tabs.get_mut(id).expect("close target exists");
-                    let result = document.save(destination);
+                    let result = document.save_close(destination, trace);
                     document.close_trace(trace, resolution, outcome(&result));
                     record_target(trace, *id, ShellAction::SaveClose, outcome(&result));
                     result.map_err(|error| format!("Tab {id}: {error}"))?;
@@ -516,7 +546,10 @@ impl Session {
                 for (id, trace) in &targets {
                     if pending.contains_key(id) {
                         record_target(trace, *id, ShellAction::DiscardClose, Disposition::Applied);
-                        self.tabs[id].close_trace(trace, resolution, Disposition::Applied);
+                        self.tabs
+                            .get_mut(id)
+                            .expect("close target exists")
+                            .close_trace(trace, resolution, Disposition::Applied);
                     }
                 }
             }
@@ -564,14 +597,15 @@ impl Session {
         let mut report = String::new();
         let mut saved = false;
         for id in pending.keys() {
-            let (extension, bytes) = self.tabs[id].recovery();
-            let path = directory.path().join(format!("tab-{id}.{extension}"));
-            match save_new(&path, bytes) {
-                Ok(()) => {
-                    saved = true;
-                    writeln!(report, "Recovered tab {id} to {path:?}").unwrap();
+            for (name, bytes) in self.tabs[id].recovery_files(*id) {
+                let path = directory.path().join(name);
+                match save_new(&path, &bytes) {
+                    Ok(()) => {
+                        saved = true;
+                        writeln!(report, "Recovered tab {id} to {path:?}").unwrap();
+                    }
+                    Err(error) => writeln!(report, "Cannot recover tab {id}: {error}").unwrap(),
                 }
-                Err(error) => writeln!(report, "Cannot recover tab {id}: {error}").unwrap(),
             }
         }
         if saved {

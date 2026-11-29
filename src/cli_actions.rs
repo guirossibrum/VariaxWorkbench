@@ -16,7 +16,6 @@ use crate::rig::{Operation, ProductProfile};
 enum Split {
     OfflineFile,
     PodxtSession,
-    Hd500xSession,
     Shell,
     DeviceReads,
     LiveEdits,
@@ -30,7 +29,6 @@ impl Split {
         match self {
             Self::OfflineFile => "offline-files-and-libraries",
             Self::PodxtSession => "podxt-offline-session-adoption",
-            Self::Hd500xSession => "hd500x-offline-session-adoption",
             Self::Shell => "shell-and-diagnostics",
             Self::DeviceReads => "device-reads",
             Self::LiveEdits => "live-edits",

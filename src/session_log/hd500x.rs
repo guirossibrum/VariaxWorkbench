@@ -60,7 +60,7 @@ pub enum Hd500xSurface {
     CloseDialog,
 }
 
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "field", rename_all = "snake_case")]
 pub enum Hd500xField {
     LibraryEntry,
@@ -96,7 +96,7 @@ pub enum Hd500xField {
     },
 }
 
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Hd500xDefaultGroup {
     Fixed,
@@ -105,7 +105,7 @@ pub enum Hd500xDefaultGroup {
     Reverb,
 }
 
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", content = "catalog_index", rename_all = "snake_case")]
 pub enum Hd500xParameter {
     Type1(u8),
@@ -113,7 +113,7 @@ pub enum Hd500xParameter {
     Numeric(u8),
 }
 
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Hd500xChoices {
     Type8,

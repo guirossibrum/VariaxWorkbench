@@ -1,10 +1,12 @@
-mod controls;
+pub(super) mod controls;
 
 use std::ffi::{OsStr, OsString};
+use std::fmt::Write as _;
 use std::path::Path;
 
 use variax_workbench::{
     cli_actions::WorkbenchCommand as W,
+    hd_editor::PendingChoice,
     pod_preset::{self as hd, HD_EDITOR_OFFLINE_NOTICE, HdEditFile, HdFxSlot, OpaqueH5epPreset},
     rig::{HdEditorFileSummary, HdEditorLibrary, Rejection, Session},
 };
@@ -54,7 +56,10 @@ pub(super) fn run(command: W, args: &[OsString]) -> Result<(), String> {
         (W::HdControls, [input, slot]) => {
             let slot = slot_arg(slot)?;
             let (library, summary) = open(Path::new(input))?;
-            controls::list(preset(&library, summary.index)?, slot);
+            print!(
+                "{}",
+                controls::describe(preset(&library, summary.index)?, slot)
+            );
             Ok(())
         }
         (W::HdExtract, [input, output, setlist, preset]) => {
@@ -97,8 +102,8 @@ pub(super) fn run(command: W, args: &[OsString]) -> Result<(), String> {
             let key = hex_word(key, "control key")?;
             let choice = number(index, "choice index")?;
             let (mut library, summary) = open(Path::new(input))?;
-            let context = controls::ChoiceContext { slot, model, key };
-            controls::apply_choice(&mut library, summary.index, context, kind, choice)?;
+            PendingChoice::parse(&library, summary.index, slot, model, key, kind, choice)?
+                .write(&mut library)?;
             match decision {
                 ChoiceDecision::Preview => {
                     println!("Choice validated. Pass --apply OUTPUT to save a copy.");
@@ -133,27 +138,34 @@ fn open(path: &Path) -> Result<(HdEditorLibrary, HdEditorFileSummary), String> {
 fn inspect(path: &Path) -> Result<(), String> {
     let (library, summary) = open(path)?;
     let file = library.file(summary.index).expect("imported file");
-    println!(
-        "family\tPOD HD Edit\nformat\t{}\nbytes\t{}\nphysical-target\tunknown",
-        summary.kind,
-        file.as_bytes().len()
-    );
-    match file {
-        HdEditFile::H5ep(_) => {
-            let (first, second) = summary.header_words_10_14.expect("H5EP header words");
-            println!("header-words-10-14\t0x{first:08x}\t0x{second:08x}");
-        }
-        HdEditFile::H5es(_) => println!("presets\t{}", hd::H5ES_PRESET_COUNT),
-        HdEditFile::H5eb(_) => println!(
-            "setlists\t{}\npresets-per-setlist\t{}",
-            hd::H5EB_SETLIST_COUNT,
-            hd::H5ES_PRESET_COUNT
-        ),
-    }
+    print!("{}", describe(file));
     Ok(())
 }
 
-fn preset(library: &HdEditorLibrary, entry: usize) -> Result<&OpaqueH5epPreset, String> {
+pub(super) fn describe(file: &HdEditFile) -> String {
+    let mut output = format!(
+        "family\tPOD HD Edit\nformat\t{}\nbytes\t{}\nphysical-target\tunknown\n",
+        file.kind(),
+        file.as_bytes().len()
+    );
+    match file {
+        HdEditFile::H5ep(preset) => {
+            let (first, second) = preset.header_words_10_14();
+            writeln!(output, "header-words-10-14\t0x{first:08x}\t0x{second:08x}").unwrap();
+        }
+        HdEditFile::H5es(_) => writeln!(output, "presets\t{}", hd::H5ES_PRESET_COUNT).unwrap(),
+        HdEditFile::H5eb(_) => writeln!(
+            output,
+            "setlists\t{}\npresets-per-setlist\t{}",
+            hd::H5EB_SETLIST_COUNT,
+            hd::H5ES_PRESET_COUNT
+        )
+        .unwrap(),
+    }
+    output
+}
+
+pub(super) fn preset(library: &HdEditorLibrary, entry: usize) -> Result<&OpaqueH5epPreset, String> {
     match library.file(entry) {
         Some(HdEditFile::H5ep(preset)) => Ok(preset),
         _ => Err("This action requires a standalone H5EP preset. Extract a child from a setlist or bundle first.".into()),
@@ -177,26 +189,26 @@ fn save(library: &HdEditorLibrary, entry: usize, output: &Path) -> Result<(), St
     Ok(())
 }
 
-fn rejection(error: Rejection) -> String {
+pub(super) fn rejection(error: Rejection) -> String {
     match error {
         Rejection::Format { detail } => detail,
         other => format!("{other:?}"),
     }
 }
 
-fn number<T: std::str::FromStr>(arg: &OsStr, name: &str) -> Result<T, String> {
+pub(super) fn number<T: std::str::FromStr>(arg: &OsStr, name: &str) -> Result<T, String> {
     arg.to_str()
         .and_then(|value| value.parse().ok())
         .ok_or_else(|| format!("Invalid {name}: {arg:?}"))
 }
 
-fn hex_word(arg: &OsStr, name: &str) -> Result<u32, String> {
+pub(super) fn hex_word(arg: &OsStr, name: &str) -> Result<u32, String> {
     arg.to_str()
         .and_then(|value| value.strip_prefix("0x"))
         .and_then(|value| u32::from_str_radix(value, 16).ok())
         .ok_or_else(|| format!("Invalid {name}: {arg:?}. Use 0x-prefixed hexadecimal."))
 }
 
-fn slot_arg(arg: &OsStr) -> Result<HdFxSlot, String> {
+pub(super) fn slot_arg(arg: &OsStr) -> Result<HdFxSlot, String> {
     HdFxSlot::new(number(arg, "FX slot")?).map_err(|error| error.detail())
 }

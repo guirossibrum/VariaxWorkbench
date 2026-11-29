@@ -152,8 +152,8 @@ Each invocation opens the input and validates it afresh. Every output path
 must be new. Pass `--cancel` alone after any subcommand to cancel before
 opening the input.
 
-[HD500X offline session adoption](#hd500x-offline-session-adoption) tracks
-the remaining stateful editor workflows.
+Use an [HD500X offline session](#hd500x-offline-session-adoption) to keep
+a library, working drafts and staged choices open across commands.
 
 #### PODxt Live files and libraries (#345)
 
@@ -235,9 +235,10 @@ For Quit, those saves run in tab order and a failure keeps every tab open,
 including earlier tabs whose saves succeeded. `close --save-as FILE` saves
 the active tab to a new path before closing. `quit --save-as FILE` saves a
 sole dirty tab to a new path and closes the session. With multiple dirty
-tabs, select each tab and use `save-as FILE` before retrying Quit. Save As
-adopts the new path. Variax Save As appends the extension when needed, and
-in-place Save shares the Variax editor's protected-path and external-change checks.
+tabs, select each tab and use `save-as FILE` before retrying Quit. Variax and
+PODxt Save As adopt the new path. Variax Save As appends the extension when
+needed, and in-place Save shares the editor's protected-path and
+external-change checks. HD500X uses the copy policy described below.
 
 A rejected command reports its line and the session accepts later commands,
 so a script can resolve a refusal. The invocation exits unsuccessfully if
@@ -293,11 +294,47 @@ Live Tone Locker and working-buffer drafts are tracked under [Live edits](#live-
 
 ### HD500X offline session adoption
 
-Proposed child of #351. Adopt the shared session with multiple staged
-choices, dirty library entries and their close decisions, and retained
-editor state. Track these rows on
-[#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316) until the
-child is filed.
+[#357](https://github.com/guirossibrum/VariaxWorkbench/issues/357) adds
+HD500X tabs using the desktop editor's offline library and pending-change
+evidence. `open hd500x FILE` accepts H5EP, H5ES and H5EB. `hd500x extract
+SETLIST PRESET` adds a standalone child entry and selects it. Use
+`hd500x entry INDEX` and `hd500x slot SLOT` to select an entry and effect
+slot. All HD500X indices are zero-based. `hd500x inspect` lists entries,
+dirty markers, staged choices, and the active menu and reverb defaults panel.
+
+This script uses a preset with model `0x020a001e` in slot 4.
+
+```text
+open hd500x example.5xe
+hd500x slot 4
+hd500x controls
+hd500x choice stage 11 0x020a001e 0x3f100002 1
+hd500x choice stage 12 0x020a001e 0x3f100004 1
+hd500x choice apply 11 0x020a001e 0x3f100002
+hd500x choice discard 12 0x020a001e 0x3f100004 --confirm
+close --save-as example-edited.5xe
+quit
+```
+
+`hd500x edit` takes the same edit forms as the one-shot command, acting on
+the selected slot. Staged choices can coexist and are resolved individually.
+Selecting a different slot or reselecting a library entry clears its staged
+choices, as in the desktop editor. Switching tabs preserves each tab's state.
+Use `hd500x menu` and `hd500x panel reverb-defaults on|off` to control the
+active menu and reverb defaults panel. The HD500X editor has no Undo or Redo,
+so those session commands report that there is nothing to undo or redo.
+
+An HD500X save always creates a new file. `save-as FILE` writes the selected
+entry's current bytes and updates that entry's saved baseline. `close --save-as
+FILE` saves the pending entry before closing, even when another entry is
+selected. `quit --save-as FILE` does the same when this is the only dirty tab.
+Resolve staged choices first. If several entries are dirty, select
+and save each with `save-as FILE`, then retry Close or Quit. Use `--cancel`
+to keep editing or `--discard --confirm` to discard unsaved work. On dirty
+EOF, the recovery directory contains a copy for each pending entry and a
+`.session` script for each entry with staged choices. From that directory,
+feed the script to the session to reopen the copy and stage the choices again.
+Add further commands to apply or discard the stages and save the result.
 
 ### Shell and diagnostics
 

@@ -60,6 +60,8 @@ pub mod dsp;
 pub mod factory_comparison;
 pub mod factory_reference;
 mod families;
+#[doc(hidden)]
+pub use families::hd500x::document as hd_editor;
 pub mod firmware;
 pub mod firmware_notice;
 pub mod hardware_gates;

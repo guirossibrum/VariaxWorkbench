@@ -398,7 +398,7 @@ impl Document for Draft {
     }
 
     fn close_trace(
-        &self,
+        &mut self,
         operation: &Operation,
         resolution: Resolution<'_>,
         disposition: Disposition,
