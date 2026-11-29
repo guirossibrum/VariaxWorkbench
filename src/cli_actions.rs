@@ -80,10 +80,6 @@ const fn workbench(command: WorkbenchCommand) -> Coverage {
     Coverage::Implemented(Command::Workbench(command))
 }
 
-const fn legacy(command: LegacyCommand) -> Coverage {
-    Coverage::Implemented(Command::Legacy(command))
-}
-
 /// Render the coverage inventory using the same command specifications as help.
 pub fn inventory_markdown() -> String {
     let mut output = String::from(concat!(

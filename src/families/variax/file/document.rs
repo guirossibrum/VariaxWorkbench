@@ -11,7 +11,7 @@ use std::{
     sync::Arc,
 };
 
-pub use crate::shared::document::save_new;
+pub use crate::shared::document::{save_new, save_new_from};
 
 mod transfers;
 pub use transfers::SlotBuffer;
@@ -75,8 +75,7 @@ pub struct EditorDocument {
 
 impl EditorDocument {
     pub fn open(path: &Path) -> Result<Self, String> {
-        let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        Self::from_file_bytes(bytes, path)
+        Self::from_file_bytes(read_variax_file(path)?, path)
     }
 
     pub fn from_file_bytes(bytes: Vec<u8>, path: &Path) -> Result<Self, String> {
@@ -174,8 +173,32 @@ impl EditorDocument {
     pub fn as_bytes(&self) -> &[u8] {
         self.state.bytes()
     }
+    pub fn bundle(&self) -> Option<&BundleFile> {
+        self.state
+            .bundle
+            .as_ref()
+            .map(|bundle| bundle.file.as_ref())
+    }
+
     pub fn banks(&self) -> Option<&[Bank]> {
-        self.state.bundle.as_ref().map(|b| b.file.banks())
+        self.bundle().map(BundleFile::banks)
+    }
+
+    /// Select a bank or folder, including a collection folder with no models.
+    pub fn select_bank(&mut self, bank: usize) -> Result<(), String> {
+        let bank_entry = self
+            .banks()
+            .and_then(|banks| banks.get(bank))
+            .ok_or("bank selection is out of range")?;
+        if !bank_entry.presets().is_empty() {
+            return self.select(bank, 0);
+        }
+        self.end_gesture();
+        let bundle = self.state.bundle.as_mut().expect("selected bundle");
+        bundle.bank = bank;
+        bundle.preset = 0;
+        self.state.preset = None;
+        Ok(())
     }
     pub fn selection(&self) -> Option<(usize, usize)> {
         self.selected_preset()?;
@@ -228,6 +251,12 @@ impl EditorDocument {
     pub fn validate_slot_replacement(&self, replacement: &PresetFile) -> Result<(), String> {
         self.selected_slot_model()?;
         validate_slot_model(replacement)
+    }
+
+    pub fn read_slot_replacement(&self, path: &Path) -> Result<PresetFile, String> {
+        let replacement = PresetFile::parse(read_variax_file(path)?)?;
+        self.validate_slot_replacement(&replacement)?;
+        Ok(replacement)
     }
 
     /// Replace the selected model in one undo step, retaining the source bytes.
@@ -557,6 +586,27 @@ impl EditorDocument {
             self.redo.clear();
         }
     }
+}
+
+/// Workbench's offline open limit for Variax models, banks and collections.
+pub const FILE_BYTES_CEILING: u64 = 16_777_216;
+
+fn read_variax_file(path: &Path) -> Result<Vec<u8>, String> {
+    let with_path = |error: std::io::Error| format!("{}: {error}", path.display());
+    let facts = crate::path_facts(path).map_err(with_path)?;
+    if !facts.regular_file {
+        return Err("Choose a regular preset, bank, or collection file.".into());
+    }
+    let too_large = "File exceeds the offline open size limit.";
+    if facts.len > FILE_BYTES_CEILING {
+        return Err(too_large.into());
+    }
+    crate::shared::file::read_bounded_file(
+        crate::open_regular_file(path).map_err(with_path)?,
+        FILE_BYTES_CEILING,
+        too_large,
+    )
+    .map_err(|error| error.detail())
 }
 
 fn validate_slot_model(model: &PresetFile) -> Result<(), String> {

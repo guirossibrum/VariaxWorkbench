@@ -7,6 +7,8 @@ pub enum Section {
     Device,
     Diagnostics,
     RigCheck,
+    File,
+    Variax,
     LegacyFiles,
     LegacyAnalysis,
     LegacyHardware,
@@ -59,6 +61,12 @@ command_specs! { WorkbenchCommand {
     Coverage => ["coverage"], "", "Print the CLI action coverage inventory as Markdown", Workbench;
     PresetInspect => ["preset", "inspect"], "FILE", "Show an offline preset's family, name and metadata", Preset;
     PresetRename => ["preset", "rename"], "INPUT OUTPUT NAME", "Save a renamed preset copy to a new file", Preset;
+    FileCopy => ["file", "copy"], "INPUT (OUTPUT | --cancel)", "Atomically copy a regular file to a new path", File;
+    VariaxInspect => ["variax", "inspect"], "INPUT [--slot BANK SLOT]", "Inspect a Variax model, bank or collection", Variax;
+    VariaxExtract => ["variax", "extract"], "INPUT BANK SLOT (OUTPUT | --cancel)", "Save a selected bank or collection model to a new file", Variax;
+    VariaxReplace => ["variax", "replace"], "INPUT BANK SLOT MODEL (OUTPUT --confirm | --cancel)", "Replace a model slot in a new copy of a bank or collection", Variax;
+    VariaxEdit => ["variax", "edit"], "INPUT [--slot BANK SLOT] [EDIT...] (--output FILE | --save --confirm | --cancel)", "Edit a Variax document and save the requested result", Variax;
+    VariaxNew => ["variax", "new"], "model|bank|collection (OUTPUT | --cancel) [--author AUTHOR]", "Create a default Workbench model, bank or collection", Variax;
     DeviceCapabilities => ["device", "capabilities"], "[FAMILY]", "List declared models, firmware and capabilities offline", Device;
     LogDefaultLevel => ["diagnostics", "log-default-level"], "", "Print this build's default session log level", Diagnostics;
     RigCheckPractice => ["rig-check", "practice"], "NEW_REPORT.txt", "Run the interactive simulation and save its report", RigCheck;
@@ -75,7 +83,7 @@ command_specs! { LegacyCommand {
     Rename => ["rename"], "INPUT OUTPUT NAME", "", LegacyFiles;
     Set => ["set"], "INPUT OUTPUT SLOT_HEX PARAM_HEX int|float VALUE", "", LegacyFiles;
     ExtractPreset => ["extract-preset"], "BANK OUTPUT BANK_INDEX PRESET_INDEX", "", LegacyFiles;
-    ReplacePreset => ["replace-preset"], "BANK PRESET NEW_BANK BANK_INDEX PRESET_INDEX", "", LegacyFiles;
+    ReplacePreset => ["replace-preset"], "BANK PRESET NEW_BANK BANK_INDEX PRESET_INDEX --confirm", "", LegacyFiles;
     RenderPreset => ["render-preset"], "INPUT.vwm MODELS.tsv NEW.packed [muted]", "", LegacyFiles;
     MathProfile => ["math-profile"], "", "", LegacyAnalysis;
     AudioCapabilities => ["audio-capabilities"], "", "", LegacyAnalysis;

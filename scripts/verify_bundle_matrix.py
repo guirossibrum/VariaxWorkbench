@@ -69,7 +69,7 @@ def main():
             assert run([*rust, 'inspect-bundle', enriched]) == expected
             assert run([*java, helper, 'inspect', enriched]) == expected
             output = temporary / f'{fixed}.edited'
-            run([*rust, 'replace-preset', enriched, replacement, output, 2, 1])
+            run([*rust, 'replace-preset', enriched, replacement, output, 2, 1, '--confirm'])
             assert enriched.read_bytes() == before
             edited = run([*rust, 'inspect-bundle', output])
             assert edited == expected.replace('Preset 2:1', 'Resized 🎸')

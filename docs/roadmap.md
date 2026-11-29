@@ -10,6 +10,8 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 - [ ] [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316) tracks the remaining CLI parity work. See the [generated inventory instructions and proposed implementation splits](cli-coverage.md) for pending actions and capabilities.
 - [ ] Real Rig Check CLI runs and continuation remain under [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316). See [Rig Check real continuation](cli-coverage.md#rig-check-real-continuation).
 
+- [ ] [#344](https://github.com/guirossibrum/VariaxWorkbench/issues/344) tracks pending Variax document-session history and clipboard actions, tuning and pickup workflows, and library import and export until their follow-up issues are filed. [Variax CLI coverage](cli-coverage.md#offline-files-and-libraries).
+
 - [ ] Spider V30 tab [#311](https://github.com/guirossibrum/VariaxWorkbench/issues/311). The [offline audit and integration plan](research/spider-v30-tab-plan.md) document desktop discovery, the first identity exchange, shared preset resources and the feature gaps. The librarian command trace covers read, select and store. The [preset format checkpoint](research/spider-v30-preset-format.md) traces the desktop binary and JSON formats. Authentic V30 current and numbered payloads, saved-file parity, full editor field-to-wire mappings, physical endpoint binding and owner verification remain open.
 
 - [ ] [#321](https://github.com/guirossibrum/VariaxWorkbench/issues/321) still needs an asynchronous Device Check stage lifecycle and native owner verification of periodic discovery and Variax Follow close and Quit. The trigger for the Build 565 native popup is unconfirmed.
