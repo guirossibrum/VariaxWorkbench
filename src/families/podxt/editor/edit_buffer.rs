@@ -55,17 +55,17 @@ impl PodxtEditor {
         let popup = ui.menu_button("Edit Buffer", |ui| {
             for command in Command::ALL {
                 let sends = command.sends(&self.edit_buffer.swap);
-                let available = self.live.can_exchange_patch() && !self.edit_buffer.pending();
-                let response = ui
-                    .add_enabled(
-                        available && (!sends || patch::send_admission().is_ok()),
-                        egui::Button::new(command.label()),
-                    )
-                    .on_disabled_hover_text(if sends && patch::send_admission().is_err() {
-                        patch::SEND_LOCK_REASON
-                    } else {
-                        "Wait for the PODxt Live to be ready."
-                    });
+                let status = if matches!(command, Command::Swap(patch::SwapAction::Paste)) && !sends
+                {
+                    MenuCommand::Unavailable(EMPTY_SWAP_BUFFER)
+                } else if sends && let Err(reason) = patch::send_admission() {
+                    MenuCommand::Unavailable(reason)
+                } else if !self.live.can_exchange_patch() || self.edit_buffer.pending() {
+                    MenuCommand::Unavailable("Wait for the PODxt Live to be ready.")
+                } else {
+                    MenuCommand::Available
+                };
+                let response = status.show(ui, command.label());
                 if let Some(log) = response.podxt_command(command.action()) {
                     if let Err(error) = self.begin_edit_buffer(command, ui.ctx(), &log) {
                         self.edit_buffer_error(error);

@@ -126,7 +126,6 @@ fn session_help_and_inventory_cover_close_and_family_actions() {
         "variax live-edit --cancel",
         "podxt swap-settings [--confirm]",
         "podxt locker-open INDEX",
-        "new podxt practice FILE",
         "podxt locker-preview-drop",
         "variax return-library",
         "variax open-backup BACKUP",
@@ -176,8 +175,6 @@ fn session_help_and_inventory_cover_close_and_family_actions() {
         "PodxtAction::ManageEntry",
         "PodxtAction::OpenToneLocker",
         "PodxtAction::CloseToneLocker",
-        "PodxtAction::PracticeAmpAndEffects",
-        "PodxtAction::PracticeStompboxCollection",
         "PodxtAction::EditPlayingCopy",
         "PodxtAction::ExportDeviceList",
         "PodxtDropDirection::DeviceToFiles",
@@ -773,29 +770,11 @@ fn podxt_live_session_dispatches_local_staging_and_discard_offline() {
 }
 
 #[test]
-fn podxt_practice_documents_reuse_the_desktop_examples_and_refuse_collisions() {
-    use variax_workbench::pod_preset::PracticeTone;
-
+fn podxt_practice_documents_are_no_longer_available() {
     let fixture = Fixture::new();
-    success(fixture.script(
-        "new podxt practice practice.l6t amp-effects\n\
-         new podxt practice stomp.l6c stompbox-collection\n\
-         quit\n",
-    ));
-    assert_eq!(
-        fs::read(fixture.path("practice.l6t")).unwrap(),
-        PracticeTone::AmpAndEffects.bytes()
-    );
-    assert_eq!(
-        fs::read(fixture.path("stomp.l6c")).unwrap(),
-        PracticeTone::StompboxCollection.bytes()
-    );
-    let failed = fixture.script("new podxt practice practice.l6t stompbox-collection\n");
+    let failed = fixture.script("new podxt practice practice.l6t amp-effects\n");
     assert!(!failed.status.success());
-    assert_eq!(
-        fs::read(fixture.path("practice.l6t")).unwrap(),
-        PracticeTone::AmpAndEffects.bytes()
-    );
+    assert!(!fixture.path("practice.l6t").exists());
 }
 
 fn captured_podxt(fixture: &Fixture, list_playing_tone: bool) {

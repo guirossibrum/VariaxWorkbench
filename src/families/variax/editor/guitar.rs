@@ -46,9 +46,9 @@ pub(in crate::editor) fn milestones(ui: &mut egui::Ui) {
     ui.label(
         "Open the PODxt Live tab. Bank Down and Bank Up move through the loaded banks, \
          then A, B, C, and D choose a channel. Amp, Stomp, Mod, and Delay open that block. \
-         On/Bypass changes only the stored flag for the block you selected. Practice loads \
-         Amp and Effects Tone or Stompbox Collection. Load tone or bank… opens your files. \
-         Save As… writes a new file and leaves the original alone. Revert tells you what \
+         On/Bypass changes only the stored flag for the block you selected. \
+         Load tone or bank… opens your files. Save As… writes a new file and leaves the \
+         original alone. Revert tells you what \
          it will put back before you discard it. Fetch from PODxt Live, Send current bank, \
          and Send all banks stay off.",
     );

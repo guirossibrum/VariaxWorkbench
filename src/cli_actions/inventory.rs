@@ -245,12 +245,9 @@ gui_inventory! {
       workbench(W::PodxtRecallComparison) => [ToggleRecallComparison,];
       workbench(W::PodxtStorePreview) => [ToggleStoreConfirmation,];
       workbench(W::PodxtBackupList) => [ToggleLockerBank,];
-      workbench(W::PodxtPractice) => [OpenPracticeChoices,];
       workbench(W::PodxtStoreDestinations) => [OpenStoreBankChoices, OpenStoreSlotChoices,];
       workbench(W::Session) => [StartLockerFileDrag, StartLockerDeviceDrag,];
       workbench(W::Session) => [
-        PracticeAmpAndEffects,
-        PracticeStompboxCollection,
         EditPlayingCopy,
         BackToPlayingTone,
         ViewChannelCopy,

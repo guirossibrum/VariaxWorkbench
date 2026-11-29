@@ -9,13 +9,19 @@ mod live_panel;
 #[cfg(feature = "usb")]
 mod patch_transfer;
 use diagnostics::{PodxtAction, PodxtClick};
+use variax_workbench::ui::controls::MenuCommand;
+
 mod locker;
 mod parameter_panel;
 mod stage;
 use parameter_panel::ParameterPanel;
 
 #[cfg(test)]
+mod test_fixtures;
+#[cfg(test)]
 pub(super) mod tests;
+
+const EMPTY_SWAP_BUFFER: &str = "The swap buffer is empty.";
 
 #[derive(Clone, Copy)]
 enum PodMembershipAction {
@@ -69,9 +75,8 @@ fn rejection_text(rejection: &Rejection) -> String {
     }
 }
 
-use pod_preset::PracticeTone;
 #[cfg(test)]
-use pod_preset::{sample_amp_effects_tone, sample_pod_bundle, sample_stomp_model_tone};
+use test_fixtures::{sample_amp_effects_tone, sample_pod_bundle, sample_stomp_model_tone};
 
 #[cfg(test)]
 fn sample_drive_pod_tone() -> Vec<u8> {
@@ -164,10 +169,6 @@ pub(super) struct PodxtEditor {
     pod_cab_combo: Option<Rect>,
     #[cfg(test)]
     pod_cab_options: HashMap<u32, Rect>,
-    #[cfg(test)]
-    pod_practice_combo: Option<Rect>,
-    #[cfg(test)]
-    pod_practice_options: HashMap<PracticeTone, Rect>,
     #[cfg(test)]
     pod_drive_slider: Option<Rect>,
     #[cfg(test)]
@@ -279,10 +280,6 @@ impl PodxtEditor {
             pod_cab_combo: None,
             #[cfg(test)]
             pod_cab_options: HashMap::new(),
-            #[cfg(test)]
-            pod_practice_combo: None,
-            #[cfg(test)]
-            pod_practice_options: HashMap::new(),
             #[cfg(test)]
             pod_drive_slider: None,
             #[cfg(test)]
@@ -980,8 +977,6 @@ impl PodxtEditor {
             self.pod_rows.clear();
             self.pod_cab_combo = None;
             self.pod_cab_options.clear();
-            self.pod_practice_combo = None;
-            self.pod_practice_options.clear();
             self.pod_drive_slider = None;
             self.pod_stomp_sliders.clear();
             self.pod_whammy_knob_sliders.clear();
@@ -1047,9 +1042,6 @@ impl PodxtEditor {
                 ui.horizontal(|ui| {
                     if self.pod_button(ui, "load-pod", "Load tone or bank…") {
                         self.load_pod_tone(services);
-                    }
-                    if let Some((sample, _log)) = self.practice_tone_menu(ui) {
-                        self.import_pod_document(sample.bytes());
                     }
                     if self.pod_button(ui, "apply-pod-name", "Apply name") {
                         self.apply_pod_name();
@@ -2933,37 +2925,6 @@ impl PodxtEditor {
         #[cfg(not(test))]
         let _ = id;
         response
-    }
-
-    fn practice_tone_menu(
-        &mut self,
-        ui: &mut egui::Ui,
-    ) -> Option<(PracticeTone, diagnostics::CommandLog)> {
-        let mut chosen = None;
-        #[cfg(test)]
-        let mut option_rects = Vec::new();
-        let combo = egui::ComboBox::from_id_salt("pod-practice")
-            .selected_text("Practice")
-            .show_ui(ui, |ui| {
-                for sample in PracticeTone::ALL {
-                    let response = ui.selectable_label(false, sample.label());
-                    if let Some(log) = response.podxt_command(match sample {
-                        PracticeTone::AmpAndEffects => PodxtAction::PracticeAmpAndEffects,
-                        PracticeTone::StompboxCollection => PodxtAction::PracticeStompboxCollection,
-                    }) {
-                        chosen = Some((sample, log));
-                    }
-                    #[cfg(test)]
-                    option_rects.push((sample, response.rect));
-                }
-            });
-        #[cfg(test)]
-        {
-            self.pod_practice_combo = Some(combo.response.rect);
-            self.pod_practice_options.extend(option_rects);
-        }
-        diagnostics::popup_open(&combo, PodxtAction::OpenPracticeChoices);
-        chosen
     }
 
     fn pod_button_enabled(

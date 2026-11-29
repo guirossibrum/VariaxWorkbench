@@ -378,12 +378,8 @@ fn volume_pedal_edits_the_file_value_and_reserved_p5_rows_are_unavailable() {
 }
 
 #[test]
-fn podxt_practice_and_global_popups_have_offline_views() {
-    let practice = success(cli(["practice"]));
-    assert_eq!(
-        practice,
-        "amp-effects\tAmp and Effects Tone\nstompbox-collection\tStompbox Collection\n"
-    );
+fn podxt_global_popups_have_offline_views() {
+    assert!(!cli(["practice"]).status.success());
     let globals = success(cli(["global-settings"]));
     assert!(globals.contains("18\tUI mode"));
     assert_eq!(

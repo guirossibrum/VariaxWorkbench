@@ -563,11 +563,7 @@ impl Session {
         let operation = operation.child(family.endpoint());
         let result = (|| {
             if let Some((kind, options)) = new {
-                let result = family.create(kind, path, options);
-                if family == Family::Podxt {
-                    podxt::trace_create(kind, options, &operation, outcome(&result));
-                }
-                result?;
+                family.create(kind, path, options)?;
             }
             let document = family.open(path)?;
             self.last_id += 1;

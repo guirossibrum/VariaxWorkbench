@@ -5,6 +5,28 @@ use eframe::egui::{self, RichText, Sense, Widget};
 use super::interaction::{ValueChange, ValueOutput, button_input};
 use super::theme::{self, AMBER, DIM, LINE, MUTED, TEXT};
 
+/// Availability and hover text for a menu command. Callers retain typed input
+/// handling through the returned response.
+pub enum MenuCommand<'a> {
+    Available,
+    AvailableWithHint(&'a str),
+    Unavailable(&'a str),
+}
+
+impl MenuCommand<'_> {
+    pub fn show(self, ui: &mut egui::Ui, label: &str) -> egui::Response {
+        let response = ui.add_enabled(
+            !matches!(self, Self::Unavailable(_)),
+            egui::Button::new(label),
+        );
+        match self {
+            Self::Available => response,
+            Self::AvailableWithHint(hint) => response.on_hover_text(hint),
+            Self::Unavailable(reason) => response.on_disabled_hover_text(reason),
+        }
+    }
+}
+
 /// LED plus the words On or Off. Colour is not the only signal.
 pub struct Switch<'a> {
     on: &'a mut bool,

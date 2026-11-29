@@ -10,6 +10,8 @@ Detailed evidence and limitations: [body interpolation](body-definitions.md),
 
 ## Verified and passing
 
+- [x] [#414](https://github.com/guirossibrum/VariaxWorkbench/issues/414) dims PODxt targeted Get and Save Amp Setup at the menu with their #395 admission reasons, dims Paste Swap Buffer when empty, and labels Send and Save FX Setup as Tone Locker staging. PODxt Practice was removed from the editor and CLI by the owner decision. Synthetic tones and collections remain test fixtures. Two headless editor tests cover the hover reasons, local Tone Locker staging and empty Swap Buffer. Offline CLI checks reject the removed commands.
+
 - [x] [#206](https://github.com/guirossibrum/VariaxWorkbench/issues/206) matches Workbench 1.75 String Volume Setup on fake transports. Tests exercise ordered slider initialization and gestures, Cancel, OK, Piezo bypass cleanup, timeout and closed switches. The ordinary CLI shares the editor transaction. The owner test keeps the separate RAM evidence procedure. [Protocol and exposed controls](variax-string-levels.md).
 
 - [x] [#392](https://github.com/guirossibrum/VariaxWorkbench/issues/392) matches the four linked Variax panel choices and electric Model/Tone message framing offline. Tests cover local panel selection, one wrapped message per gesture, isolated working-tone byte updates, replacement attachment refusal and the closed switch. [Original trace and owner card](podxt-linked-variax-test-card.md).
@@ -771,7 +773,7 @@ PRs #167–#172 were merged on 2026-11-22 by owner override, after local merge-r
 
 - [x] Unsaved offline recording takes are protected on quit alongside guitar/POD edits. Cancelled or failed saves retain audio; native-clock takes can be explicitly saved as exact-clock AIFF, kept or discarded. See [recording files](recording.md) — [#72](https://github.com/guirossibrum/VariaxWorkbench/issues/72).
 
-- [x] Offline PODxt Live Practice menu in the working tree: **Amp and Effects Tone** supports Amp Drive, Stomp Drive, and Delay and Mod model changes. Delay and Mod model selectors appear only when the tone meets the same checks used by Apply. **Two headless GUI tests** cover editing, saving and reopening both practice documents through the app. The collection test also covers a tone with no Delay or Mod slot.
+- [x] Historical PODxt Live Practice menu, removed in [#414](https://github.com/guirossibrum/VariaxWorkbench/issues/414): **Amp and Effects Tone** supports Amp Drive, Stomp Drive, and Delay and Mod model changes. Delay and Mod model selectors appear only when the tone meets the same checks used by Apply. **Two headless GUI tests** cover editing, saving and reopening both practice documents through the app. The collection test also covers a tone with no Delay or Mod slot.
 
 - [x] PODxt Live 3.01 factory channels reconstructed offline from firmware region 17 using the original Line 6 Edit decoder and bank writer. Rust reopened **32 banks / 128 tones** and verified all **512 Amp, Stomp, Mod, and Delay model IDs and enabled states**. The reconstructed files stay local and ignored. [Firmware map](firmware-map.md#podxt-live-301-factory-channels)
 

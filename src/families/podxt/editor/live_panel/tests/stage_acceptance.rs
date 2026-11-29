@@ -1736,6 +1736,105 @@ fn normal_live_drive_drag_and_amp_switch_log_one_coalesced_checked_batch() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn file_actions_explain_disabled_transfers_and_label_staging() {
+    use variax_workbench::podxt_patch_transfer as transfer;
+
+    for (action, tooltip, enabled) in [
+        (
+            transfer::Action::Get,
+            transfer::buffer_admission().unwrap_err(),
+            false,
+        ),
+        (
+            transfer::Action::SaveAmp,
+            transfer::flash_admission().unwrap_err(),
+            false,
+        ),
+        (
+            transfer::Action::Send,
+            String::from("Stages the change in Tone Locker without writing to the PODxt Live."),
+            true,
+        ),
+        (
+            transfer::Action::SaveFx,
+            String::from("Stages the change in Tone Locker without writing to the PODxt Live."),
+            true,
+        ),
+    ] {
+        let ctx = egui::Context::default();
+        let playing = valid_dump("Playing tone");
+        let (mut app, _, steps, _) = recall_fixture(&ctx, &playing, &playing);
+        ctx.style_mut(|style| {
+            style.interaction.tooltip_delay = 0.0;
+            style.interaction.show_tooltips_only_when_still = false;
+        });
+        let fx_slot = Location::new(BankKind::FxSetups, 0).unwrap();
+        app.podxt_mut()
+            .live
+            .snapshot
+            .library
+            .insert(fx_slot.address(), valid_dump("Saved FX"));
+        let requests = app.podxt().live.device_requests;
+
+        click_text(&ctx, &mut app, "File actions");
+        assert!(!stage_frame(&ctx, &mut app).contains("Practice"));
+        // Menu activation suppresses tooltips until a later pointer movement.
+        for _ in 0..8 {
+            render_stage(&ctx, &mut app, vec![]);
+        }
+        let frame = render_stage(&ctx, &mut app, vec![]);
+        let pos = visible_text(&frame, action.label()).expect("visible transfer command");
+        render_stage(&ctx, &mut app, vec![egui::Event::PointerMoved(pos)]);
+        rendered(&ctx, &mut app, &[&tooltip]);
+        click_position(&ctx, &mut app, pos);
+        assert_eq!(
+            app.podxt().targeted_transfers.pending(),
+            enabled,
+            "{}",
+            action.label()
+        );
+        if enabled {
+            click_text(&ctx, &mut app, "OK");
+            assert!(!app.podxt().targeted_transfers.pending());
+            assert!(app.podxt().live.locker_dirty());
+        }
+        assert_eq!(app.podxt().live.device_requests, requests);
+        assert!(steps.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn empty_file_swap_buffer_does_not_log_a_paste() {
+    use super::super::super::sample_amp_effects_tone;
+
+    let ctx = egui::Context::default();
+    let playing = valid_dump("Playing tone");
+    let (mut app, _, steps, _) = recall_fixture(&ctx, &playing, &playing);
+    let requests = app.podxt().live.device_requests;
+    let editor = app.podxt_mut();
+    editor.import_pod_document(sample_amp_effects_tone(b"L6PA"));
+    editor.show_file_stage();
+
+    let log = EditorLog::attach(&ctx, &mut app);
+    click_text(&ctx, &mut app, "Tone settings");
+    click_text(&ctx, &mut app, "Paste Swap Buffer");
+    let rows = log.read(&[]);
+    assert!(
+        rows.iter()
+            .any(|row| row["podxt_action"] == "open_tone_settings")
+    );
+    assert!(
+        !rows
+            .iter()
+            .any(|row| row["podxt_action"] == "paste_swap_settings")
+    );
+    assert!(!app.podxt().pod_dirty());
+    assert_eq!(app.podxt().live.device_requests, requests);
+    assert!(steps.lock().unwrap().is_empty());
+}
+
 #[test]
 fn local_swap_buffer_frames_preserve_tone_metadata_and_position_history() {
     use super::super::super::{sample_amp_effects_tone, tests::fixed_pod_banks};

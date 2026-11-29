@@ -83,7 +83,6 @@ command_specs! { WorkbenchCommand {
     VariaxExportHtml => ["variax", "export-html"], "INPUT (OUTPUT.html | --cancel)", "Export a Variax model, bank or collection as an HTML model list", Variax;
     PodxtInspect => ["podxt", "inspect"], "INPUT [BANK:TONE]", "Inspect a tone, bank, collection or selected entry", Podxt;
     PodxtControls => ["podxt", "controls"], "INPUT [BANK:TONE] [--packs MASK] [--block BLOCK]", "List available edit keys, values, ranges and choices", Podxt;
-    PodxtPractice => ["podxt", "practice"], "", "List the desktop Practice samples", Podxt;
     PodxtChannelActions => ["podxt", "channel-actions"], "BACKUP_DIR BANK:TONE", "Show the channel menu for a captured channel", Podxt;
     PodxtLiveDiagnostics => ["podxt", "live-diagnostics"], "[BACKUP_DIR [--controls]]", "Show diagnostic read options or a captured playing tone", Podxt;
     PodxtGlobalSettings => ["podxt", "global-settings"], "[ID=RAW|ID=- ...]", "List global IDs or display supplied PODxt global replies", Podxt;

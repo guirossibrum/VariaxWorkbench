@@ -94,7 +94,7 @@ the existing logging rules.
 | PODxt live panels and Locker | PODxt Live diagnostics, Global settings, Show control values, Playing tone comparison, store confirmation headers and Locker bank headers | Records `PodxtAction::ToggleLiveDiagnostics`, `ToggleGlobalSettings`, `ToggleToneControlValues`, `ToggleRecallComparison`, `ToggleStoreConfirmation` and `ToggleLockerBank`. |
 | Rig Check | Show or Hide technical details in result and summary views | Records `RigCheckControl::TechnicalDetails` with the resulting visibility. |
 | Variax selector popups | Volume taper, model and electrical choices, library bank, preset placement and standard pickup position | Popup opens and selected choices use separate typed actions. See [Variax selector views](#presentation-controls). |
-| PODxt selector popups | Practice, stage parameter choices and Store destination bank and slot | Practice, Stage and Store popup opens and selected choices use separate typed actions. See [PODxt selector views](#presentation-controls). |
+| PODxt selector popups | Stage parameter choices and Store destination bank and slot | Stage and Store popup opens and selected choices use separate typed actions. See [PODxt selector views](#presentation-controls). |
 | PODxt Tone Locker drag sources | Start a file or device entry drag before release resolves the target | Typed file and device drag starts precede the existing `PodxtDropDirection` outcomes. See [explicit Locker copy and move commands](#presentation-controls). |
 | HD500X and Recording | Default and parameter panels, indexed options, slider commits, dialogs, picker and recording actions | The reviewed routes use typed HD500X or Recording actions. See their session log inventories for producer and fixture details. |
 
@@ -193,8 +193,6 @@ track their respective family file workflows.
 These commands run inside `variax-workbench session`.
 
 ```text
-new podxt practice amp.l6t amp-effects
-new podxt practice stomp.l6c stompbox-collection
 podxt playing-copy PODXT_BACKUP
 podxt playing
 podxt channel-view PODXT_BACKUP 1:1
@@ -208,7 +206,7 @@ podxt locker-preview-drop device PODXT_BACKUP 1:2 1:1 staged-slot.bin
 podxt locker-cancel-drop file
 ```
 
-The practice files use the desktop samples. The capture commands require a
+The capture commands require a
 complete verified 299-entry backup. `playing-copy` also requires the
 `current-before.syx` capture in the backup manifest. `playing` inspects that retained snapshot without
 changing the draft. Channel copies edit the captured stored tone and use the
@@ -564,7 +562,6 @@ the panel, menu, selector and drag-start rows in the [#374 audit](#audit-of-cont
 | PODxt Playing tone comparison | `podxt recall-comparison BACKUP_DIR BANK:TONE` compares the verified playing-tone capture and a saved tone channel with the editor's recall comparison. |
 | PODxt Store confirmation and destination selectors | `podxt store-destinations [BANK]` lists banks or slots. `podxt store-preview BACKUP_DIR BANK:TONE` shows the verified original, candidate and confirmation phrase. Add `--playing` to preview the captured playing tone at a tone-channel destination. For staged Sync slots, use `podxt device-locker prepare SLOT|batch` in `session`. These previews only read local data. |
 | PODxt Tone Locker bank headers | `podxt backup-list BACKUP_DIR --bank BANK` lists a captured bank. Use `tones`, `amp-setups` or `fx-setups`, or a one-based bank number. |
-| PODxt Practice selector | `podxt practice` lists the desktop samples and their IDs for `new podxt practice` in `session`. |
 | PODxt Tone Locker file and device drag starts | In `session`, use `podxt locker-copy-file` for a listed file and `podxt locker-save-copy` for a captured device slot. Use `podxt move` for a move within an editable file bank or folder, or `podxt locker-preview-drop file\|device` to compare the candidate at the captured destination. |
 | Rig Check technical details | `rig-check report-show REPORT` includes the result and summary technical lines in the saved report. |
 

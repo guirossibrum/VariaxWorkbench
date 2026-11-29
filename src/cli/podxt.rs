@@ -197,8 +197,7 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
             )
         }
         (
-            W::PodxtPractice
-            | W::PodxtChannelActions
+            W::PodxtChannelActions
             | W::PodxtLiveDiagnostics
             | W::PodxtGlobalSettings
             | W::PodxtRecallComparison

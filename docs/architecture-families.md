@@ -37,7 +37,7 @@ src/
       reference/             factory comparisons and bridge evidence
     podxt/
       file/                  tone and bank parsing, controls, edit transactions, library
-      editor/                tone/bank panel, practice, file and tab lifecycle
+      editor/                tone/bank panel, file and tab lifecycle
       live/                  identity adapter and existing tone operation wrappers
       audio/                 existing PODxt routing policy and evidence
       reference/             model assets and USB firmware evidence
