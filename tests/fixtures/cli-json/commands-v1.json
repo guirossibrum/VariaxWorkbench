@@ -153,6 +153,15 @@
     "schema": 1,
     "status": "ok"
   },
+  "podxt preferences": {
+    "default_author": "",
+    "double_click_opens_editor": true,
+    "error": null,
+    "library_home": null,
+    "schema": 1,
+    "show_help_on_startup": true,
+    "status": "ok"
+  },
   "variax factory-reference": {
     "error": "Could not open Variax factory presets: factory profile requires the exact archived source SHA-256; matching declarations are insufficient",
     "schema": 1,

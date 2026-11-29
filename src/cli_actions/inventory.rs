@@ -45,6 +45,7 @@ const DESKTOP_METADATA: &[(&str, Coverage)] = &[
     ),
     ("Atomic file copy", workbench(W::FileCopy)),
     ("Desktop launcher help", workbench(W::Help)),
+    ("PODxt General preferences", workbench(W::PodxtPreferences)),
     (
         "Desktop launcher compiled log default",
         workbench(W::LogDefaultLevel),
@@ -172,10 +173,8 @@ gui_inventory! {
         HideSyncProgress,
         CloseSyncProgress,
       ];
-      workbench(W::Help) => [
-        Help,
-      ];
       workbench(W::EditorHelp) => [
+        Help,
         EditorHelpMenu,
         EditorHelpTopic,
         EditorHelpOnline,

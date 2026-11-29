@@ -380,6 +380,18 @@ fn podxt_general_preferences_drive_new_tones_and_offline_editor_windows() {
         ""
     );
 
+    ok(&mut cli(
+        root,
+        &["variax", "preferences", "--startup-help", "off"],
+    ));
+    let variax_general = json(&mut cli(
+        root,
+        &["variax", "preferences", "--general", "--json"],
+    ));
+    assert_eq!(variax_general["show_help_on_startup"], false);
+    assert_eq!(variax_general["double_click_opens_editor"], true);
+    assert_eq!(variax_general["library_home"], Value::Null);
+
     let tone = root.join("new.l6t");
     ok(cli(root, &["podxt", "new-tone"]).arg(&tone));
     let parsed = variax_workbench::pod_preset::PodTone::parse(fs::read(&tone).unwrap()).unwrap();
