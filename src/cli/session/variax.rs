@@ -200,9 +200,10 @@ impl Document for VariaxDocument {
             [command, bank, slot] if command == "select" => {
                 let (bank, slot) = (index(bank)?, index(slot)?);
                 let old = document.selection().map(Into::into);
-                let result = document
-                    .select(bank, slot)
-                    .map(|()| format!("Selected slot {bank} {slot}.\n"));
+                let result = document.select(bank, slot).map(|()| {
+                    self.live_edit = VariaxLiveEdit::default();
+                    format!("Selected slot {bank} {slot}.\n")
+                });
                 (
                     EditorAction::Selection {
                         old,

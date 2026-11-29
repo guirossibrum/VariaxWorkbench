@@ -3,7 +3,7 @@ use super::PresetFile;
 #[cfg(not(test))]
 use super::{
     live_attachment::Attachment,
-    live_edit::{EditBufferDevice, ProgramSend},
+    live_edit::{EditBaseline, EditBufferDevice, ProgramSend},
 };
 use line6_devices::{
     family::variax::{Preset, procedures::Image},
@@ -83,7 +83,10 @@ mod linux {
         hardware_gates::{Gate, is_locked, run_if_unlocked},
         variax_device_sync::{TaskPlayback, prepare_stores, sync_with_playback},
         variax_library::CompletedVariaxBackup,
-        variax_live_buffer::{BufferWrite, Previous, prepare_send, require_backup},
+        variax_live_buffer::{
+            BufferWrite, prepare_recalled_send, prepare_send, prepare_tone, require_backup,
+            send_tone,
+        },
     };
 
     pub(in crate::editor::variax_panel) struct EditorDevice {
@@ -237,13 +240,44 @@ mod linux {
             &self,
             attachment: &Attachment,
             model: &PresetFile,
-            previous: Option<&Previous>,
+            baseline: Option<&EditBaseline>,
             cancel: &AtomicBool,
         ) -> Result<Image, String> {
             check_cancel(cancel)?;
-            let program = prepare_send(self.preferences.as_deref(), model, previous)?;
+            let resolved;
+            let (program, previous) = match baseline {
+                Some(EditBaseline::Recalled(recalled)) => {
+                    let (program, previous) =
+                        prepare_recalled_send(self.preferences.as_deref(), model, recalled)?;
+                    resolved = previous;
+                    (program, Some(&resolved))
+                }
+                _ => {
+                    let previous = baseline.and_then(|baseline| match baseline {
+                        EditBaseline::Sent(previous) => Some(previous),
+                        EditBaseline::Recalled(_) => None,
+                    });
+                    (
+                        prepare_send(self.preferences.as_deref(), model, previous)?,
+                        previous,
+                    )
+                }
+            };
             session(attachment, cancel, Mode::BufferWrite, |session| {
                 program.send_on(session, previous, || cancel.load(Ordering::Relaxed))
+            })
+        }
+
+        fn tone(
+            &self,
+            attachment: &Attachment,
+            position: f32,
+            cancel: &AtomicBool,
+        ) -> Result<(), String> {
+            check_cancel(cancel)?;
+            let position = prepare_tone(self.preferences.as_deref(), position)?;
+            session(attachment, cancel, Mode::BufferWrite, |session| {
+                send_tone(session, position, || cancel.load(Ordering::Relaxed))
             })
         }
 
@@ -286,6 +320,10 @@ impl EditBufferDevice for EditorDevice {
         false
     }
 
+    fn tone(&self, _: &Attachment, _: f32, _: &AtomicBool) -> Result<(), String> {
+        Err("Variax working-buffer edits are unavailable on macOS.".into())
+    }
+
     fn program(
         &self,
         attachment: &Attachment,
@@ -299,7 +337,7 @@ impl EditBufferDevice for EditorDevice {
         &self,
         _: &Attachment,
         _: &PresetFile,
-        _: Option<&variax_workbench::variax_live_buffer::Previous>,
+        _: Option<&EditBaseline>,
         _: &AtomicBool,
     ) -> Result<Image, String> {
         Err("Variax working-buffer edits are unavailable on macOS.".into())

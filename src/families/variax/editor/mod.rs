@@ -876,7 +876,7 @@ impl VariaxEditor {
         trace.variax_editor(action, outcome);
         #[cfg(feature = "usb")]
         if outcome == Disposition::Applied {
-            self.live_edit.edited(trace);
+            self.live_control_changed(action, trace);
         }
     }
 

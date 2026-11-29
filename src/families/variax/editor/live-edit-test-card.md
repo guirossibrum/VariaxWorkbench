@@ -15,19 +15,19 @@ intermediate image for each tuning transition tested.
 1. Connect the supported Variax 600 through PODxt Live, let identity finish,
    and select a downloaded library position. Record the starting position
    and sound. The editor opens with Live editing off.
-2. Enable **Live editing**. Confirm the working-buffer upload completes and
-   the selected model plays. Move one pickup control several times and then
-   stop. Confirm the edited sound and the **Modified · not stored on
-   guitar** marker. Change the alternate-tuning Enable flag and verify the
-   resulting tuning. Expect a difference to the muted transition image followed by the final full upload.
-3. Select an edited position using the app. Confirm a full working-buffer
-   upload. Turn the guitar selector. Confirm the editor follows the bank
-   and position with zero Live sends and keeps the local edits. A clean
-   position from a normal Download is selected locally because Download
-   supplies settings only. **Read current model from guitar…** opens an
-   editable copy of the guitar working buffer and keeps the library
-   accessible. Use **Save As** to write that copy to disk. Test **Send Edit
-   Buffer** only in the build approved for its separate switch.
+2. Turn the guitar selector to another saved position, let Follow settle,
+   and enable **Live editing**. Move one pickup
+   control in discrete steps and listen to the changes. Check the
+   **Modified · not stored on guitar** marker. Move the editor's saved tone
+   position control and listen for the linked tone change. Change the
+   alternate-tuning Enable flag. Expect the muted difference followed by the
+   final program and listen for the resulting tuning.
+3. Select another position in the editor. Turn the guitar selector to a
+   clean position and confirm the editor follows it. Turn back to the dirty
+   position and confirm the draft becomes audible after the Follow settle
+   window. **Read current model from guitar…** opens an editable copy and
+   keeps the library accessible. Use **Save As** to write that copy to disk.
+   Test **Send Edit Buffer** in the build approved for its separate switch.
 4. Turn Live editing off during a local edit. Confirm it stops sending
    updates. After a disconnect and verified reconnect, confirm Live
    editing is off and local edits remain in the editor.
@@ -51,8 +51,8 @@ editor preferences. Keep the files local.
 Before turning on Live editing, export the exact planned editor states
 as `.vwm` copies. Include the initial model, each settled parameter edit,
 the final state after each tuning toggle, every model the test will load,
-and any manual Send candidate. Use discrete edits with planned final
-values so the 120 ms debounce does not produce unlisted states. Mark the
+and any manual Send candidate. Use discrete edits with planned values. Every changed sample that renders
+a program needs its own reference digest. Mark the
 destination of each tuning toggle as also requiring a muted render.
 The transition uses the **new** tuning state and the mute flag.
 
@@ -122,5 +122,5 @@ PY
 The manifest and special model definitions are prepared by `load_models`.
 The hashes come from the original Workbench images after exact comparison
 with Rust. An ordinary `0x3B` test needs the hash of the new fully rendered
-candidate. The read-back separately verifies that the guitar kept the
-previous checksum word, which the difference message excludes.
+candidate. The editor differential frame omits the checksum word. Read-back
+evidence belongs to the separate difference audition procedure.

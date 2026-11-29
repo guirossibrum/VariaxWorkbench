@@ -62,10 +62,14 @@ impl EditBufferDevice for Wire {
         &self,
         _: &Attachment,
         _: &PresetFile,
-        _: Option<&Previous>,
+        _: Option<&EditBaseline>,
         _: &AtomicBool,
     ) -> Result<Image, String> {
         panic!("clean preset must not upload an edit buffer")
+    }
+
+    fn tone(&self, _: &Attachment, _: f32, _: &AtomicBool) -> Result<(), String> {
+        panic!("clean preset must not send tone")
     }
 
     fn get(&self, _: &Attachment, _: &AtomicBool) -> Result<PresetFile, String> {
@@ -182,13 +186,13 @@ fn pointer_clicks_send_one_pc_each_in_fifo_order_and_apply_only_after_success() 
                 Err("Injected send failure".into())
             })
             .unwrap();
-        complete(app.variax_mut(), Instant::now());
+        complete(app.variax_mut());
         assert_eq!(selected(&app), if success { (0, slot) } else { before });
         if !success {
             assert_eq!(app.variax().error.as_deref(), Some("Injected send failure"));
             assert!(app.variax().status.contains("kept its current preset"));
         }
-        app.variax_mut().advance_edit_buffer(Instant::now());
+        app.variax_mut().advance_edit_buffer();
     }
     assert!(received.try_recv().is_err());
     assert!(!app.variax().live_edit.selecting());
@@ -246,7 +250,7 @@ fn keyboard_activation_of_the_highlighted_preset_sends_one_pc() {
         [0xc0, preset.program_number()]
     );
     release.send(Ok(())).unwrap();
-    complete(app.variax_mut(), Instant::now());
+    complete(app.variax_mut());
     assert_eq!(selected(&app), original);
     assert!(received.try_recv().is_err());
 }
@@ -290,7 +294,7 @@ fn unsynchronized_click_uploads_only_when_live_editing_is_enabled_and_permitted(
     assert!(device.calls.lock().unwrap().is_empty());
     editor.live_edit.fake_unlocked = true;
     assert!(editor.live_select_explicit(position, WidgetInput::Pointer, diagnostics::begin()));
-    complete(editor, Instant::now());
+    complete(editor);
     assert_eq!(
         *device.calls.lock().unwrap(),
         [Call::Full("Unsynchronized".into())]

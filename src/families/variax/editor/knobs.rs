@@ -138,17 +138,15 @@ impl VariaxEditor {
             } else {
                 preference
             };
-            let _trace = diagnostics::action(
-                EditorAction::AutoSelectControls {
-                    old,
-                    new: auto,
-                    input: diagnostics::input(&response),
-                },
-                outcome,
-            );
+            let action = EditorAction::AutoSelectControls {
+                old,
+                new: auto,
+                input: diagnostics::input(&response),
+            };
+            let _trace = diagnostics::action(action, outcome);
             #[cfg(feature = "usb")]
             if edit == Disposition::Applied {
-                self.live_edit.edited(&_trace);
+                self.live_control_changed(action, &_trace);
             }
         }
     }

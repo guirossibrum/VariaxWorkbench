@@ -1,4 +1,4 @@
-//! Workbench editor-side scheduling. The device adapter is supplied by #245.
+//! Serialize editor sends across attachment-scoped USB sessions.
 #[cfg(test)]
 use super::TUNING;
 use super::diagnostics::{
@@ -6,6 +6,8 @@ use super::diagnostics::{
 };
 use super::{FamilyTab, PresetFile, VariaxEditor, egui, live_attachment::Attachment};
 use line6_devices::family::variax::{Preset, procedures::Image};
+#[cfg(test)]
+use std::time::Instant;
 use std::{
     collections::VecDeque,
     sync::{
@@ -13,15 +15,14 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread::JoinHandle,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use variax_workbench::{
     hardware_gates::{
         Gate, VARIAX_LIVE_EDIT_SEND_LOCKED, VARIAX_PRESET_SELECT_LOCKED, run_if_unlocked,
     },
     variax_live_buffer::{
-        DEBOUNCE, LIVE_EDIT_LOCK_REASON, MANUAL_EDIT_BUFFER_SEND_LOCKED, MANUAL_SEND_LOCK_REASON,
-        Previous,
+        LIVE_EDIT_LOCK_REASON, MANUAL_EDIT_BUFFER_SEND_LOCKED, MANUAL_SEND_LOCK_REASON, Previous,
     },
 };
 
@@ -33,9 +34,16 @@ pub(super) trait EditBufferDevice: Send + Sync {
         &self,
         attachment: &Attachment,
         model: &PresetFile,
-        previous: Option<&Previous>,
+        baseline: Option<&EditBaseline>,
         cancel: &AtomicBool,
     ) -> Result<Image, String>;
+
+    fn tone(
+        &self,
+        attachment: &Attachment,
+        position: f32,
+        cancel: &AtomicBool,
+    ) -> Result<(), String>;
 
     fn program(
         &self,
@@ -56,17 +64,24 @@ pub(super) struct ProgramSend {
     pub(super) release: Result<(), String>,
 }
 
+pub(super) enum EditBaseline {
+    Sent(Previous),
+    Recalled(PresetFile),
+}
+
 enum Request {
     Send {
         model: PresetFile,
-        previous: Option<Previous>,
+        baseline: Option<EditBaseline>,
     },
+    Tone(f32),
     Program(Preset),
     Get,
 }
 
 enum Reply {
     Sent(Box<Image>),
+    ToneSent,
     Program(ProgramSend),
     Current(PresetFile),
 }
@@ -91,6 +106,7 @@ impl Model {
 #[derive(Clone, Copy)]
 enum Action {
     Automatic,
+    Tone(f32),
     Select,
     Program(Preset),
     Send,
@@ -101,7 +117,7 @@ enum Action {
 impl Action {
     fn command(self) -> Command {
         match self {
-            Self::Automatic => Command::LiveEditUpdate,
+            Self::Automatic | Self::Tone(_) => Command::LiveEditUpdate,
             Self::Select => Command::LoadSlot,
             Self::Program(_) => Command::SelectDevicePreset,
             Self::Send => Command::SendEditBuffer,
@@ -132,15 +148,15 @@ fn dispatch(trace: &Operation, action: Action, stage: LiveStage, outcome: Dispos
 
 struct QueuedEdit {
     model: Model,
-    deadline: Instant,
+    action: Action,
     trace: Operation,
-    held: bool,
 }
 
 struct Selection {
     position: (usize, usize),
     input: WidgetInput,
     trace: Operation,
+    physical: bool,
 }
 
 struct Work {
@@ -161,9 +177,9 @@ pub(super) struct LiveEdit {
     generation: u64,
     seen: Option<Model>,
     sent: Option<(Model, Box<Image>)>,
+    recalled: Option<Model>,
     selections: VecDeque<Selection>,
-    queued: Option<QueuedEdit>,
-    edit_trace: Option<Operation>,
+    queued: VecDeque<QueuedEdit>,
     worker: Option<Work>,
     fetched: Option<(PresetFile, Operation)>,
     #[cfg(test)]
@@ -221,20 +237,6 @@ impl LiveEdit {
         }
     }
 
-    pub(super) fn edited(&mut self, trace: &Operation) {
-        if self.enabled()
-            && let Some(previous) = self.edit_trace.replace(trace.clone())
-            && previous.id() != trace.id()
-        {
-            dispatch(
-                &previous,
-                Action::Automatic,
-                LiveStage::Supersede,
-                Disposition::Cancelled,
-            );
-        }
-    }
-
     pub(super) fn new_document(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.discard_selections();
@@ -244,6 +246,7 @@ impl LiveEdit {
         self.seen = None;
         self.discard_queue();
         self.sent = None;
+        self.recalled = None;
     }
 
     fn discard_selections(&mut self) {
@@ -265,6 +268,7 @@ impl LiveEdit {
         self.seen = None;
         self.discard_queue();
         self.sent = None;
+        self.recalled = None;
         if let Some(work) = &self.worker {
             work.cancel.store(true, Ordering::Relaxed);
         }
@@ -278,7 +282,7 @@ impl LiveEdit {
             return true;
         }
         match action {
-            Action::Automatic | Action::Select => !VARIAX_LIVE_EDIT_SEND_LOCKED,
+            Action::Automatic | Action::Tone(_) | Action::Select => !VARIAX_LIVE_EDIT_SEND_LOCKED,
             Action::Program(_) => !VARIAX_PRESET_SELECT_LOCKED,
             Action::Send => !MANUAL_EDIT_BUFFER_SEND_LOCKED,
             Action::Get => true,
@@ -296,80 +300,24 @@ impl LiveEdit {
             && self.attachment.is_some()
     }
 
-    fn stage(&mut self, model: Model, now: Instant) {
-        if self.seen.as_ref().is_some_and(|seen| seen.same(&model)) {
-            if let Some(trace) = self.edit_trace.take() {
-                record(&trace, Action::Automatic, Disposition::NoOp);
-            }
-            return;
-        }
-        let deadline = match &self.seen {
-            Some(seen) if seen.same_location(&model) => now + DEBOUNCE,
-            _ => now,
-        };
+    fn stage(&mut self, model: Model, action: Action, trace: Operation) {
         self.seen = Some(model.clone());
-        let trace = self.edit_trace.take().unwrap_or_else(diagnostics::begin);
-        if let Some(previous) = self.queued.take() {
-            if previous.trace.id() != trace.id() {
-                dispatch(
-                    &previous.trace,
-                    Action::Automatic,
-                    LiveStage::Supersede,
-                    Disposition::Cancelled,
-                );
-            }
-            dispatch(
-                &trace,
-                Action::Automatic,
-                LiveStage::Coalesce,
-                Disposition::Coalesced,
-            );
-        } else {
-            dispatch(
-                &trace,
-                Action::Automatic,
-                LiveStage::Queue,
-                Disposition::Queued,
-            );
-        }
-        self.queued = Some(QueuedEdit {
+        dispatch(&trace, action, LiveStage::Queue, Disposition::Queued);
+        self.queued.push_back(QueuedEdit {
             model,
-            deadline,
+            action,
             trace,
-            held: false,
         });
     }
 
     fn discard_queue(&mut self) {
-        if let Some(trace) = self.edit_trace.take() {
+        for queued in self.queued.drain(..) {
             dispatch(
-                &trace,
-                Action::Automatic,
+                &queued.trace,
+                queued.action,
                 LiveStage::Supersede,
                 Disposition::Cancelled,
             );
-        }
-        if let Some(queued) = self.queued.take() {
-            dispatch(
-                &queued.trace,
-                Action::Automatic,
-                LiveStage::Supersede,
-                Disposition::Cancelled,
-            );
-        }
-    }
-
-    fn hold_queue(&mut self) {
-        if let Some(queued) = &mut self.queued
-            && !queued.held
-        {
-            dispatch(
-                &queued.trace,
-                Action::Automatic,
-                LiveStage::HoldOff,
-                Disposition::Blocked,
-            );
-            queued.held = true;
         }
     }
 
@@ -387,16 +335,33 @@ impl LiveEdit {
         let attachment = self.attachment.clone().expect("verified attachment");
         let request = match action {
             Action::Get => Request::Get,
+            Action::Tone(position) => Request::Tone(position),
             Action::Program(preset) => Request::Program(preset),
             _ => {
                 let target = model.as_ref().ok_or("Select a Variax model first.")?;
-                let previous = self.sent.as_ref().and_then(|(before, image)| {
-                    (matches!(action, Action::Automatic) && before.same_location(target))
-                        .then(|| Previous::new(image.clone(), &before.preset, &target.preset))
-                });
+                let baseline = if matches!(action, Action::Automatic) {
+                    self.sent
+                        .as_ref()
+                        .filter(|(before, _)| before.same_location(target))
+                        .map(|(before, image)| {
+                            EditBaseline::Sent(Previous::new(
+                                image.clone(),
+                                &before.preset,
+                                &target.preset,
+                            ))
+                        })
+                        .or_else(|| {
+                            self.recalled
+                                .as_ref()
+                                .filter(|before| before.same_location(target))
+                                .map(|before| EditBaseline::Recalled(before.preset.clone()))
+                        })
+                } else {
+                    None
+                };
                 Request::Send {
                     model: target.preset.clone(),
-                    previous,
+                    baseline,
                 }
             }
         };
@@ -417,9 +382,12 @@ impl LiveEdit {
                             return Err("Edit-buffer operation cancelled.".into());
                         }
                         match request {
-                            Request::Send { model, previous } => device
-                                .send(&attachment, &model, previous.as_ref(), &worker_cancel)
+                            Request::Send { model, baseline } => device
+                                .send(&attachment, &model, baseline.as_ref(), &worker_cancel)
                                 .map(|image| Reply::Sent(Box::new(image))),
+                            Request::Tone(position) => device
+                                .tone(&attachment, position, &worker_cancel)
+                                .map(|()| Reply::ToneSent),
                             Request::Program(preset) => device
                                 .program(&attachment, preset, &worker_cancel)
                                 .map(Reply::Program),
@@ -471,34 +439,91 @@ impl VariaxEditor {
         self.live_edit.seen = self.live_model();
         self.live_edit.discard_queue();
         self.live_edit.sent = None;
+        self.live_edit.recalled = None;
     }
 
-    pub(super) fn live_tone_followed(&mut self, position: f32) {
-        if !self.live_edit.enabled() {
-            return;
-        }
-        let Some(model) = self.live_model() else {
-            return;
+    pub(super) fn live_control_changed(&mut self, edit: EditorAction, trace: &Operation) {
+        let action = match edit {
+            EditorAction::ParameterNumber {
+                slot: super::WIRING,
+                parameter: 0x200004,
+                new,
+                ..
+            } => Action::Tone(new),
+            EditorAction::Model { .. }
+            | EditorAction::ModelEnabled { .. }
+            | EditorAction::ParameterSwitch { .. }
+            | EditorAction::ParameterInteger { .. }
+            | EditorAction::ParameterNumber { .. }
+            | EditorAction::PickupPosition { .. }
+            | EditorAction::TuningShift { .. }
+            | EditorAction::TuningSelection { .. }
+            | EditorAction::TuningShifts { .. }
+            | EditorAction::ResetDetune { .. }
+            | EditorAction::AutoSelectControls { .. }
+            | EditorAction::CommandResult {
+                command: Command::Undo | Command::Redo,
+            } => Action::Automatic,
+            _ => return,
         };
-        let live = &mut self.live_edit;
-        if live.seen.is_none() && live.edit_trace.is_none() {
-            live.seen = Some(model);
-            return;
-        }
-        // Advance only the tone field in the comparison and queued models.
-        // A physical knob turn must neither queue a send nor consume a user edit.
-        for tracked in live
-            .seen
-            .iter_mut()
-            .chain(live.queued.iter_mut().map(|edit| &mut edit.model))
-            .filter(|tracked| tracked.same_location(&model))
+        if self.live_edit.enabled()
+            && self.live_edit.ready(action)
+            && let Some(model) = self.live_model()
         {
-            // A previously staged local edit may have saved tone disabled.
-            // Preserve that difference so the normal staging path sees it.
-            let _ = tracked
-                .preset
-                .set_parameter(super::WIRING, 0x200004, 1, position.to_bits());
+            // Disabling the only active pickup first enables the other one.
+            // Workbench sends both parameter changes in that order.
+            if let EditorAction::ModelEnabled {
+                slot, new: false, ..
+            } = edit
+                && let Some(other) = match slot {
+                    super::PICKUP1 => Some(super::PICKUP2),
+                    super::PICKUP2 => Some(super::PICKUP1),
+                    _ => None,
+                }
+                && self.live_edit.seen.as_ref().is_some_and(|before| {
+                    before.same_location(&model)
+                        && before
+                            .preset
+                            .model(other)
+                            .is_some_and(|pickup| !pickup.enabled)
+                })
+            {
+                let mut both = model.clone();
+                if both.preset.set_enabled(slot, true).is_ok() {
+                    self.live_edit.stage(both, action, trace.clone());
+                }
+            }
+            self.live_edit.stage(model, action, trace.clone());
+            self.dispatch_live_control();
         }
+    }
+
+    pub(super) fn follow_physical_selection(
+        &mut self,
+        position: (usize, usize),
+    ) -> Result<(), String> {
+        let selection = Selection {
+            position,
+            input: WidgetInput::Other,
+            trace: diagnostics::begin(),
+            physical: true,
+        };
+        self.live_edit.discard_queue();
+        if self.selection_target(position, true).is_some() && self.live_edit.ready(Action::Select) {
+            self.live_edit.selections.push_back(selection);
+            self.start_next_selection();
+        } else {
+            self.apply_selection(&selection)?;
+            if self.has_current_guitar_library()
+                && self
+                    .document
+                    .as_ref()
+                    .is_some_and(|document| !document.slot_is_unsent(position.0, position.1))
+            {
+                self.live_edit.recalled = self.live_model();
+            }
+        }
+        Ok(())
     }
 
     /// Returns true when the UI must wait for a device result before selecting.
@@ -508,7 +533,9 @@ impl VariaxEditor {
         input: WidgetInput,
         trace: Operation,
     ) -> bool {
-        let action = self.selection_target(position).map(|(action, _)| action);
+        let action = self
+            .selection_target(position, false)
+            .map(|(action, _)| action);
         let admitted = action.filter(|action| self.live_edit.ready(*action));
         if admitted.is_none() && !self.live_edit.selecting() {
             if let Some(action) = action {
@@ -520,6 +547,7 @@ impl VariaxEditor {
             position,
             input,
             trace,
+            physical: false,
         };
         if !self.edit_buffer_available() {
             self.record_selection(&selection, Disposition::Blocked);
@@ -540,7 +568,11 @@ impl VariaxEditor {
         true
     }
 
-    fn selection_target(&self, (bank, slot): (usize, usize)) -> Option<(Action, Model)> {
+    fn selection_target(
+        &self,
+        (bank, slot): (usize, usize),
+        physical: bool,
+    ) -> Option<(Action, Model)> {
         if self.has_historical_guitar_library() {
             return None;
         }
@@ -549,7 +581,13 @@ impl VariaxEditor {
         if !preset.is_legacy_electric() {
             return None;
         }
-        let action = if self.has_current_guitar_library() && !document.slot_is_unsent(bank, slot) {
+        let unsent = document.slot_is_unsent(bank, slot);
+        let action = if physical {
+            if !unsent || !self.live_edit.enabled() {
+                return None;
+            }
+            Action::Select
+        } else if self.has_current_guitar_library() && !unsent {
             Action::Program(Preset::new(
                 u8::try_from(bank).ok()?,
                 u8::try_from(slot).ok()?,
@@ -577,13 +615,15 @@ impl VariaxEditor {
             return;
         };
         let Some((action, model)) = self
-            .selection_target(selection.position)
+            .selection_target(selection.position, selection.physical)
             .filter(|(action, _)| self.live_edit.ready(*action))
         else {
             match self.apply_selection(&selection) {
                 Ok(()) => {
-                    self.status = "Preset selected offline.".into();
-                    self.error = None;
+                    if !selection.physical {
+                        self.status = "Preset selected offline.".into();
+                        self.error = None;
+                    }
                 }
                 Err(error) => {
                     self.record_selection(&selection, Disposition::Failed);
@@ -649,6 +689,7 @@ impl VariaxEditor {
 
     fn selection_failed(&mut self, error: String) {
         self.live_edit.sent = None;
+        self.live_edit.recalled = None;
         self.status = "Guitar preset switch failed. The editor kept its current preset.".into();
         self.error = Some(error);
     }
@@ -690,7 +731,7 @@ impl VariaxEditor {
             )
             .on_disabled_hover_text(LIVE_EDIT_LOCK_REASON);
         if toggle.changed() {
-            let trace = diagnostics::action(
+            diagnostics::action(
                 EditorAction::LiveEditing {
                     old: !enabled,
                     new: enabled,
@@ -700,7 +741,7 @@ impl VariaxEditor {
             );
             if enabled {
                 self.live_edit.enabled = true;
-                self.live_edit.edit_trace = Some(trace);
+                self.live_edit.seen = self.live_model();
             } else {
                 self.live_edit.stop();
             }
@@ -781,6 +822,7 @@ impl VariaxEditor {
         let model = self.live_model();
         self.live_edit.seen = model.clone();
         self.live_edit.sent = None;
+        self.live_edit.recalled = None;
         self.status = "Read the guitar working buffer.".into();
         if self.live_edit.ready(Action::GetPlayback) {
             self.start_edit_buffer_with(Action::GetPlayback, model, trace);
@@ -801,10 +843,13 @@ impl VariaxEditor {
             record(&trace, action, Disposition::Blocked);
             return;
         }
+        if matches!(action, Action::Send | Action::GetPlayback) {
+            self.live_edit.seen = model.clone();
+        }
         match self.live_edit.start(action, model, None, trace.clone()) {
             Ok(()) => {
                 self.error = None;
-                if !matches!(action, Action::Automatic) {
+                if !matches!(action, Action::Automatic | Action::Tone(_)) {
                     self.status = match action {
                         Action::Get => "Reading guitar working buffer…",
                         _ => "Updating guitar working buffer…",
@@ -841,24 +886,13 @@ impl VariaxEditor {
     }
 
     pub(super) fn poll_edit_buffer(&mut self, ctx: &egui::Context) {
-        let now = Instant::now();
-        self.advance_edit_buffer(now);
-        if self.live_edit.enabled() || self.live_edit.busy() || self.live_edit.selecting() {
-            let delay =
-                self.live_edit
-                    .queued
-                    .as_ref()
-                    .map_or(Duration::from_millis(35), |queued| {
-                        queued
-                            .deadline
-                            .saturating_duration_since(now)
-                            .clamp(Duration::from_millis(10), Duration::from_millis(35))
-                    });
-            ctx.request_repaint_after(delay);
+        self.advance_edit_buffer();
+        if self.live_edit.busy() || self.live_edit.selecting() {
+            ctx.request_repaint_after(Duration::from_millis(10));
         }
     }
 
-    fn advance_edit_buffer(&mut self, now: Instant) {
+    fn advance_edit_buffer(&mut self) {
         if self.follow.disconnected() {
             self.live_edit.stop();
         }
@@ -874,53 +908,50 @@ impl VariaxEditor {
             }
         }
         self.start_next_selection();
-        if self.live_edit.selecting()
-            || !self.live_edit.enabled()
-            || self.has_historical_guitar_library()
-            || self.is_reading()
-            || self.opening_file
-            || self.blocking_prompt()
+        if self.live_edit.ready(Action::Automatic)
+            && self.live_edit.enabled()
+            && !self.live_edit.selecting()
+            && self.edit_buffer_available()
+            && !self.opening_file
+            && !self.follow_selection_pending()
+            && let Some(model) = self.live_model()
+            && self
+                .live_edit
+                .seen
+                .as_ref()
+                .is_none_or(|seen| !seen.same_location(&model))
         {
-            self.live_edit.hold_queue();
-            return;
+            self.live_edit
+                .stage(model, Action::Automatic, diagnostics::begin());
         }
-        if self
-            .document
+        self.dispatch_live_control();
+    }
+
+    fn follow_selection_pending(&self) -> bool {
+        self.document
             .as_ref()
             .is_some_and(|document| self.follow.pending_selection(document))
+    }
+
+    fn dispatch_live_control(&mut self) {
+        if self.live_edit.selecting()
+            || self.live_edit.busy()
+            || !self.edit_buffer_available()
+            || self.opening_file
         {
-            self.live_selection_followed();
             return;
         }
-        if let Some(model) = self.live_model() {
-            self.live_edit.stage(model, now);
-        } else {
+        if self.follow_selection_pending() {
             self.live_edit.discard_queue();
-            self.live_edit.edit_trace = None;
-            self.live_edit.seen = None;
+            return;
         }
-        if self
-            .live_edit
-            .queued
-            .as_ref()
-            .is_some_and(|queued| queued.deadline <= now)
+        if let Some(QueuedEdit {
+            model,
+            action,
+            trace,
+        }) = self.live_edit.queued.pop_front()
         {
-            if self.live_edit.busy() {
-                self.live_edit.hold_queue();
-                return;
-            }
-            let QueuedEdit { model, trace, .. } =
-                self.live_edit.queued.take().expect("ready update");
-            if !self
-                .live_edit
-                .sent
-                .as_ref()
-                .is_some_and(|(sent, _)| sent.same(&model))
-            {
-                self.start_edit_buffer_with(Action::Automatic, Some(model), trace);
-            } else {
-                record(&trace, Action::Automatic, Disposition::NoOp);
-            }
+            self.start_edit_buffer_with(action, Some(model), trace);
         }
     }
 
@@ -959,7 +990,7 @@ impl VariaxEditor {
             let (result, release) = match result {
                 Ok(Reply::Program(program)) => (program.send.map(|()| None), program.release),
                 Ok(Reply::Sent(image)) => (Ok(Some(image)), Ok(())),
-                Ok(Reply::Current(..)) => {
+                Ok(Reply::Current(..) | Reply::ToneSent) => {
                     (Err("Unexpected Variax selection result.".into()), Ok(()))
                 }
                 Err(error) => (Err(error), Ok(())),
@@ -971,6 +1002,7 @@ impl VariaxEditor {
                         self.live_edit.sent = work.model.map(|model| (model, image));
                         "Sent the guitar working buffer."
                     } else {
+                        self.live_edit.recalled = work.model;
                         "Guitar preset selected."
                     }
                     .into();
@@ -994,9 +1026,18 @@ impl VariaxEditor {
             (Action::Automatic | Action::Send | Action::GetPlayback, Ok(Reply::Sent(image))) => {
                 record(&work.trace, work.action, Disposition::Applied);
                 self.live_edit.sent = work.model.map(|model| (model, image));
+                self.live_edit.recalled = None;
                 if matches!(work.action, Action::Send) {
                     self.status = "Sent the guitar working buffer.".into();
                 }
+            }
+            (Action::Tone(_), Ok(Reply::ToneSent)) => {
+                if let (Some((before, _)), Some(after)) = (&mut self.live_edit.sent, work.model)
+                    && before.same_location(&after)
+                {
+                    *before = after;
+                }
+                record(&work.trace, work.action, Disposition::Applied);
             }
             (Action::Get, Ok(Reply::Current(preset))) if preset.is_legacy_electric() => {
                 let current = self.live_model();
@@ -1044,10 +1085,11 @@ mod tests {
     use crate::editor::tests::app;
     use std::sync::{Mutex, mpsc};
 
-    #[derive(Debug, PartialEq, Eq)]
+    #[derive(Debug, PartialEq)]
     enum Call {
         Full(String),
         Transition(String),
+        Tone(f32),
         Difference { before: String, after: String },
         Program(Preset),
         Get,
@@ -1065,15 +1107,19 @@ mod tests {
             &self,
             attachment: &Attachment,
             model: &PresetFile,
-            previous: Option<&Previous>,
+            baseline: Option<&EditBaseline>,
             cancel: &AtomicBool,
         ) -> Result<Image, String> {
             assert!(attachment == &self.attachment);
-            let call = match previous {
-                Some(previous) if previous.tuning_transition => {
+            let call = match baseline {
+                Some(EditBaseline::Recalled(before)) => Call::Difference {
+                    before: before.name().into(),
+                    after: model.name().into(),
+                },
+                Some(EditBaseline::Sent(previous)) if previous.tuning_transition => {
                     Call::Transition(model.name().into())
                 }
-                Some(previous) => {
+                Some(EditBaseline::Sent(previous)) => {
                     let name = &previous.image[1..=usize::from(previous.image[0])];
                     Call::Difference {
                         before: String::from_utf8_lossy(name).into(),
@@ -1090,6 +1136,17 @@ mod tests {
                 ack.send(()).unwrap();
             }
             Ok(fake_image(model.name()))
+        }
+
+        fn tone(
+            &self,
+            attachment: &Attachment,
+            position: f32,
+            _: &AtomicBool,
+        ) -> Result<(), String> {
+            assert!(attachment == &self.attachment);
+            self.calls.lock().unwrap().push(Call::Tone(position));
+            Ok(())
         }
 
         fn program(
@@ -1135,7 +1192,7 @@ mod tests {
         device
     }
 
-    fn complete(editor: &mut VariaxEditor, now: Instant) {
+    fn complete(editor: &mut VariaxEditor) {
         let timeout = Instant::now() + Duration::from_secs(2);
         while editor
             .live_edit
@@ -1146,11 +1203,11 @@ mod tests {
             assert!(Instant::now() < timeout);
             std::thread::yield_now();
         }
-        editor.advance_edit_buffer(now);
+        editor.advance_edit_buffer();
     }
 
     #[test]
-    fn normal_slider_coalesces_into_one_difference_with_the_edit_operation() {
+    fn normal_slider_dispatches_each_difference_with_the_edit_operation() {
         use super::super::{
             PICKUP1, diagnostics::TestCapture, procedure_device::tests::CheckedWireDevice,
             value_format::ValueFormat,
@@ -1205,13 +1262,9 @@ mod tests {
         frame(editor, vec![]);
         let send = editor.slot_file_buttons["send-edit-buffer"].center();
         click(editor, send);
-        let now = Instant::now();
-        complete(editor, now);
+        complete(editor);
         assert!(editor.error.is_none());
-        // Already verified by the manual send, so arming this fixture needs
-        // no additional traffic before its two drag samples.
         editor.live_edit.enabled = true;
-        editor.live_edit.seen = editor.live_model();
 
         let slider = editor.pickup_slider.unwrap();
         let start = Pos2::new(slider.left() + 30., slider.center().y);
@@ -1219,19 +1272,16 @@ mod tests {
             editor,
             vec![Event::PointerMoved(start), pointer(start, true)],
         );
-        for (elapsed, dx) in [(10, 40.), (25, 70.)] {
+        for dx in [40., 70.] {
             frame(
                 editor,
                 vec![Event::PointerMoved(start + egui::vec2(dx, 0.))],
             );
-            editor.advance_edit_buffer(now + Duration::from_millis(elapsed));
+            complete(editor);
         }
         let end = start + egui::vec2(70., 0.);
         frame(editor, vec![pointer(end, false)]);
-        editor.advance_edit_buffer(now + Duration::from_millis(120));
-        assert!(!editor.live_edit.busy());
-        editor.advance_edit_buffer(now + Duration::from_millis(145));
-        complete(editor, now + Duration::from_millis(145));
+        complete(editor);
         assert!(editor.error.is_none());
 
         editor.live_edit.stop();
@@ -1239,7 +1289,7 @@ mod tests {
         frame(editor, vec![]);
         let get = editor.slot_file_buttons["get-edit-buffer"].center();
         click(editor, get);
-        complete(editor, Instant::now());
+        complete(editor);
         assert!(editor.error.is_none());
         assert_eq!(
             editor.document.as_ref().unwrap().preset().name(),
@@ -1288,21 +1338,21 @@ mod tests {
             );
             assert_wire(operation, command == "get_edit_buffer");
             if command == "live_edit_update" {
-                for stage in ["queue", "coalesce", "dispatch"] {
+                for stage in ["queue", "dispatch"] {
                     assert!(
                         rows.iter()
                             .any(|r| &r["operation"] == operation && r["action"]["stage"] == stage),
                         "missing {stage}: {rows:?}"
                     );
                 }
-                assert!(
-                    records
-                        .iter()
-                        .filter(|r| &r["operation"] == operation
-                            && r["action"]["id"] == "parameter_number")
+                let counts = |stage| {
+                    rows.iter()
+                        .filter(|r| &r["operation"] == operation && r["action"]["stage"] == stage)
                         .count()
-                        >= 2
-                );
+                };
+                assert!(counts("dispatch") >= 2);
+                assert_eq!(counts("queue"), counts("dispatch"));
+                assert_eq!(counts("coalesce"), 0);
             }
         }
     }
@@ -1323,65 +1373,95 @@ mod tests {
         let before = editor.document.as_ref().unwrap().as_bytes().to_vec();
         editor.follow.test_tone_position(31, now);
         editor.advance_follow(&ctx);
-        editor.advance_edit_buffer(now);
+        editor.advance_edit_buffer();
         assert_eq!(editor.document.as_ref().unwrap().as_bytes(), before);
-        assert!(editor.live_edit.queued.is_none());
+        assert!(editor.live_edit.queued.is_empty());
 
         editor.change(|preset| preset.set_parameter(WIRING, 0x200005, 0, 1));
         editor.live_selection_followed();
-        editor.follow.test_tone_position(63, now + DEBOUNCE);
+        editor
+            .follow
+            .test_tone_position(63, now + Duration::from_millis(120));
         editor.advance_follow(&ctx);
-        editor.advance_edit_buffer(now + DEBOUNCE);
+        editor.advance_edit_buffer();
         assert_eq!(editor.float(WIRING, 0x200004), Some(63.0 / 127.0));
-        assert!(editor.live_edit.queued.is_none());
-        assert!(device.calls.lock().unwrap().is_empty());
-
-        editor.change(|preset| preset.rename("Pending local edit"));
-        let staged = now + 2 * DEBOUNCE;
-        editor.advance_edit_buffer(staged);
-        let queued = editor.live_edit.queued.as_ref().unwrap().deadline;
-        editor.follow.test_tone_position(80, staged);
-        editor.advance_follow(&ctx);
-        editor.advance_edit_buffer(staged);
-        let local_edit = editor.live_edit.queued.as_ref().unwrap();
-        assert_eq!(local_edit.deadline, queued);
-        assert_eq!(local_edit.model.preset.name(), "Pending local edit");
-        assert_eq!(editor.float(WIRING, 0x200004), Some(80.0 / 127.0));
+        assert!(editor.live_edit.queued.is_empty());
         assert!(device.calls.lock().unwrap().is_empty());
     }
 
     #[test]
-    fn physical_selection_clears_a_queued_live_edit_without_uploading_either_slot() {
+    fn physical_dirty_destination_replays_once_before_selection_and_never_sends_pc() {
         let (ctx, mut app) = app();
         let editor = app.variax_mut();
         editor.open_example();
         let device = connect(editor, None);
         super::super::refresh::tests::download(editor, &ctx);
-        editor.live_edit.fake_unlocked = true;
         editor.live_edit.enabled = true;
+        let document = editor.document.as_mut().unwrap();
+        let origin = document.selection().unwrap();
+        document.select(4, 2).unwrap();
+        document
+            .apply(|preset| preset.rename("Destination draft"))
+            .unwrap();
+        document.select(origin.0, origin.1).unwrap();
         editor.live_selection_followed();
-        editor.change(|preset| preset.rename("Keep edited source"));
-        let now = Instant::now();
-        editor.advance_edit_buffer(now);
-        assert!(editor.live_edit.queued.is_some());
 
-        let before = editor.document.as_ref().unwrap().as_bytes().to_vec();
-        editor.follow.test_program(Preset::new(4, 2).unwrap(), now);
+        let dirty = Preset::new(4, 2).unwrap();
+        let now = Instant::now();
+        editor.follow.test_program(dirty, now);
         editor.advance_follow(&ctx);
-        editor.advance_edit_buffer(now + DEBOUNCE);
-        assert!(editor.live_edit.queued.is_none());
+        assert_eq!(editor.document.as_ref().unwrap().selection(), Some(origin));
+        assert!(device.calls.lock().unwrap().is_empty());
+
+        // Closed live switch still follows locally.
+        editor
+            .follow
+            .test_program(dirty, now - Duration::from_secs(2));
+        editor.advance_follow(&ctx);
+        assert_eq!(editor.document.as_ref().unwrap().selection(), Some((4, 2)));
+        assert!(device.calls.lock().unwrap().is_empty());
+
+        // A clean physical destination never echoes the PC.
+        let clean = Preset::new(origin.0 as u8, origin.1 as u8).unwrap();
+        editor.live_edit.fake_unlocked = true;
+        editor
+            .follow
+            .test_program(clean, now - Duration::from_secs(2));
+        editor.advance_follow(&ctx);
+        assert_eq!(editor.document.as_ref().unwrap().selection(), Some(origin));
+        assert!(device.calls.lock().unwrap().is_empty());
 
         editor
             .follow
-            .test_program(Preset::new(4, 2).unwrap(), now - Duration::from_secs(2));
+            .test_program(dirty, now - Duration::from_secs(3));
         editor.advance_follow(&ctx);
-        editor.advance_edit_buffer(now + Duration::from_secs(1));
-        let document = editor.document.as_ref().unwrap();
-        assert_eq!(document.selection(), Some((4, 2)));
-        assert_eq!(document.as_bytes(), before);
-        assert!(document.is_dirty() && document.can_undo());
-        assert!(device.calls.lock().unwrap().is_empty());
-        assert!(editor.live_edit.enabled());
+        assert_eq!(editor.document.as_ref().unwrap().selection(), Some(origin));
+        complete(editor);
+        editor.advance_follow(&ctx);
+        complete(editor);
+        assert_eq!(editor.document.as_ref().unwrap().selection(), Some((4, 2)));
+        assert_eq!(
+            *device.calls.lock().unwrap(),
+            [Call::Full("Destination draft".into())]
+        );
+        assert!(editor.document.as_ref().unwrap().slot_is_unsent(4, 2));
+
+        // The last PC can settle back on the same dirty slot if intervening
+        // knob movements happened inside the filter window.
+        editor
+            .follow
+            .test_program(dirty, now - Duration::from_secs(4));
+        editor.advance_follow(&ctx);
+        complete(editor);
+        editor.advance_follow(&ctx);
+        complete(editor);
+        assert_eq!(
+            *device.calls.lock().unwrap(),
+            [
+                Call::Full("Destination draft".into()),
+                Call::Full("Destination draft".into())
+            ]
+        );
     }
 
     #[test]
@@ -1446,7 +1526,7 @@ mod tests {
         click(&mut app, option);
         let editor = app.variax_mut();
         assert_eq!(editor.document.as_ref().unwrap().selection(), Some((0, 0)));
-        complete(editor, Instant::now());
+        complete(editor);
         assert_eq!(editor.document.as_ref().unwrap().selection(), Some((1, 0)));
         let bank_model = editor.document.as_ref().unwrap().preset().name().to_owned();
         frame(&mut app, vec![]);
@@ -1478,7 +1558,7 @@ mod tests {
         }
         tap(&mut app, Key::Enter);
         let editor = app.variax_mut();
-        complete(editor, Instant::now());
+        complete(editor);
         let document = editor.document.as_ref().unwrap();
         assert_eq!(document.selection(), Some((1, 2)));
         assert_eq!(document.as_bytes(), before);
@@ -1513,64 +1593,49 @@ mod tests {
     }
 
     #[test]
-    fn live_edits_debounce_differences_and_route_model_loads_and_tuning_toggles() {
+    fn queued_controls_keep_intermediate_values_and_route_tone_and_tuning() {
         let (_, mut app) = app();
         let editor = app.variax_mut();
         editor.open_example();
         let device = connect(editor, None);
         editor.live_edit.fake_unlocked = true;
         editor.live_edit.enabled = true;
-        let now = Instant::now();
         let first = editor.document.as_ref().unwrap().preset().name().to_owned();
-        editor.advance_edit_buffer(now);
-        complete(editor, now);
+        editor.advance_edit_buffer();
+        complete(editor);
         assert_eq!(*device.calls.lock().unwrap(), [Call::Full(first.clone())]);
 
-        let capture = diagnostics::TestCapture::open();
-        let first_trace = Operation::with_log(&capture.log, diagnostics::Endpoint::Variax);
-        let latest_trace = Operation::with_log(&capture.log, diagnostics::Endpoint::Variax);
-        editor.change(|preset| preset.rename("First edit"));
-        editor.live_edit.edited(&first_trace);
-        let first_edit = now + Duration::from_millis(10);
-        editor.advance_edit_buffer(first_edit);
-        editor.change(|preset| preset.rename("Debounced edit"));
-        editor.live_edit.edited(&latest_trace);
-        let last_edit = now + Duration::from_millis(70);
-        editor.advance_edit_buffer(last_edit);
-        editor.advance_edit_buffer(first_edit + DEBOUNCE);
-        assert!(!editor.live_edit.busy());
-        assert_eq!(device.calls.lock().unwrap().len(), 1);
-        editor.pend(super::super::GuitarPending::Quit);
-        editor.advance_edit_buffer(last_edit + DEBOUNCE);
-        assert_eq!(device.calls.lock().unwrap().len(), 1);
-        editor.pending = None;
-        editor.advance_edit_buffer(last_edit + DEBOUNCE);
-        complete(editor, last_edit + DEBOUNCE);
-        assert!(
-            crate::editor::tabs::FamilyTab::pending_changes(editor)
-                .iter()
-                .any(|item| item.contains("Debounced edit"))
+        let trace = diagnostics::begin();
+        let tone = EditorAction::ParameterNumber {
+            slot: super::super::WIRING,
+            parameter: 0x200004,
+            old: Some(0.0),
+            new: 0.5,
+            gesture: diagnostics::NumericGesture::Slider,
+            input: WidgetInput::Other,
+        };
+        let finish = editor.hold_fake_edit();
+        editor.live_control_changed(tone, &trace);
+        editor.change(|preset| preset.rename("First draft"));
+        editor.live_control_changed(
+            EditorAction::TuningShift {
+                string: 0,
+                old: Some(0),
+                new: 1,
+                release: false,
+            },
+            &trace,
         );
-        assert_eq!(
-            device.calls.lock().unwrap()[1],
-            Call::Difference {
-                before: first,
-                after: "Debounced edit".into()
-            }
+        editor.change(|preset| preset.rename("Second draft"));
+        editor.live_control_changed(
+            EditorAction::TuningShift {
+                string: 0,
+                old: Some(1),
+                new: 2,
+                release: false,
+            },
+            &trace,
         );
-        assert!(
-            editor
-                .document
-                .as_ref()
-                .unwrap()
-                .selection()
-                .is_some_and(|(bank, slot)| editor
-                    .document
-                    .as_ref()
-                    .unwrap()
-                    .slot_is_unsent(bank, slot))
-        );
-
         let enabled = editor
             .document
             .as_ref()
@@ -1580,58 +1645,33 @@ mod tests {
             .unwrap()
             .enabled;
         editor.change(|preset| preset.set_enabled(TUNING, !enabled));
-        let tuning = now + DEBOUNCE * 3;
-        editor.advance_edit_buffer(tuning);
-        editor.advance_edit_buffer(tuning + DEBOUNCE);
-        complete(editor, tuning + DEBOUNCE);
-        assert_eq!(
-            device.calls.lock().unwrap()[2],
-            Call::Transition("Debounced edit".into())
+        editor.live_control_changed(
+            EditorAction::ModelEnabled {
+                slot: TUNING,
+                old: enabled,
+                new: !enabled,
+                input: WidgetInput::Other,
+            },
+            &trace,
         );
-
-        editor.document.as_mut().unwrap().select(0, 3).unwrap();
-        let selected_name = editor.document.as_ref().unwrap().preset().name().to_owned();
-        editor.advance_edit_buffer(tuning + DEBOUNCE * 2);
-        complete(editor, tuning + DEBOUNCE * 2);
-        assert_eq!(device.calls.lock().unwrap()[3], Call::Full(selected_name));
-
-        let mut file = editor.document.as_ref().unwrap().preset().clone();
-        file.rename("Opened file").unwrap();
-        editor.adopt_opened_document(
-            super::super::EditorDocument::from_preset(file, "opened.vwm".into()),
-            Some(std::path::Path::new("opened.vwm")),
-        );
-        editor.advance_edit_buffer(tuning + DEBOUNCE * 3);
-        complete(editor, tuning + DEBOUNCE * 3);
+        assert_eq!(editor.live_edit.queued.len(), 4);
+        finish.send(()).unwrap();
+        while editor.live_edit.busy() {
+            complete(editor);
+        }
         assert_eq!(
-            device.calls.lock().unwrap()[4],
-            Call::Full("Opened file".into())
-        );
-        let (_, records) = capture.finish();
-        let stages = |trace: &Operation| {
-            let operation = serde_json::to_value(trace.id()).unwrap();
-            records
-                .iter()
-                .filter(|r| r["operation"] == operation)
-                .map(|r| {
-                    (
-                        r["action"]["stage"].as_str(),
-                        r["disposition"].as_str().unwrap(),
-                    )
-                })
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            stages(&first_trace),
-            [(Some("queue"), "queued"), (Some("supersede"), "cancelled")]
-        );
-        assert_eq!(
-            stages(&latest_trace),
+            &device.calls.lock().unwrap()[1..],
             [
-                (Some("coalesce"), "coalesced"),
-                (Some("hold_off"), "blocked"),
-                (Some("dispatch"), "accepted"),
-                (None, "applied"),
+                Call::Tone(0.5),
+                Call::Difference {
+                    before: String::new(),
+                    after: "First draft".into()
+                },
+                Call::Difference {
+                    before: "First draft".into(),
+                    after: "Second draft".into()
+                },
+                Call::Transition("Second draft".into()),
             ]
         );
     }
@@ -1642,8 +1682,12 @@ mod tests {
         let editor = app.variax_mut();
         editor.open_example();
         let device = connect(editor, None);
-        let now = Instant::now();
-        for action in [Action::Automatic, Action::Send] {
+        for action in [
+            Action::Automatic,
+            Action::Tone(0.5),
+            Action::Select,
+            Action::Send,
+        ] {
             assert!(
                 editor
                     .live_edit
@@ -1657,9 +1701,9 @@ mod tests {
         let before = editor.document.as_ref().unwrap().as_bytes().to_vec();
         let initial = editor.document.as_ref().unwrap().preset().name().to_owned();
         editor.start_edit_buffer_with(Action::Send, editor.live_model(), diagnostics::begin());
-        complete(editor, now);
+        complete(editor);
         editor.get_edit_buffer();
-        complete(editor, now);
+        complete(editor);
         assert_eq!(
             *device.calls.lock().unwrap(),
             [Call::Full(initial), Call::Get]
@@ -1687,7 +1731,7 @@ mod tests {
 
         editor.get_edit_buffer();
         assert!(editor.pending.is_none());
-        complete(editor, Instant::now());
+        complete(editor);
         assert!(matches!(
             editor.pending,
             Some(super::super::GuitarPending::Open(
@@ -1716,16 +1760,15 @@ mod tests {
         let device = connect(editor, None);
         editor.live_edit.fake_unlocked = true;
         editor.live_edit.enabled = true;
-        let now = Instant::now();
         editor.start_edit_buffer_with(Action::Send, editor.live_model(), diagnostics::begin());
-        editor.advance_edit_buffer(now);
-        editor.advance_edit_buffer(now + DEBOUNCE);
+        editor.advance_edit_buffer();
+        editor.advance_edit_buffer();
         assert!(!editor.live_edit.busy());
-        assert!(editor.live_edit.queued.is_none());
+        assert!(editor.live_edit.queued.is_empty());
         assert!(device.calls.lock().unwrap().is_empty());
 
         editor.get_edit_buffer();
-        complete(editor, now);
+        complete(editor);
         assert_eq!(*device.calls.lock().unwrap(), [Call::Get]);
         editor.return_to_library();
         assert!(editor.has_historical_guitar_library());
@@ -1739,20 +1782,19 @@ mod tests {
         let device = connect(editor, Some(tx));
         editor.live_edit.fake_unlocked = true;
         editor.live_edit.enabled = true;
-        let now = Instant::now();
-        editor.advance_edit_buffer(now);
+        editor.advance_edit_buffer();
         let timeout = Instant::now() + Duration::from_secs(2);
         while device.calls.lock().unwrap().is_empty() {
             assert!(Instant::now() < timeout);
             std::thread::yield_now();
         }
         editor.change(|preset| preset.rename("Keep locally"));
-        editor.advance_edit_buffer(now + DEBOUNCE);
+        editor.advance_edit_buffer();
         editor.observe_device(None);
         rx.recv_timeout(Duration::from_secs(2)).unwrap();
-        complete(editor, now + DEBOUNCE * 2);
+        complete(editor);
         assert_eq!(device.calls.lock().unwrap().len(), 1);
-        assert!(editor.live_edit.queued.is_none() && editor.live_edit.sent.is_none());
+        assert!(editor.live_edit.queued.is_empty() && editor.live_edit.sent.is_none());
         assert!(!editor.live_edit.enabled());
         assert!(editor.dirty());
     }
