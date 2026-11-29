@@ -1129,17 +1129,27 @@ mod tests {
 
     #[test]
     fn held_editor_receiver_verifies_once_and_rearms_after_checked_release() {
-        use line6_devices::family::podxt::{BankKind, Control, Location, PodxtRequest, Value};
+        use line6_devices::family::podxt::{
+            BankKind, EditorBuffer, Location, Packs, PodxtRequest, TonePayload,
+        };
+        use variax_workbench::podxt_live_actions::direct::Edit;
         struct EditorPolicy;
         impl GatePolicy for EditorPolicy {
             fn allows(&self, op: Operation) -> bool {
                 matches!(
                     op,
-                    Operation::PodxtEditBufferWrite | Operation::PodxtChannelSwitch
+                    Operation::PodxtEditBufferWrite
+                        | Operation::PodxtKeepEditBufferChanges
+                        | Operation::PodxtChannelSwitch
                 )
             }
         }
 
+        let playing = EditorBuffer {
+            channel: Location::new(BankKind::Tones, 0).unwrap(),
+            packs: Packs(0),
+            tone: TonePayload::from_bytes([0; 160]).unwrap().edit_dump(),
+        };
         let ingress = Arc::new(PodxtSaveIngress::default());
         let dispatch = &ingress.ordered;
         for generation in 1..=2 {
@@ -1171,9 +1181,9 @@ mod tests {
                                 wire.sent,
                                 [
                                     line6_devices::identity::REQUEST.to_vec(),
-                                    vec![0xb0, 13, 12],
+                                    vec![0xb0, 13, 64],
                                     vec![0xc0, 1],
-                                    vec![0xb0, 13, 13]
+                                    vec![0xb0, 13, 0]
                                 ]
                             );
                             finished.store(true, Ordering::Release);
@@ -1197,7 +1207,8 @@ mod tests {
                     assert!(Instant::now() < deadline);
                     thread::yield_now();
                 }
-                for value in [12, 13] {
+                for (displayed, wire_value) in [(50.0, 64), (0.0, 0)] {
+                    let edit = Edit::displayed(&playing, "DRIVE", displayed).unwrap();
                     assert_eq!(
                         dispatch.submit_retained(
                             &key,
@@ -1206,16 +1217,14 @@ mod tests {
                             Duration::ZERO,
                             || false,
                             move |session, _| {
-                                session.send(PodxtRequest::Set(
-                                    Control::Drive,
-                                    Value::new(value).unwrap(),
-                                ))?;
+                                let buffer = edit.send(session, false, &mut false)?;
+                                assert_eq!(buffer.tone.cc(13), wire_value);
                                 Ok(AfterExchange::Retain(()))
                             }
                         ),
                         Some(Ok(()))
                     );
-                    if value == 12 {
+                    if wire_value == 64 {
                         assert_eq!(
                             dispatch.submit_cached_recall(
                                 &key,

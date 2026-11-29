@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     hardware_gates::{
-        VARIAX_LINKED_RECALL_LOCKED, VARIAX_LIVE_EDIT_SEND_LOCKED, variax_recall_allows,
+        VARIAX_CHECKED_RECALL_LOCKED, VARIAX_LINKED_RECALL_LOCKED, variax_recall_allows,
     },
     session_log::{Command, EditorAction, RecallFallback, WidgetInput},
 };
@@ -68,8 +68,8 @@ fn admitted(
 ) -> Result<Report, String> {
     let gates: &[Gate] = match action {
         Action::RecallVariax(_) => {
-            if VARIAX_LIVE_EDIT_SEND_LOCKED {
-                return Err("Stored Variax recall is closed by the editor Live switch.".into());
+            if VARIAX_CHECKED_RECALL_LOCKED {
+                return Err("Checked Variax recall awaits its first owner test.".into());
             }
             &[Gate::DeviceCheckCurrentSettingsRead, Gate::EditBufferWrite]
         }

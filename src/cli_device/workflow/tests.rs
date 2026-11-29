@@ -302,17 +302,8 @@ fn invoke(
 }
 
 #[test]
-fn variax_select_requires_consent_and_refuses_the_closed_switch_before_discovery() {
-    use crate::hardware_gates::VARIAX_PRESET_SELECT_LOCK_REASON;
-
-    for (flags, expected) in [
-        (&["--yes"][..], VARIAX_SELECT_CONSENT),
-        (&["--confirm"][..], VARIAX_SELECT_CONSENT),
-        (
-            &["--yes", "--confirm"][..],
-            VARIAX_PRESET_SELECT_LOCK_REASON,
-        ),
-    ] {
+fn variax_select_requires_consent_and_confirmation_before_discovery() {
+    for flags in [&[][..], &["--yes"][..], &["--confirm"][..]] {
         let args = ["Custom 1", "3"]
             .into_iter()
             .chain(flags.iter().copied())
@@ -321,15 +312,15 @@ fn variax_select_requires_consent_and_refuses_the_closed_switch_before_discovery
         let report = invoke(W::DeviceSelectVariax, &args, &fake, || {
             panic!("must stop before discovery")
         });
-        assert_eq!(report.error.unwrap().to_string(), expected);
+        assert_eq!(report.error.unwrap().to_string(), VARIAX_SELECT_CONSENT);
         assert!(fake.opened.borrow().is_empty());
     }
 }
 
 #[test]
 fn variax_select_verifies_both_identities_then_sends_one_pc_and_reports_release() {
-    let args = ["Custom 1", "3", "--yes", "--confirm"].map(OsString::from);
-    let request = parse(W::DeviceSelectVariax, &args).unwrap();
+    let args = ["Custom 1", "3", "--yes", "--confirm"];
+    let request = parse(W::DeviceSelectVariax, &args.map(OsString::from)).unwrap();
     let Action::SelectVariax(preset) = request.action else {
         panic!("expected preset selection");
     };
@@ -344,14 +335,7 @@ fn variax_select_verifies_both_identities_then_sends_one_pc_and_reports_release(
             release_fails: release_fails.then_some(ProductProfile::Variax600),
             ..Fake::default()
         };
-        let report = variax_select::select_on(
-            &request,
-            preset,
-            &Trace::begin(Endpoint::Variax),
-            || Ok(fixture()),
-            &fake,
-        )
-        .unwrap();
+        let report = invoke(W::DeviceSelectVariax, &args, &fake, fixture);
         assert_eq!(report.units[0].state, expected);
         assert_eq!(report.error.is_none(), expected == State::Sent);
         assert_eq!(

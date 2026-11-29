@@ -1,7 +1,8 @@
 //! Direct gestures from Line 6 Edit's editor and MIDI transcoder.
 use super::super::*;
 
-const DIRECT_EDIT_LOCKED: bool = true;
+// Open for the first owner run of the ordinary editor (#410 decision 1).
+const DIRECT_EDIT_LOCKED: bool = false;
 
 pub fn admission() -> Result<(), &'static str> {
     if DIRECT_EDIT_LOCKED {
@@ -136,16 +137,6 @@ pub fn send<L: Link>(
     outstanding: &mut bool,
 ) -> Result<Option<EditBuffer>, String> {
     admission()?;
-    send_gesture(session, gesture, packs, load_amp_defaults, outstanding)
-}
-
-fn send_gesture<L: Link>(
-    session: &mut Session<L>,
-    gesture: Gesture<'_>,
-    packs: Packs,
-    load_amp_defaults: bool,
-    outstanding: &mut bool,
-) -> Result<Option<EditBuffer>, String> {
     if *outstanding {
         return Err("An earlier PODxt edit-buffer reply is still pending.".into());
     }
@@ -213,7 +204,7 @@ mod tests {
         );
         for change in [change(89, 1200), change(31, 4), change(30, 4097)] {
             assert!(
-                send_gesture(
+                send(
                     &mut session,
                     Gesture::Parameters(&[change]),
                     Packs(0),
@@ -254,7 +245,7 @@ mod tests {
             (change(71, 0), true, false),
             (change(70, 3), true, false),
         ] {
-            let response = send_gesture(
+            let response = send(
                 &mut session,
                 Gesture::Parameters(&[change]),
                 Packs(0),
@@ -281,7 +272,7 @@ mod tests {
             &AllowAll,
             &mut quiet,
         );
-        send_gesture(
+        send(
             &mut session,
             Gesture::Parameters(&[change(42, 32), change(116, 89)]),
             Packs(0),
@@ -289,7 +280,7 @@ mod tests {
             &mut false,
         )
         .unwrap();
-        send_gesture(
+        send(
             &mut session,
             Gesture::ResetEq(&payload),
             Packs(0),
@@ -299,25 +290,31 @@ mod tests {
         .unwrap();
         session.link.assert_finished();
     }
-
     #[test]
-    fn public_dispatch_stays_closed_even_with_open_session_gates() {
+    fn public_dispatch_still_requires_permission_to_keep_edit_buffer_changes() {
+        struct NoKeep;
+        impl crate::gate::GatePolicy for NoKeep {
+            fn allows(&self, operation: Operation) -> bool {
+                operation != Operation::PodxtKeepEditBufferChanges
+            }
+        }
+
         let mut quiet = Quiet;
         let mut session = Session::new(
             Fake::from_bytes(Path::PodxtMidi, vec![]),
-            &AllowAll,
+            &NoKeep,
             &mut quiet,
         );
-        assert!(
-            send(
-                &mut session,
-                Gesture::Parameters(&[change(13, 32)]),
-                Packs(0),
-                true,
-                &mut false,
-            )
-            .unwrap_err()
-            .contains("owner-run")
+        let result = send(
+            &mut session,
+            Gesture::Parameters(&[change(13, 32)]),
+            Packs(0),
+            true,
+            &mut false,
+        );
+        assert_eq!(
+            result.unwrap_err(),
+            "Keeping PODxt edit-buffer changes is closed."
         );
         session.link.assert_finished();
     }

@@ -526,10 +526,12 @@ fn ordinary_live_stage_keeps_diagnostics_and_staged_writes_out_of_its_controls()
         packs: Packs(0),
     });
     let frame = stage_frame(&ctx, &mut app);
-    assert!(frame.contains("Direct PODxt editing awaits its owner-run rig test"));
+    assert!(!frame.contains("Direct PODxt editing awaits its owner-run rig test"));
     assert!(frame.contains("Store to POD…"));
     assert!(!frame.contains("Apply to playing tone"));
     assert!(!frame.contains("Restore playing snapshot"));
+    assert!(podxt::controls::direct_edit::admission().is_ok());
+    // The headless Stage has no native link.
     assert!(!app.podxt().live.can_edit_directly());
 }
 

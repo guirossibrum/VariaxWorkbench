@@ -110,16 +110,15 @@ impl Drop for Armed<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use line6_devices::{
-        family::variax::write::{self, Edit},
-        session::Path,
-    };
+    use line6_devices::session::Path;
     use std::{
         collections::VecDeque,
         sync::Arc,
         thread,
         time::{Duration, Instant},
     };
+
+    use variax_workbench::variax_live_buffer::send_tone_connected;
 
     struct AllowAll;
 
@@ -173,7 +172,7 @@ mod tests {
         let cancel = Arc::new(AtomicBool::new(false));
         let command = || {
             held.exchange(AllowAll, &cancel, None, |session, stopping| {
-                write::edit_editor_connected(session, Edit::Tone(0.5), stopping)?;
+                send_tone_connected(session, 0.5, stopping)?;
                 variax::select_preset(session, variax::Preset::new(0, 1).unwrap())
             })
         };
@@ -217,6 +216,8 @@ mod tests {
             assert_eq!(wire.sent.len(), 9);
             assert_eq!(wire.sent[0], line6_devices::identity::REQUEST);
             assert_eq!(wire.sent[1], [0xf0, 0, 1, 0x0c, 3, 0x23, 1, 0xf7]);
+            assert_eq!(wire.sent[3], [0xb0, 79, 63]);
+            assert_eq!(wire.sent[4], [0xc0, 3]);
             assert_eq!(&wire.sent[3..5], &wire.sent[5..7]);
             assert_eq!(wire.sent[8], [0xf0, 0, 1, 0x0c, 3, 0x23, 0, 0xf7]);
             assert!(wire.elapsed >= Duration::from_millis(1100));

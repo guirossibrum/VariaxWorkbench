@@ -1184,7 +1184,8 @@ end-edit-session --confirm
   the resulting tempo to 30–240 BPM. `direct eq-band BAND FREQUENCY GAIN`
   sends frequency before gain. `direct reset-eq` uses one complete edit
   buffer. Each direct send requires `--yes --confirm` and shares the
-  closed approval switch for [#391](https://github.com/guirossibrum/VariaxWorkbench/issues/391).
+  desktop switch opened for the first owner rig test by
+  [#410 decision 1](https://github.com/guirossibrum/VariaxWorkbench/issues/410).
 - `linked-variax panel none|electric|acoustic|bass` selects the linked
   control panel locally. For file sessions, `podxt variax-panel FAMILY`
   displays its fields and `podxt edit` edits them. In a device session,
@@ -1309,11 +1310,9 @@ variax-workbench device recall variax-linked 1B --yes --confirm --json
 
 - Use the `variax:…` unit ID when multiple guitars are listed. Both commands
   require `--yes` for access and `--confirm` for selection before discovery.
-- Checked stored recall uses the working-buffer Live switch and exact program-image
-  comparisons. It requires a verified backup, continuous same-attachment
+- Checked stored recall requires a verified backup, continuous same-attachment
   evidence for the starting slot, and exact synchronized images of both slots.
-  The current native Follow handoff loses selector evidence and the Live
-  switch remains closed. A changed
+  Its dedicated switch remains closed for the first owner test. A changed
   guitar buffer blocks the recall, with no upload fallback from the CLI.
 - Linked recall uses the PODxt Live channel transaction from the editor.
   It checks the playing tone for unsaved edits, requires an independently

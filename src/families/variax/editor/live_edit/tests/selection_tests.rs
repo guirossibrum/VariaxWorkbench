@@ -160,7 +160,6 @@ fn pointer_clicks_send_one_pc_each_in_fifo_order_and_apply_only_after_success() 
     let _scope = capture.activate();
     attached_library(app.variax_mut());
     let (received, release) = install_wire(app.variax_mut());
-    app.variax_mut().live_edit.fake_program_unlocked = true;
     let original = selected(&app);
     let bytes = app.variax().document.as_ref().unwrap().as_bytes().to_vec();
     frame(&ctx, &mut app, vec![]);
@@ -228,7 +227,6 @@ fn keyboard_activation_of_the_highlighted_preset_sends_one_pc() {
     let (ctx, mut app) = app();
     attached_library(app.variax_mut());
     let (received, release) = install_wire(app.variax_mut());
-    app.variax_mut().live_edit.fake_program_unlocked = true;
     let original = selected(&app);
     frame(&ctx, &mut app, vec![]);
     frame(&ctx, &mut app, vec![]);
@@ -256,22 +254,22 @@ fn keyboard_activation_of_the_highlighted_preset_sends_one_pc() {
 }
 
 #[test]
-fn closed_switch_and_unsynchronized_or_historical_presets_send_no_pc() {
+fn unsynchronized_or_historical_presets_send_no_pc() {
     let (ctx, mut app) = app();
     attached_library(app.variax_mut());
     let (received, _) = install_wire(app.variax_mut());
+    let editor = app.variax_mut();
+    let document = editor.document.as_mut().unwrap();
+    document.select(0, 2).unwrap();
+    document
+        .apply(|preset| preset.rename("Unsynchronized"))
+        .unwrap();
+    document.select(0, 0).unwrap();
     frame(&ctx, &mut app, vec![]);
     frame(&ctx, &mut app, vec![]);
     click(&ctx, &mut app, 2);
     assert!(!app.variax().live_edit.busy());
     assert_eq!(selected(&app), (0, 2));
-
-    let editor = app.variax_mut();
-    editor.live_edit.fake_program_unlocked = true;
-    editor.change(|preset| preset.rename("Unsynchronized"));
-    assert!(editor.document.as_ref().unwrap().slot_is_unsent(0, 2));
-    click(&ctx, &mut app, 2);
-    assert!(!app.variax().live_edit.busy());
 
     app.variax_mut().library_origin = Some(LibraryOrigin::Download(SystemTime::UNIX_EPOCH));
     click(&ctx, &mut app, 3);
@@ -286,13 +284,11 @@ fn unsynchronized_click_uploads_only_when_live_editing_is_enabled_and_permitted(
     let editor = app.variax_mut();
     attached_library(editor);
     let device = connect(editor, None);
-    editor.live_edit.fake_program_unlocked = true;
-    editor.live_edit.enabled = true;
     editor.change(|preset| preset.rename("Unsynchronized"));
     let position = editor.document.as_ref().unwrap().selection().unwrap();
     assert!(!editor.live_select_explicit(position, WidgetInput::Pointer, diagnostics::begin()));
     assert!(device.calls.lock().unwrap().is_empty());
-    editor.live_edit.fake_unlocked = true;
+    editor.live_edit.enabled = true;
     assert!(editor.live_select_explicit(position, WidgetInput::Pointer, diagnostics::begin()));
     complete(editor);
     assert_eq!(
