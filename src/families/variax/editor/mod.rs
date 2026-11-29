@@ -20,7 +20,7 @@ mod factory_selector;
 #[cfg(feature = "usb")]
 mod follow;
 mod guitar;
-#[cfg(all(feature = "usb", any(test, all(target_os = "linux", not(test)))))]
+#[cfg(all(feature = "usb", any(test, target_os = "linux", target_os = "macos")))]
 mod held;
 mod html_export;
 mod knobs;

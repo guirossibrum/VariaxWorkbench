@@ -90,7 +90,7 @@ enum ListenEnd {
     IdentityMiss(line6_devices::family::variax::FollowIdentityMiss),
 }
 
-#[cfg(any(test, not(target_os = "linux")))]
+#[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
 type Source = fn(
     &Attachment,
     &AtomicBool,
@@ -99,7 +99,7 @@ type Source = fn(
     &mut dyn FnMut(FollowUpdate, Instant),
 ) -> Result<ListenEnd, String>;
 
-#[cfg(all(target_os = "linux", not(test)))]
+#[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
 type Source = fn(
     &Attachment,
     &AtomicBool,
@@ -157,7 +157,7 @@ struct Worker {
     #[cfg(test)]
     continuous: Arc<AtomicBool>,
     retry_allowed: Arc<AtomicBool>,
-    #[cfg(all(target_os = "linux", not(test)))]
+    #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
     held: Arc<super::held::Held>,
     progress: Arc<Mutex<WorkerProgress>>,
     thread: JoinHandle<Result<ListenEnd, String>>,
@@ -305,7 +305,7 @@ impl Follow {
         self.worker.is_some()
     }
 
-    #[cfg(all(target_os = "linux", not(test)))]
+    #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
     pub(super) fn held(&self, attachment: &Attachment) -> Option<Arc<super::held::Held>> {
         self.worker
             .as_ref()
@@ -408,9 +408,9 @@ impl Follow {
         if following {
             self.error = None;
         } else {
-            #[cfg(not(all(target_os = "linux", not(test))))]
+            #[cfg(not(all(any(target_os = "linux", target_os = "macos"), not(test))))]
             self.stop();
-            #[cfg(all(target_os = "linux", not(test)))]
+            #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
             {
                 self.snapshot = Snapshot::default();
                 self.consumed_program = None;
@@ -490,9 +490,9 @@ impl Follow {
         let worker_continuous = continuous.clone();
         let worker_retry_allowed = retry_allowed.clone();
         let worker_progress = progress.clone();
-        #[cfg(all(target_os = "linux", not(test)))]
+        #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
         let held = Arc::new(super::held::Held::default());
-        #[cfg(all(target_os = "linux", not(test)))]
+        #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
         let worker_held = held.clone();
         let thread = std::thread::Builder::new()
             .name("variax-follow".into())
@@ -518,7 +518,7 @@ impl Follow {
                             &worker_attachment,
                             &worker_stop,
                             worker_continuous.clone(),
-                            #[cfg(all(target_os = "linux", not(test)))]
+                            #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
                             worker_held.clone(),
                             &worker_trace,
                             ready,
@@ -540,7 +540,10 @@ impl Follow {
                                 &worker_attachment,
                                 &worker_stop,
                                 &worker_continuous,
-                                #[cfg(all(target_os = "linux", not(test)))]
+                                #[cfg(all(
+                                    any(target_os = "linux", target_os = "macos"),
+                                    not(test)
+                                ))]
                                 &worker_held,
                                 &mut ready,
                                 &mut publish,
@@ -601,7 +604,7 @@ impl Follow {
             #[cfg(test)]
             continuous,
             retry_allowed,
-            #[cfg(all(target_os = "linux", not(test)))]
+            #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
             held,
             progress,
             thread,
@@ -790,7 +793,10 @@ impl Follow {
     fn start_if_ready(&mut self, ctx: &egui::Context, now: Instant) {
         let wants_connection = self.can_follow()
             && self.error.is_none()
-            && (cfg!(all(target_os = "linux", not(test))) || !self.opted_out);
+            && (cfg!(all(
+                any(target_os = "linux", target_os = "macos"),
+                not(test)
+            )) || !self.opted_out);
         if self.busy() || !wants_connection {
             return;
         }
@@ -1064,7 +1070,7 @@ fn control_position(label: &str, value: Option<u8>) -> String {
 
 impl VariaxEditor {
     pub(super) fn follow_panel(&mut self, ui: &mut egui::Ui) {
-        #[cfg(all(target_os = "linux", not(test)))]
+        #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
         if self.follow.attachment.is_some()
             && !self
                 .follow
@@ -1078,7 +1084,7 @@ impl VariaxEditor {
                     error.lines().next().unwrap_or(error)
                 ));
             } else {
-                ui.weak("Reconnecting…");
+                ui.weak(super::held::RECONNECTING);
             }
         }
         let available = self.follow_available();
@@ -1276,7 +1282,9 @@ fn read_on_companion(
     attachment: &Attachment,
     stop: &Arc<AtomicBool>,
     continuous: Arc<AtomicBool>,
-    #[cfg(all(target_os = "linux", not(test)))] held: Arc<super::held::Held>,
+    #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))] held: Arc<
+        super::held::Held,
+    >,
     trace: &Operation,
     mut ready: impl FnMut() + Send + 'static,
     mut publish: impl FnMut(FollowUpdate, Instant) + Send + 'static,
@@ -1310,7 +1318,6 @@ fn read_on_companion(
                     &request,
                     cancelled,
                     &continuous,
-                    #[cfg(target_os = "linux")]
                     &held,
                     &mut checked_ready,
                     &mut publish,
@@ -1331,8 +1338,11 @@ fn read_on_companion(
     );
     match submitted {
         Ok(Some(result)) => Some(result.recv().unwrap_or(Ok(ListenEnd::Yielded))),
-        Ok(None) if companion.owns(&attachment.key.attachment) => Some(Ok(ListenEnd::Busy)),
-        Ok(None) => None,
+        #[cfg(test)]
+        Ok(None) if !companion.owns(&attachment.key.attachment) => None,
+        // An exact parent is expected on this attachment. Acquiring a
+        // separate passive lease here could prevent it from ever arming.
+        Ok(None) => Some(Ok(ListenEnd::Busy)),
         Err(error) => Some(Err(error)),
     }
 }
@@ -1342,6 +1352,7 @@ fn wait_for_mac_companion(
     _: &Attachment,
     _: &AtomicBool,
     _: &AtomicBool,
+    _: &super::held::Held,
     _: &mut dyn FnMut(),
     _: &mut dyn FnMut(FollowUpdate, Instant),
 ) -> Result<ListenEnd, String> {
@@ -1397,7 +1408,7 @@ fn follow_on_rig(
     attachment: &Attachment,
     cancelled: &dyn Fn() -> bool,
     continuous: &AtomicBool,
-    #[cfg(target_os = "linux")] held: &super::held::Held,
+    held: &super::held::Held,
     ready: &mut dyn FnMut(),
     publish: &mut dyn FnMut(FollowUpdate, Instant),
 ) -> crate::editor::detection::variax_companion::Completed<Result<ListenEnd, String>> {
@@ -1440,22 +1451,12 @@ fn follow_on_rig(
                 }
                 publish(update, Instant::now());
             };
-            #[cfg(target_os = "linux")]
             let result = variax::with_editor_connection(
                 &mut session,
                 cancelled,
                 || cleanup_uncertain.set(true),
                 |miss| identity_miss.set(Some(miss)),
                 |session| held.serve(session, cancelled, on_update),
-            );
-            #[cfg(target_os = "macos")]
-            let result = variax::follow_reporting_preflight(
-                rig,
-                &mut session,
-                cancelled,
-                on_update,
-                || cleanup_uncertain.set(true),
-                |miss| identity_miss.set(Some(miss)),
             );
             let packets = session.packets_in;
             // Any successful send after the identity exchange belongs to

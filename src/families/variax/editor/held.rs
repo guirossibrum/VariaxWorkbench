@@ -10,6 +10,8 @@ use std::sync::{
     mpsc::{self, SyncSender},
 };
 
+pub(super) const RECONNECTING: &str = "Reconnecting…";
+
 type Command = Box<dyn FnOnce(&mut Session<'_, &mut dyn Link>, &dyn Fn() -> bool) + Send>;
 
 #[derive(Default)]
@@ -39,7 +41,9 @@ impl Held {
         let command = Box::new(
             move |session: &mut Session<'_, &mut dyn Link>, stopped: &dyn Fn() -> bool| {
                 let cancelled = || stopped() || cancel.load(Ordering::Acquire);
-                let value = if cancelled() {
+                let value = if stopped() {
+                    Err(RECONNECTING.into())
+                } else if cancel.load(Ordering::Acquire) {
                     Err("Guitar operation cancelled.".into())
                 } else {
                     let exchange = || {
@@ -57,13 +61,13 @@ impl Held {
             .lock()
             .expect("guitar connection offer")
             .as_ref()
-            .ok_or("Reconnecting…")?
+            .ok_or(RECONNECTING)?
             .try_send(command)
             .map_err(|error| match error {
                 mpsc::TrySendError::Full(_) => "Device unavailable: guitar command pending.",
-                mpsc::TrySendError::Disconnected(_) => "Reconnecting…",
+                mpsc::TrySendError::Disconnected(_) => RECONNECTING,
             })?;
-        result.recv().map_err(|_| "Reconnecting…")?
+        result.recv().map_err(|_| RECONNECTING)?
     }
 
     pub(super) fn serve(
