@@ -85,6 +85,9 @@ command_specs! { WorkbenchCommand {
     PodxtFiles => ["podxt", "files"], "DIRECTORY", "List local Tone Locker file candidates", Podxt;
     PodxtBackupList => ["podxt", "backup-list"], "DIRECTORY [BANK:TONE]", "Verify and list a complete saved PODxt library backup", Podxt;
     PodxtBackupExtract => ["podxt", "backup-extract"], "DIRECTORY OUTPUT BANK:TONE", "Save a tone or setup from a verified library backup", Podxt;
+    DeviceList => ["device", "list"], "[--json]", "List OS-observed units and possible bridge routes", Device;
+    DeviceStatus => ["device", "status"], "[FAMILY] [--unit ID] [--json] [--yes]", "Verify a connected unit's identity and available operations", Device;
+    DeviceReadCurrent => ["device", "read-current"], "variax [--unit ID] [--json] [--yes]", "Read the verified Variax working-buffer settings", Device;
     DeviceCapabilities => ["device", "capabilities"], "[FAMILY]", "List declared models, firmware and capabilities offline", Device;
     DiagnosticsStatus => ["diagnostics", "status"], "[--log FILE]", "Show CLI logging status or inspect a selected session log", Diagnostics;
     LogFolder => ["diagnostics", "log-folder"], "[--data-dir DIR] [--open]", "Print the log folder and optionally open it in the file manager", Diagnostics;

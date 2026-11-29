@@ -39,10 +39,12 @@ impl Split {
     }
 
     const fn pending(self) -> Coverage {
-        // The Gatekeeper will file the proposed children. The parent is the
-        // live tracker until each split has its own issue number.
+        // Keep using the parent when a split has no assigned issue.
         Coverage::Pending {
-            issue: 316,
+            issue: match self {
+                Self::DeviceReads => 349,
+                _ => 316,
+            },
             split: self,
         }
     }

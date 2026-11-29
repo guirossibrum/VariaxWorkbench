@@ -682,22 +682,9 @@ mod live {
 #[cfg(all(feature = "usb", any(test, target_os = "linux", target_os = "macos")))]
 mod pod {
     use super::*;
-    #[cfg(any(test, target_os = "linux"))]
-    use line6_devices::family::podxt::PodxtRequest;
     use line6_devices::gate::{GatePolicy, Operation};
-    #[cfg(any(test, target_os = "linux"))]
-    use line6_devices::identity::Identity;
-    #[cfg(any(test, target_os = "linux"))]
-    use line6_devices::midi::Event;
     use line6_devices::session::{Link, Quiet, Session};
-    #[cfg(any(test, target_os = "linux"))]
-    use line6_devices::session::{Outcome as TransportOutcome, POLL, ReplyKind};
-    #[cfg(any(test, target_os = "linux"))]
-    use std::time::Duration;
     use variax_workbench::hardware_gates::{Gate, is_locked};
-
-    #[cfg(any(test, target_os = "linux"))]
-    const IDENTITY_WINDOW: Duration = Duration::from_secs(3);
 
     struct IdentityOnly;
     impl GatePolicy for IdentityOnly {
@@ -757,53 +744,18 @@ mod pod {
     ) -> Result<Option<FirmwareNotice>, String> {
         let mut log = Quiet;
         let mut session = Session::new(link, policy, &mut log);
-        session.listen(Duration::from_millis(200))?;
-        check_cancel(cancel)?;
-        session.send(PodxtRequest::Identity)?;
-        let sent = session.link.elapsed();
-        let until = sent + IDENTITY_WINDOW;
-        let mut identity = None;
-        while let Some(remaining) = until
-            .checked_sub(session.link.elapsed())
-            .filter(|time| !time.is_zero())
-        {
-            check_cancel(cancel)?;
-            if let Some(events) = session.poll(remaining.min(POLL))? {
-                for event in events {
-                    if let Event::Sysex(frame) = event
-                        && let Some(reply) = Identity::parse(&frame)
-                        && identity.replace(reply).is_some()
-                    {
-                        session.observe_reply(
-                            TransportOutcome::Rejected,
-                            Some(ReplyKind::Identity),
-                            Some(session.link.elapsed() - sent),
-                        );
-                        return Err("More than one PODxt identity answered.".into());
-                    }
-                }
-            }
-        }
-        check_cancel(cancel)?;
-        let elapsed = Some(session.link.elapsed() - sent);
-        let Some(reply) = identity else {
-            let outcome = if session.has_partial_sysex() {
-                TransportOutcome::Incomplete
-            } else {
-                TransportOutcome::Timeout
-            };
-            session.observe_reply(outcome, None, elapsed);
-            return Err("No PODxt identity answered.".into());
-        };
-        session.observe_reply(TransportOutcome::Reply, Some(ReplyKind::Identity), elapsed);
-        Ok(FirmwareNotice::podxt(&reply))
+        variax_workbench::identity_stage::podxt::identify_linux(&mut session, || {
+            check_cancel(cancel)
+        })
+        .map(|reply| FirmwareNotice::podxt(&reply))
     }
 
     #[cfg(test)]
     mod tests {
         use super::*;
         use line6_devices::identity::REQUEST;
-        use line6_devices::session::Path;
+        use line6_devices::session::{Outcome as TransportOutcome, Path, ReplyKind};
+        use std::time::Duration;
         use variax_workbench::identity_stage::{bridge_reply, guitar_reply};
 
         #[derive(Default)]
@@ -956,7 +908,7 @@ mod pod {
                 assert!(
                     terminal
                         .duration
-                        .is_some_and(|elapsed| elapsed <= IDENTITY_WINDOW)
+                        .is_some_and(|elapsed| elapsed <= Duration::from_secs(3))
                 );
                 assert_eq!(link.writes, [REQUEST]);
             }

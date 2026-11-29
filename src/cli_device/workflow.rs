@@ -1,0 +1,477 @@
+use super::*;
+use crate::{
+    cli_actions::{Unit, UnitSelectionError, resolve_unit},
+    firmware_notice::FirmwareNotice,
+    hardware_gates::{Gate, is_locked, run_if_unlocked},
+    session_log::{
+        ConnectionOutcome as Outcome, ConnectionRoute, ConnectionStage, DeviceCheckIntent,
+        Disposition, Endpoint, Operation as Trace,
+    },
+};
+use line6_devices::{
+    family::{Family, variax},
+    gate::{GatePolicy, Operation},
+    identity::Identity,
+    session::{Link, Quiet, Session},
+};
+
+#[derive(Debug)]
+pub(super) struct Failure {
+    pub(super) state: State,
+    pub(super) detail: String,
+}
+
+impl Failure {
+    pub(super) fn refused(detail: impl Into<String>) -> Self {
+        Self {
+            state: State::Refused,
+            detail: detail.into(),
+        }
+    }
+
+    pub(super) fn cancelled() -> Self {
+        Self {
+            state: State::Cancelled,
+            detail: "Device command cancelled.".into(),
+        }
+    }
+}
+
+pub(super) struct Evidence {
+    pub(super) model: &'static str,
+    pub(super) firmware: Option<String>,
+    pub(super) notice: Option<FirmwareNotice>,
+}
+
+impl Evidence {
+    fn from_identity(identity: &Identity, family: Family) -> Self {
+        let notice = match family {
+            Family::Podxt => FirmwareNotice::podxt(identity),
+            Family::Variax => FirmwareNotice::variax(identity),
+        };
+        Self {
+            model: if Family::from_identity(identity) == Some(family) {
+                family.member_name(identity.member)
+            } else {
+                "Unknown model"
+            },
+            firmware: notice.map_or_else(
+                || Some(identity.version_text()),
+                FirmwareNotice::reported_version,
+            ),
+            notice,
+        }
+    }
+}
+
+pub(super) trait Backend {
+    type Lease;
+    fn begin(&self) -> Result<Self::Lease, Failure>;
+    fn stopping(&self) -> bool;
+    fn with_link<T>(
+        &self,
+        lease: &Self::Lease,
+        location: &Location,
+        profile: ProductProfile,
+        trace: &Trace,
+        read: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
+    ) -> Result<T, Failure>;
+
+    fn verify_guitar(
+        &self,
+        lease: &Self::Lease,
+        location: &Location,
+        trace: &Trace,
+    ) -> Result<Evidence, Failure> {
+        let profile = ProductProfile::Variax600;
+        self.with_link(lease, location, profile, trace, |link| {
+            verify_on(link, profile, &|| self.stopping())
+                .map(|identity| Evidence::from_identity(&identity, Family::Variax))
+        })
+    }
+}
+
+pub(super) fn checked_link<L: Link, T>(
+    mut link: L,
+    trace: &Trace,
+    read: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
+    finish: impl FnOnce(L) -> Result<(), String>,
+) -> Result<T, Failure> {
+    let result = read(&mut link);
+    let start = std::time::Instant::now();
+    let release = finish(link);
+    trace.checked_release(release.is_ok(), start.elapsed());
+    match (result, release) {
+        (result, Ok(())) => result,
+        (result, Err(cleanup)) => Err(Failure {
+            state: State::CleanupFailed,
+            detail: match result {
+                Ok(_) => format!("Checked release failed: {cleanup}"),
+                Err(error) => format!("{} Checked release also failed: {cleanup}", error.detail),
+            },
+        }),
+    }
+}
+
+struct IdentityOnly;
+
+impl GatePolicy for IdentityOnly {
+    fn allows(&self, operation: Operation) -> bool {
+        match operation {
+            Operation::PodxtIdentity => !is_locked(Gate::DeviceCheckCurrentSettingsRead),
+            Operation::VariaxIdentity => !is_locked(Gate::IdentityRequest),
+            _ => false,
+        }
+    }
+}
+
+fn verify_on(
+    link: &mut dyn Link,
+    profile: ProductProfile,
+    stopping: &dyn Fn() -> bool,
+) -> Result<Identity, Failure> {
+    let mut log = Quiet;
+    let mut session = Session::new(link, &IdentityOnly, &mut log);
+    let result = if profile == ProductProfile::PodxtLive {
+        let check = || {
+            if stopping() {
+                Err(variax::IDENTITY_CANCELLED.into())
+            } else {
+                Ok(())
+            }
+        };
+        #[cfg(target_os = "macos")]
+        {
+            line6_devices::family::podxt::discover_unique_identity(&mut session, check)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            crate::identity_stage::podxt::identify_linux(&mut session, check).map(Some)
+        }
+    } else {
+        let delay = cfg!(target_os = "macos").then_some(std::time::Duration::from_secs(2));
+        variax::identify_if_present_cancellable(&mut session, delay, stopping)
+            .map(|answer| answer.map(|device| device.identity))
+    };
+    match result {
+        _ if stopping() => Err(Failure::cancelled()),
+        Ok(Some(identity)) => Ok(identity),
+        Ok(None) => Err(incomplete("No complete identity reply arrived.")),
+        Err(error) => Err(incomplete(error)),
+    }
+}
+
+fn incomplete(detail: impl Into<String>) -> Failure {
+    Failure {
+        state: State::Incomplete,
+        detail: detail.into(),
+    }
+}
+
+fn select(request: &Request, candidates: &[UnitReport]) -> Result<Vec<usize>, String> {
+    let profiles = [ProductProfile::PodxtLive, ProductProfile::Variax600];
+    let id = request.unit.as_deref();
+    let units: Vec<_> = candidates
+        .iter()
+        .zip(profiles.into_iter().cycle())
+        .map(|(row, profile)| Unit {
+            id: &row.id,
+            profile,
+        })
+        .collect();
+
+    if id.is_none() && request.family.is_none() && units.len() > profiles.len() {
+        return Err(
+            "Several USB attachments match. Run 'device list' and specify --unit ID.".into(),
+        );
+    }
+
+    let mut selected = Vec::new();
+    for profile in profiles {
+        let family = profile.family();
+        if request.family.is_some_and(|wanted| wanted != family) {
+            continue;
+        }
+        match resolve_unit(&units, family, id) {
+            Ok(unit) => selected.push(
+                units
+                    .iter()
+                    .position(|candidate| std::ptr::eq(unit, candidate))
+                    .unwrap(),
+            ),
+            Err(UnitSelectionError::NoMatch) => {}
+            Err(UnitSelectionError::UnitIdRequired) => {
+                return Err("Several units match. Run 'device list' and specify --unit ID.".into());
+            }
+            Err(UnitSelectionError::DuplicateUnitId) => {
+                return Err("The OS scan returned a duplicate unit ID.".into());
+            }
+        }
+    }
+    if selected.is_empty() {
+        return Err("No matching device unit. Run 'device list' to see available IDs.".into());
+    }
+    Ok(selected)
+}
+
+fn admitted(
+    action: Action,
+    run: impl FnOnce() -> Result<Report, String>,
+) -> Result<Report, String> {
+    run_if_unlocked(Gate::OsDiscovery, || {
+        run_if_unlocked(Gate::IdentityRequest, || {
+            run_if_unlocked(Gate::DeviceCheckCurrentSettingsRead, || {
+                if action == Action::ReadCurrent {
+                    run_if_unlocked(Gate::CurrentSettingsRead, run)
+                } else {
+                    run()
+                }
+            })
+        })
+    })
+}
+
+pub(super) fn run<B: Backend>(
+    request: &Request,
+    trace: &Trace,
+    inventory: impl FnOnce() -> Result<Vec<Bridge>, String>,
+    backend: &B,
+) -> Report {
+    let stage = if request.action == Action::ReadCurrent {
+        crate::device_probe::Stage::SettingsRead
+    } else {
+        crate::device_probe::Stage::Identification
+    };
+    let disposition = if request.yes {
+        Disposition::Accepted
+    } else {
+        Disposition::Blocked
+    };
+    trace.device_check(
+        DeviceCheckIntent::Consent {
+            stage,
+            choice: if request.yes {
+                crate::device_probe::Consent::Yes
+            } else {
+                crate::device_probe::DEFAULT_CONSENT
+            },
+        },
+        disposition,
+    );
+    if !request.yes {
+        return Report::failed(CONSENT);
+    }
+    admitted(request.action, || {
+        let bridges = discover(trace, inventory)?;
+        let candidates = list(&bridges).units;
+        let selected = select(request, &candidates)?;
+        let lease = match backend.begin() {
+            Ok(lease) => lease,
+            Err(error) => return Ok(Report::failed(error.detail)),
+        };
+        let mut units = Vec::new();
+        let mut error = None;
+        let mut pod_verified = false;
+        for (index, mut row) in candidates
+            .into_iter()
+            .enumerate()
+            .filter(|(index, _)| selected.contains(index))
+        {
+            let bridge = &bridges[index / 2];
+            let is_pod = row.family == "podxt";
+            let operation = trace.child(if is_pod {
+                Endpoint::Podxt
+            } else {
+                Endpoint::Variax
+            });
+            operation.connection(
+                ConnectionRoute::Unspecified,
+                ConnectionStage::Verification,
+                Outcome::Started,
+            );
+            let result = operation.observe_device(|| {
+                let location = bridge.location.as_ref().ok_or_else(|| {
+                    Failure::refused(
+                        bridge
+                            .detail
+                            .as_deref()
+                            .unwrap_or("The device route is unavailable."),
+                    )
+                })?;
+                let stopping = || backend.stopping();
+                if stopping() {
+                    return Err(Failure::cancelled());
+                }
+                let selection = if is_pod {
+                    ProductProfile::PodxtLive
+                } else {
+                    ProductProfile::Variax600
+                };
+                if !is_pod && !pod_verified {
+                    let pod_trace = operation.child(Endpoint::Podxt);
+                    let parent = pod_trace.observe_device(|| {
+                        backend.with_link(
+                            &lease,
+                            location,
+                            ProductProfile::PodxtLive,
+                            &pod_trace,
+                            |link| verify_on(link, ProductProfile::PodxtLive, &stopping),
+                        )
+                    });
+                    if let Some(notice) = FirmwareNotice::podxt(&parent?) {
+                        return Err(Failure {
+                            state: State::Unverified,
+                            detail: format!("Bridge identity is unverified. {}", notice.message()),
+                        });
+                    }
+                }
+                let (identity, settings) = if request.action == Action::ReadCurrent {
+                    let identified = backend.verify_guitar(&lease, location, &operation)?;
+                    publish_identity(&mut row, identified, None)?;
+                    backend.with_link(&lease, location, selection, &operation, |link| {
+                        read_current_on(link, &stopping)
+                    })?
+                } else if is_pod {
+                    let identity =
+                        backend.with_link(&lease, location, selection, &operation, |link| {
+                            verify_on(link, selection, &stopping)
+                        })?;
+                    (Evidence::from_identity(&identity, Family::Podxt), None)
+                } else {
+                    (backend.verify_guitar(&lease, location, &operation)?, None)
+                };
+                if stopping() {
+                    return Err(Failure::cancelled());
+                }
+                publish_identity(&mut row, identity, settings)?;
+                pod_verified |= is_pod;
+                Ok(())
+            });
+            let outcome = match result {
+                Ok(()) => {
+                    row.state = State::Verified;
+                    row.operations.push("device status");
+                    if !is_pod && cfg!(feature = "usb") && !is_locked(Gate::CurrentSettingsRead) {
+                        row.operations.push("device read-current variax");
+                    }
+                    row.detail = None;
+                    Outcome::Verified
+                }
+                Err(failure) => {
+                    row.state = failure.state;
+                    row.detail = Some(failure.detail);
+                    error =
+                        Some("Device verification or read stopped. See the unit result.".into());
+                    match failure.state {
+                        State::Unverified => Outcome::Unverified,
+                        State::Cancelled => Outcome::Cancelled,
+                        State::Incomplete => Outcome::Incomplete,
+                        State::CleanupFailed => Outcome::CleanupFailed,
+                        _ => Outcome::Failed,
+                    }
+                }
+            };
+            operation.connection(
+                ConnectionRoute::Unspecified,
+                ConnectionStage::Verification,
+                outcome,
+            );
+            operation.finished(outcome == Outcome::Verified);
+            units.push(row);
+            if error.is_some() {
+                break;
+            }
+        }
+        Ok(Report { units, error })
+    })
+    .unwrap_or_else(Report::failed)
+}
+
+fn publish_identity(
+    row: &mut UnitReport,
+    identity: Evidence,
+    settings: Option<Settings>,
+) -> Result<(), Failure> {
+    row.model = identity.model;
+    row.firmware = identity.firmware;
+    if let Some(notice) = identity.notice {
+        return Err(Failure {
+            state: State::Unverified,
+            detail: notice.message(),
+        });
+    }
+    row.settings = settings;
+    Ok(())
+}
+
+#[cfg(feature = "usb")]
+fn read_current_on(
+    link: &mut dyn Link,
+    stopping: &dyn Fn() -> bool,
+) -> Result<(Evidence, Option<Settings>), Failure> {
+    let mut reported = None;
+    let cleanup_failed = std::cell::Cell::new(false);
+    let result = crate::live_families::read_variax_metadata(
+        link,
+        &mut Quiet,
+        Some(crate::live_families::CheckedRead {
+            stopping,
+            reported: &mut reported,
+            cleanup_failed: &cleanup_failed,
+        }),
+    );
+    match result {
+        Err(detail) if cleanup_failed.get() => Err(Failure {
+            state: State::CleanupFailed,
+            detail,
+        }),
+        _ if stopping() => Err(Failure::cancelled()),
+        Ok((identity, metadata)) => Ok((
+            Evidence::from_identity(&identity, Family::Variax),
+            Some(settings(metadata)),
+        )),
+        Err(error) => {
+            if let Some(identity) = reported {
+                let evidence = Evidence::from_identity(&identity, Family::Variax);
+                if evidence.notice.is_some() {
+                    return Ok((evidence, None));
+                }
+            }
+            Err(incomplete(error))
+        }
+    }
+}
+
+#[cfg(all(test, not(feature = "usb")))]
+fn read_current_on(
+    _link: &mut dyn Link,
+    _stopping: &dyn Fn() -> bool,
+) -> Result<(Evidence, Option<Settings>), Failure> {
+    Err(Failure::refused(
+        "The settings read requires the USB feature.",
+    ))
+}
+
+#[cfg(feature = "usb")]
+fn settings(metadata: crate::PresetMetadata) -> Settings {
+    use crate::ParameterValue;
+    Settings {
+        scope: "current_settings_metadata",
+        name: metadata.name,
+        parameters: metadata
+            .parameters
+            .into_iter()
+            .map(|(key, value)| {
+                let value = match value {
+                    ParameterValue::Integer(value) => serde_json::json!(value),
+                    ParameterValue::Boolean(value) => serde_json::json!(value),
+                    ParameterValue::Float(value) => serde_json::json!(value),
+                };
+                (key, value)
+            })
+            .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests;

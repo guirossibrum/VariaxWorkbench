@@ -30,6 +30,9 @@ Earlier captures from floating windows using test presets with device discovery 
   List declared device capabilities, check the version and build, or inspect
   and export a selected session log. `variax-workbench gui` opens the desktop
   app in builds with GUI support. [CLI coverage](docs/cli-coverage.md).
+- **Device CLI.** List observed units and check connected identity and firmware.
+  On a supported route, read the Variax working-buffer settings with explicit
+  consent. [Device commands and verification scope](docs/cli-coverage.md#device-reads).
 
 - **Variax editor.** Edit models, pickups, wiring, and tuning. Browse banks and
   collections, undo changes, and save files offline. New tabs start with your

@@ -1,0 +1,475 @@
+use super::*;
+use WorkbenchCommand as W;
+use line6_devices::{
+    family::podxt,
+    session::{Path, Request as _},
+};
+use std::{
+    cell::{Cell, RefCell},
+    collections::VecDeque,
+    time::Duration,
+};
+
+#[derive(Default)]
+struct Fake {
+    opened: RefCell<Vec<(String, ProductProfile)>>,
+    closed: Cell<usize>,
+    cancelled: Cell<bool>,
+    refused: bool,
+    unverified_pod: bool,
+    unverified_guitar: bool,
+    release_fails: Option<ProductProfile>,
+    #[cfg(feature = "usb")]
+    read: Read,
+    #[cfg(feature = "usb")]
+    session_off_fails: bool,
+}
+
+#[cfg(feature = "usb")]
+#[derive(Default, PartialEq, Eq)]
+enum Read {
+    #[default]
+    Identity,
+    Current,
+    Incomplete,
+    Cancel,
+}
+
+struct Script<'a> {
+    fake: &'a Fake,
+    path: Path,
+    steps: VecDeque<(Vec<u8>, Option<Vec<u8>>)>,
+    queued: Option<Vec<u8>>,
+    elapsed: Duration,
+}
+
+impl Link for Script<'_> {
+    fn path(&self) -> Path {
+        self.path
+    }
+    fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let (expected, reply) = self.steps.pop_front().expect("unexpected device request");
+        assert_eq!(bytes, expected);
+        self.queued = reply;
+        #[cfg(feature = "usb")]
+        if self.fake.session_off_fails && bytes == variax::VariaxRequest::SessionOff.bytes() {
+            return Err("Fake session off write failed.".into());
+        }
+        #[cfg(feature = "usb")]
+        if self.fake.read == Read::Cancel && bytes == variax::VariaxRequest::Metadata1.bytes() {
+            self.fake.cancelled.set(true);
+        }
+        Ok(())
+    }
+    fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
+        self.elapsed += wait;
+        Ok(self.queued.take())
+    }
+    fn elapsed(&self) -> Duration {
+        self.elapsed
+    }
+    fn pause(&mut self, duration: Duration) {
+        self.elapsed += duration;
+    }
+}
+
+impl Backend for Fake {
+    type Lease = ();
+
+    fn begin(&self) -> Result<(), Failure> {
+        Ok(())
+    }
+    fn stopping(&self) -> bool {
+        self.cancelled.get()
+    }
+
+    fn with_link<T>(
+        &self,
+        _: &(),
+        location: &Location,
+        profile: ProductProfile,
+        trace: &Trace,
+        read: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        assert!((1..128).contains(&location.address));
+        #[cfg(feature = "usb")]
+        let read_settings = self.opened.borrow().iter().any(|(path, previous)| {
+            *previous == ProductProfile::Variax600 && path == &location.path
+        });
+        self.opened
+            .borrow_mut()
+            .push((location.path.clone(), profile));
+        if self.refused {
+            return Err(Failure::refused("Fake open refused."));
+        }
+        let (path, steps) = if profile == ProductProfile::PodxtLive {
+            let mut identity = crate::identity_stage::bridge_reply();
+            if self.unverified_pod {
+                identity[15] = 2;
+            }
+            (
+                Path::PodxtMidi,
+                vec![(podxt::PodxtRequest::Identity.bytes(), Some(identity))],
+            )
+        } else {
+            let mut identity = crate::identity_stage::guitar_reply();
+            if self.unverified_guitar {
+                identity[15] = b'1';
+            }
+            let steps = vec![(variax::VariaxRequest::Identity.bytes(), Some(identity))];
+            #[cfg(feature = "usb")]
+            let steps = {
+                use variax::VariaxRequest::*;
+                let mut steps = steps;
+                if read_settings && self.read != Read::Identity && !self.unverified_guitar {
+                    steps.push((SessionOn.bytes(), None));
+                    steps.push((Metadata1.bytes(), Some(metadata_reply())));
+                    if self.read != Read::Cancel {
+                        steps.push((
+                            Metadata2.bytes(),
+                            (self.read != Read::Incomplete).then(metadata_reply),
+                        ));
+                    }
+                    steps.push((SessionOff.bytes(), None));
+                }
+                steps
+            };
+            (Path::VariaxViaPodxt, steps)
+        };
+        checked_link(
+            Script {
+                fake: self,
+                path,
+                steps: steps.into(),
+                queued: None,
+                elapsed: Duration::ZERO,
+            },
+            trace,
+            read,
+            |link| {
+                assert!(link.steps.is_empty(), "missing requests: {:?}", link.steps);
+                link.fake.closed.set(link.fake.closed.get() + 1);
+                #[cfg(feature = "usb")]
+                let release_fails = link.fake.release_fails == Some(profile)
+                    && (profile == ProductProfile::PodxtLive || read_settings);
+                #[cfg(not(feature = "usb"))]
+                let release_fails = link.fake.release_fails == Some(profile);
+                if release_fails {
+                    Err("Fake release failed.".into())
+                } else {
+                    Ok(())
+                }
+            },
+        )
+    }
+}
+
+#[cfg(feature = "usb")]
+fn metadata_reply() -> Vec<u8> {
+    let mut reply = vec![0xf0, 0, 1, 0x0c, 7, 4, 0x3c];
+    reply.extend(crate::encode_word(u32::from_be_bytes([0, b'R', b'i', b'g'])).unwrap());
+    reply.resize(199, 0);
+    reply.push(0xf7);
+    reply
+}
+
+fn fixture() -> Vec<Bridge> {
+    vec![Bridge {
+        id: "8-2.1".into(),
+        location: Some(Location {
+            path: "8-2.1".into(),
+            address: 7,
+        }),
+        detail: None,
+    }]
+}
+
+fn invoke(
+    command: W,
+    args: &[&str],
+    fake: &Fake,
+    inventory: impl FnOnce() -> Vec<Bridge>,
+) -> Report {
+    let args: Vec<_> = args.iter().map(OsString::from).collect();
+    let request = parse(command, &args).unwrap();
+    run(
+        &request,
+        &Trace::begin(Endpoint::Workbench),
+        || Ok(inventory()),
+        fake,
+    )
+}
+
+#[test]
+fn passive_list_distinguishes_usb_observation_from_a_possible_guitar() {
+    let json: serde_json::Value =
+        serde_json::from_str(&list(&fixture()).render(true).unwrap()).unwrap();
+    assert_eq!(json["units"][0]["id"], "podxt:8-2.1");
+    assert_eq!(json["units"][0]["state"], "observed");
+    assert_eq!(json["units"][1]["id"], "variax:8-2.1");
+    assert_eq!(json["units"][1]["state"], "bridge_candidate");
+    assert!(json["units"][1]["firmware"].is_null());
+    assert_eq!(json["units"][1]["operations"], serde_json::json!([]));
+}
+
+#[test]
+fn verified_status_reports_both_routes_and_checked_releases() {
+    let fake = Fake::default();
+    let result = invoke(W::DeviceStatus, &["--yes", "--json"], &fake, fixture);
+    assert!(result.error.is_none(), "{result:?}");
+    assert_eq!(fake.opened.borrow().len(), 2);
+    assert_eq!(fake.closed.get(), 2);
+    assert_eq!(result.units[0].firmware.as_deref(), Some("3.01"));
+    assert_eq!(result.units[1].firmware.as_deref(), Some("3.10"));
+    assert!(
+        result
+            .units
+            .iter()
+            .all(|unit| unit.state == State::Verified)
+    );
+    assert_ne!(result.units[0].route, result.units[1].route);
+    assert!(result.units[1].operations.contains(&"device status"));
+}
+
+#[test]
+fn unverified_podxt_firmware_blocks_the_guitar_route() {
+    let fake = Fake {
+        unverified_pod: true,
+        ..Fake::default()
+    };
+    let result = invoke(W::DeviceStatus, &["--yes"], &fake, fixture);
+    assert!(result.error.is_some());
+    assert_eq!(fake.opened.borrow().len(), 1);
+    assert_eq!(fake.closed.get(), 1);
+    assert_eq!(result.units[0].state, State::Unverified);
+    assert_eq!(result.units[0].firmware.as_deref(), Some("3.02"));
+    assert!(result.units[0].operations.is_empty());
+}
+
+#[test]
+fn unverified_guitar_firmware_is_reported_without_read_capabilities() {
+    let fake = Fake {
+        unverified_guitar: true,
+        ..Fake::default()
+    };
+    let result = invoke(W::DeviceStatus, &["variax", "--yes"], &fake, fixture);
+    assert_eq!(fake.closed.get(), 2);
+    assert_eq!(result.units[0].state, State::Unverified);
+    assert_eq!(result.units[0].firmware.as_deref(), Some("3.11"));
+    assert!(result.units[0].operations.is_empty());
+}
+
+#[test]
+fn default_no_never_discovers_and_refused_open_never_runs_the_exchange() {
+    let fake = Fake {
+        refused: true,
+        ..Fake::default()
+    };
+    let result = invoke(W::DeviceStatus, &["podxt"], &fake, || {
+        panic!("scanned without consent")
+    });
+    assert_eq!(result.error.as_deref(), Some(CONSENT));
+    assert!(fake.opened.borrow().is_empty());
+    let result = invoke(W::DeviceStatus, &["podxt", "--yes"], &fake, fixture);
+    assert_eq!(result.units[0].state, State::Refused);
+    assert_eq!(fake.closed.get(), 0);
+}
+
+#[test]
+fn refuses_ambiguous_units_and_selects_only_the_requested_bridge() {
+    let fake = Fake::default();
+    let inventory = || {
+        let mut bridges = fixture();
+        bridges.push(Bridge {
+            id: "8-3".into(),
+            location: Some(Location {
+                path: "8-3".into(),
+                address: 8,
+            }),
+            detail: None,
+        });
+        bridges
+    };
+    for args in [
+        &["--yes"][..],
+        &["podxt", "--yes"],
+        &["variax", "--unit", "podxt:8-3", "--yes"],
+    ] {
+        let result = invoke(W::DeviceStatus, args, &fake, inventory);
+        assert!(result.error.is_some(), "{result:?}");
+        assert!(fake.opened.borrow().is_empty());
+    }
+    let result = invoke(
+        W::DeviceStatus,
+        &["--unit", "variax:8-3", "--yes"],
+        &fake,
+        inventory,
+    );
+    assert!(result.error.is_none(), "{result:?}");
+    assert_eq!(result.units[0].id, "variax:8-3");
+    assert_eq!(
+        *fake.opened.borrow(),
+        [
+            ("8-3".into(), ProductProfile::PodxtLive),
+            ("8-3".into(), ProductProfile::Variax600)
+        ]
+    );
+}
+
+#[test]
+fn release_failure_prevents_verified_publication() {
+    let fake = Fake {
+        release_fails: Some(ProductProfile::PodxtLive),
+        ..Fake::default()
+    };
+    let result = invoke(W::DeviceStatus, &["--yes"], &fake, fixture);
+    assert_eq!(fake.closed.get(), 1);
+    assert_eq!(result.units[0].state, State::CleanupFailed);
+    assert!(result.units[0].operations.is_empty());
+    assert!(result.units[0].firmware.is_none());
+}
+
+#[test]
+fn stops_before_open_when_already_cancelled() {
+    let fake = Fake {
+        cancelled: Cell::new(true),
+        ..Fake::default()
+    };
+    let result = invoke(W::DeviceStatus, &["--yes"], &fake, fixture);
+    assert_eq!(result.units[0].state, State::Cancelled);
+    assert!(fake.opened.borrow().is_empty());
+}
+
+#[cfg(feature = "usb")]
+#[test]
+fn current_settings_requires_both_blocks_and_rejects_unverified_firmware() {
+    for (read, unverified_guitar, expected) in [
+        (Read::Current, false, State::Verified),
+        (Read::Incomplete, false, State::Incomplete),
+        (Read::Current, true, State::Unverified),
+    ] {
+        let fake = Fake {
+            read,
+            unverified_guitar,
+            ..Fake::default()
+        };
+        let result = invoke(
+            W::DeviceReadCurrent,
+            &["variax", "--json", "--yes"],
+            &fake,
+            fixture,
+        );
+        assert_eq!(result.units[0].state, expected, "{result:?}");
+        assert_eq!(fake.closed.get(), if unverified_guitar { 2 } else { 3 });
+        if expected == State::Verified {
+            let json: serde_json::Value =
+                serde_json::from_str(&result.render(true).unwrap()).unwrap();
+            assert_eq!(json["units"][0]["settings"]["name"], "Rig");
+            assert_eq!(
+                json["units"][0]["settings"]["scope"],
+                "current_settings_metadata"
+            );
+            assert_eq!(
+                json["units"][0]["settings"]["parameters"]["string1_tuning"],
+                0
+            );
+        } else {
+            assert!(result.units[0].settings.is_none());
+        }
+    }
+}
+
+#[cfg(feature = "usb")]
+#[test]
+fn cancel_during_settings_sends_session_off_and_checks_release() {
+    for (session_off_fails, expected) in [(false, State::Cancelled), (true, State::CleanupFailed)] {
+        let fake = Fake {
+            read: Read::Cancel,
+            session_off_fails,
+            ..Fake::default()
+        };
+        let result = invoke(W::DeviceReadCurrent, &["variax", "--yes"], &fake, fixture);
+        assert_eq!(fake.closed.get(), 3);
+        assert_eq!(result.units[0].state, expected, "{result:?}");
+        assert!(result.units[0].settings.is_none());
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn passive_discovery_uses_os_metadata_only() {
+    let source = crate::device_probe::synthetic_podxt_live();
+    let bridges = linux_inventory(&source, |_| Some(7)).unwrap();
+    assert_eq!(bridges.len(), 1);
+    assert_eq!(bridges[0].location.as_ref().unwrap().address, 7);
+}
+
+#[cfg(feature = "usb")]
+#[test]
+fn failed_settings_release_discards_a_complete_snapshot() {
+    let fake = Fake {
+        read: Read::Current,
+        release_fails: Some(ProductProfile::Variax600),
+        ..Fake::default()
+    };
+    let result = invoke(W::DeviceReadCurrent, &["variax", "--yes"], &fake, fixture);
+    assert_eq!(fake.closed.get(), 3);
+    assert_eq!(result.units[0].state, State::CleanupFailed, "{result:?}");
+    assert!(result.units[0].settings.is_none());
+}
+
+#[cfg(feature = "usb")]
+#[test]
+fn cli_settings_log_records_consent_transport_and_release_without_values() {
+    use crate::session_log::{SessionLog, Severity};
+    let temp = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(temp.path().into()), Severity::Trace);
+    let operation = Trace::with_log(&log, Endpoint::Workbench);
+    let fake = Fake {
+        read: Read::Current,
+        ..Fake::default()
+    };
+    let request = parse(W::DeviceReadCurrent, &["variax".into(), "--yes".into()]).unwrap();
+    assert!(
+        run(&request, &operation, || Ok(fixture()), &fake)
+            .error
+            .is_none()
+    );
+    drop(guard);
+    let logged = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    assert!(!logged.contains("8-2.1"));
+    assert!(!logged.contains("string1_tuning"));
+    assert!(!logged.contains("Rig"));
+    assert!(logged.contains(r#""id":"consent""#));
+    assert!(logged.contains(r#""request":"VariaxRead""#));
+    let rows: Vec<serde_json::Value> = logged
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row["category"] == "checked_release" && row["success"] == true)
+            .count(),
+        3
+    );
+}
+
+#[test]
+fn parser_rejects_bad_or_duplicate_selectors_before_workflow() {
+    for (command, args) in [
+        (W::DeviceList, &["--yes"][..]),
+        (W::DeviceStatus, &["--unit", "--yes"]),
+        (W::DeviceStatus, &["podxt", "variax"]),
+        (W::DeviceStatus, &["--json", "--json"]),
+        (W::DeviceReadCurrent, &["podxt", "--yes"]),
+    ] {
+        assert!(
+            parse(
+                command,
+                &args.iter().map(OsString::from).collect::<Vec<_>>()
+            )
+            .is_err()
+        );
+    }
+}

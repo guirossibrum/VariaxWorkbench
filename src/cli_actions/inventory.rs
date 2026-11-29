@@ -57,6 +57,10 @@ const DESKTOP_METADATA: &[(&str, Coverage)] = &[
     ),
     ("Desktop launcher version and build", workbench(W::Version)),
     ("Desktop screenshot output", Split::Shell.pending()),
+    (
+        "Device Check · Variax current settings metadata",
+        workbench(W::DeviceReadCurrent),
+    ),
 ];
 
 const PODXT_SESSION_PENDING: Coverage = Coverage::Pending {
@@ -166,10 +170,14 @@ gui_inventory! {
       workbench(W::ExportSessionLog) => [
         ExportSessionLog,
       ];
+      workbench(W::DeviceList) => [
+        DetectDevices,
+      ];
+      workbench(W::DeviceStatus) => [
+        ConfirmDetection,
+      ];
       Split::DeviceReads.pending() => [
         OpenDeviceCheck,
-        DetectDevices,
-        ConfirmDetection,
         RetryGuitar,
         ConfirmGuitarRecovery,
         CancelEditorRead,
@@ -212,9 +220,13 @@ gui_inventory! {
       ];
     }
     DeviceCheckStage {
-      Split::DeviceReads.pending() => [
+      workbench(W::DeviceList) => [
         UsbRecognition,
+      ];
+      workbench(W::DeviceStatus) => [
         Identification,
+      ];
+      Split::DeviceReads.pending() => [
         SettingsRead,
         ChangeCheck,
       ];

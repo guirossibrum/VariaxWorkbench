@@ -111,7 +111,10 @@ fn structured_help_describes_offline_commands_and_build_capabilities() {
     ] {
         assert!(help.contains(command), "{help}");
     }
-    assert_eq!(help.contains("read-current"), cfg!(feature = "usb"));
+    assert_eq!(
+        help.contains("read-current OUTPUT.vwm"),
+        cfg!(feature = "usb")
+    );
     let presets = success(cli(["preset", "--help"]));
     assert!(presets.contains("FORM/L6PA, FORM/L6FS or FORM/L6AS"));
     assert!(presets.contains("Variax 600                inspect, rename"));
@@ -376,6 +379,12 @@ fn preset_subcommands_accept_non_unicode_paths() {
 fn offline_capability_help_shows_shared_profiles_without_selecting_a_device() {
     let help = success(cli(["device", "--help"]));
     assert!(help.contains("device capabilities [FAMILY]"));
+    assert!(help.contains("device list [--json]"));
+    assert!(help.contains("device status [FAMILY] [--unit ID] [--json] [--yes]"));
+    let read_help = success(cli(["device", "read-current", "--help"]));
+    assert!(read_help.contains("device read-current variax [--unit ID]"));
+    assert!(read_help.contains("declined by default"));
+
     let all = success(cli(["device", "capabilities"]));
     for profile in variax_workbench::rig::ProductProfile::ALL {
         assert!(all.contains(profile.label()), "{all}");

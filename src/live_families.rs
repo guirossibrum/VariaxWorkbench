@@ -129,19 +129,51 @@ fn read_variax_on(
     link: &mut dyn Link,
     log: &mut LogOperation,
 ) -> Result<(PresetMetadata, String), String> {
-    let mut session = Session::new(link, &DeviceCheckPolicy, log);
-    let preset = variax::read_current(&mut session)?;
-    let metadata = PresetMetadata::from_replies(&preset.replies[0], &preset.replies[1])?;
+    let (identity, metadata) = read_variax_metadata(link, log, None)?;
     let family = family::Family::Variax;
     let text = format!(
         "Variax: {} firmware {}. Preset {}. Body model {}. First-string tuning {}.",
-        family.member_name(preset.identified.identity.member),
-        preset.identified.identity.version_text(),
+        family.member_name(identity.member),
+        identity.version_text(),
         metadata.name,
         integer(&metadata, "body_model")?,
         integer(&metadata, "string1_tuning")?
     );
     Ok((metadata, text))
+}
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+pub(crate) struct CheckedRead<'a> {
+    pub stopping: &'a dyn Fn() -> bool,
+    pub reported: &'a mut Option<line6_devices::identity::Identity>,
+    pub cleanup_failed: &'a std::cell::Cell<bool>,
+}
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+pub(crate) fn read_variax_metadata(
+    link: &mut dyn Link,
+    log: &mut dyn line6_devices::session::Log,
+    checked: Option<CheckedRead<'_>>,
+) -> Result<(line6_devices::identity::Identity, PresetMetadata), String> {
+    let mut session = Session::new(link, &DeviceCheckPolicy, log);
+    let preset = match checked {
+        Some(CheckedRead {
+            stopping,
+            reported,
+            cleanup_failed,
+        }) => variax::read_current_cancellable(
+            &mut session,
+            stopping,
+            || cleanup_failed.set(true),
+            |identity| {
+                *reported = Some(identity.clone());
+                variax::procedures::check_identity(identity)
+            },
+        ),
+        None => variax::read_current(&mut session),
+    }?;
+    let metadata = PresetMetadata::from_replies(&preset.replies[0], &preset.replies[1])?;
+    Ok((preset.identified.identity, metadata))
 }
 
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]

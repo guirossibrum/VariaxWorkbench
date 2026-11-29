@@ -55,18 +55,20 @@ podxt-table = []
 # Live USB adapter (rusb/libusb). Separate from `gui`: the `gui` feature never links libusb.
 # On Linux, this feature offers the identity check and the step 3 read of both
 # families. Step 4 stays off. The editor fetch stays behind the G3 constant.
-usb = ["dep:rusb", "line6-devices/usb"]
+usb = ["dep:rusb", "dep:libc", "line6-devices/usb"]
 
 # The bounded owner-run probe is built separately from the normal application.
-owner-reso5-test = ["usb", "dep:libc"]
+owner-reso5-test = ["usb"]
 # Inactive prepared-PCM adapter. No discovery, open, or production initializer.
 linux-alsa-native = ["dep:libloading"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
 rusb = { version = "=0.9.4", path = "third_party/usb/rusb-0.9.4", optional = true, features = ["vendored"] }
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(unix)'.dependencies]
 libc = { version = "0.2", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
 libloading = { version = "=0.8.9", optional = true }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
