@@ -237,6 +237,7 @@ gui_inventory! {
         StageEditorTone,
         StageSlotRename,
         QueueSync,
+        ToggleSyncSlot,
         QueueSelectedSlot,
         ChooseSyncBackup,
         PrepareSyncSlot,

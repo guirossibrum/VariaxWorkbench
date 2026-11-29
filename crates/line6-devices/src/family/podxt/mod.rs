@@ -41,20 +41,20 @@ pub use live_read::{
 };
 pub use live_settings::{LiveControl, LiveTarget, Setting, SettingMessage};
 pub use procedures::{
-    check_live_identity, discover_unique_identity, identify_podxt_live, read_stored_tone,
-    read_stored_tone_tracking_saves, restore_channel,
+    check_live_identity, discover_unique_identity, identify_podxt_live, read_editor_slots,
+    read_stored_tone, read_stored_tone_tracking_saves, restore_channel,
 };
 use procedures::{
     identify_podxt, identify_podxt_checked, observe_attempt, read_edit_buffer,
     read_edit_buffer_checked, remaining, request_tone, send_control, wait_tone_checked,
 };
 pub use store::{
-    EditorStoreResult, StoreControl, StoreResult, store_editor_tone, store_tone,
-    store_tone_cancellable, store_tone_observing_wait,
+    EditorBlockResult, EditorStoreResult, StoreControl, StoreResult, store_editor_block,
+    store_editor_tone, store_tone, store_tone_cancellable, store_tone_observing_wait,
 };
 pub use store_backup::{
-    ConfirmedStore, PreparedStore, StoreSource, VerifiedToneBackup, prepare_tone_store,
-    verify_tone_backup,
+    ConfirmedStore, PreparedStore, StoreSource, VerifiedToneBackup, prepare_editor_block,
+    prepare_tone_store, verify_tone_backup,
 };
 pub use transfer::{
     TonePayload, WholeToneSource, request_editor_patch, send_editor_patch, send_whole_tone,

@@ -1,4 +1,4 @@
-//! Single-slot G7 store, matched to Line 6 Edit 3.06's host transcript.
+//! G7 store, matched to Line 6 Edit 3.06's host transcript.
 //! The caller must hold the rig lock and pass its own owner-approval gate.
 
 use super::diagnostic::{Observation as Fact, Verification};
@@ -122,16 +122,64 @@ pub fn store_editor_tone<L: Link>(
     control: &StoreControl,
 ) -> Result<EditorStoreResult, String> {
     let slot = confirmation.0.backup.slot();
-    admit_store(session, control, &|| false)?;
-    let candidate = confirmation.0.candidate;
-    control.dispatch()?;
-    let outcome = send_store(session, slot, &candidate, |_| {}, true);
-    Ok(match outcome {
-        Ok(()) => EditorStoreResult::Acknowledged {
-            slot,
-            tone: candidate.edit_dump(),
+    Ok(
+        match store_editor_block(session, [confirmation.0], control, || false)? {
+            EditorBlockResult::Acknowledged(mut entries) => EditorStoreResult::Acknowledged {
+                slot,
+                tone: entries.pop().expect("one submitted slot").tone,
+            },
+            EditorBlockResult::Unknown { reason, .. } => {
+                EditorStoreResult::SlotStateUnknown { slot, reason }
+            }
         },
-        Err(reason) => EditorStoreResult::SlotStateUnknown { slot, reason },
+    )
+}
+
+pub enum EditorBlockResult {
+    Acknowledged(Vec<StoredTone>),
+    Unknown {
+        slots: Vec<Location>,
+        reason: String,
+    },
+}
+
+/// Line 6 Edit 3.06 L6PatchManager.Synchronize_Write and
+/// L6SharcTonePatchManager.EndSendPatchBlock. The caller confirms the whole
+/// prepared block and enforces the editor store approval before opening a link.
+pub fn store_editor_block<L: Link>(
+    session: &mut Session<L>,
+    prepared: impl IntoIterator<Item = PreparedStore>,
+    control: &StoreControl,
+    stopping: impl Fn() -> bool,
+) -> Result<EditorBlockResult, String> {
+    let mut prepared = prepared.into_iter().peekable();
+    if prepared.peek().is_none() {
+        return Ok(EditorBlockResult::Acknowledged(Vec::new()));
+    }
+    admit_store(session, control, &stopping)?;
+    control.dispatch()?;
+    let mut attempted = Vec::new();
+    let outcome: Result<(), String> = (|| {
+        for item in prepared {
+            let slot = item.backup.slot();
+            attempted.push(StoredTone {
+                location: slot,
+                tone: item.candidate.edit_dump(),
+            });
+            session.send(StoreFrame::Tone(slot, &item.candidate))?;
+            if stopping() {
+                break;
+            }
+        }
+        session.send(StoreFrame::Commit)?;
+        wait_for_store(session, true)
+    })();
+    Ok(match outcome {
+        Ok(()) => EditorBlockResult::Acknowledged(attempted),
+        Err(reason) => EditorBlockResult::Unknown {
+            slots: attempted.into_iter().map(|entry| entry.location).collect(),
+            reason,
+        },
     })
 }
 
@@ -244,6 +292,10 @@ fn wait_for_store<L: Link>(
                     }
                     _ => None,
                 };
+                if reset_on_unrelated_sysex && next.is_some() {
+                    receipt = next;
+                    break;
+                }
                 if next.is_some() && receipt.is_some() {
                     session.observe_reply(
                         Outcome::Rejected,

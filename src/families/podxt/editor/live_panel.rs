@@ -714,16 +714,21 @@ impl LivePanel {
             || self.store.busy()
             || self.patch_job.is_some()
             || self.patch_prompt
+            || self.locker.busy()
     }
 
     pub(super) fn shows_operation_progress(&self) -> bool {
-        self.worker.is_some() || self.editor.shows_read_progress() || self.store.busy()
+        self.worker.is_some()
+            || self.editor.shows_read_progress()
+            || self.store.busy()
+            || self.locker.busy()
     }
 
     pub(super) fn begin_close(&mut self) {
         self.follow.pause();
         self.stop_patch();
         self.patch_prompt = false;
+        self.locker.cancel();
         #[cfg(any(test, target_os = "linux", target_os = "macos"))]
         if let Some(read) = &self.follow_read {
             read.cancel();
@@ -738,6 +743,10 @@ impl LivePanel {
             if let Err(error) = result {
                 return std::task::Poll::Ready(tabs::CloseRelease::Checked(Err(error)));
             }
+        }
+        self.poll_locker(&egui::Context::default());
+        if self.locker.busy() {
+            return std::task::Poll::Pending;
         }
         #[cfg(any(test, target_os = "linux", target_os = "macos"))]
         if let Some(read) = &mut self.follow_read {
@@ -763,6 +772,7 @@ impl LivePanel {
         self.follow.pause();
         self.editor.cancel();
         self.store.cancel();
+        self.locker.cancel();
         if let Some(worker) = &self.worker {
             worker.request_stop();
         }
@@ -1237,6 +1247,7 @@ impl LivePanel {
             && !self.editor.busy()
             && self.worker.is_none()
             && !self.store.busy()
+            && !self.locker.busy()
             && (!self.initial_refresh || hardware_gates::is_locked(Gate::FullBackupRead))
             && !hardware_gates::is_locked(Gate::CurrentSettingsRead);
         if eligible || !self.live_editing {
@@ -1383,6 +1394,10 @@ impl LivePanel {
     }
 
     pub(super) fn poll(&mut self, ctx: &egui::Context) {
+        self.poll_locker(ctx);
+        if self.locker.busy() {
+            return;
+        }
         self.poll_follow(ctx);
         #[cfg(any(test, target_os = "linux", target_os = "macos"))]
         if self.follow_read.is_some() {
@@ -1397,11 +1412,12 @@ impl LivePanel {
             } else {
                 Err(())
             };
-            if let Ok(stored) = &result {
-                self.editor.reconcile_stored(stored);
+            if let Ok(stored) = result {
+                self.editor.reconcile_stored(&stored);
+                self.snapshot
+                    .library
+                    .insert(stored.location.address(), stored.tone);
             }
-            self.locker
-                .result(result, &mut self.snapshot, &mut self.store);
         }
         let ready = self.device_ready();
         if let Some(buffer) = self.editor.poll(
@@ -1763,7 +1779,8 @@ impl LivePanel {
         ctx: &egui::Context,
         gesture: PodxtGesture,
     ) {
-        if self.device_ready() && self.worker.is_none() && !self.store.busy() {
+        if self.device_ready() && self.worker.is_none() && !self.store.busy() && !self.locker.busy()
+        {
             self.editor
                 .queue_stage_target(target, self.snapshot.tone.as_ref(), ctx, gesture);
         }
@@ -1773,6 +1790,7 @@ impl LivePanel {
         self.device_ready()
             && self.worker.is_none()
             && !self.store.busy()
+            && !self.locker.busy()
             && self.editor.can_change(control, block)
     }
 
@@ -2064,7 +2082,7 @@ impl LivePanel {
             self.editor.toolbar(
                 ui,
                 self.device.as_ref(),
-                connected && self.worker.is_none() && !self.store.busy(),
+                connected && self.worker.is_none() && !self.store.busy() && !self.locker.busy(),
             );
         }
         if self.visible() && *current {
@@ -2177,6 +2195,59 @@ impl LivePanel {
         }
     }
 
+    fn poll_locker(&mut self, ctx: &egui::Context) {
+        if self.locker.queued() {
+            #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+            if !self.follow.pause_for_notification(ctx) {
+                let _ = self
+                    .follow
+                    .poll(None, &self.save_ingress, &self.editor.reply_pending, ctx);
+                return;
+            }
+            if let Some((transaction, log)) = self.locker.take_queued() {
+                if let Some(device) = self.device.as_ref().filter(|_| self.device_ready()) {
+                    self.locker.start(
+                        device.clone(),
+                        transaction,
+                        Arc::clone(&self.editor.reply_pending),
+                        log,
+                        ctx,
+                    );
+                } else {
+                    self.locker.blocked(log);
+                }
+            }
+        }
+        self.locker.poll(
+            self.device.as_ref(),
+            &mut self.snapshot,
+            &mut self.editor,
+            ctx,
+        );
+    }
+
+    fn begin_locker_transaction(
+        &mut self,
+        transaction: locker::Transaction,
+        log: CommandLog,
+        ctx: &egui::Context,
+    ) {
+        if self.busy()
+            || !self.device_ready()
+            || self.editor.has_pending()
+            || !self.admitted(ReadCommand::Library)
+        {
+            self.locker.blocked(log);
+            return;
+        }
+        self.follow.pause();
+        if !matches!(transaction, locker::Transaction::Backup(_)) {
+            self.snapshot.recall_bank = None;
+        }
+        self.locker.queue(transaction, log);
+        ctx.request_repaint();
+    }
+
     pub(super) fn show_locker(
         &mut self,
         ui: &mut egui::Ui,
@@ -2189,30 +2260,23 @@ impl LivePanel {
             self.refresh_button(ui, ready && !self.busy());
         }
         let idle = !self.busy() && !self.editor.has_pending();
+        let attachment = self
+            .device
+            .as_ref()
+            .filter(|_| idle && ready && self.admitted(ReadCommand::Library));
         let actions = self.locker.show(
             ui,
             services,
             locker::View {
                 snapshot: &self.snapshot,
                 idle: idle && self.panel != Some(StagePanel::Store),
-                can_get: idle && ready && self.admitted(ReadCommand::Library),
+                attachment,
                 editor_tone,
             },
-            &mut self.store,
             files,
         );
-        if let Some(input) = actions.get {
-            self.start(ReadCommand::Library, ui.ctx(), input);
-        }
-        if let Some(queue) = self.locker.sync_log() {
-            self.store.show(
-                ui,
-                services,
-                self.device.as_ref().filter(|_| ready),
-                &self.editor.reply_pending,
-                idle,
-                store::StoreView::Sync(queue),
-            );
+        if let Some((transaction, log)) = actions.transaction {
+            self.begin_locker_transaction(transaction, log, ui.ctx());
         }
         if let Some(worker) = &self.worker
             && requires_library(worker.command)
@@ -2448,7 +2512,7 @@ impl LivePanel {
             ui,
             services,
             self.device.as_ref(),
-            ready && self.worker.is_none() && !self.store.busy(),
+            ready && self.worker.is_none() && !self.store.busy() && !self.locker.busy(),
         );
     }
 }

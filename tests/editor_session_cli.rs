@@ -1014,7 +1014,7 @@ podxt device-locker prepare 1A
 podxt device-locker store 1A --yes
 {closed_store}
 podxt device-locker cancel
-podxt device-locker revert staged --confirm
+podxt device-locker discard staged --confirm
 quit --discard --confirm
 "#
     ));

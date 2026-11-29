@@ -756,7 +756,7 @@ fn tone_locker_keeps_staged_destination_without_device_requests() {
     assert!(
         labels
             .iter()
-            .any(|label| label.contains("1 device slots staged"))
+            .any(|label| label.contains("1 modified device slots"))
     );
     assert_eq!(app.podxt().live.device_requests, requests);
     assert_eq!(app.podxt().live.snapshot.library, library);
@@ -765,7 +765,7 @@ fn tone_locker_keeps_staged_destination_without_device_requests() {
 
     // A fake attachment can populate the editor, while the test build keeps
     // the real platform read unavailable.
-    locker.click(&ctx, &mut app, true, "Read full library");
+    locker.click(&ctx, &mut app, true, "Backup Device…");
     assert_eq!(app.podxt().live.device_requests, requests);
     assert!(app.podxt().live.locker_dirty());
 }

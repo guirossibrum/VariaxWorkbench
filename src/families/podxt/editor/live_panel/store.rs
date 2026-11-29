@@ -14,10 +14,9 @@ enum StoreStage {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum StoreView<'a> {
+pub(super) enum StoreView {
     Original,
     Current,
-    Sync(&'a CommandLog),
 }
 
 impl StoreStage {
@@ -48,8 +47,6 @@ pub(super) struct StorePanel {
     status: Option<String>,
     #[cfg(test)]
     pub(super) scripts: std::collections::VecDeque<TestStore>,
-    #[cfg(test)]
-    pub(super) typed_rect: Option<egui::Rect>,
 }
 
 #[cfg(test)]
@@ -233,10 +230,6 @@ impl StorePanel {
         self.worker.is_some()
     }
 
-    pub(super) fn status(&self) -> Option<&str> {
-        self.status.as_deref()
-    }
-
     pub(super) fn cancel(&self) {
         if let Some(worker) = &self.worker {
             worker.control.cancel();
@@ -259,12 +252,6 @@ impl StorePanel {
             );
         }
         self.typed.clear();
-    }
-
-    pub(super) fn prepare_sync(&mut self, prepared: PreparedStore) {
-        self.clear_preparation();
-        self.prepared = Some((StoreStage::Sync, prepared));
-        self.status = None;
     }
 
     pub(super) fn prepare_current(
@@ -430,13 +417,12 @@ impl StorePanel {
         device: Option<&detection::DeviceKey>,
         reply_pending: &Arc<AtomicBool>,
         other_idle: bool,
-        view: StoreView<'_>,
+        view: StoreView,
     ) {
         ui.collapsing(
             match view {
                 StoreView::Original => "Store original to slot",
                 StoreView::Current => "Confirm Store to POD",
-                StoreView::Sync(_) => "Sync slot confirmation",
             },
             |ui| {
                 let stage = if !matches!(view, StoreView::Original) {
@@ -560,10 +546,6 @@ impl StorePanel {
                             ui.label(line);
                         }
                         let response = ui.text_edit_singleline(&mut self.typed);
-                        #[cfg(test)]
-                        {
-                            self.typed_rect = Some(response.rect);
-                        }
                         if response.changed() {
                             self.typed_draft =
                                 (!self.typed.is_empty()).then(|| diagnostics::operation(ui.ctx()));
@@ -574,7 +556,6 @@ impl StorePanel {
                             egui::Button::new(match view {
                                 StoreView::Original => "Store original to slot",
                                 StoreView::Current => "Store to POD",
-                                StoreView::Sync(_) => "Store selected slot",
                             }),
                         );
                         if let Some(input) = diagnostics::click_input(&button)
@@ -587,7 +568,6 @@ impl StorePanel {
                                 StoreView::Current => {
                                     CommandLog::begin(ui.ctx(), PodxtAction::StoreCurrentTone)
                                 }
-                                StoreView::Sync(queue) => queue.child(PodxtAction::StoreSyncSlot),
                             };
                             self.start(
                                 device,

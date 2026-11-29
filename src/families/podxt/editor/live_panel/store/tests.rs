@@ -80,14 +80,6 @@ fn fixture(root: &std::path::Path) -> (PreparedStore, Vec<u8>, Location) {
     (plan, raw, slot)
 }
 
-pub(in crate::editor::podxt_panel::live_panel) fn scripted_store(
-    slot: Location,
-    original: EditBuffer,
-    candidate: EditBuffer,
-) -> TestStore {
-    scripted_store_with_close(slot, original, candidate, true, Ok(()))
-}
-
 fn scripted_store_with_close(
     slot: Location,
     _original: EditBuffer,

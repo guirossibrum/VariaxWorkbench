@@ -2706,14 +2706,16 @@ fn context_menu_copy_and_save_then_open_keep_the_document_operation() {
     assert!(!rows.iter().any(|row| row["category"] == "transport"));
 }
 
+#[cfg(target_os = "linux")]
 #[test]
-fn locker_sync_queue_parents_two_confirmed_store_workers() {
+fn locker_sync_checklist_cancels_without_dispatching_the_selected_block() {
     use crate::editor::podxt_panel::locker::tests::HeadlessLocker;
 
     let ctx = egui::Context::default();
     let folder = tempfile::tempdir().unwrap();
     let backup = complete_backup(folder.path(), "Private Active", "Saved 5B");
     let (mut app, _) = connected_fixture(&ctx);
+    app.podxt_mut().live.test_ordered_bank = true;
     let log = EditorLog::attach(&ctx, &mut app);
     let locker = HeadlessLocker::new(&ctx);
     locker.set_height(1000.0);
@@ -2745,84 +2747,27 @@ fn locker_sync_queue_parents_two_confirmed_store_workers() {
             true,
             &format!("Stage file editor tone → {}", slot.slot_name()),
         );
-        let store = &mut app.podxt_mut().live;
-        let payload = store.locker.staged_payload(slot);
-        let mut frame = original.raw.clone();
-        frame[7..167].copy_from_slice(payload.as_bytes());
-        store.store.scripts.push_back(store::tests::scripted_store(
-            slot,
-            original.clone(),
-            EditBuffer::parse(frame).unwrap(),
-        ));
     }
-    locker.click(&ctx, &mut app, true, "Sync modified slots");
     locker.click(&ctx, &mut app, true, "Choose library backup…");
-    locker.click(&ctx, &mut app, true, "Sync slot confirmation");
-    for slot in slots {
-        locker.click(&ctx, &mut app, true, "Prepare next slot");
-        let pos = app.podxt().live.store.typed_rect.unwrap().center();
-        locker.child_input(
-            &ctx,
-            &mut app,
-            vec![egui::Event::PointerMoved(pos), pointer(pos, true)],
-        );
-        locker.child_input(&ctx, &mut app, vec![pointer(pos, false)]);
-        locker.child_input(
-            &ctx,
-            &mut app,
-            vec![egui::Event::Text(format!(
-                "STORE PODXT {}",
-                slot.slot_name()
-            ))],
-        );
-        locker.click(&ctx, &mut app, true, "Store selected slot");
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while app.podxt().live.store.busy() {
-            locker.render(&ctx, &mut app, vec![]);
-            assert!(Instant::now() < deadline);
-            std::thread::yield_now();
-        }
-        assert_ne!(app.podxt().live.stored_tone(slot), Some(&original));
-    }
-    assert!(!app.podxt().live.locker_dirty());
+    locker.click(&ctx, &mut app, true, "Sync…");
+    assert!(app.podxt().live.locker.syncing());
+    locker.click(&ctx, &mut app, true, "Cancel");
+    assert!(app.podxt().live.locker_dirty());
     assert!(!app.podxt().live.locker.syncing());
+    for slot in slots {
+        assert_eq!(app.podxt().live.stored_tone(slot), Some(&original));
+    }
 
     let rows = log.read(&[
         "Private Active",
         "Saved 5B",
-        "STORE PODXT",
         folder.path().to_str().unwrap(),
     ]);
-    let queue = position(&rows, |r| {
-        r["podxt_action"] == "queue_sync" && r["disposition"] == "queued"
-    });
-    let queue_id = &rows[queue]["operation"];
-    let stores: Vec<_> = rows
-        .iter()
-        .filter(|r| r["podxt_action"] == "store_sync_slot" && r["disposition"] == "applied")
-        .collect();
-    assert_eq!(stores.len(), 2);
-    assert_ne!(stores[0]["operation"], stores[1]["operation"]);
-    for store in stores {
-        assert_eq!(&store["parent_operation"], queue_id);
-        let facts: Vec<_> = rows
-            .iter()
-            .filter(|r| r["operation"] == store["operation"])
-            .collect();
-        assert!(facts.iter().all(|r| &r["parent_operation"] == queue_id));
-        assert_eq!(
-            facts
-                .iter()
-                .filter(|r| r["observation"]["outcome"] == "Sent")
-                .count(),
-            3
-        );
-        assert!(facts.iter().any(|r| r["observation"]["stage"] == "Release"
-            && r["observation"]["outcome"] == "Succeeded"));
-    }
-    assert!(rows.iter().any(|r| &r["operation"] == queue_id
-        && r["podxt_action"] == "queue_sync"
-        && r["disposition"] == "applied"));
+    assert!(
+        rows.iter()
+            .any(|r| r["podxt_action"] == "queue_sync" && r["disposition"] == "cancelled")
+    );
+    assert!(!rows.iter().any(|r| r["podxt_action"] == "store_sync_slot"));
 }
 
 #[test]

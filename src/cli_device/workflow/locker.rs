@@ -1,7 +1,7 @@
 use super::*;
 use crate::device_stream::PodxtEditorReadPolicy;
 use line6_devices::family::podxt::{
-    self, ConfirmedStore, Location as Slot, StoreControl, StoredTone,
+    self, EditorBlockResult, Location as Slot, PreparedStore, StoreControl, StoredTone,
 };
 
 pub(in crate::cli_device) fn with_locker_unit<B: Backend, T>(
@@ -50,52 +50,66 @@ pub(in crate::cli_device) fn read_on(
     slots: &[Slot],
     stopping: impl Fn() -> bool,
     trace: &Trace,
-) -> Result<Vec<StoredTone>, Failure> {
+) -> (Vec<StoredTone>, Result<(), Failure>) {
     let mut log = trace.clone();
     let policy = PodxtEditorReadPolicy(podxt::ReadCommand::Library);
     let mut session = Session::new(link, &policy, &mut log);
     session.log_packets = false;
-    podxt::identify_podxt_live(&mut session).map_err(Failure::refused)?;
+    let mut entries = Vec::new();
     let mut outstanding = false;
-    slots
-        .iter()
-        .map(|&slot| {
-            let result = podxt::read_stored_tone_tracking_saves(
-                &mut session,
-                slot,
-                &stopping,
-                &mut outstanding,
-            );
-            if outstanding {
-                return Err(incomplete(format!(
-                    "A stored reply may still be pending for {}.",
-                    slot.slot_name()
-                )));
-            }
-            match result {
-                _ if stopping() => Err(Failure::cancelled()),
-                Ok(Some(tone)) => Ok(tone),
-                Ok(None) => Err(Failure::refused(format!(
-                    "No stored reply for {}.",
-                    slot.slot_name()
-                ))),
-                Err(error) => Err(Failure::refused(error)),
-            }
-        })
-        .collect()
+    let result = podxt::read_editor_slots(
+        &mut session,
+        slots.iter().copied(),
+        &stopping,
+        &mut outstanding,
+        |entry| entries.push(entry),
+    )
+    .map_err(|error| {
+        if outstanding {
+            incomplete(error)
+        } else if stopping() {
+            Failure::cancelled()
+        } else {
+            Failure::refused(error)
+        }
+    });
+    (entries, result)
 }
 
 pub(in crate::cli_device) fn store_on(
     link: &mut dyn Link,
-    confirmation: ConfirmedStore,
+    prepared: Vec<PreparedStore>,
     stopping: impl Fn() -> bool,
     trace: &Trace,
-) -> Result<StoredTone, Failure> {
-    store::store_on(
-        link,
-        confirmation,
-        &StoreControl::default(),
-        stopping,
-        trace,
-    )
+) -> Result<Vec<StoredTone>, Failure> {
+    use crate::session_log::PodxtStoreOutcome;
+    let mut log = trace.clone();
+    let mut session = Session::new(link, &crate::hardware_gates::PodxtStorePolicy, &mut log);
+    session.log_packets = false;
+    let outcome =
+        podxt::store_editor_block(&mut session, prepared, &StoreControl::default(), &stopping)
+            .map_err(|error| {
+                if stopping() {
+                    Failure::cancelled()
+                } else {
+                    Failure::refused(error)
+                }
+            })?;
+    match outcome {
+        EditorBlockResult::Acknowledged(entries) => {
+            for entry in &entries {
+                trace.podxt_store(entry.location, PodxtStoreOutcome::Acknowledged);
+            }
+            Ok(entries)
+        }
+        EditorBlockResult::Unknown { slots, reason } => {
+            for slot in slots {
+                trace.podxt_store(slot, PodxtStoreOutcome::SlotStateUnknown);
+            }
+            Err(Failure {
+                state: State::SlotStateUnknown,
+                detail: format!("PODxt slot state unknown. {reason}"),
+            })
+        }
+    }
 }

@@ -542,6 +542,7 @@ pub enum PodxtAction {
     DismissLockerChannelReview,
     StageSlotRename,
     QueueSync,
+    ToggleSyncSlot,
     QueueSelectedSlot,
     RevertSelectedSlot,
     RevertStagedSlots,
@@ -583,6 +584,7 @@ struct PodxtControl {
 #[serde(rename_all = "snake_case")]
 pub enum PodxtStoreOutcome {
     Verified,
+    Acknowledged,
     SlotStateUnknown,
 }
 
@@ -1077,7 +1079,7 @@ impl Operation {
     ) {
         self.record(
             match outcome {
-                PodxtStoreOutcome::Verified => Severity::Info,
+                PodxtStoreOutcome::Verified | PodxtStoreOutcome::Acknowledged => Severity::Info,
                 PodxtStoreOutcome::SlotStateUnknown => Severity::Warn,
             },
             Event::PodxtStore {

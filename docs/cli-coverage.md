@@ -311,7 +311,7 @@ podxt save-selected set.l6c FILES 1:1 2:3
 podxt library export set.l6c set.html
 ```
 
-Inside `session`, the PODxt `device-locker` commands `send-file`, `send-browser` and `stage-bundle --confirm` update the local library image. `get-browser`, `save-selected`, `save-bundle` and `export-html` read that image. `queue slots SLOT... --confirm` uses the existing per-slot Sync queue, with the same backup, preparation and store permissions.
+Inside `session`, the PODxt `device-locker` commands `send-file`, `send-browser` and `stage-bundle --confirm` update the local library image. `get-browser`, `save-selected`, `save-bundle` and `export-html` read that image. `queue slots SLOT... --confirm` uses the same one-block Sync command and backup admission as the desktop.
 
 Variax session selectors use zero-based positions. A Get or Send without a slot copies the bank's model entries. `variax library select-folder BANK` also supports empty folders. `variax library convert FILE --confirm` writes an unlocked copy of the active fixed bundle. Use `variax extract BANK SLOT FILE` for a single manually named model.
 
@@ -524,7 +524,7 @@ the panel, menu, selector and drag-start rows in the [#374 audit](#audit-of-cont
 | PODxt Live diagnostics and Show control values | `podxt live-diagnostics` lists the read options. Supply `BACKUP_DIR` to inspect the verified playing-tone capture, and add `--controls` for the diagnostic control values. |
 | PODxt Global settings | `podxt global-settings` lists the global IDs. Add captured replies as decimal `ID=RAW` values or `ID=-` for no reply. The view uses the editor's signed display. |
 | PODxt Playing tone comparison | `podxt recall-comparison BACKUP_DIR BANK:TONE` compares the verified playing-tone capture and a saved tone channel with the editor's recall comparison. |
-| PODxt Store confirmation and destination selectors | `podxt store-destinations [BANK]` lists banks or slots. `podxt store-preview BACKUP_DIR BANK:TONE` shows the verified original, candidate and confirmation phrase. Add `--playing` to preview the captured playing tone at a tone-channel destination. For staged Sync slots, use `podxt device-locker prepare SLOT` in `session`. These previews only read local data. |
+| PODxt Store confirmation and destination selectors | `podxt store-destinations [BANK]` lists banks or slots. `podxt store-preview BACKUP_DIR BANK:TONE` shows the verified original, candidate and confirmation phrase. Add `--playing` to preview the captured playing tone at a tone-channel destination. For staged Sync slots, use `podxt device-locker prepare SLOT|batch` in `session`. These previews only read local data. |
 | PODxt Tone Locker bank headers | `podxt backup-list BACKUP_DIR --bank BANK` lists a captured bank. Use `tones`, `amp-setups` or `fx-setups`, or a one-based bank number. |
 | PODxt Practice selector | `podxt practice` lists the desktop samples and their IDs for `new podxt practice` in `session`. |
 | PODxt Tone Locker file and device drag starts | In `session`, use `podxt locker-copy-file` for a listed file and `podxt locker-save-copy` for a captured device slot. Use `podxt move` for a move within an editable file bank or folder, or `podxt locker-preview-drop file\|device` to compare the candidate at the captured destination. |
@@ -1284,7 +1284,7 @@ PODxt original setup stores remain under
 [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316).
 
 [#370](https://github.com/guirossibrum/VariaxWorkbench/issues/370) adds
-PODxt Tone Locker staging and per-slot Sync to `variax-workbench session`.
+PODxt Tone Locker staging to `variax-workbench session`. [#394](https://github.com/guirossibrum/VariaxWorkbench/issues/394) aligns the Locker device transactions with Line 6 Edit.
 Use `session --help` for the Locker command list.
 
 ```text
@@ -1294,10 +1294,8 @@ podxt device-locker stage-editor 1A
 podxt device-locker rename 1B "Second tone"
 podxt device-locker queue sync
 podxt device-locker backup ./podxt-backup
-podxt device-locker prepare 1A
-podxt device-locker store 1A --yes --confirm
-podxt device-locker prepare 1B
-podxt device-locker store 1B --yes --confirm
+podxt device-locker prepare batch
+podxt device-locker store batch --yes --confirm
 ```
 
 Use an offline backup or explicitly read the slots with
@@ -1309,21 +1307,25 @@ a complete three-bank baseline. File drops, device copies and the clipboard
 stage changes against the addressed slot, preserving unassigned device bytes.
 `open SLOT` opens a separate editor tab. Use `save-as FILE` for a file copy.
 
-`select SLOT` and `queue selected` queue one staged slot. `status` shows
-the next slot after queueing. Prepare verifies the complete #222 backup and
-compares the slot against the staged baseline. Store takes a separate
-confirmation for each explicitly named slot, checks the unit's stored bytes
-before dispatch and advances the queue only after byte-for-byte read-back and
-checked release. Both store approval switches are closed and the command
-reports the desktop's refusal. Ctrl+C before dispatch cancels. Once dispatched,
-receipt and read-back finish first, then the remaining queue is cancelled on
-Ctrl+C. A silent or uncertain store stops further device access in that session
-and retains the unverified edits. There is no automatic resend.
+`queue selected` queues the selected slot. `queue slots SLOT... --confirm`
+queues a specified subset, matching the Sync checklist. `queue sync` queues
+all modified slots. Use the slot name in `prepare` and `store` for a single
+queued slot or `batch` for the whole queue. Prepare verifies the complete
+#222 backup and each staged baseline locally. Store takes one confirmation,
+sends every selected slot in bank order, then sends one commit and waits for
+the device's result. The acknowledged outgoing payload becomes the stored-slot
+image after checked release. Both store approval switches are closed.
+Ctrl+C before dispatch cancels. During dispatch it commits the slots already
+sent, and the unsent changes remain staged. A silent or uncertain store
+retains the edits and stops further device access in that session.
 
-`cancel` clears preparation and queue, leaving the changes staged.
-`revert selected --confirm` and `revert staged --confirm` discard local
-changes. Staged changes live in the session. Resolve or explicitly discard
-them before quitting.
+`revert selected|staged --yes --confirm` and
+`revert slots SLOT... --yes --confirm` read the specified modified slots
+back from the device. `discard selected|staged --confirm` drops only local
+staging. `save-bundle OUTPUT` is the Librarian's Get Bundle and exports the
+current image, including staged changes. `backup-device OUTPUT --yes --confirm`
+reads a fresh three-bank bundle to a new file. `cancel` clears preparation
+and queue, leaving the changes staged.
 
 [#364](https://github.com/guirossibrum/VariaxWorkbench/issues/364) adds
 Variax Write to device, Read unmodified, Revert, and Sync on the supported

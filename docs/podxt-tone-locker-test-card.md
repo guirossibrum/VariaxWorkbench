@@ -25,31 +25,31 @@ and Sync locks closed. This card is a proposed procedure for a later owner run.
    identity. Keep the Variax link off for the store trials. Make two
    complete Device Check backups, verify both manifests and compare all
    299 stored entries.
-2. In **Tone Locker**, choose **Get bundle**. Check 128 channels, 107 amp
-   setups and 64 FX setups. Load one setup of each kind into the file
-   editor and save copies. Compare the model names and settings with the
-   source. Choose **Save backup bundle** and open the resulting file in
-   Line 6 Edit offline.
+2. After Refresh, check 128 channels, 107 amp setups and 64 FX setups in
+   **Tone Locker**. Open one setup of each kind in the file editor and
+   compare the saved copies. Save the current image with **Get Bundle**.
+   Use **Backup Device** for a separate fresh read, and open the resulting
+   file in Line 6 Edit offline.
 3. Copy a device tone into the file browser, drag a compatible file to a
    device slot, and use **Stage rename**. Confirm that staging leaves the
-   device unchanged. Try **Revert selected**. Request to close the tab
-   and choose **Keep working** at the staged-changes warning.
+   device unchanged. Choose **Read unmodified from device** and confirm the
+   selected slots return to the stored values. With an edit staged, request
+   to close the tab and choose **Keep working** at the warning.
 4. For the first setup store, use **Store original to slot** with the chosen
    setup bank and its original slot. Choose the verified backup and type
    the exact prompt, for example **STORE PODXT AMP 1** or **STORE PODXT FX
-   1**. Confirm the acknowledged readback matches all bytes and compare a
-   new complete Device Check backup with the baseline.
-5. On a separately approved Sync trial, stage a small rename on a chosen
-   slot. Choose **Write selected slot**, select the verified backup, then
-   **Prepare next slot**. Verify the old and new names and type the slot
-   confirmation. After the write, require a verified readback and compare
-   all 299 slots to see that only the chosen slot changed. **Sync modified
-   slots** queues items for the same per-slot confirmation. Each next
-   slot must be prepared and confirmed separately.
-6. A negative acknowledgement, transport failure after dispatch, silence
-   or failed readback leaves the slot state unknown. Stop the trial,
-   retain the staged edits and record the error. The app makes no
-   automatic retry. Any restore or new attempt needs its own decision.
+   1**. Wait for acknowledgement, then verify the slot bytes with a separate
+   complete Device Check backup and compare it with the baseline.
+5. On a separately approved Sync trial, stage edits on the approved slots
+   and choose the verified library backup. Use **Sync** to include only the
+   intended slots, choose **Write selected to PODxt Live**, then confirm the
+   block once. Check that the acknowledged slots leave staging. Run a
+   separate complete Device Check backup and compare all 299 slots against
+   the baseline, including unchanged slots and writable setup entries.
+6. A negative acknowledgement, transport failure after dispatch or silence
+   leaves the sent slots uncertain. Stop the trial, retain the staged edits
+   and record the error. Any restore or new attempt needs its own decision.
+
 
 The channel-change review shows the linked model in the destination and
 warns about a different recall. Owner evidence covers standalone recall

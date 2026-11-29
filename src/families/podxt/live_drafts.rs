@@ -4,8 +4,7 @@ use crate::pod_preset::{
     ContainerKind, PODXT_BANKS, PodBundleLibrary, PodTone, pod_bundle_from_tones,
 };
 use line6_devices::family::podxt::{
-    self, BankKind, EditBuffer, EditorBuffer, LiveTarget, Location, PreparedStore, StoreSource,
-    TonePayload,
+    self, BankKind, EditBuffer, EditorBuffer, LiveTarget, Location, PreparedStore, TonePayload,
 };
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
@@ -238,14 +237,17 @@ impl LockerDrafts {
         self.enqueue_matching(|slot| selected.is_none_or(|selected| selected == slot))
     }
 
+    pub fn modified_slots(&self, selected: impl Fn(Location) -> bool) -> Vec<Location> {
+        Location::all(&BankKind::ALL)
+            .filter(|&slot| selected(slot) && self.slots.contains_key(&slot.address()))
+            .collect()
+    }
+
     pub fn enqueue_matching(&mut self, selected: impl Fn(Location) -> bool) -> Result<(), String> {
         if !self.queue.is_empty() {
             return Err("Finish or cancel the queued Sync first.".into());
         }
-        self.queue = Location::all(&BankKind::ALL)
-            .filter(|&slot| selected(slot))
-            .filter(|slot| self.slots.contains_key(&slot.address()))
-            .collect();
+        self.queue = self.modified_slots(selected).into();
         if self.queue.is_empty() {
             return Err("No changes are staged for the requested slots.".into());
         }
@@ -271,35 +273,35 @@ impl LockerDrafts {
         self.queue.clear();
     }
 
-    pub fn prepare(
+    pub fn prepare_block(
         &self,
         path: &Path,
-        slot: Location,
         library: &BTreeMap<u16, EditBuffer>,
-    ) -> Result<PreparedStore, String> {
-        if self.queue.front() != Some(&slot) {
-            return Err("Name the next queued slot.".into());
+    ) -> Result<Vec<PreparedStore>, String> {
+        if self.queue.is_empty() {
+            return Err("Queue staged slots first.".into());
         }
-        let tone = self
-            .slots
-            .get(&slot.address())
-            .ok_or("The queued slot is no longer staged.")?;
-        let observed = library
-            .get(&slot.address())
-            .map(TonePayload::from_dump)
-            .transpose()?;
-        if observed.as_ref() != Some(&tone.original) {
-            return Err("The slot baseline changed. Refresh and review the staged change.".into());
-        }
-        let prepared = podxt::prepare_tone_store(
-            path,
-            slot,
-            StoreSource::Replacement(tone.candidate.clone()),
-        )?;
-        if !prepared.original_matches(&tone.original) {
-            return Err("The verified backup and the slot used to stage this edit differ.".into());
-        }
-        Ok(prepared)
+        let entries = self
+            .queue
+            .iter()
+            .map(|&slot| {
+                let tone = self
+                    .slots
+                    .get(&slot.address())
+                    .ok_or("The queued slot is no longer staged.")?;
+                let baseline = library
+                    .get(&slot.address())
+                    .map(TonePayload::from_dump)
+                    .transpose()?;
+                if baseline.as_ref() != Some(&tone.original) {
+                    return Err(
+                        "The slot baseline changed. Refresh and review the staged change.".into(),
+                    );
+                }
+                Ok((slot, tone.original.clone(), tone.candidate.clone()))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        podxt::prepare_editor_block(path, entries)
     }
 }
 

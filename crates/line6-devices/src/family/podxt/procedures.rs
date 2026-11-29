@@ -5,7 +5,7 @@ use super::diagnostic::{Observation as Fact, Read, RetryReason, Verification};
 use super::{
     BankKind, CC_GAP, CurrentTone, EditBuffer, IDENTITY_FAMILY, LiveControl, Location,
     PODXT_LIVE_MEMBER, PODXT_LIVE_VERSION, PodxtRequest, STORED_GAP, STORED_READ_END,
-    STORED_WINDOW, WINDOW, is_edit_buffer, read_current,
+    STORED_WINDOW, StoredTone, WINDOW, is_edit_buffer, read_current,
 };
 use crate::{
     identity::Identity,
@@ -270,6 +270,71 @@ pub(super) fn resend_identity<L: Link>(session: &mut Session<L>) -> Result<(), S
     );
     observe_attempt(session, Read::Identity, 2, 2);
     session.send(PodxtRequest::Identity)
+}
+
+/// Addressed reads for Locker Backup and Sync revert. Line 6 Edit 3.06
+/// L6SharcTonePatchManager.RequestPatch waits for both the dump and block end on
+/// PODxt Live. Only silence starts another attempt; unrelated SysEx restarts
+/// the current one-second wait.
+pub fn read_editor_slots<L: Link>(
+    session: &mut Session<L>,
+    slots: impl IntoIterator<Item = Location>,
+    stopping: impl Fn() -> bool,
+    outstanding: &mut bool,
+    mut publish: impl FnMut(StoredTone),
+) -> Result<(), String> {
+    if stopping() {
+        return Err("PODxt Live operation cancelled.".into());
+    }
+    identify_podxt_live(session)?;
+    for slot in slots {
+        if stopping() {
+            return Err("PODxt Live operation cancelled.".into());
+        }
+        *outstanding = true;
+        let tone = request_editor_slot(session, slot)?;
+        *outstanding = false;
+        publish(StoredTone {
+            location: slot,
+            tone,
+        });
+    }
+    if stopping() {
+        return Err("PODxt Live operation cancelled.".into());
+    }
+    Ok(())
+}
+
+fn request_editor_slot<L: Link>(
+    session: &mut Session<L>,
+    slot: Location,
+) -> Result<EditBuffer, String> {
+    const WAIT: Duration = Duration::from_secs(1);
+    let mut tone = None;
+    let mut marker = false;
+    for attempt in 1..=3 {
+        observe_attempt(session, Read::StoredTone, attempt, 3);
+        session.send(PodxtRequest::Stored(slot))?;
+        let mut deadline = session.link.elapsed() + WAIT;
+        while let Some(left) = deadline
+            .checked_sub(session.link.elapsed())
+            .filter(|left| !left.is_zero())
+        {
+            for event in session.poll(left.min(POLL))?.into_iter().flatten() {
+                let Event::Sysex(frame) = event else { continue };
+                deadline = session.link.elapsed() + WAIT;
+                if frame == STORED_READ_END {
+                    marker = true;
+                } else if is_edit_buffer(&frame) && frame[6] == PODXT_LIVE_MEMBER as u8 {
+                    tone = Some(EditBuffer::parse(frame)?);
+                }
+                if marker && let Some(tone) = tone.take() {
+                    return Ok(tone);
+                }
+            }
+        }
+    }
+    tone.ok_or_else(|| format!("No stored reply for {}.", slot.slot_name()))
 }
 
 /// Read one addressed tone on the caller's established session.
@@ -680,6 +745,71 @@ mod tests {
                 session.link.assert_finished();
             }
         }
+    }
+
+    #[test]
+    fn editor_revert_retries_only_on_silence_and_accepts_marker_before_dump() {
+        let target = Location::tone_from_label("1B").unwrap();
+        let dump = super::super::tests::synthetic();
+        let mut different_member = dump.clone();
+        different_member[6] = 2;
+        let script = vec![
+            (PodxtRequest::Identity, vec![live_identity()]),
+            (PodxtRequest::Stored(target), vec![different_member]),
+            (
+                PodxtRequest::Stored(target),
+                vec![STORED_READ_END.to_vec(), dump.clone()],
+            ),
+        ];
+        let mut log = Quiet;
+        let mut session = Session::new(Fake::new(Path::PodxtMidi, script), &AllowAll, &mut log);
+        let mut entries = Vec::new();
+        let mut pending = false;
+        read_editor_slots(
+            &mut session,
+            [target],
+            || false,
+            &mut pending,
+            |entry| entries.push(entry),
+        )
+        .unwrap();
+        assert!(!pending);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].location, target);
+        assert_eq!(entries[0].tone.raw, dump);
+        session.link.assert_finished();
+    }
+
+    #[test]
+    fn editor_revert_stops_at_silent_slot_and_retains_completed_prefix() {
+        let first = Location::tone_from_label("1A").unwrap();
+        let second = Location::tone_from_label("1B").unwrap();
+        let third = Location::tone_from_label("1C").unwrap();
+        let dump = super::super::tests::synthetic();
+        let mut script = vec![
+            (PodxtRequest::Identity, vec![live_identity()]),
+            (
+                PodxtRequest::Stored(first),
+                vec![dump, STORED_READ_END.to_vec()],
+            ),
+        ];
+        script.extend((0..3).map(|_| (PodxtRequest::Stored(second), vec![])));
+        let mut log = Quiet;
+        let mut session = Session::new(Fake::new(Path::PodxtMidi, script), &AllowAll, &mut log);
+        let mut entries = Vec::new();
+        let mut pending = false;
+        let result = read_editor_slots(
+            &mut session,
+            [first, second, third],
+            || false,
+            &mut pending,
+            |entry| entries.push(entry),
+        );
+        assert!(result.unwrap_err().contains("1B"));
+        assert!(pending);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].location, first);
+        session.link.assert_finished();
     }
 
     #[test]
