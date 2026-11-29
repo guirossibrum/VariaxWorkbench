@@ -50,6 +50,8 @@ pub fn app_title() -> String {
 
 pub mod body;
 pub mod cli_actions;
+#[doc(hidden)]
+pub mod cli_device;
 pub mod device_probe;
 pub mod dsp;
 pub mod factory_comparison;

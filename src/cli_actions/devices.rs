@@ -41,6 +41,14 @@ pub(super) fn capability_coverage(profile: ProductProfile, op: Operation) -> Cov
         }
         OpenPodPreset if profile == ProductProfile::PodHd500x => return workbench(W::HdInspect),
         EditPodPreset if profile == ProductProfile::PodHd500x => return workbench(W::HdEdit),
+        EnumerateUsb
+            if matches!(
+                profile,
+                ProductProfile::Variax600 | ProductProfile::PodxtLive
+            ) =>
+        {
+            return workbench(W::DeviceList);
+        }
         OpenGuitarBank if profile == ProductProfile::Variax600 => {
             return workbench(W::VariaxInspect);
         }

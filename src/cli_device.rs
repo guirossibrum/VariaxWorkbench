@@ -1,0 +1,384 @@
+//! Read-only device commands. The native adapter is excluded from unit tests.
+use serde::Serialize;
+use std::{ffi::OsString, fmt::Write as _};
+
+use crate::{
+    cli_actions::{WorkbenchCommand, family_id},
+    rig::{DeviceFamily, ProductProfile},
+};
+
+#[cfg(all(
+    not(test),
+    feature = "usb",
+    any(target_os = "linux", target_os = "macos")
+))]
+mod native;
+#[cfg(any(
+    test,
+    all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+))]
+mod workflow;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    List,
+    Status,
+    ReadCurrent,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Request {
+    action: Action,
+    family: Option<DeviceFamily>,
+    unit: Option<String>,
+    json: bool,
+    yes: bool,
+}
+
+fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String> {
+    use WorkbenchCommand as W;
+    let usage = || format!("Usage: variax-workbench {}", command.spec().usage());
+    let action = match command {
+        W::DeviceList => Action::List,
+        W::DeviceStatus => Action::Status,
+        W::DeviceReadCurrent => Action::ReadCurrent,
+        _ => return Err(usage()),
+    };
+    let mut request = Request {
+        action,
+        family: None,
+        unit: None,
+        json: false,
+        yes: false,
+    };
+    let mut args = args.iter().map(|arg| {
+        arg.to_str()
+            .ok_or("Device arguments must be valid Unicode.")
+    });
+    while let Some(arg) = args.next().transpose()? {
+        match arg {
+            "--json" if !request.json => request.json = true,
+            "--yes" if action != Action::List && !request.yes => request.yes = true,
+            "--unit" if action != Action::List && request.unit.is_none() => {
+                let id = args
+                    .next()
+                    .transpose()?
+                    .filter(|id| !id.is_empty() && !id.starts_with('-'))
+                    .ok_or_else(usage)?;
+                request.unit = Some(id.into());
+            }
+            family
+                if action != Action::List
+                    && request.family.is_none()
+                    && !family.starts_with('-') =>
+            {
+                request.family = Some(ProductProfile::ALL.into_iter()
+                    .map(ProductProfile::family)
+                    .find(|&known| family_id(known) == family)
+                    .ok_or_else(|| format!("Unknown family {family:?}. Run 'variax-workbench device capabilities'."))?);
+            }
+            _ => return Err(usage()),
+        }
+    }
+    if action == Action::ReadCurrent && request.family != Some(DeviceFamily::VariaxWorkbench) {
+        return Err(usage());
+    }
+    Ok(request)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum State {
+    Observed,
+    BridgeCandidate,
+    #[cfg(any(
+        test,
+        all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+    ))]
+    Verified,
+    #[cfg(any(
+        test,
+        all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+    ))]
+    Unverified,
+    #[cfg(any(
+        test,
+        all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+    ))]
+    Incomplete,
+    #[cfg(any(
+        test,
+        all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+    ))]
+    CleanupFailed,
+    #[cfg(any(
+        test,
+        all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+    ))]
+    Cancelled,
+    #[cfg(any(
+        test,
+        all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+    ))]
+    Refused,
+}
+
+#[derive(Debug, Serialize)]
+struct UnitReport {
+    id: String,
+    family: &'static str,
+    model: &'static str,
+    firmware: Option<String>,
+    route: &'static str,
+    state: State,
+    operations: Vec<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    settings: Option<Settings>,
+}
+
+#[derive(Debug, Serialize)]
+struct Settings {
+    scope: &'static str,
+    name: String,
+    parameters: std::collections::BTreeMap<&'static str, serde_json::Value>,
+}
+
+#[derive(Debug, Serialize)]
+struct Report {
+    units: Vec<UnitReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+impl Report {
+    fn failed(error: impl Into<String>) -> Self {
+        Self {
+            units: vec![],
+            error: Some(error.into()),
+        }
+    }
+
+    fn render(&self, json: bool) -> Result<String, String> {
+        if json {
+            return serde_json::to_string_pretty(self).map_err(|error| error.to_string());
+        }
+        let mut output = String::new();
+        for unit in &self.units {
+            writeln!(
+                output,
+                "{}  {}  firmware {}  {}  [{:?}]",
+                unit.id,
+                unit.model,
+                unit.firmware.as_deref().unwrap_or("unknown"),
+                unit.route,
+                unit.state
+            )
+            .unwrap();
+            if let Some(detail) = &unit.detail {
+                writeln!(output, "  {detail}").unwrap();
+            }
+            if !unit.operations.is_empty() {
+                writeln!(output, "  Operations: {}", unit.operations.join(", ")).unwrap();
+            }
+            if let Some(settings) = &unit.settings {
+                writeln!(output, "  {}: {:?}", settings.scope, settings.name).unwrap();
+                for (key, value) in &settings.parameters {
+                    writeln!(output, "  {key}: {value}").unwrap();
+                }
+            }
+        }
+        if let Some(error) = &self.error {
+            writeln!(output, "{error}").unwrap();
+        } else if self.units.is_empty() {
+            writeln!(output, "No supported USB units observed.").unwrap();
+        }
+        Ok(output.trim_end().into())
+    }
+}
+
+#[derive(Debug)]
+struct Bridge {
+    id: String,
+    #[cfg(any(
+        test,
+        all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+    ))]
+    location: Option<Location>,
+    detail: Option<String>,
+}
+
+#[cfg(any(
+    test,
+    all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+))]
+#[derive(Debug)]
+struct Location {
+    path: String,
+    address: u8,
+    #[cfg(all(not(test), target_os = "macos"))]
+    registry_id: u64,
+}
+
+impl Bridge {
+    fn report(&self, profile: ProductProfile) -> UnitReport {
+        let family = family_id(profile.family());
+        let pod = profile == ProductProfile::PodxtLive;
+        UnitReport {
+            id: format!("{family}:{}", self.id),
+            family,
+            model: if pod {
+                profile.label()
+            } else {
+                "Variax 300/600"
+            },
+            firmware: None,
+            route: match (cfg!(target_os = "macos"), pod) {
+                (true, true) => "macOS USB interface 0",
+                (true, false) => "macOS USB interface 1 via PODxt Live",
+                (false, true) => "Linux ALSA raw MIDI via PODxt Live USB",
+                (false, false) => "Linux USB interface 1 via PODxt Live",
+            },
+            state: if pod {
+                State::Observed
+            } else {
+                State::BridgeCandidate
+            },
+            operations: Vec::new(),
+            detail: self.detail.clone(),
+            settings: None,
+        }
+    }
+}
+
+fn list(bridges: &[Bridge]) -> Report {
+    let units = bridges
+        .iter()
+        .flat_map(|bridge| {
+            [
+                bridge.report(ProductProfile::PodxtLive),
+                bridge.report(ProductProfile::Variax600),
+            ]
+        })
+        .collect();
+    Report { units, error: None }
+}
+
+#[cfg(target_os = "linux")]
+fn linux_inventory(
+    source: &dyn crate::device_probe::OsMetadataSource,
+    address: impl Fn(&str) -> Option<u8>,
+) -> Result<Vec<Bridge>, String> {
+    use crate::device_probe::{PODXT_LIVE_USB, expected_driver_binding};
+    let mut bridges = Vec::new();
+    for device in source.usb_devices().map_err(|error| error.to_string())? {
+        if (device.vendor_id, device.product_id) != PODXT_LIVE_USB {
+            continue;
+        }
+        let address = address(&device.sysfs_name);
+        let drivers_ready = expected_driver_binding(&device);
+        let detail = match (address, drivers_ready) {
+            (None, _) => Some("USB address unavailable in the OS scan.".into()),
+            (_, false) => {
+                Some("The expected PODxt Live and Variax drivers are not both bound.".into())
+            }
+            _ => None,
+        };
+        bridges.push(Bridge {
+            #[cfg(any(test, feature = "usb"))]
+            location: address.map(|address| Location {
+                path: device.sysfs_name.clone(),
+                address,
+            }),
+            id: device.sysfs_name,
+            detail,
+        });
+    }
+    Ok(bridges)
+}
+
+fn system_inventory() -> Result<Vec<Bridge>, String> {
+    #[cfg(test)]
+    return Err("Test builds require an injected device inventory.".into());
+    #[cfg(all(not(test), target_os = "linux"))]
+    {
+        let source = crate::device_probe::LinuxSysfs::new();
+        linux_inventory(&source, |path| source.usb_device_address(path))
+    }
+    #[cfg(all(not(test), feature = "usb", target_os = "macos"))]
+    return native::mac_inventory();
+    #[cfg(all(
+        not(test),
+        not(target_os = "linux"),
+        not(all(feature = "usb", target_os = "macos"))
+    ))]
+    Err(crate::offline_device_notice()
+        .unwrap_or("Device discovery is unavailable in this build.")
+        .into())
+}
+
+const CONSENT: &str = "Device access declined by default. Use --yes to let Workbench open the selected route and send read-only requests.";
+
+pub fn print_help_notes() {
+    println!("{CONSENT}\nPress Ctrl+C to stop and allow checked release.");
+}
+
+pub fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), String> {
+    let request = parse(command, args)?;
+    let _guard = crate::session_log::start(crate::session_log::default_data_root());
+    let trace = crate::session_log::Operation::begin(crate::session_log::Endpoint::Workbench);
+    let report = match request.action {
+        Action::List => {
+            discover(&trace, system_inventory).map_or_else(Report::failed, |found| list(&found))
+        }
+        _ => {
+            #[cfg(all(
+                not(test),
+                feature = "usb",
+                any(target_os = "linux", target_os = "macos")
+            ))]
+            {
+                workflow::run(&request, &trace, system_inventory, &native::Native)
+            }
+            #[cfg(not(all(
+                not(test),
+                feature = "usb",
+                any(target_os = "linux", target_os = "macos")
+            )))]
+            {
+                Report::failed(if request.yes {
+                    "Device verification and reads require a supported USB build."
+                } else {
+                    CONSENT
+                })
+            }
+        }
+    };
+    println!("{}", report.render(request.json)?);
+    match report.error {
+        Some(error) if request.json => Err(error),
+        Some(_) => Err("Device command stopped.".into()),
+        None => Ok(()),
+    }
+}
+
+fn discover(
+    trace: &crate::session_log::Operation,
+    inventory: impl FnOnce() -> Result<Vec<Bridge>, String>,
+) -> Result<Vec<Bridge>, String> {
+    use crate::{
+        hardware_gates::{Gate, run_if_unlocked},
+        session_log::{ConnectionOutcome as Outcome, ConnectionRoute, ConnectionStage},
+    };
+    let record =
+        |outcome| trace.connection(ConnectionRoute::Unspecified, ConnectionStage::Scan, outcome);
+    record(Outcome::Started);
+    let result = run_if_unlocked(Gate::OsDiscovery, inventory);
+    record(match &result {
+        Ok(bridges) if bridges.is_empty() => Outcome::NoDevice,
+        Ok(_) => Outcome::Observed,
+        Err(_) => Outcome::Failed,
+    });
+    result
+}

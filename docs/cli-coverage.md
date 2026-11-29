@@ -213,11 +213,38 @@ confirmation.
 
 ### Device reads
 
-Start with existing discovery and connected-unit verification and return
-supported operations for the selected model, firmware and route. Use separate
-children for each family's current settings and read/backup paths, including
-Device Check consent, cancellation and checked release. Report incomplete or
-unverified reads explicitly.
+[#349](https://github.com/guirossibrum/VariaxWorkbench/issues/349) covers
+passive discovery, checked identity and Variax current settings.
+
+```sh
+variax-workbench device list --json
+variax-workbench device status podxt --unit podxt:8-2.1 --json --yes
+variax-workbench device status variax --json --yes
+variax-workbench device read-current variax --json --yes
+```
+
+- `list` uses OS metadata. A PODxt Live row reports USB presence. Its Variax
+  row reports a possible route through interface 1 until the guitar answers.
+  Firmware and connected operations require checked identity and release.
+- With a single bridge, `status --yes` checks the PODxt and then the linked
+  guitar. A family selector scopes the result. When several units match,
+  select the logical ID from `list`. The existing native routes can still
+  decline verification on a rig with multiple PODxt Live attachments.
+- `read-current variax` verifies the PODxt and Variax identities first, then
+  reads the guitar's 192 bytes of current settings metadata. It publishes
+  settings after both blocks arrive and the interface is returned. This is
+  a working-buffer metadata snapshot, not a preset or library backup.
+- Active commands default to No. `--yes` consents to the selected command's
+  identity and read exchanges. Ctrl+C requests cancellation and lets the
+  transport finish checked cleanup. A stopped command exits nonzero. In JSON
+  mode, stdout contains the structured report and stderr contains the error
+  summary. The session log records outcomes without settings or unit IDs.
+- Passive discovery is available on Linux, with active Linux and macOS paths
+  in USB builds. The owner runs the first physical check.
+
+The combined Device Check settings step, PODxt current tone, complete Variax
+program and library reads, backups, and editor-specific device reads stay
+pending on #349 until their follow-up children are filed.
 
 ### Live edits
 

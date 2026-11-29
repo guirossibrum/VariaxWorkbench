@@ -13,6 +13,9 @@
 //! Its tests use a fake connection. The normal app can send the request when
 //! a user runs the card in `docs/hardware-gates/g2.md`. Agents do not.
 
+#[cfg(any(test, all(feature = "usb", target_os = "linux")))]
+pub mod podxt;
+
 use crate::firmware_notice::FirmwareNotice;
 use crate::midi::Identity;
 use crate::read_session::IDENTITY_REQUEST;
@@ -808,14 +811,10 @@ fn run_exchange(
         failure: None,
         cleanup_failure: None,
     };
-    let trace = if retry_lost_packet {
-        None
-    } else {
-        Operation::device_check_child(Endpoint::Variax).map(|operation| IdentityTrace {
-            operation,
-            route: transport.route_class(),
-        })
-    };
+    let trace = Operation::device_check_child(Endpoint::Variax).map(|operation| IdentityTrace {
+        operation,
+        route: transport.route_class(),
+    });
     if let Err(failure) = open_and_exchange(
         transport,
         cancel,

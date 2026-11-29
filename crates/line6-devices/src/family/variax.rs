@@ -465,14 +465,18 @@ fn read_block<L: Link>(
     request: VariaxRequest,
     window: Duration,
     kind: ReadKind,
+    stopping: impl Fn() -> bool,
 ) -> Result<Vec<u8>, String> {
+    if stopping() {
+        return Err("Variax current settings read cancelled.".into());
+    }
     let start = match request {
         VariaxRequest::Metadata1 => 851,
         VariaxRequest::Metadata2 => 883,
         _ => unreachable!("read_block accepts only metadata requests"),
     };
     let span = span_read::PresetSpan::new(start, 32).expect("metadata span in bounds");
-    span_read::read_span(session, span, window, kind, || false)
+    span_read::read_span(session, span, window, kind, stopping)
         .map(|reply| reply.raw)
         .map_err(|error| format!("No 200-byte metadata reply to {request:?}. {error}"))
 }
@@ -485,7 +489,7 @@ pub struct CurrentPreset {
 
 /// Identity, session on, metadata blocks 1 and 2, session off.
 pub fn read_current<L: Link>(session: &mut Session<L>) -> Result<CurrentPreset, String> {
-    read_current_with(session, ReadKind::Metadata, None, |_| Ok(()))
+    read_current_with(session, ReadKind::Metadata, None, None, || {}, |_| Ok(()))
 }
 
 /// Read the same two metadata blocks after checking the identity on this link.
@@ -494,7 +498,14 @@ pub fn read_current_checked<L: Link>(
     session: &mut Session<L>,
     check_identity: impl FnOnce(&Identity) -> Result<(), String>,
 ) -> Result<CurrentPreset, String> {
-    read_current_with(session, ReadKind::CheckedMetadata, None, check_identity)
+    read_current_with(
+        session,
+        ReadKind::CheckedMetadata,
+        None,
+        None,
+        || {},
+        check_identity,
+    )
 }
 
 /// Checked settings read with one delayed identity resend on a silent link.
@@ -507,6 +518,26 @@ pub fn read_current_checked_retrying_silence<L: Link>(
         session,
         ReadKind::CheckedMetadata,
         Some(delay),
+        None,
+        || {},
+        check_identity,
+    )
+}
+
+/// Cancel between bounded metadata blocks, allowing an in-flight reply to drain.
+/// Report session-off failure separately from the read result.
+pub fn read_current_cancellable<L: Link>(
+    session: &mut Session<L>,
+    stopping: &dyn Fn() -> bool,
+    cleanup_failed: impl Fn(),
+    check_identity: impl FnOnce(&Identity) -> Result<(), String>,
+) -> Result<CurrentPreset, String> {
+    read_current_with(
+        session,
+        ReadKind::CheckedMetadata,
+        None,
+        Some(stopping),
+        cleanup_failed,
         check_identity,
     )
 }
@@ -515,20 +546,35 @@ fn read_current_with<L: Link>(
     session: &mut Session<L>,
     kind: ReadKind,
     silence_delay: Option<Duration>,
+    stopping: Option<&dyn Fn() -> bool>,
+    cleanup_failed: impl Fn(),
     check_identity: impl FnOnce(&Identity) -> Result<(), String>,
 ) -> Result<CurrentPreset, String> {
-    let identified = require_variax(require_identity(session, silence_delay)?)?;
+    let identity = match stopping {
+        Some(stop) => identify_if_present_cancellable(session, silence_delay, stop)?
+            .ok_or("No reply to the identity request: nothing arrived from the guitar.")?,
+        None => require_identity(session, silence_delay)?,
+    };
+    let identified = require_variax(identity)?;
     Trace::Preflight.event().result(
         session,
         check_identity(&identified.identity),
         Reason::UnsupportedIdentity,
     )?;
-    let replies = in_session(session, |session| {
-        Ok([
-            read_block(session, VariaxRequest::Metadata1, WINDOW, kind)?,
-            read_block(session, VariaxRequest::Metadata2, WINDOW, kind)?,
-        ])
-    })?;
+    let stopping = stopping.unwrap_or(&|| false);
+    if stopping() {
+        return Err(IDENTITY_CANCELLED.into());
+    }
+    let replies = in_session_reporting_cleanup(
+        session,
+        |session| {
+            Ok([
+                read_block(session, VariaxRequest::Metadata1, WINDOW, kind, stopping)?,
+                read_block(session, VariaxRequest::Metadata2, WINDOW, kind, stopping)?,
+            ])
+        },
+        cleanup_failed,
+    )?;
     let metadata = PresetMetadata::from_replies(&replies[0], &replies[1])?;
     Ok(CurrentPreset {
         identified,
@@ -809,12 +855,14 @@ fn read_metadata<L: Link>(
             VariaxRequest::Metadata1,
             BACKUP_BLOCK_WINDOW,
             ReadKind::Metadata,
+            || false,
         )?,
         read_block(
             session,
             VariaxRequest::Metadata2,
             BACKUP_BLOCK_WINDOW,
             ReadKind::Metadata,
+            || false,
         )?,
     ];
     let metadata = PresetMetadata::from_replies(&replies[0], &replies[1])?;

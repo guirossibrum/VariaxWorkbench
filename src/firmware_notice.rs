@@ -67,6 +67,11 @@ impl FirmwareNotice {
         self.device
     }
 
+    pub(crate) fn reported_version(self) -> Option<String> {
+        self.reported
+            .map(|(major, minor)| format!("{major}.{minor:02}"))
+    }
+
     pub fn message(self) -> String {
         let (model, verified) = match self.device {
             Device::Podxt => ("PODxt Live", BRIDGE_VERSION),
@@ -77,8 +82,8 @@ impl FirmwareNotice {
         } else {
             model
         };
-        let mut text = match self.reported {
-            Some((major, minor)) => format!("{name} reports firmware {major}.{minor:02}."),
+        let mut text = match self.reported_version() {
+            Some(version) => format!("{name} reports firmware {version}."),
             None => format!("{name} did not report a readable firmware version."),
         };
         if self.wrong_model {

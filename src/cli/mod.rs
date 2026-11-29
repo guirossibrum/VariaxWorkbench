@@ -101,6 +101,9 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 W::RigCheckPractice => rig_check::print_practice_help(),
                 W::VariaxEdit => variax::print_help(),
                 _ if spec.section == Section::Hd500x => hd500x::print_help(),
+                W::DeviceStatus | W::DeviceReadCurrent => {
+                    variax_workbench::cli_device::print_help_notes();
+                }
                 _ => (),
             }
             return Ok(());
@@ -158,6 +161,9 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 | W::PodxtBackupExtract,
                 _,
             ) => podxt::run(command, values),
+            (W::DeviceList | W::DeviceStatus | W::DeviceReadCurrent, _) => {
+                variax_workbench::cli_device::run(command, values)
+            }
             (W::DeviceCapabilities, []) => print_device_capabilities(None),
             (W::DeviceCapabilities, [family]) => print_device_capabilities(Some(
                 family.to_str().ok_or("family must be valid Unicode")?,
@@ -218,9 +224,9 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 Section::Variax => variax::print_help(),
                 Section::Hd500x => hd500x::print_help(),
                 Section::Podxt => podxt::print_help(),
-                Section::Device => println!(
-                    "\nOffline catalogue only. Run 'variax-workbench device capabilities' to list family IDs."
-                ),
+                Section::Device => {
+                    println!("\nRun 'variax-workbench device capabilities' to list family IDs.")
+                }
                 Section::RigCheck => rig_check::print_practice_help(),
                 _ => (),
             }
