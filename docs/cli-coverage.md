@@ -837,8 +837,26 @@ Bank names remain under [#205](https://github.com/guirossibrum/VariaxWorkbench/i
 
 ### Catalogue only capabilities
 
-These rows track declarations that have no eligible app workflow today.
-Examples include unverified extension families, unsupported cross-family
-operations, firmware installs or resets, and live audio that is outside
-current permissions. They remain on #316 for CLI coverage if the corresponding
-app capability gains scope and approval.
+[#372](https://github.com/guirossibrum/VariaxWorkbench/issues/372) tracks these
+80 pending rows from `c12c5b8e` under #316. The table uses the inventory's
+family selectors and operation names. Each operation applies to every selector
+listed in its row. **Family row** means the profile entry itself. The proposed
+exemptions require an owner decision. Every row remains pending.
+
+| Family selector | Operations or family row | Rows | Reason and proposal |
+| --- | --- | ---: | --- |
+| `variax`, `podxt`, `workbench-hd`, `jtv`, `hd500x` | `FlashFirmware`, `ResetDevice` | 10 | **Exemption candidate.** The owner keeps device firmware installation and reset outside current product scope. Offline firmware inspection is a separate workflow. |
+| `variax`, `podxt`, `workbench-hd`, `jtv`, `hd500x` | `InstallModule` | 5 | **Exemption candidate.** The static matrix declares a physical installation operation with no defined app module-install workflow. Revisit if the owner scopes a specific installation operation for a verified target. |
+| `podxt`, `hd500x` | `StartAudioCapture`, `StopAudioCapture`, `OpenAudioStream` | 6 | **Tracked pending.** Live audio requires a supported, verified route and separate owner authorization to open streams. Capture and stop belong to that same workflow. |
+| `variax`, `workbench-hd`, `jtv` | `SelectRecordRoute`, `StartAudioCapture`, `StopAudioCapture`, `OpenAudioStream` | 12 | **Exemption candidate.** These guitar profiles have no verified audio route of their own. The initial rig uses the PODxt Live as its audio host. Revisit for a verified guitar-specific audio role. |
+| `hd500x` | `SelectRecordRoute` | 1 | **Tracked pending.** The HD500X offline planner needs product-qualified evidence connecting USB endpoints, formats, timing, and callback behavior. Driver defaults alone leave the route unverified. |
+| `variax`, `workbench-hd`, `jtv` | `OpenPodPreset`, `EditPodPreset` | 6 | **Exemption candidate.** These are POD-family file workflows. The guitar profiles have no cross-family codec or conversion contract. |
+| `podxt`, `hd500x` | `OpenGuitarPreset`, `OpenGuitarBank`, `SaveGuitarCopy`, `ApplyFamilyMath` | 8 | **Exemption candidate.** Guitar files and original Variax coefficient identity belong to the guitar family. The POD profiles have no cross-family file or math contract. |
+| `variax`, `podxt`, `workbench-hd`, `jtv` | `InspectOfflineDeviceDescriptor`, `TransformOfflineRecord` | 8 | **Exemption candidate.** These declarations refer to the HD500X Windows descriptor and its source-scoped offline record transformation. None of these profiles has that contract. |
+| `workbench-hd`, `jtv` | **Family row**, `OpenGuitarPreset`, `OpenGuitarBank`, `SaveGuitarCopy`, `ApplyFamilyMath`, `InspectFirmware` | 12 | **Tracked pending.** Register each family's offline workflows when its preset and bank formats, math, or firmware artifacts have independently verified applicability for the operation. |
+| `workbench-hd`, `jtv` | `ReadInstalledUsbComponent`, `SwitchBank`, `EnumerateUsb`, `OpenMidi`, `SendControl`, `BindDriver` | 12 | **Tracked pending.** Each family needs verified model identity and an eligible native route or connection lifecycle for the operation before app and CLI integration. |
+
+The three cross-family entries cover 22 rows. Similar names across profiles
+refer to different targets. This review found no duplicate of an implemented
+action on the same target. Existing HD500X offline commands and PODxt Live
+offline record-route planning are outside this set.
