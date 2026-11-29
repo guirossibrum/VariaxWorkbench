@@ -14,7 +14,7 @@ pub enum Section {
     Recording,
     LegacyFiles,
     LegacyAnalysis,
-    LegacyHardware,
+    LegacyRetired,
 }
 
 #[derive(Clone, Copy)]
@@ -176,8 +176,7 @@ command_specs! { LegacyCommand {
     AudioRouteDeclarations => ["audio-route-declarations"], "", "", LegacyAnalysis;
     Preview => ["preview"], "", "", LegacyAnalysis;
     Decode => ["decode"], "", "", LegacyAnalysis;
-    #[cfg(feature = "usb")]
-    ReadCurrent => ["read-current"], "OUTPUT.vwm", "", LegacyHardware;
+    ReadCurrent => ["read-current"], "--help", "Show replacements for the retired top-level command", LegacyRetired;
     HostGenerateBatch => ["host-generate-batch"], "", "", LegacyAnalysis;
     HostGenerate => ["host-generate"], "", "", LegacyAnalysis;
     DspBlock => ["dsp-block"], "", "", LegacyAnalysis;

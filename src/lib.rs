@@ -4,9 +4,9 @@
 //! Physical access is source-locked. Persistent-operation byte descriptions are
 //! private to memory-only simulation; no physical install/send path is enabled.
 
-// Compile desktop unit tests with the library so their test-only sinks and
+// Compile CLI and desktop unit tests with the library so their test-only sinks and
 // library producers share the same types and session state.
-#[cfg(all(test, feature = "gui"))]
+#[cfg(test)]
 extern crate self as variax_workbench;
 #[cfg(all(test, feature = "gui"))]
 #[path = "gui.rs"]
@@ -14,6 +14,11 @@ mod editor;
 #[cfg(all(test, feature = "gui"))]
 #[path = "../app/launcher.rs"]
 mod launcher;
+#[cfg(test)]
+#[path = "cli/legacy.rs"]
+mod legacy_cli;
+#[cfg(test)]
+mod legacy_cli_tests;
 #[cfg(all(test, feature = "gui"))]
 // Keep checking the desktop entry point with the test build's adapters.
 const _: fn(std::iter::Empty<String>) -> eframe::Result = launcher::launch;

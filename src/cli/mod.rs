@@ -56,10 +56,7 @@ fn print_help() {
     for (section, heading) in [
         (Section::LegacyFiles, "Legacy file commands"),
         (Section::LegacyAnalysis, "Legacy offline analysis commands"),
-        (
-            Section::LegacyHardware,
-            "Legacy hardware command (USB builds)",
-        ),
+        (Section::LegacyRetired, "Retired commands"),
     ] {
         let mut commands = section_commands(section).peekable();
         if commands.peek().is_some() {
