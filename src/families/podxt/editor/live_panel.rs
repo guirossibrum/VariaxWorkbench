@@ -944,6 +944,9 @@ impl LivePanel {
                                                 cancelled,
                                                 outstanding,
                                                 publish,
+                                                |notice| {
+                                                    listener.observe_follow(notice, Instant::now())
+                                                },
                                             )
                                         })?;
                                         let mut captured = captured.lock().expect("snapshot mutex");
@@ -953,7 +956,7 @@ impl LivePanel {
                                         }
                                         use detection::ordered::AfterExchange;
                                         Ok(if captured.recall_bank.is_some() {
-                                            AfterExchange::Retain(())
+                                            AfterExchange::RetainLibrary(())
                                         } else {
                                             AfterExchange::Release(())
                                         })
@@ -1559,18 +1562,25 @@ impl LivePanel {
                 result
             };
             let count = worker.library_progress().unwrap_or(0);
+            let mut saved_during_download = false;
             let result = result.and_then(|()| {
                 if count != library_total(command) {
                     return Err(format!("PODxt library read ended after {count} entries."));
                 }
                 let mut captured = worker.snapshot.lock().expect("snapshot mutex");
-                if self
+                // The sweep is complete. Only the slots saved during it may
+                // have stale bytes. Follow handles the physical save separately.
+                for address in self
                     .save_ingress
-                    .saved_since(captured.library_save_baseline)
+                    .saved_slots_since(captured.library_save_baseline)
                 {
-                    return Err(
-                        "A PODxt save superseded this library read. Read the library again.".into(),
-                    );
+                    if captured.library.remove(&address).is_some() {
+                        self.snapshot.library.remove(&address);
+                        saved_during_download = true;
+                    }
+                }
+                if saved_during_download {
+                    captured.recall_bank = None;
                 }
                 if matches!(command, ReadCommand::Library | ReadCommand::Refresh { .. }) {
                     self.snapshot.library.clear();
@@ -1600,6 +1610,11 @@ impl LivePanel {
                 self.sync_result = Some(result.clone());
             }
             self.message = Some(match result {
+                Ok(()) if saved_during_download => {
+                    format!(
+                        "Library read complete. {count} entries read. Slots changed by a device save may need another read."
+                    )
+                }
                 Ok(())
                     if matches!(command, ReadCommand::Refresh { .. })
                         && self.snapshot.warning.is_some() =>

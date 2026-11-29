@@ -116,6 +116,44 @@ fn get_snapshots_before_any_writes_and_requires_live_301() {
 }
 
 #[test]
+fn get_waits_through_notifications_and_still_checks_the_playing_channel() {
+    let original = buffer(&[(13, 42)]);
+    let notices = [
+        vec![0xc0, 17, 0xb0, 7, 46],
+        super::super::linked_variax::wrapped_electric_control(
+            super::super::linked_variax::ElectricControl::Tone,
+            78,
+        ),
+        vec![0xf0, 0, 1, 0x0c, 3, 0x24, 1, 17, 0xf7],
+    ];
+    for final_channel in [17, 18] {
+        let mut script = begin(&original.tone);
+        script.extend([packs(4), channel(final_channel)]);
+        for (_, reply) in &mut script {
+            reply.splice(..0, notices.clone());
+        }
+        let mut log = Quiet;
+        let mut session = Session::new(
+            Fake::from_bytes(Path::PodxtMidi, script),
+            &AllowAll,
+            &mut log,
+        );
+        let mut outstanding = false;
+        let result = get_editor_buffer_tracking_reply(&mut session, || false, &mut outstanding);
+        if final_channel == 17 {
+            let got = result.unwrap();
+            assert_eq!(got.tone, original.tone);
+            assert_eq!(got.channel, original.channel);
+            assert_eq!(got.packs, original.packs);
+        } else {
+            assert!(result.unwrap_err().contains("The playing channel changed"));
+        }
+        assert!(!outstanding);
+        session.link.assert_finished();
+    }
+}
+
+#[test]
 fn live_edits_match_encoder_order_and_amp_defaults_stay_off() {
     // Line 6 Edit 3.06 EncodeParamChange, also covered by the #210 oracle.
     // Amp CC12 without defaults, inverted amp enable, NOTE off, high/low time.

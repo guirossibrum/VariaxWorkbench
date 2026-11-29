@@ -361,7 +361,7 @@ fn a_program_during_fx_refresh_invalidates_the_reply_without_a_retry() {
         ["initial", "channel 41", "channel 42", "drive", "tuner on"]
     );
     assert_eq!(writes, 3);
-    assert!(pending.load(Ordering::Acquire));
+    assert!(!pending.load(Ordering::Acquire));
 }
 
 #[test]

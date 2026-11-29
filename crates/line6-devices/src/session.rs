@@ -329,12 +329,17 @@ impl<'a, L: Link> Session<'a, L> {
         fact: crate::family::podxt::diagnostic::Observation,
         outcome: Outcome,
     ) {
-        use crate::family::podxt::diagnostic::Observation::{Retry, Verify};
+        use crate::family::podxt::diagnostic::Observation::{
+            Retry, StoredReadFailed, UnexpectedMessage, Verify,
+        };
         if self.observing() {
             // An attempt or a bank starts before its first send. Retry and
             // verification refer to the preceding exchange.
             let request = match fact {
-                Retry { .. } | Verify { .. } => self.last_request,
+                Retry { .. }
+                | Verify { .. }
+                | StoredReadFailed { .. }
+                | UnexpectedMessage { .. } => self.last_request,
                 _ => None,
             };
             self.observe(Stage::Podxt(fact), request, outcome, None, None);
@@ -684,8 +689,21 @@ impl<'a, L: Link> Session<'a, L> {
                         }
                         expected = Some(message);
                     }
+                    event
+                        if self.link.path() == Path::PodxtMidi
+                            && crate::family::podxt::is_unsolicited_notification(&event) => {}
                     Event::Sysex(message) if self.require_expected_sysex => {
-                        self.observe_reply_class(Outcome::Rejected, ReplyKind::sysex(&message));
+                        let kind = ReplyKind::sysex(&message);
+                        if self.link.path() == Path::PodxtMidi {
+                            self.observe_podxt(
+                                crate::family::podxt::diagnostic::Observation::UnexpectedMessage {
+                                    kind,
+                                    length: message.len(),
+                                },
+                                Outcome::Rejected,
+                            );
+                        }
+                        self.observe_reply_class(Outcome::Rejected, kind);
                         return Err(format!("Unexpected SysEx reply: {}", hex(&message)));
                     }
                     Event::Sysex(message) => {

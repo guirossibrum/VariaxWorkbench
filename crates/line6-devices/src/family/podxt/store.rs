@@ -328,6 +328,14 @@ fn wait_for_store<L: Link>(
         }
         let mut receipt = None;
         for event in packet.into_iter().flatten() {
+            if super::is_unsolicited_notification(&event) {
+                // The editor's original store waits for SysEx silence.
+                if reset_on_unrelated_sysex && receipt.is_none() && matches!(event, Event::Sysex(_))
+                {
+                    deadline = session.link.elapsed() + STORE_WAIT;
+                }
+                continue;
+            }
             if let Event::Sysex(frame) = event {
                 let next = match frame.as_slice() {
                     bytes if bytes == OK => Some(Ok(())),

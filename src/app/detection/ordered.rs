@@ -34,7 +34,7 @@ type Complete = Box<dyn FnOnce(CompletionBoundary)>;
 type Run = Box<
     dyn FnOnce(
             Option<(&mut MidiSession<'_, '_>, &SaveListener)>,
-        ) -> (Complete, bool, Option<RecallEcho>)
+        ) -> (Complete, Retention, Option<RecallEcho>)
         + Send,
 >;
 
@@ -53,8 +53,16 @@ struct Work {
 type Offer = (AttachmentKey, SyncSender<Work>);
 type WorkResult<T> = mpsc::Receiver<Option<Result<T, String>>>;
 
+#[derive(PartialEq, Eq)]
+enum Retention {
+    Release,
+    PlayingState,
+    Library,
+}
+
 pub(in crate::editor) enum AfterExchange<T> {
     Retain(T),
+    RetainLibrary(T),
     RecallSent(T, u8),
     Release(T),
 }
@@ -236,11 +244,17 @@ impl Dispatch {
                     }),
                     _ => None,
                 };
-                let retain =
-                    matches!(&outcome, Some(Ok(AfterExchange::Retain(_)))) || echo.is_some();
+                let retention = match &outcome {
+                    Some(Ok(AfterExchange::RetainLibrary(_))) => Retention::Library,
+                    Some(Ok(AfterExchange::Retain(_) | AfterExchange::RecallSent(..))) => {
+                        Retention::PlayingState
+                    }
+                    _ => Retention::Release,
+                };
                 let outcome = outcome.map(|result| {
                     result.map(|after| match after {
                         AfterExchange::Retain(value)
+                        | AfterExchange::RetainLibrary(value)
                         | AfterExchange::RecallSent(value, _)
                         | AfterExchange::Release(value) => value,
                     })
@@ -266,7 +280,7 @@ impl Dispatch {
                     };
                     let _ = result.send(outcome);
                 });
-                (complete, retain, echo)
+                (complete, retention, echo)
             },
         );
         (Work { input, run }, receive)
@@ -838,7 +852,7 @@ impl Receiver<'_> {
                     break (Some((work.run)(None).0), Err(error));
                 }
                 observe.passive.set(false);
-                let (complete, retain, echo) = (work.run)(Some((&mut session, self.saves)));
+                let (complete, retention, echo) = (work.run)(Some((&mut session, self.saves)));
                 let sent_recall = echo.is_some();
                 if let Some(echo) = echo {
                     let mut echoes = observe.echoes.borrow_mut();
@@ -854,11 +868,17 @@ impl Receiver<'_> {
                 } else {
                     revalidate()
                 };
-                if !retain || continuity.is_err() {
+                if retention == Retention::Release || continuity.is_err() {
                     break (Some(complete), continuity);
                 }
+                let library = retention == Retention::Library;
+                // Addressed slots are independent of the playing channel.
+                // Dispatch post-sweep short messages during macOS catch-up.
+                if library {
+                    observe.passive.set(true);
+                }
                 if !sent_recall
-                    && let Err(error) = self.check_pending_interrupts(&mut session, true)
+                    && let Err(error) = self.check_pending_interrupts(&mut session, !library)
                 {
                     session.receive_gap();
                     break (Some(complete), Err(error));
@@ -924,7 +944,7 @@ impl Receiver<'_> {
     fn check_pending_interrupts(
         &self,
         session: &mut MidiSession<'_, '_>,
-        confirming: bool,
+        confirm_playing_state: bool,
     ) -> Result<(), String> {
         if self.attachment.usb_registry_id().is_none() {
             return Ok(());
@@ -939,7 +959,7 @@ impl Receiver<'_> {
                     self.pending_reply.store(true, Ordering::Release);
                     return Err("An unsolicited PODxt tone reply arrived.".into());
                 }
-                Some(events) if confirming && events.iter().any(|event| {
+                Some(events) if confirm_playing_state && events.iter().any(|event| {
                     matches!(event, Event::Short(message) if message[0] & 0xf0 == 0xc0)
                 }) => return Err("The PODxt channel changed before confirmation.".into()),
                 _ => {}
@@ -1341,12 +1361,85 @@ mod shared_tests {
             }
         }
 
+        fn check_receive_continuity(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+
         fn elapsed(&self) -> Duration {
             Duration::ZERO
         }
 
         fn pause(&mut self, _: Duration) {
             panic!("passive ALSA uses bounded polls")
+        }
+    }
+
+    #[test]
+    fn macos_library_confirmation_delivers_channel_notice_without_rejecting_download() {
+        for library in [true, false] {
+            let attachment = AttachmentKey {
+                path: "fake-usb".into(),
+                address: Some(3),
+                generation: 1,
+                registry_id: Some(17),
+            };
+            let ingress = Arc::<super::super::PodxtSaveIngress>::default();
+            ingress.set_follow_repaint(Some(&eframe::egui::Context::default()));
+            let pending = AtomicBool::new(false);
+            let stop = AtomicBool::new(false);
+            let (bytes, input) = mpsc::channel();
+            thread::scope(|scope| {
+                scope.spawn(|| {
+                    run_fixture(
+                        &attachment,
+                        &ingress,
+                        &pending,
+                        Wire(input),
+                        || stop.load(Ordering::Acquire),
+                        |_| Ok(()),
+                    );
+                });
+                let notifications = bytes.clone();
+                let result = ingress.ordered.submit_retained(
+                    &attachment,
+                    Passive,
+                    None,
+                    Duration::from_secs(2),
+                    || false,
+                    move |_, _| {
+                        notifications.send(vec![0xc0, 41, 0xb0, 7, 46]).unwrap();
+                        Ok(if library {
+                            AfterExchange::RetainLibrary(())
+                        } else {
+                            AfterExchange::Retain(())
+                        })
+                    },
+                );
+                stop.store(true, Ordering::Release);
+                if library {
+                    assert_eq!(result, Some(Ok(())));
+                    assert!(matches!(
+                        ingress.ordered.take_program(),
+                        Some(PodxtProgram { channel: 41, .. })
+                    ));
+                    let follow: Vec<_> = ingress
+                        .take_follow()
+                        .into_iter()
+                        .map(|(_, note)| note)
+                        .collect();
+                    assert!(matches!(
+                        follow.as_slice(),
+                        [FollowNotice::Channel(channel), FollowNotice::Controller(7, 46)]
+                        if channel.index() == 41
+                    ));
+                } else {
+                    assert!(matches!(
+                        result,
+                        Some(Err(error)) if error.contains("channel changed before confirmation")
+                    ));
+                }
+                assert!(!pending.load(Ordering::Acquire));
+            });
         }
     }
 

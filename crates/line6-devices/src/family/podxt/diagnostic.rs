@@ -1,6 +1,7 @@
 //! Bounded facts from existing PODxt exchanges and verification steps.
 
 use super::BankKind;
+use crate::session::ReplyKind;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Read {
@@ -41,7 +42,26 @@ pub enum RefreshPhase {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoredFailure {
+    InterruptedFrame,
+    OrphanBytes,
+    UnfinishedFrame,
+    UnexpectedReply,
+    MalformedTone,
+    MissingTone,
+    WrongMember,
+    Transport,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Observation {
+    UnexpectedMessage {
+        kind: ReplyKind,
+        length: usize,
+    },
+    StoredReadFailed {
+        reason: StoredFailure,
+    },
     Attempt {
         read: Read,
         number: u8,

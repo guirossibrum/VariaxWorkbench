@@ -97,7 +97,12 @@ fn capture_tone<L: Link>(
     };
     let tone: EditBuffer = request_tone(location, |request, window| {
         session.send(request)?;
-        let Wait::Found(raw) = session.wait_for(window, |_| true, false)? else {
+        let Wait::Found(raw) = session.wait_for(
+            window,
+            |frame| !super::live_read::is_unsolicited_sysex(frame),
+            false,
+        )?
+        else {
             return Err(format!("No PODxt firmware evidence reply for {kind:?}."));
         };
         received(kind, &raw);
@@ -121,16 +126,10 @@ fn settle_stored_read<L: Link>(
     {
         check_stop(stopping)?;
         for event in session.poll(left)?.into_iter().flatten() {
-            match event {
-                Event::Sysex(frame) if frame != STORED_READ_END => {
-                    return Err("Unexpected SysEx after a stored PODxt tone.".into());
-                }
-                Event::Short(message) if message[0] & 0xf0 == 0xc0 => {
-                    return Err(
-                        "The playing channel changed during PODxt firmware evidence.".into(),
-                    );
-                }
-                _ => {}
+            if !super::is_unsolicited_notification(&event)
+                && matches!(event, Event::Sysex(frame) if frame != STORED_READ_END)
+            {
+                return Err("Unexpected SysEx after a stored PODxt tone.".into());
             }
         }
         if session.assembler.orphans != orphans {
