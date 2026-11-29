@@ -18,6 +18,10 @@ use line6_devices::{
 use sha2::{Digest, Sha256};
 use std::{borrow::Cow, io::Read, path::Path};
 
+pub const LIVE_PREFERENCES_REQUIRED: &str = "Variax live sends require a local app data directory.";
+pub const LIVE_MATH_REQUIRED: &str = "Variax writes require the verified host-std-v1 math profile.";
+pub const BACKUP_REQUIRED: &str = "Variax writes require a verified library backup.";
+
 pub const LIVE_EDIT_LOCK_REASON: &str = "Live editing awaits its first owner test.";
 
 pub fn live_edit_admission() -> Result<(), &'static str> {
@@ -67,7 +71,7 @@ pub fn tone_only_change(before: &PresetFile, after: &PresetFile) -> Option<f32> 
 }
 
 pub fn prepare_tone(preferences: Option<&Path>, position: f32) -> Result<f32, String> {
-    let preferences = preferences.ok_or("Variax live sends require a local app data directory.")?;
+    let preferences = preferences.ok_or(LIVE_PREFERENCES_REQUIRED)?;
     require_backup(preferences)?;
     Ok(position)
 }
@@ -171,7 +175,7 @@ pub fn prepare_recalled_send(
 }
 
 fn editor_rendering(preferences: Option<&Path>) -> Result<Rendering, String> {
-    let preferences = preferences.ok_or("Variax live sends require a local app data directory.")?;
+    let preferences = preferences.ok_or(LIVE_PREFERENCES_REQUIRED)?;
     require_backup(preferences)?;
     rendering(preferences)
 }
@@ -300,12 +304,12 @@ pub fn render(preset: &PresetFile, models: &ModelLibrary, muted: bool) -> Result
 pub fn require_backup(preferences: &Path) -> Result<CompletedVariaxBackup, String> {
     LibraryPreferences::new(preferences)
         .latest_variax_library()
-        .ok_or("Variax writes require a verified library backup.".into())
+        .ok_or(BACKUP_REQUIRED.into())
 }
 
 pub fn rendering(preferences: &Path) -> Result<Rendering, String> {
     if crate::math::PROFILE != "host-std-v1" {
-        return Err("Variax writes require the verified host-std-v1 math profile.".into());
+        return Err(LIVE_MATH_REQUIRED.into());
     }
     Rendering::load(preferences)
 }

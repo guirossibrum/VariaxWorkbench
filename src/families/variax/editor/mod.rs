@@ -1873,10 +1873,7 @@ impl VariaxEditor {
     fn device_edit_controls(&mut self, ui: &mut egui::Ui) {
         #[cfg(feature = "usb")]
         if self.connection_status.is_some() {
-            ui.horizontal_top(|ui| {
-                self.live_edit_toggle(ui);
-                ui.vertical(|ui| self.follow_panel(ui));
-            });
+            self.follow_panel(ui);
         }
         #[cfg(not(feature = "usb"))]
         let _ = ui;

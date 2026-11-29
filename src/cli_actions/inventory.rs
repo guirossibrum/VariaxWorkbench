@@ -651,7 +651,7 @@ gui_inventory! {
       ];
       workbench(W::Session) => [
         LiveDispatch,
-        LiveEditing,
+        LiveSubmit,
       ];
       workbench(W::DeviceRecallVariax) => [
         SavedRecallLocal,

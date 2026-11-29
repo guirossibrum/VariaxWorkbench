@@ -796,3 +796,46 @@ still fill with higher-severity traffic, and the public ERROR threshold
 excludes INFO. The paused-writer fixture checks that stage Run, Skip, Stop,
 result Continue, consent, recovery, save, listening and guided responses
 survive TRACE saturation.
+
+
+## Variax editor submission and held state
+
+A Variax control gesture and its send share an operation ID. The editor records
+admission, queue and dispatch. A `live_submit` record identifies a blocked
+attachment, unsupported route, unavailable holder, unrecorded backup,
+incompatible coefficient profile or another local preparation failure. A submitted command runs inside the existing
+interface-1 session. `executing` marks when that session has taken the
+command. The transport records show which MIDI operations reached the link
+and their results. Saved preset selection publishes after its Program Change.
+
+The `variax_editor_session` connection stage brackets the interval when the
+holder accepts commands. The Follow operation also records relay on and off,
+Variax session on and off, DSP overload notices when received, and checked
+native release. These records can establish the session state around an
+owner-reported sound change. An outgoing success records the host write and
+does not measure guitar audio.
+
+The Build 736 capture with the reported silence records local edits before
+the Live opt-in and no subsequent model edits at its toggle events. The toggle
+only set a local flag and marked the current model as seen. The timed check
+and Follow competed for interface 1. That refusal identifies the timed check.
+The editor used a separate in-process submission path. With Live disabled,
+control gestures stopped before the dispatch queue in either Follow state.
+With Live enabled, Build 736's Linux and macOS owner USB reports identify
+`portable-math`; the production renderer requires the reviewed
+`host-std-v1` profile and refuses model, shift and tuning-enable sends at
+local preparation. Fake transport reproduces this refusal with Follow in
+either state. CC 79 and saved preset Program Change do not render a program.
+The traces lack a matching later tone gesture and submit result, so the
+specific stopping point of any later owner tone attempt remains unknown.
+The earlier code also suppressed missing or reconnecting holder errors.
+
+Workbench 1.75 sends relay enable, then `EnableVariaxMIDI` sends `2A 01`
+and waits 100 ms. Workbench also enables DSP explicitly before disabling the
+relay in `OnClose`. The held Rust session uses the same enable messages, with
+the checked route's relay settle, and releases with `2A 00` and relay off.
+Ordinary Follow and live editing do not send a DSP bypass. Library Refresh
+and Sync have separate DSP cleanup, and tuning transitions include a
+temporary muted program followed by the final program. The Build 736 capture
+has no live program sends to support a failed tuning transition as the cause.
+The owner's retry did not reproduce the silence. Its cause remains unexplained.

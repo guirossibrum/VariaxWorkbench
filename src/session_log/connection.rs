@@ -32,6 +32,7 @@ pub enum ConnectionStage {
     Sweep,
     PresetReturn,
     Follow,
+    VariaxEditorSession,
     Presence,
     OpenEditor,
     Release,

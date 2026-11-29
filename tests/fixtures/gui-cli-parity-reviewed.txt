@@ -162,7 +162,6 @@ src/families/variax/editor/librarian/browsers/ui.rs library_tree Button::selecta
 src/families/variax/editor/librarian/browsers/ui.rs model_load_buttons button
 src/families/variax/editor/librarian/browsers/ui.rs show_library_window close_requested
 src/families/variax/editor/live_edit.rs VariaxEditor::edit_buffer_actions Button::new*2 button_input*2
-src/families/variax/editor/live_edit.rs VariaxEditor::live_edit_toggle Checkbox::new changed
 src/families/variax/editor/mod.rs VariaxEditor::close_save_choice close_buttons
 src/families/variax/editor/mod.rs VariaxEditor::current_patch_actions button menu_button
 src/families/variax/editor/mod.rs VariaxEditor::actions clicked menu_button

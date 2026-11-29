@@ -3,7 +3,7 @@ use super::*;
 use crate::editor::detection::variax_companion::{Completed, Dispatch};
 use line6_devices::{
     device_lock::DeviceLock,
-    family::variax::follow_reporting_preflight,
+    family::variax::{follow_reporting_preflight, with_editor_connection},
     gate::{GatePolicy, Operation},
     session::{Link, Path, RouteClass, Session, Stage, observe_boundary},
 };
@@ -71,7 +71,7 @@ impl GatePolicy for ReadOnly {
 pub(super) fn follow(
     rig: &DeviceLock,
     dispatch: &Dispatch,
-    route: RouteClass,
+    (route, held): (RouteClass, Option<&super::super::held::Held>),
     cancelled: &dyn Fn() -> bool,
     continuous: &AtomicBool,
     ready: &mut dyn FnMut(),
@@ -85,27 +85,33 @@ pub(super) fn follow(
     if dispatch.fixture_take_partial_follow() {
         identity.truncate(8);
     }
-    let mut session = Session::new(
-        Input {
-            route,
-            dispatch,
-            identity: Some(identity),
-            elapsed: Duration::ZERO,
-        },
-        &ReadOnly,
-        &mut log,
-    );
+    let mut link = Input {
+        route,
+        dispatch,
+        identity: Some(identity),
+        elapsed: Duration::ZERO,
+    };
+    let mut session = Session::new(&mut link as &mut dyn Link, &ReadOnly, &mut log);
     session.log_packets = false;
     let cleanup_failed = std::cell::Cell::new(false);
     let identity_miss = std::cell::Cell::new(None);
-    let result = follow_reporting_preflight(
-        rig,
-        &mut session,
-        cancelled,
-        |update| publish(update, Instant::now()),
-        || cleanup_failed.set(true),
-        |miss| identity_miss.set(Some(miss)),
-    );
+    let result = match held {
+        Some(held) => with_editor_connection(
+            &mut session,
+            cancelled,
+            || cleanup_failed.set(true),
+            |miss| identity_miss.set(Some(miss)),
+            |session| held.serve(session, cancelled, |update| publish(update, Instant::now())),
+        ),
+        None => follow_reporting_preflight(
+            rig,
+            &mut session,
+            cancelled,
+            |update| publish(update, Instant::now()),
+            || cleanup_failed.set(true),
+            |miss| identity_miss.set(Some(miss)),
+        ),
+    };
     let _ = observe_boundary(route, Stage::Release, || Ok::<(), ()>(()));
     continuous.store(false, Ordering::Release);
     Completed {
