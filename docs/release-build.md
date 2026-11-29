@@ -3,6 +3,11 @@
 For routine owner testing, use the [local three-platform build](#owner-comparison-across-operating-systems).
 GitHub Actions dispatch requires explicit owner authorization.
 
+The Linux package includes the `variax-workbench` CLI next to the GUI and
+Rig Check executables. The macOS package includes the universal CLI at
+`Variax Workbench.app/Contents/MacOS/variax-workbench`. See the
+[CLI user guide](cli.md) for invocation.
+
 ## Authorized hosted release set
 
 Run this from the repository with the GitHub CLI authenticated.

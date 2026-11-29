@@ -19,11 +19,11 @@ pub(super) fn run<B: Backend>(
     let trace = trace.child(Endpoint::Podxt);
     let report = if let Some(reason) = store_refusal(request) {
         trace.podxt_action(PodxtAction::StoreOriginalSlot, Disposition::Blocked);
-        Report::failed(reason)
+        Report::failed(CommandError::refused(reason))
     } else {
         trace.podxt_action(PodxtAction::StoreOriginalSlot, Disposition::Accepted);
         run_podxt_store(|| run_admitted(request, slot, backup, &trace, inventory, backend))
-            .unwrap_or_else(Report::failed)
+            .unwrap_or_else(|detail| Report::failed(admission_error(detail)))
     };
     trace.finished(report.error.is_none());
     report

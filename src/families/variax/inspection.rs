@@ -178,6 +178,14 @@ pub fn factory_bundle_from_bytes(bytes: &[u8]) -> Result<BundleFile, String> {
     BundleFile::from_variax_factory(&reference)
 }
 
+/// Factory reference fields in a Workbench CLI JSON report.
+#[derive(Serialize)]
+pub struct FactoryBankView<'a> {
+    pub bank: usize,
+    pub name: &'a str,
+    pub positions: &'a [String],
+}
+
 pub type PositionLabels = Vec<Vec<String>>;
 
 pub fn position_labels(

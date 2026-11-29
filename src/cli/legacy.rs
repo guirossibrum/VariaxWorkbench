@@ -1,5 +1,6 @@
 use std::{ffi::OsString, fs, io::Read, path::Path};
 use variax_workbench::cli_actions::LegacyCommand;
+use variax_workbench::cli_output::CommandError;
 use variax_workbench::preset::PresetFile;
 use variax_workbench::{PODXT_ROUTING_ENABLE, PresetMetadata, metadata_requests, midi_enable};
 
@@ -24,11 +25,14 @@ pub(super) fn parse_id(value: &str) -> Result<u32, String> {
         .map_err(|_| format!("invalid hexadecimal ID: {value}"))
 }
 
-pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result<(), String> {
+pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result<(), CommandError> {
     let args: Vec<_> = args
         .into_iter()
-        .map(|arg| arg.into_string().unwrap())
-        .collect();
+        .map(|arg| {
+            arg.into_string()
+                .map_err(|_| CommandError::usage("Arguments must be valid Unicode."))
+        })
+        .collect::<Result<_, _>>()?;
     match command {
         Some(LegacyCommand::MathProfile) if args.len() == 1 => {
             println!("{}", variax_workbench::math::PROFILE);
@@ -756,7 +760,9 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
             write_new(&args[2], preset.as_bytes())?;
         }
         Some(LegacyCommand::ReplacePreset) if args.len() == 6 => {
-            return Err("Replacing a slot requires --confirm.".into());
+            return Err(CommandError::refused(
+                "Replacing a slot requires --confirm.",
+            ));
         }
         Some(LegacyCommand::ReplacePreset) if args.len() == 7 && args[6] == "--confirm" => {
             let mut bundle = variax_workbench::bundle::BundleFile::parse(
@@ -806,9 +812,9 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
             write_new(&args[2], preset.as_bytes())?;
         }
         _ => {
-            return Err(
-                "Usage: variax-workbench audio-capabilities | audio-route-declarations | preview | decode FIRST.syx SECOND.syx | inspect PRESET.vwm | inspect-workbench-asset FILE.ast | render-preset INPUT.vwm MODELS.tsv NEW.packed [muted] | pickup-response INPUT.bin FREQ_BITS VOL_BITS TONE_BITS | pickup-filter1 INPUT.bin VOL_BITS TONE_BITS | combine-pickups LEFT.bin RIGHT.bin series|parallel | interpolate-body INPUT.bin OUTPUT.bin X_BITS_HEX Y_BITS_HEX | blend-body INPUT.bin OUTPUT.bin LEFT_INDEX RIGHT_INDEX WEIGHT_BITS_HEX | body-roundtrip INPUT.bin OUTPUT.bin | normalize-body INPUT.bin POSITION_BITS_HEX | body-plan MODE X_BITS_HEX Y_BITS_HEX | inspect-bundle BANK.vwb | extract-preset BANK.vwb OUTPUT.vwm BANK_INDEX PRESET_INDEX | replace-preset BANK PRESET NEW_BANK BANK_INDEX PRESET_INDEX --confirm | roundtrip INPUT OUTPUT | rename INPUT OUTPUT NAME | set INPUT OUTPUT SLOT_HEX PARAM_HEX int|float VALUE\nAll commands are offline. Output files must not exist. Explicit edits enforce recovered legacy UI domains; imported unknown settings remain lossless.".into(),
-            );
+            return Err(CommandError::usage(
+                "Usage: variax-workbench audio-capabilities | audio-route-declarations | preview | decode FIRST.syx SECOND.syx | inspect PRESET.vwm | inspect-workbench-asset FILE.ast | render-preset INPUT.vwm MODELS.tsv NEW.packed [muted] | pickup-response INPUT.bin FREQ_BITS VOL_BITS TONE_BITS | pickup-filter1 INPUT.bin VOL_BITS TONE_BITS | combine-pickups LEFT.bin RIGHT.bin series|parallel | interpolate-body INPUT.bin OUTPUT.bin X_BITS_HEX Y_BITS_HEX | blend-body INPUT.bin OUTPUT.bin LEFT_INDEX RIGHT_INDEX WEIGHT_BITS_HEX | body-roundtrip INPUT.bin OUTPUT.bin | normalize-body INPUT.bin POSITION_BITS_HEX | body-plan MODE X_BITS_HEX Y_BITS_HEX | inspect-bundle BANK.vwb | extract-preset BANK.vwb OUTPUT.vwm BANK_INDEX PRESET_INDEX | replace-preset BANK PRESET NEW_BANK BANK_INDEX PRESET_INDEX --confirm | roundtrip INPUT OUTPUT | rename INPUT OUTPUT NAME | set INPUT OUTPUT SLOT_HEX PARAM_HEX int|float VALUE\nAll commands are offline. Output files must not exist. Explicit edits enforce recovered legacy UI domains; imported unknown settings remain lossless.",
+            ));
         }
     }
     Ok(())

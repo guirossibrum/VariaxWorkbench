@@ -127,14 +127,14 @@ fn blocked(message: impl Into<String>) -> CommandError {
     (Disposition::Blocked, message.into())
 }
 
-pub fn run(args: &[OsString]) -> Result<(), String> {
+pub fn run(args: &[OsString]) -> Result<(), super::CommandError> {
     let usage = || {
-        format!(
+        super::CommandError::usage(format!(
             "Usage: variax-workbench {}",
             crate::cli_actions::WorkbenchCommand::DevicePodxtSession
                 .spec()
                 .usage()
-        )
+        ))
     };
     let [family, rest @ ..] = args else {
         return Err(usage());
@@ -214,7 +214,7 @@ impl Session {
         mut errors: impl Write,
         trace: &Operation,
         execute: &mut impl FnMut(&mut Self, Send<'_>, &Operation) -> Result<String, CommandError>,
-    ) -> Result<(), String> {
+    ) -> Result<(), super::CommandError> {
         let mut failed = false;
         for (index, line) in input.lines().enumerate() {
             let line = line.map_err(|error| format!("Cannot read PODxt session: {error}"))?;
@@ -241,9 +241,12 @@ impl Session {
         }
         let pending = self.pending();
         if !pending.is_empty() {
-            return Err(format!(
-                "PODxt session input ended with unsaved work: {}. The session's local drafts were lost.",
-                pending.join("; ")
+            return Err(super::CommandError::new(
+                super::Status::Incomplete,
+                format!(
+                    "PODxt session input ended with unsaved work: {}. The session's local drafts were lost.",
+                    pending.join("; ")
+                ),
             ));
         }
         if failed {

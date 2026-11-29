@@ -1,0 +1,15 @@
+{"error":null,"read":0,"schema":1,"state":"discovering","status":"ok","total":60}
+{"error":null,"read":0,"schema":1,"state":"waiting_for_rig","status":"ok","total":60}
+{"error":null,"read":1,"schema":1,"state":"reading","status":"ok","total":60}
+{"detail":"Retry pending.","error":null,"read":0,"schema":1,"state":"retry_wait","status":"ok","total":60}
+{"detail":"No document was published.","error":null,"read":1,"schema":1,"state":"partial","status":"ok","total":60}
+{"error":null,"read":60,"schema":1,"state":"complete","status":"ok","total":60}
+{"error":null,"read":0,"schema":1,"state":"skipped","status":"ok","total":0}
+{"detail":"Cancelled.","error":"Cancelled.","read":1,"schema":1,"state":"cancelled","status":"cancelled","total":60}
+{"detail":"Consent required.","error":"Consent required.","read":0,"schema":1,"state":"refused","status":"refused","total":0}
+{"detail":"USB unavailable.","error":"USB unavailable.","read":0,"schema":1,"state":"unavailable","status":"refused","total":0}
+{"detail":"Unverified device.","error":"Unverified device.","read":0,"schema":1,"state":"unverified","status":"incomplete","total":60}
+{"detail":"Read interrupted.","error":"Read interrupted.","read":1,"schema":1,"state":"incomplete","status":"incomplete","total":60}
+{"detail":"Device detached.","error":"Device detached.","read":1,"schema":1,"state":"disconnected","status":"incomplete","total":60}
+{"detail":"Release failed.","error":"Release failed.","read":1,"schema":1,"state":"cleanup_failed","status":"failed","total":60}
+{"detail":"File already exists.","error":"File already exists.","read":60,"schema":1,"state":"save_failed","status":"failed","total":60}

@@ -132,9 +132,14 @@ struct ReadProgress<F> {
 
 impl<F: FnMut(Progress<'_>) -> Result<(), String>> ReadProgress<F> {
     fn show(&self, state: &'static str, detail: Option<&str>) {
+        self.show_outcome(state, detail, Status::Ok);
+    }
+
+    fn show_outcome(&self, state: &'static str, detail: Option<&str>, status: Status) {
         if !self.output_failed()
-            && let Err(error) =
-                (self.emit.borrow_mut())(Progress::new(state, self.count.get(), self.total, detail))
+            && let Err(error) = (self.emit.borrow_mut())(
+                Progress::new(state, self.count.get(), self.total, detail).with_outcome(status),
+            )
         {
             self.output_error.replace(Some(error));
         }
@@ -157,7 +162,7 @@ pub(in crate::cli_device) fn run<B: Backend>(
     inventory: impl FnOnce() -> Result<Vec<Bridge>, String>,
     backend: &B,
     emit: impl FnMut(Progress<'_>) -> Result<(), String>,
-) -> Result<Completed, String> {
+) -> Result<Completed, CommandError> {
     let kind = request.kind;
     let progress = ReadProgress {
         emit: RefCell::new(emit),
@@ -255,8 +260,17 @@ pub(in crate::cli_device) fn run<B: Backend>(
             if count > 0 {
                 progress.show("partial", Some("No document was published."));
             }
-            progress.show(state, Some(&failure.detail));
-            Err(progress.output_error.into_inner().unwrap_or(failure.detail))
+            let status = if was_detached {
+                Status::Incomplete
+            } else {
+                failure.state.status()
+            };
+            progress.show_outcome(state, Some(&failure.detail), status);
+            let error = progress.output_error.into_inner().map_or_else(
+                || CommandError::new(status, failure.detail).reported(),
+                CommandError::from,
+            );
+            Err(error)
         }
     }
 }

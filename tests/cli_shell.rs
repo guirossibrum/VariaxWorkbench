@@ -114,7 +114,7 @@ fn preferences_share_author_validation_folder_choices_and_cancel() {
         folder_cli("body-definitions").arg("--open"),
         "No override folder",
     );
-    ok(preference_cli().arg("--cancel"));
+    reject(preference_cli().arg("--cancel"), "Cancelled.");
     assert!(!root.exists());
     reject(preference_cli().args(["--author", "Ana 🎸"]), "18");
     assert!(!root.exists());
@@ -221,15 +221,18 @@ fn factory_archive_refuses_unverified_bytes_and_leaves_preferences_alone() {
         command.arg(&data);
         command
     };
-    ok(archive_command().arg("--cancel"));
+    reject(archive_command().arg("--cancel"), "Cancelled.");
     reject(archive_command().arg("--set").arg(&archive), "SHA-256");
     assert!(!data.exists());
-    reject(
-        cli(&["variax", "factory-reference", "1", "--archive"])
-            .arg(&archive)
-            .arg("--json"),
-        "SHA-256",
-    );
+    let error = cli(&["variax", "factory-reference", "1", "--archive"])
+        .arg(&archive)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(error.status.code(), Some(1));
+    assert!(error.stderr.is_empty());
+    let value: Value = serde_json::from_slice(&error.stdout).unwrap();
+    assert!(value["error"].as_str().unwrap().contains("SHA-256"));
     reject(
         cli(&["variax", "factory-reference", "0", "--archive"]).arg(&archive),
         "from 1 through 10",
@@ -283,11 +286,10 @@ fn device_check_report_copies_only_the_shared_sanitized_report_format() {
     reject(&mut report(&input), "sanitized Device Check report");
     fs::write(&input, "device-check schema=2 writes=none").unwrap();
     reject(&mut report(&input), "sanitized Device Check report");
-    ok(&mut cli(&[
-        "diagnostics",
-        "device-check-report",
-        "--cancel",
-    ]));
+    reject(
+        &mut cli(&["diagnostics", "device-check-report", "--cancel"]),
+        "Cancelled.",
+    );
 }
 
 #[test]

@@ -1,3 +1,4 @@
+use variax_workbench::cli_output::CommandError;
 mod workflows;
 
 use std::{ffi::OsString, fmt::Write as _, path::Path, slice};
@@ -35,24 +36,30 @@ pub(super) fn print_help() {
     );
 }
 
-pub(super) fn run(command: W, args: &[OsString]) -> Result<(), String> {
-    let usage = || format!("Usage: variax-workbench {}", command.spec().usage());
+pub(super) fn run(command: W, args: &[OsString]) -> Result<(), CommandError> {
+    let usage = || {
+        CommandError::usage(format!(
+            "Usage: variax-workbench {}",
+            command.spec().usage()
+        ))
+    };
     match (command, args) {
-        (W::VariaxInspect, [input]) => inspect(Path::new(input), None),
-        (W::VariaxInspect, [input, flag, bank, slot]) if flag == "--slot" => {
-            inspect(Path::new(input), Some(position(bank, slot)?))
-        }
+        (W::VariaxInspect, [input]) => Ok(inspect(Path::new(input), None)?),
+        (W::VariaxInspect, [input, flag, bank, slot]) if flag == "--slot" => Ok(inspect(
+            Path::new(input),
+            Some(position(bank, slot).map_err(CommandError::usage)?),
+        )?),
         (W::VariaxExtract, [input, bank, slot, output]) => {
-            let (bank, slot) = position(bank, slot)?;
+            let (bank, slot) = position(bank, slot).map_err(CommandError::usage)?;
             if output == "--cancel" {
                 return cancelled();
             }
             let mut document = EditorDocument::open(Path::new(input))?;
             document.select(bank, slot)?;
-            save_new(
+            Ok(save_new(
                 Path::new(output),
                 document.selected_slot_model()?.as_bytes(),
-            )
+            )?)
         }
         (W::VariaxReplace, [_, bank, slot, _, cancel]) if cancel == "--cancel" => {
             position(bank, slot)?;
@@ -61,16 +68,16 @@ pub(super) fn run(command: W, args: &[OsString]) -> Result<(), String> {
         (W::VariaxReplace, [input, bank, slot, model, output, flag])
             if flag == "--confirm" && output != "--cancel" =>
         {
-            let (bank, slot) = position(bank, slot)?;
+            let (bank, slot) = position(bank, slot).map_err(CommandError::usage)?;
             let mut document = EditorDocument::open(Path::new(input))?;
             document.select(bank, slot)?;
             let replacement = document.read_slot_replacement(Path::new(model))?;
             document.replace_slot_model(replacement)?;
-            document.save_copy(Path::new(output))
+            Ok(document.save_copy(Path::new(output))?)
         }
-        (W::VariaxReplace, [_, _, _, _, _]) => {
-            Err(format!("Replacing a slot requires --confirm.\n{}", usage()))
-        }
+        (W::VariaxReplace, [_, _, _, _, _]) => Err(CommandError::refused(
+            "Replacing a slot requires --confirm.",
+        )),
         (W::VariaxEdit, [input, options @ ..]) => edit(Path::new(input), options),
         (W::VariaxNew, [kind, output]) => create(kind, output, ""),
         (W::VariaxNew, [kind, output, flag, author]) if flag == "--author" => {
@@ -116,13 +123,13 @@ pub(super) fn describe(document: &EditorDocument, show_slot: bool) -> String {
     output
 }
 
-fn create(kind: &OsString, output: &OsString, author: &str) -> Result<(), String> {
+fn create(kind: &OsString, output: &OsString, author: &str) -> Result<(), CommandError> {
     let kind = unicode(kind, "document kind")?;
-    validate_new(kind, author)?;
+    validate_new(kind, author).map_err(CommandError::usage)?;
     if output == "--cancel" {
         return cancelled();
     }
-    create_new(kind, Path::new(output), author)
+    Ok(create_new(kind, Path::new(output), author)?)
 }
 
 fn validate_new(kind: &str, author: &str) -> Result<(), String> {
@@ -190,9 +197,9 @@ pub(super) enum Edit<'a> {
     AppendDefault(usize, &'a str),
 }
 
-fn edit(input: &Path, options: &[OsString]) -> Result<(), String> {
+fn edit(input: &Path, options: &[OsString]) -> Result<(), CommandError> {
     let mut options = options.iter();
-    let selection = take_selection(&mut options)?;
+    let selection = take_selection(&mut options).map_err(CommandError::usage)?;
     let mut edits = Vec::new();
     let mut auto_controls = true;
     let mut definitions = None;
@@ -226,7 +233,7 @@ fn edit(input: &Path, options: &[OsString]) -> Result<(), String> {
                 continue;
             }
             option => {
-                edits.push(parse_edit(option, &mut options)?);
+                edits.push(parse_edit(option, &mut options).map_err(CommandError::usage)?);
                 continue;
             }
         };
@@ -236,7 +243,9 @@ fn edit(input: &Path, options: &[OsString]) -> Result<(), String> {
     }
     let destination = destination.ok_or("Choose --output, --save or --cancel.")?;
     match destination {
-        Destination::Save if !confirm => return Err("In-place Save requires --confirm.".into()),
+        Destination::Save if !confirm => {
+            return Err(CommandError::refused("In-place Save requires --confirm."));
+        }
         Destination::Save => (),
         _ if confirm => return Err("--confirm is only used with in-place --save.".into()),
         Destination::Cancel => return cancelled(),
@@ -255,11 +264,11 @@ fn edit(input: &Path, options: &[OsString]) -> Result<(), String> {
     for edit in edits {
         edit.apply(&mut document, auto_controls, definitions)?;
     }
-    match destination {
+    Ok(match destination {
         Destination::Copy(output) => document.save_copy(output),
         Destination::Save => document.save_open_file(input),
         Destination::Cancel => unreachable!("cancellation handled before opening the document"),
-    }
+    }?)
 }
 
 impl Edit<'_> {

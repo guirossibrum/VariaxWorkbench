@@ -80,7 +80,7 @@ fn success(output: Output) -> String {
 }
 
 fn failure(output: &Output) -> String {
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(matches!(output.status.code(), Some(1 | 4)), "{output:?}");
     String::from_utf8(output.stderr.clone()).unwrap()
 }
 

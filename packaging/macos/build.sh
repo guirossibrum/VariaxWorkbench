@@ -64,7 +64,7 @@ revision="$(git rev-parse HEAD)"
 build_slice() {
     local target="$1" arch="$2" minimum="$3" reported
     local -a cargo_options=(--locked --release --no-default-features --features "$features"
-        --target "$target" --bin variax-workbench-gui --bin rig-check)
+        --target "$target" --bin variax-workbench-gui --bin variax-workbench --bin rig-check)
     export MACOSX_DEPLOYMENT_TARGET="$minimum"
     reported="$(rustc --print deployment-target --target "$target")"
     printf '%s %s\n' "$target" "$reported" | tee -a "$report"
@@ -101,15 +101,14 @@ make_icon() {
 make_app() {
     local name="$1" binary="$2" identifier="$3" icon="$4"
     local app="$stage/$name.app"
-    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-    xcrun lipo -create \
-        "$CARGO_TARGET_DIR/x86_64-apple-darwin/release/$binary" \
-        "$CARGO_TARGET_DIR/aarch64-apple-darwin/release/$binary" \
-        -output "$app/Contents/MacOS/$binary"
-    chmod +x "$app/Contents/MacOS/$binary"
+    mkdir -p "$app/Contents/Resources"
+    python3 "$here/package.py" stage-executables "$app" "$name" \
+        "$CARGO_TARGET_DIR/x86_64-apple-darwin/release" \
+        "$CARGO_TARGET_DIR/aarch64-apple-darwin/release"
     make_icon "$here/$icon" "$app/Contents/Resources/AppIcon.icns"
     if [[ "$binary" == variax-workbench-gui ]]; then
         python3 "$here/package.py" artwork "$app"
+        codesign --sign - --force "$app/Contents/MacOS/variax-workbench"
     fi
     python3 "$here/package.py" plist "$app/Contents/Info.plist" "$name" "$binary" "$identifier" "$version"
     plutil -lint "$app/Contents/Info.plist"
@@ -163,6 +162,9 @@ done
 python3 "$here/../log_default.py" "$expected_level" \
     "$scratch/workbench-x86_64" "$scratch/workbench-arm64" | tee -a "$report"
 [[ "$("$workbench" --log-default-level)" == "$expected_level" ]]
+cli="$mount/Variax Workbench.app/Contents/MacOS/variax-workbench"
+codesign --verify --strict "$cli"
+[[ "$("$cli" diagnostics log-default-level)" == "$expected_level" ]]
 if [[ "$profile" == offline ]]; then
     workbench_version=$("$mount/Variax Workbench.app/Contents/MacOS/variax-workbench-gui" --version)
     printf '%s\n' "$workbench_version" | tee -a "$report"

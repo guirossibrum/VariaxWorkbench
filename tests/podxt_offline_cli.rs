@@ -24,7 +24,7 @@ fn success(output: Output) -> String {
 }
 
 fn refusal(output: Output, message: &str) {
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(!output.status.success(), "{output:?}");
     assert!(output.stdout.is_empty(), "{output:?}");
     let text = String::from_utf8(output.stderr).unwrap();
     assert!(text.contains(message), "{text:?}");
@@ -266,7 +266,9 @@ fn validation_confirmation_collisions_and_cancellation_leave_inputs_unchanged() 
         vec!["backup-extract", &missing, "--cancel", "1:1"],
         vec!["export", &missing, "--cancel"],
     ] {
-        assert_eq!(success(cli(args)), "Cancelled. No file was written.\n");
+        let output = cli(args);
+        assert_eq!(output.status.code(), Some(130), "{output:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "Cancelled.\n");
     }
     assert!(!fs::exists(output).unwrap());
     assert_eq!(fs::read(tone).unwrap(), original);

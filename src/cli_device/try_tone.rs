@@ -1,3 +1,4 @@
+use super::{CommandError, Status};
 use crate::{
     device_probe::Consent,
     session_log::{DeviceCheckAuxAction, DeviceCheckAuxEvent, Disposition, Endpoint, Operation},
@@ -6,7 +7,7 @@ use std::ffi::OsString;
 
 const ACTION: DeviceCheckAuxAction = DeviceCheckAuxAction::TryCurrentTone;
 
-pub(super) fn run(args: &[OsString], trace: &Operation) -> Result<String, String> {
+pub(super) fn run(args: &[OsString], trace: &Operation) -> Result<String, CommandError> {
     run_with(args, trace, |unit, trace| {
         #[cfg(all(
             not(test),
@@ -38,7 +39,7 @@ pub(super) fn run_with(
     args: &[OsString],
     trace: &Operation,
     execute: impl FnOnce(Option<&str>, &Operation) -> Result<String, (Disposition, String)>,
-) -> Result<String, String> {
+) -> Result<String, CommandError> {
     let trace = trace.child(Endpoint::Podxt);
     let record = |event, disposition| trace.device_check_aux(ACTION, event, disposition);
     record(DeviceCheckAuxEvent::OpenConsent, Disposition::Applied);
@@ -50,14 +51,17 @@ pub(super) fn run_with(
             Disposition::Cancelled,
         );
         trace.finished(false);
-        return Ok("PODxt tone check cancelled.".into());
+        return Err(CommandError::cancelled("PODxt tone check cancelled."));
     }
 
     let result = (|| {
         let usage = || {
-            crate::cli_actions::WorkbenchCommand::DeviceTryCurrentTone
-                .spec()
-                .usage()
+            CommandError::usage(format!(
+                "Usage: variax-workbench {}",
+                crate::cli_actions::WorkbenchCommand::DeviceTryCurrentTone
+                    .spec()
+                    .usage()
+            ))
         };
         let mut unit = None;
         let mut yes = false;
@@ -81,7 +85,9 @@ pub(super) fn run_with(
         if yes && confirm {
             Ok(unit)
         } else {
-            Err("Trying the current tone requires --yes and --confirm.".into())
+            Err(CommandError::refused(
+                "Trying the current tone requires --yes and --confirm.",
+            ))
         }
     })();
     let unit = match result {
@@ -110,5 +116,12 @@ pub(super) fn run_with(
         record(DeviceCheckAuxEvent::WorkerAdmission, Disposition::Blocked);
     }
     trace.finished(result.is_ok());
-    result.map_err(|(_, error)| error)
+    result.map_err(|(disposition, detail)| {
+        let status = match disposition {
+            Disposition::Blocked => Status::Refused,
+            Disposition::Cancelled => Status::Cancelled,
+            _ => Status::Failed,
+        };
+        CommandError::new(status, detail)
+    })
 }

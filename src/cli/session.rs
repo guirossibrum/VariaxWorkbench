@@ -1,3 +1,4 @@
+use variax_workbench::cli_output::{CommandError, Status};
 mod hd500x;
 mod podxt;
 mod variax;
@@ -130,7 +131,7 @@ impl Family {
     }
 }
 
-pub(super) fn run(args: &[OsString]) -> Result<(), String> {
+pub(super) fn run(args: &[OsString]) -> Result<(), CommandError> {
     match args {
         [flag] if flag == "--help" || flag == "-h" => {
             println!(
@@ -140,8 +141,13 @@ pub(super) fn run(args: &[OsString]) -> Result<(), String> {
             );
             return Ok(());
         }
-        [] | [_] => {}
-        _ => return Err("Usage: variax-workbench session [SCRIPT]".into()),
+        [] => {}
+        [path] if !path.as_encoded_bytes().starts_with(b"--") => {}
+        _ => {
+            return Err(CommandError::usage(
+                "Usage: variax-workbench session [SCRIPT]",
+            ));
+        }
     }
     let input = args
         .first()
@@ -251,7 +257,7 @@ impl Session {
         mut output: impl Write,
         mut errors: impl Write,
         operation: &Operation,
-    ) -> Result<(), String> {
+    ) -> Result<(), CommandError> {
         let mut failures = 0;
         let mut input_error = None;
         for (index, line) in input.lines().enumerate() {
@@ -290,7 +296,7 @@ impl Session {
                 break;
             }
             if quit {
-                return finish(failures);
+                return Ok(finish(failures)?);
             }
         }
 
@@ -308,17 +314,23 @@ impl Session {
         );
         final_check.finished(pending.is_empty() && !locker_dirty && input_error.is_none());
         if !pending.is_empty() {
-            return Err(format!(
-                "{}\n{}\n{}",
-                input_error.as_deref().unwrap_or("End of input."),
-                Self::describe_pending(&pending),
-                self.recover(&pending)
+            return Err(CommandError::new(
+                Status::Incomplete,
+                format!(
+                    "{}\n{}\n{}",
+                    input_error.as_deref().unwrap_or("End of input."),
+                    Self::describe_pending(&pending),
+                    self.recover(&pending)
+                ),
             ));
         }
         if self.device_locker.dirty() {
-            return Err("End of session with volatile Tone Locker edits. Finish Sync or explicitly revert them before Quit.".into());
+            return Err(CommandError::new(
+                Status::Incomplete,
+                "End of session with volatile Tone Locker edits. Finish Sync or explicitly revert them before Quit.",
+            ));
         }
-        input_error.map_or_else(|| finish(failures), Err)
+        Ok(input_error.map_or_else(|| finish(failures), Err)?)
     }
 
     fn command(

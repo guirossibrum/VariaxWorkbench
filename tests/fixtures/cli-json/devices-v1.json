@@ -1,0 +1,271 @@
+{
+  "current_podxt": {
+    "error": null,
+    "schema": 1,
+    "status": "ok",
+    "units": [
+      {
+        "family": "podxt",
+        "firmware": "3.01",
+        "id": "podxt:8-2.1",
+        "model": "PODxt Live",
+        "operations": [],
+        "route": "Linux ALSA raw MIDI via PODxt Live USB",
+        "state": "verified",
+        "tone": {
+          "controller_values": [
+            0,
+            127
+          ],
+          "name": "Test tone",
+          "summary": [
+            "Test summary"
+          ]
+        }
+      }
+    ]
+  },
+  "current_variax": {
+    "error": null,
+    "schema": 1,
+    "status": "ok",
+    "units": [
+      {
+        "family": "variax",
+        "firmware": "3.10",
+        "id": "variax:8-2.1",
+        "model": "Variax 300/600",
+        "operations": [],
+        "route": "Linux USB interface 1 via PODxt Live",
+        "settings": {
+          "name": "Test model",
+          "parameters": {
+            "enabled": true,
+            "level": 0.5,
+            "position": 2
+          },
+          "scope": "current preset settings"
+        },
+        "state": "verified"
+      }
+    ]
+  },
+  "edit": {
+    "error": null,
+    "schema": 1,
+    "status": "ok",
+    "units": [
+      {
+        "edit": {
+          "before": 10,
+          "channel": "1B",
+          "control": "Drive",
+          "observed": 12,
+          "requested": 12,
+          "unsaved": true
+        },
+        "family": "podxt",
+        "firmware": "3.01",
+        "id": "podxt:8-2.1",
+        "model": "PODxt Live",
+        "operations": [],
+        "route": "Linux ALSA raw MIDI via PODxt Live USB",
+        "state": "verified"
+      }
+    ]
+  },
+  "list": {
+    "error": null,
+    "schema": 1,
+    "status": "ok",
+    "units": [
+      {
+        "family": "podxt",
+        "firmware": null,
+        "id": "podxt:8-2.1",
+        "model": "PODxt Live",
+        "operations": [],
+        "route": "Linux ALSA raw MIDI via PODxt Live USB",
+        "state": "observed"
+      },
+      {
+        "family": "variax",
+        "firmware": null,
+        "id": "variax:8-2.1",
+        "model": "Variax 300/600",
+        "operations": [],
+        "route": "Linux USB interface 1 via PODxt Live",
+        "state": "bridge_candidate"
+      }
+    ]
+  },
+  "partial_backup": {
+    "error": "Backup incomplete.",
+    "schema": 1,
+    "status": "incomplete",
+    "units": [
+      {
+        "backup": {
+          "captured_entries": 1,
+          "complete": false,
+          "path": "backup"
+        },
+        "detail": "Backup stopped after one entry.",
+        "family": "variax",
+        "firmware": "3.10",
+        "id": "variax:8-2.1",
+        "model": "Variax 300/600",
+        "operations": [],
+        "route": "Linux USB interface 1 via PODxt Live",
+        "state": "incomplete"
+      }
+    ]
+  },
+  "recall_linked": {
+    "error": null,
+    "schema": 1,
+    "status": "ok",
+    "units": [
+      {
+        "family": "variax",
+        "firmware": "3.10",
+        "id": "variax:8-2.1",
+        "model": "Variax 300/600",
+        "operations": [],
+        "route": "Linux USB interface 1 via PODxt Live",
+        "state": "verified",
+        "variax_recall": {
+          "channel": "1B",
+          "kind": "linked",
+          "model": "Spank 1"
+        }
+      }
+    ]
+  },
+  "recall_podxt": {
+    "error": null,
+    "schema": 1,
+    "status": "ok",
+    "units": [
+      {
+        "family": "podxt",
+        "firmware": "3.01",
+        "id": "podxt:8-2.1",
+        "model": "PODxt Live",
+        "operations": [],
+        "recall": {
+          "channel": "1B",
+          "linked_variax": "Spank 1",
+          "tone": "Test tone"
+        },
+        "route": "Linux ALSA raw MIDI via PODxt Live USB",
+        "state": "verified"
+      }
+    ]
+  },
+  "recall_variax": {
+    "error": null,
+    "schema": 1,
+    "status": "ok",
+    "units": [
+      {
+        "family": "variax",
+        "firmware": "3.10",
+        "id": "variax:8-2.1",
+        "model": "Variax 300/600",
+        "operations": [],
+        "route": "Linux USB interface 1 via PODxt Live",
+        "state": "verified",
+        "variax_recall": {
+          "bank": "Spank",
+          "kind": "stored",
+          "slot": 1
+        }
+      }
+    ]
+  },
+  "stage": {
+    "error": null,
+    "schema": 1,
+    "status": "ok",
+    "units": [
+      {
+        "edit": {
+          "before": 10,
+          "channel": "1B",
+          "control": "Drive",
+          "observed": null,
+          "requested": 12,
+          "unsaved": false
+        },
+        "family": "podxt",
+        "firmware": "3.01",
+        "id": "podxt:8-2.1",
+        "model": "PODxt Live",
+        "operations": [],
+        "route": "Linux ALSA raw MIDI via PODxt Live USB",
+        "state": "staged"
+      }
+    ]
+  },
+  "status": {
+    "error": null,
+    "schema": 1,
+    "status": "ok",
+    "units": [
+      {
+        "family": "podxt",
+        "firmware": "3.01",
+        "id": "podxt:8-2.1",
+        "model": "PODxt Live",
+        "operations": [],
+        "route": "Linux ALSA raw MIDI via PODxt Live USB",
+        "state": "verified"
+      }
+    ]
+  },
+  "store": {
+    "error": null,
+    "schema": 1,
+    "status": "ok",
+    "units": [
+      {
+        "family": "podxt",
+        "firmware": "3.01",
+        "id": "podxt:8-2.1",
+        "model": "PODxt Live",
+        "operations": [],
+        "route": "Linux ALSA raw MIDI via PODxt Live USB",
+        "state": "verified",
+        "stored_slot": "1B"
+      }
+    ]
+  },
+  "variax_slots": {
+    "error": null,
+    "schema": 1,
+    "status": "ok",
+    "units": [
+      {
+        "family": "variax",
+        "firmware": "3.10",
+        "id": "variax:8-2.1",
+        "model": "Variax 300/600",
+        "operations": [],
+        "route": "Linux USB interface 1 via PODxt Live",
+        "state": "verified",
+        "variax_sync": {
+          "output": "updated.vwb",
+          "pending": [],
+          "store_unknown": false,
+          "verified": [
+            [
+              2,
+              0
+            ]
+          ]
+        }
+      }
+    ]
+  }
+}

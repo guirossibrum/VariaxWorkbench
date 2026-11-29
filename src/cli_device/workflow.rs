@@ -393,7 +393,7 @@ pub(super) fn run<B: Backend>(
         trace.device_check(DeviceCheckIntent::Consent { stage, choice }, disposition);
     }
     if !request.yes {
-        return Report::failed(CONSENT);
+        return Report::failed(CommandError::refused(CONSENT));
     }
     let worker_started = std::cell::Cell::new(false);
     let report = admitted(&request.action, || {
@@ -410,7 +410,12 @@ pub(super) fn run<B: Backend>(
         let selected = select(request, &candidates)?;
         let lease = match backend.begin() {
             Ok(lease) => lease,
-            Err(error) => return Ok(Report::failed(error.detail)),
+            Err(error) => {
+                return Ok(Report::failed(CommandError::new(
+                    error.state.status(),
+                    error.detail,
+                )));
+            }
         };
         let mut units = Vec::new();
         let mut error = None;
@@ -655,7 +660,7 @@ pub(super) fn run<B: Backend>(
         }
         Ok(Report { units, error })
     })
-    .unwrap_or_else(Report::failed);
+    .unwrap_or_else(|detail| Report::failed(admission_error(detail)));
     if report.error.is_some() && !worker_started.get() {
         record_backup(DeviceCheckAuxEvent::WorkerAdmission, Disposition::Blocked);
     }

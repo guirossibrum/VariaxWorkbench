@@ -1,5 +1,6 @@
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::Path;
+use variax_workbench::cli_output::{CommandError, Status};
 
 use variax_workbench::cli_actions::WorkbenchCommand;
 use variax_workbench::pod_audio::{RecordRoute, behavior};
@@ -34,12 +35,12 @@ pub(super) fn print_help() {
     );
 }
 
-pub(super) fn run(args: &[std::ffi::OsString]) -> Result<(), String> {
+pub(super) fn run(args: &[std::ffi::OsString]) -> Result<(), CommandError> {
     if !args.is_empty() {
-        return Err(format!(
+        return Err(CommandError::usage(format!(
             "Usage: variax-workbench {}",
             WorkbenchCommand::RecordingSession.spec().usage()
-        ));
+        )));
     }
 
     let stdin = io::stdin();
@@ -60,7 +61,10 @@ pub(super) fn run(args: &[std::ffi::OsString]) -> Result<(), String> {
         }
         let Some(line) = lines.next() else {
             if panel.has_unsaved_take() {
-                return Err("End of input with an unsaved offline take. The take was in memory and was not saved.".into());
+                return Err(CommandError::new(
+                    Status::Incomplete,
+                    "End of input with an unsaved offline take. The take was in memory and was not saved.",
+                ));
             }
             break;
         };
@@ -71,7 +75,7 @@ pub(super) fn run(args: &[std::ffi::OsString]) -> Result<(), String> {
                 had_error = true;
                 continue;
             }
-            Err(error) => return Err(format!("Could not read recording command: {error}")),
+            Err(error) => return Err(format!("Could not read recording command: {error}").into()),
         };
         let (command, arguments) = split_command(&line);
         let result = match (command, arguments) {

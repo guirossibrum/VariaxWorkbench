@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "status": "ok",
+  "error": null,
+  "bank": 1,
+  "name": "Fixture",
+  "positions": ["Bridge", "Middle", "Neck"]
+}

@@ -35,6 +35,11 @@ fn practice(path: &Path, input: &str) -> Output {
     run(["practice".as_ref(), path.as_os_str()], input)
 }
 
+fn stopped(output: Output) -> String {
+    assert_eq!(output.status.code(), Some(130), "{output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
 #[test]
 fn rig_check_help_and_command_boundary() {
     assert!(success(cli(["--help"])).contains("rig-check --help"));
@@ -75,7 +80,7 @@ fn rig_check_help_and_command_boundary() {
 fn practice_recovers_a_skipped_result_and_returns_to_the_pending_check() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("practice.txt");
-    let output = success(practice(&path, "accept\ns\nb\nrun skipped\no\nr\nc\nq\n"));
+    let output = stopped(practice(&path, "accept\ns\nb\nrun skipped\no\nr\nc\nq\n"));
     assert!(output.contains("Reviewing step 0.1 · current step 0.2"));
     assert!(output.contains("Recover step 0.1?"));
     assert!(
@@ -107,13 +112,17 @@ fn practice_can_cancel_start_or_keep_a_check_skipped() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("practice.txt");
     for input in ["decline\n", ""] {
-        let output = success(practice(&path, input));
-        assert!(output.contains("The start notice was not accepted."));
+        let result = practice(&path, input);
+        assert_eq!(result.status.code(), Some(3), "{result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("The start notice was not accepted.")
+        );
+        let output = String::from_utf8(result.stdout).unwrap();
         assert!(!output.contains("=== Step"));
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
-    let output = success(practice(&path, "accept\ns\nb\nrun skipped\no\n\nq\n"));
+    let output = stopped(practice(&path, "accept\ns\nb\nrun skipped\no\n\nq\n"));
     assert!(output.contains("Recover step 0.1?"));
     assert!(!output.contains("Computer and operating system — PASSED"));
     let text = fs::read_to_string(&path).unwrap();
@@ -165,8 +174,8 @@ fn previous_reports_can_be_reviewed_and_copied_without_a_checkpoint() {
     assert_eq!(success(last()), text);
     assert_eq!(success(run(script("report-show"), "")), text);
 
-    assert!(success(run(script("report-copy"), "\n")).contains("file path, Enter to skip"));
-    success(run(script("report-copy"), ""));
+    assert!(stopped(run(script("report-copy"), "\n")).contains("file path, Enter to skip"));
+    stopped(run(script("report-copy"), ""));
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
     let copy_args = ["report-copy".as_ref(), latest.as_os_str(), copy.as_os_str()];
     success(run(copy_args, ""));

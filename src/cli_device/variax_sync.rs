@@ -43,8 +43,13 @@ pub(super) fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Requ
         confirm: false,
         cancel: false,
     };
-    if matches!(args.as_slice(), [cancel] if cancel == "--cancel") {
+    if let [cancel, rest @ ..] = args.as_slice()
+        && cancel == "--cancel"
+        && matches!(rest, [] | [_])
+        && rest.iter().all(|arg| arg == "--json")
+    {
         request.cancel = true;
+        request.json = !rest.is_empty();
         return Ok(request);
     }
     let path = |value: Option<&OsString>| {
@@ -99,8 +104,8 @@ impl Request {
     }
 }
 
-pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), String> {
-    let request = parse(command, args)?;
+pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), CommandError> {
+    let request = parse(command, args).map_err(CommandError::usage)?;
     let data_root = crate::session_log::default_data_root();
     let _guard = crate::session_log::start(data_root.clone());
     let trace = Operation::begin(Endpoint::Variax);
@@ -130,11 +135,11 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), St
     let report = if request.cancel {
         record_command(Disposition::Cancelled);
         decision(Decision::Cancel, Disposition::Cancelled);
-        Report::failed("Variax library action cancelled.")
+        Report::failed(CommandError::cancelled("Variax library action cancelled."))
     } else if let Some(reason) = request.refusal() {
         record_command(Disposition::Blocked);
         decision(Decision::Confirm, Disposition::Blocked);
-        Report::failed(reason)
+        Report::failed(CommandError::refused(reason))
     } else {
         record_command(Disposition::Accepted);
         decision(
@@ -155,7 +160,9 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), St
             data_root.as_deref(),
         );
         #[cfg(not(all(not(test), feature = "usb", target_os = "linux")))]
-        let report = Report::failed("Variax library device actions are unavailable in this build.");
+        let report = Report::failed(CommandError::refused(
+            "Variax library device actions are unavailable in this build.",
+        ));
         #[cfg(all(not(test), feature = "usb", target_os = "linux"))]
         let cancelled = report
             .units

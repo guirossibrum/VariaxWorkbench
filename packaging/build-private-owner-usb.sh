@@ -175,7 +175,7 @@ printf '%s\n' "$revision" > "$stage/pair/REVISION"
 printf '%s\n' "$VARIAX_BUILD_NUMBER" > "$stage/pair/BUILD_NUMBER"
 (
     cd "$stage/pair"
-    sha256sum REVISION BUILD_NUMBER linux/{rig-check,variax-workbench-gui,catalogue.md,coverage.md,release-notes.md,verification.txt} \
+    sha256sum REVISION BUILD_NUMBER linux/{rig-check,variax-workbench-gui,variax-workbench,catalogue.md,coverage.md,release-notes.md,verification.txt} \
         linux/assets/ui/{shell/*.png,pod-farm/*.png,SOURCES.md} \
         'macos/Variax Workbench - Owner USB.dmg' macos/verification.txt > SHA256SUMS
     sha256sum -c SHA256SUMS

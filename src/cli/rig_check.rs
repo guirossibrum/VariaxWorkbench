@@ -3,6 +3,7 @@ use std::{
     path::Path,
 };
 
+use variax_workbench::cli_output::{CommandError, Status};
 use variax_workbench::rig_check::{
     self,
     cli::{self, Terminal},
@@ -37,7 +38,7 @@ pub(super) fn print_real_help() {
     );
 }
 
-pub(super) fn real(source: Option<&Path>) -> Result<(), String> {
+pub(super) fn real(source: Option<&Path>) -> Result<(), CommandError> {
     let plan = source.map(cli::open_real_report).transpose()?;
     let (out, legacy) = report::locations(None);
     let _session = variax_workbench::session_log::start(
@@ -45,14 +46,15 @@ pub(super) fn real(source: Option<&Path>) -> Result<(), String> {
     );
     let scope = RigScope::default();
     let mut terminal = Terminal::from_real_stdin(io::stdout());
-    terminal.run_checkpointed(&mut RealPort::new(&scope), &out, legacy, plan)
+    let run = terminal.run_checkpointed_record(&mut RealPort::new(&scope), &out, legacy, plan)?;
+    run_outcome(&run)
 }
 
-pub(super) fn practice(out: &Path) -> Result<(), String> {
+pub(super) fn practice(out: &Path) -> Result<(), CommandError> {
     match out.symlink_metadata() {
-        Ok(_) => return Err(format!("{} already exists.", out.display())),
+        Ok(_) => return Err(format!("{} already exists.", out.display()).into()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(format!("{}: {error}", out.display())),
+        Err(error) => return Err(format!("{}: {error}", out.display()).into()),
     }
 
     let mut terminal = Terminal::from_stdin(io::stdout());
@@ -62,15 +64,27 @@ pub(super) fn practice(out: &Path) -> Result<(), String> {
         &mut NoReport,
         RunData::default(),
     );
-    if !run.start_notice_accepted {
-        println!("{}", run.rig_state);
-        return Ok(());
+    if run.start_notice_accepted {
+        let text = report::render(&run, &Redactor::from_environment(), &utc_now());
+        report::save_copy(&text, out)?;
+        println!("Saved Practice report to {}", out.display());
     }
+    run_outcome(&run)
+}
 
-    let text = report::render(&run, &Redactor::from_environment(), &utc_now());
-    report::save_copy(&text, out)?;
-    println!("Saved Practice report to {}", out.display());
-    Ok(())
+fn run_outcome(run: &rig_check::record::RunRecord) -> Result<(), CommandError> {
+    let status = if !run.start_notice_accepted {
+        Status::Refused
+    } else if let Some(step) = run.stopped_at {
+        return Err(CommandError::cancelled(format!(
+            "Rig Check stopped at step {step}."
+        )));
+    } else if run.continuation_pending || !run.finished || run.count("failed") > 0 {
+        Status::Incomplete
+    } else {
+        return Ok(());
+    };
+    Err(CommandError::new(status, run.rig_state.clone()))
 }
 
 pub(super) fn show(path: &Path) -> Result<(), String> {
@@ -81,18 +95,18 @@ pub(super) fn show_latest(dir: &Path) -> Result<(), String> {
     print_report(&resume::review_latest(dir)?)
 }
 
-pub(super) fn copy(path: &Path, out: Option<&Path>) -> Result<(), String> {
+pub(super) fn copy(path: &Path, out: Option<&Path>) -> Result<(), CommandError> {
     let text = resume::review_report(path)?;
     if let Some(out) = out {
-        return report::save_copy(&text, out);
+        return Ok(report::save_copy(&text, out)?);
     }
 
     let mut terminal = Terminal::new(io::stdin().lock(), io::stdout());
     let out = terminal.prompt_for_report_copy();
     if out.is_empty() {
-        return Ok(());
+        return Err(CommandError::cancelled("Report copy cancelled."));
     }
-    report::save_copy(&text, Path::new(&out))
+    Ok(report::save_copy(&text, Path::new(&out))?)
 }
 
 fn print_report(text: &str) -> Result<(), String> {

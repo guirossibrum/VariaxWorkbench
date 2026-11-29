@@ -30,7 +30,7 @@ fn run(
     flags: &[&str],
     backend: &Fake,
     inventory: impl FnOnce() -> Vec<Bridge>,
-) -> Result<String, String> {
+) -> Result<String, CommandError> {
     let args = flags.iter().map(OsString::from).collect::<Vec<_>>();
     crate::cli_device::try_tone::run_with(
         &args,
@@ -45,11 +45,13 @@ fn try_requires_confirmation_and_completes_verified_restore_even_when_stopped() 
         panic!("discovery without confirmation")
     });
     assert!(missing.unwrap_err().contains("--confirm"));
-    assert!(
+    assert_eq!(
         run(&["--cancel"], &Fake::default(), || panic!(
             "cancelled discovery"
         ))
-        .is_ok()
+        .unwrap_err()
+        .status,
+        Status::Cancelled
     );
 
     for interrupted in [false, true] {
@@ -61,7 +63,8 @@ fn try_requires_confirmation_and_completes_verified_restore_even_when_stopped() 
         let outcome = if interrupted {
             let error = result.unwrap_err();
             assert!(error.contains("Stop requested."));
-            error
+            assert_eq!(error.status, Status::Cancelled);
+            error.detail
         } else {
             result.unwrap()
         };

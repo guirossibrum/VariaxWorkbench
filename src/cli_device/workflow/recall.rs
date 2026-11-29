@@ -44,7 +44,7 @@ pub(super) fn run<B: Backend>(
         );
         sync(Reason::Cancelled, SyncEvidence::None);
         trace.finished(false);
-        return Report::failed(RECALL_CONSENT);
+        return Report::failed(CommandError::refused(RECALL_CONSENT));
     }
     trace.ui(
         Control::PodxtChannel,
@@ -133,7 +133,7 @@ pub(super) fn run<B: Backend>(
     if result.is_err() {
         sync(Reason::Failed, SyncEvidence::None);
     }
-    let report = result.unwrap_or_else(Report::failed);
+    let report = result.unwrap_or_else(|detail| Report::failed(admission_error(detail)));
     trace.finished(report.error.is_none());
     report
 }

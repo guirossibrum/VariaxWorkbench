@@ -38,14 +38,14 @@ pub(super) fn run<B: Backend>(
             Disposition::Blocked
         },
     );
-    let result = if consent {
+    let report = if consent {
         admitted(&request.action, || {
             run_selected(request, &trace, inventory, backend)
         })
+        .unwrap_or_else(|detail| Report::failed(admission_error(detail)))
     } else {
-        Err(VARIAX_RECALL_CONSENT.into())
+        Report::failed(CommandError::refused(VARIAX_RECALL_CONSENT))
     };
-    let report = result.unwrap_or_else(Report::failed);
     let disposition = match report.units.first().map(|unit| unit.state) {
         Some(State::Verified) => Disposition::Applied,
         Some(State::Cancelled) => Disposition::Cancelled,

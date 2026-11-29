@@ -23,9 +23,10 @@ flock 9
 export RIG_CHECK_GIT_COMMIT="$revision" RIG_CHECK_RUSTC_VERSION="$(rustc --version)"
 export RIG_CHECK_TARGET="$(rustc -vV | sed -n 's/^host: //p')"
 cargo build --offline --locked --release --no-default-features --features "$features" \
-    --bin rig-check --bin variax-workbench-gui
+    --bin rig-check --bin variax-workbench-gui --bin variax-workbench
 install -m 755 "$CARGO_TARGET_DIR/release/rig-check" "$output/"
 install -m 755 "$CARGO_TARGET_DIR/release/variax-workbench-gui" "$output/"
+install -m 755 "$CARGO_TARGET_DIR/release/variax-workbench" "$output/"
 mkdir -p "$output/assets/ui"
 cp -R assets/ui/{shell,pod-farm,SOURCES.md} "$output/assets/ui/"
 cp docs/rig-check/{catalogue,coverage,release-notes}.md "$output/"
@@ -37,3 +38,4 @@ if [[ -n "${VARIAX_BUILD_NUMBER:-}" ]]; then
 fi
 python3 packaging/log_default.py "$expected_level" "$output/variax-workbench-gui" >> "$output/verification.txt"
 [[ "$("$output/variax-workbench-gui" --log-default-level)" == "$expected_level" ]]
+test -x "$output/variax-workbench"

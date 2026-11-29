@@ -1,13 +1,19 @@
 use std::{ffi::OsString, io, path::Path};
+use variax_workbench::cli_output::CommandError;
 use variax_workbench::{
     cli_actions::WorkbenchCommand,
     session_log::{self, SelectedLogStatus, SinkState},
 };
 
-pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), String> {
+pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), CommandError> {
     use WorkbenchCommand as W;
 
-    let usage = || format!("Usage: variax-workbench {}", command.spec().usage());
+    let usage = || {
+        CommandError::usage(format!(
+            "Usage: variax-workbench {}",
+            command.spec().usage()
+        ))
+    };
     match (command, args) {
         (W::Version, []) => println!("{}", variax_workbench::app_title()),
         (W::LogDefaultLevel, []) => println!("{}", session_log::DEFAULT_LEVEL.label()),
@@ -63,15 +69,17 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), St
                         }
                     }
                     Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                    Err(error) => return Err(format!("Could not list session logs: {error}")),
+                    Err(error) => {
+                        return Err(format!("Could not list session logs: {error}").into());
+                    }
                 }
             }
         }
-        (W::ExportSessionLog, [cancel]) if cancel == "--cancel" => cancel_export(),
+        (W::ExportSessionLog, [cancel]) if cancel == "--cancel" => return cancel_export(),
         (W::ExportSessionLog, [flag, file, cancel])
             if flag == "--log" && path_arg(file) && cancel == "--cancel" =>
         {
-            cancel_export();
+            return cancel_export();
         }
         (W::ExportSessionLog, [flag, file, output_flag, output])
             if flag == "--log"
@@ -125,6 +133,6 @@ fn inspect(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn cancel_export() {
-    println!("Session log export canceled.");
+fn cancel_export() -> Result<(), CommandError> {
+    Err(CommandError::cancelled("Session log export canceled."))
 }

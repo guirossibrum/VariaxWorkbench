@@ -554,3 +554,134 @@ fn parser_rejects_bad_or_duplicate_selectors_before_workflow() {
 
 #[cfg(all(feature = "usb", target_os = "linux"))]
 mod captures;
+
+#[test]
+fn device_json_payloads_match_schema_one() {
+    use serde_json::json;
+    let bridge = fixture().remove(0);
+    let pod = || {
+        let mut row = bridge.report(ProductProfile::PodxtLive);
+        row.state = State::Verified;
+        row.firmware = Some("3.01".into());
+        row
+    };
+    let guitar = || {
+        let mut row = bridge.report(ProductProfile::Variax600);
+        row.state = State::Verified;
+        row.firmware = Some("3.10".into());
+        row
+    };
+    let single = |row| Report {
+        units: vec![row],
+        error: None,
+    };
+    let mut current_guitar = guitar();
+    current_guitar.settings = Some(Settings {
+        scope: "current preset settings",
+        name: "Test model".into(),
+        parameters: [
+            ("enabled", json!(true)),
+            ("level", json!(0.5)),
+            ("position", json!(2)),
+        ]
+        .into(),
+    });
+    let mut current_pod = pod();
+    current_pod.tone = Some(ToneReport {
+        name: "Test tone".into(),
+        summary: vec!["Test summary".into()],
+        controller_values: vec![0, 127],
+    });
+    let mut partial_backup = guitar();
+    partial_backup.state = State::Incomplete;
+    partial_backup.detail = Some("Backup stopped after one entry.".into());
+    partial_backup.backup = Some(BackupReport {
+        path: PathBuf::from("backup"),
+        complete: false,
+        captured_entries: 1,
+    });
+    let mut recall = pod();
+    recall.recall = Some(Recall {
+        channel: "1B".into(),
+        tone: "Test tone".into(),
+        linked_variax: "Spank 1".into(),
+    });
+    let mut stored = guitar();
+    stored.variax_recall = Some(VariaxRecall::Stored {
+        bank: "Spank",
+        slot: 1,
+    });
+    let mut linked = guitar();
+    linked.variax_recall = Some(VariaxRecall::Linked {
+        channel: "1B".into(),
+        model: "Spank 1".into(),
+    });
+    let mut store = pod();
+    store.stored_slot = Some("1B".into());
+    let mut sync = guitar();
+    sync.variax_sync = Some(crate::cli_device::variax_sync::ResultRow {
+        verified: vec![(2, 0)],
+        pending: vec![],
+        store_unknown: false,
+        output: Some("updated.vwb".into()),
+    });
+    let edit = |staged| {
+        let mut row = pod();
+        if staged {
+            row.state = State::Staged;
+        }
+        row.edit = Some(crate::cli_device::podxt_edit::ResultRow {
+            control: "Drive",
+            channel: "1B".into(),
+            before: 10,
+            requested: 12,
+            observed: (!staged).then_some(12),
+            unsaved: !staged,
+        });
+        single(row)
+    };
+    let results = [
+        ("list", list(&fixture())),
+        ("status", single(pod())),
+        ("current_variax", single(current_guitar)),
+        ("current_podxt", single(current_pod)),
+        (
+            "partial_backup",
+            Report {
+                units: vec![partial_backup],
+                error: Some("Backup incomplete.".into()),
+            },
+        ),
+        ("recall_podxt", single(recall)),
+        ("recall_variax", single(stored)),
+        ("recall_linked", single(linked)),
+        ("store", single(store)),
+        ("variax_slots", single(sync)),
+        ("stage", edit(true)),
+        ("edit", edit(false)),
+    ];
+    let actual = results
+        .iter()
+        .map(|(name, report)| {
+            (
+                *name,
+                serde_json::from_str::<serde_json::Value>(&report.render(true).unwrap()).unwrap(),
+            )
+        })
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let fixture = include_str!("../../../tests/fixtures/cli-json/devices-v1.json");
+    let expected = if cfg!(target_os = "macos") {
+        fixture
+            .replace(
+                "Linux ALSA raw MIDI via PODxt Live USB",
+                "macOS USB interface 0",
+            )
+            .replace(
+                "Linux USB interface 1 via PODxt Live",
+                "macOS USB interface 1 via PODxt Live",
+            )
+    } else {
+        fixture.to_owned()
+    };
+    assert_eq!(actual, serde_json::from_str(&expected).unwrap());
+}

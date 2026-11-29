@@ -29,7 +29,7 @@ pub(super) fn run<B: Backend>(
     if let Some(reason) = podxt_review_refusal(request, action) {
         trace.podxt_action(intent, Disposition::Blocked);
         trace.finished(false);
-        return Report::failed(reason);
+        return Report::failed(CommandError::refused(reason));
     }
 
     trace.podxt_action(intent, Disposition::Accepted);
@@ -44,7 +44,7 @@ pub(super) fn run<B: Backend>(
     if result.is_err() {
         trace.podxt_action(intent, Disposition::Failed);
     }
-    let report = result.unwrap_or_else(Report::failed);
+    let report = result.unwrap_or_else(|detail| Report::failed(admission_error(detail)));
     trace.finished(report.error.is_none());
     report
 }

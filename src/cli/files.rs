@@ -10,7 +10,8 @@ pub(super) fn copy(input: &Path, output: &Path) -> Result<(), String> {
     save_new_from(output, source)
 }
 
-pub(super) fn cancelled() -> Result<(), String> {
-    println!("Cancelled.");
-    Ok(())
+pub(super) fn cancelled() -> Result<(), variax_workbench::cli_output::CommandError> {
+    Err(variax_workbench::cli_output::CommandError::cancelled(
+        "Cancelled.",
+    ))
 }

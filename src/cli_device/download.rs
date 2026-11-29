@@ -7,7 +7,7 @@ use std::{
 
 use serde::Serialize;
 
-use super::{CONSENT, DeviceFamily, WorkbenchCommand, family_id};
+use super::{CONSENT, CommandError, DeviceFamily, Envelope, Status, WorkbenchCommand, family_id};
 use crate::session_log::{
     Control, Disposition, Endpoint, Operation, ShellAction, ShellInput, UiAction,
 };
@@ -155,6 +155,8 @@ pub struct Downloads {
 
 #[derive(Serialize)]
 pub(super) struct Progress<'a> {
+    #[serde(skip)]
+    outcome: Status,
     pub(super) state: &'static str,
     pub(super) read: usize,
     pub(super) total: usize,
@@ -170,11 +172,26 @@ impl<'a> Progress<'a> {
         detail: Option<&'a str>,
     ) -> Self {
         Self {
+            outcome: Status::Ok,
             state,
             read,
             total,
             detail,
         }
+    }
+
+    pub(super) fn with_outcome(mut self, outcome: Status) -> Self {
+        self.outcome = outcome;
+        self
+    }
+
+    fn render_json(&self) -> Result<String, CommandError> {
+        let error = if self.outcome == Status::Ok {
+            None
+        } else {
+            self.detail
+        };
+        Envelope::new(self.outcome, error, self).render()
     }
 
     fn write(
@@ -185,7 +202,7 @@ impl<'a> Progress<'a> {
     ) -> Result<(), String> {
         let family = family_id(family);
         let result = if json {
-            let line = serde_json::to_string(self).map_err(|error| error.to_string())?;
+            let line = self.render_json().map_err(|error| error.detail)?;
             writeln!(output, "{line}")
         } else {
             write!(
@@ -222,7 +239,7 @@ pub fn print_download_help() {
     );
 }
 
-pub(super) fn standalone(args: &[OsString]) -> Result<(), String> {
+pub(super) fn standalone(args: &[OsString]) -> Result<(), CommandError> {
     let _log = crate::session_log::start(crate::session_log::default_data_root());
     let root = Operation::begin(Endpoint::Workbench);
     let result = Downloads::default().execute(args, &root, &mut io::stdout().lock(), true);
@@ -239,6 +256,7 @@ impl Downloads {
     ) -> Result<Option<Download>, String> {
         let args = args.iter().map(OsString::from).collect::<Vec<_>>();
         self.execute(&args, root, output, false)
+            .map_err(|error| error.detail)
     }
 
     fn execute(
@@ -247,8 +265,8 @@ impl Downloads {
         root: &Operation,
         output: &mut impl Write,
         standalone: bool,
-    ) -> Result<Option<Download>, String> {
-        let request = Request::parse(args)?;
+    ) -> Result<Option<Download>, CommandError> {
+        let request = Request::parse(args).map_err(CommandError::usage)?;
         let trace = root.child(match request.family {
             DeviceFamily::PodXt => Endpoint::Podxt,
             _ => Endpoint::Variax,
@@ -264,7 +282,7 @@ impl Downloads {
         trace: &Operation,
         output: &mut impl Write,
         standalone: bool,
-    ) -> Result<Option<Download>, String> {
+    ) -> Result<Option<Download>, CommandError> {
         let emit = |progress: Progress<'_>, output: &mut _| {
             progress.write(request.family, request.json, output)
         };
@@ -280,31 +298,42 @@ impl Downloads {
                     },
                     Disposition::Cancelled,
                 );
-                emit(
-                    Progress::new(if skip { "skipped" } else { "cancelled" }, 0, 0, None),
-                    output,
-                )?;
+                if skip {
+                    emit(Progress::new("skipped", 0, 0, None), output)?;
+                } else {
+                    let error = CommandError::cancelled("Editor download cancelled.");
+                    emit(
+                        Progress::new("cancelled", 0, 0, Some(&error.detail))
+                            .with_outcome(error.status),
+                        output,
+                    )?;
+                    if standalone {
+                        return Err(error.reported());
+                    }
+                }
                 return Ok(None);
             }
             Choice::Decline => {
                 shell(trace, ShellAction::AllowDownload, Disposition::Blocked);
-                emit(Progress::new("refused", 0, 0, Some(CONSENT)), output)?;
-                return Err(CONSENT.into());
+                emit(
+                    Progress::new("refused", 0, 0, Some(CONSENT)).with_outcome(Status::Refused),
+                    output,
+                )?;
+                return Err(CommandError::refused(CONSENT).reported());
             }
             Choice::Yes => shell(trace, ShellAction::AllowDownload, Disposition::Accepted),
         }
         if standalone && request.kind.has_document() && request.output.is_none() {
-            return Err(
-                "Use --output FILE to save the capture, or use device download within session."
-                    .into(),
-            );
+            return Err(CommandError::usage(
+                "Use --output FILE to save the capture, or use device download within session.",
+            ));
         }
         if let Some(path) = &request.output {
             match std::fs::symlink_metadata(path) {
-                Ok(_) => return Err(format!("Output already exists: {}", path.display())),
+                Ok(_) => return Err(format!("Output already exists: {}", path.display()).into()),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => (),
                 Err(error) => {
-                    return Err(format!("Cannot check output {}: {error}", path.display()));
+                    return Err(format!("Cannot check output {}: {error}", path.display()).into());
                 }
             }
         }
@@ -329,10 +358,11 @@ impl Downloads {
                 && let Err(error) = crate::document::save_new(path, &capture.bytes)
             {
                 emit(
-                    Progress::new("save_failed", result.count, result.count, Some(&error)),
+                    Progress::new("save_failed", result.count, result.count, Some(&error))
+                        .with_outcome(Status::Failed),
                     output,
                 )?;
-                return Err(error);
+                return Err(CommandError::from(error).reported());
             }
             emit(
                 Progress::new("complete", result.count, result.count, None),
@@ -347,8 +377,60 @@ impl Downloads {
         )))]
         {
             let error = "Connected editor reads require a supported USB build.";
-            emit(Progress::new("unavailable", 0, 0, Some(error)), output)?;
-            Err(error.into())
+            emit(
+                Progress::new("unavailable", 0, 0, Some(error)).with_outcome(Status::Refused),
+                output,
+            )?;
+            Err(CommandError::refused(error).reported())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    #[test]
+    fn progress_and_terminal_records_match_schema_one() {
+        let records = [
+            Progress::new("discovering", 0, 60, None),
+            Progress::new("waiting_for_rig", 0, 60, None),
+            Progress::new("reading", 1, 60, None),
+            Progress::new("retry_wait", 0, 60, Some("Retry pending.")),
+            Progress::new("partial", 1, 60, Some("No document was published.")),
+            Progress::new("complete", 60, 60, None),
+            Progress::new("skipped", 0, 0, None),
+            Progress::new("cancelled", 1, 60, Some("Cancelled.")).with_outcome(Status::Cancelled),
+            Progress::new("refused", 0, 0, Some("Consent required.")).with_outcome(Status::Refused),
+            Progress::new("unavailable", 0, 0, Some("USB unavailable."))
+                .with_outcome(Status::Refused),
+            Progress::new("unverified", 0, 60, Some("Unverified device."))
+                .with_outcome(Status::Incomplete),
+            Progress::new("incomplete", 1, 60, Some("Read interrupted."))
+                .with_outcome(Status::Incomplete),
+            Progress::new("disconnected", 1, 60, Some("Device detached."))
+                .with_outcome(Status::Incomplete),
+            Progress::new("cleanup_failed", 1, 60, Some("Release failed."))
+                .with_outcome(Status::Failed),
+            Progress::new("save_failed", 60, 60, Some("File already exists."))
+                .with_outcome(Status::Failed),
+        ];
+        let actual = records
+            .iter()
+            .map(|record| {
+                let mut output = Vec::new();
+                record
+                    .write(DeviceFamily::VariaxWorkbench, true, &mut output)
+                    .unwrap();
+                assert_eq!(output.iter().filter(|&&byte| byte == b'\n').count(), 1);
+                serde_json::from_slice::<Value>(&output).unwrap()
+            })
+            .collect::<Vec<_>>();
+        let expected = include_str!("../../tests/fixtures/cli-json/download-v1.jsonl")
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected);
     }
 }

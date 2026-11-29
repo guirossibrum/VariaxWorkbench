@@ -1,5 +1,11 @@
 # CLI coverage
 
+The [CLI user guide](cli.md) covers installation, workflows, exit codes
+and the schema for commands offering `--json`. Include schema documentation
+and offline golden fixtures when adding a JSON command.
+
+## Generate the action inventory
+
 Run the following command to generate the Markdown action inventory from the
 registry. It works with core-only, GUI-only, and USB builds.
 

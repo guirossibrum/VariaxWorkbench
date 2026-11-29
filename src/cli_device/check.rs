@@ -14,9 +14,12 @@ pub(super) fn guide<B: ProbeBackend>(
     input: &mut impl BufRead,
     terminal: &mut impl Write,
     stopping: impl Fn() -> bool,
-) -> Result<(), String> {
+) -> Result<(), super::CommandError> {
+    use super::{CommandError, Status};
     if session.awaiting().is_none() {
-        return Err("Device Check is unavailable in this build.".into());
+        return Err(CommandError::refused(
+            "Device Check is unavailable in this build.",
+        ));
     }
 
     while let Some(stage) = session.awaiting() {
@@ -66,10 +69,17 @@ pub(super) fn guide<B: ProbeBackend>(
                     Disposition::Applied,
                 );
             }
-            return Err("Device Check cancelled.".into());
+            return Err(CommandError::cancelled("Device Check cancelled."));
         }
         if session.status(stage) != StageStatus::Passed {
-            return Err(format!("Device Check stopped at step {}.", stage.number()));
+            return Err(CommandError::new(
+                if choice == Consent::Yes {
+                    Status::Incomplete
+                } else {
+                    Status::Refused
+                },
+                format!("Device Check stopped at step {}.", stage.number()),
+            ));
         }
     }
     Ok(())
@@ -132,17 +142,18 @@ fn prompt<B: ProbeBackend>(
 }
 
 #[cfg(not(test))]
-pub(super) fn run(args: &[std::ffi::OsString], trace: &Trace) -> Result<(), String> {
+pub(super) fn run(args: &[std::ffi::OsString], trace: &Trace) -> Result<(), super::CommandError> {
+    use super::CommandError;
     use crate::cli_actions::WorkbenchCommand;
     use std::io;
     let mut print_report = false;
     let mut save_report = None;
     let mut values = args.iter();
     let usage = || {
-        format!(
+        CommandError::usage(format!(
             "Usage: variax-workbench {}",
             WorkbenchCommand::DeviceCheck.spec().usage()
-        )
+        ))
     };
     while let Some(arg) = values.next() {
         match arg.to_str() {
@@ -205,8 +216,9 @@ pub(super) fn run(args: &[std::ffi::OsString], trace: &Trace) -> Result<(), Stri
         if let Err(error) = saved {
             return Err(match outcome {
                 Ok(()) => error.to_owned(),
-                Err(stopped) => format!("{stopped} {error}"),
-            });
+                Err(stopped) => format!("{} {error}", stopped.detail),
+            }
+            .into());
         }
     }
     outcome
