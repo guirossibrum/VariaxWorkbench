@@ -24,7 +24,7 @@ fn checked_edits_keep_separate_drafts_through_failures_and_attachment_changes() 
         assert_eq!(editor.draft(a.channel), Some(&saved_draft_a));
         assert_eq!(
             editor.playing_draft_status(a.channel),
-            Some("Draft retained · playing tone unverified")
+            Some(PlayingDraftStatus::Unverified)
         );
     }
     editor.accept_follow(b.clone());
@@ -416,7 +416,7 @@ fn dispatcher_replays_a_retained_draft_for_app_and_footswitch_selection() {
         assert_eq!(f.panel.snapshot.tone.as_ref(), Some(&f.draft.tone));
         assert_eq!(
             f.panel.playing_draft_status(),
-            Some("Session draft · playing")
+            Some(PlayingDraftStatus::Playing)
         );
         f.assert_retained();
         f.assert_idle();

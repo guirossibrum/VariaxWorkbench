@@ -1,3 +1,5 @@
+use variax_workbench::ui::chrome::DocumentStatus;
+
 use super::diagnostics::{
     self, Command, Disposition, EditorAction, HelpLink, Operation, Position, TextField, WidgetInput,
 };
@@ -395,7 +397,6 @@ impl VariaxEditor {
         let mut import = None;
         let mut command = None;
         ui.horizontal_wrapped(|ui| {
-            let unsaved = egui::Label::new(egui::RichText::new("Unsaved").color(FRET_MARKER));
             if let (Some(banks), Some((bank_index, selected))) = (document.banks(), next) {
                 let bank = &banks[bank_index];
                 ui.add_enabled_ui(available, |ui| {
@@ -564,23 +565,12 @@ impl VariaxEditor {
                         });
                     }
                 });
-                let pending_store = guitar_library && document.slot_is_unsent(bank_index, selected);
-                if document.is_dirty() || pending_store {
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        if pending_store {
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new("Modified · not stored on guitar").small(),
-                                )
-                                .extend(),
-                            );
-                        }
-                        if document.is_dirty() {
-                            ui.add(unsaved);
-                        }
-                    });
+                DocumentStatus {
+                    unsaved: document.is_dirty(),
+                    differs_from_device_slot: guitar_library
+                        && document.slot_is_unsent(bank_index, selected),
                 }
+                .show(ui);
             } else {
                 if let Some(path) = &self.source_path
                     && let Some(filename) = path.file_name()
@@ -593,9 +583,11 @@ impl VariaxEditor {
                 } else {
                     ui.strong("Individual preset");
                 }
-                if document.is_dirty() {
-                    ui.add(unsaved);
+                DocumentStatus {
+                    unsaved: document.is_dirty(),
+                    differs_from_device_slot: false,
                 }
+                .show(ui);
             }
         });
 

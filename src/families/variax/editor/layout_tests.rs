@@ -608,7 +608,7 @@ fn bank_selection_and_file_actions_share_a_compact_header_at_supported_sizes() {
             let slot_top = editor.bank_slots[&0].top();
             assert!(model_actions.bottom() - slot_top <= 100.0);
             assert!(
-                visible("Modified · not stored on guitar").bottom()
+                visible("Modified · not stored on device").bottom()
                     <= editor.bank_slots[&4].bottom()
             );
             assert!(visible("Unsaved").bottom() <= editor.bank_slots[&4].bottom());
@@ -686,7 +686,7 @@ fn bank_storage_notice_distinguishes_local_and_detached_guitar_libraries() {
     use super::LibraryOrigin;
     use std::{fs, time::UNIX_EPOCH};
 
-    const STORAGE_NOTICE: &str = "Modified · not stored on guitar";
+    const STORAGE_NOTICE: &str = "Modified · not stored on device";
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("local.vwb");
     let (_, mut seed) = app();

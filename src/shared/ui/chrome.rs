@@ -207,6 +207,58 @@ impl<'a> ChainBlock<'a> {
     }
 }
 
+const UNSAVED_DOCUMENT: &str = "Unsaved";
+
+/// Independent status for the editable document and its device slot.
+#[derive(Clone, Copy, Debug)]
+pub struct DocumentStatus {
+    pub unsaved: bool,
+    pub differs_from_device_slot: bool,
+}
+
+impl DocumentStatus {
+    pub fn show(self, ui: &mut egui::Ui) {
+        if self.unsaved || self.differs_from_device_slot {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                if self.differs_from_device_slot {
+                    ui.add(
+                        egui::Label::new(RichText::new("Modified · not stored on device").small())
+                            .extend(),
+                    );
+                }
+                if self.unsaved {
+                    ui.colored_label(AMBER, UNSAVED_DOCUMENT);
+                }
+            });
+        }
+    }
+}
+
+/// The family handles each response through its typed close actions.
+pub struct CloseButtons {
+    pub save: egui::Response,
+    pub keep_editing: egui::Response,
+    pub discard: egui::Response,
+}
+
+pub fn close_buttons(ui: &mut egui::Ui, save_unavailable: Option<&str>) -> CloseButtons {
+    ui.horizontal(|ui| {
+        let save = match save_unavailable {
+            Some(reason) => ui
+                .add_enabled(false, egui::Button::new("Save"))
+                .on_disabled_hover_text(reason),
+            None => ui.button("Save"),
+        };
+        CloseButtons {
+            save,
+            keep_editing: ui.button("Keep editing"),
+            discard: ui.button("Discard"),
+        }
+    })
+    .inner
+}
+
 /// A document tab. The active tab is a filled plate plus its family accent.
 /// Dirty state is the word `Unsaved`. Close is a 32px control.
 pub struct DocumentTab<'a> {
@@ -228,7 +280,11 @@ impl DocumentTab<'_> {
             let title =
                 painter.layout_no_wrap(self.title.into(), egui::FontId::proportional(BODY), TEXT);
             let marker = self.unsaved.then(|| {
-                painter.layout_no_wrap("Unsaved".into(), egui::FontId::proportional(COMPACT), TEXT)
+                painter.layout_no_wrap(
+                    UNSAVED_DOCUMENT.into(),
+                    egui::FontId::proportional(COMPACT),
+                    TEXT,
+                )
             });
             let marker_width = marker.as_ref().map_or(0.0, |marker| marker.size().x + 8.0);
             let width = (12.0 + title.size().x + marker_width + 8.0).clamp(240.0, 360.0);

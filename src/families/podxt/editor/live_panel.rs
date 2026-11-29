@@ -14,6 +14,7 @@ use variax_workbench::session_log::Disposition;
 use variax_workbench::session_log::Operation as TraceOperation;
 
 mod edit;
+pub(super) use edit::PlayingDraftStatus;
 mod follow;
 mod locker;
 mod patch;
@@ -1685,7 +1686,7 @@ impl LivePanel {
         self.editor.draft_is_imported(slot)
     }
 
-    pub(super) fn playing_draft_status(&self) -> Option<&'static str> {
+    pub(super) fn playing_draft_status(&self) -> Option<PlayingDraftStatus> {
         self.editor.playing_draft_status(self.playing_channel()?)
     }
 

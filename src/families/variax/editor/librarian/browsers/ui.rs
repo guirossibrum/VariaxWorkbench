@@ -562,30 +562,21 @@ impl VariaxEditor {
             return self.parked_library_quit_prompt(ui, services);
         };
         ui.label(format!("Save changes to {}?", self.browser_title(id)));
-        ui.horizontal(|ui| {
-            if diagnostics::decision(&ui.button("Save"), Dialog::LibraryClose, Decision::Save) {
-                self.save_library_browser(
-                    ui.ctx(),
-                    services,
-                    id,
-                    false,
-                    false,
-                    &diagnostics::begin(),
-                );
-            }
-            if diagnostics::decision(
-                &ui.button("Discard"),
-                Dialog::LibraryClose,
-                Decision::Discard,
-            ) {
-                services.defer_discard::<Self>(item(id), move |editor| {
-                    editor.remove_library_browser(id)
-                });
-            }
-            if diagnostics::decision(&ui.button("Cancel"), Dialog::LibraryClose, Decision::Cancel) {
-                services.close = CloseResult::Cancelled;
-            }
-        });
+        let buttons = variax_workbench::ui::chrome::close_buttons(ui, None);
+        if diagnostics::decision(&buttons.save, Dialog::LibraryClose, Decision::Save) {
+            self.save_library_browser(ui.ctx(), services, id, false, false, &diagnostics::begin());
+        }
+        if diagnostics::decision(&buttons.discard, Dialog::LibraryClose, Decision::Discard) {
+            services
+                .defer_discard::<Self>(item(id), move |editor| editor.remove_library_browser(id));
+        }
+        if diagnostics::decision(
+            &buttons.keep_editing,
+            Dialog::LibraryClose,
+            Decision::Cancel,
+        ) {
+            services.close = CloseResult::Cancelled;
+        }
         true
     }
     fn parked_library_quit_prompt(
@@ -608,53 +599,52 @@ impl VariaxEditor {
         if let Some(error) = &self.error {
             ui.label(error);
         }
-        ui.horizontal(|ui| {
-            if diagnostics::decision(&ui.button("Save"), Dialog::LibraryClose, Decision::Save) {
-                if let Some(path) = &parked.path {
-                    let result = parked.document.save_open_file(path);
-                    self.error =
-                        file_result(&diagnostics::begin(), Command::SaveLibraryBrowser, result);
-                } else {
-                    let extension = parked.document.extension();
-                    diagnostics::request_picker(
-                        services,
-                        ui.ctx(),
-                        PickRequest::SaveWorkbenchFile {
-                            name: format!("Variax Library.{extension}"),
-                            extension: extension.into(),
-                        },
-                        Command::SaveLibraryBrowserAs,
-                        |editor, path, _| {
-                            let Some(path) = path else {
-                                return Disposition::Cancelled;
-                            };
-                            let Some(parked) = editor.parked_library.as_mut() else {
-                                return Disposition::Cancelled;
-                            };
-                            let result = parked.document.save_as(&path);
-                            if result.is_ok() {
-                                parked.path = Some(parked.document.source.clone());
-                            }
-                            let outcome = diagnostics::applied_or_failed(result.is_ok());
-                            editor.error = result.err();
-                            outcome
-                        },
-                    );
-                }
+        let buttons = variax_workbench::ui::chrome::close_buttons(ui, None);
+        if diagnostics::decision(&buttons.save, Dialog::LibraryClose, Decision::Save) {
+            if let Some(path) = &parked.path {
+                let result = parked.document.save_open_file(path);
+                self.error =
+                    file_result(&diagnostics::begin(), Command::SaveLibraryBrowser, result);
+            } else {
+                let extension = parked.document.extension();
+                diagnostics::request_picker(
+                    services,
+                    ui.ctx(),
+                    PickRequest::SaveWorkbenchFile {
+                        name: format!("Variax Library.{extension}"),
+                        extension: extension.into(),
+                    },
+                    Command::SaveLibraryBrowserAs,
+                    |editor, path, _| {
+                        let Some(path) = path else {
+                            return Disposition::Cancelled;
+                        };
+                        let Some(parked) = editor.parked_library.as_mut() else {
+                            return Disposition::Cancelled;
+                        };
+                        let result = parked.document.save_as(&path);
+                        if result.is_ok() {
+                            parked.path = Some(parked.document.source.clone());
+                        }
+                        let outcome = diagnostics::applied_or_failed(result.is_ok());
+                        editor.error = result.err();
+                        outcome
+                    },
+                );
             }
-            if diagnostics::decision(
-                &ui.button("Discard"),
-                Dialog::LibraryClose,
-                Decision::Discard,
-            ) {
-                services.defer_discard::<Self>(key, |editor| {
-                    editor.parked_library = None;
-                });
-            }
-            if diagnostics::decision(&ui.button("Cancel"), Dialog::LibraryClose, Decision::Cancel) {
-                services.close = CloseResult::Cancelled;
-            }
-        });
+        }
+        if diagnostics::decision(&buttons.discard, Dialog::LibraryClose, Decision::Discard) {
+            services.defer_discard::<Self>(key, |editor| {
+                editor.parked_library = None;
+            });
+        }
+        if diagnostics::decision(
+            &buttons.keep_editing,
+            Dialog::LibraryClose,
+            Decision::Cancel,
+        ) {
+            services.close = CloseResult::Cancelled;
+        }
         true
     }
 }

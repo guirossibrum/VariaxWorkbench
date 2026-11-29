@@ -205,7 +205,9 @@ impl<'ast> Visit<'ast> for Interactions {
                     (Some("Popup"), "menu" | "context_menu" | "from_toggle_button_response") => {
                         self.record(format!("Popup::{name}"));
                     }
-                    (_, "button_input" | "click_input") => self.record(name),
+                    (_, "button_input" | "click_input") | (Some("chrome"), "close_buttons") => {
+                        self.record(name)
+                    }
                     _ => {}
                 }
             }

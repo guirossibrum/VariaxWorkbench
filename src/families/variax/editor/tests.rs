@@ -1346,8 +1346,9 @@ mod close_library {
             let items = warning(&ctx, &mut app);
             assert_eq!(items.len(), 2);
             assert!(items[1].contains("Position 1-2: Keep this edit"));
-            assert!(!app.pending_buttons.contains_key("save"));
+            click_prompt(&ctx, &mut app, "save");
             assert!(!app.permit_close);
+            assert_eq!(app.closing_tab, Some(id));
             assert_eq!(app.variax().modified_guitar_positions(), [(0, 0), (0, 1)]);
             assert_attached_and_idle(&app);
 

@@ -670,7 +670,7 @@ fn live_library_marks_unsynchronized_playing_tone_but_ignores_pedal_motion() {
     assert!(app.podxt().live.channel_modified(slot));
     let visible = stage_frame(&ctx, &mut app);
     assert!(
-        visible.contains("Unsynchronized") && visible.contains("5B !  Saved 5B"),
+        visible.contains("Modified · not stored on device") && visible.contains("5B !  Saved 5B"),
         "{visible}"
     );
 }
