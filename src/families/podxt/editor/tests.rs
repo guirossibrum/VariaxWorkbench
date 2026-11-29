@@ -569,15 +569,13 @@ fn pod_model_enable_gui_clicks_direct_tone_and_bundle_and_disables_noncanonical_
 
     app.force_test_quit::<PodxtEditor>();
     click_prompt(&context, &mut app, "save");
-    assert!(
-        app.test_pending().is_some(),
-        "failed save must keep quit pending"
-    );
+    assert!(app.test_pending().is_none(), "failed save must abort quit");
     assert!(app.podxt().pod_bundle.as_ref().unwrap().is_dirty());
     assert_eq!(std::fs::read(&collision).unwrap(), b"keep existing bytes");
 
     let saved = dir.path().join("saved.vwb");
     app.dialogs.queue_pod_save(Some(saved.clone()));
+    app.force_test_quit::<PodxtEditor>();
     click_prompt(&context, &mut app, "save");
     assert!(app.test_pending().is_none());
     assert!(app.permit_close);
@@ -3516,7 +3514,7 @@ fn fixed_bank_reorder_controls_keep_selection_save_and_quit_state_offline() {
     app.request_close(&context);
     app.dialogs.queue_pod_save(Some(collision.clone()));
     click_prompt(&context, &mut app, "save");
-    assert!(matches!(app.test_pending(), Some(Pending::QuitPod)));
+    assert!(app.test_pending().is_none());
     assert!(app.podxt().pod_bundle.as_ref().unwrap().is_dirty());
     assert_eq!(
         std::fs::read(&collision).unwrap(),
@@ -3524,6 +3522,7 @@ fn fixed_bank_reorder_controls_keep_selection_save_and_quit_state_offline() {
     );
 
     app.dialogs.queue_pod_save(Some(saved.clone()));
+    app.request_close(&context);
     click_prompt(&context, &mut app, "save");
     assert!(app.test_pending().is_none());
     assert!(!app.podxt().pod_bundle.as_ref().unwrap().is_dirty());
@@ -4118,7 +4117,8 @@ fn applied_pod_rename_blocks_quit_until_each_tone_is_saved_or_discarded() {
     std::fs::write(&blocked, b"keep").unwrap();
     let alpha = directory.path().join("alpha.tone");
     let beta = directory.path().join("beta.tone");
-    let guitar_copy = directory.path().join("guitar-copy.vwm");
+    let guitar_source = directory.path().join("guitar-source.vwm");
+    let guitar_copy = directory.path().join("Guitar edit.vwm");
     app.dialogs = Box::new(FakeDialogs {
         pod_open: [Some(tone_a), Some(tone_b)].into(),
         pod_save: [
@@ -4128,7 +4128,7 @@ fn applied_pod_rename_blocks_quit_until_each_tone_is_saved_or_discarded() {
             Some(beta.clone()),
         ]
         .into(),
-        save: [Some(guitar_copy.clone())].into(),
+
         ..Default::default()
     });
     click_pod(&context, &mut app, "open-pod");
@@ -4174,23 +4174,23 @@ fn applied_pod_rename_blocks_quit_until_each_tone_is_saved_or_discarded() {
 
     app.request_close(&context);
     click_prompt(&context, &mut app, "save");
-    assert!(matches!(app.test_pending(), Some(Pending::QuitPod)));
+    assert!(app.test_pending().is_none());
     assert!(!app.permit_close);
     assert!(app.podxt().pod_message.contains("cancelled"));
     assert!(app.podxt().pod_library.is_dirty(0));
     assert!(app.podxt().pod_library.is_dirty(1));
     assert_eq!(pod_tone_name(&app, 0), "Alpha");
+    app.request_close(&context);
     click_prompt(&context, &mut app, "save");
-    assert!(matches!(app.test_pending(), Some(Pending::QuitPod)));
+    assert!(app.test_pending().is_none());
     assert!(!app.permit_close);
     assert!(!app.podxt().pod_message.starts_with("Saved a new copy"));
     assert_eq!(std::fs::read(&blocked).unwrap(), b"keep");
     assert!(app.podxt().pod_library.is_dirty(0));
     assert!(app.podxt().pod_library.is_dirty(1));
     assert_eq!(pod_tone_name(&app, 1), "Beta");
-    click_prompt(&context, &mut app, "cancel");
-    assert!(app.test_pending().is_none());
-
+    std::fs::write(&guitar_source, &guitar).unwrap();
+    app.variax_mut().load(&guitar_source);
     app.variax_mut()
         .change(|preset| preset.rename("Guitar edit"));
     assert!(app.variax().dirty());
@@ -4200,6 +4200,7 @@ fn applied_pod_rename_blocks_quit_until_each_tone_is_saved_or_discarded() {
     assert!(!app.permit_close);
     prompt_frame(&context, &mut app, vec![]);
     click_prompt(&context, &mut app, "save");
+    click_prompt(&context, &mut app, "rename");
     assert!(!app.variax().dirty());
     assert!(matches!(app.test_pending(), Some(Pending::QuitPod)));
     assert!(!app.permit_close);
@@ -4443,7 +4444,7 @@ fn amp_stomp_mod_delay_and_reverb_sliders_edit_selected_tone_and_quit_guard_keep
 
     app.request_close(&context);
     click_prompt(&context, &mut app, "save");
-    assert!(matches!(app.test_pending(), Some(Pending::QuitPod)));
+    assert!(app.test_pending().is_none());
     assert!(!app.permit_close);
     assert!(app.podxt().pod_library.is_dirty(0));
     assert!(!app.podxt().pod_library.is_dirty(1));
@@ -4452,6 +4453,7 @@ fn amp_stomp_mod_delay_and_reverb_sliders_edit_selected_tone_and_quit_guard_keep
         b"keep existing destination"
     );
 
+    app.request_close(&context);
     click_prompt(&context, &mut app, "save");
     assert!(app.test_pending().is_none());
     assert!(app.permit_close);
@@ -4614,6 +4616,8 @@ fn stomp_harmony_gui_stages_until_apply_and_keeps_the_other_selector_independent
     );
     assert!(app.podxt().pod_library.is_dirty(0));
     assert!(!app.permit_close);
+    assert!(app.test_pending().is_none());
+    app.request_close(&context);
     click_prompt(&context, &mut app, "save");
     assert!(app.permit_close);
     let reopened = pod_preset::PodTone::parse(std::fs::read(saved).unwrap()).unwrap();
@@ -6306,11 +6310,12 @@ fn stomp_wave_choices_edit_dirty_save_quit_and_reopen_in_gui() {
     assert!(app.podxt().pod_library.is_dirty(0));
     assert!(!app.permit_close);
 
-    // A cancelled save leaves the dirty edit available for another choice/save.
+    // A cancelled save leaves the dirty edit available for another close attempt.
+    app.request_close(&context);
     click_prompt(&context, &mut app, "save");
     assert!(app.podxt().pod_library.is_dirty(0));
     assert!(!app.permit_close);
-    click_prompt(&context, &mut app, "cancel");
+    assert!(app.test_pending().is_none());
     assert!(app.podxt().pod_library.is_dirty(0));
 
     app.request_close(&context);

@@ -2046,6 +2046,10 @@ impl LivePanel {
         self.locker.dirty()
     }
 
+    pub(super) fn locker_modified_count(&self) -> usize {
+        self.locker.modified_count()
+    }
+
     pub(super) fn discard_private_text(&mut self) {
         self.locker.record_rename_discard(PodxtCommandInput::Other);
         self.store.discard_confirmation_text();

@@ -1157,3 +1157,21 @@ fn podxt_compatible_import_protects_the_source_and_named_save_publishes_after_th
     let renamed = PodTone::parse(fs::read(fixture.path("Renamed.l6t")).unwrap()).unwrap();
     assert_eq!(renamed.name(), "Kept name");
 }
+
+#[test]
+fn podxt_bundle_close_yes_saves_the_opened_bundle_file() {
+    let fixture = Fixture::new();
+    let output = fixture.script(
+        "new podxt bank library.l6b\n\
+         podxt edit --entry 1:2 --name 'Bundle Update'\n\
+         close --save --confirm\n\
+         quit\n",
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let file = pod_bank(&fixture.path("library.l6b"));
+    assert_eq!(file.tone(0, 1).unwrap().name(), "Bundle Update");
+}

@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use variax_workbench::{
-    document::continue_after_failed_named_ask_save,
+    document::{ask_save_write_error, continue_after_failed_named_ask_save},
     pod_preset::{
         Library, PodBundleLibrary, PodTone, PodxtSettingsBuffer, PodxtSwap, PodxtToneHistory,
         ToneError, list_podxt_files, new_podxt_bundle_with_author, parse_podxt_draft,
@@ -105,7 +105,7 @@ pub(super) fn downloaded(path: &Path, bytes: &[u8]) -> Result<Box<dyn Document>,
 impl Draft {
     fn open(path: &Path) -> Result<Self, ToneError> {
         let (library, bundle, retagged) = parse_podxt_editor_draft(read_podxt_file(path)?)?;
-        let named_file = !retagged && bundle.is_none();
+        let named_file = !retagged;
         Ok(Self::from_document(path, library, bundle, named_file))
     }
 
@@ -245,7 +245,7 @@ impl Draft {
     }
 
     fn save_named_tone(&mut self, match_name: bool) -> Result<(), String> {
-        if !self.named_file {
+        if !self.named_file || self.bundle.is_some() {
             return Err("PODxt files use Save Copy when there is no eligible tone source. Supply a new path with save-as FILE.".into());
         }
         let index = self.selected()?;
@@ -444,7 +444,7 @@ impl Draft {
                 };
                 record(operation, save_action, outcome(&result));
                 if !named || !continue_after_failed_named_ask_save() {
-                    result?;
+                    result.map_err(|error| ask_save_write_error(&error))?;
                 }
             }
             Resolution::Discard => {
@@ -702,7 +702,7 @@ impl Document for Draft {
         save_podxt_draft_copy(&mut self.library, self.bundle.as_mut(), index, path)
             .map_err(|error| error.detail())?;
         self.source = path.to_owned();
-        self.named_file = self.bundle.is_none();
+        self.named_file = true;
         Ok(())
     }
 
@@ -711,8 +711,16 @@ impl Document for Draft {
         destination: Option<&Path>,
         _operation: &Operation,
     ) -> Result<(), String> {
-        let path = destination.ok_or("PODxt Close and Quit save a copy. Supply --save-as FILE.")?;
-        self.save(Some(path))
+        let result = if destination.is_none()
+            && self.named_file
+            && let Some(bundle) = &mut self.bundle
+        {
+            variax_workbench::pod_preset::save_open_podxt_bundle(bundle, &self.source)
+                .map_err(|error| error.detail())
+        } else {
+            self.save(destination)
+        };
+        result.map_err(|error| ask_save_write_error(&error))
     }
 
     fn close_trace(

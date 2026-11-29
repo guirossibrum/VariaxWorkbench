@@ -309,7 +309,7 @@ fn named_podxt_ask_save_retains_a_draft_after_collision_and_keeps_the_source_on_
     std::fs::write(&next, &original).unwrap();
     std::fs::write(&named, b"existing destination").unwrap();
     app.dialogs = Box::new(FakeDialogs {
-        pod_open: [Some(source.clone()), Some(next.clone())].into(),
+        pod_open: [Some(source.clone()), Some(next.clone()), Some(next.clone())].into(),
         ..Default::default()
     });
 
@@ -321,12 +321,14 @@ fn named_podxt_ask_save_retains_a_draft_after_collision_and_keeps_the_source_on_
     click_text(&ctx, &mut app, "Yes");
     stage_frame(&ctx, &mut app);
     click_text(&ctx, &mut app, "Rename");
-    assert!(app.podxt().stage_has_pending_document());
+    assert!(!app.podxt().stage_has_pending_document());
     assert!(app.podxt().dirty());
+    assert!(app.podxt().pod_message.contains("changes were not saved"));
     assert_eq!(std::fs::read(&source).unwrap(), original);
     assert_eq!(std::fs::read(&named).unwrap(), b"existing destination");
 
     std::fs::remove_file(&named).unwrap();
+    click_text(&ctx, &mut app, "Open…");
     stage_frame(&ctx, &mut app);
     click_text(&ctx, &mut app, "Yes");
     stage_frame(&ctx, &mut app);
@@ -497,7 +499,7 @@ fn retained_draft_status_survives_file_preview_and_warns_before_close() {
         ],
     );
     click_text(&ctx, &mut app, "Discard drafts and close");
-    click_text(&ctx, &mut app, "Keep editing");
+    click_text(&ctx, &mut app, "Cancel");
     assert!(!app.permit_close);
     assert!(app.variax().dirty());
     assert_eq!(app.podxt().live.draft_counts(), (0, 1));

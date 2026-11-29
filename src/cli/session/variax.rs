@@ -145,6 +145,15 @@ impl Document for VariaxDocument {
         }
     }
 
+    fn save_close(
+        &mut self,
+        destination: Option<&Path>,
+        _operation: &Operation,
+    ) -> Result<(), String> {
+        self.save(destination)
+            .map_err(|error| variax_workbench::document::ask_save_write_error(&error))
+    }
+
     fn history(&mut self, redo: bool, _: &Operation) -> Result<Disposition, String> {
         match redo {
             true if self.document.can_redo() => self.document.redo(),

@@ -61,6 +61,17 @@ pub fn save_open_podxt_tone(
     Ok(destination)
 }
 
+pub fn save_open_podxt_bundle(
+    bundle: &mut PodBundleLibrary,
+    source: &Path,
+) -> Result<(), ToneError> {
+    use crate::shared::file::{editor_save_target, replace_editor_file};
+    let path = editor_save_target(source).map_err(ToneError::format)?;
+    replace_editor_file(&path, &bundle.saved, bundle.as_bytes()).map_err(ToneError::format)?;
+    bundle.note_saved();
+    Ok(())
+}
+
 pub fn podxt_bundle_tones(bundle: &PodBundleLibrary) -> Result<Library, ToneError> {
     let mut library = Library::default();
     for index in 0..bundle.entry_count() {

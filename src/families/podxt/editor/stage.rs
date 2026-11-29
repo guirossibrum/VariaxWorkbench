@@ -6,7 +6,10 @@ use pod_preset::{
     ContainerKind, PodControl, PodModelChange, PodTone, PodxtSettingsBuffer, pod_parameter_table,
 };
 use variax_workbench::{
-    document::{continue_after_failed_named_ask_save, matching_patch_path},
+    document::{
+        ask_save_message, ask_save_write_error, continue_after_failed_named_ask_save,
+        matching_patch_path,
+    },
     podxt_live_actions::direct::EQ_BANDS,
     ui::{assets, chrome, controls, knob::Knob, podxt_art, theme},
 };
@@ -168,6 +171,13 @@ enum StageSource {
     HistoricalCopy(Location),
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum StageSave {
+    Explicit,
+    Open,
+    Close(usize),
+}
+
 pub(super) struct StageDocument {
     #[cfg(feature = "usb")]
     audition: bool,
@@ -219,7 +229,7 @@ pub(super) struct Stage {
     pub(super) path: Option<PathBuf>,
     pending_document: Option<StageDocument>,
     pending_document_log: Option<diagnostics::CommandLog>,
-    pending_filename: Option<(bool, diagnostics::CommandLog)>,
+    pending_filename: Option<(StageSave, diagnostics::CommandLog)>,
     pub(super) text_draft_log: Option<variax_workbench::session_log::Operation>,
     #[cfg(feature = "usb")]
     pub(super) view_current: bool,
@@ -681,49 +691,60 @@ impl PodxtEditor {
         } else if self.stage_is_current() {
             log.finish(Disposition::Blocked);
         } else {
-            self.choose_stage_save(services, log, false, ctx);
+            self.choose_stage_save(services, log, StageSave::Explicit, ctx);
         }
     }
 
-    fn choose_stage_save(
+    pub(super) fn choose_stage_save(
         &mut self,
         services: &mut EditorServices<'_>,
         log: diagnostics::CommandLog,
-        opening: bool,
+        action: StageSave,
         ctx: &egui::Context,
     ) {
-        let Some((path, tone)) = self.named_file_tone() else {
-            let outcome = self.write_stage_pod_copy(services, self.pod_selected, log.clone());
-            if opening {
-                match outcome {
-                    Disposition::Applied => {
-                        self.finish_pending_open(ctx, log.action, log.input, outcome)
-                    }
-                    Disposition::Cancelled => self.cancel_pending_open(log.input),
-                    _ => {}
-                }
-            }
-            return;
+        let index = match action {
+            StageSave::Close(index) => Some(index),
+            _ => self.pod_selected,
         };
-        let extension = path
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .unwrap_or("l6t");
-        if matching_patch_path(path, tone.name(), extension).is_some() {
-            self.stage.pending_filename = Some((opening, log));
+        if let (Some(path), Some(tone)) = (
+            self.stage
+                .path
+                .as_deref()
+                .filter(|_| self.pod_bundle.is_none()),
+            index.and_then(|index| self.pod_library.tone(index)),
+        ) {
+            let extension = path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .unwrap_or("l6t");
+            if matching_patch_path(path, tone.name(), extension).is_some() {
+                self.stage.pending_filename = Some((action, log));
+            } else {
+                self.save_named_stage(services, log, action, false, ctx);
+            }
         } else {
-            self.save_named_stage(log, opening, false, ctx);
+            let outcome = if matches!(action, StageSave::Close(_)) {
+                self.write_logged_pod_copy_outcome(services, index, log.clone())
+            } else {
+                self.write_stage_pod_copy(services, index, log.clone())
+            };
+            self.finish_stage_save(services, &log, action, outcome, false, ctx);
         }
     }
 
     fn save_named_stage(
         &mut self,
+        services: &mut EditorServices<'_>,
         log: diagnostics::CommandLog,
-        opening: bool,
+        action: StageSave,
         match_name: bool,
         ctx: &egui::Context,
     ) {
-        let (Some(path), Some(index)) = (&self.stage.path, self.pod_selected) else {
+        let index = match action {
+            StageSave::Close(index) => Some(index),
+            _ => self.pod_selected,
+        };
+        let (Some(path), Some(index)) = (&self.stage.path, index) else {
             log.finish(Disposition::Blocked);
             return;
         };
@@ -741,9 +762,46 @@ impl PodxtEditor {
             }
         };
         log.record(outcome);
-        if opening && (outcome == Disposition::Applied || continue_after_failed_named_ask_save()) {
-            self.finish_pending_open(ctx, log.action, log.input, outcome);
+        self.finish_stage_save(services, &log, action, outcome, true, ctx);
+    }
+
+    fn finish_stage_save(
+        &mut self,
+        services: &mut EditorServices<'_>,
+        log: &diagnostics::CommandLog,
+        action: StageSave,
+        outcome: Disposition,
+        named: bool,
+        ctx: &egui::Context,
+    ) {
+        let continue_transition = outcome == Disposition::Applied
+            || (outcome == Disposition::Failed && named && continue_after_failed_named_ask_save());
+        if outcome == Disposition::Failed && !matches!(action, StageSave::Explicit) {
+            self.pod_message = ask_save_write_error(&self.pod_message);
         }
+        match action {
+            StageSave::Explicit => {}
+            StageSave::Open if continue_transition => {
+                self.finish_pending_open(ctx, log.action, log.input, outcome)
+            }
+            StageSave::Open => self.cancel_pending_open(log.input),
+            StageSave::Close(_) => {
+                services.close_save(outcome);
+                if continue_transition {
+                    services.finish_close_if(!self.pod_close_remaining(services));
+                } else {
+                    #[cfg(feature = "usb")]
+                    if outcome == Disposition::Failed {
+                        self.stage.view_current = false;
+                    }
+                    services.close = CloseResult::Cancelled;
+                }
+            }
+        }
+    }
+
+    pub(super) fn has_close_filename_prompt(&self) -> bool {
+        matches!(self.stage.pending_filename, Some((StageSave::Close(_), _)))
     }
 
     fn finish_pending_open(
@@ -785,39 +843,49 @@ impl PodxtEditor {
         }
     }
 
-    fn stage_filename_prompt(&mut self, ctx: &egui::Context) {
-        egui::Window::new("Rename?")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .show(ctx, |ui| {
-                ui.label("Match the filename to the tone name?");
-                ui.horizontal(|ui| {
-                    for (label, action, choice) in [
-                        ("Rename", PodxtAction::MatchToneFilename, Some(true)),
-                        ("Keep name", PodxtAction::KeepToneFilename, Some(false)),
-                        ("Cancel", PodxtAction::CancelToneFilename, None),
-                    ] {
-                        if let Some(input) = diagnostics::click_input(&ui.button(label))
-                            && let Some((opening, log)) = self.stage.pending_filename.take()
-                        {
-                            log.operation.podxt_command(
-                                action,
-                                input.into(),
-                                Disposition::Accepted,
-                            );
-                            if let Some(match_name) = choice {
-                                self.save_named_stage(log, opening, match_name, ctx);
-                            } else {
-                                log.finish(Disposition::Cancelled);
-                                if opening {
-                                    self.cancel_pending_open(Some(input.into()));
-                                }
-                            }
-                        }
+    pub(super) fn stage_filename_controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        services: &mut EditorServices<'_>,
+    ) {
+        ui.label("Would you like to rename this file to match the Tone name?");
+        ui.horizontal(|ui| {
+            for (label, action, choice) in [
+                ("Rename", PodxtAction::MatchToneFilename, Some(true)),
+                ("Keep name", PodxtAction::KeepToneFilename, Some(false)),
+                ("Cancel", PodxtAction::CancelToneFilename, None),
+            ] {
+                let button = ui.button(label);
+                #[cfg(test)]
+                services.prompt_buttons.insert(
+                    match choice {
+                        Some(true) => "rename",
+                        Some(false) => "keep-name",
+                        None => "cancel-name",
+                    },
+                    button.rect,
+                );
+                if let Some(input) = diagnostics::click_input(&button)
+                    && let Some((context, log)) = self.stage.pending_filename.take()
+                {
+                    log.operation
+                        .podxt_command(action, input.into(), Disposition::Accepted);
+                    if let Some(match_name) = choice {
+                        self.save_named_stage(services, log, context, match_name, ui.ctx());
+                    } else {
+                        log.finish(Disposition::Cancelled);
+                        self.finish_stage_save(
+                            services,
+                            &log,
+                            context,
+                            Disposition::Cancelled,
+                            true,
+                            ui.ctx(),
+                        );
                     }
-                });
-            });
+                }
+            }
+        });
     }
 
     pub(super) fn stage_document_prompt(
@@ -826,24 +894,36 @@ impl PodxtEditor {
         services: &mut EditorServices<'_>,
     ) {
         if self.stage.pending_filename.is_some() {
-            self.stage_filename_prompt(ctx);
+            egui::Window::new("Rename?")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .show(ctx, |ui| self.stage_filename_controls(ui, services));
             return;
         }
         if self.stage.pending_document.is_none() {
             return;
         }
-        egui::Window::new("Save Changes?")
+        let library = self.pod_bundle.as_ref().filter(|bundle| bundle.is_dirty());
+        let title = if library.is_some() {
+            "Are you sure?"
+        } else {
+            "Save Changes?"
+        };
+        egui::Window::new(title)
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(ctx, |ui| {
-                if let Some((path, _)) = self.named_file_tone() {
-                    ui.label(format!(
-                        "Save changes to {}?",
-                        path.file_name().unwrap_or_default().to_string_lossy()
+                let filename = self
+                    .named_file_tone()
+                    .and_then(|(path, _)| path.file_name());
+                if let Some(bundle) = self.pod_bundle.as_ref().filter(|bundle| bundle.is_dirty()) {
+                    ui.label(variax_workbench::document::bundle_close_message(
+                        bundle.is_collection(),
                     ));
                 } else {
-                    ui.label("Save changes to this tone?");
+                    ui.label(ask_save_message(filename, "Tone"));
                 }
                 ui.horizontal_wrapped(|ui| {
                     if let Some(input) = diagnostics::click_input(&ui.button("Yes")) {
@@ -854,7 +934,7 @@ impl PodxtEditor {
                         };
                         let log =
                             diagnostics::CommandLog::begin(ctx, action).with_input(input.into());
-                        self.choose_stage_save(services, log, true, ctx);
+                        self.choose_stage_save(services, log, StageSave::Open, ctx);
                     }
                     if let Some(input) = diagnostics::click_input(&ui.button("No")) {
                         self.record_document_choice(
@@ -1040,7 +1120,7 @@ impl PodxtEditor {
                     )
                     .podxt_command(PodxtAction::SaveNamedTone)
                 {
-                    self.choose_stage_save(services, log, false, ctx);
+                    self.choose_stage_save(services, log, StageSave::Explicit, ui.ctx());
                     ui.close();
                 }
                 let save_copy = ui

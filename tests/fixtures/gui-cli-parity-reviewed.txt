@@ -111,7 +111,7 @@ src/families/podxt/editor/stage.rs PodxtEditor::stage_chain click_input
 src/families/podxt/editor/stage.rs PodxtEditor::stage_clipboard button menu_button
 src/families/podxt/editor/stage.rs PodxtEditor::stage_control drag_stopped*2 dragged field:changed*3
 src/families/podxt/editor/stage.rs PodxtEditor::stage_document_prompt button*3 click_input*3
-src/families/podxt/editor/stage.rs PodxtEditor::stage_filename_prompt button click_input
+src/families/podxt/editor/stage.rs PodxtEditor::stage_filename_controls button click_input
 src/families/podxt/editor/stage.rs PodxtEditor::stage_header TextEdit::singleline button*2 changed click_input key_pressed
 src/families/podxt/editor/stage.rs PodxtEditor::stage_library Button::new Button::selectable click_input menu_button
 src/families/podxt/editor/stage.rs PodxtEditor::stage_settings changed*2 checkbox*2 collapsing menu_button
@@ -164,6 +164,8 @@ src/families/variax/editor/librarian/browsers/ui.rs model_load_buttons button
 src/families/variax/editor/librarian/browsers/ui.rs show_library_window close_requested
 src/families/variax/editor/live_edit.rs VariaxEditor::edit_buffer_actions Button::new*2 button_input*2
 src/families/variax/editor/live_edit.rs VariaxEditor::live_edit_toggle Checkbox::new changed
+src/families/variax/editor/mod.rs VariaxEditor::guitar_parked_close button
+src/families/variax/editor/mod.rs VariaxEditor::guitar_unsynced_close button
 src/families/variax/editor/mod.rs VariaxEditor::current_patch_actions button menu_button
 src/families/variax/editor/mod.rs VariaxEditor::actions clicked menu_button
 src/families/variax/editor/mod.rs VariaxEditor::apply_numeric_control drag_started drag_stopped
@@ -176,7 +178,7 @@ src/families/variax/editor/mod.rs VariaxEditor::guitar_workspace button*3
 src/families/variax/editor/mod.rs VariaxEditor::model_control ComboBox::from_id_salt button_input selectable_value
 src/families/variax/editor/mod.rs VariaxEditor::pickup_column button_input
 src/families/variax/editor/mod.rs VariaxEditor::taper_control ComboBox::from_id_salt button_input selectable_value
-src/families/variax/editor/mod.rs VariaxEditor::show_save_name_prompt button
+src/families/variax/editor/mod.rs VariaxEditor::save_name_controls button
 src/families/variax/editor/mod.rs VariaxEditor::unsaved_controls button
 src/families/variax/editor/new_files.rs VariaxEditor::empty_collection Button::new
 src/families/variax/editor/new_files.rs VariaxEditor::new_file_menu button*2 menu_button

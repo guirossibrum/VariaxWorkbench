@@ -226,6 +226,7 @@ fn exercise_close(case: CloseCase) {
         }
         if case.dirty() {
             if matches!(case, CloseCase::DirtyTabSave) {
+                app.variax_mut().source_path = None;
                 app.dialogs = Box::new(FakeDialogs {
                     save: [Some(save_path.clone())].into(),
                     ..Default::default()

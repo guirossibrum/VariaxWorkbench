@@ -273,9 +273,9 @@ fn same_family_tabs_keep_separate_documents_and_dirty_close_resolves_one_tab() {
     app.close_tab(first, &ctx);
     assert_eq!(app.tabs.active, Some(first));
     click_prompt(&ctx, &mut app, "save");
-    assert_eq!(app.closing_tab, Some(first));
+    assert_eq!(app.closing_tab, None);
     assert_eq!(fs::read(collision).unwrap(), b"keep");
-    click_prompt(&ctx, &mut app, "cancel");
+    assert!(app.tabs.entries[0].editor.dirty());
     assert!(app.close_request.is_none());
     assert_eq!(app.tabs.entries.len(), 2);
 

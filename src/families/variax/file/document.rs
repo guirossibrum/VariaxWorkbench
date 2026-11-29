@@ -673,7 +673,32 @@ impl CurrentPatchBuffers {
     }
 }
 
-/// Release 1.0 policy for a failed named-file write from AskSave.
+pub fn ask_save_message(filename: Option<&std::ffi::OsStr>, patch: &str) -> String {
+    match filename {
+        Some(name) => format!(
+            "You have made changes to the file {}. Do you want to save your changes?",
+            name.to_string_lossy()
+        ),
+        None => format!("You have made changes to this {patch}. Do you want to save it to disk?"),
+    }
+}
+
+pub fn unsynced_quit_message(application: &str, patch: &str, count: usize) -> String {
+    format!(
+        "Are you sure you want to exit {application}?\nThere are {count} modified {patch}s.\nThe changes you have made to these {patch}s will be lost if you exit."
+    )
+}
+
+pub fn bundle_close_message(collection: bool) -> String {
+    let kind = if collection { "collection" } else { "bundle" };
+    format!("You have made changes to this {kind}. Do you want to save it?")
+}
+
+pub fn ask_save_write_error(error: &str) -> String {
+    format!("Your changes were not saved. {error}")
+}
+
+/// The #401 owner decision aborts AskSave transitions when a named-file write fails.
 pub fn continue_after_failed_named_ask_save() -> bool {
     false
 }

@@ -52,7 +52,7 @@ impl LibraryOrigin {
     }
 
     #[cfg(feature = "usb")]
-    fn belongs_to(&self, attachment: Option<&DeviceKey>) -> bool {
+    pub(super) fn belongs_to(&self, attachment: Option<&DeviceKey>) -> bool {
         matches!(self, Self::AttachedDownload(_, key) if Some(key) == attachment)
     }
 

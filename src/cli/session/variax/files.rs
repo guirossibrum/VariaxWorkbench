@@ -1,5 +1,5 @@
 use super::*;
-use variax_workbench::document::continue_after_failed_named_ask_save;
+use variax_workbench::document::{ask_save_write_error, continue_after_failed_named_ask_save};
 
 pub(super) fn decision(
     operation: &Operation,
@@ -146,7 +146,11 @@ impl VariaxDocument {
         {
             return Ok(());
         }
-        result
+        if matches!(resolution, Resolution::Save(_)) {
+            result.map_err(|error| ask_save_write_error(&error))
+        } else {
+            result
+        }
     }
 
     pub(super) fn open_in_editor(

@@ -20,6 +20,7 @@ fn dirty_open_validates_first_and_named_ask_save_keeps_the_draft_on_failure() {
             None,
             Some(source.clone()),
             Some(next.clone()),
+            Some(next.clone()),
             Some(source.clone()),
         ]
         .into(),
@@ -37,12 +38,19 @@ fn dirty_open_validates_first_and_named_ask_save_keeps_the_draft_on_failure() {
     assert!(matches!(app.test_pending(), Some(Pending::Open)));
     click_prompt(&context, &mut app, "save");
     click_prompt(&context, &mut app, "rename");
-    assert!(app.test_pending().is_some());
-    assert!(app.variax().error.is_some());
+    assert!(app.test_pending().is_none());
+    assert!(
+        app.variax()
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("changes were not saved")
+    );
     assert_eq!(std::fs::read(&blocked).unwrap(), b"Existing file");
     assert_eq!(std::fs::read(&source).unwrap(), default.as_bytes());
     assert_eq!(app.variax().document.as_ref().unwrap().as_bytes(), draft);
 
+    app.open_dialog();
     click_prompt(&context, &mut app, "save");
     click_prompt(&context, &mut app, "keep-name");
     assert!(app.test_pending().is_none());
@@ -68,12 +76,14 @@ fn clean_document_save_cancellation_does_not_continue_an_existing_prompt() {
         save: [None].into(),
         ..Default::default()
     });
+    app.variax_mut().source_path = None;
     app.force_test_quit::<VariaxEditor>();
     assert!(!app.variax().dirty());
     prompt_frame(&context, &mut app, vec![]);
     click_prompt(&context, &mut app, "save");
-    assert!(matches!(app.test_pending(), Some(Pending::Quit)));
+    assert!(app.test_pending().is_none());
     assert!(!app.permit_close);
+    app.force_test_quit::<VariaxEditor>();
     click_prompt(&context, &mut app, "discard");
     assert!(app.permit_close);
     assert!(app.test_pending().is_none());
@@ -1049,6 +1059,7 @@ fn delayed_open_keeps_rendering_and_completes_in_the_originating_variax_tab() {
 fn delayed_save_and_close_waits_for_atomic_publication() {
     let (ctx, mut app) = app();
     let id = app.test_editor_id::<VariaxEditor>();
+    app.variax_mut().source_path = None;
     let dir = tempfile::tempdir().unwrap();
     let destination = dir.path().join("saved.vwm");
     let path = destination.clone();
@@ -1298,7 +1309,7 @@ mod close_library {
     }
 
     #[test]
-    fn pending_guitar_positions_require_discard_after_saving_a_copy() {
+    fn pending_guitar_positions_have_a_separate_exit_warning() {
         for quit in [false, true] {
             let (ctx, mut app) = app();
             ctx.style_mut(|style| style.animation_time = 0.0);
@@ -1331,28 +1342,12 @@ mod close_library {
             app.variax_mut()
                 .change(|preset| preset.rename("Keep this edit"));
             let expected = app.variax().document.as_ref().unwrap().as_bytes().to_vec();
-            let dir = tempfile::tempdir().unwrap();
-            let copy = dir.path().join("copy.vwb");
-            app.dialogs = Box::new(FakeDialogs {
-                save: [Some(copy.clone())].into(),
-                ..Default::default()
-            });
-
             request_close(&ctx, &mut app, quit);
             let items = warning(&ctx, &mut app);
             assert_eq!(items.len(), 2);
             assert!(items[1].contains("Position 1-2: Keep this edit"));
-            click_prompt(&ctx, &mut app, "save");
-            assert_eq!(std::fs::read(copy).unwrap(), expected);
-            assert_eq!(
-                app.closing_tab,
-                Some(id),
-                "a file copy leaves pending guitar positions"
-            );
+            assert!(!app.pending_buttons.contains_key("save"));
             assert!(!app.permit_close);
-            let items = warning(&ctx, &mut app);
-            assert_eq!(items.len(), 1);
-            assert!(items[0].contains("Position 1-1"));
             assert_eq!(app.variax().modified_guitar_positions(), [(0, 0), (0, 1)]);
             assert_attached_and_idle(&app);
 
