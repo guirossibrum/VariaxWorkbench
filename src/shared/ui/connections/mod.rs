@@ -1,8 +1,11 @@
 //! Presentation state for the device connection window. Discovery, transport
 //! ownership, read authorization and library publication stay with the caller.
 
+use std::cell::Cell;
 use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
+
+use crate::session_log::{ConnectionCardState, Endpoint, Operation};
 
 mod view;
 pub use view::{Action, show, show_observing_close, show_startup};
@@ -88,6 +91,8 @@ struct Row {
     wait_reason: Option<&'static str>,
     reconnected: bool,
     shown: bool,
+    status_trace: Operation,
+    last_drawn_status: Cell<Option<ConnectionCardState>>,
 }
 
 #[derive(Default)]
@@ -161,6 +166,8 @@ impl Connections {
             wait_reason: None,
             reconnected: existing.is_some(),
             shown: true,
+            status_trace: Operation::begin(Endpoint::Workbench),
+            last_drawn_status: Cell::new(None),
         };
         if let Some(index) = existing {
             self.rows[index] = row;
@@ -337,6 +344,14 @@ impl Connections {
             total,
         };
         Some(read)
+    }
+
+    /// Correlate subsequently painted status with the operation for this
+    /// admitted read. A stale read cannot bind a newer card.
+    pub fn observe_sync_status(&mut self, read: Read, trace: &Operation) {
+        if let Some(row) = self.reading_mut(read) {
+            row.status_trace = trace.clone();
+        }
     }
 
     pub fn progress(&mut self, read: Read, completed: usize) {

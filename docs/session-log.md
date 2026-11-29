@@ -47,6 +47,10 @@ the records.
 
 ## Coverage
 
+The [diagnostic coverage matrix and severity policy](session-log-coverage.md)
+map rendered state, intent, transport, ownership, failure and recovery to
+their producers and tests.
+
 | Area | Recorded now | Coverage pending |
 | --- | --- | --- |
 | Buttons | The HD500X, PODxt, Workbench, Device Check and Rig Check decision inventories below | Other family editor controls |

@@ -239,7 +239,9 @@ pub(super) fn serialize_observation<S: Serializer>(
         Stage::Boundary(boundary) => Some(boundary_name(boundary)),
         _ => None,
     };
+    let orphan_quiet = observation.outcome == Outcome::OrphanQuiet;
     let fields = 8
+        + usize::from(orphan_quiet)
         + usize::from(variax.is_some())
         + usize::from(podxt.is_some())
         + usize::from(boundary.is_some());
@@ -256,6 +258,11 @@ pub(super) fn serialize_observation<S: Serializer>(
     record.serialize_field("request_kind", &observation.request_kind.map(request_name))?;
     record.serialize_field("reply_kind", &observation.reply_kind.map(reply_name))?;
     record.serialize_field("sequence", &observation.sequence)?;
+    if orphan_quiet {
+        // An orphaned fragment has no complete reply header. The active
+        // request above is wait context, not proof of who sent the fragment.
+        record.serialize_field("orphan_origin", "unattributed_fragment")?;
+    }
     if let Some(name) = boundary {
         record.serialize_field("boundary", name)?;
     }

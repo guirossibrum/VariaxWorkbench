@@ -694,7 +694,7 @@ fn variax_transport_serializes_bounded_family_facts_and_keeps_checked_route() {
         rows[1]["observation"]["variax"]["counts"],
         json!({"presets":7, "bank_names":2}),
     );
-    assert_eq!(rows[1]["severity"], "ERROR");
+    assert_eq!(rows[1]["severity"], "WARN");
 }
 
 #[test]
@@ -858,4 +858,139 @@ fn podxt_command_schema_keeps_selection_and_redacted_outcomes_under_one_operatio
         assert_eq!(row["disposition"], disposition);
         assert_eq!(row["action"], detail);
     }
+}
+
+#[test]
+fn paired_startup_distinguishes_interrupt_wait_recovery_and_terminal_failure() {
+    use line6_devices::{
+        gate,
+        session::{Observation, Outcome, RequestKind, RouteClass, Stage},
+    };
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (foreign_log, foreign_guard) =
+        SessionLog::open_lossless_for_test(Some(dir.path().join("other")), Severity::Trace);
+    let foreign = Operation::with_log(&foreign_log, Endpoint::Variax);
+    for minimum in [Severity::Trace, Severity::Error] {
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(dir.path().join(minimum.label())), minimum);
+        let startup = Operation::with_log(&log, Endpoint::Workbench);
+        let download = startup.child(Endpoint::Podxt);
+        let check = startup.child(Endpoint::Variax);
+        let resumed = startup.child(Endpoint::Variax);
+        let terminal = startup.child(Endpoint::Variax);
+        let route = ConnectionRoute::LinuxVariaxViaPodxtUsb;
+        download.route_use(
+            route,
+            RouteResource::RigLease,
+            RouteUse::acquired(Duration::ZERO),
+            None,
+        );
+        check.route_use(
+            route,
+            RouteResource::RigLease,
+            RouteUse::Waiting {
+                reason: ConnectionReason::RouteBusy,
+            },
+            Some(&download),
+        );
+        check.timed_check(
+            route,
+            TimedCheckPurpose::VariaxIdentity,
+            TimedCheckOutcome::Skipped {
+                reason: ConnectionReason::RouteBusy,
+            },
+            None,
+        );
+        check.connection_caused_by(
+            route,
+            ConnectionStage::Verification,
+            ConnectionOutcome::Interrupted,
+            ConnectionReason::SupersededByDownload,
+            &download,
+        );
+        download.route_use(route, RouteResource::RigLease, RouteUse::Released, None);
+        resumed.route_use(
+            route,
+            RouteResource::RigLease,
+            RouteUse::acquired(Duration::from_millis(4800)),
+            Some(&foreign),
+        );
+        resumed.timed_check(
+            route,
+            TimedCheckPurpose::VariaxIdentity,
+            TimedCheckOutcome::Started,
+            None,
+        );
+        resumed.transport(Observation {
+            stage: Stage::WaitForReply,
+            request: Some(gate::Operation::VariaxIdentity),
+            outcome: Outcome::OrphanQuiet,
+            duration: Some(Duration::from_millis(30)),
+            route: RouteClass::LinuxVariaxViaPodxtUsb,
+            request_kind: Some(RequestKind::Identity),
+            reply_kind: None,
+            sequence: Some(1),
+        });
+        resumed.timed_check(
+            route,
+            TimedCheckPurpose::VariaxIdentity,
+            TimedCheckOutcome::Verified,
+            Some(Duration::from_millis(68)),
+        );
+        resumed.connection_recovered(route, ConnectionStage::Verification, &check);
+        resumed.connection_recovered(route, ConnectionStage::Verification, &foreign);
+        terminal.connection_reason(
+            route,
+            ConnectionStage::Sweep,
+            ConnectionOutcome::Failed,
+            ConnectionReason::TransferFailed,
+        );
+
+        drop(guard);
+        let rows: Vec<Value> = fs::read_to_string(log.status().path.unwrap())
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|row| row["operation"].is_number())
+            .collect();
+        let terminal_failures: Vec<_> = rows
+            .iter()
+            .filter(|row| row["severity"] == "ERROR")
+            .collect();
+        assert_eq!(terminal_failures.len(), 1);
+        assert_eq!(terminal_failures[0]["operation"], json!(terminal.id()));
+        assert_eq!(terminal_failures[0]["stage"], "sweep");
+        assert_eq!(terminal_failures[0]["reason"], "transfer_failed");
+        if minimum == Severity::Error {
+            assert_eq!(rows.len(), 1);
+            continue;
+        }
+        assert_eq!(rows.len(), 11);
+        assert_eq!(rows[1]["holder_operation"], json!(download.id()));
+        assert_eq!(rows[1]["operation"], json!(check.id()));
+        assert_eq!(rows[2]["purpose"], "variax_identity");
+        assert_eq!(rows[2]["outcome"], "skipped");
+        assert_eq!(rows[2]["reason"], "route_busy");
+        assert_eq!(rows[3]["severity"], "WARN");
+        assert_eq!(rows[3]["reason"], "superseded_by_download");
+        assert_eq!(rows[3]["caused_by"], json!(download.id()));
+        assert_eq!(rows[4]["state"], "released");
+        assert_eq!(rows[5]["state"], "acquired");
+        assert_eq!(rows[5]["wait_ms"], 4800);
+        assert!(rows[5].get("holder_operation").is_none());
+        assert_eq!(
+            rows[7]["observation"]["orphan_origin"],
+            "unattributed_fragment"
+        );
+        assert_eq!(rows[7]["observation"]["request_kind"], "Identity");
+        assert_eq!(rows[7]["observation"]["reply_kind"], Value::Null);
+        assert_eq!(rows[8]["outcome"], "verified");
+        assert_eq!(rows[8]["duration_ms"], 68);
+        assert_eq!(rows[9]["outcome"], "recovered");
+        assert_eq!(rows[9]["operation"], json!(resumed.id()));
+        assert_eq!(rows[9]["caused_by"], json!(check.id()));
+    }
+    drop(foreign_guard);
 }

@@ -693,3 +693,81 @@ fn same_attachment_download_recovery_preserves_generation_and_rejects_old_result
     connections.finished(next, Ok(()));
     assert!(connections.is_complete(POD));
 }
+
+#[test]
+fn visible_connection_cards_record_status_changes_and_keep_details_private() {
+    use crate::session_log::{Endpoint, Operation, SessionLog, Severity};
+    use serde_json::{Value, json};
+
+    let folder = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(folder.path().into()), Severity::Trace);
+    let mut screen = Screen::new();
+    let c = &mut screen.connections;
+    c.arrived(POD, pod());
+    c.arrived(GUITAR, guitar(Some(POD)));
+    c.detection(Detection::Complete);
+    c.verified(POD, Verification::Verified);
+    c.verified(GUITAR, Verification::Verified);
+    let pod_read = started(c, POD, 128);
+    let guitar_read = started(c, GUITAR, 60);
+    let pod_sync = Operation::with_log(&log, Endpoint::Podxt);
+    let guitar_sync = Operation::with_log(&log, Endpoint::Variax);
+    c.observe_sync_status(pod_read, &pod_sync);
+    c.observe_sync_status(guitar_read, &guitar_sync);
+    c.progress(pod_read, 11);
+    c.progress(guitar_read, 8);
+    c.presence_uncertain(GUITAR);
+
+    screen.draw(vec![]);
+    for _ in 0..3 {
+        let output = screen.draw(vec![]);
+        text_shape(&output, "Model Sync 11 of 128");
+        text_shape(&output, "Connection temporarily unverified");
+    }
+
+    // A hidden intermediate update is never shown or written.
+    screen.connections.progress(pod_read, 22);
+    screen.connections.finished(pod_read, Ok(()));
+    screen.connections.verified(GUITAR, Verification::Verified);
+    let output = screen.draw(vec![]);
+    text_shape(&output, "Model Sync Complete");
+    text_shape(&output, "Model Sync 8 of 60");
+
+    screen
+        .connections
+        .finished(guitar_read, Err("PRIVATE-FAILURE-DETAIL".into()));
+    let output = screen.draw(vec![]);
+    text_shape(&output, "Sync failed");
+    text_shape(&output, "PRIVATE-FAILURE-DETAIL");
+    screen.draw(vec![]);
+
+    drop(guard);
+    let contents = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    assert!(!contents.contains("PRIVATE-FAILURE-DETAIL"));
+    assert!(!contents.contains("PODxt Live"));
+    let records: Vec<Value> = contents
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|row| row["category"] == "connection_card")
+        .collect();
+    assert_eq!(records.len(), 5);
+    for (row, (attachment, operation, status)) in records.iter().zip([
+        (POD, &pod_sync, "sync_progress"),
+        (GUITAR, &guitar_sync, "presence_unverified"),
+        (POD, &pod_sync, "sync_complete"),
+        (GUITAR, &guitar_sync, "sync_progress"),
+        (GUITAR, &guitar_sync, "sync_failed"),
+    ]) {
+        assert_eq!(row["card"], attachment.device);
+        assert_eq!(row["generation"], attachment.generation);
+        assert_eq!(row["operation"], json!(operation.id()));
+        assert_eq!(row["status"], status);
+    }
+    assert_eq!(records[0]["done"], 11);
+    assert_eq!(records[0]["total"], 128);
+    assert_eq!(records[1]["upstream_card"], POD.device);
+    assert!(records[1].get("done").is_none());
+    assert_eq!(records[3]["done"], 8);
+    assert_eq!(records[4]["severity"], "INFO");
+}

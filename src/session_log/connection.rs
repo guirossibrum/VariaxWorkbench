@@ -48,6 +48,8 @@ pub enum ConnectionOutcome {
     RetryScheduled,
     WaitingForVerification,
     Resumed,
+    Recovered,
+    Interrupted,
     Yielded,
     Unverified,
     Incomplete,
@@ -69,11 +71,16 @@ impl ConnectionOutcome {
         match self {
             Self::Verified
             | Self::Resumed
+            | Self::Recovered
             | Self::FreshLibrary
             | Self::SessionLibraryReused
             | Self::RetryScheduled
             | Self::WaitingForVerification => Severity::Info,
-            Self::Busy | Self::Unverified | Self::Incomplete | Self::Detached => Severity::Warn,
+            Self::Busy
+            | Self::Unverified
+            | Self::Incomplete
+            | Self::Detached
+            | Self::Interrupted => Severity::Warn,
             Self::CleanupFailed | Self::Failed => Severity::Error,
             Self::Started if !matches!(stage, ConnectionStage::Scan) => Severity::Info,
             Self::Yielded => Severity::Info,
@@ -116,6 +123,11 @@ pub enum ConnectionReason {
     NoOffer,
     SpawnRefused,
     QuitDeadline,
+    SupersededByDownload,
+    SupersededByVerification,
+    TransferFailed,
+    TransportFailed,
+    PublishRefused,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -160,13 +172,28 @@ impl Operation {
         reason: ConnectionReason,
         cause: &Operation,
     ) {
-        let cause = self
-            .sink
-            .as_ref()
-            .zip(cause.sink.as_ref())
-            .filter(|(sink, source)| sink.same_session(source))
-            .map(|_| cause.id());
+        let cause = self.related_operation(cause);
         self.record_connection(route, stage, outcome, Some(reason), None, cause);
+    }
+
+    /// A later operation recovered a specific interrupted attempt.
+    /// Ignore references outside the current session.
+    pub fn connection_recovered(
+        &self,
+        route: ConnectionRoute,
+        stage: ConnectionStage,
+        interrupted: &Operation,
+    ) {
+        if let Some(cause) = self.related_operation(interrupted) {
+            self.record_connection(
+                route,
+                stage,
+                ConnectionOutcome::Recovered,
+                None,
+                None,
+                Some(cause),
+            );
+        }
     }
 
     pub fn connection_retry(

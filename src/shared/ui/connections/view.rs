@@ -3,6 +3,7 @@ use std::time::Instant;
 use eframe::egui::{self, Align2, Color32, Rect, RichText, Stroke, StrokeKind, vec2};
 
 use super::{Attachment, Connections, Detection, Row, Status};
+use crate::session_log::ConnectionCardState as Card;
 use crate::ui::theme;
 
 pub(super) const WINDOW_ID: &str = "device-connections";
@@ -295,28 +296,38 @@ fn device_row(
 
 fn row_status(ui: &mut egui::Ui, row: &Row, startup: bool) -> Option<Action> {
     if row.presence_uncertain && row.status != Status::Disconnected {
-        ui.label("Connection temporarily unverified");
+        status_label(
+            ui,
+            row,
+            Card::PresenceUnverified,
+            "Connection temporarily unverified",
+        );
         return None;
     }
     match &row.status {
-        Status::Checking => ui.label("Checking connection…"),
-        Status::Connected => ui.label("Library sync has not started"),
+        Status::Checking => status_label(ui, row, Card::Checking, "Checking connection…"),
+        Status::Connected => status_label(ui, row, Card::Connected, "Library sync has not started"),
         Status::Unverified(reason) => {
-            ui.label("USB identity unverified");
+            status_label(ui, row, Card::IdentityUnverified, "USB identity unverified");
             ui.label(reason);
             return offline_editor(ui, row);
         }
         Status::UnverifiedFirmware(reason) => {
-            ui.label(RichText::new("Unverified firmware").color(theme::AMBER));
+            status_label(
+                ui,
+                row,
+                Card::FirmwareUnverified,
+                RichText::new("Unverified firmware").color(theme::AMBER),
+            );
             ui.label(reason);
             return offline_editor(ui, row);
         }
         Status::Unsupported => {
-            ui.label("Live connection not supported");
+            status_label(ui, row, Card::Unsupported, "Live connection not supported");
             return offline_editor(ui, row);
         }
         Status::Consent(prompt) => {
-            ui.label(*prompt);
+            status_label(ui, row, Card::AwaitingConsent, *prompt);
             return ui
                 .horizontal_wrapped(|ui| {
                     let download = ui.add(action_button("Download")).clicked();
@@ -334,13 +345,21 @@ fn row_status(ui: &mut egui::Ui, row: &Row, startup: bool) -> Option<Action> {
                 })
                 .inner;
         }
-        Status::Skipped(reason) => ui.label(*reason),
+        Status::Skipped(reason) => status_label(ui, row, Card::Skipped, *reason),
         Status::Waiting => return waiting(ui, row, startup),
         Status::Reading { done, total, .. } => {
             if row.wait_reason.is_some() {
                 return waiting(ui, row, false);
             }
-            ui.label(format!("Model Sync {done} of {total}"));
+            status_label(
+                ui,
+                row,
+                Card::SyncProgress {
+                    done: *done,
+                    total: total.get(),
+                },
+                format!("Model Sync {done} of {total}"),
+            );
             ui.add(
                 egui::ProgressBar::new(*done as f32 / total.get() as f32)
                     .desired_width(ui.available_width())
@@ -349,32 +368,41 @@ fn row_status(ui: &mut egui::Ui, row: &Row, startup: bool) -> Option<Action> {
             return cancel(ui, row);
         }
         Status::Complete { reused } => {
-            ui.label(if *reused {
-                "Session library reused"
+            let (status, label) = if *reused {
+                (Card::SessionLibraryReused, "Session library reused")
             } else {
-                "Model Sync Complete"
-            });
+                (Card::SyncComplete, "Model Sync Complete")
+            };
+            status_label(ui, row, status, label);
             return (startup && ui.add(action_button("Open editor")).clicked())
                 .then_some(Action::OpenEditor(row.attachment));
         }
         Status::Failed(reason) => {
-            ui.label(RichText::new("Sync failed").color(theme::DANGER));
+            status_label(
+                ui,
+                row,
+                Card::SyncFailed,
+                RichText::new("Sync failed").color(theme::DANGER),
+            );
             ui.label(reason);
             return ui
                 .add(action_button("Retry"))
                 .clicked()
                 .then_some(Action::Retry(row.attachment));
         }
-        Status::Disconnected => ui.label("Disconnected"),
+        Status::Disconnected => status_label(ui, row, Card::Disconnected, "Disconnected"),
     };
     None
 }
 
 fn waiting(ui: &mut egui::Ui, row: &Row, can_skip: bool) -> Option<Action> {
+    let state = Card::Waiting {
+        resource_named: row.wait_reason.is_some(),
+    };
     if let Some(resource) = row.wait_reason {
-        ui.label(format!("Waiting to sync · {resource}"));
+        status_label(ui, row, state, format!("Waiting to sync · {resource}"));
     } else {
-        ui.label("Waiting to sync");
+        status_label(ui, row, state, "Waiting to sync");
     }
     ui.horizontal_wrapped(|ui| {
         let action = cancel(ui, row);
@@ -382,6 +410,23 @@ fn waiting(ui: &mut egui::Ui, row: &Row, can_skip: bool) -> Option<Action> {
         action.or(skip.then_some(Action::SkipDownload(row.attachment)))
     })
     .inner
+}
+
+fn status_label(ui: &mut egui::Ui, row: &Row, status: Card, label: impl Into<egui::WidgetText>) {
+    let label = ui.label(label);
+    if ui.is_visible()
+        && !ui.is_sizing_pass()
+        && !ui.ctx().will_discard()
+        && ui.is_rect_visible(label.rect)
+        && row.last_drawn_status.replace(Some(status)) != Some(status)
+    {
+        row.status_trace.connection_card(
+            row.attachment.device,
+            row.attachment.generation,
+            row.device.upstream.map(|parent| parent.device),
+            status,
+        );
+    }
 }
 
 fn cancel(ui: &mut egui::Ui, row: &Row) -> Option<Action> {
