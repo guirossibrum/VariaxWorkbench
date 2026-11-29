@@ -56,7 +56,7 @@ pub const HELP: &str = "PODxt Tone Locker in an editor session (podxt device-loc
                                            Read all banks into a new backup bundle
   backup DIRECTORY                         Choose the verified Sync backup
   prepare SLOT|batch                        Verify backup and prepare the queued block
-  store SLOT|batch --yes --confirm [--unit ID]
+  store SLOT|batch --yes --confirm [--unit ID] [--current TONE-SLOT]
                                            Confirm and store the whole prepared block
   cancel                                   Cancel Sync and retain staged edits
 
@@ -665,19 +665,20 @@ impl Locker {
         trace: &Operation,
     ) -> Result<String, String> {
         let result: Result<_, String> = (|| {
-            let unit = consent(flags)?;
+            let (unit, current) = device_options(flags, true)?;
+            let current = current.map(|label| self.slot(label)).transpose()?;
             if self.stopped {
                 return Err(STOPPED.into());
             }
             if !podxt_replacement_store_approved() {
                 return Err(PODXT_STORE_APPROVAL_REQUIRED.into());
             }
-            Ok(unit)
+            Ok((unit, current))
         })();
         let step = self.step();
         let store_trace = step.as_ref().unwrap_or(trace);
         let result = match result {
-            Ok(unit) => self.store_native(slot, unit, store_trace),
+            Ok((unit, current)) => self.store_native(slot, current, unit, store_trace),
             Err(reason) => {
                 store_trace.podxt_command(PodxtAction::StoreSyncSlot, INPUT, Disposition::Blocked);
                 Err(reason)
@@ -710,6 +711,7 @@ impl Locker {
     )))]
     fn store_native(
         &mut self,
+        _: Option<Slot>,
         _: Option<Slot>,
         _: Option<&str>,
         _: &Operation,
@@ -747,9 +749,17 @@ impl Locker {
 }
 
 fn consent(flags: &[String]) -> Result<Option<&str>, String> {
+    device_options(flags, false).map(|(unit, _)| unit)
+}
+
+fn device_options(
+    flags: &[String],
+    allow_current: bool,
+) -> Result<(Option<&str>, Option<&str>), String> {
     let mut yes = false;
     let mut confirm = false;
     let mut unit = None;
+    let mut current = None;
     let mut flags = flags.iter().map(String::as_str);
     while let Some(flag) = flags.next() {
         match flag {
@@ -763,11 +773,19 @@ fn consent(flags: &[String]) -> Result<Option<&str>, String> {
                         .ok_or("Supply --unit ID.")?,
                 );
             }
+            "--current" if allow_current && current.is_none() => {
+                current = Some(
+                    flags
+                        .next()
+                        .filter(|slot| !slot.starts_with("--"))
+                        .ok_or("Supply --current TONE-SLOT.")?,
+                );
+            }
             _ => return Err(format!("Unexpected device argument {flag:?}.")),
         }
     }
     if yes && confirm {
-        Ok(unit)
+        Ok((unit, current))
     } else {
         Err(CONSENT.into())
     }

@@ -157,25 +157,40 @@ impl Locker {
         snapshot: &mut Snapshot,
         editor: &mut edit::LiveEditor,
         ctx: &egui::Context,
-    ) {
-        let Some(result) = self.worker.as_mut().and_then(|worker| worker.poll(ctx)) else {
-            return;
-        };
+    ) -> Option<podxt::EditorBuffer> {
+        let result = self.worker.as_mut()?.poll(ctx)?;
         let worker = self.worker.take().expect("finished Locker worker");
         if device != Some(&worker.device) {
             worker.log.finish(Disposition::Cancelled);
-            return;
+            return None;
         }
+        let mut playing = None;
         let result = result.and_then(|completion| {
             let count = completion.entries.len();
             for stored in completion.entries {
                 if worker.log.action == PodxtAction::StoreSyncSlot {
                     editor.reconcile_stored(&stored);
                 }
-                self.staging.revert(Some(stored.location));
+                self.accept_stored(stored.location);
                 snapshot
                     .library
                     .insert(stored.location.address(), stored.tone);
+            }
+            if let Some(selection) = completion.selection {
+                playing = Some(editor.accept_library_selection(
+                    podxt::EditorBuffer {
+                        channel: selection.saved.location,
+                        tone: selection.saved.tone,
+                        packs: snapshot.packs.unwrap_or(Packs(0)),
+                    },
+                    selection.edited,
+                ));
+            } else if count > 0
+                && completion.result.is_err()
+                && worker.log.action == PodxtAction::StoreSyncSlot
+            {
+                editor.invalidate_follow_selection();
+                snapshot.tone = None;
             }
             completion.result?;
             Ok(count)
@@ -201,6 +216,7 @@ impl Locker {
             Ok(count) => format!("Read {count} unmodified slots from the PODxt Live."),
             Err(error) => error,
         };
+        playing
     }
 
     pub(super) fn detach(&mut self, store: &mut store::StorePanel) {
@@ -217,11 +233,30 @@ impl Locker {
         store.clear_preparation();
     }
 
+    pub(super) fn staged(&self, slot: Location) -> Option<&TonePayload> {
+        self.staging
+            .slots
+            .get(&slot.address())
+            .map(|entry| &entry.candidate)
+    }
+
+    pub(super) fn tone(&self, slot: Location, snapshot: &Snapshot) -> Result<PodTone, String> {
+        self.staging.tone(slot, &snapshot.library)
+    }
+
+    pub(super) fn backup_directory(&self) -> Option<&std::path::Path> {
+        self.backup.as_deref()
+    }
+
+    pub(super) fn accept_stored(&mut self, slot: Location) {
+        self.staging.discard_slot(slot);
+    }
+
     fn payload(&self, slot: Location, snapshot: &Snapshot) -> Result<TonePayload, String> {
         self.staging.payload(slot, &snapshot.library)
     }
 
-    fn revise(
+    pub(super) fn revise(
         &mut self,
         slot: Location,
         source: &PodTone,
@@ -263,7 +298,7 @@ impl Locker {
                 action.open = files.show(
                     &mut columns[0],
                     services,
-                    Some(&|slot| decode(&self.payload(slot, snapshot)?, slot)),
+                    Some(&|slot| self.tone(slot, snapshot)),
                 );
                 columns[1].strong("PODxt Live");
                 if !BankKind::ALL.into_iter().all(|bank| {
@@ -1043,7 +1078,13 @@ impl Locker {
                 match prepared {
                     Ok(prepared) => {
                         pending.log.result(true);
-                        action.transaction = Some((Transaction::Store(prepared), log));
+                        action.transaction = Some((
+                            Transaction::Store {
+                                prepared,
+                                current: None,
+                            },
+                            log,
+                        ));
                     }
                     Err(error) => {
                         pending.log.result(false);

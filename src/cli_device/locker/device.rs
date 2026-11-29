@@ -6,6 +6,7 @@ use crate::{
     },
     hardware_gates::{Gate, run_if_unlocked, run_podxt_store},
 };
+use line6_devices::family::podxt::{EditorSyncCurrent, StoredTone};
 
 #[cfg(all(
     not(test),
@@ -37,10 +38,11 @@ impl Locker {
     pub(super) fn store_native(
         &mut self,
         slot: Option<Slot>,
+        current: Option<Slot>,
         unit: Option<&str>,
         trace: &Operation,
     ) -> Result<String, String> {
-        self.store_with(slot, unit, trace, system_inventory, &Native)
+        self.store_with(slot, current, unit, trace, system_inventory, &Native)
     }
 
     pub(in crate::cli_device) fn read_with<B: Backend>(
@@ -92,13 +94,7 @@ impl Locker {
         trace: &Operation,
         inventory: impl FnOnce() -> Result<Vec<Bridge>, String>,
         backend: &B,
-    ) -> Result<
-        (
-            Vec<line6_devices::family::podxt::StoredTone>,
-            Result<(), Failure>,
-        ),
-        String,
-    > {
+    ) -> Result<(Vec<StoredTone>, Result<(), Failure>), String> {
         if self.stopped {
             return Err(STOPPED.into());
         }
@@ -162,6 +158,7 @@ impl Locker {
     pub(in crate::cli_device) fn store_with<B: Backend>(
         &mut self,
         slot: Option<Slot>,
+        current: Option<Slot>,
         unit: Option<&str>,
         trace: &Operation,
         inventory: impl FnOnce() -> Result<Vec<Bridge>, String>,
@@ -175,6 +172,27 @@ impl Locker {
             trace.podxt_command(action, INPUT, Disposition::Blocked);
             return Err("Prepare the queued block and confirm that same target.".into());
         }
+        let current = current
+            .map(|location| {
+                let tone = self
+                    .library
+                    .get(&location.address())
+                    .filter(|_| location.kind() == BankKind::Tones)
+                    .ok_or("The current patch must be a loaded PODxt Live tone channel.")?;
+                let draft = self
+                    .staging
+                    .slots
+                    .get(&location.address())
+                    .map(|entry| entry.candidate.clone());
+                Ok::<_, String>(EditorSyncCurrent {
+                    saved: StoredTone {
+                        location,
+                        tone: tone.clone(),
+                    },
+                    draft,
+                })
+            })
+            .transpose()?;
         trace.podxt_command(action, INPUT, Disposition::Accepted);
         let result = run_podxt_store(|| {
             let prepared = self.prepared.take().expect("checked prepared block");
@@ -184,7 +202,7 @@ impl Locker {
                 trace,
                 inventory,
                 backend,
-                |link| workflow::store_on(link, prepared, || backend.stopping(), trace),
+                |link| workflow::store_on(link, prepared, current, || backend.stopping(), trace),
             )
             .map_err(|failure| {
                 if failure.state == State::Cancelled {
@@ -193,9 +211,9 @@ impl Locker {
                 self.device_failure(failure)
             })
         });
-        trace.podxt_command(action, INPUT, outcome(&result));
         match result {
-            Ok(entries) => {
+            Ok((entries, reselection)) => {
+                trace.podxt_command(action, INPUT, outcome(&reselection));
                 let count = entries.len();
                 for stored in entries {
                     self.library.insert(stored.location.address(), stored.tone);
@@ -207,12 +225,14 @@ impl Locker {
                 } else {
                     Disposition::Cancelled
                 });
+                reselection?;
                 Ok(format!(
                     "{count} slots acknowledged. {} slots still staged.\n",
                     self.staging.slots.len()
                 ))
             }
             Err(error) => {
+                trace.podxt_command(action, INPUT, Disposition::Failed);
                 self.end(Disposition::Failed);
                 Err(format!(
                     "Sync stopped. {error} {} unverified slots remain staged.",

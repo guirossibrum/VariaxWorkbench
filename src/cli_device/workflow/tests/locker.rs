@@ -87,7 +87,7 @@ fn script(fake: &Fake, entries: &[(Slot, &str)], reply: Option<Vec<u8>>) {
 }
 
 #[test]
-fn sync_acknowledges_two_slots_in_one_ordered_block_and_logs_checked_release() {
+fn sync_acknowledges_one_ordered_block_then_reselects_the_current_stored_patch() {
     use crate::session_log::{SessionLog, Severity};
     let root = tempfile::tempdir().unwrap();
     let backup = store::backup(root.path());
@@ -104,8 +104,13 @@ fn sync_acknowledges_two_slots_in_one_ordered_block_and_logs_checked_release() {
         &[(slot(0), "First"), (slot(1), "Second")],
         Some(ACK.to_vec()),
     );
+    fake.pod_script
+        .borrow_mut()
+        .as_mut()
+        .unwrap()
+        .push((PodxtRequest::Program(slot(0)).bytes(), None));
     let text = locker
-        .store_with(None, None, &trace, || Ok(fixture()), &fake)
+        .store_with(None, Some(slot(0)), None, &trace, || Ok(fixture()), &fake)
         .unwrap();
     assert!(text.contains("2 slots acknowledged"));
     for (index, label, name) in [(0, "1A", "First"), (1, "1B", "Second")] {
@@ -150,7 +155,7 @@ fn uncertain_block_stops_later_device_commands_and_retains_staging() {
     cmd(&mut locker, &trace, &["prepare", "batch"]);
     script(&fake, &[(slot(0), "First"), (slot(1), "Second")], None);
     let error = locker
-        .store_with(None, None, &trace, || Ok(fixture()), &fake)
+        .store_with(None, Some(slot(0)), None, &trace, || Ok(fixture()), &fake)
         .unwrap_err();
     assert!(error.contains("state unknown"));
     assert!(error.contains("2 unverified slots remain staged"));
@@ -161,6 +166,7 @@ fn uncertain_block_stops_later_device_commands_and_retains_staging() {
         locker
             .store_with(
                 None,
+                Some(slot(0)),
                 None,
                 &trace,
                 || panic!("discovery after uncertainty"),
@@ -260,8 +266,13 @@ fn cancelling_after_first_send_commits_only_the_dispatched_prefix() {
     queue(&mut locker, &trace, &store::backup(temp.path()));
     cmd(&mut locker, &trace, &["prepare", "batch"]);
     script(&fake, &[(slot(0), "First")], Some(ACK.to_vec()));
+    fake.pod_script
+        .borrow_mut()
+        .as_mut()
+        .unwrap()
+        .push((renamed("Second"), None));
     let result = locker
-        .store_with(None, None, &trace, || Ok(fixture()), &fake)
+        .store_with(None, Some(slot(1)), None, &trace, || Ok(fixture()), &fake)
         .unwrap();
     assert!(result.contains("1 slots acknowledged"));
     assert!(cmd(&mut locker, &trace, &["status"]).contains("1 staged, 0 queued."));
@@ -390,6 +401,7 @@ fn fixed_device_bundle_stages_only_its_changed_slots() {
     let wrong = locker
         .store_with(
             Some(slot(0)),
+            None,
             None,
             &trace,
             || panic!("discovery for another slot"),

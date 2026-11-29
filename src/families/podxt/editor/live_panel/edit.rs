@@ -894,19 +894,33 @@ impl LiveEditor {
         saved: EditorBuffer,
         edited: Option<EditBuffer>,
     ) -> EditorBuffer {
+        let imported = edited
+            .as_ref()
+            .and_then(|tone| TonePayload::from_dump(tone).ok());
+        let current = self.accept_library_selection(saved, edited);
+        if let Some(payload) = imported {
+            self.drafts.attached.insert(
+                current.channel.address(),
+                SessionDraft {
+                    payload,
+                    imported: true,
+                },
+            );
+        }
+        current
+    }
+
+    /// Apply the playing image while keeping existing draft provenance. A
+    /// Locker draft remains owned by the Locker after post-Sync audition.
+    pub(super) fn accept_library_selection(
+        &mut self,
+        saved: EditorBuffer,
+        edited: Option<EditBuffer>,
+    ) -> EditorBuffer {
         self.accept_follow(saved.clone());
-        let active = self.session.as_mut().expect("refreshed editor session");
+        let active = self.session.as_mut().expect("accepted editor session");
         active.original = saved;
         if let Some(tone) = edited {
-            if let Ok(payload) = TonePayload::from_dump(&tone) {
-                self.drafts.attached.insert(
-                    active.current.channel.address(),
-                    SessionDraft {
-                        payload,
-                        imported: true,
-                    },
-                );
-            }
             active.current.tone = tone;
         }
         active.current.clone()

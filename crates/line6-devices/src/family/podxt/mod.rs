@@ -49,8 +49,9 @@ use procedures::{
     read_edit_buffer_checked, remaining, request_tone, send_control, wait_tone_checked,
 };
 pub use store::{
-    EditorBlockResult, EditorStoreResult, StoreControl, StoreResult, store_editor_block,
-    store_editor_tone, store_tone, store_tone_cancellable, store_tone_observing_wait,
+    EditorBlockResult, EditorStoreResult, EditorSyncCurrent, EditorSyncSelection, StoreControl,
+    StoreResult, reselect_after_editor_sync, store_editor_block, store_editor_tone, store_tone,
+    store_tone_cancellable, store_tone_observing_wait,
 };
 pub use store_backup::{
     ConfirmedStore, PreparedStore, StoreSource, VerifiedToneBackup, prepare_editor_block,

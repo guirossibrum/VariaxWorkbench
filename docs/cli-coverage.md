@@ -1314,7 +1314,10 @@ queued slot or `batch` for the whole queue. Prepare verifies the complete
 #222 backup and each staged baseline locally. Store takes one confirmation,
 sends every selected slot in bank order, then sends one commit and waits for
 the device's result. The acknowledged outgoing payload becomes the stored-slot
-image after checked release. Both store approval switches are closed.
+image after checked release. When the CLI Locker represents a current device
+patch, supply its loaded tone channel as `--current SLOT`. After the commit
+acknowledgement, Sync sends one PC for a synchronized patch or sends its
+unsynchronized edit buffer. Both store approval switches are closed.
 Ctrl+C before dispatch cancels. During dispatch it commits the slots already
 sent, and the unsent changes remain staged. A silent or uncertain store
 retains the edits and stops further device access in that session.

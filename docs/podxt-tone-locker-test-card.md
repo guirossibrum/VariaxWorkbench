@@ -43,8 +43,10 @@ and Sync locks closed. This card is a proposed procedure for a later owner run.
 5. On a separately approved Sync trial, stage edits on the approved slots
    and choose the verified library backup. Use **Sync** to include only the
    intended slots, choose **Write selected to PODxt Live**, then confirm the
-   block once. Check that the acknowledged slots leave staging. Run a
-   separate complete Device Check backup and compare all 299 slots against
+   block once. Check that the acknowledged slots leave staging. On separate
+   approved trials, verify a PC when the current patch is synchronized and
+   the edit-buffer send when the current patch stays staged. Run a separate
+   complete Device Check backup and compare all 299 slots against
    the baseline, including unchanged slots and writable setup entries.
 6. A negative acknowledgement, transport failure after dispatch or silence
    leaves the sent slots uncertain. Stop the trial, retain the staged edits

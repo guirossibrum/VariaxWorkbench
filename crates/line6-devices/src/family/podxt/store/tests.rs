@@ -549,3 +549,59 @@ fn editor_batch_cancelled_before_dispatch_sends_no_messages() {
     assert!(result.is_err());
     session.link.assert_finished();
 }
+
+#[test]
+fn editor_sync_reselects_saved_or_unsynchronized_current_patch_without_reads() {
+    let current_slot = slot(12);
+    let saved = tone();
+    let mut bytes = *saved.as_bytes();
+    bytes[0] ^= 1;
+    let draft = TonePayload::from_bytes(bytes).unwrap();
+    for (current_draft, stored_current, expect_edit) in [
+        (false, false, false),
+        (true, false, true),
+        (true, true, false),
+    ] {
+        let expected = if expect_edit {
+            draft.edit_dump().raw
+        } else {
+            vec![0xc0, 12]
+        };
+        let mut log = Quiet;
+        let mut session = Session::new(
+            Fake::from_bytes(Path::PodxtMidi, vec![(expected, vec![])]),
+            &AllowAll,
+            &mut log,
+        );
+        let acknowledged: Vec<_> = stored_current
+            .then(|| StoredTone {
+                location: current_slot,
+                tone: draft.edit_dump(),
+            })
+            .into_iter()
+            .collect();
+        let selection = reselect_after_editor_sync(
+            &mut session,
+            EditorSyncCurrent {
+                saved: StoredTone {
+                    location: current_slot,
+                    tone: saved.edit_dump(),
+                },
+                draft: current_draft.then(|| draft.clone()),
+            },
+            &acknowledged,
+        )
+        .unwrap();
+        assert_eq!(selection.saved.location, current_slot);
+        assert_eq!(
+            selection.saved.tone,
+            if stored_current {
+                draft.edit_dump()
+            } else {
+                saved.edit_dump()
+            }
+        );
+        assert_eq!(selection.edited, expect_edit.then(|| draft.edit_dump()));
+        session.link.assert_finished();
+    }
+}

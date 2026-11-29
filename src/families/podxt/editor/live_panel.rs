@@ -1700,6 +1700,51 @@ impl LivePanel {
         self.snapshot.library.get(&slot.address())
     }
 
+    // The setup transfer module planned in #395 consumes these Locker hooks.
+    #[allow(dead_code, reason = "#395 adds the setup transfer caller")]
+    pub(super) fn locker_cached_patch(
+        &self,
+        slot: Location,
+    ) -> Result<pod_preset::PodTone, String> {
+        self.locker.tone(slot, &self.snapshot)
+    }
+
+    #[allow(dead_code, reason = "#395 adds the setup transfer caller")]
+    pub(super) fn stage_locker_patch(
+        &mut self,
+        slot: Location,
+        candidate: &pod_preset::PodTone,
+    ) -> Result<(), String> {
+        if self.busy() || self.locker.syncing() {
+            return Err("Finish or cancel the active PODxt transaction first.".into());
+        }
+        self.locker.revise(slot, candidate, &self.snapshot)
+    }
+
+    #[allow(dead_code, reason = "#395 adds the immediate setup-store caller")]
+    pub(super) fn locker_backup_directory(&self) -> Option<&std::path::Path> {
+        self.locker.backup_directory()
+    }
+
+    /// Apply an acknowledged setup store after checked release. The caller
+    /// supplies the original attachment and the acknowledged outgoing bytes.
+    #[allow(dead_code, reason = "#395 adds the immediate setup-store caller")]
+    pub(super) fn accept_locker_store(
+        &mut self,
+        attachment: &detection::DeviceKey,
+        stored: podxt::StoredTone,
+    ) {
+        if self.device.as_ref() != Some(attachment) {
+            return;
+        }
+        self.locker.accept_stored(stored.location);
+        self.editor.reconcile_stored(&stored);
+        self.snapshot
+            .library
+            .insert(stored.location.address(), stored.tone);
+        self.snapshot.recall_bank = None;
+    }
+
     pub(super) fn has_historical_addresses(&self) -> bool {
         self.historical_addresses && self.snapshot.complete_tone_bank().is_none()
     }
@@ -2218,17 +2263,19 @@ impl LivePanel {
                 }
             }
         }
-        self.locker.poll(
+        if let Some(playing) = self.locker.poll(
             self.device.as_ref(),
             &mut self.snapshot,
             &mut self.editor,
             ctx,
-        );
+        ) {
+            self.update_playing(playing);
+        }
     }
 
     fn begin_locker_transaction(
         &mut self,
-        transaction: locker::Transaction,
+        mut transaction: locker::Transaction,
         log: CommandLog,
         ctx: &egui::Context,
     ) {
@@ -2239,6 +2286,22 @@ impl LivePanel {
         {
             self.locker.blocked(log);
             return;
+        }
+        if let locker::Transaction::Store { current, .. } = &mut transaction
+            && let Some(location) = self.playing_channel()
+            && let Some(tone) = self.stored_tone(location)
+        {
+            *current = Some(Box::new(podxt::EditorSyncCurrent {
+                saved: podxt::StoredTone {
+                    location,
+                    tone: tone.clone(),
+                },
+                draft: self
+                    .locker
+                    .staged(location)
+                    .or_else(|| self.editor.draft(location))
+                    .cloned(),
+            }));
         }
         self.follow.pause();
         if !matches!(transaction, locker::Transaction::Backup(_)) {

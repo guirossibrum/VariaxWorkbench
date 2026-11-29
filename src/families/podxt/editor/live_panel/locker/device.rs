@@ -5,13 +5,17 @@ use podxt::PreparedStore;
 use variax_workbench::session_log::PodxtStoreOutcome;
 
 pub enum Transaction {
-    Store(Vec<PreparedStore>),
+    Store {
+        prepared: Vec<PreparedStore>,
+        current: Option<Box<podxt::EditorSyncCurrent>>,
+    },
     Revert(Vec<Location>),
     Backup(PathBuf),
 }
 
 pub(super) struct Completion {
     pub(super) entries: Vec<StoredTone>,
+    pub(super) selection: Option<podxt::EditorSyncSelection>,
     pub(super) result: Result<(), String>,
 }
 
@@ -125,7 +129,7 @@ fn run(
             with_verified_platform_link(device, rig, reply_pending, Some(log), run)
         };
         match transaction {
-            Transaction::Store(prepared) => {
+            Transaction::Store { prepared, current } => {
                 if !hardware_gates::podxt_replacement_store_approved() {
                     return Err(hardware_gates::PODXT_STORE_APPROVAL_REQUIRED.into());
                 }
@@ -135,7 +139,7 @@ fn run(
                         reply_pending,
                         lock,
                         link,
-                        hardware_gates::PodxtStorePolicy,
+                        hardware_gates::PodxtLockerStorePolicy,
                         Some(log.clone()),
                         |session| {
                             use podxt::EditorBlockResult;
@@ -159,9 +163,16 @@ fn run(
                                             PodxtStoreOutcome::Acknowledged,
                                         );
                                     }
-                                    Completion {
-                                        entries,
-                                        result: Ok(()),
+                                    let selection = current
+                                        .map(|current| podxt::reselect_after_editor_sync(session, *current, &entries))
+                                        .transpose();
+                                    match selection {
+                                        Ok(selection) => Completion { entries, selection, result: Ok(()) },
+                                        Err(error) => Completion {
+                                            entries,
+                                            selection: None,
+                                            result: Err(format!("The store was acknowledged. Could not reselect the current patch. {error}")),
+                                        },
                                     }
                                 }
                                 EditorBlockResult::Unknown { slots, reason } => {
@@ -181,7 +192,7 @@ fn run(
                     Transaction::Backup(path) => {
                         (Location::all(&BankKind::ALL).collect(), Some(path))
                     }
-                    Transaction::Store(_) => unreachable!(),
+                    Transaction::Store { .. } => unreachable!(),
                 };
                 let completion = with_session(
                     stopping,
@@ -204,7 +215,7 @@ fn run(
                                 },
                             )
                         });
-                        Ok(Completion { entries, result })
+                        Ok(Completion { entries, selection: None, result })
                     },
                 )?;
                 if let Some(path) = backup {
@@ -220,6 +231,7 @@ fn run(
                         .map_err(|error| error.detail())?;
                     Ok(Completion {
                         entries: Vec::new(),
+                        selection: None,
                         result: Ok(()),
                     })
                 } else {
@@ -240,7 +252,7 @@ fn run(
     _: &TraceOperation,
 ) -> Result<Completion, String> {
     match transaction {
-        Transaction::Store(entries) => drop(entries),
+        Transaction::Store { prepared, current } => drop((prepared, current)),
         Transaction::Revert(slots) => drop(slots),
         Transaction::Backup(path) => drop(path),
     }

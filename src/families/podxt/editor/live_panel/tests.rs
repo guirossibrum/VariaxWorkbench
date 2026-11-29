@@ -770,6 +770,39 @@ fn tone_locker_keeps_staged_destination_without_device_requests() {
     assert!(app.podxt().live.locker_dirty());
 }
 
+#[test]
+fn setup_transfer_hooks_read_staged_candidates_and_publish_only_the_acknowledged_slot() {
+    let ctx = egui::Context::default();
+    let (mut app, _) = connected_fixture(&ctx);
+    let live = &mut app.podxt_mut().live;
+    let first = Location::tone_from_label("5B").unwrap();
+    let second = Location::tone_from_label("5C").unwrap();
+    let stored = live.stored_tone(first).unwrap().clone();
+    live.snapshot.library.insert(second.address(), stored);
+    assert_eq!(live.locker_cached_patch(first).unwrap().name(), "Saved 5B");
+    assert!(live.locker_backup_directory().is_none());
+
+    let mut candidate = live.locker_cached_patch(first).unwrap();
+    candidate.rename("Staged").unwrap();
+    live.stage_locker_patch(first, &candidate).unwrap();
+    live.stage_locker_patch(second, &candidate).unwrap();
+    assert_eq!(live.locker_cached_patch(first).unwrap().name(), "Staged");
+    assert_eq!(live.stored_tone(first).unwrap().name(), "Saved 5B");
+
+    let attachment = live.device.clone().unwrap();
+    let acknowledged = live.locker.staged(first).unwrap().edit_dump();
+    live.accept_locker_store(
+        &attachment,
+        podxt::StoredTone {
+            location: first,
+            tone: acknowledged,
+        },
+    );
+    assert!(live.locker.staged(first).is_none());
+    assert!(live.locker.staged(second).is_some());
+    assert_eq!(live.stored_tone(first).unwrap().name(), "Staged");
+}
+
 mod tuner_popup;
 
 #[test]

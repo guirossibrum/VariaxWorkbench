@@ -1,7 +1,8 @@
 use super::*;
 use crate::device_stream::PodxtEditorReadPolicy;
 use line6_devices::family::podxt::{
-    self, EditorBlockResult, Location as Slot, PreparedStore, StoreControl, StoredTone,
+    self, EditorBlockResult, EditorSyncCurrent, Location as Slot, PreparedStore, StoreControl,
+    StoredTone,
 };
 
 pub(in crate::cli_device) fn with_locker_unit<B: Backend, T>(
@@ -79,12 +80,17 @@ pub(in crate::cli_device) fn read_on(
 pub(in crate::cli_device) fn store_on(
     link: &mut dyn Link,
     prepared: Vec<PreparedStore>,
+    current: Option<EditorSyncCurrent>,
     stopping: impl Fn() -> bool,
     trace: &Trace,
-) -> Result<Vec<StoredTone>, Failure> {
+) -> Result<(Vec<StoredTone>, Result<(), String>), Failure> {
     use crate::session_log::PodxtStoreOutcome;
     let mut log = trace.clone();
-    let mut session = Session::new(link, &crate::hardware_gates::PodxtStorePolicy, &mut log);
+    let mut session = Session::new(
+        link,
+        &crate::hardware_gates::PodxtLockerStorePolicy,
+        &mut log,
+    );
     session.log_packets = false;
     let outcome =
         podxt::store_editor_block(&mut session, prepared, &StoreControl::default(), &stopping)
@@ -100,7 +106,12 @@ pub(in crate::cli_device) fn store_on(
             for entry in &entries {
                 trace.podxt_store(entry.location, PodxtStoreOutcome::Acknowledged);
             }
-            Ok(entries)
+            let reselected = current.map_or(Ok(()), |current| {
+                podxt::reselect_after_editor_sync(&mut session, current, &entries)
+                    .map(|_| ())
+                    .map_err(|error| format!("The store was acknowledged. Could not reselect the current patch. {error}"))
+            });
+            Ok((entries, reselected))
         }
         EditorBlockResult::Unknown { slots, reason } => {
             for slot in slots {

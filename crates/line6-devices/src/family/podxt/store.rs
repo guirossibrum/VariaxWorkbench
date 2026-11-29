@@ -183,6 +183,50 @@ pub fn store_editor_block<L: Link>(
     })
 }
 
+/// The current device patch and its optional unsynchronized image, captured
+/// locally before starting the Sync task.
+pub struct EditorSyncCurrent {
+    pub saved: StoredTone,
+    pub draft: Option<TonePayload>,
+}
+
+pub struct EditorSyncSelection {
+    pub saved: StoredTone,
+    pub edited: Option<EditBuffer>,
+}
+
+/// L6EditorApp.SyncDeviceTask.DoTask reselects the current device patch
+/// through L6PatchManager.SetCurrentPatch after EndSendPatchBlock succeeds.
+pub fn reselect_after_editor_sync<L: Link>(
+    session: &mut Session<L>,
+    current: EditorSyncCurrent,
+    acknowledged: &[StoredTone],
+) -> Result<EditorSyncSelection, String> {
+    let location = current.saved.location;
+    if location.kind() != BankKind::Tones {
+        return Err("The current PODxt Live patch must be a tone channel.".into());
+    }
+    let newly_stored = acknowledged.iter().find(|entry| entry.location == location);
+    if newly_stored.is_none()
+        && let Some(draft) = current.draft
+    {
+        send_editor_patch(session, &draft)?;
+        return Ok(EditorSyncSelection {
+            saved: current.saved,
+            edited: Some(draft.edit_dump()),
+        });
+    }
+    session.send(PodxtRequest::Program(location))?;
+    let saved = newly_stored.map_or(current.saved, |entry| StoredTone {
+        location,
+        tone: entry.tone.clone(),
+    });
+    Ok(EditorSyncSelection {
+        saved,
+        edited: None,
+    })
+}
+
 fn admit_store<L: Link>(
     session: &mut Session<L>,
     control: &StoreControl,

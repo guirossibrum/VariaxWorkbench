@@ -701,3 +701,19 @@ fn stale_replay_completion_cannot_publish_after_a_notice_or_reattachment() {
         f.assert_idle();
     }
 }
+
+#[test]
+fn post_sync_audition_updates_the_playing_image_without_creating_an_imported_draft() {
+    let saved = sample(20, 3);
+    let edited = sample(48, 3);
+    let mut editor = LiveEditor::default();
+    let playing = editor.accept_library_selection(saved.clone(), Some(edited.tone.clone()));
+    assert_eq!(playing.tone, edited.tone);
+    assert!(editor.draft(saved.channel).is_none());
+
+    editor
+        .drafts
+        .mark_unsynchronized(saved.channel, TonePayload::from_dump(&edited.tone).unwrap());
+    editor.accept_library_selection(saved.clone(), Some(edited.tone));
+    assert!(!editor.draft_is_imported(saved.channel));
+}

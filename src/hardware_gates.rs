@@ -188,6 +188,21 @@ impl line6_devices::gate::GatePolicy for PodxtStorePolicy {
     }
 }
 
+/// Sync keeps its store approval and additionally applies the appropriate
+/// gate to the original post-commit current-patch selection.
+pub struct PodxtLockerStorePolicy;
+
+impl line6_devices::gate::GatePolicy for PodxtLockerStorePolicy {
+    fn allows(&self, operation: line6_devices::gate::Operation) -> bool {
+        use line6_devices::gate::Operation::*;
+        match operation {
+            PodxtChannelSwitch => !is_locked(Gate::DeviceCheckChannel),
+            PodxtEditBufferWrite | PodxtKeepEditBufferChanges => PodxtEditorWrite.allows(operation),
+            _ => PodxtStorePolicy.allows(operation),
+        }
+    }
+}
+
 /// Family operations permitted by the editor's stored-guitar recall path.
 pub fn variax_recall_allows(operation: line6_devices::gate::Operation) -> bool {
     use line6_devices::gate::Operation::*;
