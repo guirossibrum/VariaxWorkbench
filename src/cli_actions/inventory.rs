@@ -308,10 +308,19 @@ gui_inventory! {
       workbench(W::PodxtBackupExtract) => [
         OpenBackupCopy,
       ];
-      Split::LiveEdits.pending() => [
+      workbench(W::DevicePodxtSession) => [
         DiscardLockerChangesOnClose,
         DiscardDraftsOnClose,
         DiscardStagedEditsOnClose,
+        ApplyStagedEdits,
+        UndoLiveEdits,
+        CancelLiveUndo,
+        DiscardStagedEdits,
+        StageDeviceBundle,
+        RevertSelectedSlot,
+        RevertStagedSlots,
+      ];
+      Split::LiveEdits.pending() => [
         ApplyPendingAmpOnClose,
         DiscardPendingAmpOnClose,
         ApplyPendingEqResetOnClose,
@@ -319,10 +328,6 @@ gui_inventory! {
         TapTempo,
         EnterEdit,
         EnterLive,
-        ApplyStagedEdits,
-        UndoLiveEdits,
-        CancelLiveUndo,
-        DiscardStagedEdits,
         EndEditSession,
         RecoverEditSession,
         ReplaySessionDraft,
@@ -375,7 +380,6 @@ gui_inventory! {
         VerifyCurrentStoreBackup,
         StoreCurrentTone,
         StoreSyncSlot,
-        StageDeviceBundle,
         SelectDeviceSlot,
         OpenDeviceCopy,
         CopyDeviceTone,
@@ -384,8 +388,6 @@ gui_inventory! {
         StageSlotRename,
         QueueSync,
         QueueSelectedSlot,
-        RevertSelectedSlot,
-        RevertStagedSlots,
         ChooseSyncBackup,
         PrepareSyncSlot,
         CancelSync,

@@ -22,8 +22,10 @@ mod workflow;
 
 mod check;
 mod podxt_edit;
+mod podxt_session;
 mod variax_sync;
 pub use podxt_edit::print_podxt_edit_help;
+pub use podxt_session::{HELP as PODXT_SESSION_HELP, run as run_podxt_session};
 mod variax_live;
 pub use variax_live::VariaxLiveEdit;
 pub use variax_sync::print_help as print_variax_sync_help;

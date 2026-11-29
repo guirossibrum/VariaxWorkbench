@@ -647,10 +647,49 @@ unit, read the playing buffer before retrying or restoring. The CLI does
 not automatically restore or resend after an interrupted or mismatched edit.
 The first physical run awaits the owner.
 
-Multi-control staged apply and discard, playing-snapshot Undo, other live
-panel actions remain under
-[#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316)
-for separate follow-ups.
+#### PODxt Live staged edit session
+
+[#367](https://github.com/guirossibrum/VariaxWorkbench/issues/367) adds staged
+Apply, playing-snapshot Undo and local discard decisions. Run
+`variax-workbench device edit-session podxt` for stdin or supply a script
+path. Place `--unit ID` before the script path when multiple units match.
+
+```text
+stage drive 64 bass 55
+stage treble 72
+apply --yes --confirm
+pending
+undo --yes --confirm
+quit
+```
+
+Stage validates command syntax and collects targets locally. Restaging a
+control replaces its prior value. Apply reads the playing tone and packs,
+validates the controls together, and sends the same staged working-buffer
+transfer as the live panel. It shows each requested and observed value after
+checked release. If a transfer reads back partially applied, the session
+attempts the panel's controller-based Undo to the pre-apply tone and verifies
+the full snapshot. The failed Apply leaves its controls staged. On cancellation
+or an unverified read-back, inspect the playing buffer before another send.
+
+Undo restores the snapshot captured before the first successful Apply. A
+changed attachment, playing channel, pack set or externally edited tone
+blocks the send. Apply and Undo use the shared G6 gates and can change only the
+playing buffer.
+
+Use `locker-stage BUNDLE VERIFIED_BACKUP` to compare a fixed three-bank
+L6BA against a complete saved PODxt Live backup and stage its changed slots
+locally. `pending` shows the same kinds of unsaved work as the desktop close
+dialog. Use `discard staged --confirm`, `discard drafts --confirm` or
+`discard locker --confirm` to drop the corresponding local work. To discard
+one staged Tone Locker slot, use `discard locker-slot SLOT --confirm` with a
+channel name or a quoted setup label such as `"AMP 1"`. Discarding a retained
+channel draft leaves the tone playing. Replace the consent flags
+with `--cancel` to cancel a send or discard. Quit refuses pending work and
+keeps the session open. Ending input with pending work reports a failure.
+
+The first device run awaits the owner. Separate live panel actions remain
+tracked on [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316).
 
 [#361](https://github.com/guirossibrum/VariaxWorkbench/issues/361) adds a
 confirmed Variax working-buffer update to the shared editor session.

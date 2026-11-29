@@ -40,10 +40,12 @@ Earlier captures from floating windows using test presets with device discovery 
 - **Device CLI.** List observed units and check connected identity and firmware.
   On supported routes, read Variax settings or the PODxt Live current tone,
   back up either library, and confirm PODxt Live channel recall. Preview or
-  explicitly edit PODxt Live controls with checked read-back. Stream
-  Variax or PODxt Live Follow events and PODxt tuner samples with explicit
-  consent. On Linux,
-  reload saved Variax models into a new library copy. The PODxt Live
+  explicitly edit PODxt Live controls with checked read-back. Use
+  `device edit-session podxt` to Apply staged controls together, restore the
+  playing snapshot or discard local drafts.
+  Stream Variax or PODxt Live Follow events and PODxt tuner samples with
+  explicit consent. On Linux, reload saved Variax models into a new library
+  copy. The PODxt Live
   single-slot store, Variax session live editing, and Variax Write and Sync
   share the desktop's switches and await owner tests on the matching paths.
   [Device reads](docs/cli-coverage.md#device-reads) ·

@@ -35,28 +35,28 @@ fn invoke_edit(command_id: W, args: &[&str], fake: &Fake) -> Report {
     )
 }
 
-fn fake(script: Vec<Exchange>) -> Fake {
+pub(super) fn fake(script: Vec<Exchange>) -> Fake {
     Fake {
         pod_script: RefCell::new(Some(script)),
         ..Fake::default()
     }
 }
 
-fn identity() -> Exchange {
+pub(super) fn identity() -> Exchange {
     (
         PodxtRequest::Identity.bytes(),
         Some(crate::identity_stage::bridge_reply()),
     )
 }
 
-fn channel() -> Exchange {
+pub(super) fn channel() -> Exchange {
     (
         PodxtRequest::QueryGlobal(Global::CurrentChannel).bytes(),
         Some(vec![0xf0, 0, 1, 0x0c, 3, 0x56, 17, 0, 0, 1, 1, 0xf7]),
     )
 }
 
-fn dump(drive: u8, delay_note: u8) -> Exchange {
+pub(super) fn dump(drive: u8, delay_note: u8) -> Exchange {
     let mut frame = vec![0; 168];
     frame[..7].copy_from_slice(&[0xf0, 0, 1, 0x0c, 3, 0x74, 0x0a]);
     frame[7..19].copy_from_slice(b"Private Tone");
@@ -66,7 +66,7 @@ fn dump(drive: u8, delay_note: u8) -> Exchange {
     (PodxtRequest::EditBuffer.bytes(), Some(frame))
 }
 
-fn snapshot(delay_note: u8) -> Vec<Exchange> {
+pub(super) fn snapshot(delay_note: u8) -> Vec<Exchange> {
     vec![
         identity(),
         channel(),

@@ -65,6 +65,8 @@ mod families;
 #[doc(hidden)]
 pub use families::hd500x::document as hd_editor;
 #[doc(hidden)]
+pub use families::podxt::live_drafts as podxt_live_drafts;
+#[doc(hidden)]
 pub use families::variax::device_sync as variax_device_sync;
 pub mod firmware;
 pub mod firmware_notice;

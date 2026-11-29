@@ -27,38 +27,7 @@ impl Request {
         }
         let key = key.to_str().ok_or_else(&usage)?;
         let value = value.to_str().ok_or_else(&usage)?;
-        let target = if let Some(control) = Control::from_name(key) {
-            let value = match value {
-                "on" if control.is_switch() && !control.is_routing() => Target::On,
-                "off" if control.is_switch() && !control.is_routing() => Target::Off,
-                "post" if control.is_routing() => Target::On,
-                "pre" if control.is_routing() => Target::Off,
-                _ if control.is_switch() => {
-                    return Err(format!(
-                        "{key}: use {}.",
-                        if control.is_routing() {
-                            "pre or post"
-                        } else {
-                            "on or off"
-                        }
-                    ));
-                }
-                _ => Target::Value(
-                    value
-                        .parse()
-                        .ok()
-                        .and_then(Value::new)
-                        .ok_or_else(|| format!("{key}: use a whole number from 0 to 127."))?,
-                ),
-            };
-            LiveTarget::Basic(control, value)
-        } else if let Some(setting) = Setting::from_name(key) {
-            LiveTarget::Additional(setting, setting.parse(value)?)
-        } else {
-            return Err(format!(
-                "Unknown PODxt Live control {key:?}. Run 'device edit --help' for the control list."
-            ));
-        };
+        let target = parse_target(key, value)?;
         Ok((
             if stage {
                 Self::Stage(target)
@@ -68,6 +37,41 @@ impl Request {
             rest,
         ))
     }
+}
+
+pub(super) fn parse_target(key: &str, value: &str) -> Result<LiveTarget, String> {
+    Ok(if let Some(control) = Control::from_name(key) {
+        let value = match value {
+            "on" if control.is_switch() && !control.is_routing() => Target::On,
+            "off" if control.is_switch() && !control.is_routing() => Target::Off,
+            "post" if control.is_routing() => Target::On,
+            "pre" if control.is_routing() => Target::Off,
+            _ if control.is_switch() => {
+                return Err(format!(
+                    "{key}: use {}.",
+                    if control.is_routing() {
+                        "pre or post"
+                    } else {
+                        "on or off"
+                    }
+                ));
+            }
+            _ => Target::Value(
+                value
+                    .parse()
+                    .ok()
+                    .and_then(Value::new)
+                    .ok_or_else(|| format!("{key}: use a whole number from 0 to 127."))?,
+            ),
+        };
+        LiveTarget::Basic(control, value)
+    } else if let Some(setting) = Setting::from_name(key) {
+        LiveTarget::Additional(setting, setting.parse(value)?)
+    } else {
+        return Err(format!(
+            "Unknown PODxt Live control {key:?}. Run 'device edit --help' for the control list."
+        ));
+    })
 }
 
 pub fn print_podxt_edit_help() {
@@ -84,6 +88,7 @@ pub fn print_podxt_edit_help() {
 Gate threshold uses dB (-96 to 0), tempo uses BPM (30–240), and mod speed and delay time use raw 14-bit values.
 Models use zero-based indices or hexadecimal IDs. Mic uses 0–3, NOTE and tweak use 0–13, and pedal assignment uses 0–2.
 Stage previews without sending an edit. Edit changes the playing buffer only. Both require --yes and --confirm.
+Use device edit-session podxt to apply several staged controls together.
 Press Ctrl+C to request cancellation and checked release."
     );
 }

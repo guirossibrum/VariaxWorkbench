@@ -518,7 +518,13 @@ fn coverage_lists_gui_controls_and_capabilities() {
         "PODxt control/drive (staged or live) | Implemented · `device edit`",
         "PODxt control/tempo (staged or live) | Implemented · `device edit`",
         "`PodxtEditScope::Staged` | Implemented · `device stage`",
-        "`PodxtAction::UndoLiveEdits` | Pending",
+        "`PodxtAction::ApplyStagedEdits` | Implemented · `device edit-session`",
+        "`PodxtAction::UndoLiveEdits` | Implemented · `device edit-session`",
+        "`PodxtAction::DiscardStagedEdits` | Implemented · `device edit-session`",
+        "`PodxtAction::DiscardDraftsOnClose` | Implemented · `device edit-session`",
+        "`PodxtAction::DiscardLockerChangesOnClose` | Implemented · `device edit-session`",
+        "`PodxtAction::RevertSelectedSlot` | Implemented · `device edit-session`",
+        "`PodxtAction::RevertStagedSlots` | Implemented · `device edit-session`",
     ] {
         assert!(coverage.contains(item), "missing {item}");
     }

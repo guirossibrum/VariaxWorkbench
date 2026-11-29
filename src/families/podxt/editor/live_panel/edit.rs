@@ -12,6 +12,7 @@ use podxt::{
 };
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 use podxt::{EditorEdit, WholeToneSource};
+use variax_workbench::podxt_live_drafts::{Drafts, SessionDraft, stage_control};
 
 const EDIT_INTERVAL: Duration = Duration::from_millis(150);
 const UNDO_PENDING: &str = "Undo pending while the live control change finishes";
@@ -93,48 +94,6 @@ struct ActiveEdit {
     current: EditorBuffer,
 }
 
-#[derive(Default)]
-struct Drafts {
-    // LivePanel rotates this map whenever the verified attachment changes.
-    attached: HashMap<u16, SessionDraft>,
-    previous_attachments: Vec<HashMap<u16, SessionDraft>>,
-}
-
-struct SessionDraft {
-    payload: TonePayload,
-    imported: bool,
-}
-
-impl Drafts {
-    fn end_attachment(&mut self) {
-        if !self.attached.is_empty() {
-            self.previous_attachments
-                .push(std::mem::take(&mut self.attached));
-        }
-    }
-
-    fn record_edit(&mut self, active: &ActiveEdit, observed: &EditorBuffer) {
-        let slot = observed.channel;
-        let (Some(after), Ok(original)) = (
-            observed.changed_draft_from(&active.current),
-            TonePayload::from_dump(&active.original.tone),
-        ) else {
-            return;
-        };
-        if after == original {
-            self.attached.remove(&slot.address());
-        } else {
-            self.attached.insert(
-                slot.address(),
-                SessionDraft {
-                    payload: after,
-                    imported: false,
-                },
-            );
-        }
-    }
-}
-
 struct QueuedUndo {
     device: detection::DeviceKey,
     snapshot: EditorBuffer,
@@ -160,14 +119,7 @@ impl Pending {
     }
 
     fn set(&mut self, target: LiveTarget) {
-        match self
-            .targets
-            .iter_mut()
-            .find(|entry| entry.control() == target.control())
-        {
-            Some(entry) => *entry = target,
-            None => self.targets.push(target),
-        }
+        stage_control(&mut self.targets, target);
     }
 
     fn overlay(&self, targets: &[LiveTarget], control: LiveControl, current: u16) -> u16 {
@@ -882,15 +834,12 @@ impl LiveEditor {
             .is_some_and(|draft| draft.imported)
     }
 
+    pub(super) fn discard_drafts(&mut self) {
+        self.drafts.discard();
+    }
+
     pub(super) fn draft_counts(&self) -> (usize, usize) {
-        (
-            self.drafts.attached.len(),
-            self.drafts
-                .previous_attachments
-                .iter()
-                .map(HashMap::len)
-                .sum(),
-        )
+        self.drafts.counts()
     }
 
     pub(super) fn reconcile_stored(&mut self, stored: &podxt::StoredTone) {
@@ -1373,7 +1322,8 @@ impl LiveEditor {
                     && !self.reply_pending.load(Ordering::Acquire)
                     && let Some(active) = &self.session
                 {
-                    self.drafts.record_edit(active, &buffer);
+                    self.drafts
+                        .record_edit(&active.original, &active.current, &buffer);
                 }
                 self.completed(action, Ok(buffer))
             }
