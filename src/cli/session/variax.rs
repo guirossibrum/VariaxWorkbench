@@ -1,7 +1,10 @@
 use std::{ffi::OsString, path::Path};
 use variax_workbench::{
     cli_device::VariaxLiveEdit,
-    document::{EditorDocument, SlotBuffer, save_new},
+    document::{
+        CollectionEdit, EditorDocument, LibraryTransfer, SlotBuffer, save_new,
+        save_selected_variax_models,
+    },
     host::ModelLibrary,
     rig::{RoleKind, Session},
     session_log::{
@@ -33,10 +36,17 @@ pub(super) const HELP: &str = "Variax commands for the active tab (BANK and SLOT
   variax live-edit --cancel
   variax send-edit-buffer [--unit ID] --yes --confirm | --cancel
   variax extract BANK SLOT FILE         Save a model to a new file
+  variax save-selected DIRECTORY BANK:SLOT... | --cancel
   variax replace BANK SLOT FILE --confirm
   variax copy BUFFER
   variax paste BUFFER --confirm
   variax swap BUFFER --confirm
+  variax get-from BANK [SLOT] --confirm | --cancel
+  variax send-to BANK [SLOT] --confirm | --cancel
+  variax library list | select-folder BANK | add-folder NAME
+  variax library move model|folder TO
+  variax library delete model|folder --confirm | --cancel
+  variax library convert FILE --confirm | --cancel
 
 Use new variax model|bank|collection FILE [--author NAME] to create a document.
 Each tab owns its model, bank, model-swap and bank-swap buffers.
@@ -278,6 +288,87 @@ impl Document for VariaxDocument {
                     result,
                 )
             }
+            [command, options @ ..] if command == "library" => {
+                return library(document, options, operation);
+            }
+            [command, flag] if command == "save-selected" && flag == "--cancel" => {
+                operation.variax_editor(
+                    EditorAction::CommandResult {
+                        command: Command::SaveSelectedModels,
+                    },
+                    Disposition::Cancelled,
+                );
+                return Ok("Save cancelled.\n".into());
+            }
+            [command, directory, items @ ..] if command == "save-selected" && !items.is_empty() => {
+                let mut positions = std::collections::BTreeSet::new();
+                for item in items {
+                    let (bank, slot) = item.split_once(':').ok_or("Use zero-based BANK:SLOT.")?;
+                    let position = (index(bank)?, index(slot)?);
+                    positions.insert(position);
+                    operation.variax_editor(
+                        EditorAction::SlotCommand {
+                            command: Command::SelectModelForExport,
+                            position: position.into(),
+                            previous: None,
+                            input: INPUT,
+                        },
+                        Disposition::Accepted,
+                    );
+                }
+                let result = document
+                    .models_for_export(&positions.into_iter().collect::<Vec<_>>())
+                    .and_then(|models| save_selected_variax_models(Path::new(directory), &models))
+                    .map(|paths| format!("Saved {} models.\n", paths.len()));
+                (
+                    EditorAction::CommandResult {
+                        command: Command::SaveSelectedModels,
+                    },
+                    result,
+                )
+            }
+            [command, options @ ..] if matches!(command.as_str(), "get-from" | "send-to") => {
+                let direction = if command == "get-from" {
+                    LibraryTransfer::Get
+                } else {
+                    LibraryTransfer::Send
+                };
+                let (bank, slot) = match options {
+                    [flag] if flag == "--cancel" => {
+                        operation.variax_editor(
+                            EditorAction::Decision {
+                                dialog: Dialog::LibraryTransfer,
+                                decision: Decision::Cancel,
+                                input: INPUT,
+                            },
+                            Disposition::Cancelled,
+                        );
+                        return Ok("Transfer cancelled.\n".into());
+                    }
+                    [bank, flag] if flag == "--confirm" => (index(bank)?, None),
+                    [bank, slot, flag] if flag == "--confirm" => (index(bank)?, Some(index(slot)?)),
+                    _ => return Err(format!("{command} requires BANK [SLOT] and --confirm.")),
+                };
+                let action = EditorAction::LibraryTransfer {
+                    direction: direction.into(),
+                    bank,
+                    slot,
+                    input: INPUT,
+                };
+                operation.variax_editor(action, Disposition::Accepted);
+                let result = document
+                    .transfer_library_models(direction, bank, slot)
+                    .map(|()| "Copied models in the library.\n".into());
+                operation.variax_editor(
+                    EditorAction::Decision {
+                        dialog: Dialog::LibraryTransfer,
+                        decision: Decision::Confirm,
+                        input: INPUT,
+                    },
+                    outcome(&result),
+                );
+                (action, result)
+            }
             [command, name] if command == "copy" => {
                 let buffer = buffer(name)?;
                 let result = document
@@ -339,6 +430,54 @@ impl Document for VariaxDocument {
         operation.variax_editor(action, outcome(&result));
         result
     }
+}
+
+fn library(
+    document: &mut EditorDocument,
+    args: &[String],
+    operation: &Operation,
+) -> Result<String, String> {
+    let model = |item: &str| match item {
+        "model" => Ok(true),
+        "folder" => Ok(false),
+        _ => Err("Choose model or folder."),
+    };
+    let (command, result) = match args {
+        [action] if action == "list" => {
+            let bundle = document.bundle().ok_or("Open a library first.")?;
+            (Command::OpenCollectionMenu, Ok(bundle.summary()))
+        }
+        [action, bank] if action == "select-folder" => (Command::SelectCollectionFolder,
+            document.select_bank(index(bank)?).map(|()| "Folder selected.\n".into())),
+        [action, name] if action == "add-folder" => (Command::AddCollectionFolder,
+            document.edit_collection(CollectionEdit::AddFolder(name)).map(|()| "Folder added.\n".into())),
+        [action, item, to] if action == "move" => (Command::MoveCollectionItem,
+            document.edit_collection(CollectionEdit::Move { model: model(item)?, to: index(to)? }).map(|()| "Moved the selection.\n".into())),
+        [action, item, flag] if action == "delete" && flag == "--confirm" => (Command::DeleteCollectionItem,
+            document.edit_collection(CollectionEdit::Delete { model: model(item)? }).map(|()| "Deleted the selection.\n".into())),
+        [action, path, flag] if action == "convert" && flag == "--confirm" => (Command::ConvertLibrary,
+            document.save_unlocked_collection(Path::new(path)).map(|()| "Saved an unlocked collection copy.\n".into())),
+        [action, flag] if matches!(action.as_str(), "delete" | "convert") && flag == "--cancel" => {
+            operation.variax_editor(EditorAction::Decision { dialog: Dialog::CollectionEdit, decision: Decision::Cancel, input: INPUT }, Disposition::Cancelled);
+            return Ok("Cancelled.\n".into());
+        }
+        _ => return Err("Use library list, select-folder, add-folder, move, delete --confirm or convert --confirm.".into()),
+    };
+    if matches!(
+        command,
+        Command::DeleteCollectionItem | Command::ConvertLibrary
+    ) {
+        operation.variax_editor(
+            EditorAction::Decision {
+                dialog: Dialog::CollectionEdit,
+                decision: Decision::Confirm,
+                input: INPUT,
+            },
+            outcome(&result),
+        );
+    }
+    operation.variax_editor(EditorAction::CommandResult { command }, outcome(&result));
+    result
 }
 
 fn edit(

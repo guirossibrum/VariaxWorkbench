@@ -14,8 +14,8 @@ use std::{
 pub use crate::shared::document::{save_new, save_new_from};
 
 mod transfers;
-pub use transfers::SlotBuffer;
 use transfers::SlotBuffers;
+pub use transfers::{CollectionEdit, LibraryTransfer, SlotBuffer, save_selected_variax_models};
 
 pub fn with_file_extension(path: PathBuf, extension: &str) -> PathBuf {
     if path

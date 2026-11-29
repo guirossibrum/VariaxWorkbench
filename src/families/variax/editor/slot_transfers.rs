@@ -1,6 +1,20 @@
-use super::diagnostics::{self, Decision, Dialog, Disposition, EditorAction, Operation, Transfer};
+use super::diagnostics::{
+    self, Command, Decision, Dialog, Disposition, EditorAction, Operation, Transfer,
+};
 use super::{EditorServices, VariaxEditor, egui};
-use variax_workbench::document::SlotBuffer;
+use variax_workbench::{
+    document::{LibraryTransfer, SlotBuffer},
+    session_log::WidgetInput,
+};
+
+pub(super) struct DirectTransfer {
+    selection: (usize, usize),
+    direction: LibraryTransfer,
+    bank: usize,
+    slot: Option<usize>,
+    message: String,
+    trace: Operation,
+}
 
 pub(super) struct SlotTransfer {
     selection: (usize, usize),
@@ -13,6 +27,7 @@ pub(super) struct SlotTransfer {
 
 impl VariaxEditor {
     pub(super) fn model_transfer_actions(&mut self, ui: &mut egui::Ui) {
+        self.direct_transfer_menus(ui, false);
         self.transfer_commands(
             ui,
             "model",
@@ -22,7 +37,161 @@ impl VariaxEditor {
     }
 
     pub(super) fn bank_transfer_actions(&mut self, ui: &mut egui::Ui) {
+        self.direct_transfer_menus(ui, true);
         self.transfer_commands(ui, "bank", SlotBuffer::BankClipboard, SlotBuffer::BankSwap);
+    }
+
+    fn direct_transfer_menus(&mut self, ui: &mut egui::Ui, whole_bank: bool) {
+        let Some(document) = self.document.as_ref() else {
+            return;
+        };
+        let Some(selection) = document.selection() else {
+            return;
+        };
+        let Some(banks) = document.banks() else {
+            return;
+        };
+        let mut chosen = None;
+        for (label, direction) in [
+            ("Get from", LibraryTransfer::Get),
+            ("Send to", LibraryTransfer::Send),
+        ] {
+            let menu = ui.menu_button(label, |ui| {
+                for (bank, folder) in banks
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, bank)| !bank.presets().is_empty())
+                {
+                    let bank_name = &folder.name;
+                    if whole_bank {
+                        let response =
+                            ui.add_enabled(bank != selection.0, egui::Button::new(bank_name));
+                        if let Some(input) =
+                            variax_workbench::ui::interaction::button_input(&response)
+                        {
+                            chosen = Some((direction, bank, None, bank_name.clone(), input));
+                            ui.close();
+                        }
+                    } else {
+                        let bank_menu = ui.menu_button(bank_name, |ui| {
+                            for (slot, model) in folder.presets().iter().enumerate() {
+                                let label = format!("{} · {}", slot + 1, model.name());
+                                let response = ui.add_enabled(
+                                    (bank, slot) != selection,
+                                    egui::Button::new(label),
+                                );
+                                if let Some(input) =
+                                    variax_workbench::ui::interaction::button_input(&response)
+                                {
+                                    chosen = Some((
+                                        direction,
+                                        bank,
+                                        Some(slot),
+                                        model.name().to_owned(),
+                                        input,
+                                    ));
+                                    ui.close_kind(egui::UiKind::Menu);
+                                }
+                            }
+                        });
+                        diagnostics::popup_open(&bank_menu, Command::OpenLibraryTransferMenu);
+                    }
+                }
+            });
+            diagnostics::popup_open(&menu, Command::OpenLibraryTransferMenu);
+        }
+        if let Some((direction, bank, slot, name, input)) = chosen {
+            let message = match (direction, whole_bank) {
+                (LibraryTransfer::Get, false) => {
+                    format!("Replace the current model with “{name}”?")
+                }
+                (LibraryTransfer::Get, true) => {
+                    format!("Replace the entire current bank with the models from “{name}”?")
+                }
+                (LibraryTransfer::Send, false) => {
+                    format!("Replace “{name}” with the current model?")
+                }
+                (LibraryTransfer::Send, true) => format!(
+                    "Replace the entire bank “{name}” with the models from the current bank?"
+                ),
+            };
+            let trace = diagnostics::begin();
+            trace.variax_editor(
+                direct_action(direction, bank, slot, input),
+                Disposition::Accepted,
+            );
+            self.direct_transfer = Some(DirectTransfer {
+                selection,
+                direction,
+                bank,
+                slot,
+                message,
+                trace,
+            });
+        }
+    }
+
+    pub(super) fn direct_transfer_dialog(&mut self, ctx: &egui::Context) {
+        let Some(transfer) = self.direct_transfer.take() else {
+            return;
+        };
+        let modal = egui::Modal::new(egui::Id::new("variax-library-transfer")).show(ctx, |ui| {
+            ui.heading("Replace");
+            ui.label(&transfer.message);
+            ui.horizontal(|ui| {
+                let no = variax_workbench::ui::interaction::button_input(&ui.button("No"));
+                let yes = variax_workbench::ui::interaction::button_input(&ui.button("Yes"));
+                (no, yes)
+            })
+            .inner
+        });
+        let (no, yes) = modal.inner;
+        let decision = |decision, input| EditorAction::Decision {
+            dialog: Dialog::LibraryTransfer,
+            decision,
+            input,
+        };
+        if let Some(input) = no.or_else(|| diagnostics::modal_dismissal(&modal)) {
+            transfer
+                .trace
+                .variax_editor(decision(Decision::Cancel, input), Disposition::Cancelled);
+        } else if let Some(input) = yes {
+            let result = self
+                .document
+                .as_mut()
+                .filter(|document| document.selection() == Some(transfer.selection))
+                .ok_or_else(|| "The selection changed. Choose the transfer again.".to_owned())
+                .and_then(|document| {
+                    document.transfer_library_models(
+                        transfer.direction,
+                        transfer.bank,
+                        transfer.slot,
+                    )
+                });
+            let outcome = diagnostics::applied_or_failed(result.is_ok());
+            transfer
+                .trace
+                .variax_editor(decision(Decision::Confirm, input), outcome);
+            transfer.trace.variax_editor(
+                direct_action(transfer.direction, transfer.bank, transfer.slot, input),
+                outcome,
+            );
+            match result {
+                Ok(()) => {
+                    self.error = None;
+                    self.status = "Copied models in the library.".into();
+                    self.drag_origin = None;
+                    self.clear_text_drafts();
+                    #[cfg(feature = "usb")]
+                    if matches!(transfer.direction, LibraryTransfer::Get) {
+                        self.live_paste_completed();
+                    }
+                }
+                Err(error) => self.error = Some(error),
+            }
+        } else {
+            self.direct_transfer = Some(transfer);
+        }
     }
 
     fn transfer_commands(
@@ -228,6 +397,20 @@ impl VariaxEditor {
             Err(error) => self.error = Some(error),
         }
         self.record_preset_edit(&transfer.trace, decision(Decision::Confirm, input), outcome);
+    }
+}
+
+fn direct_action(
+    direction: LibraryTransfer,
+    bank: usize,
+    slot: Option<usize>,
+    input: WidgetInput,
+) -> EditorAction {
+    EditorAction::LibraryTransfer {
+        direction: direction.into(),
+        bank,
+        slot,
+        input,
     }
 }
 

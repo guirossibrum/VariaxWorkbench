@@ -953,8 +953,8 @@ fn html_export_uses_the_shared_list_and_escapes_document_text() {
         "A &amp; B",
         "R &lt; S",
         "&lt;script&gt; &amp; &quot;quoted&quot;",
-        "D A D G B E",
-        "Spank",
+        "<th>Location</th><th>Name</th><th>Notes</th>",
+        "<td>1</td>",
     ] {
         assert!(html.contains(fragment), "missing {fragment}");
     }

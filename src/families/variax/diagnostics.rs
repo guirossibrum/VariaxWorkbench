@@ -18,6 +18,15 @@ pub enum Command {
     Save,
     SaveAs,
     SaveSlot,
+    SelectModelForExport,
+    SaveSelectedModels,
+    OpenCollectionMenu,
+    SelectCollectionFolder,
+    AddCollectionFolder,
+    DeleteCollectionItem,
+    MoveCollectionItem,
+    ConvertLibrary,
+    OpenLibraryTransferMenu,
     ReplaceSlot,
     RevertSlot,
     Undo,
@@ -74,6 +83,8 @@ pub enum Dialog {
     NewModelCollision,
     SlotReplacement,
     SlotTransfer,
+    LibraryTransfer,
+    CollectionEdit,
     PickupPositions,
     TuningPresets,
     FactoryReference,
@@ -168,6 +179,22 @@ pub enum Transfer {
     Copy,
     Paste,
     Swap,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LibraryTransferDirection {
+    Get,
+    Send,
+}
+
+impl From<crate::document::LibraryTransfer> for LibraryTransferDirection {
+    fn from(direction: crate::document::LibraryTransfer) -> Self {
+        match direction {
+            crate::document::LibraryTransfer::Get => Self::Get,
+            crate::document::LibraryTransfer::Send => Self::Send,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -312,6 +339,12 @@ pub enum EditorAction {
         command: Command,
         previous: Option<Position>,
         position: Position,
+        input: WidgetInput,
+    },
+    LibraryTransfer {
+        direction: LibraryTransferDirection,
+        bank: usize,
+        slot: Option<usize>,
         input: WidgetInput,
     },
     Transfer {

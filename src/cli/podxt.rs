@@ -1,4 +1,5 @@
 use variax_workbench::{output, outputln};
+mod librarian;
 mod presentation;
 
 use line6_devices::family::podxt::{BankKind, Location};
@@ -143,6 +144,9 @@ pub(super) fn print_help() -> Result<(), CommandError> {
 
 pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), CommandError> {
     use WorkbenchCommand as W;
+    if command == W::PodxtLibrary {
+        return librarian::run(args);
+    }
     let spec = command.spec();
     let usage = || CommandError::usage(format!("Usage: variax-workbench {}", spec.usage()));
     if matches!(args, [help] if help == "--help" || help == "-h") {
@@ -249,7 +253,13 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
                 bundle.save_copy(path)
             })
         }
+        (W::PodxtSaveSelected, [input, directory, selection @ ..]) if !selection.is_empty() => {
+            librarian::save_selected(input, directory, selection)
+        }
         (W::PodxtExport, [input, output]) => write_document(input, output, |document, path| {
+            if let Document::Bundle(bundle) = &document {
+                return bundle.save_html(path);
+            }
             let entries = document.entries()?;
             save_podxt_html(
                 path,
@@ -258,8 +268,18 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
                     .map(|(label, name)| (label.as_str(), name.as_str())),
             )
         }),
-        (W::PodxtFiles, [directory]) => {
-            for path in list_podxt_files(Path::new(directory)).map_err(|error| error.to_string())? {
+        (W::PodxtFiles, args) => {
+            let directory = match args {
+                [directory] => Path::new(directory).to_path_buf(),
+                [directory, flag] if flag == "--parent" => Path::new(directory)
+                    .parent()
+                    .filter(|parent| !parent.as_os_str().is_empty())
+                    .unwrap_or(Path::new("."))
+                    .to_path_buf(),
+                _ => return Err(usage()),
+            };
+            let directory = directory.as_path();
+            for path in list_podxt_files(directory).map_err(|error| error.to_string())? {
                 outputln!("{path:?}")?;
             }
             Ok(())

@@ -10,12 +10,16 @@ use variax_workbench::session_log::Disposition;
 use variax_workbench::session_log::PodxtDropDirection;
 use variax_workbench::ui::theme;
 
+mod browser;
+mod selected_export;
+
 const TITLE: &str = "Tone Locker";
 const INITIAL_SIZE: [f32; 2] = [840.0, 560.0];
 const MIN_SIZE: [f32; 2] = [620.0, 340.0];
 
 pub(super) enum Document {
     File(PathBuf, Vec<u8>, diagnostics::CommandLog),
+    LibraryTone(PodTone, diagnostics::CommandLog),
     Backup(Location, PodTone, diagnostics::CommandLog),
     #[cfg(feature = "usb")]
     Device(Location, PodTone, diagnostics::CommandLog),
@@ -317,7 +321,7 @@ pub(super) fn bank_group(
     bank: BankKind,
     loaded: usize,
     entries: impl FnOnce(&mut egui::Ui),
-) {
+) -> egui::Response {
     let state = if loaded == 0 {
         "Not loaded".into()
     } else {
@@ -328,7 +332,7 @@ pub(super) fn bank_group(
         BankKind::AmpSetups => "Defaults for each amp model, including amp, cab and mic settings.",
         BankKind::FxSetups => "Reusable effect settings and signal routing.",
     };
-    egui::CollapsingHeader::new(format!("{} · {state}", bank.name()))
+    let response = egui::CollapsingHeader::new(format!("{} · {state}", bank.name()))
         .id_salt(bank.name())
         .show(ui, |ui| {
             ui.small(scope);
@@ -336,15 +340,22 @@ pub(super) fn bank_group(
                 entries(ui);
             }
         })
-        .header_response
+        .header_response;
+    response
+        .clone()
         .podxt_clicked(PodxtAction::ToggleLockerBank);
+    response
 }
 
 #[derive(Default)]
 pub(super) struct FileBrowser {
-    directory: Option<PathBuf>,
+    pub(super) directory: Option<PathBuf>,
+    home: Option<PathBuf>,
+    pub(super) browser: Option<browser::Browser>,
+    selected_export: Option<selected_export::SelectedExport>,
     files: Vec<PathBuf>,
-    file: Option<PathBuf>,
+    folders: Vec<PathBuf>,
+    pub(super) file: Option<PathBuf>,
     pub(super) clipboard: Option<PodTone>,
     status: String,
 }
@@ -380,18 +391,28 @@ impl FileBrowser {
         if self.directory.is_none()
             && let Some(directory) = path.and_then(std::path::Path::parent)
         {
-            self.directory = Some(directory.to_path_buf());
+            self.home = Some(directory.to_path_buf());
+            self.directory = self.home.clone();
             if let Err(error) = self.refresh_files() {
                 self.status = error;
             }
         }
     }
 
-    fn refresh_files(&mut self) -> Result<(), String> {
+    pub(super) fn refresh_files(&mut self) -> Result<(), String> {
         let Some(directory) = &self.directory else {
             return Ok(());
         };
-        self.files = pod_preset::list_podxt_files(directory).map_err(|error| error.to_string())?;
+        let files = pod_preset::list_podxt_files(directory).map_err(|error| error.to_string())?;
+        let mut folders: Vec<_> = std::fs::read_dir(directory)
+            .map_err(|error| error.to_string())?
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .map(|entry| entry.path())
+            .collect();
+        folders.sort();
+        self.files = files;
+        self.folders = folders;
         Ok(())
     }
 
@@ -420,6 +441,9 @@ impl FileBrowser {
                 PickRequest::Folder,
                 |editor, path, _, log| {
                     let locker = &mut editor.locker.files;
+                    if locker.home.is_none() {
+                        locker.home = Some(path.clone());
+                    }
                     locker.directory = Some(path);
                     locker.file = None;
                     let result = locker.refresh_files();
@@ -428,15 +452,45 @@ impl FileBrowser {
                 },
             );
         }
+        ui.horizontal(|ui| {
+            for (label, action, destination) in [
+                ("Home", PodxtAction::GoToLockerHome, self.home.clone()),
+                (
+                    "Up",
+                    PodxtAction::GoToLockerParent,
+                    self.directory
+                        .as_deref()
+                        .and_then(std::path::Path::parent)
+                        .map(std::path::Path::to_path_buf),
+                ),
+            ] {
+                if let Some(path) = destination
+                    && let Some(log) = ui.button(label).podxt_command(action)
+                {
+                    self.navigate(path, log);
+                }
+            }
+        });
         if let Some(dir) = &self.directory {
             ui.label(dir.display().to_string());
         } else {
             ui.weak("Choose a folder to browse local tones and bundles.");
         }
+        let mut enter_folder = None;
         let _area = egui::ScrollArea::vertical()
             .id_salt("locker-files")
             .max_height(list_height(ui))
             .show(ui, |ui| {
+                for dir in &self.folders {
+                    let label =
+                        format!("{}/", dir.file_name().unwrap_or_default().to_string_lossy());
+                    if let Some(log) = ui
+                        .button(label)
+                        .podxt_command(PodxtAction::EnterLockerFolder)
+                    {
+                        enter_folder = Some((dir.clone(), log));
+                    }
+                }
                 for (index, path) in self.files.iter().enumerate() {
                     let response = ui.selectable_label(
                         self.file.as_ref() == Some(path),
@@ -469,6 +523,9 @@ impl FileBrowser {
                     ui.weak("Drop a PODxt Live entry here to save a new file.");
                 }
             });
+        if let Some((path, log)) = enter_folder {
+            self.navigate(path, log);
+        }
         #[cfg(feature = "usb")]
         if let Some(device_tone) = device_tone
             && let Some(drag) = ui
@@ -516,7 +573,44 @@ impl FileBrowser {
             ui.ctx().request_repaint();
         }
         ui.horizontal_wrapped(|ui| {
+            if self.browser.is_none()
+                && let Some(log) = ui
+                    .button("New empty collection")
+                    .podxt_command(PodxtAction::NewLibraryCollection)
+            {
+                let result = pod_preset::new_empty_podxt_collection();
+                log.result(result.is_ok());
+                match result {
+                    Ok(library) => self.browser = Some(browser::Browser::new(library, None)),
+                    Err(error) => self.status = error.detail(),
+                }
+            }
             if let Some(path) = &self.file {
+                let library_file =
+                    path.extension()
+                        .and_then(|ext| ext.to_str())
+                        .is_some_and(|ext| {
+                            ["l6b", "l6c"]
+                                .iter()
+                                .any(|kind| ext.eq_ignore_ascii_case(kind))
+                        });
+                if library_file
+                    && self.browser.is_none()
+                    && let Some(log) = ui
+                        .button("Browse library")
+                        .podxt_command(PodxtAction::OpenLibraryBrowser)
+                {
+                    let result = read_file(path).and_then(|bytes| {
+                        pod_preset::PodBundleLibrary::parse(bytes).map_err(|error| error.detail())
+                    });
+                    log.result(result.is_ok());
+                    match result {
+                        Ok(library) => {
+                            self.browser = Some(browser::Browser::new(library, Some(path.clone())))
+                        }
+                        Err(error) => self.status = error,
+                    }
+                }
                 let open = ui
                     .button("Open in editor")
                     .podxt_command(PodxtAction::OpenLockerFile);
@@ -574,7 +668,30 @@ impl FileBrowser {
         if !self.status.is_empty() {
             ui.label(&self.status);
         }
+        if let Some(browser) = &mut self.browser {
+            let (closed, document) =
+                browser.show(ui, services, &mut self.clipboard, &mut self.selected_export);
+            if closed {
+                self.browser = None;
+            }
+            if document.is_some() {
+                open_document = document;
+            }
+        }
+        self.show_selected_export(ui.ctx(), services);
         open_document
+    }
+
+    fn navigate(&mut self, path: PathBuf, log: diagnostics::CommandLog) {
+        let previous = self.directory.replace(path);
+        let result = self.refresh_files();
+        if result.is_ok() {
+            self.file = None;
+        } else {
+            self.directory = previous;
+        }
+        log.result(result.is_ok());
+        self.remember(result, "");
     }
 }
 

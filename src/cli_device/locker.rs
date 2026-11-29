@@ -2,7 +2,10 @@
 
 use crate::{
     hardware_gates::{PODXT_STORE_APPROVAL_REQUIRED, podxt_replacement_store_approved},
-    pod_preset::{PodBundleLibrary, PodTone, load_complete_podxt_backup, read_podxt_file},
+    pod_preset::{
+        PodBundleLibrary, PodTone, load_complete_podxt_backup, read_podxt_file,
+        save_selected_podxt_tones,
+    },
     podxt_live_drafts::{LockerDrafts, decode, stage_bundle},
     session_log::{
         Disposition, Operation, PodxtAction, PodxtCommandInput, PodxtDropDirection, PodxtSelection,
@@ -32,11 +35,19 @@ pub const HELP: &str = "PODxt Tone Locker in an editor session (podxt device-loc
   stage-clipboard SLOT                     Stage a copied device tone
   drop-file PATH SLOT                      Stage a tone file at a destination
   drop-device SOURCE DESTINATION           Stage a copy between slots
-  stage-bundle PATH                        Stage changed slots from a fixed L6BA
+  stage-bundle PATH --confirm              Stage changed slots from a fixed L6BA
+  send-file PATH SLOT                      Stage a selected tone file
+  send-browser PATH BANK[:TONE] SLOT|BANK  Stage a browser tone or fixed bank
+  get-browser SLOT|BANK INPUT OUTPUT [BANK[:TONE]] --confirm
+                                           Copy selection into a new library file
+  save-selected DIRECTORY SLOT...          Save selected tones as separate files
+  save-bundle OUTPUT                       Export the current (including staged) bundle
+  export-html OUTPUT                       Export the full current library as HTML
   rename SLOT NAME                         Stage the slot name
   copy SLOT                                Copy the slot to the Locker clipboard
   open SLOT                                Open a device copy in a new editor tab
   queue selected | queue sync               Queue one selected slot or all staged slots
+  queue slots SLOT... --confirm             Queue an explicit multi-selection
   revert selected --confirm | revert staged --confirm
   backup DIRECTORY                         Choose the Sync backup
   prepare SLOT                             Verify backup and prepare the next slot
@@ -227,12 +238,12 @@ impl Locker {
                 let result = (|| {
                     self.idle()?;
                     let dest = self.slot(dest)?;
-                    let tone = if cmd == "drop-file" {
-                        file_tone(label)?
+                    if cmd == "drop-file" {
+                        self.stage(dest, &file_tone(label)?)
                     } else {
-                        self.tone(self.slot(label)?)?
-                    };
-                    self.stage(dest, &tone)
+                        self.staging.swap(self.slot(label)?, dest, &self.library)?;
+                        Ok("Swapped slots in the staged library.\n".into())
+                    }
                 })();
                 trace.podxt_drop(direction, INPUT, outcome(&result));
                 return result.map(Output::Text);
@@ -267,14 +278,9 @@ impl Locker {
                     self.stage(self.slot(label)?, &tone)
                 })
             }
-            [cmd, path] if cmd == "stage-bundle" => {
+            [cmd, path, flag] if cmd == "stage-bundle" && flag == "--confirm" => {
                 logged(trace, PodxtAction::StageDeviceBundle, || {
                     self.idle()?;
-                    if self.dirty() {
-                        return Err(
-                            "Revert existing staged changes before staging a bundle.".into()
-                        );
-                    }
                     let bytes = read_podxt_file(Path::new(path)).map_err(|error| error.detail())?;
                     let bundle = PodBundleLibrary::parse(bytes).map_err(|error| error.detail())?;
                     self.staging.slots = stage_bundle(&bundle, &self.library)?;
@@ -284,16 +290,128 @@ impl Locker {
                     ))
                 })
             }
+            [cmd, path, slot] if cmd == "send-file" => {
+                logged(trace, PodxtAction::SendDeviceSelectionFromFile, || {
+                    self.idle()?;
+                    self.stage(self.slot(slot)?, &file_tone(path)?)
+                })
+            }
+            [cmd, path, source, target] if cmd == "send-browser" => {
+                logged(trace, PodxtAction::SendDeviceSelectionFromBrowser, || {
+                    self.idle()?;
+                    let bundle = bundle_file(path)?;
+                    let (bank, slot) = browser_item(source)?;
+                    if let Some(slot) = slot {
+                        let tone = bundle.tone(bank, slot).map_err(|error| error.detail())?;
+                        self.stage(self.slot(target)?, &tone)
+                    } else {
+                        let target = locker_bank(target)?;
+                        self.staging
+                            .stage_bank(&bundle, bank, target, &self.library)?;
+                        Ok("Browser bank staged.\n".into())
+                    }
+                })
+            }
+            [cmd, source, input, output, destination @ .., flag]
+                if cmd == "get-browser" && flag == "--confirm" && destination.len() <= 1 =>
+            {
+                logged(trace, PodxtAction::GetDeviceSelectionToBrowser, || {
+                    let mut bundle = bundle_file(input)?;
+                    let target = destination
+                        .first()
+                        .map(|value| browser_item(value))
+                        .transpose()?;
+                    if let Ok(bank) = locker_bank(source) {
+                        let source = self.staging.bundle(&self.library)?;
+                        let bank = BankKind::ALL
+                            .iter()
+                            .position(|kind| *kind == bank)
+                            .expect("known bank");
+                        if target.is_some_and(|(_, slot)| slot.is_some()) {
+                            return Err("Select a bank as the destination.".into());
+                        }
+                        bundle
+                            .copy_bank_from(target.map(|(bank, _)| bank), &source, bank)
+                            .map_err(|error| error.detail())?;
+                    } else {
+                        let (bank, index) =
+                            target.ok_or("Select a tone or folder as the destination.")?;
+                        let tone = self.tone(self.slot(source)?)?;
+                        if let Some(index) = index {
+                            bundle.copy_tone_to(bank, index, &tone)
+                        } else {
+                            bundle.insert_tone(
+                                bank,
+                                bundle.preset_count(bank).unwrap_or_default(),
+                                &tone,
+                            )
+                        }
+                        .map_err(|error| error.detail())?;
+                    }
+                    bundle
+                        .save_copy(Path::new(output))
+                        .map_err(|error| error.detail())?;
+                    Ok("Saved a new library copy.\n".into())
+                })
+            }
+            [cmd, directory, slots @ ..] if cmd == "save-selected" && !slots.is_empty() => {
+                logged(trace, PodxtAction::SaveDeviceSelected, || {
+                    let tones = slots
+                        .iter()
+                        .map(|slot| self.tone(self.slot(slot)?))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let paths = save_selected_podxt_tones(Path::new(directory), &tones)
+                        .map_err(|error| error.detail())?;
+                    Ok(format!("Saved {} tones.\n", paths.len()))
+                })
+            }
+            [cmd, output] if cmd == "save-bundle" || cmd == "export-html" => {
+                let action = if cmd == "save-bundle" {
+                    PodxtAction::SaveCurrentLockerBundle
+                } else {
+                    PodxtAction::ExportDeviceList
+                };
+                logged(trace, action, || {
+                    let bundle = self.staging.bundle(&self.library)?;
+                    if cmd == "save-bundle" {
+                        bundle.save_copy(Path::new(output))
+                    } else {
+                        bundle.save_html(Path::new(output))
+                    }
+                    .map_err(|error| error.detail())?;
+                    Ok("Saved the current library.\n".into())
+                })
+            }
             [cmd, label, name] if cmd == "rename" => {
                 logged(trace, PodxtAction::StageSlotRename, || {
                     self.idle()?;
-                    self.staging
-                        .rename(self.slot(label)?, name, &self.library)?;
+                    let slot = self.slot(label)?;
+                    if slot.kind() == BankKind::AmpSetups {
+                        return Err("Amp setup names cannot be changed.".into());
+                    }
+                    self.staging.rename(slot, name, &self.library)?;
                     Ok(format!("{} staged.\n", self.staging.slots.len()))
                 })
             }
             [cmd, target] if cmd == "queue" && matches!(target.as_str(), "selected" | "sync") => {
-                self.queue(target == "selected", trace)
+                let slots = if target == "selected" {
+                    Some(vec![self.selected.ok_or("Select a device slot first.")?])
+                } else {
+                    None
+                };
+                self.queue(slots.as_deref(), trace)
+            }
+            [cmd, target, slots @ .., flag]
+                if cmd == "queue"
+                    && target == "slots"
+                    && flag == "--confirm"
+                    && !slots.is_empty() =>
+            {
+                let slots = slots
+                    .iter()
+                    .map(|slot| self.slot(slot))
+                    .collect::<Result<Vec<_>, _>>()?;
+                self.queue(Some(&slots), trace)
             }
             [cmd, target, confirm]
                 if cmd == "revert"
@@ -381,20 +499,17 @@ impl Locker {
         ))
     }
 
-    fn queue(&mut self, selected: bool, trace: &Operation) -> Result<String, String> {
-        let action = if selected {
+    fn queue(&mut self, selected: Option<&[Slot]>, trace: &Operation) -> Result<String, String> {
+        let action = if selected.is_some() {
             PodxtAction::QueueSelectedSlot
         } else {
             PodxtAction::QueueSync
         };
         let batch = trace.child(crate::session_log::Endpoint::Podxt);
         let result = (|| {
-            let slot = if selected {
-                Some(self.selected.ok_or("Select a device slot first.")?)
-            } else {
-                None
-            };
-            self.staging.enqueue(slot)?;
+            self.staging.enqueue_matching(|slot| {
+                selected.is_none_or(|selected| selected.contains(&slot))
+            })?;
             Ok(format!(
                 "{} queued. Next: {}.\n",
                 self.staging.queue.len(),
@@ -528,6 +643,34 @@ fn consent(flags: &[String]) -> Result<Option<&str>, String> {
     } else {
         Err(CONSENT.into())
     }
+}
+
+fn locker_bank(label: &str) -> Result<BankKind, String> {
+    BankKind::ALL
+        .into_iter()
+        .find(|bank| bank.slug() == label)
+        .ok_or_else(|| "Use tones, amp-setups or fx-setups.".into())
+}
+
+fn browser_item(label: &str) -> Result<(usize, Option<usize>), String> {
+    let position = |value: &str| {
+        value
+            .parse::<usize>()
+            .ok()
+            .and_then(|value| value.checked_sub(1))
+            .ok_or_else(|| "Use one-based BANK or BANK:TONE.".to_owned())
+    };
+    if let Some((bank, slot)) = label.split_once(':') {
+        Ok((position(bank)?, Some(position(slot)?)))
+    } else {
+        Ok((position(label)?, None))
+    }
+}
+
+fn bundle_file(path: &str) -> Result<PodBundleLibrary, String> {
+    read_podxt_file(Path::new(path))
+        .and_then(PodBundleLibrary::parse)
+        .map_err(|error| error.detail())
 }
 
 fn file_tone(path: &str) -> Result<PodTone, String> {

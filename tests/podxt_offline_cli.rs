@@ -409,3 +409,40 @@ fn podxt_practice_and_global_popups_have_offline_views() {
         refusal(output, expected);
     }
 }
+
+#[test]
+fn locker_library_cli_copies_a_selected_tone_and_exports_original_columns() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = |name: &str| temp.path().join(name).to_str().unwrap().to_owned();
+    let empty = file("empty.l6c");
+    let tone = file("source.l6t");
+    let set = file("set.l6c");
+    let renamed = file("renamed.l6c");
+    let html = file("set.html");
+
+    success(cli(["library", "new", &empty]));
+    success(cli(["new-tone", &tone, "Stage Tone"]));
+    let source = fs::read(&tone).unwrap();
+    success(cli(["library", "insert", &empty, &set, "1:1", &tone]));
+    success(cli([
+        "library",
+        "rename",
+        &set,
+        &renamed,
+        "1",
+        "Set & guests",
+    ]));
+    assert!(success(cli(["library", "preview", &renamed, "1:1"])).contains("Stage Tone"));
+    success(cli([
+        "save-selected",
+        &renamed,
+        temp.path().to_str().unwrap(),
+        "1:1",
+    ]));
+    assert_eq!(fs::read(file("Stage Tone.l6t")).unwrap(), source);
+    success(cli(["library", "export", &renamed, &html]));
+    let text = fs::read_to_string(html).unwrap();
+    assert!(text.contains("Set &amp; guests"));
+    assert!(text.contains("<th>Name</th><th>Notes</th>"));
+    assert_eq!(fs::read(tone).unwrap(), source);
+}

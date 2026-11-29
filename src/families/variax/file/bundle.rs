@@ -3,6 +3,7 @@ use crate::preset::{PresetFile, chunks, container, legacy_text_issue, unique, wo
 use std::ops::Range;
 
 mod backup_import;
+mod librarian;
 pub use backup_import::BackupBundle;
 
 #[cfg(test)]
@@ -222,13 +223,18 @@ impl BundleFile {
         out
     }
     pub(super) fn with_renamed_bank(&self, bank_index: usize, name: &str) -> Result<Self, String> {
-        if legacy_text_issue(name, false).is_some() {
-            return Err("Use at most 18 printable ASCII characters for the bank name.".into());
-        }
         let bank = self
             .banks
             .get(bank_index)
             .ok_or("bank index is out of range")?;
+        if self.fixed || bank.fixed {
+            if legacy_text_issue(name, false).is_some() {
+                return Err("Use at most 18 printable ASCII characters for the bank name.".into());
+            }
+        } else if name.trim().is_empty() || name.contains('\0') || name.encode_utf16().count() > 32
+        {
+            return Err("Enter a folder name of up to 32 UTF-16 units.".into());
+        }
         let mut bytes = self.bytes.clone();
         bytes[bank.name_offset..bank.name_offset + 64].copy_from_slice(&bank_name_field(name));
         Self::parse(bytes)

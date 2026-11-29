@@ -475,6 +475,7 @@ impl VariaxEditor {
         ui.horizontal_wrapped(|ui| {
             self.rename_bank_button(ui, available);
             self.html_export_button(ui, services, available);
+            self.library_edit_menu(ui, available);
             let response = ui.add_enabled(available, egui::Button::new("Add default model"));
             #[cfg(test)]
             self.new_file_buttons

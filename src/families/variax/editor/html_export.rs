@@ -1,12 +1,87 @@
 use super::diagnostics::{self, Command, Disposition, EditorAction};
 #[cfg(test)]
-use super::{EditorDocument, PresetFile, TUNING};
+use super::{EditorDocument, PresetFile};
 use super::{EditorServices, PickRequest, VariaxEditor, egui};
-use variax_workbench::{document::save_new, variax_html::render_model_list};
 #[cfg(test)]
-use variax_workbench::{preset::PresetText, variax_tuning::PITCH};
+use variax_workbench::preset::PresetText;
+use variax_workbench::{
+    document::{save_new, save_selected_variax_models},
+    variax_html::render_model_list,
+};
 
 impl VariaxEditor {
+    pub(super) fn save_selected_models_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        services: &mut EditorServices<'_>,
+        available: bool,
+    ) {
+        let Some(document) = self.document.as_ref() else {
+            return;
+        };
+        let Some(banks) = document.banks() else {
+            return;
+        };
+        ui.add_enabled_ui(available, |ui| {
+            let menu = ui.menu_button("Save selected models", |ui| {
+                for (bank, folder) in banks.iter().enumerate().filter(|(_, folder)| !folder.presets().is_empty()) {
+                    let folder_menu = ui.menu_button(&folder.name, |ui| {
+                        egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                            for (slot, model) in folder.presets().iter().enumerate() {
+                                let mut selected = self.export_selection.contains(&(bank, slot));
+                                let response = ui.checkbox(&mut selected, format!("{} · {}", slot + 1, model.name()));
+                                if response.changed() {
+                                    if selected {
+                                        self.export_selection.insert((bank, slot));
+                                    } else {
+                                        self.export_selection.remove(&(bank, slot));
+                                    }
+                                    diagnostics::action(EditorAction::SlotCommand {
+                                        command: Command::SelectModelForExport,
+                                        position: (bank, slot).into(),
+                                        previous: None,
+                                        input: variax_workbench::ui::interaction::button_input(&response)
+                                            .unwrap_or(variax_workbench::session_log::WidgetInput::Other),
+                                    }, Disposition::Applied);
+                                }
+                            }
+                        });
+                    });
+                    diagnostics::popup_open(&folder_menu, Command::SelectModelForExport);
+                }
+                let response = ui.add_enabled(!self.export_selection.is_empty(), egui::Button::new("Save to folder…"));
+                if let Some(trace) = diagnostics::command_button(&response, Command::SaveSelectedModels) {
+                    let positions: Vec<_> = self.export_selection.iter().copied().collect();
+                    let models = match document.models_for_export(&positions) {
+                        Ok(models) => models,
+                        Err(error) => {
+                            self.error = Some(error);
+                            return;
+                        }
+                    };
+                    Self::with_operation(&trace, || {
+                        diagnostics::request_picker(services, ui.ctx(), PickRequest::Folder, Command::SaveSelectedModels, move |editor, path, _| {
+                            let Some(path) = path else { return Disposition::Cancelled; };
+                            match save_selected_variax_models(&path, &models) {
+                                Ok(paths) => {
+                                    editor.status = format!("Saved {} models.", paths.len());
+                                    editor.error = None;
+                                    Disposition::Applied
+                                }
+                                Err(error) => {
+                                    editor.error = Some(error);
+                                    Disposition::Failed
+                                }
+                            }
+                        });
+                    });
+                    ui.close();
+                }
+            });
+            diagnostics::popup_open(&menu, Command::SelectModelForExport);
+        });
+    }
+
     pub(super) fn html_export_button(
         &mut self,
         ui: &mut egui::Ui,
@@ -27,7 +102,7 @@ impl VariaxEditor {
                 EditorAction::Command { command, input },
                 Disposition::Accepted,
             );
-            let html = render_model_list(document, &self.catalog);
+            let html = render_model_list(document);
             let request = PickRequest::SaveWorkbenchFile {
                 name: "Variax Model List.html".into(),
                 extension: "html".into(),
@@ -78,33 +153,28 @@ mod tests {
     use variax_workbench::bundle::BundleFile;
 
     #[test]
-    fn model_list_escapes_fields_and_shows_tuning_and_pickup_state() {
+    fn model_list_uses_original_scope_and_escapes_fields() {
         let model = PresetFile::default_legacy_model().unwrap();
         let mut document =
             EditorDocument::from_bundle(BundleFile::new_collection().unwrap(), Default::default())
                 .unwrap();
-        let catalog = super::super::load_catalog();
-        let empty = render_model_list(&document, &catalog);
+        let empty = render_model_list(&document);
         assert!(empty.contains(">New Folder</th>"));
-        assert!(empty.contains(">No models</td>"));
+        assert!(!empty.contains("<td>"));
         document.rename_selected_bank("Rock & <Jazz>").unwrap();
         document.append_collection_model(model).unwrap();
         document
             .apply(|model| {
                 model.rename("A <B> & C")?;
-                model.set_metadata(PresetText::Notes, "Résumé: \"A\" & 'B'\n<script>")?;
-                model.set_parameter(TUNING, PITCH, 0, (-2_i32) as u32)?;
-                model.set_enabled(TUNING, true)
+                model.set_metadata(PresetText::Notes, "Résumé: \"A\" & 'B'\n<script>")
             })
             .unwrap();
 
-        let html = render_model_list(&document, &catalog);
+        let html = render_model_list(&document);
         assert!(html.contains(">Rock &amp; &lt;Jazz&gt;</th>"));
-        assert!(html.contains(">A &lt;B&gt; &amp; C</th>"));
-        assert!(html.contains(">Spank</td>"));
-        assert!(html.contains(">Spank Single Coil Bridge</td>"));
-        assert!(html.contains(">Spank Single Coil Middle (off)</td>"));
-        assert!(html.contains(">D A D G B E</td>"));
+        assert!(html.contains(">A &lt;B&gt; &amp; C</td>"));
+        assert!(html.contains("<th>Location</th><th>Name</th><th>Notes</th>"));
+        assert!(html.contains("<td>1</td>"));
         assert!(html.contains("Résumé: &quot;A&quot; &amp; &#39;B&#39;\n&lt;script&gt;"));
         assert!(!html.contains("<script>"));
     }
@@ -210,7 +280,7 @@ mod tests {
             "Custom 2",
             "Edited &lt;model&gt;",
             "Lester Goldtop example",
-            "Standard (alternate tuning off)",
+            "<td>BM</td>",
         ] {
             assert!(html.contains(label), "missing {label}");
         }

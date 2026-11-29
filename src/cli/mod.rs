@@ -212,6 +212,8 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
                 | W::PodxtRemove
                 | W::PodxtMove
                 | W::PodxtExport
+                | W::PodxtLibrary
+                | W::PodxtSaveSelected
                 | W::PodxtFiles
                 | W::PodxtBackupList
                 | W::PodxtBackupExtract,

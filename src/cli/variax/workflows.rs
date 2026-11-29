@@ -72,7 +72,7 @@ pub(super) fn run(command: W, args: &[OsString]) -> Result<(), CommandError> {
         }
         (W::VariaxExportHtml, [input, output]) => {
             let document = EditorDocument::open(Path::new(input))?;
-            let html = render_model_list(&document, &load_catalog());
+            let html = render_model_list(&document);
             Ok(save_new(Path::new(output), html.as_bytes())?)
         }
         _ => Err(usage()),

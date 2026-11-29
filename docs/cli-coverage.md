@@ -299,6 +299,31 @@ opening the input.
 Use an [HD500X offline session](#hd500x-offline-session-adoption) to keep
 a library, working drafts and staged choices open across commands.
 
+#### Librarian parity (#402)
+
+`podxt library --help` lists offline collection commands. `library new` creates an empty folder. Use `browse` or `preview` to inspect a library, `extract` to choose a destination for one tone and `save-selected` to generate separate filenames for a selection. Bundle and collection HTML uses bank headings and the original Location, Name and Notes columns.
+
+```text
+podxt library browse set.l6c
+podxt library add-folder set.l6c new-set.l6c Encore
+podxt library unlock live.l6b unlocked.l6c --confirm
+podxt save-selected set.l6c FILES 1:1 2:3
+podxt library export set.l6c set.html
+```
+
+Inside `session`, the PODxt `device-locker` commands `send-file`, `send-browser` and `stage-bundle --confirm` update the local library image. `get-browser`, `save-selected`, `save-bundle` and `export-html` read that image. `queue slots SLOT... --confirm` uses the existing per-slot Sync queue, with the same backup, preparation and store permissions.
+
+Variax session selectors use zero-based positions. A Get or Send without a slot copies the bank's model entries. `variax library select-folder BANK` also supports empty folders. `variax library convert FILE --confirm` writes an unlocked copy of the active fixed bundle. Use `variax extract BANK SLOT FILE` for a single manually named model.
+
+```text
+variax get-from 1 2 --confirm
+variax send-to 3 --confirm
+variax save-selected FILES 0:0 3:2
+variax library add-folder Encore
+variax library move folder 0
+variax library delete model --confirm
+```
+
 #### PODxt Live files and libraries (#345)
 
 ```sh
