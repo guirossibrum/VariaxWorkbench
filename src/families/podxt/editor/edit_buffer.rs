@@ -18,6 +18,8 @@ impl EditorTransfers {
 
 enum AfterSend {
     Report,
+    Locker(Box<stage::StageDocument>, CommandLog),
+    LockerBundle,
     Select(Option<pod_preset::PodTone>),
     ApplyModels {
         device_tone: bool,
@@ -182,6 +184,56 @@ impl PodxtEditor {
         Ok(())
     }
 
+    pub(super) fn send_locker_document(
+        &mut self,
+        ctx: &egui::Context,
+        document: stage::StageDocument,
+        payload: TonePayload,
+        log: CommandLog,
+    ) -> Result<(), String> {
+        if self.edit_buffer.pending() || self.targeted_transfers.pending() {
+            return Err("The PODxt Live is busy or unavailable.".into());
+        }
+        let audition = log
+            .child(PodxtAction::AuditionConnectedLockerTone)
+            .with_input(log.input.unwrap_or(diagnostics::PodxtCommandInput::Other));
+        if let Err(error) = self
+            .live
+            .start_patch(ctx, PatchExchange::Send(payload), &audition)
+        {
+            audition.result(false);
+            return Err(error);
+        }
+        self.edit_buffer.pending = Some(Pending::Sending {
+            after: AfterSend::Locker(Box::new(document), log),
+            log: audition,
+        });
+        Ok(())
+    }
+
+    pub(super) fn send_locker_bundle_audition(
+        &mut self,
+        ctx: &egui::Context,
+        payload: TonePayload,
+        log: CommandLog,
+    ) {
+        match self
+            .live
+            .start_patch(ctx, PatchExchange::Send(payload), &log)
+        {
+            Ok(()) => {
+                self.edit_buffer.pending = Some(Pending::Sending {
+                    after: AfterSend::LockerBundle,
+                    log,
+                })
+            }
+            Err(error) => {
+                log.result(false);
+                self.live.finish_bundle_audition(Err(error));
+            }
+        }
+    }
+
     fn finish_get(
         &mut self,
         ctx: &egui::Context,
@@ -251,10 +303,20 @@ impl PodxtEditor {
             }
             Pending::Sending { after, log } => {
                 self.live.patch_send_attempted();
+                if matches!(after, AfterSend::LockerBundle) {
+                    log.result(result.is_ok());
+                    self.live.finish_bundle_audition(result.map(|_| ()));
+                    return;
+                }
                 let cancelled = matches!(after, AfterSend::Select(None));
                 // The original updates the controls after returning from the
                 // send. An I/O failure still leaves the chosen tone in memory.
                 let adopted = match after {
+                    AfterSend::Locker(document, request) => {
+                        self.adopt_stage_document(*document);
+                        request.result(result.is_ok());
+                        Ok(())
+                    }
                     AfterSend::Select(Some(tone)) => self.adopt_edit_buffer(tone),
                     AfterSend::ApplyModels {
                         device_tone,

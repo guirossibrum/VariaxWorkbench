@@ -322,6 +322,10 @@ podxt library export set.l6c set.html
 
 Inside `session`, the PODxt `device-locker` commands `send-file`, `send-browser` and `stage-bundle --confirm` update the local library image. `get-browser`, `save-selected`, `save-bundle` and `export-html` read that image. `queue slots SLOT... --confirm` uses the same one-block Sync command and backup admission as the desktop.
 
+In a PODxt session, use `podxt library-browser open FILE`, `list`, `detach ID` and `close ID` to manage separate browser views. The first browser opens attached. Additional browsers open detached. Opening the same source again selects its existing view. Use `podxt library swap-folders`, `move-folders`, `insert-tones`, `drop-tones` and `drop-banks` to write grouped edits to a new file.
+
+The `podxt device-locker` group commands are `drop-device-group` for swaps, `drop-device-reorder` for insertion at an edge, `drop-device-copy`, `drop-browser-tones`, `drop-browser-banks` and `get-browser-tones`. `get-bank` saves a bank as a collection. Audition with `audition-file` or `audition-browser`. `replace-bundle` stages the whole image and auditions the explicitly named playing channel. These auditions require `--yes --confirm` and use the closed edit-buffer send path. Use `apply-setup-file` or `apply-setup-browser` for a working-tone setup transfer through the separately closed targeted send path.
+
 Variax session selectors use zero-based positions. A Get or Send without a slot copies the bank's model entries. `variax library select-folder BANK` also supports empty folders. `variax library convert FILE --confirm` writes an unlocked copy of the active fixed bundle. Use `variax extract BANK SLOT FILE` for a single manually named model.
 
 In Session, open two libraries with separate `open variax FILE` commands.

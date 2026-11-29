@@ -26,3 +26,31 @@ pub fn parse_channel(text: &str) -> Result<podxt::Location, String> {
     podxt::Location::new(podxt::BankKind::Tones, index)
         .ok_or_else(|| "Type a channel such as 1A or 32D.".into())
 }
+
+/// Pair stationary destination rows with dragged objects, whose positions may
+/// change when an earlier pair overlaps a later source.
+pub(crate) fn swap_librarian_rows<P: Copy + Eq, E>(
+    selection: &[P],
+    target: P,
+    destinations: impl IntoIterator<Item = P>,
+    mut swap: impl FnMut(P, P) -> Result<(), E>,
+) -> Result<(), E> {
+    let mut positions = selection.to_vec();
+    let mut failure = None;
+    for (index, destination) in destinations.into_iter().take(selection.len()).enumerate() {
+        let source = positions[index];
+        if selection[index] == target || source == destination {
+            continue;
+        }
+        if let Err(error) = swap(source, destination) {
+            failure.get_or_insert(error);
+            continue;
+        }
+        for position in &mut positions[index + 1..] {
+            if *position == destination {
+                *position = source;
+            }
+        }
+    }
+    failure.map_or(Ok(()), Err)
+}

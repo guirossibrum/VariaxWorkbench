@@ -2380,6 +2380,10 @@ impl LivePanel {
         ctx.request_repaint();
     }
 
+    pub(super) fn finish_bundle_audition(&mut self, result: Result<(), String>) {
+        self.locker.finish_bundle_audition(result);
+    }
+
     pub(super) fn show_locker(
         &mut self,
         ui: &mut egui::Ui,

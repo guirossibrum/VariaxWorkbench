@@ -1,4 +1,5 @@
 use super::*;
+use crate::families::podxt::swap_librarian_rows;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
@@ -64,15 +65,66 @@ impl PodBundleLibrary {
         if from == to {
             return Ok(());
         }
-        let mut order: Vec<_> = self.banks.iter().map(bank_span).collect();
+        let mut order: Vec<_> = (0..self.bank_count()).collect();
         let moving = order.remove(from);
         order.insert(to, moving);
+        self.apply_bank_order(&order)
+    }
+
+    /// Insert selected folders at a boundary in the original tree.
+    pub fn move_selected_folders(
+        &mut self,
+        selection: &[usize],
+        boundary: usize,
+    ) -> Result<(), ToneError> {
+        if boundary > self.bank_count() {
+            return Err(ToneError::format("Folder boundary is outside the library."));
+        }
+        let selected: std::collections::BTreeSet<_> = selection.iter().copied().collect();
+        for &folder in &selected {
+            self.folder(folder)?;
+        }
+        let mut order: Vec<_> = (0..self.bank_count())
+            .filter(|folder| !selected.contains(folder))
+            .collect();
+        let index = boundary - selected.range(..boundary).count();
+        order.splice(index..index, selected);
+        self.apply_bank_order(&order)
+    }
+
+    /// Drop banks on a bank row, pairing the selection with successive rows.
+    pub fn swap_selected_folders(
+        &mut self,
+        selection: &[usize],
+        target: usize,
+    ) -> Result<(), ToneError> {
+        self.folder(target)?;
+        let mut order: Vec<_> = (0..self.bank_count()).collect();
+        let result = swap_librarian_rows(
+            selection,
+            target,
+            target..order.len(),
+            |source, destination| {
+                self.folder(source)?;
+                self.folder(destination)?;
+                order.swap(source, destination);
+                Ok(())
+            },
+        );
+        self.apply_bank_order(&order)?;
+        result
+    }
+
+    fn apply_bank_order(&mut self, order: &[usize]) -> Result<(), ToneError> {
+        if order.iter().copied().eq(0..self.bank_count()) {
+            return Ok(());
+        }
         let mut bytes = Vec::with_capacity(self.bytes.len());
         let mut offset = 0;
-        for (bank, source) in self.banks.iter().zip(order) {
+        for (bank, &source) in self.banks.iter().zip(order) {
             let destination = bank_span(bank);
             bytes.extend_from_slice(&self.bytes[offset..destination.start]);
-            bytes.extend_from_slice(&self.bytes[source]);
+            bytes.extend_from_slice(&self.bytes[bank_span(&self.banks[source])]);
             offset = destination.end;
         }
         bytes.extend_from_slice(&self.bytes[offset..]);
@@ -146,20 +198,60 @@ impl PodBundleLibrary {
         selection: &[(usize, usize)],
         target: usize,
     ) -> Result<(), ToneError> {
-        self.folder(target)?;
+        let end = self.folder(target)?.entry_ranges.len();
+        self.insert_selected_tones(selection, target, end)
+    }
+
+    pub fn insert_selected_tones(
+        &mut self,
+        selection: &[(usize, usize)],
+        target: usize,
+        boundary: usize,
+    ) -> Result<(), ToneError> {
+        let count = self
+            .preset_count(target)
+            .ok_or_else(|| ToneError::format("Bank is outside the library."))?;
+        if boundary > count {
+            return Err(ToneError::format("Tone boundary is outside the folder."));
+        }
         let positions: std::collections::BTreeSet<_> = selection.iter().copied().collect();
+        if !self.membership_editable(target) {
+            let mut order: Vec<_> = (0..count)
+                .filter(|&slot| !positions.contains(&(target, slot)))
+                .collect();
+            for &(bank, slot) in &positions {
+                if bank != target || slot >= count {
+                    return Err(ToneError::format(
+                        "Reorder entries within the same fixed bank.",
+                    ));
+                }
+            }
+            let start = boundary - positions.range((target, 0)..(target, boundary)).count();
+            order.splice(start..start, positions.into_iter().map(|(_, slot)| slot));
+            let mut next = self.clone();
+            for (destination, source) in order.into_iter().enumerate() {
+                if destination != source {
+                    let tone = self.tone(target, source)?;
+                    if tone.container() == ContainerKind::L6as {
+                        return Err(ToneError::format("Amp setups cannot be reordered."));
+                    }
+                    next.copy_tone_to(target, destination, &tone)?;
+                }
+            }
+            *self = next;
+            return Ok(());
+        }
         let tones = positions
             .iter()
-            .map(|&(bank, slot)| {
-                self.folder(bank)?;
-                self.tone(bank, slot)
-            })
+            .map(|&(bank, slot)| self.tone(bank, slot))
             .collect::<Result<Vec<_>, _>>()?;
+        let start = boundary - positions.range((target, 0)..(target, boundary)).count();
         let mut next = self.clone();
         for (bank, slot) in positions.into_iter().rev() {
-            next.delete_collection_tone(bank, slot)?;
+            if self.membership_editable(bank) {
+                next.delete_collection_tone(bank, slot)?;
+            }
         }
-        let start = next.preset_count(target).expect("validated folder");
         for (slot, tone) in (start..).zip(&tones) {
             next.insert_tone(target, slot, tone)?;
         }
@@ -175,11 +267,19 @@ impl PodBundleLibrary {
         self.tone(target.0, target.1)?;
         let mut next = self.clone();
         let count = self.preset_count(target.0).expect("validated bank");
-        for (&source, slot) in selection.iter().zip(target.1..count) {
-            next.swap_library_tones(source, (target.0, slot))?;
-        }
+        let destinations = (target.1..count).map(|slot| (target.0, slot));
+        let result = swap_librarian_rows(selection, target, destinations, |source, destination| {
+            if !self.membership_editable(target.0)
+                && next.tone(source.0, source.1)?.container() == ContainerKind::L6as
+            {
+                return Err(ToneError::format(
+                    "Amp setups cannot be swapped in a fixed bank.",
+                ));
+            }
+            next.swap_library_tones(source, destination)
+        });
         *self = next;
-        Ok(())
+        result
     }
 
     pub fn rename_library_tone(
@@ -270,6 +370,80 @@ impl PodBundleLibrary {
             for slot in 0..source_bank.entry_ranges.len() {
                 next.copy_tone_to(target, slot, &source.tone(bank, slot)?)?;
             }
+        }
+        *self = next;
+        Ok(())
+    }
+
+    /// Copy a group onto consecutive rows or insert it at an editable edge.
+    pub fn drop_external_tones(
+        &mut self,
+        bank: usize,
+        start: usize,
+        replace: bool,
+        tones: &[PodTone],
+    ) -> Result<(), ToneError> {
+        let count = self
+            .preset_count(bank)
+            .ok_or_else(|| ToneError::format("Bank is outside the library."))?;
+        if start > count || replace && start == count {
+            return Err(ToneError::format("Tone position is outside the bank."));
+        }
+        let mut next = self.clone();
+        for (position, tone) in (start..).zip(tones) {
+            if replace && position < count {
+                next.copy_tone_to(bank, position, tone)?;
+            } else if self.membership_editable(bank) {
+                next.insert_tone(bank, position, tone)?;
+            } else if !replace {
+                return Err(ToneError::format("Cannot insert into a fixed bank."));
+            } else {
+                break;
+            }
+        }
+        *self = next;
+        Ok(())
+    }
+
+    pub fn drop_external_banks(
+        &mut self,
+        start: usize,
+        replace: bool,
+        source: &Self,
+        banks: &[usize],
+    ) -> Result<(), ToneError> {
+        let count = self.bank_count();
+        if start > count || replace && start == count {
+            return Err(ToneError::format("Bank position is outside the library."));
+        }
+        let mut next = self.clone();
+        for (position, &bank) in (start..).zip(banks) {
+            if !self.collection {
+                if !replace {
+                    return Err(ToneError::format("Cannot insert into a fixed bundle."));
+                }
+                if position == count {
+                    break;
+                }
+                next.copy_bank_from(Some(position), source, bank)?;
+                continue;
+            }
+            let source_bank = source
+                .banks
+                .get(bank)
+                .ok_or_else(|| ToneError::format("Bank is outside the source library."))?;
+            let mut folder = source.bytes[bank_span(source_bank)].to_vec();
+            folder[8..12].copy_from_slice(b"FLDR");
+            let span = if let Some(target) = next.banks.get(position) {
+                next.folder(position)?;
+                let span = bank_span(target);
+                span.start..if replace { span.end } else { span.start }
+            } else {
+                next.bytes.len()..next.bytes.len()
+            };
+            let mut bytes = next.bytes.clone();
+            bytes.splice(span, folder);
+            next.apply_librarian_edit(bytes)?;
         }
         *self = next;
         Ok(())
@@ -378,6 +552,64 @@ pub fn save_selected_podxt_tones(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grouped_folders_swap_or_insert_in_tree_order_and_copy_without_mutating_source() {
+        let mut collection = pod_bundle_from_tones(
+            false,
+            &[("A", vec![]), ("B", vec![]), ("C", vec![]), ("D", vec![])],
+        )
+        .unwrap();
+        let source = collection.clone();
+        let original = source.as_bytes().to_vec();
+        collection.swap_selected_folders(&[0, 1], 2).unwrap();
+        let names = |library: &PodBundleLibrary| {
+            (0..library.bank_count())
+                .map(|bank| library.bank_name(bank).unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&collection), ["C", "D", "A", "B"]);
+        collection.move_selected_folders(&[1, 3], 0).unwrap();
+        assert_eq!(names(&collection), ["D", "B", "C", "A"]);
+        collection
+            .drop_external_banks(2, true, &source, &[0, 1])
+            .unwrap();
+        assert_eq!(names(&collection), ["D", "B", "A", "B"]);
+        collection
+            .drop_external_banks(4, false, &source, &[2, 3])
+            .unwrap();
+        assert_eq!(names(&collection), ["D", "B", "A", "B", "C", "D"]);
+        assert_eq!(
+            PodBundleLibrary::parse(collection.as_bytes().to_vec())
+                .unwrap()
+                .bank_count(),
+            6
+        );
+        assert_eq!(source.as_bytes(), original);
+    }
+
+    #[test]
+    fn grouped_tone_drop_supports_fixed_reorder_and_truncates_copy_at_the_boundary() {
+        let tones =
+            ["One", "Two", "Three", "Four"].map(|name| PodTone::new_podxt_tone(name).unwrap());
+        let mut bundle = crate::pod_preset::new_podxt_bundle(true).unwrap();
+        for (slot, tone) in (124..128).zip(&tones) {
+            bundle.copy_tone_to(0, slot, tone).unwrap();
+        }
+        let names = |bundle: &PodBundleLibrary| {
+            (124..128)
+                .map(|slot| bundle.tone(0, slot).unwrap().name().to_owned())
+                .collect::<Vec<_>>()
+        };
+        bundle
+            .insert_selected_tones(&[(0, 124), (0, 126)], 0, 128)
+            .unwrap();
+        assert_eq!(names(&bundle), ["Two", "Four", "One", "Three"]);
+        bundle
+            .drop_external_tones(0, 127, true, &tones[..2])
+            .unwrap();
+        assert_eq!(names(&bundle), ["Two", "Four", "One", "One"]);
+    }
 
     #[test]
     fn collection_browsing_preserves_native_forms_and_selected_source_bytes() {

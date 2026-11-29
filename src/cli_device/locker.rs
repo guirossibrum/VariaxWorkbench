@@ -36,8 +36,23 @@ pub const HELP: &str = "PODxt Tone Locker in an editor session (podxt device-loc
   stage-editor SLOT                        Stage the active editor tone
   stage-clipboard SLOT                     Stage a copied device tone
   drop-file PATH SLOT                      Stage a tone file at a destination
-  drop-device SOURCE DESTINATION           Stage a copy between slots
+  drop-device SOURCE DESTINATION           Stage a swap between slots
+  drop-device-group DESTINATION SOURCE...  Swap with successive destination slots
+  drop-device-reorder before|after DESTINATION SOURCE...
+  drop-device-copy DESTINATION SOURCE...   Copy into successive destination slots
+  drop-browser-tones PATH SLOT BANK:TONE...
+  drop-browser-banks PATH BANK SOURCE_BANK...
+                                           Stage a grouped browser drop
+  get-browser-tones INPUT OUTPUT BANK:TONE copy|insert SLOT...
+                                           Copy a group into a new library file
+  get-bank BANK OUTPUT                     Save a bank as a collection
+  audition-file PATH --yes --confirm [--unit ID]
+  audition-browser PATH BANK:TONE --yes --confirm [--unit ID]
+  apply-setup-file PATH --yes --confirm [--unit ID] [--packs MASK]
+  apply-setup-browser PATH BANK:TONE --yes --confirm [--unit ID] [--packs MASK]
   stage-bundle PATH --confirm              Stage every slot from a fixed L6BA
+  replace-bundle PATH PLAYING --yes --confirm [--unit ID]
+                                           Stage the bundle and audition its playing tone
   send-file PATH SLOT                      Stage a selected tone file
   send-browser PATH BANK[:TONE] SLOT|BANK  Stage a browser tone or fixed bank
   get-browser SLOT|BANK INPUT OUTPUT [BANK[:TONE]] --confirm
@@ -208,6 +223,16 @@ impl Locker {
         {
             return self.apply_locker_setup(args, editor, trace);
         }
+        if let [command, args @ ..] = args
+            && matches!(command.as_str(), "apply-setup-file" | "apply-setup-browser")
+        {
+            return self.apply_locker_file_setup(
+                command == "apply-setup-browser",
+                args,
+                editor,
+                trace,
+            );
+        }
         if let Some((command, args)) = args.split_first()
             && let Some(action) = patch_transfer::action(command)
         {
@@ -270,6 +295,147 @@ impl Locker {
                 })();
                 trace.podxt_drop(direction, INPUT, outcome(&result));
                 return result.map(Output::Text);
+            }
+            [cmd, target, sources @ ..] if cmd == "drop-device-group" && !sources.is_empty() => {
+                let direction = PodxtDropDirection::DeviceToDevice;
+                trace.podxt_drop(direction, INPUT, Disposition::Accepted);
+                let result = (|| {
+                    self.idle()?;
+                    let target = self.slot(target)?;
+                    let mut sources = sources
+                        .iter()
+                        .map(|slot| self.slot(slot))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    sources.sort_by_key(|slot| slot.address());
+                    sources.dedup();
+                    self.staging.swap_group(&sources, target, &self.library)
+                })();
+                trace.podxt_drop(direction, INPUT, outcome(&result));
+                return result.map(|()| Output::Text("Changes staged for Sync.\n".into()));
+            }
+            [cmd, args @ ..]
+                if matches!(cmd.as_str(), "drop-device-copy" | "drop-device-reorder") =>
+            {
+                let (edge, target, sources) = match (cmd.as_str(), args) {
+                    ("drop-device-copy", [target, sources @ ..]) if !sources.is_empty() => {
+                        (None, target, sources)
+                    }
+                    ("drop-device-reorder", [edge, target, sources @ ..])
+                        if !sources.is_empty() && matches!(edge.as_str(), "before" | "after") =>
+                    {
+                        (Some(edge.as_str()), target, sources)
+                    }
+                    _ => return Err(HELP.into()),
+                };
+                let direction = PodxtDropDirection::DeviceToDevice;
+                trace.podxt_drop(direction, INPUT, Disposition::Accepted);
+                let result = (|| {
+                    self.idle()?;
+                    let target = self.slot(target)?;
+                    let mut sources = sources
+                        .iter()
+                        .map(|slot| self.slot(slot))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    sources.sort_by_key(|slot| slot.address());
+                    sources.dedup();
+                    if let Some(edge) = edge {
+                        self.staging
+                            .reorder_group(&sources, target, edge == "after", &self.library)
+                    } else {
+                        let tones = sources
+                            .iter()
+                            .map(|&slot| self.tone(slot))
+                            .collect::<Result<Vec<_>, _>>()?;
+                        self.staging.drop_tones(&tones, target, &self.library)
+                    }
+                })();
+                trace.podxt_drop(direction, INPUT, outcome(&result));
+                return result.map(|()| Output::Text("Changes staged for Sync.\n".into()));
+            }
+            [cmd, path, target, sources @ ..]
+                if matches!(cmd.as_str(), "drop-browser-tones" | "drop-browser-banks")
+                    && !sources.is_empty() =>
+            {
+                return logged(trace, PodxtAction::SendDeviceSelectionFromBrowser, || {
+                    self.idle()?;
+                    let bundle = bundle_file(path)?;
+                    if cmd == "drop-browser-tones" {
+                        let tones = sources
+                            .iter()
+                            .map(|source| {
+                                let (bank, slot) = browser_item(source)?;
+                                bundle
+                                    .tone(bank, slot.ok_or("Use BANK:TONE.")?)
+                                    .map_err(|error| error.detail())
+                            })
+                            .collect::<Result<Vec<_>, String>>()?;
+                        let slot = self.slot(target)?;
+                        self.staging.drop_tones(&tones, slot, &self.library)?;
+                    } else {
+                        let banks = sources
+                            .iter()
+                            .map(|source| {
+                                let (bank, slot) = browser_item(source)?;
+                                if slot.is_some() {
+                                    return Err("Use a bank number.".into());
+                                }
+                                Ok(bank)
+                            })
+                            .collect::<Result<Vec<_>, String>>()?;
+                        self.staging.drop_banks(
+                            &bundle,
+                            &banks,
+                            locker_bank(target)?,
+                            &self.library,
+                        )?;
+                    }
+                    Ok(Output::Text("Changes staged for Sync.\n".into()))
+                });
+            }
+            [cmd, input, output, target, mode, sources @ ..]
+                if cmd == "get-browser-tones"
+                    && !sources.is_empty()
+                    && matches!(mode.as_str(), "copy" | "insert") =>
+            {
+                return logged(trace, PodxtAction::GetDeviceSelectionToBrowser, || {
+                    let mut bundle = bundle_file(input)?;
+                    let (bank, slot) = browser_item(target)?;
+                    let tones = sources
+                        .iter()
+                        .map(|slot| self.tone(self.slot(slot)?))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    bundle
+                        .drop_external_tones(
+                            bank,
+                            slot.ok_or("Use BANK:TONE.")?,
+                            mode == "copy",
+                            &tones,
+                        )
+                        .and_then(|()| bundle.save_copy(Path::new(output)))
+                        .map_err(|error| error.detail())?;
+                    Ok(Output::Text("Saved a new library file.\n".into()))
+                });
+            }
+            [cmd, bank, output] if cmd == "get-bank" => {
+                let direction = PodxtDropDirection::DeviceToFiles;
+                trace.podxt_drop(direction, INPUT, Disposition::Accepted);
+                let result = (|| {
+                    let bank = locker_bank(bank)?;
+                    let tones = Slot::all(&[bank])
+                        .map(|slot| self.tone(slot))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    crate::pod_preset::pod_bundle_from_tones(false, &[(bank.name(), tones)])
+                        .and_then(|bundle| bundle.save_copy(Path::new(output)))
+                        .map_err(|error| error.detail())
+                })();
+                trace.podxt_drop(direction, INPUT, outcome(&result));
+                return result.map(|()| Output::Text("Saved a bank collection.\n".into()));
+            }
+            [cmd, args @ ..] if matches!(cmd.as_str(), "audition-file" | "audition-browser") => {
+                return self.audition_locker_tone(cmd == "audition-browser", args, trace);
+            }
+            [cmd, path, playing, flags @ ..] if cmd == "replace-bundle" => {
+                return self.audition_bundle(path, playing, flags, trace);
             }
             [cmd, labels @ ..] if cmd == "read" => {
                 self.idle()?;

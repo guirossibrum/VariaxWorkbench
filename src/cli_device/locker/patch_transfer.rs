@@ -44,17 +44,156 @@ pub(super) fn action(command: &str) -> Option<Action> {
     })
 }
 
+fn locker_tone_source(path: &str, entry: Option<&str>) -> Result<PodTone, String> {
+    if let Some(entry) = entry {
+        let (bank, slot) = browser_item(entry)?;
+        bundle_file(path)?
+            .tone(bank, slot.ok_or("Use BANK:TONE.")?)
+            .map_err(|error| error.detail())
+    } else {
+        file_tone(path)
+    }
+}
+
 impl Locker {
+    pub(super) fn audition_locker_tone(
+        &mut self,
+        browser: bool,
+        args: &[String],
+        trace: &Operation,
+    ) -> Result<Output, String> {
+        let action = PodxtAction::AuditionConnectedLockerTone;
+        if args == ["--cancel"] {
+            trace.podxt_command(action, INPUT, Disposition::Cancelled);
+            return Ok(Output::Text("Audition cancelled.\n".into()));
+        }
+        let (path, entry, flags) = match (browser, args) {
+            (true, [path, entry, flags @ ..]) => (path, Some(entry.as_str()), flags),
+            (false, [path, flags @ ..]) => (path, None, flags),
+            _ => return Err(super::HELP.into()),
+        };
+        let unit = consent(flags)?;
+        self.idle()?;
+        if let Err(error) = podxt_edit_buffer::send_admission() {
+            trace.podxt_command(action, INPUT, Disposition::Blocked);
+            return Err(error.into());
+        }
+        logged(trace, action, || {
+            let tone = locker_tone_source(path, entry)?;
+            if tone.container() != crate::pod_preset::ContainerKind::L6pa {
+                return Err(
+                    "Use apply-setup-file or apply-setup-browser to audition a setup.".into(),
+                );
+            }
+            let payload = podxt_edit_buffer::encode(&tone)?;
+            self.audition_buffer(&payload, unit, trace)?;
+            Ok(Output::Text(
+                "Sent the tone to the PODxt working buffer.\n".into(),
+            ))
+        })
+    }
+
+    pub(super) fn audition_bundle(
+        &mut self,
+        path: &str,
+        playing: &str,
+        flags: &[String],
+        trace: &Operation,
+    ) -> Result<Output, String> {
+        self.idle()?;
+        let unit = consent(flags)?;
+        let playing = crate::families::podxt::parse_channel(playing)?;
+        logged(trace, PodxtAction::StageDeviceBundle, || {
+            self.staging.slots = stage_bundle(&bundle_file(path)?, &self.library)?;
+            Ok(())
+        })?;
+        let action = PodxtAction::AuditionConnectedLockerTone;
+        if let Err(error) = podxt_edit_buffer::send_admission() {
+            trace.podxt_command(action, INPUT, Disposition::Blocked);
+            return Err(format!("Bundle staged. Working-buffer audition: {error}"));
+        }
+        let payload = self.staging.payload(playing, &self.library)?;
+        logged(trace, action, || {
+            self.audition_buffer(&payload, unit, trace)?;
+            Ok(Output::Text(
+                "Bundle staged and its playing tone sent to the working buffer.\n".into(),
+            ))
+        })
+    }
+
+    #[cfg(all(
+        not(test),
+        feature = "usb",
+        any(target_os = "linux", target_os = "macos")
+    ))]
+    fn audition_buffer(
+        &mut self,
+        payload: &TonePayload,
+        unit: Option<&str>,
+        trace: &Operation,
+    ) -> Result<(), String> {
+        if let Some(reason) = self.device_blocker() {
+            return Err(reason.into());
+        }
+        self.transfer_on(unit, trace, &podxt_edit_buffer::Policy, |session| {
+            podxt_edit_buffer::Exchange::Send(payload)
+                .run(session, || Native.stopping(), &mut false)
+                .map(|_| ())
+        })
+    }
+
+    #[cfg(any(
+        test,
+        not(all(feature = "usb", any(target_os = "linux", target_os = "macos")))
+    ))]
+    fn audition_buffer(
+        &mut self,
+        _: &TonePayload,
+        _: Option<&str>,
+        _: &Operation,
+    ) -> Result<(), String> {
+        Err("PODxt audition requires a supported USB route.".into())
+    }
+
     pub(super) fn apply_locker_setup(
         &mut self,
         args: &[String],
         current: impl FnOnce() -> Result<PodTone, String>,
         trace: &Operation,
     ) -> Result<Output, String> {
-        let action = PodxtAction::ApplyLockerSetup;
         let [label, flags @ ..] = args else {
             return Err(HELP.into());
         };
+        let slot = self.slot(label)?;
+        if slot.kind() == BankKind::Tones {
+            return Err("Choose an Amp Setup or FX Setup slot.".into());
+        }
+        self.apply_setup_source(flags, current, |locker| locker.tone(slot), trace)
+    }
+
+    pub(super) fn apply_locker_file_setup(
+        &mut self,
+        browser: bool,
+        args: &[String],
+        current: impl FnOnce() -> Result<PodTone, String>,
+        trace: &Operation,
+    ) -> Result<Output, String> {
+        let (path, entry, flags) = match (browser, args) {
+            (true, [path, entry, flags @ ..]) => (path, Some(entry.as_str()), flags),
+            (false, [path, flags @ ..]) => (path, None, flags),
+            _ => return Err(super::HELP.into()),
+        };
+        self.apply_setup_source(flags, current, |_| locker_tone_source(path, entry), trace)
+    }
+
+    fn apply_setup_source(
+        &mut self,
+        flags: &[String],
+        current: impl FnOnce() -> Result<PodTone, String>,
+        source: impl FnOnce(&Self) -> Result<PodTone, String>,
+        trace: &Operation,
+    ) -> Result<Output, String> {
+        let action = PodxtAction::ApplyLockerSetup;
         let (flags, packs) = match flags {
             [flags @ .., key, mask] if key == "--packs" => {
                 let mask = match mask.strip_prefix("0x") {
@@ -70,10 +209,6 @@ impl Locker {
         };
         let unit = consent(flags)?;
         self.idle()?;
-        let slot = self.slot(label)?;
-        if slot.kind() == BankKind::Tones {
-            return Err("Choose an Amp Setup or FX Setup slot.".into());
-        }
         if let Err(error) = transfer::buffer_admission() {
             trace.podxt_command(action, INPUT, Disposition::Blocked);
             return Err(error);
@@ -81,7 +216,7 @@ impl Locker {
         trace.podxt_command(action, INPUT, Disposition::Accepted);
         let result = (|| {
             self.check_transfer_attachment()?;
-            let plan = transfer::apply_librarian_setup(&current()?, self.tone(slot)?, packs)?;
+            let plan = transfer::apply_librarian_setup(&current()?, source(self)?, packs)?;
             if !plan.unavailable_models.is_empty() {
                 trace.podxt_command(
                     PodxtAction::ContinueLockerSetupModels,
@@ -366,6 +501,31 @@ impl Locker {
 mod tests {
     use super::*;
     use crate::{pod_preset::PodTone, session_log::Endpoint};
+
+    #[test]
+    fn locker_connected_audition_requires_confirmation_and_stops_at_the_send_switch() {
+        let trace = Operation::begin(Endpoint::Podxt);
+        let mut locker = Locker::default();
+        let args = |words: &[&str]| {
+            words
+                .iter()
+                .map(|word| (*word).to_owned())
+                .collect::<Vec<_>>()
+        };
+        let blocked = locker.audition_locker_tone(
+            false,
+            &args(&["missing.l6t", "--yes", "--confirm"]),
+            &trace,
+        );
+        assert!(matches!(blocked, Err(error) if error == podxt_edit_buffer::SEND_LOCK_REASON));
+        assert!(
+            locker
+                .audition_locker_tone(true, &args(&["missing.l6c", "1:1", "--yes"]), &trace)
+                .is_err()
+        );
+        assert!(locker.attachment.is_none());
+        assert!(!locker.dirty());
+    }
 
     #[test]
     fn cli_setup_apply_checks_consent_type_and_shared_switch_before_touching_the_tone() {

@@ -413,3 +413,64 @@ fn pointer_events(pos: egui::Pos2, pressed: bool) -> Vec<egui::Event> {
         },
     ]
 }
+
+#[test]
+fn library_browsers_open_independently_and_detach_from_the_locker() {
+    let folder = tempfile::tempdir().unwrap();
+    let make_file = |name: &str| {
+        let file = folder.path().join(name);
+        pod_preset::new_empty_podxt_collection()
+            .unwrap()
+            .save_copy(&file)
+            .unwrap();
+        file
+    };
+    let first = make_file("First.l6c");
+    let second = make_file("Second.l6c");
+    let ctx = egui::Context::default();
+    let mut app = Workbench::new(
+        &ctx,
+        EditorDefaults {
+            artwork: PathBuf::new(),
+            preferences: None,
+            startup_panel: None,
+        },
+    );
+    app.theme_polled = Instant::now();
+    #[cfg(feature = "usb")]
+    {
+        app.detection = None;
+    }
+    app.new_tab(&super::super::FAMILY);
+    let editor = app.podxt_mut();
+    editor.table_view_in_test = true;
+    editor.locker.set_visible(true);
+    let open = |path, files: &mut FileBrowser| {
+        files.open_library(
+            Some(path),
+            diagnostics::CommandLog::begin(&ctx, PodxtAction::OpenLibraryBrowser),
+        );
+    };
+    open(first.clone(), &mut editor.locker.files);
+    open(second, &mut editor.locker.files);
+    open(first, &mut editor.locker.files);
+    assert_eq!(editor.locker.files.browsers().count(), 2);
+    assert_eq!(editor.locker.files.detached.len(), 1);
+    let headless = HeadlessLocker::new(&ctx);
+    for _ in 0..3 {
+        headless.render(&ctx, &mut app, vec![]);
+    }
+    assert!(headless.labels().iter().any(|label| label == "First.l6c"));
+    assert!(headless.labels().iter().any(|label| label == "Second.l6c"));
+    headless.click(&ctx, &mut app, true, "Move To Window");
+    assert!(app.podxt().locker.files.browser.is_none());
+    assert_eq!(app.podxt().locker.files.detached.len(), 2);
+    app.podxt_mut().locker.set_visible(false);
+    for _ in 0..2 {
+        headless.render(&ctx, &mut app, vec![]);
+    }
+    let root = headless.render(&ctx, &mut app, vec![]);
+    let labels = visible_text(&root);
+    assert!(labels.iter().any(|(label, _)| label == "First.l6c"));
+    assert!(labels.iter().any(|(label, _)| label == "Second.l6c"));
+}

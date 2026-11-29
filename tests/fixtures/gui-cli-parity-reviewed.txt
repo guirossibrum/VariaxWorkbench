@@ -69,23 +69,24 @@ src/families/podxt/editor/live_panel/edit/diagnostics.rs RecallLog::queued butto
 src/families/podxt/editor/live_panel/edit/diagnostics.rs RecallLog::requested button
 src/families/podxt/editor/live_panel/locker.rs Locker::confirm_bundle button*2 click_input*2 should_close
 src/families/podxt/editor/live_panel/locker.rs Locker::confirm_bundle_sync button*2 click_input should_close
-src/families/podxt/editor/live_panel/locker.rs Locker::device_tree Sense::click_and_drag button click_input context_menu dnd_release_payload dnd_set_drag_payload selectable_label
+src/families/podxt/editor/live_panel/locker.rs Locker::device_tree Sense::click_and_drag*2 button click_input context_menu dnd_set_drag_payload*2 drag_started*2 selectable_label
 src/families/podxt/editor/live_panel/locker.rs Locker::selection Button::new*3 button*6 changed text_edit_singleline
 src/families/podxt/editor/live_panel/locker.rs Locker::sync Button::new*7 button*2 changed checkbox should_close*2
 src/families/podxt/editor/live_panel/locker.rs Locker::toolbar Button::new*3
 src/families/podxt/editor/live_panel/locker.rs Locker::transfers button*4
 src/families/podxt/editor/live_panel/store.rs StorePanel::show Button::new*2 ComboBox::from_label*2 button changed click_input*4 clicked collapsing selectable_value*2 text_edit_singleline
-src/families/podxt/editor/locker.rs FileBrowser::show Sense::click_and_drag button*8 click_input*2 clicked dnd_release_payload dnd_set_drag_payload selectable_label
+src/families/podxt/editor/locker.rs FileBrowser::show Button::new Sense::click_and_drag button*10 click_input*2 clicked dnd_release_payload dnd_set_drag_payload selectable_label
 src/families/podxt/editor/locker.rs LockerWindow::finish_drag any_released
 src/families/podxt/editor/locker.rs LockerWindow::saved_library button click_input selectable_label
 src/families/podxt/editor/locker.rs LockerWindow::show button click_input close_requested consume_key key_pressed*2 open(&mut) primary_clicked
 src/families/podxt/editor/locker.rs LockerWindow::toolbar button
 src/families/podxt/editor/locker.rs bank_group CollapsingHeader::new
 src/families/podxt/editor/locker.rs read_library_button Button::new
+src/families/podxt/editor/locker.rs release_payload dnd_release_payload
 src/families/podxt/editor/locker/browser.rs Browser::actions button*10 changed text_edit_singleline
 src/families/podxt/editor/locker/browser.rs Browser::confirmation button*3 click_input*3 should_close
-src/families/podxt/editor/locker/browser.rs Browser::show open(&mut)
-src/families/podxt/editor/locker/browser.rs Browser::tree Sense::click_and_drag dnd_release_payload dnd_set_drag_payload drag_started selectable_label
+src/families/podxt/editor/locker/browser.rs Browser::show button*2 click_input open(&mut)
+src/families/podxt/editor/locker/browser.rs Browser::tree Button::selectable Sense::click_and_drag consume_key*2 dnd_set_drag_payload drag_started
 src/families/podxt/editor/locker/selected_export.rs FileBrowser::show_selected_export Button::new button*4 click_input*5 should_close*2
 src/families/podxt/editor/mod.rs PodxtEditor::model_enable_menu changed checkbox
 src/families/podxt/editor/mod.rs PodxtEditor::pod_amp_quit_dialog button*3

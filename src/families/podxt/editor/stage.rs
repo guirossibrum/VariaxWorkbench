@@ -165,7 +165,9 @@ enum StageSource {
     HistoricalCopy(Location),
 }
 
-struct StageDocument {
+pub(super) struct StageDocument {
+    #[cfg(feature = "usb")]
+    audition: bool,
     library: Library,
     bundle: Option<pod_preset::PodBundleLibrary>,
     source: StageSource,
@@ -180,6 +182,8 @@ impl StageDocument {
     ) -> Result<Self, pod_preset::ToneError> {
         let (library, bundle) = pod_preset::parse_podxt_draft(bytes)?;
         Ok(Self {
+            #[cfg(feature = "usb")]
+            audition: false,
             library,
             bundle,
             source,
@@ -406,12 +410,38 @@ impl PodxtEditor {
                 (StageSource::DeviceCopy(slot), tone.into_bytes(), None, log)
             }
             #[cfg(feature = "usb")]
+            locker::Document::BundleAudition(payload, log) => {
+                self.send_locker_bundle_audition(ctx, payload, log);
+                return;
+            }
+            #[cfg(feature = "usb")]
             locker::Document::ApplySetup { tone, log, .. } => {
                 self.apply_locker_setup(ctx, tone, log);
                 return;
             }
         };
-        self.request_stage_document_logged(bytes, source, path, Some(log));
+        #[cfg(feature = "usb")]
+        if self.live.connected()
+            && matches!(
+                log.action,
+                PodxtAction::AuditionLockerFile
+                    | PodxtAction::PreviewLibraryTone
+                    | PodxtAction::OpenLockerFile
+            )
+            && let Ok(setup) = PodTone::parse(bytes.clone())
+            && setup.container() != ContainerKind::L6pa
+        {
+            self.apply_locker_setup(ctx, setup, log.child(PodxtAction::ApplyLockerSetup));
+            return;
+        }
+        self.request_stage_document_with_context(
+            bytes,
+            source,
+            path,
+            Some(log),
+            #[cfg(feature = "usb")]
+            Some(ctx),
+        );
     }
 
     fn request_stage_document(
@@ -430,6 +460,24 @@ impl PodxtEditor {
         path: Option<PathBuf>,
         log: Option<diagnostics::CommandLog>,
     ) {
+        self.request_stage_document_with_context(
+            bytes,
+            source,
+            path,
+            log,
+            #[cfg(feature = "usb")]
+            None,
+        );
+    }
+
+    fn request_stage_document_with_context(
+        &mut self,
+        bytes: Vec<u8>,
+        source: StageSource,
+        path: Option<PathBuf>,
+        log: Option<diagnostics::CommandLog>,
+        #[cfg(feature = "usb")] ctx: Option<&egui::Context>,
+    ) {
         let document = match StageDocument::parse(bytes, source, path) {
             Ok(document) => document,
             Err(error) => {
@@ -439,6 +487,34 @@ impl PodxtEditor {
                 self.pod_message = error.detail();
                 return;
             }
+        };
+        #[cfg(feature = "usb")]
+        let document = {
+            let mut document = document;
+            document.audition = ctx.is_some()
+                && self.live.connected()
+                && document.bundle.is_none()
+                && log.as_ref().is_some_and(|log| {
+                    matches!(
+                        log.action,
+                        PodxtAction::AuditionLockerFile
+                            | PodxtAction::PreviewLibraryTone
+                            | PodxtAction::OpenLockerFile
+                    )
+                });
+            if document.audition
+                && let Err(reason) = variax_workbench::podxt_edit_buffer::send_admission()
+            {
+                if let Some(log) = log {
+                    log.child(PodxtAction::AuditionConnectedLockerTone)
+                        .finish(Disposition::Blocked);
+                    log.finish(Disposition::Blocked);
+                }
+                self.pod_message = reason.into();
+                self.live.patch_error(reason.into());
+                return;
+            }
+            document
         };
         if self.pod_dirty() || self.pod_has_staged_edit() {
             if let Some(previous) = self.stage.pending_document_log.take() {
@@ -457,14 +533,51 @@ impl PodxtEditor {
                     true,
                 );
             }
-            self.adopt_stage_document(document);
-            if let Some(log) = log {
-                log.result(true);
-            }
+            self.commit_locker_document(
+                document,
+                log,
+                #[cfg(feature = "usb")]
+                ctx,
+            );
         }
     }
 
-    fn adopt_stage_document(&mut self, document: StageDocument) {
+    fn commit_locker_document(
+        &mut self,
+        document: StageDocument,
+        log: Option<diagnostics::CommandLog>,
+        #[cfg(feature = "usb")] ctx: Option<&egui::Context>,
+    ) {
+        #[cfg(feature = "usb")]
+        if document.audition {
+            let log = log.expect("logged Locker action");
+            let result = document
+                .library
+                .tone(0)
+                .ok_or_else(|| "No PODxt tone to audition.".to_string())
+                .and_then(variax_workbench::podxt_edit_buffer::encode)
+                .and_then(|payload| {
+                    self.send_locker_document(
+                        ctx.expect("Locker context"),
+                        document,
+                        payload,
+                        log.clone(),
+                    )
+                });
+            if let Err(error) = result {
+                log.result(false);
+                self.pod_message = error.clone();
+                self.live.patch_error(error);
+            }
+            return;
+        }
+        self.adopt_stage_document(document);
+        if let Some(log) = log {
+            log.result(true);
+        }
+    }
+
+    pub(super) fn adopt_stage_document(&mut self, document: StageDocument) {
         self.pod_library = document.library;
         self.pod_bundle = document.bundle;
         self.pod_document_generation = self.pod_document_generation.wrapping_add(1);
@@ -554,12 +667,18 @@ impl PodxtEditor {
                         && let Some(document) = self.stage.pending_document.take()
                     {
                         self.log_discarded_text(ctx, input.into(), true);
-                        self.adopt_stage_document(document);
-                        self.finish_document_prompt(
+                        self.record_document_choice(
                             ctx,
                             PodxtAction::SaveCopyAndOpen,
                             input.into(),
                             Disposition::Applied,
+                        );
+                        let log = self.stage.pending_document_log.take();
+                        self.commit_locker_document(
+                            document,
+                            log,
+                            #[cfg(feature = "usb")]
+                            Some(ctx),
                         );
                     }
                     let discard = ui.button("Discard and open");
@@ -573,12 +692,18 @@ impl PodxtEditor {
                             Disposition::Accepted,
                         );
                         self.log_discarded_text(ctx, input.into(), true);
-                        self.adopt_stage_document(document);
-                        self.finish_document_prompt(
+                        self.record_document_choice(
                             ctx,
                             PodxtAction::DiscardAndOpen,
                             input.into(),
                             Disposition::Applied,
+                        );
+                        let log = self.stage.pending_document_log.take();
+                        self.commit_locker_document(
+                            document,
+                            log,
+                            #[cfg(feature = "usb")]
+                            Some(ctx),
                         );
                     }
                     if let Some(input) = diagnostics::click_input(&ui.button("Cancel")) {

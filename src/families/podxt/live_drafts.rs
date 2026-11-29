@@ -1,7 +1,8 @@
 //! Shared PODxt staging and unsaved-change evidence.
 
-use crate::pod_preset::{
-    ContainerKind, PODXT_BANKS, PodBundleLibrary, PodTone, pod_bundle_from_tones,
+use crate::{
+    families::podxt::swap_librarian_rows,
+    pod_preset::{ContainerKind, PODXT_BANKS, PodBundleLibrary, PodTone, pod_bundle_from_tones},
 };
 use line6_devices::family::podxt::{
     self, BankKind, EditBuffer, EditorBuffer, LiveTarget, Location, PreparedStore, TonePayload,
@@ -251,7 +252,20 @@ impl LockerDrafts {
         bank: BankKind,
         library: &BTreeMap<u16, EditBuffer>,
     ) -> Result<(), String> {
-        if bundle.is_collection() || bundle.preset_count(source) != Some(usize::from(bank.size())) {
+        self.stage_bank_rows(bundle, source, bank, library, false)
+    }
+
+    fn stage_bank_rows(
+        &mut self,
+        bundle: &PodBundleLibrary,
+        source: usize,
+        bank: BankKind,
+        library: &BTreeMap<u16, EditBuffer>,
+        mark: bool,
+    ) -> Result<(), String> {
+        if (!mark && bundle.is_collection())
+            || bundle.preset_count(source) != Some(usize::from(bank.size()))
+        {
             return Err(format!(
                 "Select a fixed bank with {} compatible entries.",
                 bank.size()
@@ -262,7 +276,93 @@ impl LockerDrafts {
             let tone = bundle
                 .tone(source, usize::from(slot.index()))
                 .map_err(|error| error.detail())?;
-            next.revise(slot, &tone, library)?;
+            next.revise_with_mark(slot, &tone, library, mark)?;
+        }
+        *self = next;
+        Ok(())
+    }
+
+    /// Pair selected rows with successive locations in the destination bank.
+    pub fn swap_group(
+        &mut self,
+        sources: &[Location],
+        target: Location,
+        library: &BTreeMap<u16, EditBuffer>,
+    ) -> Result<(), String> {
+        let destinations = (target.index()..target.kind().size())
+            .filter_map(|index| Location::new(target.kind(), index));
+        swap_librarian_rows(sources, target, destinations, |source, destination| {
+            if source.kind() != target.kind() || source.kind() == BankKind::AmpSetups {
+                return Err("Only tones or FX setups of the same bank type can be swapped.".into());
+            }
+            let first = self.tone(source, library)?;
+            let second = self.tone(destination, library)?;
+            let mut next = self.clone();
+            next.stage_locker_patch_marked(source, &second, library)?;
+            next.stage_locker_patch_marked(destination, &first, library)?;
+            *self = next;
+            Ok(())
+        })
+    }
+
+    pub fn reorder_group(
+        &mut self,
+        sources: &[Location],
+        target: Location,
+        after: bool,
+        library: &BTreeMap<u16, EditBuffer>,
+    ) -> Result<(), String> {
+        let bank = target.kind();
+        if bank == BankKind::AmpSetups || sources.iter().any(|source| source.kind() != bank) {
+            return Err("Only tones or FX setups in the same bank can be reordered.".into());
+        }
+        let positions: std::collections::BTreeSet<_> =
+            sources.iter().map(|slot| slot.index()).collect();
+        let boundary = target.index() + u16::from(after);
+        let start = usize::from(boundary) - positions.range(..boundary).count();
+        let mut order: Vec<_> = (0..bank.size())
+            .filter(|position| !positions.contains(position))
+            .collect();
+        order.splice(start..start, positions);
+        let mut next = self.clone();
+        for (destination, source) in (0..bank.size()).zip(order) {
+            if source != destination {
+                let tone =
+                    self.tone(Location::new(bank, source).expect("bank position"), library)?;
+                let slot = Location::new(bank, destination).expect("bank position");
+                next.stage_locker_patch_marked(slot, &tone, library)?;
+            }
+        }
+        *self = next;
+        Ok(())
+    }
+
+    pub fn drop_tones(
+        &mut self,
+        tones: &[PodTone],
+        target: Location,
+        library: &BTreeMap<u16, EditBuffer>,
+    ) -> Result<(), String> {
+        let mut next = self.clone();
+        for (tone, index) in tones.iter().zip(target.index()..target.kind().size()) {
+            let slot = Location::new(target.kind(), index).expect("valid bank index");
+            next.stage_locker_patch_marked(slot, tone, library)?;
+        }
+        *self = next;
+        Ok(())
+    }
+
+    pub fn drop_banks(
+        &mut self,
+        source: &PodBundleLibrary,
+        banks: &[usize],
+        target: BankKind,
+        library: &BTreeMap<u16, EditBuffer>,
+    ) -> Result<(), String> {
+        let mut next = self.clone();
+        let targets = BankKind::ALL.into_iter().skip_while(|&bank| bank != target);
+        for (&bank, target) in banks.iter().zip(targets) {
+            next.stage_bank_rows(source, bank, target, library, true)?;
         }
         *self = next;
         Ok(())
