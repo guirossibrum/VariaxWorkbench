@@ -1,5 +1,35 @@
 # Original editor functionality for release 1.0
 
+## Release 1.0 readiness
+
+Reviewed master **f68a410f55f9669b18ba6b44580dc0ea4929e015**.
+The 32 action rows contain **18 Match**, **4 Approved deviation** and
+**10 Open**. The two additional release deliverables below are both
+**Open**, for **18 Match, 4 Approved deviation and 12 Open** across the
+review. Supporting evidence sections inherit their action-row status.
+These counts describe source and offline evidence. The owner-run checks
+and closed first-test switches still apply.
+
+| Open item | Remaining work |
+| --- | --- |
+| P01 | Decide the ineligible PODxt recall fallback order and verify it on the rig. [#386](https://github.com/guirossibrum/VariaxWorkbench/issues/386) |
+| V11 | Finish Variax direct transfer and connected audition. [#402](https://github.com/guirossibrum/VariaxWorkbench/issues/402) |
+| S01–S04 | Finish file adoption, Save/Save As, New defaults and current-patch clipboard behavior. [#401](https://github.com/guirossibrum/VariaxWorkbench/issues/401) · [#402](https://github.com/guirossibrum/VariaxWorkbench/issues/402) |
+| S05–S07 | Finish connected replacement audition, grouped transfers, browser workflows and export scope. [#402](https://github.com/guirossibrum/VariaxWorkbench/issues/402) |
+| S08 | Verify the remaining AskSave and browser-close transitions. [#401](https://github.com/guirossibrum/VariaxWorkbench/issues/401) · [#402](https://github.com/guirossibrum/VariaxWorkbench/issues/402) |
+| Help pictures | Replace the marked placeholders. [#407](https://github.com/guirossibrum/VariaxWorkbench/issues/407) |
+| Linux Flatpak | Build, verify and run the owner install/USB test. [#408](https://github.com/guirossibrum/VariaxWorkbench/issues/408) |
+
+CLI coverage is checked in the shared registry. The owner exemptions
+are on master for 13 desktop-only gestures and 37 catalogue capabilities.
+Live POD audio, the HD500X record route, HD/JTV onboarding and guitar
+audio remain tracked. [CLI coverage](cli-coverage.md) ·
+[#366](https://github.com/guirossibrum/VariaxWorkbench/issues/366) ·
+[#372](https://github.com/guirossibrum/VariaxWorkbench/issues/372)
+
+The action rows identify gated software paths and owner test cards.
+Native acceptance remains pending.
+
 Audit baseline **b7bb7ea2852e3225b6a3c566c93885217c03ddd6** (Build 691).
 References are Line 6 Edit 3.06 with PODxt Live and Variax Workbench 1.75 with
 Variax 300/600, using the local Windows Java decompilations. The shared
@@ -10,18 +40,16 @@ ordering, sound and persistence require separate owner evidence. The
 [release gate](product-vision.md#release-10-parity-gate) and
 [owner's selection flow](https://github.com/guirossibrum/VariaxWorkbench/issues/386#issuecomment-7257167070)
 govern the comparison. The [third selection trace](https://github.com/guirossibrum/VariaxWorkbench/issues/386#issuecomment-7257244277)
-supersedes the earlier interpretation of repaint. The selection rows also
-record the verified #386 merge after the baseline.
+supersedes the earlier interpretation of repaint.
 
-**Match** covers the behavior stated in the row. **Deviation** means a path
-exists and behaves differently. **Missing** means an original action or
-outcome has no equivalent in the scoped editor. A closed entry point is
-identified explicitly even when its software path exists. Differences are
-**(a)** connection/transport/driver/OS integration, **(b)** expressly approved
-behavior with its decision, and **(c)** unapproved or awaiting a parity
-decision. An older merge or hardware test plan proves its own scope only.
-Each class (c) row points to a draft in [the follow-up texts](original-parity-follow-ups.md)
-or to existing assigned work. IDs let those issues cite this snapshot.
+**Match** means the scoped behavior is supported by source or offline
+evidence. **Approved deviation** cites a specific owner decision. **Open**
+means an active functional or release-delivery item remains. A registered
+difference can coexist with an Open item stated on the same row.
+Connection, transport, drivers and OS integration may differ under #389.
+A closed first-test switch or pending native check is identified separately.
+The [original follow-up drafts](original-parity-follow-ups.md) preserve
+the baseline findings. Current tracking is below.
 
 Messages are host-side MIDI. PC means Program Change, CC means Control
 Change, PODxt commands are shown with the `03` product prefix, and Variax
@@ -67,35 +95,21 @@ display follows the send. Sound first, screen second is the reference behavior.
    `NotifyListenersOfPatchChange` → `L6Editor.OnMIDIPatchChange` →
    `SetCurrentPatch` with outgoing PC suppressed. A local unsynchronized
    destination can still be re-sent.
-3. **Rust click.** `LivePanel::recall` → `Editor::recall_with_cache` →
-   `podxt::try_cached_recall`. It opens/drains and identifies, checks globals
-   17/28 (`03 57`), sends PC, consumes MIDI during the ~400 ms load window,
-   probes 17/28 again, and then displays the destination. The eligible
-   source has live attachment-scoped save coverage. Selection offers Cancel
-   while this job runs. The fallback
-   `recall_live_channel_observed` → `recall_live_channel_checked` queries
-   global 17, `03 75` current tone, `03 73` saved source/target as needed,
-   and `03 0E` pack state, rechecks the playing tone/channel, and may ask
-   before leaving a dirty channel. `select_editor_channel` then sends PC,
-   waits/listens, and verifies the read-back before publishing. A
-   same-channel request can return without a PC. A failure after the send
-   keeps the last verified display and requires refresh.
-4. **Rust footswitch.** `Follow::start` and `podxt::follow_window` observe
-   PC, then the Follow/edit path uses `get_editor_buffer_tracking_reply`
-   to read the playing tone. Automatic draft replay is disabled by
-   `AUTOMATIC_DRAFT_REPLAY_APPROVED`.
-5. **Match for visible ordering.** Both successful baseline recall
-   paths publish after the PC. Merged #386 (`724595fa`) makes the eligible
-   path a single PC through `send_cached_recall` before display, removes
-   Cancel and serializes clicks FIFO. **Deviation for remaining behavior.**
-   (a) Checked link ownership and identity on the fallback. (b) #386
-   explicitly retains the checked fallback for ineligible sources and keeps
-   automatic draft replay switched off until its owner test. The fallback
-   still reads before and after sending, and publishes only after verification.
-   Changing when that fallback sends relative to the preflight reads is a
-   separate owner decision. [Fallback trace](podxt-channel-switch-audit.md#owner-proposal-for-the-checked-fallback)
-   (c) Physical selection's extra read and final draft-replay parity remain in
-   #386 and P02. [Approved and merged flow](https://github.com/guirossibrum/VariaxWorkbench/issues/386#issuecomment-7257225508)
+3. **Rust click.** `LivePanel::recall` queues eligible requests FIFO.
+   `Editor::recall_with_cache` uses `podxt::send_cached_recall` to send one PC
+   on the retained link, then publishes the stored copy. Send failure
+   keeps the previous destination visible. Ineligible sources still use
+   `recall_live_channel_observed` with current-channel, buffer, saved-slot
+   and pack probes as applicable, then verifies the result before it paints.
+4. **Rust footswitch.** The #390 Follow path selects a clean local tone
+   without an outgoing PC or buffer read. Unsynchronized replay remains
+   behind `AUTOMATIC_DRAFT_REPLAY_APPROVED`.
+5. **Open.** Eligible click order and clean physical selection match.
+   The checked fallback was explicitly retained for ineligible sources,
+   with its final ordering disposition and native acceptance still open.
+   [#386 merge and pending owner decision](https://github.com/guirossibrum/VariaxWorkbench/issues/386#issuecomment-7257225508) ·
+   [Fallback trace](podxt-channel-switch-audit.md#owner-proposal-for-the-checked-fallback) ·
+   [#390](https://github.com/guirossibrum/VariaxWorkbench/issues/390).
 
 ### V01. Variax editor preset buttons and physical knob selection
 
@@ -111,71 +125,63 @@ display follows the send. Sound first, screen second is the reference behavior.
    unsynchronized). `_OnCC` suppresses controllers within 250 ms of the
    last PC. No PC echo. A destination with unsynchronized data can be
    uploaded. `OnPostDeviceTask` calls `SendEditBufferOrPC`.
-3. **Rust click.** The selection code in `guitar.rs` changes the document
-   and display before `live_select_explicit`. It sends zero traffic with
-   `VARIAX_LIVE_EDIT_SEND_LOCKED` closed. The gated route
-   `recall_request` → `start_edit_buffer_with` → `recall_saved` needs an
-   exact synchronized image; it reads 35 current spans, sends PC through
-   `read_unmodified` and reads 35 target spans to compare. A local model
-   takes the working-buffer send route when permitted.
-4. **Rust knob.** `variax::follow::decode_follow_event` →
-   `Snapshot::receive` uses `SLOT_SETTLE` (300 ms),
-   `EDITED_SLOT_SETTLE` (1 s) and `CONTROLLER_SETTLE` (250 ms).
-   #398 follows a clean physical destination locally. With Live admitted,
-   a settled dirty destination sends one `0x43` before selecting the slot.
-   A physical PC never echoes a PC. A historical library cannot be treated
-   as the coupled device bank.
-5. **Match for the #388 target order and the baseline knob filters.**
-   **Deviation for the baseline click path** (c), which can publish without
-   sending. #388 tracks the single-PC click path, FIFO,
-   failed-send behavior and its own closed switch. #398 covers the dirty
-   physical replay path offline behind the closed Live switch.
-   [Assigned click flow](https://github.com/guirossibrum/VariaxWorkbench/issues/388)
+3. **Rust click.** `select_library_position` → `live_select_explicit` queues
+   a synchronized slot for a single PC before publication, with failure
+   keeping the prior selection. The dirty-slot route sends one 0x43.
+   Separate select and audition switches control admission. Offline or
+   locked paths can change the local selection without a device send.
+4. **Rust knob.** `decode_follow_event` → `Snapshot::receive` settles
+   synchronized/dirty slots at 300 ms/1 s and filters controllers for
+   250 ms. The clean path selects locally; the admitted dirty path sends
+   one 0x43 before publication. A physical PC never echoes a PC.
+5. **Match** for the #388 and #398 selection order and Follow filters
+   offline. First native acceptance remains under [#388](https://github.com/guirossibrum/VariaxWorkbench/issues/388) and
+   [#398](https://github.com/guirossibrum/VariaxWorkbench/issues/398).
 
 ## PODxt Live actions
 
-| ID and action | Line 6 Edit 3.06 and messages | Workbench at b7bb7ea2 and messages | Finding |
+| ID and action | Line 6 Edit 3.06 and messages | Workbench at reviewed master and messages | Finding |
 | --- | --- | --- | --- |
-| P02. Follow knob, pedal, Tap, tuner, clip, FX recall and device Save | `L6SharcTonePatchManager.OnCC` → `L6SharcToneMIDITranscoder.DecodeCCParamChange` → `L6Editor.OnMIDIParamChange` updates local values. CC 64 is Tap, CC 69 > 63 is tuner on, CC 19 → `L6SharcToneEditor.OnFXSetup` → `MergeEditBuffer` reads `03 75`. `OnSysex` decodes wrapped CC and clip; save notice leads to `RequestDevicePatch` (`03 73` → `03 74`), then `OnMIDISave` refreshes and synchronizes the local copy. | `Follow` → `podxt::follow_window` / `follow_action` → `LivePanel::refresh_current_after_program` or snapshot update. Decodes passive events and refreshes on FX/PC; after tone/FX save it settles for 2.5 s before the addressed refresh. Ordered save coverage also invalidates affected recall-cache evidence. | **Deviation**. Passive CC/tuner/FX/clip recognition overlaps. (a) Ordered receive, gap detection, checked release. (c) Post-save wait, physical clean PC read and editor draft replay from P01 require explicit reconciliation with the original event flow. [#275 evidence](https://github.com/guirossibrum/VariaxWorkbench/issues/275) |
-| P03. Amp, cab, mic, room, gate, compressor, EQ, Stomp, Mod, Delay, Reverb, Wah, Volume, block enables and position, NOTE, Tweak/pedal assignment, metadata | `L6Editor.OnControlChange` → `L6SharcToneEditor.OnParamChange` / `OnEQBandDragged` → `L6Editor.HandleParamChange` → `L6PatchManager.ChangeParam` → `L6SharcTonePatchManager.SendDeviceParamChange` → `L6SharcToneMIDITranscoder.EncodeParamChange`. Single CC, paired CC or SysEx by parameter. Amp model uses CC 12, with the Load Amp Defaults setting reflected in its mode; mic CC 70; Tweak CC 108; Mod speed and delay time have separate high/low values. Model pack, descriptor and NOTE changes update dependent controls. The Amp/Comp switch and DI toggle also dispatch here. Librarian metadata changes are local until transfer. | `PodxtEditor::edit_stage_value_with_ui` → `Editor::queue_stage_target` → `apply_staged_editor_buffer` / `edit_editor_buffer`. The live mapping reuses the typed `LiveControl`/ `Setting` messages and checks pack/slot and current state. Staged Apply, checked reads and Undo add `03 57`, `03 75` and pack queries to the mapped control writes. Offline edits change the file model only. | **Deviation** (c). Direct edit timing, Load Amp Defaults, dependency behavior and parameter/label gaps must be verified per supported model and pack; the wire table documents bounded differences, including mic ordinals. Staged Apply/Undo is additional behavior. [Parameter evidence](podxt-live-parameter-table.md) |
+| P02. Follow knob, pedal, Tap, tuner, clip, FX recall and device Save | `L6SharcTonePatchManager.OnCC` → `L6SharcToneMIDITranscoder.DecodeCCParamChange` → `L6Editor.OnMIDIParamChange` updates local values. CC 64 is Tap, CC 69 > 63 is tuner on, CC 19 → `L6SharcToneEditor.OnFXSetup` → `MergeEditBuffer` reads `03 75`. `OnSysex` decodes wrapped CC and clip; save notice leads to `RequestDevicePatch` (`03 73` → `03 74`), then `OnMIDISave` refreshes and synchronizes the local copy. | `LivePanel::poll_follow` follows a clean physical PC from the local library without echo or a buffer read. The notification worker reads the working buffer once for Tap, FX recall and the original model-change notifications (Cab stays local). It reads the addressed Tone or FX after the original 2.5 s save settle, and handles Amp saves locally. Controller, Tweak, tuner-mode and clip notices update local state. | **Match** for the scripted #390 sequences. Notification reads and automatic dirty-tone replay have closed first-test switches. Native acceptance remains in [#390](https://github.com/guirossibrum/VariaxWorkbench/issues/390) and [#386](https://github.com/guirossibrum/VariaxWorkbench/issues/386). |
+| P03. Amp, cab, mic, room, gate, compressor, EQ, Stomp, Mod, Delay, Reverb, Wah, Volume, block enables and position, NOTE, Tweak/pedal assignment, metadata | `L6Editor.OnControlChange` → `L6SharcToneEditor.OnParamChange` / `OnEQBandDragged` → `L6Editor.HandleParamChange` → `L6PatchManager.ChangeParam` → `L6SharcTonePatchManager.SendDeviceParamChange` → `L6SharcToneMIDITranscoder.EncodeParamChange`. Single CC, paired CC or SysEx by parameter. Amp model uses CC 12, with the Load Amp Defaults setting reflected in its mode; mic CC 70; Tweak CC 108; Mod speed and delay time have separate high/low values. Model pack, descriptor and NOTE changes update dependent controls. The Amp/Comp switch and DI toggle also dispatch here. Librarian metadata changes are local until transfer. | The ordinary Stage routes samples through `direct_edit` and the shared direct encoder; the projected model and dependent controls are updated by the gesture path. Amp selection carries Load Amp Defaults. The table selects cab-specific mic labels while preserving CC 70 ordinals and builds Tweak choices from the active layout. Tap updates tempo/NOTE and EQ reset dispatches directly. Checked stage/Apply and Undo belong to the explicit diagnostic workflow. | **Match** for the mapped direct gestures and offline message evidence. Native direct editing and firmware-dependent companion defaults across the full catalogue remain unverified under [#391](https://github.com/guirossibrum/VariaxWorkbench/issues/391). [Parameter evidence](podxt-live-parameter-table.md) |
 | P04. Linked Variax family/model and associated controls | `L6SharcToneEditor.SetupBottomPanel` → `SetCurrentVariaxFamily` / `UpdateVariaxPanel` selects the local panel. Electric Model and Tone follow `OnParamChange` → `L6SharcToneMIDITranscoder.EncodeParamChange` / `WrapVariaxMessage` as CC 120 and 121. Ordinary PODxt PC can recall a saved link. | The Stage and CLI select the original four panels locally. The electric controls change the playing buffer with one wrapped message per changed value behind the #392 owner-test switch. The file layout retains the stored family. Checked `LivePanel::recall` sends the PODxt PC to recall saved links. | **Match** on fake transport for the electric editor messages and picker scope. Physical Model and Tone behavior awaits the separate owner run. Acoustic and Bass have local panels and file controls. [#392 evidence](podxt-linked-variax-test-card.md) |
-| P05. Tap and tuner | `L6SharcToneEditor.Tap` updates tempo and NOTE controls. Tuner uses `L6SharcToneEditor.OnAction`, `L6TunerDisplay` and `L6SharcToneDevice`. | The editor and CLI share the note/deviation polling and tuner cleanup. The approved Digital and Analog popup remains. | **Match** on fake transports for polling, manual mode control and an active session's device-off notice. Device-on auto-open has a closed switch. The remaining Tap behavior belongs with P03. [Tuner trace](#podxt-live-tuner-314) |
-| P06. Send, Get, Merge and Swap edit buffer | `L6EditorApp.OnAction` → `L6Editor.SendEditBuffer` → `L6SharcTonePatchManager.SendDeviceEditBuffer`: `03 74 0A` with 160-byte tone. Get → `L6PatchManager.RequestEditBuffer` → `RequestDeviceEditBuffer` (`03 75` / `03 74`) and selects the response. `MergeEditBuffer` imports selected model data; Swap uses `CopyCurrentPatchToSwapPatch`, `CopySwapPatchToCurrentPatch` and `SwapCurrentPatch`. Copy to swap is local; applying it uses the editor's edit-buffer send path. | `LivePanel::refresh_current` → `queue_read` → `podxt::read_live` / `get_editor_buffer_tracking_reply`; verified reads add global/channel and pack checks and can reconcile live stage, draft and slot separately. `send_whole_tone` has backup/slot/current checks and read-back around the original `03 74` frame, behind `WHOLE_TONE_SEND_APPROVED`. Local swap uses `PodxtEditor::swap_tone_settings`; automatic hardware draft replay remains closed. | **Deviation**. (a) Open, identity, reply framing/ownership and release. (c) Workflow, extra probes, backup-only admission for resend, and parity of applying a swap/get/merge locally versus to the device need owner review. [Whole-tone evidence](podxt-store-test-card.md) |
+| P05. Tap and tuner | `L6SharcToneEditor.Tap` updates tempo and NOTE controls. `ShowTuner` / `HideTuner` → `L6TunerDisplay.SetTunerMode` → `L6SharcToneDevice.SetTunerMode` sends CC 69. `UpdateTuner` queries globals 22/23 (03 57 / 03 56). | The Stage uses the direct Tap/tempo path. `LivePanel::tuner_command` → `queue_read(Tuner)` shares the 100 ms per-query silence wait, 248 ms post-pair interval, manual mode control and physical-off no-echo branch with the CLI worker. Device-on auto-open remains closed. | **Approved deviation** for the retained Digital and Analog views. Tap and tuner traffic match in the offline evidence. The #314 owner scope covers the display choice. Native acceptance remains pending. [#314](https://github.com/guirossibrum/VariaxWorkbench/issues/314) · [Tuner trace](#podxt-live-tuner-314) |
+| P06. Send, Get, Merge and Swap edit buffer | `L6EditorApp.OnAction` → `L6Editor.SendEditBuffer` → `L6SharcTonePatchManager.SendDeviceEditBuffer`: `03 74 0A` with 160-byte tone. Get → `L6PatchManager.RequestEditBuffer` → `RequestDeviceEditBuffer` (`03 75` / `03 74`) and selects the response. `MergeEditBuffer` imports selected model data; Swap uses `CopyCurrentPatchToSwapPatch`, `CopySwapPatchToCurrentPatch` and `SwapCurrentPatch`. Copy to swap is local; applying it uses the editor's edit-buffer send path. | `PodxtEditor::begin_edit_buffer` → `LivePanel::start_patch` uses the shared editor exchange. Get sends one 03 75, then prompts before adopting and sends 03 74 for the adopted or retained buffer. Merge imports selected model words locally. Copy to Swap is local; applying or exchanging Swap and manual Send use one 03 74 0A. The ordinary exchange omits the #222 verification reads. | **Match** for the #393 Get, Merge, Send and Swap paths on fake transport. Send stays closed pending the [#393](https://github.com/guirossibrum/VariaxWorkbench/issues/393) owner run. File transitions and current-patch clipboard actions remain in S04/S08. |
 | P07. Save current patch, Write selected/Sync, Revert, save/discard choices | `L6Librarian.actionPerformed` → `L6EditorApp.SyncDevice` → `L6PatchManager.Synchronize_Write` / `Synchronize_Read`. Flagged or modified items are processed in topology order. Writes send one `03 71` per slot and one `03 72` for the block, then wait for `03 50`/ `03 51`. Revert reads selected slots using `03 73`/ `03 74`. The shipped Sync dialog shows the modified-item checklist. | The Locker and its CLI use the one-block editor worker and addressed revert. Get Bundle and Save selected export from the staged image. Backup Device reads a separate bundle. The verified backup is admitted locally. | **Match** for the offline message sequences, selected/all targets and current-patch reselection verified in #394. Store switches remain closed. [Store evidence](podxt-store-test-card.md) · [Locker evidence](podxt-tone-locker-test-card.md) |
 | P08. Targeted Get and Send, Save Amp and FX setups, and Librarian setup apply | `L6SharcToneEditor.GetSendCurrentPatch`, `SaveAsAmpSetup`, `SaveAsFXSetup` and `OnSetCurrentPatch`. Targeted Get and Send use Tone slots. Amp save can commit immediately after confirmation. FX save stages for Sync. The Librarian applies the selected setup parameters to the working buffer. | The GUI and CLI share the transfer planners and use the same gated workers. Librarian partial apply keeps the current patch and uploads one working-buffer frame. | **Match** for the offline subsets, staging and send sequences verified in #395 and #406. Owner runs remain pending. [Targeted transfers](#podxt-targeted-patch-transfers-and-setup-saves-395) · [Librarian setup apply](#podxt-librarian-setup-apply-and-device-image-406) |
-| P09. Randomize, Mutate and EQ reset | `L6SharcToneEditor.OnAction` → `L6Editor.RandomizeCurrentPatch` or per-value mutation → `SendEditBuffer` when connected; `03 74` for a whole send. EQ resets use `SetDisplayedParam` and `UpdateEQ` with the parameter path. | EQ edits/reset flow through `PodxtEditor`, including its reset prompt, then local or staged writes. No equivalent Randomize/Mutate editor action located. | **Missing** (c) for Randomize/Mutate, **Deviation** (c) for the EQ reset prompt and live dispatch (P03). |
+| P09. Randomize, Mutate and EQ reset | `L6SharcToneEditor.OnAction` → `L6Editor.RandomizeCurrentPatch` or per-value mutation → `SendEditBuffer` when connected; `03 74` for a whole send. EQ resets use `SetDisplayedParam` and `UpdateEQ` with the parameter path. | Stage EQ reset calls the direct live ResetLiveEq path or resets the offline tone immediately. The shipped 3.06 menu flag for Randomize/Mutate is false on Windows and macOS. Master has no corresponding menu. | **Match** for the exposed EQ reset. Randomize and Mutate are post-1.0 candidates under [#396](https://github.com/guirossibrum/VariaxWorkbench/issues/396). |
 | P10. Startup, Refresh, Get one item and Get bundle | `L6PODxtDevice.OnInit` → `UpdateInstalledPacks`. `L6EditorApp.RefreshDevice` → `L6PatchManager.RefreshBundle` → `L6SharcTonePatchManager.RequestDeviceBank` / `RequestPatch`. PODxt Live has 128 tones, 107 amp setups and 64 FX setups. On the first refresh after configuration, `L6SharcToneEditor.OnPostRefresh` queries the program and edited state and imports model data from `RequestEditBuffer` only if edited. `L6PatchManager.RequestBundle` requests all banks with no post-refresh probes. | [#397](https://github.com/guirossibrum/VariaxWorkbench/issues/397) routes initial and manual Refresh through `LivePanel` → `podxt::read_live_tracking_reply`. The pack probe precedes the 299 addressed reads. The first refresh queries 17, then 28 if the program reply identifies a channel. A missing edited-state reply selects the saved tone. Only a reported edit requests the working buffer and creates an unsynchronized copy while keeping the addressed image. Locker Backup Device reads the addressed bundle without those probes. Get Bundle saves the local image. | **Match** in the scripted refresh, selection and import sequences. (a) Attachment, framing, ownership, checked release and late-reply isolation. (b) #310 session reuse and presentation, #384 linked-guitar sequencing and #306 bounded same-address silence recovery. Native verification is pending on the [owner card](podxt-live-reads-test-card.md#397-initial-and-manual-refresh). |
 
 ## Variax 300/600 actions
 
-| ID and action | Variax Workbench 1.75 and messages | Workbench at b7bb7ea2 and messages | Finding |
+| ID and action | Variax Workbench 1.75 and messages | Workbench at reviewed master and messages | Finding |
 | --- | --- | --- | --- |
 | V02. Follow preset and physical knobs, show clip and overload notices | `L6VariaxPatchManager.OnPC`, `_OnCC` and `OnSysex` filter selector and controller input. `L6VariaxMIDITranscoder.DecodeCCParamChange` maps CC 79 to tone and CC 84 to `L6VariaxDevice.HandleTuningOverride`. `L6VariaxEditor.OnParamChange` and `IsSyncClearedByParamChange` apply MIDI tone only when the preset saves it. `OnClipIndicator` gives a 200 ms pulse and `OnDSPOverload` opens an alert. `L6VariaxDevice.HandleMIDIQueueOverflow` logs to diagnostics. | `Snapshot::receive` and `follow_tone_position` show observed values and apply saved tone without echoing CC 79. Clip has its own 200 ms indicator, DSP overload is acknowledged once, and overflow is diagnostic. The observed CC 7 volume and read-only CC 84 label follow the #275 scope. | **Match** for the ordinary status and saved-tone behavior offline (#400). #398 covers dirty-slot replay and preserves the V01 settle windows. Native acceptance and physical notice coverage remain under [#275](https://github.com/guirossibrum/VariaxWorkbench/issues/275). |
 | V03. Body and pickup selectors, pickup position/angle/level/wiring, pot/cap/taper, tone position, tuning enable and offsets, twelve-string shift/detune/mix/link/reset | `L6VariaxEditor.OnParamChange`, `ShiftTuning`, `SetAllStringShift` / `SetAllStringDetune` / `SetAllStringMix` → `L6Editor.HandleParamChange` → `L6VariaxPatchManager.SendDeviceParamChange` → `L6VariaxMIDITranscoder.EncodeParamChange`. Tone knob position uses CC 79. Other model edits generate `0x3B` differences or `0x43` full loads. Alternate-tuning transitions can send a muted difference then an unmuted full program. The original does not wait for the diff acknowledgement or read the program back. | The typed controls submit each changed sample in order. Tone position emits CC 79. Program edits use `0x3B`, tuning transitions use the muted difference followed by `0x43`, and whole-model auditions use `0x43`. The editor uses the same send-only family procedures as the CLI. | **Match** for the offline program-message sequences and Follow filters (#398). (a) The USB worker serializes sends and performs bridge setup and checked release. The first-test switch remains closed. [Control inventory](#variax-live-control-dispatch-398) |
-| V04. Send / Get edit buffer | `L6EditorApp.OnAction` → `L6Editor.SendEditBuffer` → `L6VariaxPatchManager.SendDeviceEditBuffer` → `EncodePatch`: one `0x43`. Get calls `L6PatchManager.RequestEditBuffer` → `RequestDeviceEditBuffer` → `RequestDevicePatch` with no destination: two 32-word `0x3C` requests at 851 and 883 (2.5 s per wait) and loads returned settings. | `VariaxEditor::edit_buffer_actions` routes manual Send to one `0x43` behind its own closed switch. Get uses two metadata requests and preserves access to the library. | **Match** for Send and the #405 Get wire exchange in fake sessions. (a) Bridge setup and checked release. Later Get adoption is covered separately. [#245](https://github.com/guirossibrum/VariaxWorkbench/issues/245) |
-| V05. Write selected, Sync modified, Read unmodified selected and Revert | `L6Librarian.actionPerformed` → `L6EditorApp.SyncDevice` → `L6PatchManager.Synchronize_Write`/ `Synchronize_Read`. Single/flagged or modified targets follow the same iterator. The family block uses `0x4C 01/00`; write uses `SendDevicePatch`: `0x43`, 100 ms, `0x61` at flash index, one wait for `0x71`. Revert uses `RequestDevicePatch`: PC then two metadata `0x3C` requests. `OnPostDeviceTask` can send PC or the unsynchronized buffer on completion. | `VariaxEditor::sync_dialog` lists every modified item with an independent selection. Single and batch confirmations use `sync_with_playback`. It opens one DSP block, reads models by PC and two metadata requests, and uses the #405 single-wait, ACK-only model store. The #399 post-task playback switch awaits owner testing. Writes require their existing switches and restore images. | **Offline match** for selected and batch dispatch, metadata-only revert, DSP block and store ordering. Native Write to device, Sync and post-task playback remain pending. [Owner test card](../src/families/variax/editor/device-sync-test-card.md) |
-| V06. Rename bank, write bank name, revert bank name | `L6PatchTree.RenameSelected` → `ValidateRename` flags the name independently. `L6PatchManager.Synchronize` processes bank attributes before models. `L6VariaxPatchManager.SendBankName`: PC to first position, 200 ms, `0x6C` + 18 ASCII bytes, 700 ms, no ACK. `RequestBankName`: PC, 200 ms, `0x6D` request/reply. | A bank rename has its own pending marker and Sync row. Selected or batch revert addresses the bank with PC, waits 200 ms and requests `0x6D` before processing that bank’s selected models. File save and close use document persistence. The original `0x6C` sequence has a separate closed switch. | **Offline match** for independent selection, ordering, read sequence and close/save behavior. Bank-name storage awaits backup, recovery and native acceptance. [Device acceptance requirements](../src/families/variax/editor/bank-name-sync-design.md#device-acceptance-boundary) |
-| V07. Startup / Refresh / Read a bank or full library / Save Backup Bundle | `L6EditorApp.RefreshDevice` / `BackupDevice` → `L6PatchManager.RefreshBundle` / `RequestBundle` → `L6VariaxPatchManager.RequestDeviceBank` → preset PC + two `0x3C` blocks each, bank selection + `0x6D` for each of 12 names, bulk DSP handling on Refresh, and post-task `SendEditBufferOrPC` where called. Save writes the result to a bundle file. | `VariaxEditor::start_connection_sync` / `start_refresh` → `read_sweep_exchange` → `variax::backup::refresh_library`: 60 slots, 12 names, initial metadata, starting selection matching/verification and conditional return. DSP stays active. `read_full_library` in Device Check is an extended backup path, with 35-span full programs and manifests. | **Deviation**. (a) Identity, bridge/session on-off, checked driver release and serialization on the shared route. (b) Startup Home/progress, reconnect and retained library policy (#310). (c) Review the original bulk DSP pair, timeout and post-task playback versus verified return, and parity of the native backup-bundle action. Metadata and full-program backups have different purposes. [#207 baseline](https://github.com/guirossibrum/VariaxWorkbench/issues/207) · [Sweep evidence](first-connection-cache.md) |
+| V04. Send / Get edit buffer | `L6EditorApp.OnAction` → `L6Editor.SendEditBuffer` → `L6VariaxPatchManager.SendDeviceEditBuffer` → `EncodePatch`: one `0x43`. Get calls `L6PatchManager.RequestEditBuffer` → `RequestDeviceEditBuffer` → `RequestDevicePatch` with no destination: two 32-word `0x3C` requests at 851 and 883 (2.5 s per wait) and loads returned settings. | Manual Send uses `EditorDevice::send` and one 0x43. Get uses `EditorDevice::get` and two metadata requests. The #399 adoption path reads before the prompt, then auditions the adopted or retained buffer when admitted. CLI separates capturing the read from adopting it. | **Match** for the offline exchange and post-read adoption. Send and adoption remain subject to their first-test switches and [#398](https://github.com/guirossibrum/VariaxWorkbench/issues/398)/[#399](https://github.com/guirossibrum/VariaxWorkbench/issues/399). File lifecycle prompts are tracked in S08. |
+| V05. Write selected, Sync modified, Read unmodified selected and Revert | `L6Librarian.actionPerformed` → `L6EditorApp.SyncDevice` → `L6PatchManager.Synchronize_Write`/ `Synchronize_Read`. Single/flagged or modified targets follow the same iterator. The family block uses `0x4C 01/00`; write uses `SendDevicePatch`: `0x43`, 100 ms, `0x61` at flash index, one wait for `0x71`. Revert uses `RequestDevicePatch`: PC then two metadata `0x3C` requests. `OnPostDeviceTask` can send PC or the unsynchronized buffer on completion. | `VariaxEditor::sync_dialog` lists modified rows independently. The shared `sync_with_playback` uses one DSP block, PC plus two metadata requests for a model read, and the ACK-only model store. A completed write can reselect the current positioned model, then run post-task playback. An error skips playback; checked release restores DSP if End was skipped. | **Match** for normal Sync, Read unmodified and Write sequences offline. Native store and playback remain in [#205](https://github.com/guirossibrum/VariaxWorkbench/issues/205). Exceptional DSP cleanup is recorded with V07 and [#399](https://github.com/guirossibrum/VariaxWorkbench/issues/399). |
+| V06. Rename bank, write bank name, revert bank name | `L6PatchTree.RenameSelected` → `ValidateRename` flags the name independently. `L6PatchManager.Synchronize` processes bank attributes before models. `L6VariaxPatchManager.SendBankName`: PC to first position, 200 ms, `0x6C` + 18 ASCII bytes, 700 ms, no ACK. `RequestBankName`: PC, 200 ms, `0x6D` request/reply. | A bank rename has its own pending marker and Sync row. Selected or batch revert addresses the bank with PC, waits 200 ms and requests `0x6D` before processing that bank’s selected models. File save and close use document persistence. The original `0x6C` sequence has a separate closed switch. | **Match** for independent selection, ordering, read sequence and close/save behavior offline. Bank-name storage remains closed pending backup, recovery and native acceptance in [#205](https://github.com/guirossibrum/VariaxWorkbench/issues/205). [Device acceptance requirements](../src/families/variax/editor/bank-name-sync-design.md#device-acceptance-boundary) |
+| V07. Startup / Refresh / Save Backup Bundle | `L6EditorApp.RefreshDevice` / `BackupDevice` → `L6PatchManager.RefreshBundle` / `RequestBundle` → `L6VariaxPatchManager.RequestDeviceBank` → preset PC + two `0x3C` blocks each, one `0x6D` after the fifth slot for each of 12 names, bulk DSP handling on Refresh, and post-task `SendEditBufferOrPC` where called. Save writes the result to a bundle file. | Refresh and Save Backup Bundle use the #399 editor-library transfer, with two metadata reads per slot and one name request per bank. Refresh brackets the read with DSP bypass/enable and handles the two playback steps; backup reads with DSP active and writes a native .vwb before playback. The current checked startup/download fallback retains preflight metadata and verified return until the parity switches are admitted. G5 full-program backup is separate. | **Approved deviation** for DSP restoration at checked release after abnormal Refresh and clean termination of a mid-bank stop. The approved-deviations register under #401 covers the [#399 decision](https://github.com/guirossibrum/VariaxWorkbench/issues/399#issuecomment-7258478169). The implemented parity tasks await [#399](https://github.com/guirossibrum/VariaxWorkbench/issues/399) owner acceptance. Checked startup scheduling and return remain under [#384](https://github.com/guirossibrum/VariaxWorkbench/issues/384)/[#310](https://github.com/guirossibrum/VariaxWorkbench/issues/310). [Task evidence](#variax-librarian-task-evidence-399) |
 | V08. String Volume Setup, sliders, OK and Cancel | `L6VariaxStringVolumeDialog.Show` → `L6VariaxDevice.GetStringVolumes` (`0x57`). `StringVolSlider.stateChanged` → `SendVolumes` → `SetStringVolumes` (`0x54`), including changes during initialization. Cancel re-encodes the original fractions. OK calls `WriteStringVolumes` (`0x56`). The Piezo branch calls `SetDSPEnabled` (`0x4C`) from a checkbox omitted from both shipped layouts. | GUI and CLI use `string_levels::with_editor_dialog` with one initial read, ordered six-word updates, and one Cancel restore or OK store before checked release. Owner-test RAM evidence uses `with_temporary_edit`. | **Match** for the exposed actions on fake transports. First owner test and flash persistence remain pending. Hidden Piezo is post-1.0. [String-level API](variax-string-levels.md) |
 | V09. Managed tuning presets and Pickup Presets | `L6VariaxEditor.ShowTuningPresetDialog`, `LoadTuningPresets` and `SaveTuningPresets` manage tunings. `ShowPickupPresetDialog` and `PickupPresetDialog.OnAction` offer the selected body's Bridge, Middle and Neck positions when present. Pickup 1 starts at the first choice and pickup 2 at the last. OK sets the bounded angle first, then sets the bounded position and sends the combined live edit when connected. Cancel makes no edit. | `tuning_presets_dialog` keeps managed tunings and #241's tuning-off presentation. `open_pickup_positions` and `Position::apply` implement the body presets for desktop and CLI. Local placement changes the selected pickup's position and angle together. Live audition uses the existing closed automatic edit path. | **Match** for the exposed pickup presets and local tuning intent. Named pickup-setup persistence was unreachable in the shipped editor. [#400](https://github.com/guirossibrum/VariaxWorkbench/issues/400) · [#241](https://github.com/guirossibrum/VariaxWorkbench/issues/241) |
-| V10. Reload coefficient definitions and DSP diagnostics | `L6VariaxEditor.OnAction` has an unbound definition-reload branch. `OnDSPUsageUpdate` needs a meter that `OnInit` only constructs under a disabled flag. `OnTuningOverride` calls `UpdateTuningPanel`, which uses override to disable editing only for Tyler. | Ordinary clip and overload match V02. The owner-requested #275 read-only tuning status remains. | Hidden reload and DSP polling, and the Tyler override workflow, are outside the 300/600 release parity scope. |
-| V11. Get from / Send to a position or bank in the editor | `L6VariaxEditor.OnAction` opens the position/bank menu → `OnStructuredPopupMenuSelect` → `L6PatchManager.SetCurrentPatchData` or `SetPatchData`. Get copies from the selected in-memory position/bank. Send copies to a selected position/bank, marks changed data, and can update the currently playing buffer with `0x43`. A stored write uses the separate V05 action. | `VariaxEditor::slot_file_actions`, `place_open_file`, `model_transfer_actions` and `bank_transfer_actions` use local file or clipboard/swap steps, with `live_paste_completed` for admitted current-slot audition. | **Deviation** (c) for the original direct position/bank picker, copying direction, scope, confirmation and active-buffer behavior. This is distinct from V04's Get from the physical guitar and V05's store. |
+| V10. Reload coefficient definitions and DSP diagnostics | `L6VariaxEditor.OnAction` has an unbound definition-reload branch. `OnDSPUsageUpdate` needs a meter that `OnInit` only constructs under a disabled flag. `OnTuningOverride` calls `UpdateTuningPanel`, which uses override to disable editing only for Tyler. | Ordinary clip and overload match V02. The owner-requested #275 read-only tuning status remains. | **Match** for release scope. Definition reload and the DSP meter are hidden; the Tyler override workflow belongs to another family. The supported ordinary status behavior is in V02. |
+| V11. Get from / Send to a position or bank in the editor | `L6VariaxEditor.OnAction` opens the position/bank menu → `OnStructuredPopupMenuSelect` → `L6PatchManager.SetCurrentPatchData` or `SetPatchData`. Get copies from the selected in-memory position/bank. Send copies to a selected position/bank, marks changed data, and can update the currently playing buffer with `0x43`. A stored write uses the separate V05 action. | Variax librarian and slot/bank actions implement local direct Get/Send and staging. Model and bank actions operate on the selected document; the ordinary working-buffer and store paths remain separate. | **Open**. Connected audition for a replaced playing entry and remaining original transfer interactions are tracked in [#402](https://github.com/guirossibrum/VariaxWorkbench/issues/402). Local transfer support is present. |
 | V12. Front pickup, automatic pickup-control selection, model text and About the model | `L6VariaxEditor.OnAction` / `OnParamChange` route to `PickupToFront` and `UpdateControlValuesFromPickupModels`. Enabling Auto-select applies defaults immediately. While selected, changing either pickup model reapplies them using both model IDs. `OnPreferencesLoaded` defaults the preference to true and `OnEditorDestroyed` persists it. `OnMetaDataModified` updates text. | `front_control`, `set_auto_select_controls`, `select_pickup_model`, `model_details` and `metadata_field` provide those actions. Auto-select preserves the taper and saved tone position, replaces capacitance when applying defaults, and uses the existing closed audition path. The desktop stores the preference when switched. | **Match** for the selection triggers and default values offline (#400). File persistence uses the desktop's existing preference storage. Original live gesture and send timing remain in V03. |
 
 ## Shared file, librarian and lifecycle actions
 
 | ID and action | Original call chain and messages | Workbench call chain and messages | Finding |
 | --- | --- | --- | --- |
-| S01. Open, Edit, Load, Preview, shell file-open, drag a tone/model onto the editor | `L6EditorApp.OnAction` / `OnOpenFileFromShell` → `LoadFile` → `L6Librarian.OpenFile` / `EditFile` / `OpenPatch` → `OnLoadFilePatch` / `OnLoadDevicePatch` → `L6Editor.SetCurrentPatch` and `AskSave`. Local file reading itself has no device messages. Opening a selected file tone/model while connected can audition the edit buffer (P06/V04). `L6BundleBrowser.Edit` and `Preview` pass different choices to the librarian. | `Workbench::request_editor_open` → `PodxtEditor::open_dialog` / `request_stage_document_logged` or `VariaxEditor::open_dialog` / `adopt_opened_document`. PODxt Locker previews and opens a file-stage copy. Variax opens a file separately from its parked library; `place_open_file` is the explicit local library action. | **Deviation**. (a) Native picker and shell file integration. (b) Variax same-tab Open and separate place-in-slot are owner decisions under #241. (c) Compare connected audition, preview and incompatible-file/conversion prompts to the original, preserving first-test send locks. [#241](https://github.com/guirossibrum/VariaxWorkbench/issues/241) |
-| S02. Save, Save As, Save selected (export), and Save modified to file | `L6EditorApp.OnAction` / `OnEditorSaveChangesToCurrentPatch` → `L6Librarian.SaveCurrentPatch` / `SaveSelectedPatches` → file writer, with `MaybeAskRenameFileToMatchPatch` where applicable. `SaveBundle` serializes the organized library. Local. | `Workbench::request_editor_save` → `VariaxEditor::save_file` / `save_dialog` / `save_slot_model`, or PODxt copy handling via `logged_pod_copy` / `write_logged_pod_copy_outcome` and Locker export. Save As makes new copies. Variax tracks file dirtiness separately from guitar changes. Local. | **Deviation**. (b) #241 and AGENTS.md approve atomic replacement of eligible opened/created files and non-overwriting copies. (c) Compare original file/name prompts, selection-based and batch modified exports, and PODxt Save versus Save Copy. [#241](https://github.com/guirossibrum/VariaxWorkbench/issues/241) |
-| S03. New tone/model, fixed bundle, empty collection and folder | `L6EditorApp.OnAction` → `NewPatch`, `CreateDefaultBundle` / `ShowBundleBrowser` or `L6BundleBrowser.NewFolder`. New file/container and structure actions are local; audition of a new current patch follows P06/V04. | `VariaxEditor::new_file_menu` and `PodxtEditor::open_created_document` create the supported model/tone and container forms; file/container operations use their family writers. Folder/entry membership support is partial. Local. | **Match** for creating a supported tone/model, bundle and collection. **Deviation** (c) for collection editing scope, original defaults, and when a new current patch is made audible (S01/S06). [File forms](preset-files.md) · [PODxt forms](pod-presets.md) |
-| S04. Copy/Paste current patch, current → swap, swap → current, exchange | `L6EditorApp.OnAction` → `L6Editor.CopyCurrentPatchToClipboard`, `PasteClipboardToCurrentPatch`, `CopyCurrentPatchToSwapPatch`, `CopySwapPatchToCurrentPatch` or `SwapCurrentPatch`. Copy is local. Application uses `L6PatchManager.SetCurrentPatchData`, updates synchronization/controls and can send a working buffer to the connected device. No stored-slot write. | `PodxtEditor::swap_tone_settings` exchanges local tone settings; tone copies are available in Locker. `VariaxEditor::model_transfer_actions` → `copy_slot_buffer` / `stage_slot_transfer` → `slot_transfer_dialog` changes local data and can call `live_paste_completed` for the admitted current slot. | **Deviation**. (b) Variax owner-approved Edit→Copy→Paste→Read unmodified/Write sequence (#205). (c) Verify separate clipboard/swap commands, prompt, copied fields, metadata, and working-buffer audition for both editors. [#205 owner workflow](https://github.com/guirossibrum/VariaxWorkbench/issues/205#issuecomment-7153792364) |
-| S05. Librarian copy/paste, rename tone/model, move/swap bank, Send selected and Send bundle | `L6Librarian.actionPerformed` uses `L6Clipboard`, `L6PatchTree.RenameSelected`, `LoadSelectedFileIntoDevice` / `LoadSelectedBundleBrowserPatchIntoDevice`, or `TrySendBundle` → `SendBundle`. `L6PatchTree.ProcessDrop` → `DropPatch`/ `DropBank` for tree operations. Local copy/rename/staging changes sync flags; changing the playing entry can route through `SetPatchData`; confirmed Sync uses P07/V05. Family can restrict renaming device banks (V06 for Variax; Sharc `SendDeviceBankAttributes` provides no equivalent name write). | PODxt Locker `show` → `finish_drag` / live Locker `show`, stages entries and names and offers file/device copies, preview, revert and queue-to-Sync. Variax `bank_transfer_actions`, `slot_transfer_dialog`, `place_open_file` and `stage_slot_replacement` offer local slot workflows. Stored operations use P07/V05; some multi-target transfers lack equivalents. | **Deviation** (c) for multi-selection, current-tone audition during bundle replacement and device/library transfer semantics. Local rename and staged copies exist; V06 covers independent Variax bank-name Sync. [Locker evidence](podxt-tone-locker-test-card.md) |
-| S06. Browse/export a library, tree operations, file home and windows | `L6EditorApp.ShowLibrary` → `L6Librarian.ShowBundleBrowser` → `L6BundleBrowser.Edit`, `Preview`, `NewFolder`, `Rename`, `Delete`, `Unlock`, `Save`, `MoveToFrame`, `AskClose`. `L6PatchTree.CreateTransferable` / `SaveObjectToFile` export a dragged selection. `SaveSelectedToBundleBrowser` transfers selected device entries from the local image. `L6Librarian.GoToHomeDir` and its file manager perform navigation, creation and deletion. Local unless audition/Sync is chosen. | PODxt `LivePanel::show_locker` and Locker `show` / `refresh_files` / `saved_library` provide a floating window, previews, file copies and supported library containers. Variax `load_initial_library` / `open_download` / `return_to_library` and slot/file commands provide a different library organization. Shared file operations support only subsets of the original tree operations. | **Deviation** and **Missing** (c) for full collection/folder, attached/detached browser, file home, fixed/unlocked library editing, multi-item export and close semantics. (a) OS file opener and window integration may differ. [PODxt remaining scope](roadmap.md) |
-| S07. Save/Export HTML, backup-bundle import and export | `L6EditorApp.OnAction` → `L6BundleHTMLExport.ShowExportHTMLDlg` → `ExportHTML`, or `L6Librarian.SaveBundle` / `OpenFile` with bundle formats. HTML and reopening/exporting a downloaded image are local. Device download in P10/V07 is separate. | `VariaxEditor::html_export_button`, `choose_library_backup` → `adopt_imported_library`; PODxt `show_locker` / `backup_bundle` and file export in `PodxtEditor`. Rust writes native formats and can import Workbench's manifest-backed backups. Local. | **Match** for local HTML list export and supported native file forms. **Deviation** (c) for original scope/columns and device-library export/replace choices where output or workflow differs. Manifest-backed import is additional functionality, subject to the after-1.0 decision below. [Variax file forms](preset-files.md) · [PODxt compatibility evidence](podxt-tone-locker-test-card.md) |
-| S08. AskSave on change of patch/file, close editor/browser, Quit | `L6Editor.SetCurrentPatch` / `L6EditorApp.Quit` → `L6Editor.AskSave` → Yes/No/Cancel, Yes uses `OnEditorSaveChangesToCurrentPatch`. Cancel can re-send the current edit buffer on the patch-change path (P01/V01). Quit warns separately for unsynchronized device entries, calls `L6BundleBrowser.AskClose` on open browsers, then `Shutdown` releases the device. Save/discard prompts do not store a preset. Variax link close can send DSP on and disable relay via `L6VariaxDevice.OnClose`. | `Workbench::advance_close` collects every dirty tab, invokes family `close_prompt` and gates discards until decisions are complete, then `begin_close_release` / `poll_close_release`. `VariaxEditor::unsaved_controls` and `PodxtEditor::stage_document_prompt` handle file replacement; `pod_quit_dialog` includes live drafts/Locker. Decisions do not store. Link shutdown has checked cleanup. | **Deviation**. (a) Checked release and driver cleanup. (b) #342 approves a shared multi-tab Quit/close flow and preserving all drafts on Cancel. (c) Audit `AskSave` on non-Quit transitions, including cancelled live selection, failed save, and independent browser close where S06 applies. [Owner close scope](https://github.com/guirossibrum/VariaxWorkbench/issues/342) |
-| S09. Configure MIDI/device, refresh connection, preferences, window/show/hide and Help | `L6EditorApp.OnAction` → `ShowConfigureAndRefresh`, `ShowPreferences`, `ShowEditor`, `ShowLibrary`, `ShowHelp`, `ShowHelpOnline`, `ShowAboutDialog`, `ShowTipOfTheDayDialog`; librarian Configure/Reconnect routes to the app. Picker/Help/preferences are local; configuration can reconnect then refresh using P10/V07. | `Workbench` detection/connection inventory takes over link selection, release/retry and startup. `refresh_guitar` re-verifies the selected attachment. Family preferences and Help exist with Rust-native routing; individual original defaults and commands need corroboration. | **Deviation**. (a) Native connection settings, OS windows, pickers and Help-link opening. (b) #310 startup and hotplug presentation. (c) Inventory original editing preferences, window/browser toggles with workflow impact, contextual help and Tips; preserve applicable defaults or get a disposition. [#403 inventory and disposition](original-editor-preferences.md) |
-| S10. Search/download/upload CustomTone, Submit, update links and Run Line 6 Monkey | `L6EditorApp.OnAction` → `ShowToneTransfer`, `UploadCurrentTone`, `LoadPatchFromURL`, `OnLoadCustomTonePatch` / `OnLoadCustomToneBundle`, or `RunL6Monkey` and the software updates link. `L6SharcToneEditor.OnAction` → `NotifyHandlerOfSubmit` also routes to the online workflow. Local or network/external launcher until a downloaded patch is opened/auditioned. The editor delegates maintenance to the separate utility. | `Workbench::request_editor_open` handles compatible local downloads; offline firmware inspection and help links are separate. There is no integrated CustomTone account/search/submit path or Monkey launcher. Availability depends on the original `IsCustomToneEnabled` device branch. No editor firmware install path. | **Missing** (c) for the original online and handoff actions, subject to owner disposition about legacy services and unsupported tools. Firmware installation/reset remains outside product scope by owner rule. The draft asks about an equivalent user outcome while sustaining offline normal operation. |
+| S01. Open, Edit, Load, Preview, shell file-open, drag a tone/model onto the editor | `L6EditorApp.OnAction` / `OnOpenFileFromShell` → `LoadFile` → `L6Librarian.OpenFile` / `EditFile` / `OpenPatch` → `OnLoadFilePatch` / `OnLoadDevicePatch` → `L6Editor.SetCurrentPatch` and `AskSave`. Local file reading itself has no device messages. Opening a selected file tone/model while connected can audition the edit buffer (P06/V04). `L6BundleBrowser.Edit` and `Preview` pass different choices to the librarian. | `Workbench::request_editor_open` routes to the family editor and the Locker/browser can preview or open a patch. Variax keeps the parked library and rejects foreign documents before adoption. The local file path and device or file browser entry points are distinct. | **Open**. #241 approves Variax's same-tab Open and explicit placing into a slot. Compare the remaining New/Open/Edit/Preview/Load prompts and connected adoption in [#401](https://github.com/guirossibrum/VariaxWorkbench/issues/401), and browser/drop/connected audition in [#402](https://github.com/guirossibrum/VariaxWorkbench/issues/402). |
+| S02. Save, Save As, Save selected (export), and Save modified to file | `L6EditorApp.OnAction` / `OnEditorSaveChangesToCurrentPatch` → `L6Librarian.SaveCurrentPatch` / `SaveSelectedPatches` → file writer, with `MaybeAskRenameFileToMatchPatch` where applicable. `SaveBundle` serializes the organized library. Local. | `Workbench::request_editor_save` routes to the family save controls. Variax Save can replace the eligible opened file and Save As publishes a new copy. PODxt file/copy and Locker selected-export actions are available. Slot changes and file dirtiness are tracked independently. | **Open**. Safe atomic publication is approved by [#241](https://github.com/guirossibrum/VariaxWorkbench/issues/241) and the [#401 decision](https://github.com/guirossibrum/VariaxWorkbench/issues/401#issuecomment-7258183166) in the approved-deviations register. The original rename question and Save/Save As behavior remain in [#401](https://github.com/guirossibrum/VariaxWorkbench/issues/401); selected/modified export coverage is in [#402](https://github.com/guirossibrum/VariaxWorkbench/issues/402). |
+| S03. New tone/model, fixed bundle, empty collection and folder | `L6EditorApp.OnAction` → `NewPatch`, `CreateDefaultBundle` / `ShowBundleBrowser` or `L6BundleBrowser.NewFolder`. New file/container and structure actions are local; audition of a new current patch follows P06/V04. | `VariaxEditor::new_file_menu` and the PODxt create/open flow cover the supported tone, model and container forms. The PODxt Locker browser can create folders and edit supported collections. | **Open**. Default content and new-patch adoption are tracked in [#401](https://github.com/guirossibrum/VariaxWorkbench/issues/401). Remaining folder and browser interactions are tracked in [#402](https://github.com/guirossibrum/VariaxWorkbench/issues/402). |
+| S04. Copy/Paste current patch, current → swap, swap → current, exchange | `L6EditorApp.OnAction` → `L6Editor.CopyCurrentPatchToClipboard`, `PasteClipboardToCurrentPatch`, `CopyCurrentPatchToSwapPatch`, `CopySwapPatchToCurrentPatch` or `SwapCurrentPatch`. Copy is local. Application uses `L6PatchManager.SetCurrentPatchData`, updates synchronization/controls and can send a working buffer to the connected device. No stored-slot write. | PODxt `edit_buffer_menu` exposes local copy-to-Swap, apply Swap and exchange through the #393 sender; the file stage also has local swap. Variax slot copy/paste stages local data and can audition the current slot through `live_paste_completed`. | **Open**. The admitted PODxt Swap software path matches P06. Current-patch clipboard commands, prompts, copied fields and audition across editor transitions remain in [#401](https://github.com/guirossibrum/VariaxWorkbench/issues/401); library transfers belong to [#402](https://github.com/guirossibrum/VariaxWorkbench/issues/402). |
+| S05. Librarian copy/paste, rename tone/model, move/swap bank, Send selected and Send bundle | `L6Librarian.actionPerformed` uses `L6Clipboard`, `L6PatchTree.RenameSelected`, `LoadSelectedFileIntoDevice` / `LoadSelectedBundleBrowserPatchIntoDevice`, or `TrySendBundle` → `SendBundle`. `L6PatchTree.ProcessDrop` → `DropPatch`/ `DropBank` for tree operations. Local copy/rename/staging changes sync flags; changing the playing entry can route through `SetPatchData`; confirmed Sync uses P07/V05. Family can restrict renaming device banks (V06 for Variax; Sharc `SendDeviceBankAttributes` provides no equivalent name write). | The Locker and Variax librarian can stage and rename local rows and move or copy entries; #406 preserves full PODxt metadata and marks every replacement row. Variax bank names stage independently. Sync is separate from local staging. | **Open**. Connected audition (including PODxt whole-bundle replacement), grouped drag and drop, and remaining single/multi-target interactions are tracked in [#402](https://github.com/guirossibrum/VariaxWorkbench/issues/402). |
+| S06. Browse/export a library, tree operations, file home and windows | `L6EditorApp.ShowLibrary` → `L6Librarian.ShowBundleBrowser` → `L6BundleBrowser.Edit`, `Preview`, `NewFolder`, `Rename`, `Delete`, `Unlock`, `Save`, `MoveToFrame`, `AskClose`. `L6PatchTree.CreateTransferable` / `SaveObjectToFile` export a dragged selection. `SaveSelectedToBundleBrowser` transfers selected device entries from the local image. `L6Librarian.GoToHomeDir` and its file manager perform navigation, creation and deletion. Local unless audition/Sync is chosen. | The PODxt Locker/browser supports local collection folders, previews, file operations and selected export. The Variax librarian/editor provides local library and slot operations. | **Open**. Detached and multiple browsers, grouped transfer, file-home and independent browser/close behavior remain in [#402](https://github.com/guirossibrum/VariaxWorkbench/issues/402). Native window and picker integration is allowed to differ. |
+| S07. Save/Export HTML, backup-bundle import and export | `L6EditorApp.OnAction` → `L6BundleHTMLExport.ShowExportHTMLDlg` → `ExportHTML`, or `L6Librarian.SaveBundle` / `OpenFile` with bundle formats. HTML and reopening/exporting a downloaded image are local. Device download in P10/V07 is separate. | Variax's formatter and the PODxt Locker produce Location/Name/Notes lists. The PODxt file-stage Export file tone list still uses Location/Tone only. The editors export and reopen supported native bundles. Checked Backup Device and Save Backup Bundle are separate device actions. | **Open**. Reconcile the PODxt file-stage HTML fields and export scope, and complete the remaining library export/replace workflow in [#402](https://github.com/guirossibrum/VariaxWorkbench/issues/402). The full-program and manifest tools are separate from the original fixed-bundle path. |
+| S08. AskSave on change of patch/file, close editor/browser, Quit | `L6Editor.SetCurrentPatch` / `L6EditorApp.Quit` → `L6Editor.AskSave` → Yes/No/Cancel, Yes uses `OnEditorSaveChangesToCurrentPatch`. Cancel can re-send the current edit buffer on the patch-change path (P01/V01). Quit warns separately for unsynchronized device entries, calls `L6BundleBrowser.AskClose` on open browsers, then `Shutdown` releases the device. Save/discard prompts do not store a preset. Variax link close can send DSP on and disable relay via `L6VariaxDevice.OnClose`. | `Workbench::advance_close` presents per-family pending changes in the shared close flow, defers discards until confirmation, and then runs checked release. Family file-replacement prompts and #393/#399 Get adoption have separate routes. | **Open**. Close/Quit follows [#342](https://github.com/guirossibrum/VariaxWorkbench/issues/342); retaining dirty edits on a failed save is in the approved-deviations register ([#401 decision](https://github.com/guirossibrum/VariaxWorkbench/issues/401#issuecomment-7258183166)). Exact non-Quit AskSave, name prompt, Cancel restore and hide-versus-close semantics remain in [#401](https://github.com/guirossibrum/VariaxWorkbench/issues/401). Independent browser close is in [#402](https://github.com/guirossibrum/VariaxWorkbench/issues/402). |
+| S09. Configure MIDI/device, refresh connection, preferences, window/show/hide and Help | `L6EditorApp.OnAction` → `ShowConfigureAndRefresh`, `ShowPreferences`, `ShowEditor`, `ShowLibrary`, `ShowHelp`, `ShowHelpOnline`, `ShowAboutDialog`, `ShowTipOfTheDayDialog`; librarian Configure/Reconnect routes to the app. Picker/Help/preferences are local; configuration can reconnect then refresh using P10/V07. | The shell provides native connection controls, General preference persistence, editor and librarian commands, F1/local Help and About. Tips and Debug are hidden as in the shipped builds. The local topics use marked original pictures pending replacement. | **Approved deviation** for Workbench-authored local Help under the [#403 decision](https://github.com/guirossibrum/VariaxWorkbench/issues/403#issuecomment-7258399638) in the approved-deviations register. The #403 workflows are integrated. The screenshot replacement is tracked separately in [Release deliverables](#release-deliverables). |
+| S10. Search/download/upload CustomTone, Submit, update links and Run Line 6 Monkey | `L6EditorApp.OnAction` → `ShowToneTransfer`, `UploadCurrentTone`, `LoadPatchFromURL`, `OnLoadCustomTonePatch` / `OnLoadCustomToneBundle`, or `RunL6Monkey` and the software updates link. `L6SharcToneEditor.OnAction` → `NotifyHandlerOfSubmit` also routes to the online workflow. Local or network/external launcher until a downloaded patch is opened/auditioned. The editor delegates maintenance to the separate utility. | PodxtEditor and the Locker open compatible local .l6t files and bundles. Local Help describes the online availability. There is no service integration or legacy launcher. | **Approved deviation**. The [#404 decision](https://github.com/guirossibrum/VariaxWorkbench/issues/404#issuecomment-7258408527) omits CustomTone account/search/download/upload/Submit, software-update links and Monkey, with local opening retained. See the approved-deviations register. |
 
 ## Variax live control dispatch (#398)
 
@@ -199,7 +205,7 @@ The original calls the parameter sender in the action handler. The Linux
 USB editor submits each changed sample immediately to its worker, keeping
 the samples in order under the rig lease. The attachment-scoped link still
 performs its identity check, bridge/session setup and checked release.
-The previous 120 ms editor debounce and gesture coalescing are gone.
+**Match** for the scoped offline live sends.
 The original and the ordinary Rust editor send without a difference ACK
 wait or program read-back. Explicit verification remains in its owner
 procedures. A synchronized recalled slot supplies the rendered difference
@@ -213,6 +219,9 @@ after the change. GUI and CLI share the send procedures. The CLI checks
 one submitted draft at a time through the existing typed command.
 
 ## PODxt Live tuner (#314)
+
+**Approved deviation** for the two popup presentations. The tuner exchange
+and control flow match offline. Native acceptance remains under #314.
 
 The shipped Windows and macOS class files for the following call chains
 match byte for byte. This is static package evidence.
@@ -255,7 +264,8 @@ match byte for byte. This is static package evidence.
 
 ## Editor backups and read-backs (#405)
 
-The table records the changes after the audit baseline. Transport identity,
+**Match** for ordinary editor traffic in this table. V07 records the
+exceptional cleanup decision. Transport identity,
 checked release and the rig lease apply to both families. G6/G7 local
 backup admission and the separately approved restore procedures still
 apply. The checked owner test paths have their own read-back procedures.
@@ -296,30 +306,22 @@ Locker hook follows the no-change rename behavior in `L6PatchTree.RenameSelected
 and `L6EditorApp.BundleStructureValidator.ValidateRename`. Whole-bundle
 replacement in #406 uses the same marked staging as the targeted transfers.
 
-### Remaining routes
+### Coverage of the remaining baseline routes
 
-- **#397 and related recall work:** PODxt startup follows
-  `L6EditorApp.RefreshDevice` → `L6PatchManager.RefreshBundle` →
-  `L6SharcTonePatchManager.RequestDeviceBank`, then
-  `L6SharcToneEditor.OnPostRefresh` queries globals 17/28 and requests the
-  edit buffer when edited. Pack discovery follows `L6PODxtDevice.OnInit` →
-  `UpdateInstalledPacks`. The original synchronized preset click follows
-  `L6Editor.SetCurrentPatch` → `L6PatchManager.SendEditBufferOrPC` →
-  `L6SharcTonePatchManager.ChangeDeviceProgram`. The checked recall fallback
-  still adds the probes described in P01.
-- **Variax Get, library tasks and playback (#399):** The desktop and
-  CLI routes share the read and playback procedures described below.
-  The first owner tests remain pending.
-
-- **Other active lanes:** #393 owns PODxt Get/Merge/Send/Swap via
-  `L6EditorApp.OnAction` and `L6PatchManager.RequestEditBuffer` or
-  `SendEditBuffer`. #391 owns PODxt direct stage-control writes via
-  `L6Editor.HandleParamChange` → `L6PatchManager.ChangeParam` →
-  `L6SharcTonePatchManager.SendDeviceParamChange`. #390 owns Follow
-  and notification refreshes from `L6SharcTonePatchManager.OnCC` and
-  `OnSysex`. #401 owns the original `L6Editor.AskSave` transitions.
+- **PODxt startup and Refresh (P10):** #397 implements first-refresh
+  program and edited globals, and imports the working buffer only when
+  reported edited. The checked recall fallback remains open in P01.
+- **PODxt buffers and controls (P02, P03, P06):** #390, #391 and #393
+  landed the ordinary notification reads, direct gestures and buffer
+  exchange. File transition and AskSave remainders remain in S01–S04/S08.
+- **Variax librarian (V04–V07):** #399 and #205 landed the shared
+  transfer and post-task playback flows. The normal task sequences
+  match offline. Exceptional DSP cleanup is the V07 approved deviation.
+  Owner admission and the checked startup path are recorded there.
 
 ### Global string levels (#206, V08)
+
+**Match** for the exposed dialog and shared CLI sequences offline.
 
 `L6VariaxStringVolumeDialog.Show`, `SendVolumes` and `OnAction` use
 one starting RAM read and no further RAM queries during preview or
@@ -328,6 +330,9 @@ memory. The owner-test command retains the separate verified RAM
 backup, preview read-back and pre-store comparator.
 
 ## Variax librarian task evidence (#399)
+
+**Approved deviation** for the exceptional Refresh exits described below.
+The normal sequences match offline within V04–V07.
 
 The shipped Workbench 1.75 has the librarian Refresh button, Save Backup Bundle
 in Transfer, and Get Edit Buffer in Transfer and Editor.
@@ -347,7 +352,7 @@ Line 6 Edit 3.06 path belongs to #397.
 | Refresh | `L6EditorApp.RefreshDevice` → `L6PatchManager.RefreshBundle` sends DSP bypass `0x4C 01`, reads 12 banks, and sends DSP enable `0x4C 00` on normal completion. `L6VariaxDevice` enables `needs_eb_after_refresh`. `L6EditorApp.RecallPatchAfterRefresh` first sends the working buffer, then `L6EditorApp.DeviceTask.Task` calls `L6VariaxPatchManager.OnPostDeviceTask` → `L6PatchManager.SendEditBufferOrPC`. Restored sync flags cause a PC when the current model has a device position. An unpositioned working model is uploaded again. |
 | Save Backup Bundle | `L6EditorApp.BackupDeviceTask.PreTask` chooses the file before the sweep. `DoTask` → `L6PatchManager.RequestBundle` reads the same 12 banks with DSP active, then `ResetBundleAuthor` and `L6IFFUtils.SaveFile` write the fixed native bundle before post-task playback. `L6VariaxWorkbenchApp` sets the default bundle extension to `.vwb`. `L6Bundle.WriteIFFContainer` and `L6PatchBank.WriteIFFContainer` define the fixed bundle and bank fields. The file contains model settings. G5 full-program backup remains a separate procedure. Rust saves atomically to a new path. |
 | Write, Sync and Read unmodified | `L6EditorApp.SyncDeviceTask.DoTask` → `L6PatchManager.Synchronize_Write` or `Synchronize_Read`. For a write and a positioned current entry it calls `SetCurrentPatch` after the batch. `L6EditorApp.DeviceTask.Task` then calls `OnPostDeviceTask` after a non-throwing, non-cancelled task. A synchronized position uses one PC per playback. An unsynchronized or unpositioned model uses `0x43`. A thrown read error or silent store ACK stops post-task playback. #205 retains its own first-test admission. |
-| Stop or timeout | `RequestDeviceBank` checks Stop after a complete metadata pair. A mid-bank stop returns a null bank. `RefreshBundle` accesses this bank before its outer Stop check and exits with an exception. A stop after a completed bank takes its name-based PC branch, using the last matching model or PC 55 when no name matched. The subsequent refresh callback can upload the working buffer, while `DeviceTask.Task` skips post-task playback. These exits skip the normal DSP-enable command. `L6VariaxDevice.OnClose` enables DSP on original device close. After Stop, `RequestBundle` keeps prior completed banks and still visits the first slot of each remaining bank. `L6IFFParser.WriteObject` skips null banks. The Rust save reports the resulting partial bundle. |
+| Stop or timeout | `RequestDeviceBank` checks Stop after a complete metadata pair. A mid-bank stop returns a null bank. `RefreshBundle` accesses this bank before its outer Stop check and exits with an exception. A stop after a completed bank takes its name-based PC branch, using the last matching model or PC 55 when no name matched. The subsequent refresh callback can upload the working buffer, while `DeviceTask.Task` skips post-task playback. These exits skip the normal DSP-enable command. Quit and Configure can request Stop. A MIDI timeout closes the device through `L6EditorApp.HandleAppException`, then `L6VariaxDevice.OnClose` attempts DSP enable. Other errors can leave the original device open with DSP bypassed. After Stop, `RequestBundle` keeps prior completed banks and still visits the first slot of each remaining bank. `L6IFFParser.WriteObject` skips null banks. The Rust save reports the resulting partial bundle. |
 
 The existing desktop startup queue and download publication remain in place
 for #384 and #310. Until owner acceptance, the existing checked download uses
@@ -372,6 +377,8 @@ remains pending. [#399 owner decision](https://github.com/guirossibrum/VariaxWor
 
 ## PODxt targeted patch transfers and setup saves (#395)
 
+**Match** for the P08 transfer and save sequences offline.
+
 Line 6 Edit 3.06 exposes all four commands in
 `L6SharcToneEditor.OnInit`. Its PODxt Live constructor branch leaves the
 Flex III/HD147 restriction off, so FX Setup is available. The adjacent
@@ -385,6 +392,9 @@ Randomize/Mutate option is disabled in this build.
 | Save FX Setup | `L6SharcToneEditor.FXSetupSaveDialog.OnButton` selects an FX slot and uses the existing name if the entered name is empty. `SaveAsFXSetup` copies all models and marks the renamed slot unsynchronized. | Local setup draft for Sync. Cancel sends nothing. |
 
 ## PODxt Librarian setup apply and device image (#406)
+
+**Match** for setup apply and local device-image lifetimes. **Open** for
+whole-bundle audition, counted with S05.
 
 The shipped Windows and macOS builds expose Edit, Preview and double-click
 from the device patch tree through `L6Librarian.OpenPatch` and
@@ -421,9 +431,18 @@ and file metadata in the Locker, including exports and copies.
 `L6Librarian.SendBundle` reaches
 `L6PatchManager.ReplaceBundleData` → `SetPatchData` for each entry before
 it offers Sync. Workbench stages all 299 entries, including identical
-entries. The original can also audition the currently positioned tone
-while replacing the bundle. That audition is outside the #406 marking
-change.
+entries. The original can also audition the currently positioned tone while replacing
+the bundle. That audition remains open in [#402](https://github.com/guirossibrum/VariaxWorkbench/issues/402).
+
+## Release deliverables
+
+- **Open — Help pictures.** #403 supplies a replaceable source for the
+  marked placeholders. Replace them with current Workbench screenshots
+  and update the Help and asset provenance. [#407](https://github.com/guirossibrum/VariaxWorkbench/issues/407)
+- **Open — Linux Flatpak.** The release scripts package conventional Linux,
+  macOS and Windows targets at the reviewed revision. #408 adds a pinned
+  offline Flatpak build, documented host USB setup and XDG data paths,
+  packaging verification and the first owner install/device run. [#408](https://github.com/guirossibrum/VariaxWorkbench/issues/408)
 
 ## Scope notes and evidence limits
 
@@ -437,10 +456,12 @@ change.
   available only under debug configuration are outside the two scoped
   hardware/editor combinations. Ordinary controls reachable on those two
   combinations remain in scope.
-- Native route availability is a class (a) difference. At the baseline,
-  `LiveEdit::new` and the Variax Sync dispatcher wire the native
+- Native route availability is an allowed transport difference. `LiveEdit::new`
+  and the Variax Sync dispatcher wire the native
   `procedure_device` editor Get/Send and store/revert on Linux. Variax
-  startup refresh and passive Follow have their own route capabilities.
+  startup refresh, synchronized preset PC and passive Follow have their own
+  route capabilities. The macOS editor adapter supplies synchronized PC
+  and reports the working-buffer path unavailable at this revision.
   Native route coverage and functional sequencing are separate acceptance
   criteria. [Platform boundaries](product-vision.md#platform-and-device-boundaries)
 - Debug MIDI/console commands in `L6EditorApp.OnAction` are development
@@ -468,6 +489,7 @@ diagnostics remain subject to their own decisions.
 
 - Host USB audio recording, DAW routing, monitoring and re-amping.
 - The hidden String Volume Setup Piezo audition branch (V08).
+- Randomize and Mutate (P09, #396), hidden in the shipped Line 6 Edit 3.06 menus.
 - Additional Variax and POD generations with independently verified editors.
 - Optional advanced practice editing, staged multi-control Apply and Undo,
   persistent channel drafts, and broader reversible collection editing.
@@ -483,4 +505,4 @@ diagnostics remain subject to their own decisions.
   has no menu or control. `OnInit` creates the optional DSP meter only when
   its flag is enabled. The shipped app leaves that flag off.
 - New library search or sharing services beyond the original CustomTone
-  outcomes, subject to an owner decision about S10.
+  outcomes, if the owner reopens online-service work under the S10 disposition.
