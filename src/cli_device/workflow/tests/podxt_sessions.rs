@@ -458,6 +458,68 @@ fn live_read_tap_and_recovery_use_checked_release_and_end_rotates_drafts() {
 }
 
 #[test]
+fn linked_variax_panel_is_local_and_sends_are_closed_before_discovery() {
+    let mut editor = EditSession::default();
+    for (panel, label) in [
+        ("none", "(no Variax)"),
+        ("electric", "Variax 300/500/700"),
+        ("acoustic", "Variax Acoustic"),
+        ("bass", "Variax Bass"),
+    ] {
+        assert!(
+            local(&mut editor, &["linked-variax", "panel", panel])
+                .unwrap()
+                .contains(label)
+        );
+    }
+    assert!(local(&mut editor, &["linked-variax", "panel", "3"]).is_err());
+    for (control, value) in [("model", "15"), ("tone", "92")] {
+        let result = local(
+            &mut editor,
+            &["linked-variax", control, value, "--yes", "--confirm"],
+        );
+        let (disposition, reason) = result.unwrap_err();
+        assert_eq!(disposition, Disposition::Blocked);
+        assert!(reason.contains("#392"));
+    }
+}
+
+#[test]
+fn linked_edit_rejects_a_replacement_attachment_before_opening_it() {
+    use crate::cli_device::podxt_session::{DirectInput, Send};
+    use podxt::linked_variax::ElectricControl;
+
+    let mut editor = EditSession::default();
+    let trace = Trace::begin(Endpoint::Podxt);
+    let playing = fake(read_playing(40, 55));
+    attempt(
+        &mut editor,
+        &["enter-live", "--yes"],
+        None,
+        &trace,
+        fixture,
+        &playing,
+    )
+    .unwrap();
+    let replacement = fake(vec![]);
+    let result = podxt_session::send(
+        &mut editor,
+        Send::Direct(DirectInput::LinkedVariax(ElectricControl::Model, 15)),
+        None,
+        &trace,
+        || {
+            let mut bridges = fixture();
+            bridges[0].location.as_mut().unwrap().address += 1;
+            Ok(bridges)
+        },
+        &replacement,
+    );
+    assert_eq!(result.as_ref().unwrap_err().0, Disposition::Blocked);
+    assert!(result.unwrap_err().1.contains("attachment changed"));
+    assert!(replacement.opened.borrow().is_empty());
+}
+
+#[test]
 fn whole_tone_subcommands_refuse_before_backup_or_discovery_when_switches_are_closed() {
     use crate::podxt_live_actions::whole_tone_admission;
     let mut editor = EditSession::default();

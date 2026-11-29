@@ -1080,6 +1080,13 @@ end-edit-session --confirm
   sends frequency before gain. `direct reset-eq` uses one complete edit
   buffer. Each direct send requires `--yes --confirm` and shares the
   closed approval switch for [#391](https://github.com/guirossibrum/VariaxWorkbench/issues/391).
+- `linked-variax panel none|electric|acoustic|bass` selects the linked
+  control panel locally. For file sessions, `podxt variax-panel FAMILY`
+  displays its fields and `podxt edit` edits them. In a device session,
+  `linked-variax model ORDINAL --yes --confirm` and
+  `linked-variax tone VALUE --yes --confirm` use the electric playing-buffer
+  controls and their separate closed [#392 switch](podxt-linked-variax-test-card.md).
+  Model uses the original ordinal (0–110) and Tone uses a raw 0–127 value.
 - `enter-live` reads the playing tone first. `enter-edit` changes the local
   mode. `recover` takes a verified read of the playing buffer on the same
   attachment and refreshes the session. A different playing channel sets a

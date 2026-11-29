@@ -8,6 +8,10 @@ use variax_workbench::{
     ui::{assets, chrome, controls, knob::Knob, podxt_art, theme},
 };
 
+use variax_workbench::podxt_live_actions::linked_variax::Panel as VariaxPanel;
+
+mod linked_variax;
+
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 enum Block {
     Gate,
@@ -199,6 +203,7 @@ pub(super) struct Stage {
     direct_tempo_text: Option<(ToneControlScope, String)>,
     eq_drag: Option<(ToneControlScope, usize)>,
     amp_di: bool,
+    variax_panel: VariaxPanel,
     preferences: Option<PathBuf>,
     pub(super) backup: Option<LoadedPodxt>,
     source: StageSource,
@@ -284,6 +289,10 @@ impl PodxtEditor {
         self.stage.backup = preferences
             .as_deref()
             .and_then(pod_preset::latest_podxt_backup);
+        self.stage.variax_panel = preferences
+            .as_deref()
+            .and_then(linked_variax::load_panel)
+            .unwrap_or_default();
         self.stage.preferences = preferences;
     }
 
@@ -1785,6 +1794,18 @@ impl PodxtEditor {
     ) {
         if index == CURRENT_STAGE {
             #[cfg(feature = "usb")]
+            if let Some(control) = linked_electric(row) {
+                let log = diagnostics::CommandLog::begin(ui.ctx(), PodxtAction::EditLinkedVariax)
+                    .with_input(match gesture {
+                        PodxtGesture::Choice(input) | PodxtGesture::Dial(input) => input.into(),
+                        _ => PodxtCommandInput::Other,
+                    });
+                log.record(Disposition::Accepted);
+                let disposition = self.live.linked_variax_edit(control, bits, &log);
+                diagnostics::direct_value(&log.operation, row, bits, gesture, disposition);
+                return;
+            }
+            #[cfg(feature = "usb")]
             if self.stage_uses_direct_edit(index) {
                 self.edit_direct_parameters(ui, &[(row, bits)], gesture);
             } else if let Some(target) = row.live_target(bits) {
@@ -1836,6 +1857,9 @@ impl PodxtEditor {
         }
         #[cfg(feature = "usb")]
         {
+            if linked_electric(_row).is_some() {
+                return self.live.can_edit_linked_variax();
+            }
             if self.stage_uses_direct_edit(index) {
                 _row.direct_parameter().is_some() && self.live.can_edit_directly()
             } else {
@@ -1946,7 +1970,10 @@ impl PodxtEditor {
                         None
                     };
                     #[cfg(feature = "usb")]
-                    if index == CURRENT_STAGE && row.direct_parameter().is_none() {
+                    if index == CURRENT_STAGE
+                        && row.direct_parameter().is_none()
+                        && linked_electric(row).is_none()
+                    {
                         ui.small("File only");
                     }
                     if unknown {
@@ -1995,25 +2022,12 @@ impl PodxtEditor {
                         for (key, label, width) in [
                             ("PEDAL_ASSIGN", "Pedal assignment", 135.0),
                             ("TWEAK_PARAM", "Tweak", 138.0),
-                            ("VARIAX_FAMILY", "Variax family", 142.0),
                         ] {
                             if let Some(row) = get(rows, key) {
                                 self.stage_strip_choice(ui, index, row, label, width);
                             }
                         }
-                        if let Some(model) = linked_model_row(rows) {
-                            self.stage_strip_choice(ui, index, model, "Linked model", 134.0);
-                        } else {
-                            ui.vertical(|ui| {
-                                ui.label("Linked model");
-                                let empty =
-                                    match get(rows, "VARIAX_FAMILY").and_then(|row| row.bits) {
-                                        None | Some(127) => "No linked model",
-                                        Some(_) => "Unavailable",
-                                    };
-                                controls::readout(ui, empty);
-                            });
-                        }
+                        self.stage_linked_variax(ui, index, rows);
                     });
                 });
             });
@@ -2247,7 +2261,10 @@ impl PodxtEditor {
             diagnostics::popup_open(&combo, PodxtAction::OpenStageChoices);
             let response = combo.response.labelled_by(label.id).on_hover_text(current);
             #[cfg(feature = "usb")]
-            if index == CURRENT_STAGE && row.direct_parameter().is_none() {
+            if index == CURRENT_STAGE
+                && row.direct_parameter().is_none()
+                && linked_electric(row).is_none()
+            {
                 response.on_disabled_hover_text("Available in a file copy");
             }
             #[cfg(not(feature = "usb"))]
@@ -2422,11 +2439,11 @@ fn stage_drag_value(
         .filter(|bits| !streaming || row.bits != Some(*bits))
 }
 
-fn linked_model_row<'a>(rows: &'a [PodControl<'static>]) -> Option<&'a PodControl<'static>> {
-    let family = get(rows, "VARIAX_FAMILY")?.bits?;
-    rows.iter().find(|row| {
-        row.parameter.variax_family == Some(family) && row.parameter.key.ends_with("_MODEL")
-    })
+#[cfg(feature = "usb")]
+fn linked_electric(
+    row: &PodControl<'_>,
+) -> Option<line6_devices::family::podxt::linked_variax::ElectricControl> {
+    line6_devices::family::podxt::linked_variax::ElectricControl::new(&row.parameter.key)
 }
 
 fn stage_selector(ui: &mut egui::Ui, row: &PodControl<'_>) -> Option<(u32, PodxtInput)> {

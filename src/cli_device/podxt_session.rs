@@ -3,13 +3,15 @@ use crate::{
     pod_preset::PodTone,
     pod_preset::{PodBundleLibrary, load_complete_podxt_backup, read_podxt_file},
     podxt_edit_buffer::{self as patch, Command as PatchCommand, SwapAction, SwapBuffer},
-    podxt_live_actions::{tapped_bpm, whole_tone_admission},
+    podxt_live_actions::{linked_variax::Panel, tapped_bpm, whole_tone_admission},
     podxt_live_drafts::{self, Drafts, LockerDrafts},
     session_log::{
         self, Disposition, Endpoint, Operation, PodxtAction, PodxtCommandInput, UiAction,
     },
 };
-use line6_devices::family::podxt::{BankKind, LiveTarget, Location, Setting};
+use line6_devices::family::podxt::{
+    BankKind, LiveTarget, Location, Setting, linked_variax::ElectricControl,
+};
 use std::{
     ffi::OsString,
     io::{self, BufRead, BufReader, Write},
@@ -38,6 +40,9 @@ pub const HELP: &str = "One command per line. Use quotes for paths and # for com
   copy-to-swap
   paste-from-swap [--yes --confirm]
   exchange-swap [--yes --confirm]
+  linked-variax panel none|electric|acoustic|bass
+  linked-variax model ORDINAL --yes --confirm
+  linked-variax tone VALUE --yes --confirm
   resend-whole-tone VERIFIED_BACKUP --yes --confirm
   replay-draft VERIFIED_BACKUP --yes --confirm
   locker-stage BUNDLE VERIFIED_BACKUP
@@ -52,6 +57,8 @@ Use device edit --help for control names and values. Control sends in Live mode.
 Tap uses the interval between two taps. In Edit mode it stages tempo locally.
 Direct gestures use one editor event and the current model and pack selection.
 New direct sends remain closed until the owner-run rig test (#391).
+The linked panel selection is local. Model and Tone send wrapped electric
+Variax changes and remain closed until the separate owner-run rig test (#392).
 End edit session clears the snapshot and staged controls and retains channel drafts
 for the pending-work decision. Whole-tone sends accept --cancel by itself.
 Discard drops local work. Undo restores the playing buffer.
@@ -87,6 +94,7 @@ pub(super) enum Send<'a> {
 #[derive(Clone, Copy)]
 pub(super) enum DirectInput<'a> {
     Set(&'a str, f64),
+    LinkedVariax(ElectricControl, u32),
     Choice(&'a str, u32),
     Tap(f64),
     EqBand(usize, f64, f64),
@@ -105,6 +113,7 @@ impl Send<'_> {
                 PodxtAction::TapTempo
             }
             Self::Direct(DirectInput::ResetEq) => PodxtAction::ResetLiveEq,
+            Self::Direct(DirectInput::LinkedVariax(..)) => PodxtAction::EditLinkedVariax,
             Self::Direct(_) => PodxtAction::DirectEdit,
             Self::Control { tap: false, .. } => return None,
             Self::WholeTone { replay: true, .. } => PodxtAction::ReplaySessionDraft,
@@ -126,9 +135,13 @@ impl Send<'_> {
 
     fn admit(self, editor: &Session) -> Result<(), CommandError> {
         match self {
-            Self::Direct(_) => {
-                line6_devices::family::podxt::controls::direct_edit::admission()
-                    .map_err(blocked)?;
+            Self::Direct(input) => {
+                use line6_devices::family::podxt::{controls::direct_edit, linked_variax};
+                match input {
+                    DirectInput::LinkedVariax(..) => linked_variax::admission(),
+                    _ => direct_edit::admission(),
+                }
+                .map_err(blocked)?;
                 if !editor.live || !editor.targets.is_empty() {
                     return Err(blocked(
                         "Enter Live with no staged edits before a direct gesture.",
@@ -186,6 +199,7 @@ pub(super) struct Session {
     locker: LockerDrafts,
     live: bool,
     pub(super) keep_amp_settings: bool,
+    variax_panel: Panel,
     #[cfg(any(
         test,
         all(feature = "usb", any(target_os = "linux", target_os = "macos"))
@@ -491,6 +505,47 @@ impl Session {
                     }
                 };
                 self.send(Send::Direct(input), flags, trace, execute)
+            }
+            ["linked-variax", "panel", name] => {
+                let panel = Panel::parse(name)
+                    .ok_or_else(|| blocked("Choose none, electric, acoustic or bass."))?;
+                let old = std::mem::replace(&mut self.variax_panel, panel);
+                trace.podxt_command(
+                    PodxtAction::SelectLinkedVariaxPanel,
+                    PodxtCommandInput::Cli,
+                    if old == panel {
+                        Disposition::NoOp
+                    } else {
+                        Disposition::Applied
+                    },
+                );
+                Ok(format!("{}: {}", panel.label(), panel.fields().join(", ")))
+            }
+            [
+                "linked-variax",
+                control @ ("model" | "tone"),
+                value,
+                flags @ ..,
+            ] => {
+                let parameter = if *control == "model" {
+                    ElectricControl::Model
+                } else {
+                    ElectricControl::Tone
+                };
+                let maximum = u32::from(parameter.maximum());
+                let value = value
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|value| *value <= maximum)
+                    .ok_or_else(|| {
+                        blocked(format!("Use a linked {control} value from 0 to {maximum}."))
+                    })?;
+                self.send(
+                    Send::Direct(DirectInput::LinkedVariax(parameter, value)),
+                    flags,
+                    trace,
+                    execute,
+                )
             }
             ["get-edit-buffer", args @ ..] => {
                 let (decision, flags) = match args {

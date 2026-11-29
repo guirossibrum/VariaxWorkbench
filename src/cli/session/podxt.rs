@@ -10,6 +10,7 @@ use variax_workbench::{
         podxt_pending_file_changes, read_podxt_file, replace_podxt_draft_tone, revert_podxt_draft,
         save_podxt_draft_copy,
     },
+    podxt_live_actions::linked_variax::Panel,
     session_log::{
         Disposition, Operation, PodxtAction, PodxtCommandInput, PodxtSelection, PodxtStageBlock,
     },
@@ -32,6 +33,8 @@ pub(super) const HELP: &str = "PODxt commands for the active tab (positions are 
   podxt select BANK:TONE               Select a tone without editing
   podxt block BLOCK|all                Select a control group or show all
   podxt controls [--packs MASK]        List controls in the current block, or all blocks
+  podxt variax-panel none|electric|acoustic|bass
+                                       View the chosen linked Variax controls
   podxt edit [--entry BANK:TONE] EDIT  Apply one edit option from podxt edit --help
   podxt swap-settings [--confirm]     Capture settings, then exchange them with the buffer
   podxt file-actions                   List available document actions
@@ -70,6 +73,7 @@ struct Draft {
     history: PodxtToneHistory,
     selected: Option<usize>,
     block: Option<PodxtStageBlock>,
+    variax_panel: Panel,
     locker: Option<Locker>,
     playing_snapshot: Option<PodTone>,
 }
@@ -99,6 +103,7 @@ impl Draft {
             bundle,
             history: PodxtToneHistory::default(),
             block: None,
+            variax_panel: Panel::default(),
             locker: None,
             playing_snapshot: None,
         })
@@ -566,6 +571,39 @@ impl Document for Draft {
                     "Selected {} controls.\n",
                     new.map_or("all", PodxtStageBlock::group)
                 ))
+            }
+            [command, name] if command == "variax-panel" => {
+                let panel = Panel::parse(name).ok_or("Choose none, electric, acoustic or bass.")?;
+                let tone = self.tone()?;
+                let mut text = format!("{}\n", panel.label());
+                for key in panel.fields() {
+                    if let Some(row) = tone.editor_control(key, 0) {
+                        let value = row.bits.map_or_else(
+                            || "Not stored".into(),
+                            |bits| {
+                                row.choices
+                                    .iter()
+                                    .find(|(choice, _)| *choice == bits)
+                                    .map_or_else(
+                                        || bits.to_string(),
+                                        |(_, label)| label.to_string(),
+                                    )
+                            },
+                        );
+                        writeln!(text, "{key}: {value}").expect("String is writable");
+                    }
+                }
+                let old = std::mem::replace(&mut self.variax_panel, panel);
+                record(
+                    operation,
+                    PodxtAction::SelectLinkedVariaxPanel,
+                    if old == panel {
+                        Disposition::NoOp
+                    } else {
+                        Disposition::Applied
+                    },
+                );
+                Ok(text)
             }
             [command, args @ ..] if command == "controls" => {
                 let packs = match args {

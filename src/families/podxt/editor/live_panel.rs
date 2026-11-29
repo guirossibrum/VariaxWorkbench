@@ -1781,6 +1781,14 @@ impl LivePanel {
     }
 
     pub(super) fn can_edit_directly(&self) -> bool {
+        self.direct_editor_ready() && podxt::controls::direct_edit::admission().is_ok()
+    }
+
+    pub(super) fn can_edit_linked_variax(&self) -> bool {
+        self.direct_editor_ready() && podxt::linked_variax::admission().is_ok()
+    }
+
+    fn direct_editor_ready(&self) -> bool {
         self.live_editing
             && !self.advanced_editing()
             && platform_available()
@@ -1788,7 +1796,6 @@ impl LivePanel {
             && !self.busy()
             && self.editor.direct_current().is_some()
             && !self.editor.awaiting_recall_confirmation()
-            && podxt::controls::direct_edit::admission().is_ok()
             && hardware_gates::PodxtEditorWrite::admitted()
     }
 
@@ -1801,7 +1808,38 @@ impl LivePanel {
         amp_defaults: bool,
         log: &CommandLog,
     ) -> Disposition {
-        if !self.can_edit_directly() {
+        self.submit_direct_edit(self.can_edit_directly(), prepare, amp_defaults, log)
+    }
+
+    pub(super) fn linked_variax_edit(
+        &mut self,
+        control: podxt::linked_variax::ElectricControl,
+        bits: u32,
+        log: &CommandLog,
+    ) -> Disposition {
+        self.submit_direct_edit(
+            self.can_edit_linked_variax(),
+            |before| {
+                variax_workbench::podxt_live_actions::direct::Edit::linked_variax(
+                    before, control, bits,
+                )
+            },
+            false,
+            log,
+        )
+    }
+
+    fn submit_direct_edit(
+        &mut self,
+        ready: bool,
+        prepare: impl FnOnce(
+            &podxt::EditorBuffer,
+        )
+            -> Result<variax_workbench::podxt_live_actions::direct::Edit, String>,
+        amp_defaults: bool,
+        log: &CommandLog,
+    ) -> Disposition {
+        if !ready {
             log.record(Disposition::Blocked);
             return Disposition::Blocked;
         }

@@ -471,6 +471,8 @@ pub enum PodxtAction {
     ResetEq,
     ResetLiveEq,
     DirectEdit,
+    EditLinkedVariax,
+    SelectLinkedVariaxPanel,
     OpenModelPacks,
     TapTempo,
     EnterEdit,
