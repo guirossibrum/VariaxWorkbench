@@ -768,23 +768,6 @@ fn choose_cab_popup(context: &egui::Context, app: &mut Workbench, model_id: u32)
     recording_frame(context, app, vec![]);
 }
 
-fn choose_practice_tone(context: &egui::Context, app: &mut Workbench, sample: PracticeTone) {
-    recording_frame(context, app, vec![]);
-    let combo = app
-        .podxt()
-        .pod_practice_combo
-        .expect("Practice tone combo is rendered");
-    click_pod_at(context, app, combo.center());
-    recording_frame(context, app, vec![]);
-    assert_eq!(
-        app.podxt().pod_practice_options.len(),
-        PracticeTone::ALL.len()
-    );
-    let option = app.podxt().pod_practice_options[&sample].center();
-    click_pod_at(context, app, option);
-    recording_frame(context, app, vec![]);
-}
-
 #[test]
 fn cab_popup_choice_persists_until_apply_and_isolated_per_tone() {
     let (context, mut app) = app();
@@ -954,7 +937,7 @@ fn l6pa_cab_edit_saves_reopens_and_stale_stages_do_not_cross_tones() {
 }
 
 #[test]
-fn practice_amp_and_effects_tone_applies_and_reopens_edits() {
+fn synthetic_amp_and_effects_tone_applies_and_reopens_edits() {
     let (context, mut app) = app();
     context.style_mut(|style| {
         style.animation_time = 0.0;
@@ -964,22 +947,9 @@ fn practice_amp_and_effects_tone_applies_and_reopens_edits() {
     recording_frame(&context, &mut app, vec![]);
     assert!(app.podxt().pod_buttons.contains_key("load-pod"));
 
-    let (_directory, log, guard) = capture_close_log(&context);
-    choose_practice_tone(&context, &mut app, PracticeTone::AmpAndEffects);
-    drop(guard);
-    let log = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
-    let rows: Vec<serde_json::Value> = log
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    let opened: Vec<_> = rows
-        .iter()
-        .filter(|row| row["podxt_action"] == "open_practice_choices")
-        .collect();
-    assert_eq!(opened.len(), 1, "{log}");
-    assert_eq!(opened[0]["disposition"], "accepted");
-    assert_eq!(opened[0]["action"]["input"], "pointer");
-    assert!(!log.contains("Amp and Effects Tone"));
+    app.podxt_mut()
+        .import_pod_document(sample_amp_effects_tone(b"L6PA"));
+    recording_frame(&context, &mut app, vec![]);
     assert_eq!(app.podxt().pod_selected, Some(0));
     assert!(app.podxt().pod_bundle.is_none());
     assert_eq!(
@@ -1068,14 +1038,17 @@ fn practice_amp_and_effects_tone_applies_and_reopens_edits() {
 }
 
 #[test]
-fn practice_stompbox_collection_saves_the_changed_model() {
+fn synthetic_stompbox_collection_saves_the_changed_model() {
     let (context, mut app) = app();
     context.style_mut(|style| style.animation_time = 0.0);
     app.select_test_editor::<PodxtEditor>();
     recording_frame(&context, &mut app, vec![]);
     assert!(app.podxt().pod_buttons.contains_key("load-pod"));
 
-    choose_practice_tone(&context, &mut app, PracticeTone::StompboxCollection);
+    let tone = sample_stomp_model_tone(0x0205_0006);
+    app.podxt_mut()
+        .import_pod_document(sample_pod_bundle(&[tone]));
+    recording_frame(&context, &mut app, vec![]);
     assert_eq!(app.podxt().pod_selected, Some(0));
     assert!(app.podxt().pod_bundle.is_some());
     assert_eq!(
@@ -1461,7 +1434,8 @@ fn pod_tab_browses_thirty_two_banks_and_a_short_bank() {
     context.style_mut(|style| style.animation_time = 0.0);
     app.select_test_editor::<PodxtEditor>();
     recording_frame(&context, &mut app, vec![]);
-    choose_practice_tone(&context, &mut app, PracticeTone::AmpAndEffects);
+    app.podxt_mut()
+        .import_pod_document(sample_amp_effects_tone(b"L6PA"));
     recording_frame(&context, &mut app, vec![]);
     click_pod(&context, &mut app, "pod-channel-b");
     assert_eq!(app.podxt().pod_selected, Some(0));

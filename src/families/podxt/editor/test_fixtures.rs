@@ -1,43 +1,8 @@
-/// Built-in offline examples for the Practice menu. Both are the same
-/// synthetic documents the existing GUI tests already build.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum PracticeTone {
-    AmpAndEffects,
-    StompboxCollection,
-}
+//! Synthetic PODxt documents for offline editor tests.
 
-impl PracticeTone {
-    pub const ALL: [PracticeTone; 2] = [
-        PracticeTone::AmpAndEffects,
-        PracticeTone::StompboxCollection,
-    ];
+use super::pod_preset as preset;
 
-    pub const fn id(self) -> &'static str {
-        match self {
-            Self::AmpAndEffects => "amp-effects",
-            Self::StompboxCollection => "stompbox-collection",
-        }
-    }
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            PracticeTone::AmpAndEffects => "Amp and Effects Tone",
-            PracticeTone::StompboxCollection => "Stompbox Collection",
-        }
-    }
-
-    pub fn bytes(self) -> Vec<u8> {
-        match self {
-            PracticeTone::AmpAndEffects => sample_amp_effects_tone(b"L6PA"),
-            PracticeTone::StompboxCollection => {
-                let tone = sample_stomp_model_tone(0x0205_0006);
-                sample_pod_bundle(std::slice::from_ref(&tone))
-            }
-        }
-    }
-}
-
-pub fn sample_amp_effects_tone(container: &[u8; 4]) -> Vec<u8> {
+pub(super) fn sample_amp_effects_tone(container: &[u8; 4]) -> Vec<u8> {
     fn parameter(id: u32, value: f32) -> Vec<u8> {
         let mut data = Vec::new();
         data.extend_from_slice(&((0x3fu32 << 24) | id).to_be_bytes());
@@ -61,27 +26,27 @@ pub fn sample_amp_effects_tone(container: &[u8; 4]) -> Vec<u8> {
 
     let mut info = vec![0; 76];
     info[..4].copy_from_slice(&1u32.to_be_bytes());
-    info[4..8].copy_from_slice(&super::PODXT_LIVE_TONE_ID.to_be_bytes());
+    info[4..8].copy_from_slice(&preset::PODXT_LIVE_TONE_ID.to_be_bytes());
     info[8..10].copy_from_slice(&u16::from(b'A').to_be_bytes());
-    info[72..76].copy_from_slice(&super::PODXT_LIVE_HOST_MIN_VERSION.to_be_bytes());
+    info[72..76].copy_from_slice(&preset::PODXT_LIVE_HOST_MIN_VERSION.to_be_bytes());
     let mut patch = b"PATC".to_vec();
     patch.extend(model(
-        super::AMP_SLOT,
-        super::PLEXI_45_MODEL,
-        &[parameter(super::AMP_DRIVE_PARAM, 0.5)],
+        preset::AMP_SLOT,
+        preset::PLEXI_45_MODEL,
+        &[parameter(preset::AMP_DRIVE_PARAM, 0.5)],
     ));
     patch.extend(model(
-        super::STOMP_SLOT,
-        super::STOMP_DRIVE_MODEL_ID,
+        preset::STOMP_SLOT,
+        preset::STOMP_DRIVE_MODEL_ID,
         &[
-            parameter(super::STOMP_DRIVE_PARAM, 0.25),
-            parameter(super::STOMP_GAIN_PARAM, 0.5),
-            parameter(super::STOMP_TONE_PARAM, 0.75),
+            parameter(preset::STOMP_DRIVE_PARAM, 0.25),
+            parameter(preset::STOMP_GAIN_PARAM, 0.5),
+            parameter(preset::STOMP_TONE_PARAM, 0.75),
         ],
     ));
     patch.extend(model(
-        super::MOD_SLOT,
-        super::MOD_CONTROL_MODEL_IDS[0],
+        preset::MOD_SLOT,
+        preset::MOD_CONTROL_MODEL_IDS[0],
         &[
             parameter(0x0010_0001, 0.2),
             parameter(0x0010_0002, 0.4),
@@ -89,13 +54,13 @@ pub fn sample_amp_effects_tone(container: &[u8; 4]) -> Vec<u8> {
         ],
     ));
     patch.extend(model(
-        super::REVERB_SLOT,
-        super::REVERB_CONTROL_MODEL_IDS[0],
+        preset::REVERB_SLOT,
+        preset::REVERB_CONTROL_MODEL_IDS[0],
         &[parameter(0x0010_0000, 0.3), parameter(0x0010_0002, 0.6)],
     ));
     patch.extend(model(
-        super::DELAY_SLOT,
-        super::DELAY_CONTROL_MODEL_IDS[0],
+        preset::DELAY_SLOT,
+        preset::DELAY_CONTROL_MODEL_IDS[0],
         &[
             parameter(0x0010_0001, 0.2),
             parameter(0x0010_0002, 0.4),
@@ -109,15 +74,15 @@ pub fn sample_amp_effects_tone(container: &[u8; 4]) -> Vec<u8> {
     chunk(b"FORM", &data)
 }
 
-pub fn sample_stomp_model_tone(model_id: u32) -> Vec<u8> {
+pub(super) fn sample_stomp_model_tone(model_id: u32) -> Vec<u8> {
     let mut info = vec![0; 80];
     info[..4].copy_from_slice(&1u32.to_be_bytes());
-    info[4..8].copy_from_slice(&super::PODXT_LIVE_TONE_ID.to_be_bytes());
+    info[4..8].copy_from_slice(&preset::PODXT_LIVE_TONE_ID.to_be_bytes());
     info[8..10].copy_from_slice(&u16::from(b'S').to_be_bytes());
-    info[72..76].copy_from_slice(&super::PODXT_LIVE_HOST_MIN_VERSION.to_be_bytes());
+    info[72..76].copy_from_slice(&preset::PODXT_LIVE_HOST_MIN_VERSION.to_be_bytes());
     let mut minf = Vec::new();
     minf.extend_from_slice(&model_id.to_be_bytes());
-    minf.extend_from_slice(&super::STOMP_SLOT.to_be_bytes());
+    minf.extend_from_slice(&preset::STOMP_SLOT.to_be_bytes());
     minf.extend_from_slice(&[0xfe, 0x12, 0x34, 0x01]);
     let mut model = b"MODL".to_vec();
     model.extend(chunk(b"MINF", &minf));
@@ -131,7 +96,7 @@ pub fn sample_stomp_model_tone(model_id: u32) -> Vec<u8> {
     chunk(b"FORM", &data)
 }
 
-pub fn sample_pod_bundle(tones: &[Vec<u8>]) -> Vec<u8> {
+pub(super) fn sample_pod_bundle(tones: &[Vec<u8>]) -> Vec<u8> {
     let mut root = b"L6CO".to_vec();
     root.extend(chunk(b"JUNK", &[0x71, 0x72, 0x73]));
     for (index, tone) in tones.iter().enumerate() {

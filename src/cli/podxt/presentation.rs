@@ -7,7 +7,7 @@ use variax_workbench::outputln;
 use variax_workbench::{
     cli_actions::WorkbenchCommand as W,
     cli_output::CommandError,
-    pod_preset::{PracticeTone, captured_playing_tone, load_complete_podxt_backup},
+    pod_preset::{captured_playing_tone, load_complete_podxt_backup},
     podxt_current_store,
     podxt_inspection::{
         CHANNEL_COPY_ACTION, comparison_text, diagnostic_reads, global_line,
@@ -42,11 +42,6 @@ fn directory_argument(arg: &OsString) -> bool {
 
 pub(super) fn run(command: W, args: &[OsString]) -> Result<(), CommandError> {
     match (command, args) {
-        (W::PodxtPractice, []) => {
-            for sample in PracticeTone::ALL {
-                outputln!("{}\t{}", sample.id(), sample.label())?;
-            }
-        }
         (W::PodxtChannelActions, [directory, entry]) if directory_argument(directory) => {
             let slot = location(entry)?;
             let backup = load_complete_podxt_backup(Path::new(directory))?;

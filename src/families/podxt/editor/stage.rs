@@ -1109,10 +1109,6 @@ impl PodxtEditor {
                     ui.close();
                 }
                 self.show_new_documents(ui, services);
-                if let Some((sample, log)) = self.practice_tone_menu(ui) {
-                    self.open_created_document(sample.bytes(), log);
-                    ui.close();
-                }
                 if let Some(log) = self
                     .pod_button_response(
                         ui,
@@ -1266,7 +1262,15 @@ impl PodxtEditor {
                     true,
                 ),
             ] {
-                if let Some(log) = ui.button(label).podxt_command(action) {
+                let status = if paste
+                    && matches!(buffer, Swap)
+                    && self.parameter_panel.history.swap_buffer.is_none()
+                {
+                    MenuCommand::Unavailable(EMPTY_SWAP_BUFFER)
+                } else {
+                    MenuCommand::Available
+                };
+                if let Some(log) = status.show(ui, label).podxt_command(action) {
                     log.finish(self.apply_file_tone_settings(buffer, paste));
                     ui.close();
                 }

@@ -908,7 +908,6 @@ fn presentation_audit_rows_map_to_cli_commands() {
             "podxt store-preview",
         ),
         ("PodxtAction::ToggleLockerBank", "podxt backup-list"),
-        ("PodxtAction::OpenPracticeChoices", "podxt practice"),
         ("PodxtAction::OpenStageChoices", "podxt controls"),
         (
             "PodxtAction::OpenStoreBankChoices",

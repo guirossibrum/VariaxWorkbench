@@ -85,17 +85,46 @@ impl PodxtEditor {
         }
     }
 
+    fn can_start_targeted_transfer(&self, action: Action) -> bool {
+        match action {
+            Action::Send | Action::SaveFx => {
+                self.live.connected()
+                    && self.live.pending_reply_message().is_none()
+                    && !self.live.busy()
+            }
+            Action::Get | Action::SaveAmp => self.live.can_exchange_patch(),
+        }
+    }
+
     pub(super) fn patch_transfer_commands(&mut self, ui: &mut egui::Ui) {
         if !self.live.connected() {
             return;
         }
         for action in Action::ALL {
-            let available = self.live.can_exchange_patch()
-                && self.live.has_library_bank(action.bank())
-                && !self.edit_buffer.pending()
-                && !self.targeted_transfers.pending();
-            if let Some(log) = ui
-                .add_enabled(available, egui::Button::new(action.label()))
+            let admission = match action {
+                Action::Get => transfer::buffer_admission(),
+                Action::SaveAmp => transfer::flash_admission(),
+                Action::Send | Action::SaveFx => Ok(()),
+            };
+            let status = if let Err(reason) = &admission {
+                MenuCommand::Unavailable(reason)
+            } else if !self.can_start_targeted_transfer(action)
+                || !self.live.has_library_bank(action.bank())
+                || self.edit_buffer.pending()
+                || self.targeted_transfers.pending()
+            {
+                MenuCommand::Unavailable(
+                    "Wait for the PODxt Live and its Tone Locker bank to be ready.",
+                )
+            } else if matches!(action, Action::Send | Action::SaveFx) {
+                MenuCommand::AvailableWithHint(
+                    "Stages the change in Tone Locker without writing to the PODxt Live.",
+                )
+            } else {
+                MenuCommand::Available
+            };
+            if let Some(log) = status
+                .show(ui, action.label())
                 .podxt_command(action.command())
             {
                 if let Err(error) = self.open_patch_transfer(action, log.clone()) {
@@ -309,7 +338,7 @@ impl PodxtEditor {
         dialog: &Dialog,
         write: bool,
     ) -> Result<(), String> {
-        if !self.live.can_exchange_patch() {
+        if !self.can_start_targeted_transfer(dialog.action) {
             return Err("The PODxt Live is busy or unavailable.".into());
         }
         if dialog.device_tone && dialog.current_slot != self.live.playing_channel() {

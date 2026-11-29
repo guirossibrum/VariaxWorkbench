@@ -56,8 +56,6 @@ pub(super) const HELP: &str = "PODxt commands for the active tab (positions are 
   podxt library-browser list            List open browsers by ID
   podxt library-browser detach ID       Move the attached browser to its own window
   podxt library-browser close ID        Close an individual browser
-  new podxt practice FILE amp-effects|stompbox-collection
-                                        Save a built-in practice document and open it
   podxt playing-copy BACKUP [--cancel | --discard --confirm | --save-as FILE]
                                         Edit the captured playing tone in a file draft
   podxt playing                         Inspect the captured playing tone, retaining the draft
@@ -608,24 +606,6 @@ impl Draft {
     }
 }
 
-pub(super) fn trace_create(
-    kind: &str,
-    options: &[String],
-    operation: &Operation,
-    disposition: Disposition,
-) {
-    use variax_workbench::pod_preset::PracticeTone;
-    if let ("practice", [name]) = (kind, options)
-        && let Some(sample) = copies::practice_sample(name)
-    {
-        let action = match sample {
-            PracticeTone::AmpAndEffects => PodxtAction::PracticeAmpAndEffects,
-            PracticeTone::StompboxCollection => PodxtAction::PracticeStompboxCollection,
-        };
-        record(operation, action, disposition);
-    }
-}
-
 fn record(operation: &Operation, action: PodxtAction, disposition: Disposition) {
     operation.podxt_command(action, INPUT, disposition);
 }
@@ -656,7 +636,6 @@ pub(super) fn create(kind: &str, path: &Path, options: &[String]) -> Result<(), 
             new_podxt_bundle_with_author(kind == "bank", &general_author()?)
                 .and_then(|bundle| bundle.save_copy(path))
         }
-        ("practice", [name]) => return copies::save_practice(path, name),
         _ => {
             return Err("Use new podxt tone FILE [NAME] or new podxt bank|collection FILE.".into());
         }

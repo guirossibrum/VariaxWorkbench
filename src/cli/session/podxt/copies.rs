@@ -5,25 +5,13 @@ use line6_devices::{
 use variax_workbench::{
     document::save_new,
     pod_preset::{
-        PracticeTone, captured_playing_tone, load_complete_podxt_backup, podxt_tone_from_dump,
-        save_podxt_html,
+        captured_playing_tone, load_complete_podxt_backup, podxt_tone_from_dump, save_podxt_html,
     },
     podxt_live_drafts::changed_payload,
     session_log::PodxtDropDirection,
 };
 
 use super::*;
-
-pub(super) fn save_practice(path: &Path, name: &str) -> Result<(), String> {
-    let sample = practice_sample(name).ok_or("Choose amp-effects or stompbox-collection.")?;
-    save_new(path, &sample.bytes())
-}
-
-pub(super) fn practice_sample(name: &str) -> Option<PracticeTone> {
-    PracticeTone::ALL
-        .into_iter()
-        .find(|sample| sample.id() == name)
-}
 
 fn stored_tone(backup: &Path, location: Location) -> Result<PodTone, String> {
     let backup = load_complete_podxt_backup(backup)?;

@@ -196,7 +196,6 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
             (
                 W::PodxtInspect
                 | W::PodxtControls
-                | W::PodxtPractice
                 | W::PodxtChannelActions
                 | W::PodxtLiveDiagnostics
                 | W::PodxtGlobalSettings
