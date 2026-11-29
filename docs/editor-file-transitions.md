@@ -37,6 +37,27 @@ The library browser `L6BundleBrowser.AskClose` belongs to #402. The
 `closeedit` handler in `L6EditorApp.OnAction` hides the editor without calling
 AskSave. The shipped Windows and macOS menus have no binding to that handler.
 
+## Save-failure audit
+
+The independent second opinion confirmed the same behaviour in the Windows
+and macOS versions of both original editors. A failed write after Yes for a
+file-backed patch displays an I/O error and returns success to the caller.
+`L6Editor.SetCurrentPatch` then clears the dirty state and replaces the patch.
+A device Program Change can reach this path through
+`L6Editor.OnMIDIPatchChange`. Quit exits. `L6EditorApp.OnEditorClosed` clears
+the filename and dirty mark and hides the editor, so the edits can remain in
+memory until the next switch or Quit drops them without warning.
+
+An untitled patch save failure aborts the action. A failed
+`L6BundleBrowser.AskClose` Save keeps the browser open. The original writer
+can still leave the target missing, empty or partial. The separate
+`L6EditorApp.OnAction` hide command skips AskSave, and Quit warns separately
+about modified device tones. The owner approved retaining dirty edits and
+aborting a failed transition with an explicit error, and reaffirmed
+temporary-file publication for saves.
+[Approved deviations](original-parity-audit.md#approved-deviations-from-the-originals)
+· [#401 owner decision](https://github.com/guirossibrum/VariaxWorkbench/issues/401#issuecomment-7258183166)
+
 ## Offline reference checks
 
 `tests/editor_file_original.rs` contains opt-in tests. The Workbench check
