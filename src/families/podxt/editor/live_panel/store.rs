@@ -1,6 +1,6 @@
 use super::*;
 use diagnostics::{PodxtCommandInput, PodxtSelection};
-use podxt::{ConfirmedStore, PreparedStore, StoreControl, StoreResult, StoreSource};
+use podxt::{ConfirmedStore, EditorStoreResult, PreparedStore, StoreControl, StoreSource};
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 use variax_workbench::session_log::PodxtStoreOutcome;
 
@@ -65,13 +65,13 @@ pub(super) type TestStore = Box<
 
 #[derive(Debug)]
 pub(super) struct StoreCompletion {
-    outcome: StoreResult,
+    outcome: EditorStoreResult,
     release_failure: Option<String>,
 }
 
 impl StoreCompletion {
     #[cfg(any(test, target_os = "macos"))]
-    fn released(outcome: StoreResult) -> Self {
+    fn released(outcome: EditorStoreResult) -> Self {
         Self {
             outcome,
             release_failure: None,
@@ -80,14 +80,15 @@ impl StoreCompletion {
 
     fn status(&self) -> String {
         let mut status = match &self.outcome {
-            StoreResult::Verified { slot, .. } => format!(
-                "Slot {} acknowledged and verified byte for byte.",
-                slot.slot_name()
-            ),
-            StoreResult::SlotStateUnknown { reason, .. } if self.release_failure.is_some() => {
+            EditorStoreResult::Acknowledged { slot, .. } => {
+                format!("Slot {} acknowledged.", slot.slot_name())
+            }
+            EditorStoreResult::SlotStateUnknown { reason, .. }
+                if self.release_failure.is_some() =>
+            {
                 format!("Slot state unknown. {reason}")
             }
-            StoreResult::SlotStateUnknown { slot, reason } => {
+            EditorStoreResult::SlotStateUnknown { slot, reason } => {
                 format!("Slot {} state unknown. {reason}", slot.slot_name())
             }
         };
@@ -118,7 +119,7 @@ fn store_transaction<'a, G>(
     control: &'a StoreControl,
     reply_pending: &AtomicBool,
     lock: impl FnOnce() -> Result<G, String>,
-    with_link: impl FnOnce(&G, RunOnLink<'a, StoreResult>) -> Result<StoreCompletion, String>,
+    with_link: impl FnOnce(&G, RunOnLink<'a, EditorStoreResult>) -> Result<StoreCompletion, String>,
     log: Option<variax_workbench::session_log::Operation>,
 ) -> Result<StoreCompletion, String> {
     hardware_gates::run_podxt_store(|| {
@@ -130,17 +131,11 @@ fn store_transaction<'a, G>(
             hardware_gates::PodxtStorePolicy,
             log.clone(),
             move |session| {
-                let outcome = podxt::store_tone(session, confirmation, control);
-                if let Some(log) = log {
-                    match &outcome {
-                        Ok(StoreResult::Verified { slot, .. }) => {
-                            log.podxt_store(*slot, PodxtStoreOutcome::Verified);
-                        }
-                        Ok(StoreResult::SlotStateUnknown { slot, .. }) => {
-                            log.podxt_store(*slot, PodxtStoreOutcome::SlotStateUnknown);
-                        }
-                        Err(_) => {}
-                    }
+                let outcome = podxt::store_editor_tone(session, confirmation, control);
+                if let (Some(log), Ok(EditorStoreResult::SlotStateUnknown { slot, .. })) =
+                    (log, &outcome)
+                {
+                    log.podxt_store(*slot, PodxtStoreOutcome::SlotStateUnknown);
                 }
                 outcome
             },
@@ -193,7 +188,7 @@ fn platform_store(
 fn with_owned_store_link<L: Link, E: std::fmt::Display>(
     link: L,
     reply_pending: &AtomicBool,
-    run: RunOnLink<'_, StoreResult>,
+    run: RunOnLink<'_, EditorStoreResult>,
     log: &TraceOperation,
     finish: impl FnOnce(L) -> Result<(), E>,
 ) -> Result<StoreCompletion, String> {
@@ -412,7 +407,7 @@ impl StorePanel {
             ));
         let outcome = match result {
             Ok(Ok(StoreCompletion {
-                outcome: StoreResult::Verified { slot, tone },
+                outcome: EditorStoreResult::Acknowledged { slot, tone },
                 release_failure: None,
             })) => Ok(podxt::StoredTone {
                 location: slot,
@@ -605,7 +600,7 @@ impl StorePanel {
                 });
                 if let Some(worker) = &self.worker {
                     if worker.control.started() {
-                        ui.label("Store dispatched. Waiting for acknowledgement and readback.");
+                        ui.label("Store dispatched. Waiting for acknowledgement.");
                     } else {
                         let button = ui.add_enabled(
                             !worker.control.cancelled(),

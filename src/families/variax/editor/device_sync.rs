@@ -26,7 +26,6 @@ enum Prompt {
 struct Worker {
     action: Action,
     trace: Operation,
-    document_generation: u64,
     cancel: Arc<AtomicBool>,
     status: Receiver<String>,
     thread: JoinHandle<Report>,
@@ -278,7 +277,7 @@ impl VariaxEditor {
                             }
                         }
                     });
-                    ui.label("The guitar will play the last position read or verified.");
+                    ui.label("The guitar plays each position as it is read.");
                     let confirm = ui.add_enabled(self.sync_ready(*action), egui::Button::new(button));
                     #[cfg(test)]
                     self.slot_file_buttons.insert("sync-confirm", confirm.rect);
@@ -377,7 +376,6 @@ impl VariaxEditor {
         self.device_sync.worker = Some(Worker {
             action,
             trace,
-            document_generation: self.live_edit.document_generation(),
             cancel,
             status,
             thread,
@@ -392,7 +390,6 @@ impl VariaxEditor {
         self.device_sync.worker = Some(Worker {
             action: Action::WriteSelected,
             trace: diagnostics::begin(),
-            document_generation: self.live_edit.document_generation(),
             cancel: Arc::new(AtomicBool::new(false)),
             status,
             thread: std::thread::spawn(move || {
@@ -429,13 +426,8 @@ impl VariaxEditor {
                 )
             };
             match worker.thread.join() {
-                Ok(mut report) => {
+                Ok(report) => {
                     let cancelled = worker.cancel.load(Ordering::Relaxed);
-                    if cancelled
-                        || worker.document_generation != self.live_edit.document_generation()
-                    {
-                        report.images.clear();
-                    }
                     let failed = report.error.is_some() || report.store_unknown;
                     self.finish_device_sync(worker.action, report);
                     complete(if failed || self.error.is_some() {
@@ -470,7 +462,7 @@ impl VariaxEditor {
             self.clear_text_drafts();
         }
         self.status = if action.writes() {
-            format!("Verified {count} stored model(s).")
+            format!("Acknowledged {count} stored model(s).")
         } else {
             format!("Read {count} unmodified model(s).")
         };

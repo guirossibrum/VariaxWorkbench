@@ -31,7 +31,15 @@ program before offering verified return. `pack` converts a full read into
 the 3,276-byte Workbench image. `compare_image` reports the first differing
 word and names the settings field where possible.
 
-## Edit the working buffer (#204)
+## Editor transactions (#405)
+
+The editor and its matching CLI actions use `read_editor_buffer`,
+`read_editor_patch`, `write::edit_editor` and the ACK-only
+`write::store_editor_patch`. These follow the
+[original message sequences](original-parity-audit.md#editor-backups-and-read-backs-405).
+The checked procedures below apply to owner test tools.
+
+## Verify working-buffer edits
 
 Render and validate each full candidate with `write::Program::new`.
 For an unknown edit-buffer baseline use `BufferEdit::Full`. For a known
@@ -48,14 +56,13 @@ and the final `0x43` after the difference acknowledgement. See the
 
 Call `send_buffer_verified` for the upload and full read-back. Its
 after-send callback supplies the observer for raw replies. Keep
-`VariaxEditBufferWrite` and `VariaxRead` available. If the editor defers
-read-back during a drag, `send_buffer` supplies a predicted image and the
+`VariaxEditBufferWrite` and `VariaxRead` available. For a deferred check, `send_buffer` supplies a predicted image and the
 reply window still finishes before another send. Compare a fresh full read
-at the end of the gesture before marking it verified. Treat an uncertain
+before marking it verified. Treat an uncertain
 difference as a lost baseline and finish cleanup before reopening the link.
 There is no difference or full-write retry.
 
-## Store and Sync (#205)
+## Verify stores
 
 Compile a checksum-valid full `Program`. The original selection and the
 target are separate. Before a store preflight, confirm the target and

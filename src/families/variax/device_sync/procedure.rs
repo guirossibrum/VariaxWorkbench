@@ -9,7 +9,7 @@ use line6_devices::{
     family::variax::{
         Preset,
         procedures::{self, Image},
-        write::Program,
+        write::{self, Program},
     },
     gate::{GatePolicy, Operation},
     session::{Link, Session},
@@ -55,76 +55,68 @@ pub fn decode_model(image: &Image) -> Result<PresetFile, String> {
     PresetFile::from_metadata(&metadata, 0x0007_0004, 0x0310_0000)
 }
 
-pub struct StoreImages {
-    pub candidate: Image,
-    pub backup: Image,
+pub fn model_from_metadata(
+    metadata: line6_devices::family::variax::PresetMetadata,
+) -> Result<PresetFile, String> {
+    let metadata = crate::PresetMetadata::from_bytes(metadata.raw)?;
+    PresetFile::from_metadata(&metadata, 0x0007_0004, 0x0310_0000)
 }
 
 pub fn sync_on<L: Link>(
     session: &mut Session<L>,
     targets: &[Target],
-    stores: Option<&[StoreImages]>,
+    stores: Option<&[Image]>,
     stopping: impl Fn() -> bool,
     mut notice: impl FnMut(String),
 ) -> Report {
-    use procedures::VerifiedStoreError;
     let mut report = Report::default();
-    for (index, target) in targets.iter().enumerate() {
-        if stopping() {
-            report.error = Some("Cancelled remaining guitar library work.".into());
-            break;
-        }
-        let slot = target.position.slot() + 1;
-        let label = format!("{} {slot}", target.position.bank_name());
-        notice(format!("Reading saved {label}…"));
-        let result = procedures::read_unmodified(session, target.position, &stopping, |_| Ok(()))
-            .and_then(|words| {
-                let Some(images) = stores.map(|images| &images[index]) else {
-                    let image = procedures::pack(&words);
-                    let model = decode_model(&image)?;
-                    report.images.push((target.position, Box::new(image)));
-                    return Ok(model);
-                };
-                procedures::compare_image(
-                    &words,
-                    &images.backup,
-                    "Saved position differs from the verified restore backup",
-                )?;
-                let program = Program::new(target.model.name(), &images.candidate)?;
-                notice(format!("Storing and verifying {label}…"));
-                match procedures::store_and_reload(
-                    session,
-                    target.position,
-                    &program,
-                    &stopping,
-                    |message| notice(message.to_owned()),
-                    |_| Ok(()),
-                ) {
-                    Ok(()) => Ok(target.model.clone()),
-                    Err(error) => {
+    if targets.is_empty() {
+        return report;
+    }
+    if stores.is_some_and(|stores| stores.len() != targets.len()) {
+        report.error = Some("Incomplete Variax store preparation.".into());
+        return report;
+    }
+    let result = write::editor_patch_block(session, stores.is_some(), |session| {
+        for (index, target) in targets.iter().enumerate() {
+            if stopping() {
+                return Err("Cancelled remaining guitar library work.".into());
+            }
+            let slot = target.position.slot() + 1;
+            let label = format!("{} {slot}", target.position.bank_name());
+            let model = if let Some(candidate) = stores.map(|images| &images[index]) {
+                let program = Program::new(target.model.name(), candidate)?;
+                notice(format!("Storing {label}…"));
+                write::store_editor_patch(session, target.position, &program, &stopping).map_err(
+                    |error| {
                         report.store_unknown =
-                            !matches!(error, VerifiedStoreError::BeforeCommit(_));
-                        let warning = if report.store_unknown {
-                            format!(" {}", procedures::spare_warning(target.position))
+                            !matches!(error, procedures::VerifiedStoreError::BeforeCommit(_));
+                        if report.store_unknown {
+                            format!(
+                                "{label}: {error} {}",
+                                procedures::spare_warning(target.position)
+                            )
                         } else {
-                            String::new()
-                        };
-                        Err(format!("{error}{warning}"))
-                    }
-                }
-            });
-        match result {
-            Ok(model) => report.verified.push((
+                            format!("{label}: {error}")
+                        }
+                    },
+                )?;
+                target.model.clone()
+            } else {
+                notice(format!("Reading saved {label}…"));
+                procedures::read_editor_patch(session, Some(target.position), &stopping)
+                    .and_then(model_from_metadata)
+                    .map_err(|error| format!("{label}: {error}"))?
+            };
+            report.verified.push((
                 usize::from(target.position.bank()),
                 usize::from(slot - 1),
                 model,
-            )),
-            Err(error) => {
-                report.error = Some(format!("{label}: {error}"));
-                break;
-            }
+            ));
         }
-    }
+        Ok(())
+    });
+    report.error = result.err();
     report
 }
 
@@ -133,28 +125,28 @@ pub fn prepare_stores(
     backup: &CompletedVariaxBackup,
     targets: &[Target],
     check_cancel: impl Fn() -> Result<(), String>,
-) -> Result<Vec<StoreImages>, String> {
-    let images = read_restore_images(
+) -> Result<Vec<Image>, String> {
+    read_restore_images(
         backup,
         targets.iter().map(|target| target.position),
         &check_cancel,
     )?;
-    prepare_candidates(preferences, targets.iter().zip(images), check_cancel)
+    prepare_candidates(preferences, targets.iter(), check_cancel)
 }
 
 pub fn prepare_candidates<'a>(
     preferences: &Path,
-    targets: impl Iterator<Item = (&'a Target, Image)>,
+    targets: impl Iterator<Item = &'a Target>,
     check_cancel: impl Fn() -> Result<(), String>,
-) -> Result<Vec<StoreImages>, String> {
+) -> Result<Vec<Image>, String> {
     let source = rendering(preferences)?;
     targets
-        .map(|(target, backup)| {
+        .map(|target| {
             check_cancel()?;
             let candidate = render(&target.model, &source.models, false)?;
             source.verify(&candidate)?;
             Program::new(target.model.name(), &candidate)?;
-            Ok(StoreImages { candidate, backup })
+            Ok(candidate)
         })
         .collect()
 }

@@ -108,6 +108,66 @@ pub fn store_tone_observing_wait<L: Link>(
     run_store(session, confirmation, control, || false, waiting)
 }
 
+/// The editor uses the acknowledged outgoing payload as its local slot image.
+#[derive(Debug)]
+pub enum EditorStoreResult {
+    Acknowledged { slot: Location, tone: EditBuffer },
+    SlotStateUnknown { slot: Location, reason: String },
+}
+
+/// Line 6 Edit's single-slot SendPatch / EndSendPatchBlock sequence.
+pub fn store_editor_tone<L: Link>(
+    session: &mut Session<L>,
+    confirmation: ConfirmedStore,
+    control: &StoreControl,
+) -> Result<EditorStoreResult, String> {
+    let slot = confirmation.0.backup.slot();
+    admit_store(session, control, &|| false)?;
+    let candidate = confirmation.0.candidate;
+    control.dispatch()?;
+    let outcome = send_store(session, slot, &candidate, |_| {}, true);
+    Ok(match outcome {
+        Ok(()) => EditorStoreResult::Acknowledged {
+            slot,
+            tone: candidate.edit_dump(),
+        },
+        Err(reason) => EditorStoreResult::SlotStateUnknown { slot, reason },
+    })
+}
+
+fn admit_store<L: Link>(
+    session: &mut Session<L>,
+    control: &StoreControl,
+    stopping: &impl Fn() -> bool,
+) -> Result<(), String> {
+    if !session.allows(Operation::PodxtStoreRestore) {
+        return Err("PODxt Live store is closed. No store was sent.".into());
+    }
+    check_store(control, stopping)?;
+    identify_podxt_live(session)?;
+    check_store(control, stopping)
+}
+
+fn check_store(control: &StoreControl, stopping: &impl Fn() -> bool) -> Result<(), String> {
+    if stopping() {
+        control.cancel();
+    }
+    control.check()
+}
+
+fn send_store<L: Link>(
+    session: &mut Session<L>,
+    slot: Location,
+    candidate: &TonePayload,
+    waiting: impl FnOnce(Duration),
+    reset_on_unrelated_sysex: bool,
+) -> Result<(), String> {
+    session.send(StoreFrame::Tone(slot, candidate))?;
+    session.send(StoreFrame::Commit)?;
+    waiting(STORE_WAIT);
+    wait_for_store(session, reset_on_unrelated_sysex)
+}
+
 fn run_store<L: Link>(
     session: &mut Session<L>,
     confirmation: ConfirmedStore,
@@ -115,31 +175,17 @@ fn run_store<L: Link>(
     stopping: impl Fn() -> bool,
     waiting: impl FnOnce(Duration),
 ) -> Result<StoreResult, String> {
-    let check = || {
-        if stopping() {
-            control.cancel();
-        }
-        control.check()
-    };
     let slot = confirmation.0.backup.slot();
-    if !session.allows(Operation::PodxtStoreRestore) {
-        return Err("PODxt Live store is closed. No store was sent.".into());
-    }
-    check()?;
-    identify_podxt_live(session)?;
-    check()?;
+    admit_store(session, control, &stopping)?;
     let preflight = confirmation.0.backup.verify_slot(session);
     observe_verification(session, Verification::StorePreflight, &preflight);
     preflight?;
     let candidate = confirmation.0.candidate;
-    check()?;
+    check_store(control, &stopping)?;
     control.dispatch()?;
 
     let outcome = (|| {
-        session.send(StoreFrame::Tone(slot, &candidate))?;
-        session.send(StoreFrame::Commit)?;
-        waiting(STORE_WAIT);
-        wait_for_store(session)?;
+        send_store(session, slot, &candidate, waiting, false)?;
         let readback = read_stored(session, slot).and_then(|tone| {
             if TonePayload::from_dump(&tone)? != candidate {
                 return Err("The stored slot did not read back byte for byte.".into());
@@ -170,13 +216,16 @@ fn observe_verification<L: Link, T>(
     );
 }
 
-fn wait_for_store<L: Link>(session: &mut Session<L>) -> Result<(), String> {
+fn wait_for_store<L: Link>(
+    session: &mut Session<L>,
+    reset_on_unrelated_sysex: bool,
+) -> Result<(), String> {
     use crate::session::{Outcome, ReplyKind, Stage};
     const OK: [u8; 7] = [0xf0, 0, 1, 0x0c, 3, 0x50, 0xf7];
     const FAILURE: [u8; 7] = [0xf0, 0, 1, 0x0c, 3, 0x51, 0xf7];
     let started = session.link.elapsed();
     session.observe_stage(Stage::WaitForReply, Outcome::Started);
-    let deadline = started + STORE_WAIT;
+    let mut deadline = started + STORE_WAIT;
     while let Some(left) = deadline
         .checked_sub(session.link.elapsed())
         .filter(|left| !left.is_zero())
@@ -202,6 +251,9 @@ fn wait_for_store<L: Link>(session: &mut Session<L>) -> Result<(), String> {
                         Some(session.link.elapsed().saturating_sub(started)),
                     );
                     return Err("Ambiguous PODxt store replies.".into());
+                }
+                if reset_on_unrelated_sysex && receipt.is_none() && next.is_none() {
+                    deadline = session.link.elapsed() + STORE_WAIT;
                 }
                 receipt = receipt.or(next);
             }

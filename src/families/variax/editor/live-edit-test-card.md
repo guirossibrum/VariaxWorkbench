@@ -3,7 +3,7 @@
 The editor has separate closed compile-time switches for automatic live
 editing and manual Send Edit Buffer. This card is for an owner-run build
 after approval of the specific switch used for the test. Offline tests
-check the shared #245 procedures against scripted owner-tool wire bytes.
+check the editor sequences against Workbench 1.75.
 
 Use the standard host math build and a verified recorded library backup.
 The editor uses the bundled model library. To override it with local data,
@@ -19,7 +19,7 @@ intermediate image for each tuning transition tested.
    the selected model plays. Move one pickup control several times and then
    stop. Confirm the edited sound and the **Modified · not stored on
    guitar** marker. Change the alternate-tuning Enable flag and verify the
-   resulting tuning. Expect an acknowledged difference to the muted transition image followed by the final full upload.
+   resulting tuning. Expect a difference to the muted transition image followed by the final full upload.
 3. Select an edited position using the app. Confirm a full working-buffer
    upload. Turn the guitar selector. Confirm the editor follows the bank
    and position with zero Live sends and keeps the local edits. A clean
@@ -32,8 +32,8 @@ intermediate image for each tuning transition tested.
    updates. After a disconnect and verified reconnect, confirm Live
    editing is off and local edits remain in the editor.
 5. Return to the starting position using the guitar selector. Confirm the
-   stored preset still loads as it did before the test. Stop on a
-   verification failure or a busy rig. The editor stops its live session
+   stored preset still loads as it did before the test. Stop on an
+   error or a busy rig. The editor stops its live session
    on error and retains the local edits.
 
 This path addresses the guitar working buffer. Stored-bank operations are

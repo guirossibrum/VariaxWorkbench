@@ -59,38 +59,35 @@ impl Wire {
         self.send(&[0xf7]);
     }
 
-    // Expected owner-tool wire requests, independently of the live adapter.
-    fn read_buffer(&mut self, image: &Image) {
-        self.read_selected(image, None);
-    }
-
-    fn read_selected(&mut self, image: &Image, program: Option<u8>) {
-        self.send(BRIDGE_ON);
-        self.send(&guitar(&[0x2a, 1]));
-        if let Some(program) = program {
-            self.send(&[0xc0, program]);
-        }
-        for start in (0..1092usize).step_by(32) {
-            let count = (1092 - start).min(32);
+    fn metadata(&mut self, image: &Image) {
+        for (start, address) in [(851, [3, 5, 3]), (883, [3, 7, 3])] {
             let request = guitar(&[
-                0x3c,
-                (count & 15) as u8,
-                (count >> 4) as u8,
-                0,
-                0,
-                0,
-                0,
-                (start & 15) as u8,
-                ((start >> 4) & 15) as u8,
-                (start >> 8) as u8,
-                0,
-                0,
-                0,
+                0x3c, 0, 2, 0, 0, 0, 0, address[0], address[1], address[2], 0, 0, 0,
             ]);
-            let data = nibbles(&image[start * 3..(start + count) * 3]);
+            let data = nibbles(&image[start * 3..(start + 32) * 3]);
             self.reply(&request, &guitar(&[&[0x3c], data.as_slice()].concat()));
         }
+    }
+
+    fn enter_editor(&mut self) {
+        self.send(BRIDGE_ON);
+        self.send(&guitar(&[0x2a, 1]));
+    }
+
+    fn leave_editor(&mut self) {
         self.send(&guitar(&[0x2a, 0]));
+        self.send(BRIDGE_OFF);
+    }
+
+    fn enter_block(&mut self) {
+        self.send(BRIDGE_ON);
+        self.wrapped(&[0x2a, 1]);
+        self.wrapped(&[0x4c, 1]);
+    }
+
+    fn leave_block(&mut self) {
+        self.wrapped(&[0x4c, 0]);
+        self.wrapped(&[0x2a, 0]);
         self.send(BRIDGE_OFF);
     }
 
@@ -106,13 +103,7 @@ impl Wire {
         // One changed word at address zero from the owner's difference fixture.
         self.send(HEADER);
         self.send(&[0x3b, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 6]);
-        self.reply(&[0xf7], ACK);
-    }
-
-    fn close_edit(&mut self) {
-        self.wrapped(&[0x4c, 0]);
-        self.wrapped(&[0x2a, 0]);
-        self.send(BRIDGE_OFF);
+        self.send(&[0xf7]);
     }
 
     fn run(
@@ -193,39 +184,34 @@ fn image(first: u8) -> Image {
 }
 
 #[test]
-fn full_send_matches_owner_wire_requests_and_verifies_all_words() {
+fn manual_full_send_uploads_once() {
     let mut wire = Wire::default();
     let image = image(1);
-    wire.send(BRIDGE_ON);
-    wire.send(&guitar(&[0x2a, 1]));
+    wire.enter_editor();
     wire.upload(&image);
-    wire.send(&guitar(&[0x2a, 0]));
-    wire.send(BRIDGE_OFF);
-    wire.read_buffer(&image);
+    wire.leave_editor();
     assert_eq!(wire.run(&image, None, None).unwrap(), image);
 }
 
 #[test]
-fn difference_matches_owner_wire_requests_and_retains_prior_checksum() {
+fn difference_uses_the_sent_baseline_without_waiting_for_ack() {
     let mut wire = Wire::default();
     let previous = Previous {
         image: Box::new(image(1)),
         tuning_transition: false,
     };
     let next = image(102);
-    let mut verified = next;
-    verified[3273..].copy_from_slice(&previous.image[3273..]);
-    wire.read_buffer(&previous.image);
-    wire.send(BRIDGE_ON);
-    wire.wrapped(&[0x2a, 1]);
+    let mut sent = next;
+    sent[3273..].copy_from_slice(&previous.image[3273..]);
+    wire.enter_editor();
     wire.difference();
-    wire.close_edit();
-    wire.read_buffer(&verified);
-    assert_eq!(wire.run(&next, None, Some(&previous)).unwrap(), verified);
+    wire.leave_editor();
+    assert_eq!(wire.run(&next, None, Some(&previous)).unwrap(), sent);
+    assert_eq!(wire.time, Duration::from_millis(1100));
 }
 
 #[test]
-fn tuning_transition_matches_owner_difference_then_full_upload() {
+fn tuning_transition_sends_difference_then_full_upload_without_ack() {
     let mut wire = Wire::default();
     let previous = Previous {
         image: Box::new(image(1)),
@@ -233,29 +219,41 @@ fn tuning_transition_matches_owner_difference_then_full_upload() {
     };
     let muted = image(102);
     let next = image(103);
-    wire.read_buffer(&previous.image);
-    wire.send(BRIDGE_ON);
-    wire.wrapped(&[0x2a, 1]);
+    wire.enter_editor();
     wire.difference();
     wire.upload(&next);
-    wire.close_edit();
-    wire.read_buffer(&next);
+    wire.leave_editor();
     assert_eq!(
         wire.run(&next, Some(&muted), Some(&previous)).unwrap(),
         next
     );
+    assert_eq!(wire.time, Duration::from_millis(1100));
 }
 
 #[test]
-fn changed_buffer_blocks_writes_after_a_new_attachment_lock() {
+fn get_reads_two_metadata_spans_without_pc_or_retry() {
     let mut wire = Wire::default();
-    let previous = Previous {
-        image: Box::new(image(1)),
-        tuning_transition: false,
-    };
-    wire.read_buffer(&image(2));
-    let error = wire.run(&image(102), None, Some(&previous)).unwrap_err();
-    assert!(error.contains("Prior edit-buffer verification"), "{error}");
+    wire.enter_editor();
+    wire.metadata(&image(1));
+    wire.leave_editor();
+    let mut log = Quiet;
+    let mut session = Session::new(&mut wire, &EditOnly, &mut log);
+    assert_eq!(
+        get_on(&mut session, &AtomicBool::new(false))
+            .unwrap()
+            .name(),
+        NAME
+    );
+    assert!(wire.expected.is_empty() && wire.inbox.is_empty());
+
+    let mut wire = Wire::default();
+    wire.enter_editor();
+    wire.send(&guitar(&[0x3c, 0, 2, 0, 0, 0, 0, 3, 5, 3, 0, 0, 0]));
+    wire.leave_editor();
+    let mut session = Session::new(&mut wire, &EditOnly, &mut log);
+    assert!(get_on(&mut session, &AtomicBool::new(false)).is_err());
+    assert!(wire.expected.is_empty());
+    assert_eq!(wire.time, Duration::from_millis(3600));
 }
 
 struct LibraryOnly;
@@ -270,31 +268,14 @@ impl GatePolicy for LibraryOnly {
 }
 
 impl Wire {
-    fn store(&mut self, slot: u8, image: &Image, ack: bool) {
-        self.send(BRIDGE_ON);
-        self.wrapped(&[0x2a, 1]);
-        self.wrapped(&[0x4c, 1]);
+    fn store(&mut self, slot: u8, image: &Image, reply: &[u8]) {
         self.upload(image);
         self.send(HEADER);
         self.send(&[0x61, slot]);
-        if ack {
-            let mut reply = Vec::new();
-            for notice in [0x28, 0x4d, 0x74] {
-                reply.extend([0xf0, 0, 1, 0x0c, 7, 4, notice, 0xf7]);
-            }
-            reply.extend(ACK);
-            self.reply(&[0xf7], &reply);
-        } else {
-            self.send(&[0xf7]);
-        }
-        self.close_edit();
+        self.reply(&[0xf7], reply);
     }
 
-    fn run_sync(
-        &mut self,
-        targets: &[Target],
-        stores: Option<&[StoreImages]>,
-    ) -> (Report, Vec<String>) {
+    fn run_sync(&mut self, targets: &[Target], stores: Option<&[Image]>) -> (Report, Vec<String>) {
         let mut notes = Vec::new();
         let mut log = Quiet;
         let mut session = Session::new(&mut *self, &LibraryOnly, &mut log);
@@ -321,119 +302,65 @@ fn target(slot: u8) -> Target {
 }
 
 #[test]
-fn store_batch_checks_restore_bytes_and_reloads_each_success_once() {
-    let mut wire = Wire::default();
-    let targets = [target(0), target(1)];
-    let stores = [1, 2].map(|n| StoreImages {
-        candidate: image(n),
-        backup: image(n + 2),
-    });
-    for (i, images) in stores.iter().enumerate() {
-        let i = i as u8;
-        wire.read_selected(&images.backup, Some(69 - i));
-        wire.store(14 - i, &images.candidate, true);
-        wire.read_selected(
-            &procedures::expected_stored_image(&images.candidate),
-            Some(69 - i),
-        );
+fn write_and_sync_use_one_dsp_block_and_ack_per_slot() {
+    for count in [1, 2] {
+        let mut wire = Wire::default();
+        let targets = [target(0), target(1)];
+        let stores = [1, 2].map(image);
+        wire.enter_block();
+        for (i, images) in stores[..count].iter().enumerate() {
+            wire.store(14 - i as u8, images, ACK);
+        }
+        wire.leave_block();
+        let (report, _) = wire.run_sync(&targets[..count], Some(&stores[..count]));
+        assert!(report.error.is_none(), "{:?}", report.error);
+        assert_eq!(report.verified.len(), count);
+        assert_eq!(wire.store_delays, vec![Duration::from_millis(100); count]);
     }
-    let (report, _) = wire.run_sync(&targets, Some(&stores));
-    assert!(report.error.is_none(), "{:?}", report.error);
-    assert_eq!(
-        report
-            .verified
-            .iter()
-            .map(|entry| entry.1)
-            .collect::<Vec<_>>(),
-        [0, 1]
-    );
-    assert_eq!(wire.store_delays, [Duration::from_millis(100); 2]);
 }
 
 #[test]
-fn silent_store_waits_two_minutes_and_stops_the_batch() {
-    let mut wire = Wire::default();
+fn silent_or_wrong_store_ack_stops_the_batch_without_resending() {
     let targets = [target(0), target(1), target(2)];
-    let stores = [1, 2, 3].map(|n| StoreImages {
-        candidate: image(n),
-        backup: image(n + 3),
-    });
-    wire.read_selected(&stores[0].backup, Some(69));
-    wire.store(14, &stores[0].candidate, true);
-    wire.read_selected(
-        &procedures::expected_stored_image(&stores[0].candidate),
-        Some(69),
-    );
-    wire.read_selected(&stores[1].backup, Some(68));
-    wire.store(13, &stores[1].candidate, false);
-
-    let (report, notes) = wire.run_sync(&targets, Some(&stores));
-    assert_eq!(report.verified.len(), 1);
-    assert!(report.store_unknown);
-    assert!(report.error.unwrap().contains("Slot state is unknown"));
-    assert!(notes.last().unwrap().contains("untouched for 2 minutes"));
-    assert_eq!(wire.pauses.last(), Some(&Duration::from_secs(120)));
+    let stores = [1, 2, 3].map(image);
+    for (reply, wait) in [
+        (&[][..], Duration::from_secs(15)),
+        (
+            &[0xf0, 0, 1, 0x0c, 7, 4, 0x4d, 0xf7][..],
+            Duration::from_millis(4),
+        ),
+    ] {
+        let mut wire = Wire::default();
+        wire.enter_block();
+        wire.store(14, &stores[0], ACK);
+        wire.store(13, &stores[1], reply);
+        wire.leave_block();
+        let (report, _) = wire.run_sync(&targets, Some(&stores));
+        assert_eq!(report.verified.len(), 1);
+        assert!(report.store_unknown);
+        assert!(report.error.unwrap().contains("Slot state is unknown"));
+        assert_eq!(wire.time, Duration::from_millis(304) + wait);
+    }
 }
 
 #[test]
-fn stale_restore_backup_blocks_store() {
-    let mut wire = Wire::default();
-    wire.read_selected(&image(2), Some(69));
-    let (report, _) = wire.run_sync(
-        &[target(0)],
-        Some(&[StoreImages {
-            candidate: image(3),
-            backup: image(1),
-        }]),
-    );
-    assert!(report.verified.is_empty());
-    assert!(!report.store_unknown);
-    assert!(
-        report
-            .error
-            .unwrap()
-            .contains("differs from the verified restore backup")
-    );
-}
-
-#[test]
-fn read_unmodified_only_selects_and_reads_saved_slot() {
+fn read_unmodified_selects_and_reads_only_saved_metadata() {
     let mut wire = Wire::default();
     let target = target(1);
     let mut saved = image(0);
     let model_start = procedures::METADATA.start;
     saved[model_start..model_start + 18].fill(b' ');
     saved[model_start..model_start + 5].copy_from_slice(b"Saved");
-    procedures::set_firmware_checksum(&mut saved);
-    wire.read_selected(&saved, Some(68));
+    wire.enter_block();
+    wire.send(&[0xc0, 68]);
+    wire.metadata(&saved);
+    wire.leave_block();
     let (report, _) = wire.run_sync(&[target], None);
     assert!(report.error.is_none(), "{:?}", report.error);
-    assert_eq!(report.verified.len(), 1);
-    let (bank, slot, model) = &report.verified[0];
+    let [(bank, slot, model)] = report.verified.as_slice() else {
+        panic!("expected one model");
+    };
     assert_eq!((*bank, *slot, model.name()), (2, 1, "Saved"));
-}
-
-#[test]
-fn unmatched_post_store_read_stops_the_batch() {
-    let mut wire = Wire::default();
-    let targets = [target(0), target(1)];
-    let stores = [1, 2].map(|n| StoreImages {
-        candidate: image(n),
-        backup: image(n + 3),
-    });
-    wire.read_selected(&stores[0].backup, Some(69));
-    wire.store(14, &stores[0].candidate, true);
-    wire.read_selected(&image(1), Some(69));
-
-    let (report, _) = wire.run_sync(&targets, Some(&stores));
-    assert!(report.verified.is_empty());
-    assert!(report.store_unknown);
-    assert!(
-        report
-            .error
-            .unwrap()
-            .contains("acknowledged; read-back failed")
-    );
 }
 
 /// Maps the normal editor's model to synthetic images so requests can be
@@ -453,23 +380,15 @@ impl super::super::live_edit::EditBufferDevice for CheckedWireDevice {
             assert_eq!(*previous.image, image(1));
             assert!(!previous.tuning_transition);
             let next = image(102);
-            let mut verified = next;
-            verified[3273..].copy_from_slice(&previous.image[3273..]);
-            wire.read_buffer(&image(1));
-            wire.send(BRIDGE_ON);
-            wire.wrapped(&[0x2a, 1]);
+            wire.enter_editor();
             wire.difference();
-            wire.close_edit();
-            wire.read_buffer(&verified);
+            wire.leave_editor();
             next
         } else {
             let first = image(1);
-            wire.send(BRIDGE_ON);
-            wire.send(&guitar(&[0x2a, 1]));
+            wire.enter_editor();
             wire.upload(&first);
-            wire.send(&guitar(&[0x2a, 0]));
-            wire.send(BRIDGE_OFF);
-            wire.read_buffer(&first);
+            wire.leave_editor();
             first
         };
         let result = send_on(
@@ -497,9 +416,11 @@ impl super::super::live_edit::EditBufferDevice for CheckedWireDevice {
         &self,
         _: &super::super::live_attachment::Attachment,
         cancel: &AtomicBool,
-    ) -> Result<(PresetFile, Image), String> {
+    ) -> Result<PresetFile, String> {
         let mut wire = Wire::for_recording();
-        wire.read_buffer(&image(1));
+        wire.enter_editor();
+        wire.metadata(&image(1));
+        wire.leave_editor();
         let result = get_on(&mut Session::new(&mut wire, &EditOnly, &mut Quiet), cancel);
         assert!(wire.expected.is_empty() && wire.inbox.is_empty());
         result
@@ -520,18 +441,22 @@ pub(in crate::editor::variax_panel) fn checked_sync_wire(
     );
     let backup = image(3);
     let mut wire = Wire::for_recording();
-    wire.read_selected(&backup, Some(68));
+    wire.enter_block();
     let stores = match action {
-        Action::ReadUnmodified => None,
+        Action::ReadUnmodified => {
+            wire.send(&[0xc0, 68]);
+            wire.metadata(&backup);
+            None
+        }
         Action::Sync => {
             let candidate = image(1);
             assert_eq!(targets[0].model.name(), NAME);
-            wire.store(13, &candidate, true);
-            wire.read_selected(&procedures::expected_stored_image(&candidate), Some(68));
-            Some([StoreImages { candidate, backup }])
+            wire.store(13, &candidate, ACK);
+            Some([candidate])
         }
         _ => panic!("only Sync and Read Unmodified belong to this fixture"),
     };
+    wire.leave_block();
     let report = sync_on(
         &mut Session::new(&mut wire, &LibraryOnly, &mut Quiet),
         targets,

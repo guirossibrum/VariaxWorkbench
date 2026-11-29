@@ -116,6 +116,57 @@ pub fn read_settings_checked<L: Link>(
     read_current_checked_retrying_silence(session, IDENTITY_RETRY_DELAY, check)
 }
 
+/// Workbench's RequestDeviceEditBuffer uses only the settings metadata.
+pub fn read_editor_buffer<L: Link>(
+    session: &mut Session<L>,
+    stopping: impl Fn() -> bool,
+) -> Result<PresetMetadata, String> {
+    super::with_bridged_read_session(session, super::span_read::BRIDGE_SETTLE, |session| {
+        read_editor_patch(session, None, stopping)
+    })
+}
+
+/// Workbench's RequestDevicePatch within an already enabled MIDI session.
+pub fn read_editor_patch<L: Link>(
+    session: &mut Session<L>,
+    position: Option<Preset>,
+    stopping: impl Fn() -> bool,
+) -> Result<PresetMetadata, String> {
+    use crate::session::Wait;
+    let cancelled = || {
+        if stopping() {
+            Err("Variax metadata read cancelled.".into())
+        } else {
+            Ok(())
+        }
+    };
+    cancelled()?;
+    if let Some(position) = position {
+        super::select_preset(session, position)?;
+    }
+    let mut read = |request| -> Result<Vec<u8>, String> {
+        cancelled()?;
+        session.send(request)?;
+        loop {
+            match session.wait_for_checked(
+                super::BACKUP_BLOCK_WINDOW,
+                |_| true,
+                false,
+                cancelled,
+            )? {
+                Wait::Found(reply) if reply.len() == 200 && super::is_reply(&reply, 0x3c) => {
+                    return Ok(reply);
+                }
+                Wait::Found(_) => {}
+                _ => return Err("Timed out waiting for Variax patch metadata.".into()),
+            }
+        }
+    };
+    let first = read(super::VariaxRequest::Metadata1)?;
+    let second = read(super::VariaxRequest::Metadata2)?;
+    PresetMetadata::from_replies(&first, &second)
+}
+
 pub fn chunks() -> [PresetSpan; CHUNK_COUNT] {
     std::array::from_fn(|index| {
         let start = index as u16 * CHUNK_WORDS;
@@ -547,7 +598,7 @@ impl std::fmt::Display for VerifiedStoreError {
 
 impl std::error::Error for VerifiedStoreError {}
 
-/// Editor/Rig Check store path: send once, reload the written slot after
+/// Owner-test store path: send once, reload the written slot after
 /// 0x71 and verify its full image. Returning to the caller's starting preset
 /// is separate; do not send a return command on an unknown outcome or silence.
 pub fn store_and_reload<L: Link>(

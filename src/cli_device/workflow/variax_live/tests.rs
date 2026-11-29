@@ -3,7 +3,7 @@ use crate::{
     identity_stage::{bridge_reply, guitar_reply},
     variax_live_buffer::{Rendering, prepare_rendered, render},
 };
-use line6_devices::session::{Path as LinkPath, Request as _};
+use line6_devices::session::Path as LinkPath;
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -185,21 +185,6 @@ fn finish(steps: &mut Vec<Step>) {
     ]);
 }
 
-fn readback(steps: &mut Vec<Step>, image: &Image) {
-    start(steps);
-    steps.extend(procedures::chunks().into_iter().map(|span| {
-        let start = usize::from(span.start()) * 3;
-        let end = start + usize::from(span.count()) * 3;
-        let reply = header(0x3c)
-            .into_iter()
-            .chain(nibbles(&image[start..end]))
-            .chain([0xf7])
-            .collect();
-        (span.bytes(), Some(reply))
-    }));
-    finish(steps);
-}
-
 fn upload_packets(image: &Image) -> Vec<Step> {
     let frame: Vec<_> = header(0x43)
         .into_iter()
@@ -214,11 +199,6 @@ fn upload_packets(image: &Image) -> Vec<Step> {
 }
 
 fn difference(steps: &mut Vec<Step>, updated: &Image) {
-    let wrap = |steps: &mut Vec<Step>, command: Vec<u8>, reply| {
-        steps.push((header(0)[..6].to_vec(), None));
-        steps.push((command, None));
-        steps.push((vec![0xf7], reply));
-    };
     // The draft changes the final character's word in the guitar name.
     let word = procedures::METADATA.start / 3 + 1;
     let index = (word as u32).to_be_bytes();
@@ -227,16 +207,13 @@ fn difference(steps: &mut Vec<Step>, updated: &Image) {
         .chain(nibbles(&index[1..]))
         .chain(nibbles(&updated[word * 3..][..3]))
         .collect();
-    steps.push((vec![0xf0, 0, 1, 0x0c, 3, 0x23, 1, 0xf7], None));
-    wrap(steps, vec![0x2a, 1], None);
-    wrap(
-        steps,
-        payload,
-        Some(header(0x71).into_iter().chain([0xf7]).collect()),
-    );
-    wrap(steps, vec![0x4c, 0], None);
-    wrap(steps, vec![0x2a, 0], None);
-    steps.push((vec![0xf0, 0, 1, 0x0c, 3, 0x23, 0, 0xf7], None));
+    start(steps);
+    steps.extend([
+        (header(0)[..6].to_vec(), None),
+        (payload, None),
+        (vec![0xf7], None),
+    ]);
+    finish(steps);
 }
 
 fn execute(
@@ -259,7 +236,7 @@ fn execute(
 }
 
 #[test]
-fn full_then_difference_reverify_and_preserve_the_unsaved_draft() {
+fn full_then_difference_preserves_the_unsaved_draft() {
     let temp = tempfile::tempdir().unwrap();
     let source = Rendering::load(&temp.path().join("preferences")).unwrap();
     let mut document = fixture();
@@ -269,7 +246,6 @@ fn full_then_difference_reverify_and_preserve_the_unsaved_draft() {
     start(&mut steps);
     steps.extend(upload_packets(&image));
     finish(&mut steps);
-    readback(&mut steps, &image);
     let rig = Fake {
         script: steps.into(),
         ..Fake::default()
@@ -289,9 +265,7 @@ fn full_then_difference_reverify_and_preserve_the_unsaved_draft() {
     let checksum = updated.len() - 3;
     updated[checksum..].copy_from_slice(&image[checksum..]);
     let mut steps = vec![identity(guitar_reply())];
-    readback(&mut steps, &image);
     difference(&mut steps, &updated);
-    readback(&mut steps, &updated);
     rig.script.replace(steps);
     let pending = document.pending_changes();
 
@@ -302,31 +276,6 @@ fn full_then_difference_reverify_and_preserve_the_unsaved_draft() {
     assert_eq!(document.pending_changes(), pending);
     document.save_as(&temp.path().join("saved.vwm")).unwrap();
     assert!(document.pending_changes().is_empty());
-}
-
-#[test]
-fn stale_baseline_refuses_before_a_difference_and_discards_the_proof() {
-    let source = Rendering::load(std::path::Path::new("unused-preferences-path")).unwrap();
-    let document = fixture();
-    let image = render(document.preset(), &source.models, false).unwrap();
-    let mut actual = image;
-    actual[0] ^= 1;
-    let mut steps = vec![identity(guitar_reply())];
-    readback(&mut steps, &actual);
-    let rig = Fake {
-        script: steps.into(),
-        ..Fake::default()
-    };
-    let mut baseline = Some(Baseline {
-        location: inventory(&["8-2.1"]).pop().unwrap().location.unwrap(),
-        slot: document.selection(),
-        model: document.preset().clone(),
-        image: Box::new(image),
-    });
-    let error = execute(&rig, &source, &document, None, &mut baseline, &["8-2.1"]).unwrap_err();
-    assert!(error.contains("Prior edit-buffer verification"));
-    assert!(baseline.is_none());
-    assert_eq!(rig.releases.get(), 3);
 }
 
 #[test]
@@ -391,7 +340,10 @@ fn partial_upload_cancellation_ends_sysex_and_checks_release() {
         };
         let mut baseline = None;
         let error = execute(&rig, &source, &document, None, &mut baseline, &["8-2.1"]).unwrap_err();
-        assert!(error.contains("active model was not verified"), "{error}");
+        assert!(
+            error.contains("active model could not be confirmed"),
+            "{error}"
+        );
         assert_eq!(error.contains("Checked release also failed"), fail_release);
         assert_eq!(rig.releases.get(), 3);
         assert!(baseline.is_none());
@@ -411,7 +363,6 @@ fn manual_send_uses_full_upload_even_with_a_same_selection_baseline() {
     start(&mut steps);
     steps.extend(upload_packets(&image));
     finish(&mut steps);
-    readback(&mut steps, &image);
     let rig = Fake {
         script: steps.into(),
         ..Fake::default()

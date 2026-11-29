@@ -256,7 +256,7 @@ fn unrelated_frames_cannot_extend_the_seven_second_deadline() {
     let mut quiet = Quiet;
     let mut session = Session::new(BusyInbox(Duration::ZERO), &AllClosed, &mut quiet);
     assert!(
-        wait_for_store(&mut session)
+        wait_for_store(&mut session, false)
             .unwrap_err()
             .contains("within 7 seconds")
     );
@@ -345,5 +345,108 @@ fn setup_slots_use_their_own_addresses_and_the_same_store_transaction() {
         let result = store_tone(&mut session, confirm, &StoreControl::default()).unwrap();
         assert!(matches!(result, StoreResult::Verified { slot: stored, .. } if stored == slot));
         session.link.assert_finished();
+    }
+}
+
+#[test]
+fn single_slot_editor_store_uses_only_original_store_and_commit_frames() {
+    for (case, index, failure) in [
+        ("ok-16d", 63, None),
+        ("ok-17a", 64, None),
+        ("ok-32d", 127, None),
+        ("fail", 64, Some("03 51")),
+        ("timeout", 64, Some("within 7 seconds")),
+    ] {
+        let slot = slot(index);
+        let mut script = replay(case, slot, None);
+        script.remove(1); // Editor preserves identity but has no addressed read.
+        let mut log = Quiet;
+        let mut session = Session::new(
+            Fake::from_bytes(Path::PodxtMidi, script),
+            &AllowAll,
+            &mut log,
+        );
+        let control = StoreControl::default();
+        let result = store_editor_tone(&mut session, plan(slot), &control).unwrap();
+        match (result, failure) {
+            (
+                EditorStoreResult::Acknowledged {
+                    slot: actual,
+                    tone: sent,
+                },
+                None,
+            ) => {
+                assert_eq!(actual, slot);
+                assert_eq!(sent, tone().edit_dump());
+            }
+            (
+                EditorStoreResult::SlotStateUnknown {
+                    slot: actual,
+                    reason,
+                },
+                Some(expected),
+            ) => {
+                assert_eq!(actual, slot);
+                assert!(reason.contains(expected), "{reason}");
+            }
+            (actual, expected) => panic!("unexpected outcome {actual:?}, expected {expected:?}"),
+        }
+        assert!(control.started());
+        session.link.assert_finished();
+    }
+}
+
+#[test]
+fn unrelated_sysex_restarts_only_the_editors_seven_second_wait() {
+    struct TimedReplies {
+        time: Duration,
+        replies: std::collections::VecDeque<(Duration, Vec<u8>)>,
+    }
+
+    impl Link for TimedReplies {
+        fn path(&self) -> Path {
+            Path::PodxtMidi
+        }
+
+        fn write(&mut self, _: &[u8]) -> Result<(), String> {
+            panic!("reply wait must not send")
+        }
+
+        fn read(&mut self, window: Duration) -> Result<Option<Vec<u8>>, String> {
+            self.time += window;
+            Ok(self
+                .replies
+                .front()
+                .is_some_and(|(when, _)| *when <= self.time)
+                .then(|| self.replies.pop_front().unwrap().1))
+        }
+
+        fn elapsed(&self) -> Duration {
+            self.time
+        }
+
+        fn pause(&mut self, duration: Duration) {
+            self.time += duration;
+        }
+    }
+
+    let mut log = Quiet;
+    for editor in [false, true] {
+        let link = TimedReplies {
+            time: Duration::ZERO,
+            replies: [
+                (
+                    Duration::from_secs(6),
+                    vec![0xf0, 0, 1, 0x0c, 3, 0x0f, 0xf7],
+                ),
+                (
+                    Duration::from_secs(12),
+                    vec![0xf0, 0, 1, 0x0c, 3, 0x50, 0xf7],
+                ),
+            ]
+            .into(),
+        };
+        let mut session = Session::new(link, &AllowAll, &mut log);
+        assert_eq!(wait_for_store(&mut session, editor).is_ok(), editor);
     }
 }

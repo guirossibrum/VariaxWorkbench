@@ -1,7 +1,7 @@
 //! Variax library operations shared by the desktop editor and CLI.
 
 use crate::preset::PresetFile;
-use line6_devices::family::variax::{Preset, procedures::Image};
+use line6_devices::family::variax::Preset;
 
 const WRITE_TO_DEVICE_LOCKED: bool = true;
 const SYNC_TO_DEVICE_LOCKED: bool = true;
@@ -51,7 +51,6 @@ pub struct Target {
 #[derive(Default)]
 pub struct Report {
     pub verified: Vec<ModelUpdate>,
-    pub images: Vec<(Preset, Box<Image>)>,
     pub error: Option<String>,
     pub store_unknown: bool,
 }
@@ -61,5 +60,6 @@ mod procedure;
 
 #[cfg(any(test, all(feature = "usb", target_os = "linux")))]
 pub use procedure::{
-    StoreImages, decode_model, prepare_candidates, prepare_stores, read_restore_images, sync_on,
+    decode_model, model_from_metadata, prepare_candidates, prepare_stores, read_restore_images,
+    sync_on,
 };

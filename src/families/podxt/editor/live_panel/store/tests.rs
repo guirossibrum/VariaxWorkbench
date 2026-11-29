@@ -90,7 +90,7 @@ pub(in crate::editor::podxt_panel::live_panel) fn scripted_store(
 
 fn scripted_store_with_close(
     slot: Location,
-    original: EditBuffer,
+    _original: EditBuffer,
     candidate: EditBuffer,
     acknowledge: bool,
     close: Result<(), &'static str>,
@@ -114,18 +114,14 @@ fn scripted_store_with_close(
         } else {
             Vec::new()
         };
-        let mut script = VecDeque::from([
+        let script = VecDeque::from([
             (
                 PodxtRequest::Identity.bytes(),
                 variax_workbench::identity_stage::bridge_reply(),
             ),
-            (PodxtRequest::Stored(slot).bytes(), original.raw),
             (frame, vec![]),
             (vec![0xf0, 0, 1, 0x0c, 3, 0x72, 0xf7], ack),
         ]);
-        if acknowledge {
-            script.push_back((PodxtRequest::Stored(slot).bytes(), candidate.raw));
-        }
         operation.observe_device(|| {
             store_transaction(
                 plan,
@@ -193,13 +189,11 @@ fn store_holds_the_rig_lock_and_cancellation_ends_before_the_first_write() {
                         PodxtRequest::Identity.bytes(),
                         variax_workbench::identity_stage::bridge_reply(),
                     ),
-                    (PodxtRequest::Stored(slot).bytes(), raw.clone()),
                     (store, vec![]),
                     (
                         vec![0xf0, 0, 1, 0x0c, 3, 0x72, 0xf7],
                         vec![0xf0, 0, 1, 0x0c, 3, 0x50, 0xf7],
                     ),
-                    (PodxtRequest::Stored(slot).bytes(), raw.clone()),
                 ]),
             })
             .map(StoreCompletion::released)
@@ -208,7 +202,7 @@ fn store_holds_the_rig_lock_and_cancellation_ends_before_the_first_write() {
     )
     .unwrap();
     assert!(
-        matches!(result.outcome, StoreResult::Verified { slot: actual, tone } if actual == slot && tone.raw == raw)
+        matches!(result.outcome, EditorStoreResult::Acknowledged { slot: actual, tone } if actual == slot && tone.raw == raw)
     );
     assert!(!held.get());
     drop(guard);
@@ -231,14 +225,12 @@ fn store_holds_the_rig_lock_and_cancellation_ends_before_the_first_write() {
         rows.iter()
             .filter(|row| row["observation"]["outcome"] == "Sent")
             .count(),
-        5
+        3
     );
     assert!(
-        rows[ack + 1..]
+        !rows[ack + 1..]
             .iter()
-            .any(|row| row["operation"] == rows[ack]["operation"]
-                && row["observation"]["request"] == "PodxtLibraryRead"
-                && row["observation"]["outcome"] == "Reply")
+            .any(|row| row["observation"]["request"] == "PodxtLibraryRead")
     );
 }
 
@@ -307,13 +299,8 @@ fn pending_live_tone_clears_only_after_a_checked_store() {
 }
 
 #[test]
-fn verified_store_survives_failed_owned_close_in_status_and_log() {
-    assert_failed_owned_close(
-        true,
-        "Slot 17A acknowledged and verified byte for byte.",
-        "verified",
-        5,
-    );
+fn acknowledged_store_survives_failed_owned_close_in_status_and_log() {
+    assert_failed_owned_close(true, "Slot 17A acknowledged.", 3);
 }
 
 #[test]
@@ -321,17 +308,11 @@ fn unanswered_store_with_failed_owned_close_reports_unknown_without_retry() {
     assert_failed_owned_close(
         false,
         "Slot state unknown. No PODxt store reply (03 50/03 51) within 7 seconds.",
-        "slot_state_unknown",
-        4,
+        3,
     );
 }
 
-fn assert_failed_owned_close(
-    acknowledge: bool,
-    expected_status: &str,
-    expected_outcome: &str,
-    frame_count: usize,
-) {
+fn assert_failed_owned_close(acknowledge: bool, expected_status: &str, frame_count: usize) {
     let root = tempfile::tempdir().unwrap();
     let (plan, raw, slot) = fixture(root.path());
     let tone = EditBuffer::parse(raw).unwrap();
@@ -389,17 +370,19 @@ fn assert_failed_owned_close(
         .lines()
         .map(|row| serde_json::from_str(row).unwrap())
         .collect();
-    let facts: Vec<_> = rows
+    let (store_index, fact) = rows
         .iter()
         .enumerate()
-        .filter(|(_, row)| row["category"] == "podxt_store")
-        .collect();
-    assert_eq!(facts.len(), 1);
-    let (store_index, fact) = facts[0];
+        .find(|(_, row)| {
+            if acknowledge {
+                row["observation"]["reply_kind"] == "PodxtStoreAck"
+                    && row["observation"]["outcome"] == "Reply"
+            } else {
+                row["category"] == "podxt_store" && row["outcome"] == "slot_state_unknown"
+            }
+        })
+        .expect("store outcome");
     assert!(fact["operation"].is_number());
-    assert_eq!(fact["outcome"], expected_outcome);
-    assert_eq!(fact["bank"], "tones");
-    assert_eq!(fact["slot_index"], slot.index());
     let checked_releases: Vec<_> = rows
         .iter()
         .enumerate()
@@ -418,7 +401,7 @@ fn assert_failed_owned_close(
         .filter_map(|row| row["observation"]["request_kind"].as_str())
         .collect();
     assert_eq!(requests.len(), frame_count);
-    assert_eq!(&requests[2..4], ["PodxtStoreTone", "PodxtStoreCommit"]);
+    assert_eq!(&requests[1..3], ["PodxtStoreTone", "PodxtStoreCommit"]);
     assert!(rows.iter().any(|row| row["operation"] == fact["operation"]
         && row["podxt_action"] == "store_sync_slot"
         && row["disposition"] == "accepted"));
