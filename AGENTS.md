@@ -235,6 +235,19 @@ Run `cargo test --all-features`, `cargo clippy --all-features --all-targets -- -
 warnings`, and appropriate offline compatibility/reference tests. Tests must not
 open USB/MIDI devices or require the guitar to be connected.
 
+## CLI parity
+
+Every user action in the app must have a CLI equivalent. Ship new actions,
+families, models and capabilities with CLI coverage through the
+[shared registry](docs/cli-coverage.md). Register new behavior through the
+typed GUI action vocabulary and update command dispatch, help and offline
+coverage checks together. Existing gaps must name their tracking issue.
+Only the owner may accept an exemption and its reason. CLI device paths
+reuse the GUI's family operations, gates, per-path switches, consent,
+confirmation, Rig Check prerequisites and session logging. Destructive CLI
+actions require explicit confirmation flags. CLI parity grants no hardware
+permission.
+
 ## README status ledger
 
 Keep the detailed ledger in [docs/status.md](docs/status.md) for verified work

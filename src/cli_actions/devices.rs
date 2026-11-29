@@ -1,0 +1,148 @@
+use std::fmt::Write as _;
+
+use crate::rig::{
+    self, CapabilityState, Component, DeviceFamily, Operation, ProductProfile, VersionKnowledge,
+};
+
+use super::commands::{LegacyCommand as L, WorkbenchCommand as W};
+use super::{Coverage, Split, legacy, workbench};
+
+/// Stable command selector for a declared family. A model and its firmware
+/// facts still come from its product profile.
+pub const fn family_id(family: DeviceFamily) -> &'static str {
+    match family {
+        DeviceFamily::VariaxWorkbench => "variax",
+        DeviceFamily::PodXt => "podxt",
+        DeviceFamily::VariaxHd => "workbench-hd",
+        DeviceFamily::Jtv => "jtv",
+        DeviceFamily::PodHd => "hd500x",
+    }
+}
+
+pub(super) const fn profile_coverage(profile: ProductProfile) -> Coverage {
+    match profile {
+        ProductProfile::Variax600 | ProductProfile::PodxtLive => workbench(W::PresetInspect),
+        ProductProfile::PodHd500x => Split::OfflineFile.pending(),
+        ProductProfile::WorkbenchHd | ProductProfile::Jtv69 => Split::CatalogueOnly.pending(),
+    }
+}
+
+pub(super) fn capability_coverage(profile: ProductProfile, op: Operation) -> Coverage {
+    use Operation::*;
+    let pending = match op {
+        OpenGuitarPreset if profile == ProductProfile::Variax600 => {
+            return workbench(W::PresetInspect);
+        }
+        OpenPodPreset if profile == ProductProfile::PodxtLive => {
+            return workbench(W::PresetInspect);
+        }
+        OpenGuitarBank if profile == ProductProfile::Variax600 => return legacy(L::InspectBundle),
+        SaveGuitarCopy if profile == ProductProfile::Variax600 => return legacy(L::Roundtrip),
+        OpenGuitarPreset
+        | OpenPodPreset
+        | OpenGuitarBank
+        | SaveGuitarCopy
+        | EditPodPreset
+        | ApplyFamilyMath
+        | TransformOfflineRecord => Split::OfflineFile,
+        InspectFirmware | InspectOfflineDeviceDescriptor | SelectRecordRoute => Split::Shell,
+        EnumerateUsb | ReadInstalledUsbComponent | OpenMidi | BindDriver => Split::DeviceReads,
+        SendControl => Split::LiveEdits,
+        SwitchBank => Split::Recall,
+        StartAudioCapture | StopAudioCapture | OpenAudioStream | FlashFirmware | ResetDevice
+        | InstallModule => Split::CatalogueOnly,
+    };
+    match rig::declared_capability(profile, op).state {
+        CapabilityState::Unsupported | CapabilityState::Unverified
+            if !matches!(
+                (profile, op),
+                (ProductProfile::PodHd500x, OpenPodPreset | EditPodPreset)
+            ) =>
+        {
+            Split::CatalogueOnly.pending()
+        }
+        _ if matches!(profile, ProductProfile::WorkbenchHd | ProductProfile::Jtv69) => {
+            Split::CatalogueOnly.pending()
+        }
+        _ => pending.pending(),
+    }
+}
+
+pub fn device_help(family: Option<&str>) -> Option<String> {
+    let mut profiles = ProductProfile::ALL
+        .into_iter()
+        .filter(|profile| family.is_none_or(|id| id == family_id(profile.family())))
+        .peekable();
+    profiles.peek()?;
+    let mut output = String::from(
+        "Offline declarations. Installed firmware and connected capabilities require verification.\n",
+    );
+    for profile in profiles {
+        let id = family_id(profile.family());
+        let name = profile.label();
+        writeln!(output, "\n{id}  {name}").unwrap();
+        match rig::declared_version(profile, Component::ArchivedContainer) {
+            VersionKnowledge::ArchivedDeclaration { word, label, .. } => {
+                writeln!(output, "  Archived firmware {label} (0x{word:08x})").unwrap();
+            }
+            VersionKnowledge::Unknown { evidence }
+            | VersionKnowledge::NotEstablished { evidence }
+            | VersionKnowledge::NotApplicable { evidence } => {
+                writeln!(output, "  Firmware catalogue: {evidence}").unwrap();
+            }
+        }
+        for op in Operation::ALL {
+            let state = match rig::declared_capability(profile, op).state {
+                CapabilityState::Offline => "offline",
+                CapabilityState::Planned { .. } => "planned",
+                CapabilityState::Locked => "no live route in static matrix",
+                CapabilityState::Unverified => "unverified",
+                CapabilityState::Unsupported => "unsupported",
+            };
+            writeln!(
+                output,
+                "  {op:?}  [{state}]  {}",
+                capability_coverage(profile, op).plain()
+            )
+            .unwrap();
+        }
+    }
+    Some(output)
+}
+
+/// An already verified and eligible logical unit supplied by an operation's
+/// existing discovery/admission path. IDs identify logical units, including
+/// the Variax behind a PODxt bridge, and are opaque to this resolver.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Unit<'a> {
+    pub id: &'a str,
+    pub profile: ProductProfile,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum UnitSelectionError {
+    NoMatch,
+    UnitIdRequired,
+    DuplicateUnitId,
+}
+
+/// Select within one family and among the supplied eligible units only.
+/// This function does not discover devices or grant admission to an operation.
+pub fn resolve_unit<'a, 'id>(
+    units: &'a [Unit<'id>],
+    family: DeviceFamily,
+    id: Option<&str>,
+) -> Result<&'a Unit<'id>, UnitSelectionError> {
+    let mut matches = units
+        .iter()
+        .filter(|unit| unit.profile.family() == family && id.is_none_or(|id| unit.id == id));
+    let unit = matches.next().ok_or(UnitSelectionError::NoMatch)?;
+    if matches.next().is_some() {
+        return Err(if id.is_some() {
+            UnitSelectionError::DuplicateUnitId
+        } else {
+            UnitSelectionError::UnitIdRequired
+        });
+    }
+    Ok(unit)
+}

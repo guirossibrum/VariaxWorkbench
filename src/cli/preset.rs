@@ -52,10 +52,9 @@ impl OfflinePreset {
     }
 }
 
-pub(super) fn print_help() {
+pub(super) fn print_formats() {
     println!(
-        "Usage:\n  variax-workbench preset inspect FILE\n  variax-workbench preset rename INPUT OUTPUT NAME\n\n\
-         Supported files use FORM/L6PA, FORM/L6FS or FORM/L6AS with a validated preset target.\n\
+        "\nSupported files use FORM/L6PA, FORM/L6FS or FORM/L6AS with a validated preset target.\n\
          Inputs must be regular files, up to 1 MiB. Rename writes to a new path.\n\n\
          Offline preset commands by product:"
     );

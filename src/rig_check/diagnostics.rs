@@ -121,6 +121,7 @@ impl From<&ResultDecision> for Choice {
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub(crate) enum Prompt {
     Start,
     Stage,
@@ -138,7 +139,6 @@ pub(crate) enum Prompt {
     Stop,
     ListeningNote,
     ReportCopy,
-    #[cfg(feature = "gui")]
     BeforeRun,
 }
 
@@ -193,26 +193,17 @@ pub(crate) enum PodxtCheck {
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub(crate) enum Control {
-    #[cfg(feature = "gui")]
     StartNew,
-    #[cfg(feature = "gui")]
     Mode,
-    #[cfg(feature = "gui")]
     OpenLastReport,
-    #[cfg(feature = "gui")]
     ChooseReport,
-    #[cfg(feature = "gui")]
     BrowseLegacyReports,
-    #[cfg(feature = "gui")]
     PreviewReport,
-    #[cfg(feature = "gui")]
     ResumeReport,
-    #[cfg(feature = "gui")]
     OpenSourceReport,
-    #[cfg(feature = "gui")]
     StartFresh,
-    #[cfg(feature = "gui")]
     ReviewResult,
     ReturnToCurrentStep,
     RunSkippedCheck,

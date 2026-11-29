@@ -25,7 +25,9 @@ Earlier captures from floating windows using test presets with device discovery 
   preserves pending drafts.
 - **Offline CLI.** Run `variax-workbench --help` for commands. Inspect or save a
   renamed copy of an original Variax electric preset or PODxt Live tone.
-  `variax-workbench gui` opens the desktop app in builds with GUI support.
+  List declared device capabilities and the compiled session log default
+  without connecting to a device. `variax-workbench gui` opens the desktop
+  app in builds with GUI support. [CLI coverage](docs/cli-coverage.md).
 
 - **Variax editor.** Edit models, pickups, wiring, and tuning. Browse banks and
   collections, undo changes, and save files offline. New tabs start with your

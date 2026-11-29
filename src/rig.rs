@@ -18,8 +18,11 @@ mod registry;
 mod session;
 pub mod windows_descriptor;
 
-pub use capability::{Capability, CapabilityState, Operation};
-pub use model::{Component, DeviceFamily, ProductProfile, RoleKind, VersionKnowledge};
+pub use capability::{Capability, CapabilityState, Operation, capability as declared_capability};
+pub use model::{
+    Component, DeviceFamily, ProductProfile, RoleKind, VersionKnowledge,
+    version as declared_version,
+};
 pub use record_transform::{
     AdmissionError as RecordAdmissionError, EndpointState as RecordEndpointState, RecordSnapshot,
     Segment as RecordSegment, SourceStatus as RecordSourceStatus,

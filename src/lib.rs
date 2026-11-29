@@ -32,6 +32,7 @@ pub const BUILD_NUMBER: &str = match option_env!("VARIAX_BUILD_NUMBER") {
 };
 
 pub mod body;
+pub mod cli_actions;
 pub mod device_probe;
 pub mod dsp;
 pub mod factory_comparison;

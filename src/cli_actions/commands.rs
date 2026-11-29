@@ -1,0 +1,147 @@
+use std::ffi::OsString;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Section {
+    Workbench,
+    Preset,
+    Device,
+    Diagnostics,
+    LegacyFiles,
+    LegacyAnalysis,
+    LegacyHardware,
+}
+
+#[derive(Clone, Copy)]
+pub struct CommandSpec {
+    pub path: &'static [&'static str],
+    pub arguments: &'static str,
+    pub description: &'static str,
+    pub section: Section,
+}
+
+impl CommandSpec {
+    pub fn usage(self) -> String {
+        let name = self.path.join(" ");
+        if self.arguments.is_empty() {
+            name
+        } else {
+            format!("{name} {}", self.arguments)
+        }
+    }
+}
+
+macro_rules! command_specs {
+    ($ty:ident { $($(#[$attr:meta])* $variant:ident => [$($word:literal),+], $arguments:literal, $description:literal, $section:ident;)+ }) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum $ty { $($(#[$attr])* $variant),+ }
+
+        impl $ty {
+            pub const ALL: &[Self] = &[$($(#[$attr])* Self::$variant),+];
+
+            pub const fn spec(self) -> CommandSpec {
+                match self {
+                    $($(#[$attr])* Self::$variant => CommandSpec {
+                        path: &[$($word),+],
+                        arguments: $arguments,
+                        description: $description,
+                        section: Section::$section,
+                    }),+
+                }
+            }
+        }
+    };
+}
+
+command_specs! { WorkbenchCommand {
+    Gui => ["gui"], "[OPTIONS]", "Launch the desktop app (requires the gui feature)", Workbench;
+    Help => ["help"], "", "Show this help (also -h and --help)", Workbench;
+    Coverage => ["coverage"], "", "Print the CLI action coverage inventory as Markdown", Workbench;
+    PresetInspect => ["preset", "inspect"], "FILE", "Show an offline preset's family, name and metadata", Preset;
+    PresetRename => ["preset", "rename"], "INPUT OUTPUT NAME", "Save a renamed preset copy to a new file", Preset;
+    DeviceCapabilities => ["device", "capabilities"], "[FAMILY]", "List declared models, firmware and capabilities offline", Device;
+    LogDefaultLevel => ["diagnostics", "log-default-level"], "", "Print this build's default session log level", Diagnostics;
+}}
+
+command_specs! { LegacyCommand {
+    Inspect => ["inspect"], "PRESET.vwm", "", LegacyFiles;
+    InspectBundle => ["inspect-bundle"], "BANK.vwb", "", LegacyFiles;
+    InspectWorkbenchAsset => ["inspect-workbench-asset"], "FILE.ast", "", LegacyFiles;
+    Roundtrip => ["roundtrip"], "INPUT OUTPUT", "", LegacyFiles;
+    Rename => ["rename"], "INPUT OUTPUT NAME", "", LegacyFiles;
+    Set => ["set"], "INPUT OUTPUT SLOT_HEX PARAM_HEX int|float VALUE", "", LegacyFiles;
+    ExtractPreset => ["extract-preset"], "BANK OUTPUT BANK_INDEX PRESET_INDEX", "", LegacyFiles;
+    ReplacePreset => ["replace-preset"], "BANK PRESET NEW_BANK BANK_INDEX PRESET_INDEX", "", LegacyFiles;
+    RenderPreset => ["render-preset"], "INPUT.vwm MODELS.tsv NEW.packed [muted]", "", LegacyFiles;
+    MathProfile => ["math-profile"], "", "", LegacyAnalysis;
+    AudioCapabilities => ["audio-capabilities"], "", "", LegacyAnalysis;
+    AudioRouteDeclarations => ["audio-route-declarations"], "", "", LegacyAnalysis;
+    Preview => ["preview"], "", "", LegacyAnalysis;
+    Decode => ["decode"], "", "", LegacyAnalysis;
+    #[cfg(feature = "usb")]
+    ReadCurrent => ["read-current"], "OUTPUT.vwm", "", LegacyHardware;
+    HostGenerateBatch => ["host-generate-batch"], "", "", LegacyAnalysis;
+    HostGenerate => ["host-generate"], "", "", LegacyAnalysis;
+    DspBlock => ["dsp-block"], "", "", LegacyAnalysis;
+    DspFilterBlock => ["dsp-filter-block"], "", "", LegacyAnalysis;
+    DspResonanceBlock => ["dsp-resonance-block"], "", "", LegacyAnalysis;
+    DspBodyVariant => ["dsp-body-variant"], "", "", LegacyAnalysis;
+    DspEqualizer => ["dsp-equalizer"], "", "", LegacyAnalysis;
+    DspBiquad => ["dsp-biquad"], "", "", LegacyAnalysis;
+    DspResponse => ["dsp-response"], "", "", LegacyAnalysis;
+    DspGeometry => ["dsp-geometry"], "", "", LegacyAnalysis;
+    DspScalar => ["dsp-scalar"], "", "", LegacyAnalysis;
+    VxFloat => ["vx-float"], "", "", LegacyAnalysis;
+    PickupLevels => ["pickup-levels"], "", "", LegacyAnalysis;
+    PickupPlace => ["pickup-place"], "", "", LegacyAnalysis;
+    PickupProject => ["pickup-project"], "", "", LegacyAnalysis;
+    BodyPoleOffsets => ["body-pole-offsets"], "", "", LegacyAnalysis;
+    PickupTables => ["pickup-tables"], "", "", LegacyAnalysis;
+    PickupCalculated => ["pickup-calculated"], "", "", LegacyAnalysis;
+    PickupFilter2 => ["pickup-filter2"], "", "", LegacyAnalysis;
+    PickupBandpass => ["pickup-bandpass"], "", "", LegacyAnalysis;
+    PickupBiquadResponse => ["pickup-biquad-response"], "", "", LegacyAnalysis;
+    PickupResponse => ["pickup-response"], "", "", LegacyAnalysis;
+    PickupFilter1 => ["pickup-filter1"], "", "", LegacyAnalysis;
+    CombinePickups => ["combine-pickups"], "", "", LegacyAnalysis;
+    BlendBody => ["blend-body"], "", "", LegacyAnalysis;
+    InterpolateBody => ["interpolate-body"], "", "", LegacyAnalysis;
+    BodyRoundtrip => ["body-roundtrip"], "", "", LegacyAnalysis;
+    NormalizeBody => ["normalize-body"], "", "", LegacyAnalysis;
+    BodyPlan => ["body-plan"], "", "", LegacyAnalysis;
+    DspEqBlock => ["dsp-eq-block"], "", "", LegacyAnalysis;
+    DspCoefficient => ["dsp-coefficient"], "", "", LegacyAnalysis;
+}}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    Workbench(WorkbenchCommand),
+    Legacy(LegacyCommand),
+}
+
+impl Command {
+    pub const fn spec(self) -> CommandSpec {
+        match self {
+            Self::Workbench(command) => command.spec(),
+            Self::Legacy(command) => command.spec(),
+        }
+    }
+
+    pub fn all() -> impl Iterator<Item = Self> {
+        WorkbenchCommand::ALL
+            .iter()
+            .copied()
+            .map(Self::Workbench)
+            .chain(LegacyCommand::ALL.iter().copied().map(Self::Legacy))
+    }
+
+    pub fn resolve(args: &[OsString]) -> Option<Self> {
+        if matches!(args, [help] if help == "--help" || help == "-h") {
+            return Some(Self::Workbench(WorkbenchCommand::Help));
+        }
+        Self::all().find(|command| {
+            let path = command.spec().path;
+            args.get(..path.len())
+                .is_some_and(|prefix| prefix.iter().zip(path).all(|(arg, word)| arg == *word))
+        })
+    }
+}

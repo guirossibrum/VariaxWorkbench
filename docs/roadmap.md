@@ -7,7 +7,7 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 
 - [ ] [#320](https://github.com/guirossibrum/VariaxWorkbench/issues/320) still needs coverage for remaining shell and family interactions and broader device and native transport operations. Native package and owner verification are pending, including the Diagnostics save picker and folder opener. [Coverage](session-log.md).
 
-- [ ] [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316) tracks comprehensive CLI capability declarations and the device-onboarding coverage check. Preset help lists offline file support using the core product profiles. The shared mapping from GUI and device operations to CLI commands or exemptions is pending.
+- [ ] [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316) tracks the remaining CLI parity work. See the [generated inventory instructions and proposed implementation splits](cli-coverage.md) for pending actions and capabilities.
 
 - [ ] Spider V30 tab [#311](https://github.com/guirossibrum/VariaxWorkbench/issues/311). The [offline audit and integration plan](research/spider-v30-tab-plan.md) document desktop discovery, the first identity exchange, shared preset resources and the feature gaps. The librarian command trace covers read, select and store. The [preset format checkpoint](research/spider-v30-preset-format.md) traces the desktop binary and JSON formats. Authentic V30 current and numbered payloads, saved-file parity, full editor field-to-wire mappings, physical endpoint binding and owner verification remain open.
 

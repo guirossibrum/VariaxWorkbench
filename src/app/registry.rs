@@ -26,3 +26,28 @@ pub(super) const DEVICE_PROFILES: &[DiscoveryProfile] = &[
         )),
     },
 ];
+
+#[cfg(test)]
+#[test]
+fn every_registered_desktop_family_has_a_cli_profile() {
+    use std::collections::BTreeSet;
+    use variax_workbench::{cli_actions, rig::ProductProfile};
+
+    let profiles: BTreeSet<_> = ProductProfile::ALL
+        .iter()
+        .map(|profile| cli_actions::family_id(profile.family()))
+        .collect();
+    let mut editors = BTreeSet::new();
+    for family in FAMILIES {
+        let id = family.info().id;
+        assert!(profiles.contains(id), "missing CLI profile for editor {id}");
+        assert!(editors.insert(id), "duplicate editor family {id}");
+    }
+    for profile in DEVICE_PROFILES {
+        let id = profile.family.info().id;
+        assert!(
+            editors.contains(id),
+            "missing CLI profile for discovery family {id}"
+        );
+    }
+}
