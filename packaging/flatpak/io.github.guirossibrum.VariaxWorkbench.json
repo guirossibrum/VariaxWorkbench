@@ -1,0 +1,35 @@
+{
+  "id": "io.github.guirossibrum.VariaxWorkbench",
+  "runtime": "org.freedesktop.Platform",
+  "runtime-version": "25.08",
+  "sdk": "org.freedesktop.Sdk",
+  "command": "variax-workbench-gui",
+  "branch": "stable",
+  "appstream-compose": false,
+  "finish-args": [
+    "--require-version=1.16.0",
+    "--share=ipc",
+    "--socket=wayland",
+    "--socket=fallback-x11",
+    "--device=dri",
+    "--device=usb",
+    "--filesystem=xdg-run/variax-workbench-podxt-live.lock:ro",
+    "--filesystem=xdg-run/variax-workbench-podxt-live.active.lock:ro"
+  ],
+  "build-options": {
+    "env": {
+      "CARGO_NET_OFFLINE": "true"
+    }
+  },
+  "modules": [
+    {
+      "name": "variax-workbench",
+      "buildsystem": "simple",
+      "build-commands": ["bash packaging/flatpak/install.sh"],
+      "sources": [
+        {"type": "dir", "path": "source"},
+        {"type": "dir", "path": "rust-toolchain", "dest": "rust-toolchain"}
+      ]
+    }
+  ]
+}

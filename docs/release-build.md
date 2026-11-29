@@ -122,3 +122,107 @@ The Linux host needs Rust 1.99.1, cached locked Cargo dependencies, OpenSSH
 and `flock`. The Mac needs working SSH access and Xcode command-line tools.
 The private build uses the established temporary Mac toolchain and DMG
 build dependencies. The command prepares packages for a separate owner run.
+
+
+## Local Linux Flatpak
+
+The x86-64 Flatpak contains Variax Workbench, its CLI, and Rig Check.
+The app ID is `io.github.guirossibrum.VariaxWorkbench`. Build it on x86-64
+Linux with the following inputs already installed.
+
+- Host packages `flatpak` 1.16.0 or later and `flatpak-builder`. The worker
+  also uses Python 3.11 or later, Git, tar, and rustup.
+- Flatpak refs `org.freedesktop.Platform/x86_64/25.08` and
+  `org.freedesktop.Sdk/x86_64/25.08`. Provision both from your approved local
+  source before building. The package command checks the installed refs and
+  records their OSTree commits.
+- Rust `1.99.1-x86_64-unknown-linux-gnu` and the complete locked Cargo crate
+  cache. The pinned Linux Rust toolchain is staged as a local build input.
+  The SDK Rust extension is unnecessary.
+
+```sh
+bash packaging/build-release.sh --flatpak --revision COMMIT --output ./backups/packages
+bash packaging/build-release.sh --flatpak --flatpak-profile owner --revision COMMIT
+```
+
+The default revision is the existing local `origin/master`. The command
+archives only the pinned Git tree, vendors its locked crates from the local
+cache, and builds in the SDK with Cargo offline and Flatpak Builder downloads
+and updates disabled. The bundle export uses the source commit time. For
+reproduction, use the same Git revision, recorded SDK and platform commits,
+Rust compiler, and packaging tools. The public profile compiles ERROR
+logging and the owner profile compiles TRACE. Both use `gui,portable-math,usb,rusb/vendored`.
+The output directory contains the bundle, generated build manifest, effective
+Flatpak metadata, udev rule, revision and build-number files, verification
+report, release manifest, and detached SHA-256 list.
+
+### Install the local bundle
+
+From the build output directory, verify and install the bundle with the
+25.08 Platform already available locally.
+
+```sh
+sha256sum -c SHA256SUMS
+flatpak install --user --bundle --no-deps --no-related ./io.github.guirossibrum.VariaxWorkbench.flatpak
+```
+
+In your active desktop session, create the two shared rig lock files before
+starting any Flatpak entry point. They live in the session runtime directory,
+so repeat this after a new login if the files are absent.
+
+```sh
+: "${XDG_RUNTIME_DIR:?Sign in to your desktop session first}"
+touch -h -- "$XDG_RUNTIME_DIR/variax-workbench-podxt-live.lock"     "$XDG_RUNTIME_DIR/variax-workbench-podxt-live.active.lock"
+```
+
+The sandbox bind-mounts both files read-only and all three launchers check
+for them. Linux flock on those shared files coordinates the Flatpak with
+native Workbench and Rig Check under the same user and desktop session.
+Keep the files in place during that session.
+
+For hardware access, install the shipped rule on the **host**, reload the rules,
+then reconnect the PODxt Live. Its `uaccess` tag grants the active local seat
+user access to USB device `0e41:4650`, which includes the Variax relay.
+
+```sh
+sudo install -m 0644 70-variax-workbench.rules /etc/udev/rules.d/70-variax-workbench.rules
+sudo udevadm control --reload-rules
+```
+
+Start Workbench from the launcher or run one of the packaged entry points.
+
+```sh
+flatpak run io.github.guirossibrum.VariaxWorkbench
+flatpak run --command=variax-workbench io.github.guirossibrum.VariaxWorkbench --help
+flatpak run --command=rig-check io.github.guirossibrum.VariaxWorkbench --help
+```
+
+The sandbox's `XDG_DATA_HOME` is normally
+`~/.var/app/io.github.guirossibrum.VariaxWorkbench/data` on the host.
+Workbench stores logs, preferences, library selections and managed caches
+under its `variax-workbench` subdirectory. Rig Check uses
+`variax-workbench/rig-check`. Use the desktop file chooser to grant access
+to external files and backup destinations as needed.
+
+### Sandbox access and owner test
+
+`--device=usb` exposes the USB bus nodes to direct libusb calls. Host udev
+permissions still apply. Flatpak 1.16 supports this narrower grant.
+The VID/PID queries in `--usb` apply to USB portal clients. Workbench opens
+usbfs directly and uses the host udev rule to target the supported device.
+`--device=dri` enables graphics acceleration. Wayland and fallback X11 provide
+the display connection, with shared IPC for X11. The only explicit host file
+grants are the two rig lock files.
+
+The checked Linux Variax relay path claims and releases its interface through
+the device file descriptor. The vendored libusb backend uses usbfs ioctls on
+that descriptor for kernel driver detach and reattach. Initial libusb discovery also needs visibility into the sandbox's USB and sysfs
+views. The route relies on the host driver, node permissions, and kernel and
+sandbox ioctl behavior.
+The owner rig test must confirm claim and checked release with
+`snd-usb-variax` bound on the host.
+
+The Linux PODxt ALSA raw-MIDI path also needs `/dev/snd`. The USB grant covers
+the direct USB route. Raw MIDI requires the wider `--device=all` override
+for a separately approved owner test, or the native Linux package. Host
+inventory and other sandboxed routes still require owner verification.

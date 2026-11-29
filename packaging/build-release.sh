@@ -10,6 +10,7 @@ Usage: packaging/build-release.sh [--revision COMMIT] [--alpha-number N]
        packaging/build-release.sh --owner-delivery-hosted [--revision COMMIT] [--mac-host HOST] [--output DIR]
        packaging/build-release.sh --retry-owner-dmg DIR [--mac-host HOST]
        packaging/build-release.sh --owner-usb [--revision COMMIT] [--mac-host HOST] [--output DIR]
+       packaging/build-release.sh --flatpak [--flatpak-profile public|owner] [--revision COMMIT] [--output DIR]
 
 The default builds one offline Linux, macOS and Windows release set on native
 GitHub runners. The verified set is attached to the run. --alpha-number
@@ -23,7 +24,10 @@ the verified DMG to Mac Downloads after saving the complete local set.
 authorized delivery instead.
 --owner-usb builds just the private Linux/macOS pair and copies the verified
 DMG to Mac Downloads. The owner modes run from Linux.
-Build modes default to the freshly fetched origin/master commit.
+--flatpak builds a local Linux x86_64 USB bundle from locally installed inputs.
+It uses local origin/master by default, or --revision, with no fetch.
+--flatpak-profile defaults to public (ERROR). Use owner for TRACE.
+Other build modes default to the freshly fetched origin/master commit.
 USAGE
 }
 
@@ -67,32 +71,44 @@ alpha_number=
 mac_host=
 output=
 retry_directory=
+flatpak_profile=
 while (( $# )); do
     case "$1" in
         --help|-h) usage; exit 0 ;;
-        --owner-usb|--owner-delivery|--owner-delivery-hosted)
-            [[ "$mode" == hosted || "$mode" == "${1#--}" ]] || die 'Choose one owner mode.'
+        --owner-usb|--owner-delivery|--owner-delivery-hosted|--flatpak)
+            [[ "$mode" == hosted || "$mode" == "${1#--}" ]] || die 'Choose one build mode.'
             mode=${1#--}
             shift ;;
         --retry-owner-dmg)
-            [[ "$mode" == hosted ]] || die 'Choose one owner mode.'
+            [[ "$mode" == hosted ]] || die 'Choose one build mode.'
             (( $# >= 2 )) && [[ -n "$2" && "$2" != --* ]] || die "Missing value for $1"
             mode=retry-owner-dmg
             retry_directory=$2
             shift 2 ;;
-        --revision|--alpha-number|--mac-host|--output)
+        --revision|--alpha-number|--mac-host|--output|--flatpak-profile)
             (( $# >= 2 )) && [[ -n "$2" && "$2" != --* ]] || die "Missing value for $1"
             case "$1" in
                 --revision) revision_ref=$2 ;;
                 --alpha-number) alpha_number=$2 ;;
                 --mac-host) mac_host=$2 ;;
                 --output) output=$2 ;;
+                --flatpak-profile) flatpak_profile=$2 ;;
             esac
             shift 2 ;;
         *) die "Unknown argument: $1" ;;
     esac
 done
 scripts=$(cd "$(dirname -- "$0")" && pwd -P)
+if [[ "$mode" == flatpak ]]; then
+    [[ -z "$alpha_number" && -z "$mac_host" ]] ||
+        die '--flatpak is local and accepts neither --alpha-number nor --mac-host.'
+    flatpak_profile=${flatpak_profile:-public}
+    [[ "$flatpak_profile" == public || "$flatpak_profile" == owner ]] ||
+        die '--flatpak-profile must be public or owner.'
+else
+    [[ -z "$flatpak_profile" ]] || die '--flatpak-profile requires --flatpak.'
+fi
+
 if [[ "$mode" == retry-owner-dmg ]]; then
     [[ -z "$revision_ref" && -z "$alpha_number" && -z "$output" ]] ||
         die '--retry-owner-dmg accepts only the saved local set and an optional --mac-host.'
@@ -115,7 +131,7 @@ else
 fi
 
 repo=$(git rev-parse --show-toplevel)
-if [[ -z "$revision_ref" || "$mode" == hosted || "$mode" == owner-delivery-hosted ]]; then
+if [[ "$mode" != flatpak && ( -z "$revision_ref" || "$mode" == hosted || "$mode" == owner-delivery-hosted ) ]]; then
     git -C "$repo" fetch origin master
 fi
 revision=$(git -C "$repo" rev-parse --verify --end-of-options "${revision_ref:-refs/remotes/origin/master}^{commit}")
@@ -124,9 +140,12 @@ printf 'Release source: %s\n' "$revision"
 
 if [[ "$mode" != hosted ]]; then
     number=$(build_number "$revision")
-    mac_host=${mac_host:-guilhermes-macbook-pro-1}
     output=${output:-$repo/backups/packages}
     [[ "$output" == /* ]] || output="$PWD/$output"
+    if [[ "$mode" == flatpak ]]; then
+        exec python3 "$scripts/flatpak/build.py" "$repo" "$revision" "$number" "$flatpak_profile" "$output"
+    fi
+    mac_host=${mac_host:-guilhermes-macbook-pro-1}
     if [[ "$mode" == owner-usb ]]; then
         exec /bin/bash "$scripts/build-private-owner-usb.sh" "$revision" "$mac_host" "$output" "$number"
     fi
