@@ -8,7 +8,7 @@ pub fn status_message(state: Option<SinkState>) -> &'static str {
         None => "Session logging is inactive.",
         Some(SinkState::Starting) => "Starting the session log…",
         Some(SinkState::Recording) => "Recording to the session log.",
-        Some(SinkState::SizeLimit) => "The session log has reached its size limit.",
+        Some(SinkState::SizeLimit) => "The session log recorded a size limit.",
         Some(SinkState::Unavailable) => "Workbench cannot write the session log.",
         Some(SinkState::Closed) => "The session log is closed.",
     }

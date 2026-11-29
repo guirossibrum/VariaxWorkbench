@@ -587,12 +587,14 @@ variax-workbench diagnostics export-log --cancel
 `log-folder` prints a path for scripts. Add `--open` to use the same file-manager
 action as the GUI. `status` reports that logging is inactive for the standalone
 CLI and shows its compiled default level. With `--log`, it reports whether the
-file is in use, records a shutdown, or reached the size limit. Archived logs
-may omit a shutdown record when the minimum level excluded it.
+session is in use, records a shutdown, or has a size-limit record. Open any
+part to inspect the whole session. Archived logs may omit a shutdown record
+when the minimum level excluded it.
 
 Choose the source explicitly. For a log in use by an open desktop session,
 use the desktop Diagnostics export so the writer can take the snapshot.
-CLI export publishes a new copy atomically and refuses existing destinations.
+CLI export combines all parts of the selected session in order. It publishes
+the JSONL copy atomically and refuses existing destinations.
 Canceling leaves the filesystem untouched.
 
 [Offline editor sessions](#offline-editor-sessions) cover tab close and Quit
