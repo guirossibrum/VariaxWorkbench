@@ -137,7 +137,7 @@ impl PodxtEditor {
     }
 
     pub(super) fn metadata_panel(&mut self, ui: &mut egui::Ui, index: usize) {
-        ui.collapsing("Tone metadata", |ui| {
+        let panel = ui.collapsing("Tone metadata", |ui| {
             let Some(tone) = self.pod_library.tone(index) else {
                 return;
             };
@@ -215,5 +215,8 @@ impl PodxtEditor {
                 }
             }
         });
+        panel
+            .header_response
+            .podxt_clicked(PodxtAction::ToggleToneMetadata);
     }
 }

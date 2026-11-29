@@ -22,6 +22,7 @@ enum Split {
     Recall,
     Stores,
     CatalogueOnly,
+    Presentation,
 }
 
 impl Split {
@@ -35,6 +36,7 @@ impl Split {
             Self::Recall => "recall",
             Self::Stores => "stores",
             Self::CatalogueOnly => "catalogue-only-capabilities",
+            Self::Presentation => "presentation-controls",
         }
     }
 

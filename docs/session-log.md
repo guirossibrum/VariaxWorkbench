@@ -700,8 +700,9 @@ target catalogue result when one is selected in the sidebar.
 | Summary Preview results / Hide results and Save report; terminal copy uses path or Enter to skip | `preview_report` with visibility; `save_report` accepted, then applied, failed or cancelled under the same operation. Save keeps the original on a destination collision. | `report_save_records_outcome_and_preserves_the_first_copy`, `report_copy_records_cancel_and_success_without_path_or_contents`. |
 | Window close or terminal EOF during a pending prompt, or window close before the run starts | INFO `prompt_interrupted` with a fixed prompt and `window_closed`, `terminal_eof` or `terminal_input_error`. The existing safe fallback still determines the report and runner outcome. | `closing_before_start_or_with_a_pending_prompt_records_the_interruption_once` and `terminal_eof_records_interruption_without_claiming_a_safe_fallback_was_chosen`. |
 
-Show/Hide technical details, scrolling, focus, hover and other display-only
-expansion produce no events. The confirmation and evidence text edits are
+Show/Hide technical details records TRACE `technical_details` with a
+visibility boolean on the local wizard operation. Scrolling, focus and
+hover produce no events. The confirmation and evidence text edits are
 private drafting fields. Their submitted decision or cancellation is recorded
 with no typed text, counts, key text or clipboard contents. Repaints and
 disabled widgets do not invoke these actions. Command-line mode selection is

@@ -2486,6 +2486,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "shlex",
+ "syn 2.0.119",
  "tempfile",
  "winit",
 ]

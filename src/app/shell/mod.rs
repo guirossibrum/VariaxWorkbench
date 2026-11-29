@@ -978,9 +978,7 @@ impl Workbench {
                                     ui.horizontal_wrapped(|ui| {
                                         status_line(ui, &status, theme::MUTED);
                                         if let Some(details) = &details {
-                                            ui.collapsing("USB details", |ui| {
-                                                status_line(ui, details, theme::MUTED);
-                                            });
+                                            self.usb_details(ui, details);
                                         }
                                     });
                                 }
@@ -1028,9 +1026,7 @@ impl Workbench {
                                 }
                                 if let Some(details) = &device.mac_identity_details {
                                     ui.push_id(&device.key.attachment.path, |ui| {
-                                        ui.collapsing("USB details", |ui| {
-                                            status_line(ui, details, theme::MUTED);
-                                        });
+                                        self.usb_details(ui, details);
                                     });
                                 }
                             }
@@ -1143,6 +1139,15 @@ impl Workbench {
         self.connection_window(ctx);
         // Window closes discard their actions before any late picker result runs.
         self.poll_picker(ctx);
+    }
+
+    fn usb_details(&self, ui: &mut egui::Ui, details: &str) {
+        let panel = ui.collapsing("USB details", |ui| {
+            status_line(ui, details, theme::MUTED);
+        });
+        if panel.header_response.clicked() {
+            self.shell_button(ShellAction::ToggleUsbDetails, "", Disposition::Applied);
+        }
     }
 
     fn editor_commands(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, family: Option<&str>) {

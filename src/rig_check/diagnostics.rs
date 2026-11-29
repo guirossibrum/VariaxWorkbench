@@ -201,6 +201,7 @@ pub(crate) enum Control {
     ChooseReport,
     BrowseLegacyReports,
     PreviewReport,
+    TechnicalDetails,
     ResumeReport,
     OpenSourceReport,
     StartFresh,

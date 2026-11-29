@@ -2004,7 +2004,7 @@ impl LiveEditor {
             confirmation.playing().channel.label(),
             target.label(),
         ));
-        ui.collapsing("Playing tone comparison", |ui| {
+        let panel = ui.collapsing("Playing tone comparison", |ui| {
             egui::ScrollArea::vertical()
                 .max_height(110.0)
                 .show(ui, |ui| {
@@ -2014,6 +2014,9 @@ impl LiveEditor {
                     ));
                 });
         });
+        panel
+            .header_response
+            .podxt_clicked(PodxtAction::ToggleRecallComparison);
         ui.horizontal_wrapped(|ui| {
             let cancel = ui.button("Cancel switch");
             if cancel.clicked() || ui.input(|input| input.key_pressed(egui::Key::Escape)) {

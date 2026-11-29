@@ -21,7 +21,8 @@ selection, options, cancellation, or explicit confirmation. Logged internal
 phases inherit the corresponding workflow. Register user-selectable behavior
 through those typed action boundaries, including controls that have no logging
 producer yet. Rust's exhaustive matches catch additions to the action types.
-A GUI control wired around the typed boundary still requires review.
+The [GUI source guard](#gui-source-guard) adds a review check for code that
+can bypass those matches.
 
 The offline device help uses the current shared product profiles, archived
 firmware declarations, and capability matrix. The GUI test checks the actual
@@ -43,6 +44,49 @@ switches, `run_if_unlocked` gates, consent and confirmation rules, Rig Check
 prerequisites, and typed session logging. Destructive commands must require
 explicit confirmation flags. Use fake transports in tests and leave real runs
 to the owner.
+
+## GUI source guard
+
+`cargo test --offline --no-default-features --test gui_cli_parity` parses the
+Rust source in `src/app`, `src/families/*/editor`, `src/rig_check/gui` and
+`src/tools`. It checks constructors and use sites for common actionable
+widgets, response activation, keyboard input, drag-and-drop and window
+dismissal. It compares per-function call counts with the checked-in
+[reviewed list](../tests/fixtures/gui-cli-parity-reviewed.txt). The check
+includes feature-gated production paths and skips test modules. Formatting,
+comments and string contents do not affect the result.
+
+Use the existing typed action helpers or wire the response directly to the
+appropriate typed action. If the test prints a changed line, review the new
+or moved site against its logging producer and exhaustive CLI mapping.
+Update the matching reviewed-list line once that review is complete. Each
+entry identifies a source file, function and counts for the calls or fields
+seen there. A reviewed site can be a typed producer, an input adapter or a
+tracked existing gap. The guard detects changes in those counts. Semantic
+changes that keep the same counts, new API names, macro bodies and custom
+widgets that handle input internally also need ordinary code review.
+
+## Audit of controls outside the typed vocabulary
+
+The #374 audit follows widget responses through their callers. Existing
+shell, editor, Recording and Rig Check operations are cross-referenced in the
+[session log coverage](session-log.md#coverage). The controls below include
+activation of a panel or menu whose contents already emit typed actions.
+Automatic dismissal, focus traversal and private unsubmitted text retain
+the existing logging rules.
+
+| Surface | Control found | Typed route or remaining work |
+| --- | --- | --- |
+| Workbench shell | USB details, both the attached-device and passive-device rows | The shared shell renderer records `ShellAction::ToggleUsbDetails` on header activation. |
+| Variax editor | Follow error popup | The Variax command helper records `Command::OpenFollowError`. Copy uses the existing `CopyFollowError` action. |
+| PODxt file editor | Tones, A.I.R. settings, More tone settings and Tone metadata | The header responses use `PodxtAction::ToggleFileTones`, `ToggleAirSettings`, `ToggleMoreToneSettings` or `ToggleToneMetadata`. |
+| PODxt channel sidebar | Secondary-click channel actions menu | Records `PodxtAction::OpenChannelMenu` for the pointer activation. Opening a file copy retains its own action. |
+| PODxt live panels and Locker | PODxt Live diagnostics, Global settings, Show control values, Playing tone comparison, store confirmation headers and Locker bank headers | Records `PodxtAction::ToggleLiveDiagnostics`, `ToggleGlobalSettings`, `ToggleToneControlValues`, `ToggleRecallComparison`, `ToggleStoreConfirmation` and `ToggleLockerBank`. |
+| Rig Check | Show or Hide technical details in result and summary views | Records `RigCheckControl::TechnicalDetails` with the resulting visibility. |
+| Variax selector popups | Volume taper, model and electrical choices, library bank, preset placement and standard pickup position | Existing choice and commit handlers carry typed actions. Popup-only activations remain in the [presentation split](#presentation-controls). |
+| PODxt selector popups | Practice, stage parameter choices and Store destination bank and slot | Existing choices are typed. Popup-only activations remain in the [presentation split](#presentation-controls). |
+| PODxt Tone Locker drag sources | Start a file or device entry drag before release resolves the target | The drop, blocked-drop and outside-drop outcomes use `PodxtDropDirection`. Gesture start remains in the [presentation split](#presentation-controls). |
+| HD500X and Recording | Default and parameter panels, indexed options, slider commits, dialogs, picker and recording actions | The reviewed routes use typed HD500X or Recording actions. See their session log inventories for producer and fixture details. |
 
 ## Proposed follow-ups
 
@@ -429,6 +473,15 @@ EOF, the recovery directory contains a copy for each pending entry and a
 `.session` script for each entry with staged choices. From that directory,
 feed the script to the session to reopen the copy and stage the choices again.
 Add further commands to apply or discard the stages and save the result.
+
+### Presentation controls
+
+[#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316) tracks
+terminal equivalents for the newly registered panel and menu actions in the
+[#374 audit](#audit-of-controls-outside-the-typed-vocabulary). It also tracks
+typed wiring and CLI disposition for the remaining popup-only and drag-start
+routes listed there. Existing commands handle selected values, submitted
+decisions and drop results.
 
 ### Shell and diagnostics
 

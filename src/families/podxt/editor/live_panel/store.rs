@@ -642,7 +642,9 @@ impl StorePanel {
                     ui.label(status);
                 }
             },
-        );
+        )
+        .header_response
+        .podxt_clicked(PodxtAction::ToggleStoreConfirmation);
     }
 }
 

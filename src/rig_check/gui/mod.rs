@@ -1243,6 +1243,15 @@ impl Wizard {
         };
         if button(ui, label, true).clicked() {
             self.technical = !self.technical;
+            if let Some(log) = &self.local {
+                log.control_value(
+                    Control::TechnicalDetails,
+                    Disposition::Applied,
+                    None,
+                    Some(self.technical),
+                    None,
+                );
+            }
         }
         if self.technical {
             egui::ScrollArea::vertical()
