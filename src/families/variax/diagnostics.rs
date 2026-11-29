@@ -12,6 +12,8 @@ pub enum Command {
     OpenBodyDefinitions,
     OpenFactoryArchive,
     OpenLibraryBackup,
+    CloseLibrarian,
+    SelectLibrarianModel,
     ConvertLibraryBackup,
     OpenFile,
     OpenDownloadedLibrary,

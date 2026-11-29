@@ -292,6 +292,12 @@ impl PodTone {
 
     /// Local initial settings. Firmware model defaults still use the editor's
     /// existing default-unknown path.
+    pub fn new_podxt_tone_with_author(name: &str, author: &str) -> Result<Self, ToneError> {
+        let mut tone = Self::new_podxt_tone(name)?;
+        tone.set_metadata(super::super::PodMetadata::Author, author)?;
+        Ok(tone)
+    }
+
     pub fn new_podxt_tone(name: &str) -> Result<Self, ToneError> {
         let mut payload = [0; PODXT_PAYLOAD_BYTES];
         // Line 6 Edit 3.06's Default Tone projected through EncodePatch.
@@ -470,7 +476,14 @@ pub fn pod_bundle_from_tones(
 }
 
 pub fn new_podxt_bundle(fixed: bool) -> Result<PodBundleLibrary, ToneError> {
-    let tone = PodTone::new_podxt_tone("New Tone")?;
+    new_podxt_bundle_with_author(fixed, "")
+}
+
+pub fn new_podxt_bundle_with_author(
+    fixed: bool,
+    author: &str,
+) -> Result<PodBundleLibrary, ToneError> {
+    let tone = PodTone::new_podxt_tone_with_author("New Tone", author)?;
     if !fixed {
         return pod_bundle_from_tones(false, &[("Tones", vec![tone])]);
     }
@@ -497,6 +510,7 @@ pub fn new_podxt_bundle(fixed: bool) -> Result<PodBundleLibrary, ToneError> {
                     ContainerKind::L6fs => "Default FX Setup".to_owned(),
                 };
                 tone.rename(&name)?;
+                tone.set_metadata(super::super::PodMetadata::Author, author)?;
                 Ok(tone)
             })
             .collect::<Result<Vec<_>, ToneError>>()?;

@@ -284,6 +284,8 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
             ) => hd500x::run(command, values),
             (
                 W::HelpLinks
+                | W::EditorHelp
+                | W::PodxtPreferences
                 | W::RepositoryStatus
                 | W::CheckReportCopy
                 | W::DeviceFirmware

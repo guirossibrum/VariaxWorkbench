@@ -1,14 +1,131 @@
 use crate::preset::legacy_text_issue;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::{ffi::OsString, fs, io::Write};
+use std::{collections::BTreeSet, ffi::OsString, fs, io::Write};
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
     pub default_author: String,
     pub artwork: Option<OsString>,
     pub body_definitions: Option<OsString>,
+    pub show_help_on_startup: bool,
+    pub double_click_opens_editor: bool,
+    pub library_home: Option<OsString>,
+    pub last_help_version: Option<String>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    optional_dialogs: BTreeSet<String>,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            default_author: String::new(),
+            artwork: None,
+            body_definitions: None,
+            show_help_on_startup: true,
+            double_click_opens_editor: true,
+            library_home: None,
+            last_help_version: None,
+            optional_dialogs: BTreeSet::new(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditorFamily {
+    Variax,
+    Podxt,
+}
+
+impl EditorFamily {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Variax => "variax",
+            Self::Podxt => "podxt",
+        }
+    }
+
+    pub fn settings_path(self, editor_preferences: &Path) -> PathBuf {
+        match self {
+            Self::Variax => settings_path(editor_preferences),
+            Self::Podxt => editor_preferences.with_file_name("podxt-preferences.json"),
+        }
+    }
+
+    pub fn library_home(self, settings: &Preferences) -> Option<PathBuf> {
+        if let Some(path) = &settings.library_home {
+            return Some(PathBuf::from(path));
+        }
+        let folder = match self {
+            Self::Variax => "Variax Workbench",
+            Self::Podxt => "Line 6 Edit",
+        };
+        let documents = absolute_env("XDG_DOCUMENTS_DIR").or_else(|| {
+            absolute_env(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+                .map(|home| home.join("Documents"))
+        });
+        documents.map(|documents| documents.join("Line 6").join("Tones").join(folder))
+    }
+}
+
+#[derive(Default)]
+pub struct GeneralChanges {
+    pub default_author: Option<String>,
+    pub show_help_on_startup: Option<bool>,
+    pub double_click_opens_editor: Option<bool>,
+    pub library_home: Option<PathBuf>,
+}
+
+pub fn save_general(
+    path: &Path,
+    family: EditorFamily,
+    changes: GeneralChanges,
+) -> Result<(), String> {
+    if let Some(author) = &changes.default_author {
+        if family == EditorFamily::Variax {
+            if let Some(error) = legacy_text_issue(author, false) {
+                return Err(error.into());
+            }
+        } else if author.contains('\0') {
+            return Err("The default author cannot contain NUL.".into());
+        }
+    }
+    if let Some(home) = &changes.library_home
+        && (!home.is_absolute() || !home.is_dir())
+    {
+        return Err("Choose an existing home directory.".into());
+    }
+    update(&family.settings_path(path), |settings| {
+        if let Some(author) = changes.default_author {
+            settings.default_author = author;
+        }
+        if let Some(show) = changes.show_help_on_startup {
+            settings.show_help_on_startup = show;
+        }
+        if let Some(opens) = changes.double_click_opens_editor {
+            settings.double_click_opens_editor = opens;
+        }
+        if let Some(home) = changes.library_home {
+            settings.library_home = Some(home.into_os_string());
+        }
+    })
+}
+
+pub fn clear_optional_dialogs(path: &Path, family: EditorFamily) -> Result<(), String> {
+    update(&family.settings_path(path), |settings| {
+        settings.optional_dialogs.clear()
+    })
+}
+
+pub fn startup_help(path: &Path, family: EditorFamily, version: &str) -> Result<bool, String> {
+    let mut show = false;
+    update(&family.settings_path(path), |settings| {
+        show =
+            settings.show_help_on_startup || settings.last_help_version.as_deref() != Some(version);
+        settings.last_help_version = Some(version.to_owned());
+    })?;
+    Ok(show)
 }
 
 pub fn settings_path(editor_preferences: &Path) -> PathBuf {
@@ -25,7 +142,9 @@ pub fn load(path: &Path) -> Result<Preferences, String> {
     };
     let preferences: Preferences = serde_json::from_slice(&bytes)
         .map_err(|error| format!("Could not read Variax preferences: {error}"))?;
-    if let Some(error) = legacy_text_issue(&preferences.default_author, false) {
+    if path.file_name() == Some(std::ffi::OsStr::new("variax-preferences.json"))
+        && let Some(error) = legacy_text_issue(&preferences.default_author, false)
+    {
         return Err(format!("Invalid Variax default author. {error}"));
     }
     Ok(preferences)
@@ -121,4 +240,57 @@ fn platform_data_root(absolute_env: impl Fn(&str) -> Option<PathBuf>) -> PathBuf
     }
     // This is only an optional artwork lookup; never create or write this path.
     std::env::temp_dir().join("variax-workbench")
+}
+
+#[cfg(test)]
+mod general_tests {
+    use super::*;
+
+    #[test]
+    fn general_preferences_keep_old_values_and_restart_rules_per_family() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("editor-preferences.txt");
+        let variax = EditorFamily::Variax.settings_path(&path);
+        fs::write(
+            &variax,
+            br#"{"default_author":"Existing author","optional_dialogs":["translation_warning"]}"#,
+        )
+        .unwrap();
+        let legacy = load(&variax).unwrap();
+        assert!(legacy.show_help_on_startup && legacy.double_click_opens_editor);
+        assert_eq!(legacy.default_author, "Existing author");
+
+        for family in [EditorFamily::Podxt, EditorFamily::Variax] {
+            save_general(
+                &path,
+                family,
+                GeneralChanges {
+                    show_help_on_startup: Some(false),
+                    double_click_opens_editor: Some(false),
+                    library_home: Some(dir.path().to_owned()),
+                    ..GeneralChanges::default()
+                },
+            )
+            .unwrap();
+            assert!(startup_help(&path, family, "1.0").unwrap());
+            assert!(!startup_help(&path, family, "1.0").unwrap());
+            assert!(startup_help(&path, family, "1.1").unwrap());
+            assert!(!startup_help(&path, family, "1.1").unwrap());
+            let restarted = load(&family.settings_path(&path)).unwrap();
+            assert!(!restarted.show_help_on_startup && !restarted.double_click_opens_editor);
+            assert_eq!(family.library_home(&restarted).as_deref(), Some(dir.path()));
+        }
+
+        clear_optional_dialogs(&path, EditorFamily::Variax).unwrap();
+        let after_reset = load(&variax).unwrap();
+        assert!(after_reset.optional_dialogs.is_empty());
+        assert!(!after_reset.double_click_opens_editor);
+        assert_eq!(after_reset.default_author, "Existing author");
+        assert!(
+            load(&EditorFamily::Podxt.settings_path(&path))
+                .unwrap()
+                .default_author
+                .is_empty()
+        );
+    }
 }

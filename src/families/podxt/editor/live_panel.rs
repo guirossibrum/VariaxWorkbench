@@ -2359,6 +2359,12 @@ impl LivePanel {
         );
         if let Some((transaction, log)) = actions.transaction {
             self.begin_locker_transaction(transaction, log, ui.ctx());
+        } else if let Some((slot, raise)) = actions.audition {
+            if raise {
+                ui.ctx()
+                    .send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
+            }
+            self.recall(slot, ui.ctx());
         }
         if let Some(worker) = &self.worker
             && requires_library(worker.command)

@@ -259,6 +259,81 @@ impl VariaxEditor {
             .inner
     }
 
+    pub(super) fn select_library_position(
+        &mut self,
+        previous: Option<(usize, usize)>,
+        next: Option<(usize, usize)>,
+        selection_input: Option<WidgetInput>,
+        suffix: &str,
+        allow_device_selection: bool,
+        selection_trace: &Operation,
+    ) -> Disposition {
+        #[cfg(not(feature = "usb"))]
+        let _ = allow_device_selection;
+        #[cfg(feature = "usb")]
+        let deferred =
+            if let (Some(position), Some(input @ (WidgetInput::Pointer | WidgetInput::Keyboard))) =
+                (next, selection_input)
+                && allow_device_selection
+            {
+                self.live_select_explicit(position, input, selection_trace.clone())
+            } else {
+                false
+            };
+        #[cfg(not(feature = "usb"))]
+        let deferred = false;
+        let switched = if !deferred
+            && next != previous
+            && let Some((bank, slot)) = next
+            && let Some(document) = &mut self.document
+        {
+            match document.select(bank, slot) {
+                Ok(()) => {
+                    let name = document.banks().expect("selected bank")[bank].name.clone();
+                    Some(Ok(format!(
+                        "Editing {name}{suffix}, slot {} offline.",
+                        slot + 1
+                    )))
+                }
+                Err(error) => Some(Err(error)),
+            }
+        } else {
+            None
+        };
+        let selection_result = match &switched {
+            _ if deferred => Disposition::Queued,
+            Some(Ok(_)) => Disposition::Applied,
+            Some(Err(_)) => Disposition::Failed,
+            None => Disposition::NoOp,
+        };
+        if !deferred
+            && let Some(input) = selection_input
+            && let Some(position) = next
+        {
+            selection_trace.variax_editor(
+                EditorAction::Selection {
+                    old: previous.map(Position::from),
+                    new: position.into(),
+                    input,
+                },
+                selection_result,
+            );
+        }
+        match switched {
+            Some(Ok(status)) => {
+                self.drag_origin = None;
+                self.clear_text_drafts();
+                self.error = None;
+                self.status = status;
+                #[cfg(feature = "usb")]
+                self.live_selection_followed();
+            }
+            Some(Err(error)) => self.error = Some(error),
+            None => {}
+        }
+        selection_result
+    }
+
     fn bank_strip(&mut self, ui: &mut egui::Ui, available: bool) -> Option<Operation> {
         #[cfg(test)]
         self.bank_slots.clear();
@@ -512,67 +587,14 @@ impl VariaxEditor {
             selection_input = Some(*input);
         }
         let selection_trace = diagnostics::begin();
-        #[cfg(feature = "usb")]
-        let deferred =
-            if let (Some(position), Some(input @ (WidgetInput::Pointer | WidgetInput::Keyboard))) =
-                (next, selection_input)
-                && !matches!(command, Some((_, SlotCommand::Rename, _, _)))
-            {
-                self.live_select_explicit(position, input, selection_trace.clone())
-            } else {
-                false
-            };
-        #[cfg(not(feature = "usb"))]
-        let deferred = false;
-        let switched = if !deferred
-            && next != previous
-            && let Some((bank, slot)) = next
-            && let Some(document) = &mut self.document
-        {
-            match document.select(bank, slot) {
-                Ok(()) => {
-                    let name = document.banks().expect("selected bank")[bank].name.clone();
-                    Some(Ok(format!(
-                        "Editing {name}{suffix}, slot {} offline.",
-                        slot + 1
-                    )))
-                }
-                Err(error) => Some(Err(error)),
-            }
-        } else {
-            None
-        };
-        let selection_result = match &switched {
-            _ if deferred => Disposition::Queued,
-            Some(Ok(_)) => Disposition::Applied,
-            Some(Err(_)) => Disposition::Failed,
-            None => Disposition::NoOp,
-        };
-        if !deferred
-            && let Some(input) = selection_input
-            && let Some(position) = next
-        {
-            selection_trace.variax_editor(
-                EditorAction::Selection {
-                    old: previous.map(Position::from),
-                    new: position.into(),
-                    input,
-                },
-                selection_result,
-            );
-        }
-        match switched {
-            Some(Ok(status)) => {
-                self.drag_origin = None;
-                self.clear_text_drafts();
-                self.error = None;
-                self.status = status;
-                #[cfg(feature = "usb")]
-                self.live_selection_followed();
-            }
-            Some(Err(error)) => self.error = Some(error),
-            None => {}
-        }
+        let selection_result = self.select_library_position(
+            previous,
+            next,
+            selection_input,
+            suffix,
+            !matches!(command, Some((_, SlotCommand::Rename, _, _))),
+            &selection_trace,
+        );
         if let Some((position, command, control, input)) = command {
             use variax_workbench::document::SlotBuffer;
             let outcome = match command {

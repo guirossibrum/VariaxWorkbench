@@ -175,6 +175,20 @@ gui_inventory! {
       workbench(W::Help) => [
         Help,
       ];
+      workbench(W::EditorHelp) => [
+        EditorHelpMenu,
+        EditorHelpTopic,
+        EditorHelpOnline,
+      ];
+      workbench(W::Version) => [EditorAbout,];
+      workbench(W::VariaxPreferences) => [
+        EditorPreferences,
+        SaveEditorPreferences,
+        CancelEditorPreferences,
+        ChooseLibraryHome,
+        ClearOptionalDialogs,
+      ];
+      workbench(W::Session) => [EditorWindowMenu, ShowEditorWindow, ShowLibrarian, HideLibrarian,];
     }
     DeviceCheckIntent {
       workbench(W::DeviceCheck) => [
@@ -272,6 +286,9 @@ gui_inventory! {
         SelectFileBank,
         SelectFileTone,
         OpenLockerFile,
+        AuditionLockerFile,
+        AuditionBackupCopy,
+        AuditionDeviceCopy,
         SelectLockerFile,
       ];
       workbench(W::PodxtControls) => [
@@ -629,6 +646,8 @@ gui_inventory! {
     }
     VariaxCommand {
       workbench(W::Session) => [
+        CloseLibrarian,
+        SelectLibrarianModel,
         SelectModelForExport,
         SaveSelectedModels,
         OpenCollectionMenu,

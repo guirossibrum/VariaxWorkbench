@@ -43,6 +43,7 @@ fn click(app: &mut Workbench, ctx: &egui::Context, label: &str) {
 
 fn open_from_help(app: &mut Workbench, ctx: &egui::Context) {
     click(app, ctx, "Help");
+    click(app, ctx, "Help Contents");
     click(app, ctx, "Diagnostics…");
 }
 

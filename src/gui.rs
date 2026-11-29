@@ -129,7 +129,8 @@ impl FileDialogs for FakeDialogs {
                 );
                 self.open.pop_front().expect("unexpected open picker")
             }
-            PickRequest::OpenWorkbenchFile => {
+            PickRequest::OpenWorkbenchFile(home) => {
+                debug_assert!(home.is_none_or(|home| home.is_absolute()));
                 self.open.pop_front().expect("unexpected open picker")
             }
             PickRequest::SaveWorkbenchFile { name, extension } => {
@@ -181,6 +182,7 @@ type TabPickerResult =
 enum PickerAction {
     OpenFile,
     ExportSessionLog,
+    LibraryHome,
     Backup {
         choice: BackupChoice,
         target: Option<detection::DeviceKey>,
@@ -404,6 +406,7 @@ struct Workbench {
     // Present only while the shared slot belongs to a logged shell command.
     shell_picker: Option<shell::ShellInvocation>,
     help: bool,
+    editor_chrome: shell::EditorChrome,
     session_log_panel: shell::SessionLogPanel,
     permit_close: bool,
     theme_polled: Instant,

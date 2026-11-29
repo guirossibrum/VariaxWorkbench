@@ -1,5 +1,5 @@
 use super::{
-    EditorServices, PickRequest, VariaxEditor,
+    EditorServices, FamilyTab, PickRequest, VariaxEditor,
     diagnostics::{self, Command, Decision, Dialog, Disposition, EditorAction, Operation},
     egui,
 };
@@ -32,6 +32,109 @@ impl Librarian {
 }
 
 impl VariaxEditor {
+    pub(super) fn show_librarian(&mut self, ctx: &egui::Context, tab: u64, enabled: bool) {
+        if !self.librarian_visible {
+            return;
+        }
+        let Some(document) = &self.document else {
+            return;
+        };
+        let Some(banks) = document.banks() else {
+            return;
+        };
+        let available = enabled && !self.is_reading() && !self.blocking_prompt();
+        #[cfg(feature = "usb")]
+        let available = available && !self.live_edit.selecting();
+        let previous = document.selection();
+        let selected = self.librarian_selection.or(previous);
+        let mut highlight = None;
+        let mut activate = None;
+        let mut open = true;
+        let viewport = egui::ViewportId(egui::Id::new(("variax-tone-locker", tab)));
+        let focus = std::mem::take(&mut self.librarian_focus);
+        ctx.show_viewport_immediate(
+            viewport,
+            egui::ViewportBuilder::default()
+                .with_title("Variax Workbench · Tone Locker")
+                .with_inner_size([480.0, 520.0]),
+            |ctx, class| {
+                let content = |ui: &mut egui::Ui| {
+                    ui.add_enabled_ui(available, |ui| {
+                        egui::ScrollArea::vertical().show(ui, |ui| {
+                            for (bank, entry) in banks.iter().enumerate() {
+                                ui.strong(&entry.name);
+                                for (slot, preset) in entry.presets().iter().enumerate() {
+                                    let position = (bank, slot);
+                                    let response = ui.selectable_label(
+                                        Some(position) == selected,
+                                        format!("{} · {}", slot + 1, preset.name()),
+                                    );
+                                    if let Some(input) = button_input(&response) {
+                                        highlight = Some((position, input));
+                                        if response.double_clicked()
+                                            || input == diagnostics::WidgetInput::Keyboard
+                                        {
+                                            activate = highlight;
+                                        }
+                                    }
+                                }
+                            }
+                        });
+                    });
+                };
+                if class == egui::ViewportClass::Embedded {
+                    let window = egui::Window::new("Variax Tone Locker")
+                        .id(viewport.0)
+                        .open(&mut open)
+                        .show(ctx, content);
+                    if focus && let Some(window) = window {
+                        ctx.move_to_top(window.response.layer_id);
+                    }
+                } else if ctx.input(|input| input.viewport().close_requested()) {
+                    open = false;
+                } else {
+                    if focus {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    }
+                    egui::CentralPanel::default().show(ctx, content);
+                }
+            },
+        );
+        self.librarian_visible = open;
+        if !open {
+            diagnostics::command_result(Command::CloseLibrarian, Disposition::Applied);
+        }
+        if let Some((position, input)) = highlight {
+            self.librarian_selection = Some(position);
+            diagnostics::action(
+                EditorAction::SlotCommand {
+                    command: Command::SelectLibrarianModel,
+                    position: position.into(),
+                    previous: selected.map(Into::into),
+                    input,
+                },
+                if selected == Some(position) {
+                    Disposition::NoOp
+                } else {
+                    Disposition::Applied
+                },
+            );
+        }
+        if let Some((position, input)) = activate {
+            if self.double_click_opens_editor || input == diagnostics::WidgetInput::Keyboard {
+                ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
+            }
+            self.select_library_position(
+                previous,
+                Some(position),
+                Some(input),
+                "",
+                true,
+                &diagnostics::begin(),
+            );
+        }
+    }
+
     pub(super) fn library_edit_menu(&mut self, ui: &mut egui::Ui, available: bool) {
         let Some(document) = self.document.as_ref() else {
             return;

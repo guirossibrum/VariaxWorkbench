@@ -6,7 +6,9 @@ use variax_workbench::ui::{assets, chrome, connections, theme};
 mod connection_inventory;
 mod detect;
 mod device_check_stage;
+mod editor_chrome;
 mod events;
+pub(super) use editor_chrome::EditorChrome;
 mod session_log_panel;
 pub(super) use connection_inventory::ConnectionInventory;
 pub(super) use device_check_stage::DeviceCheckStage;
@@ -62,6 +64,7 @@ impl Workbench {
             picker: Picker::default(),
             shell_picker: None,
             help: false,
+            editor_chrome: EditorChrome::default(),
             session_log_panel: SessionLogPanel::new(),
             permit_close: false,
             theme_polled: Instant::now() - Duration::from_secs(2),
@@ -140,6 +143,8 @@ impl Workbench {
                 startup_panel: options.tab,
             },
         );
+        app.editor_chrome.startup_pending =
+            options.preset.is_none() && options.tab.is_none() && options.screenshot.is_none();
         if let Some(path) = options.preset {
             app.shell_error = app.open_file(path).err();
         } else if options.tab.is_some() || options.screenshot.is_some() {
@@ -243,6 +248,13 @@ impl Workbench {
                     } else {
                         Disposition::Failed
                     };
+                }
+            }
+            PickerAction::LibraryHome => {
+                if let (Some(draft), Some(path)) = (&mut self.editor_chrome.preferences, path) {
+                    draft.home = Some(path);
+                    draft.home_changed = true;
+                    disposition = Disposition::Applied;
                 }
             }
             PickerAction::ExportSessionLog => {
@@ -821,6 +833,7 @@ impl Workbench {
         }
         self.shell_shortcuts(ctx);
         let active_family = self.active_family();
+        self.editor_startup_help(active_family);
         let variax_active = active_family == Some("variax");
         // The first frame needs room for wrapped commands before the panel has a saved height.
         egui::TopBottomPanel::top("header")
@@ -864,10 +877,9 @@ impl Workbench {
                     } else {
                         self.tool_commands(ui);
                     }
-                    if toolbar_command(ui, "Help", true).clicked() {
-                        self.shell_button(ShellAction::Help, "", Disposition::Accepted);
-                        self.help = true;
-                    }
+                    self.editor_preferences_button(ui, active_family);
+                    self.editor_window_menu(ui, active_family);
+                    self.editor_help_menu(ui, active_family);
                 });
             });
         egui::TopBottomPanel::top("tabs")
@@ -1093,9 +1105,10 @@ impl Workbench {
             }
         });
         if self.help {
+            let mut help_visible = true;
             let mut open_diagnostics = false;
             egui::Window::new(format!("Workbench Help · {}", crate::APP_VERSION))
-                .open(&mut self.help)
+                .open(&mut help_visible)
                 .collapsible(false)
                 .default_width(400.0)
                 .default_height(600.0)
@@ -1116,6 +1129,7 @@ impl Workbench {
                         self.session_log_panel.open();
                     }
                     ui.separator();
+                    self.editor_help_contents(ui, active_family);
                     ui.heading("Keyboard shortcuts");
                     shortcut_help(ui, active_family);
                     ui.separator();
@@ -1126,11 +1140,14 @@ impl Workbench {
             if open_diagnostics {
                 self.shell_button(ShellAction::Diagnostics, "", Disposition::Applied);
             }
+            self.help = help_visible;
             if !self.help {
+                self.editor_help_closed();
                 self.shell_invocation(ShellAction::Help, ShellInput::Window, "")
                     .record(Disposition::Applied);
             }
         }
+        self.editor_chrome_dialogs(ctx);
         self.show_session_log_panel(ctx);
         self.pending_dialog(ctx);
         self.recording_window(ctx);

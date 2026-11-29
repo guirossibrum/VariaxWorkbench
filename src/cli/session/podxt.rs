@@ -6,7 +6,7 @@ use std::{
 use variax_workbench::{
     pod_preset::{
         Library, PodBundleLibrary, PodTone, PodxtSwap, PodxtToneHistory, ToneError,
-        list_podxt_files, new_podxt_bundle, parse_podxt_draft, podxt_bundle_tones,
+        list_podxt_files, new_podxt_bundle_with_author, parse_podxt_draft, podxt_bundle_tones,
         podxt_pending_file_changes, read_podxt_file, replace_podxt_draft_tone, revert_podxt_draft,
         save_podxt_draft_copy,
     },
@@ -17,8 +17,8 @@ use variax_workbench::{
 };
 
 use crate::cli::podxt::{
-    Edit, EditOptions, Entry, describe_bundle, describe_controls, describe_tone, pack_mask,
-    position,
+    Edit, EditOptions, Entry, describe_bundle, describe_controls, describe_tone, general_author,
+    pack_mask, position,
 };
 
 mod copies;
@@ -443,10 +443,13 @@ pub(super) fn device_copy(
 
 pub(super) fn create(kind: &str, path: &Path, options: &[String]) -> Result<(), String> {
     let result = match (kind, options) {
-        ("tone", []) => PodTone::new_podxt_tone("New Tone").and_then(|tone| tone.save_copy(path)),
-        ("tone", [name]) => PodTone::new_podxt_tone(name).and_then(|tone| tone.save_copy(path)),
+        ("tone", []) => PodTone::new_podxt_tone_with_author("New Tone", &general_author()?)
+            .and_then(|tone| tone.save_copy(path)),
+        ("tone", [name]) => PodTone::new_podxt_tone_with_author(name, &general_author()?)
+            .and_then(|tone| tone.save_copy(path)),
         ("bank" | "collection", []) => {
-            new_podxt_bundle(kind == "bank").and_then(|bundle| bundle.save_copy(path))
+            new_podxt_bundle_with_author(kind == "bank", &general_author()?)
+                .and_then(|bundle| bundle.save_copy(path))
         }
         ("practice", [name]) => return copies::save_practice(path, name),
         _ => {

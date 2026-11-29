@@ -49,6 +49,7 @@ pub(super) struct Locker {
 pub(super) struct Actions {
     pub(super) transaction: Option<(Transaction, CommandLog)>,
     pub(super) open: Option<Document>,
+    pub(super) audition: Option<(Location, bool)>,
 }
 
 pub(super) struct View<'a> {
@@ -316,7 +317,33 @@ impl Locker {
                 }) {
                     columns[1].weak("Some device slots are still unavailable.");
                 }
-                self.device_tree(&mut columns[1], snapshot);
+                if let Some(slot) = self
+                    .device_tree(&mut columns[1], snapshot)
+                    .filter(|_| idle && !self.syncing())
+                {
+                    let raise = !files.keep_editor_in_background;
+                    if slot.kind() == BankKind::Tones {
+                        action.audition = Some((slot, raise));
+                    } else {
+                        let command = if raise {
+                            PodxtAction::OpenDeviceCopy
+                        } else {
+                            PodxtAction::AuditionDeviceCopy
+                        };
+                        let log = diagnostics::CommandLog::begin(columns[1].ctx(), command)
+                            .with_input(PodxtCommandInput::Pointer);
+                        match self
+                            .payload(slot, snapshot)
+                            .and_then(|payload| decode(&payload, slot))
+                        {
+                            Ok(tone) => action.open = Some(Document::Device(slot, tone, log)),
+                            Err(error) => {
+                                log.result(false);
+                                self.status = error;
+                            }
+                        }
+                    }
+                }
             });
             self.selection(ui, snapshot, editor_tone, files, &mut action);
             self.transfers(ui, snapshot, files);
@@ -443,7 +470,8 @@ impl Locker {
         });
     }
 
-    fn device_tree(&mut self, ui: &mut egui::Ui, snapshot: &Snapshot) {
+    fn device_tree(&mut self, ui: &mut egui::Ui, snapshot: &Snapshot) -> Option<Location> {
+        let mut activate = None;
         egui::ScrollArea::vertical()
             .id_salt("locker-device")
             .max_height(list_height(ui))
@@ -492,6 +520,12 @@ impl Locker {
                                 let old = self.selected;
                                 self.selected_bank = None;
                                 let modifiers = ui.input(|input| input.modifiers);
+                                if response.double_clicked()
+                                    && !modifiers.command
+                                    && !modifiers.shift
+                                {
+                                    activate = Some(slot);
+                                }
                                 if modifiers.shift
                                     && let Some(anchor) =
                                         old.filter(|anchor| anchor.kind() == slot.kind())
@@ -583,6 +617,7 @@ impl Locker {
                     });
                 }
             });
+        activate
     }
 
     pub(super) fn record_rename_discard(&mut self, input: PodxtCommandInput) {

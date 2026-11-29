@@ -347,3 +347,79 @@ fn firmware_and_descriptor_inspect_only_local_fixture_bytes() {
         "IncompleteDescriptor",
     );
 }
+
+#[test]
+fn podxt_general_preferences_drive_new_tones_and_offline_editor_windows() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    assert!(
+        json(&mut cli(root, &["podxt", "preferences", "--json"]))["double_click_opens_editor"]
+            .as_bool()
+            .unwrap()
+    );
+    ok(&mut cli(
+        root,
+        &["podxt", "preferences", "--double-click-opens", "off"],
+    ));
+    ok(&mut cli(
+        root,
+        &["podxt", "preferences", "--author", "New author"],
+    ));
+    ok(cli(root, &["podxt", "preferences", "--home"]).arg(root));
+    ok(&mut cli(
+        root,
+        &["podxt", "preferences", "--clear-optional-dialogs"],
+    ));
+
+    let persisted = json(&mut cli(root, &["podxt", "preferences", "--json"]));
+    assert_eq!(persisted["double_click_opens_editor"], false);
+    assert_eq!(persisted["default_author"], "New author");
+    assert_eq!(persisted["library_home"], root.to_string_lossy().as_ref());
+    assert_eq!(
+        json(&mut cli(root, &["variax", "preferences", "--json"]))["default_author"],
+        ""
+    );
+
+    let tone = root.join("new.l6t");
+    ok(cli(root, &["podxt", "new-tone"]).arg(&tone));
+    let parsed = variax_workbench::pod_preset::PodTone::parse(fs::read(&tone).unwrap()).unwrap();
+    assert_eq!(
+        parsed
+            .metadata(variax_workbench::pod_preset::PodMetadata::Author)
+            .unwrap()
+            .as_deref(),
+        Some("New author")
+    );
+
+    let script = root.join("windows.txt");
+    fs::write(
+        &script,
+        format!(
+            "open podxt \"{}\"\nwindow librarian\nwindow editor\nwindow hide-librarian\nquit\n",
+            tone.display()
+        ),
+    )
+    .unwrap();
+    let output = ok(cli(root, &["session"]).arg(script));
+    assert_eq!(output.matches("Tone Locker shown.").count(), 2);
+    assert_eq!(output.matches("Tone Locker hidden.").count(), 1);
+}
+
+#[test]
+fn editor_help_uses_the_family_topics_and_support_destination_offline() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let pod = ok(&mut cli(
+        root,
+        &["editor-help", "podxt", "--topic", "Tone Locker"],
+    ));
+    assert!(pod.contains("PODxt Live banks"));
+    let guitar = ok(&mut cli(root, &["editor-help", "variax"]));
+    assert!(guitar.contains("Tuning editor"));
+    assert!(!guitar.contains("Tips"));
+    let url = ok(&mut cli(root, &["editor-help", "variax", "--online"]));
+    assert_eq!(
+        url.trim(),
+        "http://www.line6.com/dispatch/workbench.html?page=support&appver=1.75"
+    );
+}

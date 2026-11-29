@@ -171,6 +171,10 @@ pub(super) struct VariaxEditor {
     /// Original `variax_editor.auto_select_control_values`. Default on.
     /// This is an editor preference, not a field in the preset file.
     auto_select_controls: bool,
+    librarian_visible: bool,
+    librarian_focus: bool,
+    librarian_selection: Option<(usize, usize)>,
+    double_click_opens_editor: bool,
     /// Where the preference is remembered. Tests leave this empty.
     preferences_path: Option<PathBuf>,
     body_definitions: Option<PathBuf>,
@@ -281,6 +285,14 @@ impl VariaxEditor {
             name_draft: None,
             author_draft: None,
             auto_select_controls: defaults.preferences.as_deref().is_none_or(load_auto_select),
+            librarian_visible: false,
+            librarian_focus: false,
+            librarian_selection: None,
+            double_click_opens_editor: defaults.preferences.as_deref().is_none_or(|path| {
+                use variax_workbench::variax_preferences::{load, settings_path};
+                load(&settings_path(path))
+                    .map_or(true, |settings| settings.double_click_opens_editor)
+            }),
             preferences_path: defaults.preferences.clone(),
             body_definitions: preferences::startup_body_definitions(defaults),
             pickup_position_dialog: None,
@@ -617,10 +629,17 @@ impl VariaxEditor {
     }
 
     fn choose_open_file(&mut self, ctx: &egui::Context, services: &mut EditorServices<'_>) {
+        use variax_workbench::variax_preferences::{EditorFamily, load, settings_path};
+        let home = self
+            .preferences_path
+            .as_deref()
+            .and_then(|path| load(&settings_path(path)).ok())
+            .and_then(|settings| EditorFamily::Variax.library_home(&settings))
+            .filter(|home| home.is_dir());
         if diagnostics::request_picker(
             services,
             ctx,
-            PickRequest::OpenWorkbenchFile,
+            PickRequest::OpenWorkbenchFile(home),
             Command::OpenFile,
             |editor, path, _| {
                 editor.opening_file = false;
@@ -1732,8 +1751,37 @@ pub(super) enum OpenDestination {
 }
 
 impl FamilyTab for VariaxEditor {
+    fn general_preferences_changed(&mut self) {
+        use variax_workbench::variax_preferences::{load, settings_path};
+        if let Some(path) = &self.preferences_path
+            && let Ok(settings) = load(&settings_path(path))
+        {
+            self.double_click_opens_editor = settings.double_click_opens_editor;
+        }
+    }
+    fn editor_window(
+        &mut self,
+        ctx: &egui::Context,
+        window: crate::editor::tabs::EditorWindow,
+    ) -> bool {
+        use crate::editor::tabs::EditorWindow;
+        if !self.has_document() {
+            return false;
+        }
+        match window {
+            EditorWindow::Editor => ctx.send_viewport_cmd(egui::ViewportCommand::Focus),
+            EditorWindow::ShowLibrarian => {
+                self.librarian_visible = true;
+                self.librarian_focus = true;
+            }
+            EditorWindow::HideLibrarian => self.librarian_visible = false,
+        }
+        true
+    }
+
     fn show(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>) {
         self.guitar_workspace(services, ui);
+        self.show_librarian(ui.ctx(), services.tab, ui.is_enabled());
     }
     fn pending_changes(&self) -> crate::editor::tabs::PendingChanges {
         let mut summary = self

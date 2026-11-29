@@ -3795,7 +3795,10 @@ impl PodxtEditor {
     fn show_new_documents(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>) {
         ui.horizontal_wrapped(|ui| {
             if let Some(log) = ui.button("New tone").podxt_command(PodxtAction::NewTone) {
-                match pod_preset::PodTone::new_podxt_tone("New Tone") {
+                match pod_preset::PodTone::new_podxt_tone_with_author(
+                    "New Tone",
+                    &self.general_author(),
+                ) {
                     Ok(tone) => self.open_created_document(tone.into_bytes(), log),
                     Err(error) => {
                         log.result(false);
@@ -3808,7 +3811,7 @@ impl PodxtEditor {
                 ("New collection", false, PodxtAction::NewCollection),
             ] {
                 if let Some(log) = ui.button(label).podxt_command(command) {
-                    match pod_preset::new_podxt_bundle(fixed) {
+                    match pod_preset::new_podxt_bundle_with_author(fixed, &self.general_author()) {
                         Ok(bundle) => self.open_created_document(bundle.as_bytes().to_vec(), log),
                         Err(error) => {
                             log.result(false);
@@ -3874,6 +3877,18 @@ impl PodxtEditor {
 }
 
 impl FamilyTab for PodxtEditor {
+    fn general_preferences_changed(&mut self) {
+        self.load_general_preferences();
+    }
+    fn editor_window(&mut self, ctx: &egui::Context, window: tabs::EditorWindow) -> bool {
+        match window {
+            tabs::EditorWindow::Editor => ctx.send_viewport_cmd(egui::ViewportCommand::Focus),
+            tabs::EditorWindow::ShowLibrarian => self.locker.set_visible(true),
+            tabs::EditorWindow::HideLibrarian => self.locker.set_visible(false),
+        }
+        true
+    }
+
     fn show(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>) {
         if self.legacy_control_widgets() {
             self.pod_window(services, ui);
@@ -3904,8 +3919,7 @@ impl FamilyTab for PodxtEditor {
                     .and_then(|index| self.pod_library.tone(index)),
                 document_pending,
             ) {
-                let focus_editor = matches!(&document, locker::Document::LibraryTone(_, log)
-                    if log.action == PodxtAction::OpenLockerFile);
+                let focus_editor = document.raises_editor();
                 self.open_locker_document(document);
                 if focus_editor || self.stage_has_pending_document() {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);

@@ -223,7 +223,20 @@ impl SyncRetry {
 
 pub(super) const PODXT_SYNC_RESOURCE: &str = "the PODxt Live connection";
 
+#[derive(Clone, Copy)]
+pub(super) enum EditorWindow {
+    Editor,
+    ShowLibrarian,
+    HideLibrarian,
+}
+
 pub(super) trait FamilyTab: std::any::Any {
+    fn general_preferences_changed(&mut self) {}
+
+    fn editor_window(&mut self, _ctx: &egui::Context, _window: EditorWindow) -> bool {
+        false
+    }
+
     fn show(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>);
     /// Describe edits that would be lost if this tab closed now.
     fn pending_changes(&self) -> PendingChanges;

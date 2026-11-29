@@ -217,7 +217,8 @@ impl Workbench {
                 i.modifiers.shift,
                 i.key_pressed(egui::Key::Z) && i.modifiers.command && !i.modifiers.shift,
                 i.key_pressed(egui::Key::Z) && i.modifiers.command && i.modifiers.shift,
-                i.key_pressed(egui::Key::Questionmark) && !wants_keyboard_input,
+                i.key_pressed(egui::Key::F1)
+                    || (i.key_pressed(egui::Key::Questionmark) && !wants_keyboard_input),
             )
         });
         let editor_allowed = !self.close_blocks_active_editor() && !self.has_other_prompt();
@@ -237,7 +238,7 @@ impl Workbench {
             self.editor_shortcuts(ctx, editor_allowed, save, save_as, undo, redo);
         }
         if help {
-            self.help = !self.help;
+            self.open_editor_help();
             self.shell_invocation(ShellAction::Help, ShellInput::Shortcut, "")
                 .record(Disposition::Applied);
         }
