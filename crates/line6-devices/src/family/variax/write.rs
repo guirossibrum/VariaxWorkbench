@@ -244,7 +244,9 @@ fn transaction_with_post<L: Link, T, E: From<String> + std::fmt::Display>(
         }
         body(session)
     })();
-    // Attempt every cleanup command even when a prior write failed partway.
+    // On success this is the patch block's End. After an error it is the
+    // checked-release DSP restore, sent before session off and bridge off.
+    // Attempt all cleanup sends even if an earlier write failed partway.
     let mut cleanup = Vec::new();
     let dsp_result = send(session, Message::DspEnabled(true));
     if let Err(error) = &dsp_result {

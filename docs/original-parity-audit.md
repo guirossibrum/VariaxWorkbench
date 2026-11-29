@@ -268,7 +268,7 @@ replacement in #406 uses the same marked staging as the targeted transfers.
   still adds the probes described in P01.
 - **Variax Get, library tasks and playback (#399):** The desktop and
   CLI routes share the read and playback procedures described below.
-  The first owner tests and the Refresh exit decision remain pending.
+  The first owner tests remain pending.
 
 - **Other active lanes:** #393 owns PODxt Get/Merge/Send/Swap via
   `L6EditorApp.OnAction` and `L6PatchManager.RequestEditBuffer` or
@@ -314,8 +314,20 @@ its admitted pre-sweep metadata and verified return. The parity task uses
 the current editor model and slot state for playback, with no extra metadata
 or verification probes in the original task. USB attachment verification, the
 rig lease and checked release are shared transport requirements. The new task
-switches are closed. Owner disposition is pending on preserving the original
-Refresh cancellation and timeout exits or enabling DSP during native release.
+switches are closed.
+
+### Approved deviation for exceptional Variax library exits
+
+On 2026-11-29 the owner approved restoring DSP during checked release after a
+stopped or failed Refresh. The shared desktop and CLI procedure sends
+`4C 00` before guitar session off, PODxt bridge off and native release if
+Refresh bypassed DSP and skipped its normal End. A stop inside a bank
+discards the incomplete bank and ends without a publication or playback. A
+stop at a bank boundary still selects the last name match or program 55, then
+re-sends the working buffer before release. Sync likewise restores DSP during
+checked release if an error skips End, including a failed store or invalid
+acknowledgement. Fake transport verifies the message order. Rig acceptance
+remains pending. [#399 owner decision](https://github.com/guirossibrum/VariaxWorkbench/issues/399#issuecomment-7258478169).
 
 ## PODxt targeted patch transfers and setup saves (#395)
 
