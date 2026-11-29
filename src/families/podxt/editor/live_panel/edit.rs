@@ -283,27 +283,21 @@ struct EditPolicy(Action);
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 impl GatePolicy for EditPolicy {
     fn allows(&self, operation: Operation) -> bool {
+        if matches!(self.0, Action::Recall(_)) {
+            return hardware_gates::podxt_recall_allows(operation);
+        }
         if ReadBufferPolicy.allows(operation) {
             return true;
         }
         match operation {
             Operation::PodxtLibraryRead => {
-                (self.0.is_whole_tone_send() || matches!(self.0, Action::Recall(_)))
-                    && !hardware_gates::is_locked(Gate::FullBackupRead)
-            }
-            Operation::PodxtChannelSwitch => {
-                matches!(self.0, Action::Recall(_))
-                    && !hardware_gates::is_locked(Gate::DeviceCheckChannel)
+                self.0.is_whole_tone_send() && !hardware_gates::is_locked(Gate::FullBackupRead)
             }
             Operation::PodxtEditBufferWrite | Operation::PodxtAdditionalEditBufferWrite => {
-                !self.0.is_read()
-                    && !matches!(self.0, Action::Recall(_))
-                    && !hardware_gates::is_locked(Gate::EditBufferWrite)
+                !self.0.is_read() && !hardware_gates::is_locked(Gate::EditBufferWrite)
             }
             Operation::PodxtKeepEditBufferChanges => {
-                !self.0.is_read()
-                    && !matches!(self.0, Action::Recall(_))
-                    && !hardware_gates::is_locked(Gate::KeepLiveEdit)
+                !self.0.is_read() && !hardware_gates::is_locked(Gate::KeepLiveEdit)
             }
             _ => false,
         }
@@ -556,9 +550,7 @@ fn edit_on_session<'a>(
     };
     match job.action {
         Action::Get | Action::Follow(_) => run(),
-        Action::Recall(_) => hardware_gates::run_if_unlocked(Gate::DeviceCheckChannel, || {
-            hardware_gates::run_if_unlocked(Gate::FullBackupRead, run)
-        }),
+        Action::Recall(_) => hardware_gates::run_podxt_recall(run),
         _ => hardware_gates::run_if_unlocked(Gate::EditBufferWrite, || {
             hardware_gates::run_if_unlocked(Gate::KeepLiveEdit, || {
                 if job.action.is_whole_tone_send() {

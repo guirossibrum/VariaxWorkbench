@@ -63,6 +63,7 @@ pub(super) fn capability_coverage(profile: ProductProfile, op: Operation) -> Cov
         InspectFirmware | InspectOfflineDeviceDescriptor | SelectRecordRoute => Split::Shell,
         EnumerateUsb | ReadInstalledUsbComponent | OpenMidi | BindDriver => Split::DeviceReads,
         SendControl => Split::LiveEdits,
+        SwitchBank if profile == ProductProfile::PodxtLive => return workbench(W::DeviceRecall),
         SwitchBank => Split::Recall,
         StartAudioCapture | StopAudioCapture | OpenAudioStream | FlashFirmware | ResetDevice
         | InstallModule => Split::CatalogueOnly,

@@ -1,4 +1,4 @@
-//! Read-only device commands. The native adapter is excluded from unit tests.
+//! Device commands with explicit consent. The native adapter is excluded from unit tests.
 use serde::Serialize;
 use std::{ffi::OsString, fmt::Write as _};
 
@@ -24,6 +24,7 @@ enum Action {
     List,
     Status,
     ReadCurrent,
+    Recall(line6_devices::family::podxt::Location),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -33,23 +34,37 @@ struct Request {
     unit: Option<String>,
     json: bool,
     yes: bool,
+    confirm: bool,
 }
 
 fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String> {
     use WorkbenchCommand as W;
     let usage = || format!("Usage: variax-workbench {}", command.spec().usage());
-    let action = match command {
-        W::DeviceList => Action::List,
-        W::DeviceStatus => Action::Status,
-        W::DeviceReadCurrent => Action::ReadCurrent,
-        _ => return Err(usage()),
+    let (action, args) = if command == W::DeviceRecall {
+        match args {
+            [family, channel, rest @ ..] if family == "podxt" => {
+                let channel =
+                    crate::families::podxt::parse_channel(channel.to_str().ok_or_else(usage)?)?;
+                (Action::Recall(channel), rest)
+            }
+            _ => return Err(usage()),
+        }
+    } else {
+        let action = match command {
+            W::DeviceList => Action::List,
+            W::DeviceStatus => Action::Status,
+            W::DeviceReadCurrent => Action::ReadCurrent,
+            _ => return Err(usage()),
+        };
+        (action, args)
     };
     let mut request = Request {
         action,
-        family: None,
+        family: matches!(action, Action::Recall(_)).then_some(DeviceFamily::PodXt),
         unit: None,
         json: false,
         yes: false,
+        confirm: false,
     };
     let mut args = args.iter().map(|arg| {
         arg.to_str()
@@ -57,6 +72,9 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
     });
     while let Some(arg) = args.next().transpose()? {
         match arg {
+            "--confirm" if matches!(action, Action::Recall(_)) && !request.confirm => {
+                request.confirm = true;
+            }
             "--json" if !request.json => request.json = true,
             "--yes" if action != Action::List && !request.yes => request.yes = true,
             "--unit" if action != Action::List && request.unit.is_none() => {
@@ -136,6 +154,15 @@ struct UnitReport {
     detail: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     settings: Option<Settings>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recall: Option<Recall>,
+}
+
+#[derive(Debug, Serialize)]
+struct Recall {
+    channel: String,
+    tone: String,
+    linked_variax: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -181,6 +208,20 @@ impl Report {
             }
             if !unit.operations.is_empty() {
                 writeln!(output, "  Operations: {}", unit.operations.join(", ")).unwrap();
+            }
+            if let Some(recall) = &unit.recall {
+                writeln!(
+                    output,
+                    "  Verified channel {}: {:?}",
+                    recall.channel, recall.tone
+                )
+                .unwrap();
+                writeln!(
+                    output,
+                    "  Linked Variax setting in tone: {}",
+                    recall.linked_variax
+                )
+                .unwrap();
             }
             if let Some(settings) = &unit.settings {
                 writeln!(output, "  {}: {:?}", settings.scope, settings.name).unwrap();
@@ -248,6 +289,7 @@ impl Bridge {
             operations: Vec::new(),
             detail: self.detail.clone(),
             settings: None,
+            recall: None,
         }
     }
 }
@@ -320,6 +362,14 @@ fn system_inventory() -> Result<Vec<Bridge>, String> {
 
 const CONSENT: &str = "Device access declined by default. Use --yes to let Workbench open the selected route and send read-only requests.";
 
+const RECALL_CONSENT: &str = "Channel recall is declined by default. Supply --yes for device access and --confirm to recall the selected channel.";
+
+pub fn print_recall_help() {
+    println!(
+        "{RECALL_CONSENT}\nUse a channel from 1A to 32D. Unsaved playing-tone edits block the switch. A saved tone can recall a model on the linked Variax.\nPress Ctrl+C to stop and allow checked release."
+    );
+}
+
 pub fn print_help_notes() {
     println!("{CONSENT}\nPress Ctrl+C to stop and allow checked release.");
 }
@@ -347,10 +397,13 @@ pub fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), String> {
                 any(target_os = "linux", target_os = "macos")
             )))]
             {
-                Report::failed(if request.yes {
-                    "Device verification and reads require a supported USB build."
-                } else {
-                    CONSENT
+                Report::failed(match request.action {
+                    Action::Recall(_) if !request.yes || !request.confirm => RECALL_CONSENT,
+                    Action::Recall(_) => "Channel recall requires a supported USB build.",
+                    _ if request.yes => {
+                        "Device verification and reads require a supported USB build."
+                    }
+                    _ => CONSENT,
                 })
             }
         }

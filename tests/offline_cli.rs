@@ -385,6 +385,12 @@ fn offline_capability_help_shows_shared_profiles_without_selecting_a_device() {
     assert!(read_help.contains("device read-current variax [--unit ID]"));
     assert!(read_help.contains("declined by default"));
 
+    let recall_help = success(cli(["device", "recall", "--help"]));
+    assert!(recall_help.contains("device recall podxt CHANNEL"));
+    assert!(recall_help.contains("--yes"));
+    assert!(recall_help.contains("--confirm"));
+    assert!(recall_help.contains("Unsaved playing-tone edits block the switch."));
+
     let all = success(cli(["device", "capabilities"]));
     for profile in variax_workbench::rig::ProductProfile::ALL {
         assert!(all.contains(profile.label()), "{all}");
@@ -432,6 +438,10 @@ fn coverage_lists_gui_controls_and_capabilities() {
     for item in [
         "`ShellAction::Help` | Implemented",
         "`PodxtAction::SwapToneSettings` | Pending",
+        "`Control::PodxtChannel` | Implemented · `device recall`",
+        "`DeviceCheckAuxAction::PlaySavedTone` | Implemented · `device recall`",
+        "`PodxtAction::ConfirmChannelSwitch` | Pending",
+        "`podxt/SwitchBank` · PODxt Live | Implemented · `device recall`",
         "`RigCheckControl::ChooseReport` | Implemented · `rig-check report-show`",
         "`RigCheckControl::ResumeReport` | Implemented · `rig-check continue`",
         "`RigCheckControl::OpenSourceReport` | Implemented · `rig-check report-show`",

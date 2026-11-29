@@ -671,23 +671,7 @@ pub fn offered() -> bool {
             || !hardware_gates::is_locked(Gate::DeviceCheckChannel))
 }
 
-/// Channel text such as `1A` or `32D`.
-pub fn parse_channel(text: &str) -> Result<podxt::Location, String> {
-    let text = text.trim().to_ascii_uppercase();
-    let Some((number, letter)) = text.split_at_checked(text.len().saturating_sub(1)) else {
-        return Err("Type a channel such as 1A or 32D.".into());
-    };
-    let letter = letter.as_bytes().first().copied().unwrap_or(0);
-    let number = number.parse::<u16>().ok();
-    let index = match (number, letter) {
-        (Some(number), b'A'..=b'D') if (1..=32).contains(&number) => {
-            (number - 1) * 4 + u16::from(letter - b'A')
-        }
-        _ => return Err("Type a channel such as 1A or 32D.".into()),
-    };
-    podxt::Location::new(podxt::BankKind::Tones, index)
-        .ok_or_else(|| "Type a channel such as 1A or 32D.".into())
-}
+pub use crate::families::podxt::parse_channel;
 
 pub fn run_try(progress: impl FnMut(&str)) -> Result<String, String> {
     hardware_gates::run_if_unlocked(Gate::DeviceCheckLiveTest, || run_try_supported(progress))

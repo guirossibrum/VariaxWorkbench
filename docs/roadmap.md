@@ -7,6 +7,7 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 
 - [ ] [#320](https://github.com/guirossibrum/VariaxWorkbench/issues/320) still needs coverage for remaining shell and family interactions and broader device and native transport operations. Native package and owner verification are pending, including the Diagnostics save picker and folder opener. [Coverage](session-log.md).
 
+- [ ] [#354](https://github.com/guirossibrum/VariaxWorkbench/issues/354) awaits the owner's first native CLI PODxt Live channel recall and result check. [Recall command](cli-coverage.md#recall).
 - [ ] [#349](https://github.com/guirossibrum/VariaxWorkbench/issues/349) awaits the owner's first CLI rig check. Further family reads, the combined Device Check settings step and backups need follow-up children.
 - [ ] [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316) tracks the remaining CLI parity work. See the [generated inventory instructions and proposed implementation splits](cli-coverage.md) for pending actions and capabilities.
 - [ ] Variax desktop inspector state, persistent preferences, and reopening a download retained by a device session remain under [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316). [Variax CLI coverage](cli-coverage.md#offline-files-and-libraries).

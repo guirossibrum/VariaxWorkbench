@@ -74,7 +74,7 @@ gui_inventory! {
       PODXT_OFFLINE_PENDING => [
         PodxtCommand,
       ];
-      Split::Recall.pending() => [
+      workbench(W::DeviceRecall) => [
         PodxtChannel,
       ];
       Split::LiveEdits.pending() => [
@@ -197,7 +197,7 @@ gui_inventory! {
       Split::LiveEdits.pending() => [
         TryCurrentTone,
       ];
-      Split::Recall.pending() => [
+      workbench(W::DeviceRecall) => [
         PlaySavedTone,
       ];
     }
@@ -341,9 +341,11 @@ gui_inventory! {
         RefreshToneBank,
         RetryEditorLock,
       ];
+      workbench(W::DeviceRecall) => [
+        CancelChannelSwitch,
+      ];
       Split::Recall.pending() => [
         ConfirmChannelSwitch,
-        CancelChannelSwitch,
         ReviewLockerChannel,
         DismissLockerChannelReview,
       ];
