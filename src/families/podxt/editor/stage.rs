@@ -1619,10 +1619,6 @@ impl PodxtEditor {
                     } else if on_device && current {
                         "Select a channel in Live to recall it, or right-click to open a file copy."
                     } else { "" };
-                    #[cfg(feature = "usb")]
-                    let details = on_device.then(|| self.live.channel_comparison_text(*slot)).flatten();
-                    #[cfg(feature = "usb")]
-                    let hover = details.as_deref().unwrap_or(hover);
                     let response = ui.add(
                         egui::Button::selectable(playing || browsing, format!("{}{suffix}  {name}", slot.slot_name())).truncate()
                     ).on_hover_text(hover);

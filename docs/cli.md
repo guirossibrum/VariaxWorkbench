@@ -157,7 +157,7 @@ See the [session log guide](session-log.md) for the log's format.
 desktop Help. Use `--topic "Tone Locker"` to select one.
 
 Use `variax preferences` or `podxt preferences` to read General settings.
-Both commands accept `--author`, `--startup-help on|off`,
+Both commands accept `--author`,
 `--double-click-opens on|off`, `--home DIR` and
 `--clear-optional-dialogs`. The active editor in an offline `session` also
 supports `window editor`, `window librarian` and `window hide-librarian`.
@@ -236,7 +236,7 @@ envelope has only the common fields.
 | --- | --- |
 | `diagnostics repository` | `branch` and `commit` strings, `origin` string or null, `changed_files` integer. |
 | `variax preferences` | `default_author` string, `artwork` and `body_definitions` path strings or null. |
-| `podxt preferences` and `variax preferences --general` | `default_author` string, `show_help_on_startup` and `double_click_opens_editor` booleans, `library_home` override path or null for the platform default. |
+| `podxt preferences` and `variax preferences --general` | `default_author` string, `double_click_opens_editor` boolean, `library_home` override path or null for the platform default, and the deprecated read-only `show_help_on_startup` boolean. The legacy boolean preserves the stored value (default true) for schema 1 readers. Help opens only on request, and the CLI no longer accepts `--startup-help`. |
 | `variax factory-reference` | Zero-based integer `bank`, string `name`, `positions` array of label strings in bridge-to-neck order. |
 | `variax panel` | String `panel` and `preset`, string or null `unavailable`, `models` array. Each model has integer `slot` and `id`, string `name`, boolean `enabled` and a `parameters` array. Each parameter has integer `id`, `bits` and `value_type`, string `value`, and string-or-null `label` and `unit`. |
 

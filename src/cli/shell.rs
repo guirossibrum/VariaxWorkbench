@@ -156,9 +156,6 @@ fn run_shell(command: W, args: &[OsString]) -> Result<(), CommandError> {
                             .to_owned(),
                     );
                 }
-                [flag, value] if flag == "--startup-help" => {
-                    changes.show_help_on_startup = Some(toggle(value)?)
-                }
                 [flag, value] if flag == "--double-click-opens" => {
                     changes.double_click_opens_editor = Some(toggle(value)?)
                 }
@@ -337,15 +334,14 @@ fn show_preferences(
                 library_home: Option<String>,
             }
             print_json(&Fields {
+                show_help_on_startup: settings.legacy_startup_help(),
                 default_author: settings.default_author,
-                show_help_on_startup: settings.show_help_on_startup,
                 double_click_opens_editor: settings.double_click_opens_editor,
                 library_home: settings.library_home.map(display),
             })?;
         }
         PreferencesOutput::Text => {
             outputln!("Default author: {}", settings.default_author)?;
-            outputln!("Show help on startup: {}", settings.show_help_on_startup)?;
             outputln!(
                 "Double-click opens editor: {}",
                 settings.double_click_opens_editor
