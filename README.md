@@ -38,13 +38,13 @@ Earlier captures from floating windows using test presets with device discovery 
 - **Device CLI.** List observed units and check connected identity and firmware.
   On supported routes, read Variax settings or the PODxt Live current tone,
   back up either library, and confirm PODxt Live channel recall. Preview or
-  explicitly edit PODxt Live controls with checked read-back.
-  The explicit PODxt Live single-slot store shares the desktop's closed
-  owner approval switch. Variax session live editing shares the desktop
-  switch that awaits its first owner test.
+  explicitly edit PODxt Live controls with checked read-back. On Linux,
+  reload saved Variax models into a new library copy. The PODxt Live
+  single-slot store, Variax session live editing, and Variax Write and Sync
+  share the desktop's switches and await owner tests on the matching paths.
   [Device reads](docs/cli-coverage.md#device-reads) ·
   [Live edits](docs/cli-coverage.md#live-edits) ·
-  [PODxt Live store](docs/cli-coverage.md#stores).
+  [Device stores and Variax library actions](docs/cli-coverage.md#stores).
   See the [Variax recall commands](docs/cli-coverage.md#recall) for their
   current prerequisites and owner-test status.
 

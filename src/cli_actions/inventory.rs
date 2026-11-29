@@ -603,15 +603,23 @@ gui_inventory! {
         ReplaceSlot,
         PlaceModel,
       ];
-      Split::Stores.pending() => [
+      workbench(W::DeviceVariaxWrite) => [
         WriteToDevice,
-        StringVolume,
+      ];
+      workbench(W::DeviceVariaxSync) => [
         Sync,
+      ];
+      workbench(W::DeviceVariaxReadUnmodified) => [
+        ReadUnmodified,
+      ];
+      workbench(W::DeviceVariaxRevert) => [
+        RevertSlot,
+      ];
+      Split::Stores.pending() => [
+        StringVolume,
       ];
       Split::DeviceReads.pending() => [
         OpenDownloadedLibrary,
-        ReadUnmodified,
-        RevertSlot,
         OpenGuitarMenu,
         GetEditBuffer,
         Download,
@@ -657,8 +665,10 @@ gui_inventory! {
       Split::DeviceReads.pending() => [
         Download,
       ];
-      Split::Stores.pending() => [
+      workbench(W::DeviceVariaxSync) => [
         Sync,
+      ];
+      Split::Stores.pending() => [
         StringVolume,
       ];
       workbench(W::VariaxTunings) => [
@@ -683,10 +693,10 @@ gui_inventory! {
         Save,
         SaveAs,
       ];
-      Split::DeviceReads.pending() => [
+      workbench(W::DeviceVariaxRevert) => [
         ReadUnmodified,
       ];
-      Split::Stores.pending() => [
+      workbench(W::DeviceVariaxSync) => [
         Write,
       ];
       workbench(W::VariaxSaveTuning) => [

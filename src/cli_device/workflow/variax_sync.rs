@@ -1,0 +1,297 @@
+use super::super::variax_sync::{Request, ResultRow};
+use super::*;
+use crate::{
+    document::{EditorDocument, save_new},
+    variax_device_sync::{self as sync, StoreImages, Target},
+    variax_library::CompletedVariaxBackup,
+};
+use line6_devices::family::variax::{BANKS, PRESETS_PER_BANK, Preset, procedures};
+use std::{io::Write as _, path::Path};
+
+pub(in crate::cli_device) fn run<B: Backend>(
+    request: &Request,
+    trace: &Trace,
+    inventory: impl FnOnce() -> Result<Vec<Bridge>, String>,
+    backend: &B,
+    data_root: Option<&Path>,
+) -> Report {
+    if let Some(reason) = request.refusal() {
+        return Report::failed(reason);
+    }
+
+    let result = (|| {
+        request.action.check_gates()?;
+        run_if_unlocked(Gate::DeviceCheckCurrentSettingsRead, || {
+            let prepared = Prepared::new(request, data_root, || backend.stopping())?;
+            if prepared.targets.is_empty() {
+                return Ok(Report {
+                    units: Vec::new(),
+                    error: None,
+                });
+            }
+            run_prepared(request, prepared, trace, inventory, backend)
+        })
+    })();
+    result.unwrap_or_else(Report::failed)
+}
+
+pub(super) struct Prepared {
+    pub(super) document: EditorDocument,
+    pub(super) targets: Vec<Target>,
+    pub(super) stores: Option<Vec<StoreImages>>,
+}
+
+fn position(preset: Preset) -> (usize, usize) {
+    (usize::from(preset.bank()), usize::from(preset.slot()))
+}
+
+impl Prepared {
+    pub(super) fn new(
+        request: &Request,
+        data_root: Option<&Path>,
+        stopping: impl Fn() -> bool,
+    ) -> Result<Self, String> {
+        let mut prepared = Self::read_draft(request)?;
+        if !request.action.writes() {
+            match std::fs::symlink_metadata(&request.destination) {
+                Ok(_) => {
+                    return Err("Choose a new output path for the reloaded Variax library.".into());
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.to_string()),
+            }
+            return Ok(prepared);
+        }
+        let stopping = || {
+            if stopping() {
+                Err(Failure::cancelled().detail)
+            } else {
+                Ok(())
+            }
+        };
+        stopping()?;
+        let backup = CompletedVariaxBackup::import(&request.destination)
+            .map_err(|error| format!("Variax writes require a verified library backup. {error}"))?;
+        let restore_images =
+            sync::read_restore_images(&backup, request.slots.iter().copied(), stopping)?;
+        let baselines = request
+            .slots
+            .iter()
+            .zip(&restore_images)
+            .map(|(&preset, image)| {
+                let (bank, slot) = position(preset);
+                Ok((bank, slot, sync::decode_model(image)?))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        prepared.document.accept_guitar_models(&baselines, false)?;
+
+        let (targets, images): (Vec<_>, Vec<_>) = prepared
+            .targets
+            .into_iter()
+            .zip(restore_images)
+            .filter(|(target, _)| {
+                let (bank, slot) = position(target.position);
+                request.action != sync::Action::Sync || prepared.document.slot_is_unsent(bank, slot)
+            })
+            .unzip();
+        prepared.targets = targets;
+        if !prepared.targets.is_empty() {
+            let preferences = data_root
+                .ok_or("Variax stores require a local app data directory.")?
+                .join("editor-preferences.txt");
+            prepared.stores = Some(sync::prepare_candidates(
+                &preferences,
+                prepared.targets.iter().zip(images),
+                stopping,
+            )?);
+        }
+        Ok(prepared)
+    }
+
+    pub(super) fn read_draft(request: &Request) -> Result<Self, String> {
+        let document = EditorDocument::open(&request.draft)?;
+        let bundle = document
+            .bundle()
+            .filter(|bundle| bundle.fixed)
+            .ok_or("Open a fixed Variax guitar library (.vwb) as the draft.")?;
+        let banks = bundle.banks();
+        if banks.len() != BANKS.len()
+            || banks
+                .iter()
+                .any(|bank| !bank.fixed || bank.presets().len() != usize::from(PRESETS_PER_BANK))
+        {
+            return Err("The draft must contain all 12 Variax banks with five slots each.".into());
+        }
+        let targets = request
+            .slots
+            .iter()
+            .map(|&preset| {
+                let (bank, slot) = position(preset);
+                Target {
+                    position: preset,
+                    model: banks[bank].presets()[slot].clone(),
+                }
+            })
+            .collect();
+        Ok(Self {
+            document,
+            targets,
+            stores: None,
+        })
+    }
+}
+
+pub(super) fn run_prepared<B: Backend>(
+    request: &Request,
+    mut prepared: Prepared,
+    trace: &Trace,
+    inventory: impl FnOnce() -> Result<Vec<Bridge>, String>,
+    backend: &B,
+) -> Result<Report, String> {
+    let bridges = discover(trace, inventory)?;
+    let mut candidates = list(&bridges).units;
+    let index = select_units(
+        Some(DeviceFamily::VariaxWorkbench),
+        request.unit.as_deref(),
+        &candidates,
+    )?[0];
+    let mut row = candidates.swap_remove(index);
+    let bridge = &bridges[index / 2];
+    let stopping = || backend.stopping();
+    let mut sync_report = sync::Report::default();
+    let result = trace.observe_device(|| {
+        let location = bridge.location.as_ref().ok_or_else(|| {
+            Failure::refused(
+                bridge
+                    .detail
+                    .as_deref()
+                    .unwrap_or("The device route is unavailable."),
+            )
+        })?;
+        let lease = backend.begin()?;
+        if stopping() {
+            return Err(Failure::cancelled());
+        }
+        let bridge_trace = trace.child(Endpoint::Podxt);
+        let identity = bridge_trace.observe_device(|| {
+            backend.with_link(
+                &lease,
+                location,
+                ProductProfile::PodxtLive,
+                &bridge_trace,
+                |link| verify_on(link, ProductProfile::PodxtLive, &stopping),
+            )
+        })?;
+        if let Some(notice) = FirmwareNotice::podxt(&identity) {
+            return Err(Failure {
+                state: State::Unverified,
+                detail: format!("Bridge identity is unverified. {}", notice.message()),
+            });
+        }
+        if stopping() {
+            return Err(Failure::cancelled());
+        }
+        backend.with_link(&lease, location, ProductProfile::Variax600, trace, |link| {
+            let mut log = trace.clone();
+            let mut session = Session::new(link, &request.action, &mut log);
+            session.log_packets = false;
+            let identified = procedures::identify_reported(&mut session);
+            if stopping() {
+                return Err(Failure::cancelled());
+            }
+            let identified = identified.map_err(incomplete)?;
+            publish_identity(
+                &mut row,
+                Evidence::from_identity(&identified.identity, Family::Variax),
+                None,
+            )?;
+            procedures::check_identity(&identified.identity).map_err(|detail| Failure {
+                state: State::Unverified,
+                detail,
+            })?;
+            sync_report = sync::sync_on(
+                &mut session,
+                &prepared.targets,
+                prepared.stores.as_deref(),
+                stopping,
+                |notice| {
+                    let _ = writeln!(std::io::stderr().lock(), "{notice}");
+                },
+            );
+            if let Some(error) = sync_report.error.take() {
+                let state = if sync_report.store_unknown {
+                    State::SlotStateUnknown
+                } else if stopping() {
+                    State::Cancelled
+                } else {
+                    State::Incomplete
+                };
+                return Err(Failure {
+                    state,
+                    detail: error,
+                });
+            }
+            Ok(())
+        })
+    });
+
+    let writes = request.action.writes();
+    let mut slots = ResultRow {
+        verified: sync_report
+            .verified
+            .iter()
+            .map(|&(bank, slot, _)| (bank as u8, slot as u8))
+            .collect(),
+        pending: Vec::new(),
+        store_unknown: sync_report.store_unknown,
+        output: None,
+    };
+    // Keep verified progress and pending guitar changes even when a later
+    // slot or checked release fails. A failed reload keeps the draft file.
+    let evidence = prepared
+        .document
+        .accept_guitar_models(&sync_report.verified, !writes)
+        .map_err(incomplete);
+    if writes {
+        let unknown = sync_report
+            .store_unknown
+            .then(|| prepared.targets[sync_report.verified.len()].position);
+        slots.pending = request
+            .slots
+            .iter()
+            .copied()
+            .filter(|&preset| {
+                let (bank, slot) = position(preset);
+                unknown == Some(preset) || prepared.document.slot_is_unsent(bank, slot)
+            })
+            .map(|preset| (preset.bank(), preset.slot()))
+            .collect();
+    }
+    let result = result.and(evidence).and_then(|()| {
+        if !writes {
+            if stopping() {
+                return Err(Failure::cancelled());
+            }
+            save_new(&request.destination, prepared.document.as_bytes()).map_err(incomplete)?;
+            slots.output = Some(request.destination.display().to_string());
+        }
+        Ok(())
+    });
+    row.variax_sync = Some(slots);
+    let error = match result {
+        Ok(()) => {
+            row.state = State::Verified;
+            row.detail = None;
+            None
+        }
+        Err(failure) => {
+            row.state = failure.state;
+            row.detail = Some(failure.detail);
+            Some("Variax library action stopped. See the unit result.".into())
+        }
+    };
+    Ok(Report {
+        units: vec![row],
+        error,
+    })
+}

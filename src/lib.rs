@@ -62,6 +62,8 @@ pub mod factory_reference;
 mod families;
 #[doc(hidden)]
 pub use families::hd500x::document as hd_editor;
+#[doc(hidden)]
+pub use families::variax::device_sync as variax_device_sync;
 pub mod firmware;
 pub mod firmware_notice;
 pub mod hardware_gates;

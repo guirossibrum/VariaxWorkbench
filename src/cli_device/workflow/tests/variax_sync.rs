@@ -1,0 +1,522 @@
+use super::*;
+use crate::{
+    bundle::BundleFile,
+    cli_device::variax_sync::parse,
+    document::EditorDocument,
+    preset::PresetFile,
+    variax_device_sync::{Action, StoreImages, decode_model},
+};
+use line6_devices::family::variax::{
+    Preset,
+    procedures::{self, Image},
+};
+use std::path::Path as FilePath;
+
+use crate::cli_device::workflow::variax_sync::{Prepared, run, run_prepared};
+
+const BRIDGE_ON: &[u8] = &[0xf0, 0, 1, 0x0c, 3, 0x23, 1, 0xf7];
+const BRIDGE_OFF: &[u8] = &[0xf0, 0, 1, 0x0c, 3, 0x23, 0, 0xf7];
+const HEADER: &[u8] = &[0xf0, 0, 1, 0x0c, 7, 0];
+
+fn command(payload: &[u8]) -> Vec<u8> {
+    [HEADER, payload, &[0xf7]].concat()
+}
+
+fn image(name: &str, mark: u8) -> Image {
+    let mut image = [0; procedures::PROGRAM_BYTES];
+    image[0] = mark;
+    let start = procedures::METADATA.start;
+    image[start..start + 18].fill(b' ');
+    image[start..start + name.len()].copy_from_slice(name.as_bytes());
+    procedures::set_firmware_checksum(&mut image);
+    image
+}
+
+fn encode(bytes: &[u8]) -> impl Iterator<Item = u8> {
+    bytes
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .flat_map(|&[a, b, c]| [c & 15, c >> 4, b & 15, b >> 4, a & 15, a >> 4])
+}
+
+fn read_script(script: &mut Vec<Exchange>, preset: Preset, image: &Image) {
+    script.extend([
+        (BRIDGE_ON.into(), None),
+        (command(&[0x2a, 1]), None),
+        (vec![0xc0, preset.program_number()], None),
+    ]);
+    for start in (0..1092usize).step_by(32) {
+        let count = (1092 - start).min(32);
+        let request = command(&[
+            0x3c,
+            (count & 15) as u8,
+            (count >> 4) as u8,
+            0,
+            0,
+            0,
+            0,
+            (start & 15) as u8,
+            ((start >> 4) & 15) as u8,
+            (start >> 8) as u8,
+            0,
+            0,
+            0,
+        ]);
+        let mut reply = vec![0xf0, 0, 1, 0x0c, 7, 4, 0x3c];
+        reply.extend(encode(&image[start * 3..(start + count) * 3]));
+        reply.push(0xf7);
+        script.push((request, Some(reply)));
+    }
+    script.extend([(command(&[0x2a, 0]), None), (BRIDGE_OFF.into(), None)]);
+}
+
+fn store_script(script: &mut Vec<Exchange>, preset: Preset, candidate: &Image, ack: bool) {
+    script.push((BRIDGE_ON.into(), None));
+    let mut wrapped = |payload: &[u8], reply: Option<Vec<u8>>| {
+        script.extend([
+            (HEADER.into(), None),
+            (payload.into(), None),
+            (vec![0xf7], reply),
+        ]);
+    };
+    wrapped(&[0x2a, 1], None);
+    wrapped(&[0x4c, 1], None);
+    let mut upload = vec![0x43, 4, 4, 4, 0, 0, 0];
+    upload.extend(encode(candidate));
+    script.extend(
+        command(&upload)
+            .chunks(256)
+            .map(|chunk| (chunk.to_vec(), None)),
+    );
+    script.extend([
+        (HEADER.into(), None),
+        (
+            vec![0x61, (preset.bank() + 1) * 5 - 1 - preset.slot()],
+            None,
+        ),
+        (
+            vec![0xf7],
+            ack.then(|| vec![0xf0, 0, 1, 0x0c, 7, 4, 0x71, 0xf7]),
+        ),
+    ]);
+    for payload in [[0x4c, 0], [0x2a, 0]] {
+        script.extend([
+            (HEADER.into(), None),
+            (payload.into(), None),
+            (vec![0xf7], None),
+        ]);
+    }
+    script.push((BRIDGE_OFF.into(), None));
+}
+
+fn request(command: W, temp: &FilePath, args: &[&str]) -> crate::cli_device::variax_sync::Request {
+    let input = temp.join("draft.vwb");
+    if !input.exists() {
+        let mut bundle = BundleFile::new_default_bundle().unwrap();
+        for slot in 0..3 {
+            let mut model = PresetFile::default_legacy_model().unwrap();
+            model.rename(&format!("Draft {slot}")).unwrap();
+            bundle.replace(2, slot, &model).unwrap();
+        }
+        std::fs::write(&input, bundle.as_bytes()).unwrap();
+    }
+    let destination = if matches!(
+        command,
+        W::DeviceVariaxReadUnmodified | W::DeviceVariaxRevert
+    ) {
+        "output.vwb"
+    } else {
+        "backup"
+    };
+    let mut argv = vec![
+        input.into_os_string(),
+        temp.join(destination).into_os_string(),
+    ];
+    argv.extend(args.iter().map(OsString::from));
+    parse(command, &argv).unwrap()
+}
+
+fn prepared_stores(request: &crate::cli_device::variax_sync::Request) -> Prepared {
+    // Exercise the same admitted execution with synthetic restore and candidate
+    // images. The two production switches are checked independently.
+    let mut prepared = Prepared::read_draft(request).unwrap();
+    let mut baselines = Vec::new();
+    prepared.stores = Some(
+        prepared
+            .targets
+            .iter()
+            .map(|target| {
+                let backup = image("Original", 1);
+                let (bank, slot) = (
+                    usize::from(target.position.bank()),
+                    usize::from(target.position.slot()),
+                );
+                baselines.push((bank, slot, decode_model(&backup).unwrap()));
+                StoreImages {
+                    backup,
+                    candidate: image(target.model.name(), 2),
+                }
+            })
+            .collect(),
+    );
+    prepared
+        .document
+        .accept_guitar_models(&baselines, false)
+        .unwrap();
+    prepared
+}
+
+fn trace() -> Trace {
+    Trace::begin(Endpoint::Variax)
+}
+
+fn operation_script(prepared: &Prepared, ack: &[bool]) -> Vec<Exchange> {
+    let mut script = Vec::new();
+    for ((target, images), &ack) in prepared
+        .targets
+        .iter()
+        .zip(prepared.stores.as_ref().unwrap())
+        .zip(ack)
+    {
+        read_script(&mut script, target.position, &images.backup);
+        let mut store = Vec::new();
+        store_script(&mut store, target.position, &images.candidate, ack);
+        script.extend(store);
+        if !ack {
+            break;
+        }
+        read_script(
+            &mut script,
+            target.position,
+            &procedures::expected_stored_image(&images.candidate),
+        );
+    }
+    script
+}
+
+#[test]
+fn write_selected_and_multi_slot_sync_verify_full_read_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    for (command, args, expected) in [
+        (
+            W::DeviceVariaxWrite,
+            &["--slot", "2", "0"][..],
+            &[(2, 0)][..],
+        ),
+        (
+            W::DeviceVariaxSync,
+            &["--slot", "2", "0", "--slot", "2", "1"],
+            &[(2, 0), (2, 1)],
+        ),
+    ] {
+        let mut options = args.to_vec();
+        options.extend(["--yes", "--confirm", "--json"]);
+        let request = request(command, tmp.path(), &options);
+        let prepared = prepared_stores(&request);
+        let fake = Fake {
+            guitar_script: RefCell::new(Some(operation_script(&prepared, &[true, true]))),
+            ..Default::default()
+        };
+        let original = std::fs::read(&request.draft).unwrap();
+        let report = run_prepared(&request, prepared, &trace(), || Ok(fixture()), &fake).unwrap();
+        assert!(report.error.is_none(), "{report:?}");
+        assert_eq!(report.units[0].state, State::Verified);
+        let slots = report.units[0].variax_sync.as_ref().unwrap();
+        assert_eq!(slots.verified, expected);
+        assert!(slots.pending.is_empty() && !slots.store_unknown);
+        assert_eq!(fake.closed.get(), 2);
+        assert_eq!(
+            *fake.store_delays.borrow(),
+            vec![Duration::from_millis(100); expected.len()]
+        );
+        assert_eq!(std::fs::read(&request.draft).unwrap(), original);
+    }
+}
+
+#[test]
+fn silent_store_keeps_pending_slots_and_warning_even_if_release_fails() {
+    let tmp = tempfile::tempdir().unwrap();
+    let request = request(
+        W::DeviceVariaxSync,
+        tmp.path(),
+        &[
+            "--slot",
+            "2",
+            "0",
+            "--slot",
+            "2",
+            "1",
+            "--slot",
+            "2",
+            "2",
+            "--yes",
+            "--confirm",
+        ],
+    );
+    for fail_release in [false, true] {
+        let prepared = prepared_stores(&request);
+        let fake = Fake {
+            guitar_script: RefCell::new(Some(operation_script(&prepared, &[true, false]))),
+            release_fails: fail_release.then_some(ProductProfile::Variax600),
+            ..Default::default()
+        };
+        let report = run_prepared(&request, prepared, &trace(), || Ok(fixture()), &fake).unwrap();
+        assert!(report.error.is_some());
+        let unit = &report.units[0];
+        let slots = unit.variax_sync.as_ref().unwrap();
+        assert_eq!(slots.verified, [(2, 0)]);
+        assert_eq!(slots.pending, [(2, 1), (2, 2)]);
+        assert!(slots.store_unknown);
+        assert!(
+            unit.detail
+                .as_ref()
+                .unwrap()
+                .contains("Slot state is unknown")
+        );
+        assert_eq!(
+            unit.detail
+                .as_ref()
+                .unwrap()
+                .contains("Checked release also failed"),
+            fail_release
+        );
+        assert_eq!(
+            unit.state,
+            if fail_release {
+                State::CleanupFailed
+            } else {
+                State::SlotStateUnknown
+            }
+        );
+        assert!(fake.pauses.borrow().contains(&Duration::from_secs(120)));
+    }
+}
+
+#[test]
+fn read_unmodified_and_revert_save_only_verified_models_to_a_new_copy() {
+    let tmp = tempfile::tempdir().unwrap();
+    for command in [W::DeviceVariaxReadUnmodified, W::DeviceVariaxRevert] {
+        let request = request(
+            command,
+            tmp.path(),
+            &["--slot", "2", "1", "--yes", "--confirm"],
+        );
+        let mut script = Vec::new();
+        read_script(&mut script, request.slots[0], &image("Original", 1));
+        let fake = Fake {
+            guitar_script: RefCell::new(Some(script)),
+            ..Default::default()
+        };
+        let report = run(&request, &trace(), || Ok(fixture()), &fake, None);
+        assert!(report.error.is_none(), "{report:?}");
+        assert_eq!(
+            report.units[0].variax_sync.as_ref().unwrap().verified,
+            [(2, 1)]
+        );
+        let draft = EditorDocument::open(&request.draft).unwrap();
+        let copy = EditorDocument::open(&request.destination).unwrap();
+        assert_eq!(draft.banks().unwrap()[2].presets()[1].name(), "Draft 1");
+        assert_eq!(copy.banks().unwrap()[2].presets()[1].name(), "Original");
+        assert_eq!(copy.banks().unwrap()[2].presets()[0].name(), "Draft 0");
+
+        let refused = run(
+            &request,
+            &trace(),
+            || panic!("destination refusal before inventory"),
+            &fake,
+            None,
+        );
+        assert!(refused.error.unwrap().contains("Choose a new output path"));
+        std::fs::remove_file(request.destination).unwrap();
+    }
+}
+
+#[test]
+fn switches_consent_and_missing_backup_refuse_before_discovery() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = Fake::default();
+    for command in [W::DeviceVariaxWrite, W::DeviceVariaxSync] {
+        let request = request(
+            command,
+            tmp.path(),
+            &["--slot", "2", "0", "--yes", "--confirm"],
+        );
+        let report = run(
+            &request,
+            &trace(),
+            || panic!("switch refused before inventory"),
+            &fake,
+            None,
+        );
+        assert_eq!(report.error.as_deref(), request.action.refusal());
+        assert!(report.error.unwrap().contains("first owner test"));
+
+        let error = Prepared::new(&request, Some(tmp.path()), || false)
+            .err()
+            .unwrap();
+        assert!(error.contains("require a verified library backup"));
+    }
+    for flag in ["--yes", "--confirm"] {
+        let request = request(
+            W::DeviceVariaxReadUnmodified,
+            tmp.path(),
+            &["--slot", "2", "0", flag],
+        );
+        let report = run(
+            &request,
+            &trace(),
+            || panic!("consent refused before inventory"),
+            &fake,
+            None,
+        );
+        assert!(report.error.unwrap().contains("declined by default"));
+    }
+    assert!(fake.opened.borrow().is_empty());
+}
+
+#[test]
+fn wrong_bridge_or_guitar_identity_never_selects_a_slot() {
+    let tmp = tempfile::tempdir().unwrap();
+    let request = request(
+        W::DeviceVariaxReadUnmodified,
+        tmp.path(),
+        &["--slot", "2", "1", "--yes", "--confirm"],
+    );
+    for unverified_pod in [false, true] {
+        let fake = Fake {
+            unverified_pod,
+            unverified_guitar: !unverified_pod,
+            ..Default::default()
+        };
+        let report = run(&request, &trace(), || Ok(fixture()), &fake, None);
+        assert_eq!(report.units[0].state, State::Unverified, "{report:?}");
+        assert_eq!(fake.closed.get(), if unverified_pod { 1 } else { 2 });
+        assert!(!request.destination.exists());
+    }
+}
+
+#[test]
+fn ambiguous_guitars_require_a_logical_unit_and_cancel_releases_selected_route() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut request = request(
+        W::DeviceVariaxRevert,
+        tmp.path(),
+        &["--slot", "2", "1", "--yes", "--confirm"],
+    );
+    let inventory = || {
+        let mut bridges = fixture();
+        let second = "8-2.2";
+        bridges.push(Bridge {
+            id: second.into(),
+            location: Some(Location {
+                path: second.into(),
+                address: 8,
+            }),
+            detail: None,
+        });
+        Ok(bridges)
+    };
+    let fake = Fake::default();
+    let report = run(&request, &trace(), inventory, &fake, None);
+    assert!(report.error.unwrap().contains("specify --unit"));
+    assert!(fake.opened.borrow().is_empty());
+    request.unit = Some("podxt:8-2.2".into());
+    let report = run(&request, &trace(), inventory, &fake, None);
+    assert!(report.error.unwrap().contains("No matching device unit"));
+
+    request.unit = Some("variax:8-2.2".into());
+    let fake = Fake {
+        cancel_on: Some(variax::VariaxRequest::Identity.bytes()),
+        cancel_path: Some(Path::VariaxViaPodxt),
+        ..Default::default()
+    };
+    let report = run(&request, &trace(), inventory, &fake, None);
+    assert_eq!(report.units[0].state, State::Cancelled, "{report:?}");
+    assert_eq!(
+        *fake.opened.borrow(),
+        [
+            ("8-2.2".into(), ProductProfile::PodxtLive),
+            ("8-2.2".into(), ProductProfile::Variax600),
+        ]
+    );
+    assert_eq!(fake.closed.get(), 2);
+    assert!(!request.destination.exists());
+}
+
+#[test]
+fn parser_requires_distinct_explicit_in_range_slots() {
+    for args in [
+        &["draft", "backup", "--yes", "--confirm"][..],
+        &["draft", "backup", "--slot", "12", "0"],
+        &["draft", "backup", "--slot", "0", "5"],
+        &["draft", "backup", "--slot", "0", "1", "--slot", "0", "1"],
+    ] {
+        let args = args.iter().map(OsString::from).collect::<Vec<_>>();
+        assert!(parse(W::DeviceVariaxSync, &args).is_err());
+    }
+    let cancelled = parse(W::DeviceVariaxWrite, &["--cancel".into()]).unwrap();
+    assert_eq!(cancelled.action, Action::WriteSelected);
+    assert!(cancelled.cancel);
+}
+
+#[test]
+fn sync_preflight_skips_matching_models_and_rejects_tampered_restore_images() {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let request = request(
+        W::DeviceVariaxSync,
+        tmp.path(),
+        &["--slot", "2", "1", "--yes", "--confirm"],
+    );
+    let saved = image("Original", 1);
+    let mut bundle = BundleFile::new_default_bundle().unwrap();
+    bundle
+        .replace(2, 1, &decode_model(&saved).unwrap())
+        .unwrap();
+    std::fs::write(&request.draft, bundle.as_bytes()).unwrap();
+
+    let mut manifest = String::new();
+    let mut write = |name: &str, bytes: &[u8]| {
+        let path = request.destination.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+        writeln!(manifest, "{:x}  {name}", Sha256::digest(bytes)).unwrap();
+    };
+    write("identity.syx", &crate::identity_stage::guitar_reply());
+    for name in ["original-1.syx", "original-2.syx"] {
+        write(name, b"synthetic metadata");
+    }
+    for bank in 0..12 {
+        write(&format!("bank-names/{bank:02}.syx"), b"synthetic bank name");
+    }
+    let mut target_path = None;
+    for preset in Preset::all() {
+        let stem = line6_devices::backup::variax_preset_stem(preset);
+        write(&format!("{stem}-1.syx"), b"synthetic metadata");
+        write(&format!("{stem}-2.syx"), b"synthetic metadata");
+        let index = (preset.bank() + 1) * 5 - 1 - preset.slot();
+        let name = format!(
+            "programs/{index:02}-{}-{}.bin",
+            preset.bank_name().replace(' ', "_"),
+            preset.slot() + 1
+        );
+        write(&name, &saved);
+        if preset == request.slots[0] {
+            target_path = Some(request.destination.join(name));
+        }
+    }
+    std::fs::write(request.destination.join("MANIFEST.sha256"), manifest).unwrap();
+
+    let prepared = Prepared::new(&request, Some(tmp.path()), || false).unwrap();
+    assert!(prepared.targets.is_empty());
+    assert!(prepared.stores.is_none());
+
+    std::fs::write(target_path.unwrap(), b"tampered restore image").unwrap();
+    let error = Prepared::new(&request, Some(tmp.path()), || false)
+        .err()
+        .unwrap();
+    assert!(error.contains("does not match MANIFEST.sha256"));
+}

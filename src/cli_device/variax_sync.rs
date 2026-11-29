@@ -1,0 +1,198 @@
+use super::*;
+use crate::{
+    families::variax::diagnostics::{Command, Decision, Dialog, EditorAction},
+    session_log::{Disposition, Endpoint, Operation, WidgetInput},
+    variax_device_sync::Action,
+};
+use line6_devices::family::variax::Preset;
+use std::path::PathBuf;
+
+const CONSENT: &str = "Variax library actions are declined by default. Supply --yes for device access and --confirm for the named slots.";
+
+#[derive(Debug)]
+pub(super) struct Request {
+    pub action: Action,
+    pub draft: PathBuf,
+    pub destination: PathBuf,
+    pub slots: Vec<Preset>,
+    pub unit: Option<String>,
+    pub json: bool,
+    pub yes: bool,
+    pub confirm: bool,
+    pub cancel: bool,
+}
+
+pub(super) fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String> {
+    use WorkbenchCommand as W;
+    let action = match command {
+        W::DeviceVariaxWrite => Action::WriteSelected,
+        W::DeviceVariaxSync => Action::Sync,
+        W::DeviceVariaxReadUnmodified | W::DeviceVariaxRevert => Action::ReadUnmodified,
+        _ => unreachable!("Variax library command"),
+    };
+    let usage = || format!("Usage: variax-workbench {}", command.spec().usage());
+    let mut args = args.iter();
+    let mut request = Request {
+        action,
+        draft: PathBuf::new(),
+        destination: PathBuf::new(),
+        slots: Vec::new(),
+        unit: None,
+        json: false,
+        yes: false,
+        confirm: false,
+        cancel: false,
+    };
+    if matches!(args.as_slice(), [cancel] if cancel == "--cancel") {
+        request.cancel = true;
+        return Ok(request);
+    }
+    let path = |value: Option<&OsString>| {
+        value
+            .filter(|value| !value.is_empty() && !value.as_encoded_bytes().starts_with(b"-"))
+            .map(PathBuf::from)
+            .ok_or_else(usage)
+    };
+    request.draft = path(args.next())?;
+    request.destination = path(args.next())?;
+    while let Some(option) = args.next() {
+        match option.to_str() {
+            Some("--slot") => {
+                let index = |value: Option<&OsString>| value?.to_str()?.parse::<u8>().ok();
+                let bank = index(args.next());
+                let slot = index(args.next());
+                let position = bank
+                    .zip(slot)
+                    .and_then(|(bank, slot)| Preset::new(bank, slot))
+                    .ok_or("Use --slot BANK SLOT with bank 0–11 and slot 0–4.")?;
+                if request.slots.contains(&position) {
+                    return Err("Each Variax slot may be specified only once.".into());
+                }
+                request.slots.push(position);
+            }
+            Some("--unit") if request.unit.is_none() => {
+                request.unit = Some(
+                    args.next()
+                        .and_then(|value| value.to_str())
+                        .filter(|id| !id.is_empty() && !id.starts_with('-'))
+                        .ok_or_else(usage)?
+                        .to_owned(),
+                );
+            }
+            Some("--yes") if !request.yes => request.yes = true,
+            Some("--confirm") if !request.confirm => request.confirm = true,
+            Some("--json") if !request.json => request.json = true,
+            _ => return Err(usage()),
+        }
+    }
+    if request.slots.is_empty() {
+        return Err(usage());
+    }
+    Ok(request)
+}
+
+impl Request {
+    pub(super) fn refusal(&self) -> Option<&'static str> {
+        self.action
+            .refusal()
+            .or_else(|| (!self.yes || !self.confirm).then_some(CONSENT))
+    }
+}
+
+pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), String> {
+    let request = parse(command, args)?;
+    let data_root = crate::session_log::default_data_root();
+    let _guard = crate::session_log::start(data_root.clone());
+    let trace = Operation::begin(Endpoint::Variax);
+    let record_command = |disposition| {
+        let command = match command {
+            WorkbenchCommand::DeviceVariaxRevert => Command::RevertSlot,
+            _ => request.action.command(),
+        };
+        trace.variax_editor(
+            EditorAction::Command {
+                command,
+                input: WidgetInput::Other,
+            },
+            disposition,
+        );
+    };
+    let decision = |decision, disposition| {
+        trace.variax_editor(
+            EditorAction::Decision {
+                dialog: Dialog::Sync,
+                decision,
+                input: WidgetInput::Other,
+            },
+            disposition,
+        );
+    };
+    let report = if request.cancel {
+        record_command(Disposition::Cancelled);
+        decision(Decision::Cancel, Disposition::Cancelled);
+        Report::failed("Variax library action cancelled.")
+    } else if let Some(reason) = request.refusal() {
+        record_command(Disposition::Blocked);
+        decision(Decision::Confirm, Disposition::Blocked);
+        Report::failed(reason)
+    } else {
+        record_command(Disposition::Accepted);
+        decision(
+            if request.action.writes() {
+                Decision::Write
+            } else {
+                Decision::ReadUnmodified
+            },
+            Disposition::Accepted,
+        );
+        decision(Decision::Confirm, Disposition::Accepted);
+        #[cfg(all(not(test), feature = "usb", target_os = "linux"))]
+        let report = workflow::variax_sync::run(
+            &request,
+            &trace,
+            system_inventory,
+            &native::Native,
+            data_root.as_deref(),
+        );
+        #[cfg(not(all(not(test), feature = "usb", target_os = "linux")))]
+        let report = Report::failed("Variax library device actions are unavailable in this build.");
+        #[cfg(all(not(test), feature = "usb", target_os = "linux"))]
+        let cancelled = report
+            .units
+            .iter()
+            .any(|unit| unit.state == State::Cancelled);
+        #[cfg(not(all(not(test), feature = "usb", target_os = "linux")))]
+        let cancelled = false;
+        if cancelled {
+            decision(Decision::Cancel, Disposition::Cancelled);
+            record_command(Disposition::Cancelled);
+        } else {
+            record_command(if report.error.is_none() {
+                Disposition::Applied
+            } else {
+                Disposition::Failed
+            });
+        }
+        report
+    };
+    trace.finished(report.error.is_none());
+    if report.units.is_empty() && report.error.is_none() && !request.json {
+        println!("No named draft models differ from the verified backup.");
+        return Ok(());
+    }
+    output(report, request.json)
+}
+
+#[derive(Debug, Serialize)]
+pub(super) struct ResultRow {
+    pub verified: Vec<(u8, u8)>,
+    pub pending: Vec<(u8, u8)>,
+    pub store_unknown: bool,
+    pub output: Option<String>,
+}
+
+pub fn print_help() {
+    println!(
+        "{CONSENT}\nUse --slot BANK SLOT with zero-based indices (bank 0–11, slot 0–4). Repeat --slot to select several positions. Use --unit ID from 'device list' when several guitars match. Ctrl+C stops remaining work and releases the route."
+    );
+}

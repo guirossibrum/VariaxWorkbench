@@ -104,6 +104,12 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 W::VariaxEdit => variax::print_help(),
                 W::RecordingSession => recording::print_help(),
                 _ if spec.section == Section::Hd500x => hd500x::print_help(),
+                W::DeviceVariaxWrite
+                | W::DeviceVariaxReadUnmodified
+                | W::DeviceVariaxRevert
+                | W::DeviceVariaxSync => {
+                    variax_workbench::cli_device::print_variax_sync_help();
+                }
                 W::DeviceRecall => variax_workbench::cli_device::print_recall_help(),
                 W::DeviceStore => variax_workbench::cli_device::print_store_help(),
                 W::DeviceRecallVariax | W::DeviceRecallLinked => {
@@ -195,7 +201,11 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 | W::DevicePodxtStage
                 | W::DevicePodxtEdit
                 | W::DeviceRecallVariax
-                | W::DeviceRecallLinked,
+                | W::DeviceRecallLinked
+                | W::DeviceVariaxWrite
+                | W::DeviceVariaxReadUnmodified
+                | W::DeviceVariaxRevert
+                | W::DeviceVariaxSync,
                 _,
             ) => variax_workbench::cli_device::run(command, values),
             (W::DeviceCapabilities, []) => print_device_capabilities(None),

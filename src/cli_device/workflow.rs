@@ -6,6 +6,8 @@ mod recall;
 mod store;
 #[cfg(any(test, target_os = "linux"))]
 pub(super) mod variax_live;
+#[cfg(any(test, target_os = "linux"))]
+pub(super) mod variax_sync;
 use crate::{
     cli_actions::{Unit, UnitSelectionError, resolve_unit},
     firmware_notice::FirmwareNotice,
@@ -544,6 +546,26 @@ pub(super) fn run<B: Backend>(
                     {
                         row.operations
                             .extend(["device stage podxt", "device edit podxt"]);
+                    }
+                    #[cfg(all(feature = "usb", target_os = "linux"))]
+                    if !is_pod {
+                        use crate::variax_device_sync::Action as SyncAction;
+                        for (action, commands) in [
+                            (
+                                SyncAction::ReadUnmodified,
+                                ["device read-unmodified variax", "device revert variax"]
+                                    .as_slice(),
+                            ),
+                            (
+                                SyncAction::WriteSelected,
+                                ["device write-to-device variax"].as_slice(),
+                            ),
+                            (SyncAction::Sync, ["device sync variax"].as_slice()),
+                        ] {
+                            if action.permitted() && action.check_gates().is_ok() {
+                                row.operations.extend(commands);
+                            }
+                        }
                     }
                     #[cfg(feature = "usb")]
                     if backup::offered(Some(selection_family(is_pod))) {

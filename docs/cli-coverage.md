@@ -682,8 +682,36 @@ result. The owner runs the first native CLI store after approval.
 
 PODxt setup stores, current-tone stores and Sync remain under
 [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316) for separate
-children. Variax Write to device, Sync and bank-name storage remain separate
-from this slice under [#205](https://github.com/guirossibrum/VariaxWorkbench/issues/205).
+children.
+
+[#364](https://github.com/guirossibrum/VariaxWorkbench/issues/364) adds
+Variax Write to device, Read unmodified, Revert, and Sync on the supported
+Linux USB route through a PODxt Live.
+
+```sh
+variax-workbench device write-to-device variax DRAFT.vwb BACKUP_DIR --slot 2 0 --yes --confirm
+variax-workbench device sync variax DRAFT.vwb BACKUP_DIR --slot 2 0 --slot 2 1 --yes --confirm --json
+variax-workbench device read-unmodified variax DRAFT.vwb NEW.vwb --slot 2 0 --yes --confirm
+variax-workbench device revert variax DRAFT.vwb NEW.vwb --slot 2 0 --slot 2 1 --yes --confirm
+```
+
+The draft is a fixed 12-bank Variax library. Banks and slots are zero-based.
+Supply every slot explicitly and add `--unit ID` from `device list` when
+several guitars match. `--yes` consents to device access. `--confirm`
+confirms changes to the named positions. Read unmodified and Revert reload
+those positions from the guitar and save a new copy after checked release.
+The input file is preserved. The last position read or verified is left
+playing.
+
+Write and Sync use separate switches, both closed pending their first
+owner tests. They require a verified firmware 3.10 backup with byte-level
+restore images. Sync considers only modified models among the named slots.
+Before storing a model, the shared GUI procedure checks the full saved
+image against its restore image. It marks the position verified after
+full read-back. If the outcome is uncertain, the command stops the batch
+and reports the warning and any remaining pending slots. Ctrl+C requests
+a stop and checked release. Each command also accepts `--cancel` by itself.
+Bank names remain under [#205](https://github.com/guirossibrum/VariaxWorkbench/issues/205).
 
 ### Catalogue only capabilities
 
