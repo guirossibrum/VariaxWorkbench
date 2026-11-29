@@ -251,7 +251,20 @@ impl LockerDrafts {
         bank: BankKind,
         library: &BTreeMap<u16, EditBuffer>,
     ) -> Result<(), String> {
-        if bundle.is_collection() || bundle.preset_count(source) != Some(usize::from(bank.size())) {
+        self.stage_bank_rows(bundle, source, bank, library, false)
+    }
+
+    fn stage_bank_rows(
+        &mut self,
+        bundle: &PodBundleLibrary,
+        source: usize,
+        bank: BankKind,
+        library: &BTreeMap<u16, EditBuffer>,
+        mark: bool,
+    ) -> Result<(), String> {
+        if (!mark && bundle.is_collection())
+            || bundle.preset_count(source) != Some(usize::from(bank.size()))
+        {
             return Err(format!(
                 "Select a fixed bank with {} compatible entries.",
                 bank.size()
@@ -262,7 +275,7 @@ impl LockerDrafts {
             let tone = bundle
                 .tone(source, usize::from(slot.index()))
                 .map_err(|error| error.detail())?;
-            next.revise(slot, &tone, library)?;
+            next.revise_with_mark(slot, &tone, library, mark)?;
         }
         *self = next;
         Ok(())
@@ -284,7 +297,10 @@ impl LockerDrafts {
             if source.kind() != target.kind() || source.kind() == BankKind::AmpSetups {
                 return Err("Only tones or FX setups of the same bank type can be swapped.".into());
             }
-            next.swap(source, destination, library)?;
+            let first = next.tone(source, library)?;
+            let second = next.tone(destination, library)?;
+            next.stage_locker_patch_marked(source, &second, library)?;
+            next.stage_locker_patch_marked(destination, &first, library)?;
         }
         *self = next;
         Ok(())
@@ -331,7 +347,7 @@ impl LockerDrafts {
         let mut next = self.clone();
         for (tone, index) in tones.iter().zip(target.index()..target.kind().size()) {
             let slot = Location::new(target.kind(), index).expect("valid bank index");
-            next.revise(slot, tone, library)?;
+            next.stage_locker_patch_marked(slot, tone, library)?;
         }
         *self = next;
         Ok(())
@@ -347,7 +363,7 @@ impl LockerDrafts {
         let mut next = self.clone();
         let targets = BankKind::ALL.into_iter().skip_while(|&bank| bank != target);
         for (&bank, target) in banks.iter().zip(targets) {
-            next.stage_bank(source, bank, target, library)?;
+            next.stage_bank_rows(source, bank, target, library, true)?;
         }
         *self = next;
         Ok(())

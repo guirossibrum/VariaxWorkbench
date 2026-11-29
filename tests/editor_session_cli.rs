@@ -87,6 +87,33 @@ fn failure(output: &Output) -> String {
 }
 
 #[test]
+fn podxt_session_tracks_attached_and_detached_browsers_by_source() {
+    let fixture = Fixture::new();
+    for name in ["first.l6c", "second.l6c"] {
+        variax_workbench::pod_preset::new_empty_podxt_collection()
+            .unwrap()
+            .save_copy(&fixture.path(name))
+            .unwrap();
+    }
+    let output = success(fixture.script(
+        "new podxt tone editor.l6t\n\
+         podxt library-browser open first.l6c\n\
+         podxt library-browser open second.l6c\n\
+         podxt library-browser open ./second.l6c\n\
+         podxt library-browser detach 1\n\
+         podxt library-browser close 2\n\
+         podxt library-browser list\n\
+         quit\n",
+    ));
+    assert!(output.contains("Library browser 1 opened attached."));
+    assert!(output.contains("Library browser 2 opened detached."));
+    assert!(output.contains("Library browser 2 is already open."));
+    assert!(output.contains("Library browser 1 is detached."));
+    assert!(output.contains("Library browser 2 closed."));
+    assert!(output.contains("1  detached") && !output.contains("2  detached"));
+}
+
+#[test]
 fn session_help_and_inventory_cover_close_and_family_actions() {
     let fixture = Fixture::new();
     let help = success(fixture.command().arg("--help").output().unwrap());

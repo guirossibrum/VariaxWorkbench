@@ -420,6 +420,20 @@ impl PodxtEditor {
                 return;
             }
         };
+        #[cfg(feature = "usb")]
+        if self.live.connected()
+            && matches!(
+                log.action,
+                PodxtAction::AuditionLockerFile
+                    | PodxtAction::PreviewLibraryTone
+                    | PodxtAction::OpenLockerFile
+            )
+            && let Ok(setup) = PodTone::parse(bytes.clone())
+            && setup.container() != ContainerKind::L6pa
+        {
+            self.apply_locker_setup(ctx, setup, log.child(PodxtAction::ApplyLockerSetup));
+            return;
+        }
         self.request_stage_document_with_context(
             bytes,
             source,

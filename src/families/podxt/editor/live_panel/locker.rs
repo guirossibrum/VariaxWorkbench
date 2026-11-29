@@ -596,6 +596,11 @@ impl Locker {
                                     old != self.selected || modifiers.command || modifiers.shift,
                                 );
                             }
+                            if response.dnd_hover_payload::<Drag>().is_some()
+                                || response.dnd_hover_payload::<TreeDrag>().is_some()
+                            {
+                                DropPosition::of(&response).paint(ui, response.rect);
+                            }
                             if let Some(payload) = release_payload::<Drag>(&response) {
                                 let operation = diagnostics::operation(ui.ctx());
                                 let input = PodxtCommandInput::Pointer;

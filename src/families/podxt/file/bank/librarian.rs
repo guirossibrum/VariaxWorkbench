@@ -237,15 +237,14 @@ impl PodBundleLibrary {
         }
         let tones = positions
             .iter()
-            .map(|&(bank, slot)| {
-                self.folder(bank)?;
-                self.tone(bank, slot)
-            })
+            .map(|&(bank, slot)| self.tone(bank, slot))
             .collect::<Result<Vec<_>, _>>()?;
         let start = boundary - positions.range((target, 0)..(target, boundary)).count();
         let mut next = self.clone();
         for (bank, slot) in positions.into_iter().rev() {
-            next.delete_collection_tone(bank, slot)?;
+            if self.membership_editable(bank) {
+                next.delete_collection_tone(bank, slot)?;
+            }
         }
         for (slot, tone) in (start..).zip(&tones) {
             next.insert_tone(target, slot, tone)?;

@@ -457,13 +457,18 @@ fn library_browsers_open_independently_and_detach_from_the_locker() {
     assert_eq!(editor.locker.files.browsers().count(), 2);
     assert_eq!(editor.locker.files.detached.len(), 1);
     let headless = HeadlessLocker::new(&ctx);
-    headless.render(&ctx, &mut app, vec![]);
+    for _ in 0..3 {
+        headless.render(&ctx, &mut app, vec![]);
+    }
     assert!(headless.labels().iter().any(|label| label == "First.l6c"));
     assert!(headless.labels().iter().any(|label| label == "Second.l6c"));
     headless.click(&ctx, &mut app, true, "Move To Window");
     assert!(app.podxt().locker.files.browser.is_none());
     assert_eq!(app.podxt().locker.files.detached.len(), 2);
     app.podxt_mut().locker.set_visible(false);
+    for _ in 0..2 {
+        headless.render(&ctx, &mut app, vec![]);
+    }
     let root = headless.render(&ctx, &mut app, vec![]);
     let labels = visible_text(&root);
     assert!(labels.iter().any(|(label, _)| label == "First.l6c"));

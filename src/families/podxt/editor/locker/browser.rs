@@ -55,6 +55,22 @@ impl DropPosition {
             Self::On
         }
     }
+
+    pub(in super::super) fn paint(self, ui: &egui::Ui, rect: egui::Rect) {
+        let stroke = ui.visuals().selection.stroke;
+        match self {
+            Self::On => {
+                ui.painter()
+                    .rect_stroke(rect, 2.0, stroke, egui::StrokeKind::Inside);
+            }
+            Self::Before => {
+                ui.painter().hline(rect.x_range(), rect.top(), stroke);
+            }
+            Self::After => {
+                ui.painter().hline(rect.x_range(), rect.bottom(), stroke);
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -148,7 +164,10 @@ impl Browser {
                         name.clone()
                     };
                     let response = ui
-                        .selectable_label(self.selection.contains(&item), label)
+                        .add_sized(
+                            [ui.available_width(), ui.spacing().interact_size.y],
+                            egui::Button::selectable(self.selection.contains(&item), label),
+                        )
                         .interact(egui::Sense::click_and_drag());
                     if let Some(log) = response
                         .clone()
@@ -193,6 +212,12 @@ impl Browser {
                             items,
                             library: self.library.clone(),
                         });
+                    }
+                    let hovering = response.dnd_hover_payload::<TreeDrag>().is_some();
+                    #[cfg(feature = "usb")]
+                    let hovering = hovering || response.dnd_hover_payload::<Drag>().is_some();
+                    if hovering {
+                        DropPosition::of(&response).paint(ui, response.rect);
                     }
                     if let Some(source) = release_payload::<TreeDrag>(&response) {
                         let copy = ui.input(|input| input.modifiers.command);
@@ -352,8 +377,15 @@ impl Browser {
         let title = self.title();
         if self.detached {
             let focus = std::mem::take(&mut self.focus);
+            let screen = ui.ctx().content_rect();
+            let offset = (self.id % 6) as f32 * 18.0;
             let window = egui::Window::new(title)
                 .id(id)
+                .default_width(300.0)
+                .default_pos(egui::pos2(
+                    (screen.right() - 325.0 - offset).max(screen.left()),
+                    screen.top() + 35.0 + offset,
+                ))
                 .open(&mut open)
                 .enabled(ui.is_enabled());
             if let Some(response) = window.show(ui.ctx(), |ui| {

@@ -44,6 +44,17 @@ pub(super) fn action(command: &str) -> Option<Action> {
     })
 }
 
+fn locker_tone_source(path: &str, entry: Option<&str>) -> Result<PodTone, String> {
+    if let Some(entry) = entry {
+        let (bank, slot) = browser_item(entry)?;
+        bundle_file(path)?
+            .tone(bank, slot.ok_or("Use BANK:TONE.")?)
+            .map_err(|error| error.detail())
+    } else {
+        file_tone(path)
+    }
+}
+
 impl Locker {
     pub(super) fn audition_locker_tone(
         &mut self,
@@ -68,14 +79,12 @@ impl Locker {
             return Err(error.into());
         }
         logged(trace, action, || {
-            let tone = if let Some(entry) = entry {
-                let (bank, slot) = browser_item(entry)?;
-                bundle_file(path)?
-                    .tone(bank, slot.ok_or("Use BANK:TONE.")?)
-                    .map_err(|error| error.detail())?
-            } else {
-                file_tone(path)?
-            };
+            let tone = locker_tone_source(path, entry)?;
+            if tone.container() != crate::pod_preset::ContainerKind::L6pa {
+                return Err(
+                    "Use apply-setup-file or apply-setup-browser to audition a setup.".into(),
+                );
+            }
             let payload = podxt_edit_buffer::encode(&tone)?;
             self.audition_buffer(&payload, unit, trace)?;
             Ok(Output::Text(
@@ -149,10 +158,39 @@ impl Locker {
         current: impl FnOnce() -> Result<PodTone, String>,
         trace: &Operation,
     ) -> Result<Output, String> {
-        let action = PodxtAction::ApplyLockerSetup;
         let [label, flags @ ..] = args else {
             return Err(HELP.into());
         };
+        let slot = self.slot(label)?;
+        if slot.kind() == BankKind::Tones {
+            return Err("Choose an Amp Setup or FX Setup slot.".into());
+        }
+        self.apply_setup_source(flags, current, |locker| locker.tone(slot), trace)
+    }
+
+    pub(super) fn apply_locker_file_setup(
+        &mut self,
+        browser: bool,
+        args: &[String],
+        current: impl FnOnce() -> Result<PodTone, String>,
+        trace: &Operation,
+    ) -> Result<Output, String> {
+        let (path, entry, flags) = match (browser, args) {
+            (true, [path, entry, flags @ ..]) => (path, Some(entry.as_str()), flags),
+            (false, [path, flags @ ..]) => (path, None, flags),
+            _ => return Err(super::HELP.into()),
+        };
+        self.apply_setup_source(flags, current, |_| locker_tone_source(path, entry), trace)
+    }
+
+    fn apply_setup_source(
+        &mut self,
+        flags: &[String],
+        current: impl FnOnce() -> Result<PodTone, String>,
+        source: impl FnOnce(&Self) -> Result<PodTone, String>,
+        trace: &Operation,
+    ) -> Result<Output, String> {
+        let action = PodxtAction::ApplyLockerSetup;
         let (flags, packs) = match flags {
             [flags @ .., key, mask] if key == "--packs" => {
                 let mask = match mask.strip_prefix("0x") {
@@ -168,10 +206,6 @@ impl Locker {
         };
         let unit = consent(flags)?;
         self.idle()?;
-        let slot = self.slot(label)?;
-        if slot.kind() == BankKind::Tones {
-            return Err("Choose an Amp Setup or FX Setup slot.".into());
-        }
         if let Err(error) = transfer::buffer_admission() {
             trace.podxt_command(action, INPUT, Disposition::Blocked);
             return Err(error);
@@ -179,7 +213,7 @@ impl Locker {
         trace.podxt_command(action, INPUT, Disposition::Accepted);
         let result = (|| {
             self.check_transfer_attachment()?;
-            let plan = transfer::apply_librarian_setup(&current()?, self.tone(slot)?, packs)?;
+            let plan = transfer::apply_librarian_setup(&current()?, source(self)?, packs)?;
             if !plan.unavailable_models.is_empty() {
                 trace.podxt_command(
                     PodxtAction::ContinueLockerSetupModels,

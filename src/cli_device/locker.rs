@@ -48,6 +48,8 @@ pub const HELP: &str = "PODxt Tone Locker in an editor session (podxt device-loc
   get-bank BANK OUTPUT                     Save a bank as a collection
   audition-file PATH --yes --confirm [--unit ID]
   audition-browser PATH BANK:TONE --yes --confirm [--unit ID]
+  apply-setup-file PATH --yes --confirm [--unit ID] [--packs MASK]
+  apply-setup-browser PATH BANK:TONE --yes --confirm [--unit ID] [--packs MASK]
   stage-bundle PATH --confirm              Stage every slot from a fixed L6BA
   replace-bundle PATH PLAYING --yes --confirm [--unit ID]
                                            Stage the bundle and audition its playing tone
@@ -220,6 +222,16 @@ impl Locker {
             && command == "apply-setup"
         {
             return self.apply_locker_setup(args, editor, trace);
+        }
+        if let [command, args @ ..] = args
+            && matches!(command.as_str(), "apply-setup-file" | "apply-setup-browser")
+        {
+            return self.apply_locker_file_setup(
+                command == "apply-setup-browser",
+                args,
+                editor,
+                trace,
+            );
         }
         if let Some((command, args)) = args.split_first()
             && let Some(action) = patch_transfer::action(command)

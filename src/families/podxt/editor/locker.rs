@@ -848,7 +848,7 @@ impl FileBrowser {
                     self.open_library(Some(path.clone()), log);
                 }
                 let open = ui
-                    .button("Open in editor")
+                    .add_enabled(!library_file, egui::Button::new("Open in editor"))
                     .podxt_command(PodxtAction::OpenLockerFile)
                     .or_else(|| {
                         (activate_file && !library_file).then(|| {
