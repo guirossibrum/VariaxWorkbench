@@ -1095,6 +1095,7 @@ impl LivePanel {
     fn clear_follow_notices(&mut self) {
         self.save_ingress.set_follow_repaint(None);
         self.follow_notices.clear();
+        self.tuner.device_notice(false);
         #[cfg(any(test, target_os = "linux", target_os = "macos"))]
         {
             self.follow_read_due = None;
@@ -1332,6 +1333,9 @@ impl LivePanel {
                     }
                     _ => {
                         if let Some(update) = notice.update() {
+                            if let ReadUpdate::TunerMode(active) = update {
+                                self.tuner.device_notice(active);
+                            }
                             self.apply_follow_update(update, at);
                         }
                     }
@@ -1340,6 +1344,15 @@ impl LivePanel {
             if let Some((_, target, log)) = self.linux_follow_due.take() {
                 self.select_physical_channel(target, ctx, log);
             }
+        }
+        #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+        if eligible
+            && self.tuner.pending_device_open()
+            && self.can_open_tuner()
+            && self.follow.pause_for_notification(ctx)
+        {
+            self.toggle_tuner(ctx, PodxtCommandInput::Native);
+            return;
         }
         let passive = self.device.as_ref().filter(|_| eligible);
         #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -1478,6 +1491,9 @@ impl LivePanel {
                 } else {
                     log.result(result.is_ok());
                 }
+            }
+            if same_device && !stopped && result.is_ok() {
+                self.snapshot.tuner_mode = false;
             }
             self.tuner.finished(stopped, result);
             ctx.request_repaint();
@@ -2199,26 +2215,65 @@ impl LivePanel {
         self.tuner = tuner::Tuner::with_preferences(preferences);
     }
 
-    pub(super) fn tuner_command(&mut self, ui: &mut egui::Ui) -> Option<egui::Response> {
-        if !self.visible() {
-            return None;
+    fn can_open_tuner(&self) -> bool {
+        self.visible() && self.device_ready() && !self.busy() && self.admitted(ReadCommand::Tuner)
+    }
+
+    pub(super) fn tuner_shortcut(&mut self, ctx: &egui::Context) {
+        if (self.visible() || self.tuner.is_open())
+            && ctx.input_mut(|input| input.consume_shortcut(&tuner::SHORTCUT))
+        {
+            self.toggle_tuner(ctx, PodxtCommandInput::Keyboard);
         }
-        let available = self.device_ready() && !self.busy() && self.admitted(ReadCommand::Tuner);
-        let response = ui.add_enabled(available, egui::Button::new("Tuner"));
-        if let Some(input) = diagnostics::click_input(&response) {
-            let log = CommandLog::begin(ui.ctx(), PodxtAction::OpenTuner).with_input(input.into());
-            if self.tuner.is_open() {
-                log.record(Disposition::Blocked);
-            } else {
-                let result = self.queue_read(ReadCommand::Tuner, ui.ctx(), false, &log);
-                if result.is_ok() {
-                    self.snapshot.tuner_mode = false;
-                }
-                self.tuner.started(result, Some(log));
-                ui.ctx().request_repaint();
+    }
+
+    pub(super) fn tuner_menu(&mut self, ui: &mut egui::Ui) {
+        if !self.visible() && !self.tuner.is_open() {
+            return;
+        }
+        let menu = ui.menu_button("Editor", |ui| {
+            if self.tuner_button(ui, true).clicked() {
+                ui.close();
             }
+        });
+        diagnostics::popup_open(&menu, PodxtAction::TunerMenu);
+    }
+
+    pub(super) fn tuner_command(&mut self, ui: &mut egui::Ui) -> Option<egui::Response> {
+        self.visible().then(|| self.tuner_button(ui, false))
+    }
+
+    fn tuner_button(&mut self, ui: &mut egui::Ui, menu: bool) -> egui::Response {
+        let mut button = egui::Button::new("Tuner").selected(self.tuner.is_open());
+        if menu {
+            button = button.shortcut_text(ui.ctx().format_shortcut(&tuner::SHORTCUT));
         }
-        Some(response)
+        let response = ui.add_enabled(self.can_open_tuner() || self.tuner.is_open(), button);
+        if let Some(input) = diagnostics::click_input(&response) {
+            self.toggle_tuner(ui.ctx(), input.into());
+        }
+        response
+    }
+
+    fn toggle_tuner(&mut self, ctx: &egui::Context, input: PodxtCommandInput) {
+        let worker = self
+            .worker
+            .as_ref()
+            .filter(|worker| worker.command == ReadCommand::Tuner);
+        if self.tuner.toggle_close(ctx, worker, input) {
+            return;
+        }
+        let log = CommandLog::begin(ctx, PodxtAction::OpenTuner).with_input(input);
+        if !self.can_open_tuner() {
+            log.record(Disposition::Blocked);
+            return;
+        }
+        let result = self.queue_read(ReadCommand::Tuner, ctx, false, &log);
+        if result.is_ok() {
+            self.snapshot.tuner_mode = false;
+        }
+        self.tuner.started(result, Some(log));
+        ctx.request_repaint();
     }
 
     pub(super) fn show_tuner(
@@ -2227,14 +2282,15 @@ impl LivePanel {
         button: Option<&egui::Response>,
         fallback: &egui::Response,
     ) {
+        // A terminal popup can be dismissed from the toolbar even when
+        // starting a fresh session there is no longer available.
+        let focus_target = button.filter(|_| self.can_open_tuner()).unwrap_or(fallback);
         self.tuner.show(
             ctx,
             self.worker
                 .as_ref()
                 .filter(|worker| worker.command == ReadCommand::Tuner),
-            button
-                .filter(|response| response.enabled())
-                .unwrap_or(fallback),
+            focus_target,
         );
     }
 

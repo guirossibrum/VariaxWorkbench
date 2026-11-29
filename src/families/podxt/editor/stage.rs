@@ -690,6 +690,10 @@ impl PodxtEditor {
     fn stage_toolbar(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>) {
         #[cfg(feature = "usb")]
         let mut tuner_controls = None;
+        #[cfg(feature = "usb")]
+        if !services.picker.is_open() && !self.stage_has_pending_document() {
+            self.live.tuner_shortcut(ui.ctx());
+        }
         ui.horizontal_wrapped(|ui| {
             ui.menu_button("File actions", |ui| {
                 #[cfg(feature = "usb")]
@@ -873,7 +877,7 @@ impl PodxtEditor {
         false
     }
 
-    fn stage_connection(&self, ui: &mut egui::Ui, current: bool) {
+    fn stage_connection(&mut self, ui: &mut egui::Ui, current: bool) {
         #[cfg(feature = "usb")]
         if current
             && self.stage_uses_direct_edit(CURRENT_STAGE)
@@ -925,6 +929,8 @@ impl PodxtEditor {
             if let Some(source) = source {
                 controls::readout(ui, source);
             }
+            #[cfg(feature = "usb")]
+            self.live.tuner_menu(ui);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 controls::readout(ui, "No live audio");
             });

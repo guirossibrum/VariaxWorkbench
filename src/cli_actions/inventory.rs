@@ -426,6 +426,7 @@ gui_inventory! {
         OpenModelPacks,
       ];
       workbench(W::DeviceTuner) => [
+        TunerMenu,
         OpenTuner,
         StopTuner,
         DismissTuner,

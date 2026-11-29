@@ -29,6 +29,7 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 - [ ] [#361](https://github.com/guirossibrum/VariaxWorkbench/issues/361) awaits the owner's first Variax live edit. The CLI shares the desktop's closed switch. [Working-buffer command](cli-coverage.md#live-edits).
 - [ ] [#349](https://github.com/guirossibrum/VariaxWorkbench/issues/349) awaits the owner's first CLI rig check.
 - [ ] [#363](https://github.com/guirossibrum/VariaxWorkbench/issues/363) awaits the owner's first CLI Variax Follow, PODxt Live Follow and PODxt tuner runs.
+- [ ] [#314](https://github.com/guirossibrum/VariaxWorkbench/issues/314) awaits owner verification of the tuner shortcut, sustained pitch polling, manual stop, and physical off. Auto-open from a physical on notice can send CC 69 and has its own closed switch for the owner test.
 - [ ] [#355](https://github.com/guirossibrum/VariaxWorkbench/issues/355) awaits the owner's first CLI PODxt tone read and Variax and PODxt Device Check backups.
 - [ ] [#362](https://github.com/guirossibrum/VariaxWorkbench/issues/362) awaits the owner's first native guided CLI Device Check and full-program Variax backup. [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316) tracks editor device-read follow-ups.
 - [ ] [#368](https://github.com/guirossibrum/VariaxWorkbench/issues/368) awaits the owner's first native CLI editor download, startup tone, Get Edit Buffer and guitar retry or driver-recovery checks on applicable routes. [CLI device reads](cli-coverage.md#device-reads).
