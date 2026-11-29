@@ -1,14 +1,13 @@
-use std::{
-    fs,
-    io::Write,
-    process::{Command, Stdio},
-};
+mod common;
+
+use common::workbench_command;
+use std::{fs, io::Write, process::Stdio};
 
 #[test]
 fn rehearsal_saves_partial_evidence_without_overwriting_any_report() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("session.txt");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_variax-check"))
+    let mut child = workbench_command!("variax-check", dir.path().join("app-data"))
         .args(["rehearse", path.to_str().unwrap()])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -25,7 +24,7 @@ fn rehearsal_saves_partial_evidence_without_overwriting_any_report() {
     let report = String::from_utf8(original.clone()).unwrap();
     assert_eq!(report.matches("NOT RUN").count(), 4);
     assert!(report.contains("Hardware recognition: UNVERIFIED"));
-    let retry = Command::new(env!("CARGO_BIN_EXE_variax-check"))
+    let retry = workbench_command!("variax-check", dir.path().join("app-data"))
         .args(["rehearse", path.to_str().unwrap()])
         .stdin(Stdio::null())
         .output()
@@ -36,7 +35,8 @@ fn rehearsal_saves_partial_evidence_without_overwriting_any_report() {
 
 #[test]
 fn live_mode_is_unavailable_and_plan_does_not_start_a_session() {
-    let output = Command::new(env!("CARGO_BIN_EXE_variax-check"))
+    let dir = tempfile::tempdir().unwrap();
+    let output = workbench_command!("variax-check", dir.path().join("app-data"))
         .arg("plan")
         .output()
         .unwrap();
@@ -45,7 +45,7 @@ fn live_mode_is_unavailable_and_plan_does_not_start_a_session() {
     assert!(plan.contains("OFFLINE REHEARSAL"));
     assert!(plan.contains("18-note spot check"));
     assert!(plan.contains("Existing alternate tuning"));
-    let live = Command::new(env!("CARGO_BIN_EXE_variax-check"))
+    let live = workbench_command!("variax-check", dir.path().join("app-data"))
         .arg("live")
         .output()
         .unwrap();

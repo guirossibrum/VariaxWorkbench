@@ -1,3 +1,6 @@
+mod common;
+
+use common::workbench_command;
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
@@ -12,9 +15,8 @@ use variax_workbench::{
 };
 
 fn cli(root: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_variax-workbench"))
+    workbench_command!("variax-workbench", root)
         .current_dir(root)
-        .env("VARIAX_WORKBENCH_DATA_DIR", root)
         .env("TMPDIR", root)
         .env("TEMP", root)
         .env("TMP", root)

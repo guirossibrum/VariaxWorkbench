@@ -1,3 +1,6 @@
+mod common;
+
+use common::workbench_command;
 use variax_workbench::{document::EditorDocument, edit::*, preset::PresetFile};
 
 fn preset() -> PresetFile {
@@ -168,7 +171,7 @@ fn cli_rejects_invalid_edits_before_creating_an_output_file() {
         ("02010004", "200000", "float", "123"),
         ("02010005", "200000", "int", "-13"),
     ] {
-        let result = std::process::Command::new(env!("CARGO_BIN_EXE_variax-workbench"))
+        let result = workbench_command!("variax-workbench", dir.path().join("app-data"))
             .arg("set")
             .arg(&input)
             .arg(&output)

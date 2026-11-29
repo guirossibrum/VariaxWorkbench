@@ -1,8 +1,7 @@
-use std::{
-    fs,
-    path::Path,
-    process::{Command, Output},
-};
+mod common;
+
+use common::workbench_command;
+use std::{fs, path::Path, process::Output};
 
 use variax_workbench::pod_preset::{
     H5EB_HEADER_BYTES, H5EB_SETLIST_COUNT, H5EP_MIN_BYTES, H5ES_HEADER_BYTES, H5ES_PRESET_COUNT,
@@ -18,7 +17,7 @@ const SLOT_FIVE_FUZZ: &[u8] =
 const TYPE12_SOURCE: &[u8] = include_bytes!("fixtures/type12-source.h5ep");
 
 fn cli(directory: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_variax-workbench"))
+    workbench_command!("variax-workbench", directory.join("app-data"))
         .current_dir(directory)
         .arg("hd500x")
         .args(args)
@@ -539,9 +538,8 @@ fn session(directory: &Path, commands: &str) -> Output {
     let recovery = directory.join("recovery");
     fs::create_dir_all(&recovery).unwrap();
     fs::write(directory.join("commands.txt"), commands).unwrap();
-    Command::new(env!("CARGO_BIN_EXE_variax-workbench"))
+    workbench_command!("variax-workbench", directory.join("app-data"))
         .current_dir(directory)
-        .env("VARIAX_WORKBENCH_DATA_DIR", directory.join("app-data"))
         .env("TMPDIR", &recovery)
         .env("TEMP", &recovery)
         .env("TMP", &recovery)
@@ -560,9 +558,10 @@ fn session_failure(output: Output) -> (String, String) {
 
 #[test]
 fn hd500x_session_exposes_stateful_inventory_and_help() {
+    let data = tempfile::tempdir().unwrap();
     let output = |args: &[&str]| {
         success(
-            Command::new(env!("CARGO_BIN_EXE_variax-workbench"))
+            workbench_command!("variax-workbench", data.path())
                 .args(args)
                 .output()
                 .unwrap(),
@@ -878,7 +877,7 @@ fn hd500x_record_transform_runs_both_directions_without_overwriting() {
     let input = fixture.path().join("record.json");
     let output = fixture.path().join("result.json");
     let command = |write: bool| {
-        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_variax-workbench"));
+        let mut command = workbench_command!("variax-workbench", fixture.path().join("app-data"));
         command.args(["hd500x", "transform-record"]).arg(&input);
         if write {
             command.arg(&output);

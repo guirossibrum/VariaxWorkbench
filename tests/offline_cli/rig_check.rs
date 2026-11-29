@@ -1,10 +1,11 @@
 use super::{cli, failure, success};
+use crate::common::workbench_command;
 use std::{
     ffi::OsStr,
     fs,
     io::Write,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
     time::{Duration, UNIX_EPOCH},
 };
 use variax_workbench::rig_check::{record, report};
@@ -14,7 +15,8 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_variax-workbench"))
+    let data = tempfile::tempdir().unwrap();
+    let mut child = workbench_command!("variax-workbench", data.path())
         .arg("rig-check")
         .args(args)
         .stdin(Stdio::piped())

@@ -1,3 +1,6 @@
+mod common;
+
+use common::workbench_command;
 use std::{
     fs,
     io::Write,
@@ -35,11 +38,10 @@ impl Fixture {
     }
 
     fn command(&self) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_variax-workbench"));
+        let mut command = workbench_command!("variax-workbench", self.path("app-data"));
         command
             .arg("session")
             .current_dir(self.dir.path())
-            .env("VARIAX_WORKBENCH_DATA_DIR", self.path("app-data"))
             .env("TMPDIR", self.path("recovery"))
             .env("TMP", self.path("recovery"))
             .env("TEMP", self.path("recovery"));
@@ -105,7 +107,7 @@ fn session_help_and_inventory_cover_close_and_family_actions() {
         assert!(help.contains(command), "Missing {command} in {help}");
     }
     let coverage = success(
-        Command::new(env!("CARGO_BIN_EXE_variax-workbench"))
+        workbench_command!("variax-workbench", fixture.path("app-data"))
             .arg("coverage")
             .output()
             .unwrap(),
@@ -712,11 +714,10 @@ open variax 'original model.vwm'
 fn podxt_live_session_dispatches_local_staging_and_discard_offline() {
     let fixture = Fixture::new();
     let command = || {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_variax-workbench"));
+        let mut command = workbench_command!("variax-workbench", fixture.path("app-data"));
         command
             .args(["device", "edit-session"])
-            .current_dir(fixture.dir.path())
-            .env("VARIAX_WORKBENCH_DATA_DIR", fixture.path("app-data"));
+            .current_dir(fixture.dir.path());
         command
     };
     let help = success(command().arg("--help").output().unwrap());
@@ -1045,7 +1046,7 @@ fn podxt_presentation_uses_verified_captures_for_read_only_views() {
     let fixture = Fixture::new();
     captured_podxt(&fixture, true);
     let run = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_variax-workbench"))
+        workbench_command!("variax-workbench", fixture.path("app-data"))
             .current_dir(fixture.dir.path())
             .arg("podxt")
             .args(args)

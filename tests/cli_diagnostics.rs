@@ -1,3 +1,6 @@
+mod common;
+
+use common::workbench_command;
 use std::{
     fs,
     path::Path,
@@ -6,14 +9,13 @@ use std::{
 
 use variax_workbench::session_log::{self, SelectedLogStatus, SessionGuard, SessionLog, Severity};
 
-fn cli() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_variax-workbench"))
+fn cli(root: &Path) -> Command {
+    workbench_command!("variax-workbench", root)
 }
 
 fn diagnostics(root: &Path, command: &str) -> Command {
-    let mut cli = cli();
-    cli.env("VARIAX_WORKBENCH_DATA_DIR", root)
-        .args(["diagnostics", command]);
+    let mut cli = cli(root);
+    cli.args(["diagnostics", command]);
     cli
 }
 
@@ -47,14 +49,18 @@ fn writer(folder: &Path, level: Severity) -> (SessionLog, SessionGuard) {
 
 #[test]
 fn reports_version_build_and_registry_help_in_core_and_gui_profiles() {
-    let title = success(cli().arg("version"));
-    assert_eq!(title, success(cli().arg("--version")));
+    let data = tempfile::tempdir().unwrap();
+    let title = success(cli(data.path()).arg("version"));
+    assert_eq!(title, success(cli(data.path()).arg("--version")));
     assert_eq!(title.trim_end(), variax_workbench::app_title());
     #[cfg(feature = "gui")]
-    assert_eq!(title, success(cli().args(["gui", "--version"])));
+    assert_eq!(title, success(cli(data.path()).args(["gui", "--version"])));
 
-    assert!(success(cli().args(["version", "--help"])).contains("Print the Workbench version"));
-    let group = success(cli().args(["diagnostics", "--help"]));
+    assert!(
+        success(cli(data.path()).args(["version", "--help"]))
+            .contains("Print the Workbench version")
+    );
+    let group = success(cli(data.path()).args(["diagnostics", "--help"]));
     for name in [
         "status",
         "log-folder",
@@ -63,11 +69,11 @@ fn reports_version_build_and_registry_help_in_core_and_gui_profiles() {
         "log-default-level",
     ] {
         assert!(group.contains(&format!("diagnostics {name}")), "{group}");
-        let help = success(cli().args(["diagnostics", name, "--help"]));
+        let help = success(cli(data.path()).args(["diagnostics", name, "--help"]));
         assert!(help.starts_with(&format!("Usage: variax-workbench diagnostics {name}")));
     }
 
-    let inventory = success(cli().arg("coverage"));
+    let inventory = success(cli(data.path()).arg("coverage"));
     assert!(inventory.contains("| `Desktop launcher version and build` | Implemented · `version`"));
     for (action, command) in [
         ("Diagnostics", "status"),

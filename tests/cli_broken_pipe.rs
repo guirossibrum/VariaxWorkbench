@@ -1,7 +1,7 @@
-use std::{
-    io,
-    process::{Command, Stdio},
-};
+mod common;
+
+use common::workbench_command;
+use std::{io, process::Stdio};
 
 #[test]
 fn offline_help_and_coverage_exit_quietly_on_closed_stdout() {
@@ -28,9 +28,8 @@ fn assert_closed_stdout(args: &[&str]) {
     let (reader, writer) = io::pipe().unwrap();
     drop(reader);
     let root = tempfile::tempdir().unwrap();
-    let result = Command::new(env!("CARGO_BIN_EXE_variax-workbench"))
+    let result = workbench_command!("variax-workbench", root.path())
         .args(args)
-        .env("VARIAX_WORKBENCH_DATA_DIR", root.path())
         .stdout(Stdio::from(writer))
         .stderr(Stdio::piped())
         .output()

@@ -1,17 +1,25 @@
 //! CLI coverage for the offline firmware inspector. No device files are opened.
 
+mod common;
+
+use common::workbench_command;
+
 use std::io::Write;
 use std::process::Command;
 use variax_workbench::firmware::synthetic::synthetic_container;
 use variax_workbench::firmware::{PODXT_LIVE_PRODUCT_ID, PODXT_LIVE_VERSION};
 
-fn bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_variax-firmware-inspect"))
+fn bin(root: &std::path::Path) -> Command {
+    workbench_command!("variax-firmware-inspect", root.join("app-data"))
 }
 
 #[test]
 fn self_test_reports_rejection_counts_and_the_integrity_limit() {
-    let output = bin().arg("--self-test").output().expect("run self-test");
+    let directory = tempfile::tempdir().unwrap();
+    let output = bin(directory.path())
+        .arg("--self-test")
+        .output()
+        .expect("run self-test");
     assert!(
         output.status.success(),
         "{}",
@@ -32,12 +40,16 @@ fn self_test_reports_rejection_counts_and_the_integrity_limit() {
 
 #[test]
 fn flash_and_other_unknown_flags_are_rejected() {
+    let directory = tempfile::tempdir().unwrap();
     for args in [
         &["--flash", "image.bin"][..],
         &["--write", "image.bin"][..],
         &["--install"][..],
     ] {
-        let output = bin().args(args).output().expect("run inspector");
+        let output = bin(directory.path())
+            .args(args)
+            .output()
+            .expect("run inspector");
         assert!(!output.status.success(), "{args:?} should fail");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains("unknown argument"), "{stderr}");
@@ -57,7 +69,7 @@ fn json_report_states_that_md5_is_not_authentication() {
         .expect("create")
         .write_all(&bytes)
         .expect("write synthetic container");
-    let output = bin()
+    let output = bin(directory.path())
         .args([
             "--json",
             "--expect-product",
@@ -90,7 +102,7 @@ fn wrong_version_expectation_fails_without_writing_an_image() {
         b"cli-synthetic-image",
     );
     std::fs::write(&path, bytes).expect("write synthetic container");
-    let output = bin()
+    let output = bin(directory.path())
         .args([
             "--expect-product",
             "0x0003000a",
@@ -109,7 +121,7 @@ fn wrong_version_expectation_fails_without_writing_an_image() {
 #[test]
 fn a_directory_is_not_opened_as_a_device_or_container() {
     let directory = tempfile::tempdir().expect("tempdir");
-    let output = bin()
+    let output = bin(directory.path())
         .arg(directory.path())
         .output()
         .expect("inspect directory");
@@ -132,7 +144,7 @@ fn factory_reference_export_requires_the_source_fingerprint_before_creating_a_di
     )
     .unwrap();
     let destination = directory.path().join("must-not-be-created");
-    let output = bin()
+    let output = bin(directory.path())
         .arg("--variax-reference")
         .arg(&destination)
         .arg(&source)
@@ -145,19 +157,24 @@ fn factory_reference_export_requires_the_source_fingerprint_before_creating_a_di
 
 #[test]
 fn reference_export_without_a_directory_is_rejected() {
-    let output = bin().arg("--variax-reference").output().unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let output = bin(directory.path())
+        .arg("--variax-reference")
+        .output()
+        .unwrap();
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("missing directory"));
 }
 
 #[test]
 fn slot_comparison_rejects_invalid_indices_and_missing_settings_before_file_reads() {
+    let directory = tempfile::tempdir().unwrap();
     for arguments in [
         vec!["--compare-slot", "60", "unused.vwm", "unused.vxf"],
         vec!["--compare-slot", "-1", "unused.vwm", "unused.vxf"],
         vec!["--compare-slot", "0"],
     ] {
-        let output = bin().args(arguments).output().unwrap();
+        let output = bin(directory.path()).args(arguments).output().unwrap();
         assert!(!output.status.success());
         let text = String::from_utf8_lossy(&output.stderr);
         assert!(text.contains("slot") || text.contains("settings"));
@@ -178,7 +195,7 @@ fn slot_comparison_requires_exact_archived_reference_before_reading_settings() {
         ),
     )
     .unwrap();
-    let output = bin()
+    let output = bin(directory.path())
         .arg("--compare-slot")
         .arg("50")
         .arg(directory.path())
