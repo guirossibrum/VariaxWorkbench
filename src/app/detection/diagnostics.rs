@@ -120,6 +120,7 @@ pub(super) fn result(
                 Outcome::ListenerCleanupFailed | Outcome::PodIdentityReleaseFailed => {
                     (Status::CleanupFailed, Some(Reason::CleanupFailed))
                 }
+                #[cfg(all(feature = "usb", any(test, target_os = "macos")))]
                 Outcome::MacListenerUnavailable(_) => (Status::Unavailable, None),
                 Outcome::MacPodSilent => (Status::Unverified, Some(Reason::IdentitySilent)),
                 Outcome::UnverifiedPod(_) => {

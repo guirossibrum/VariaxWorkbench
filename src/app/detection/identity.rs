@@ -102,10 +102,7 @@ pub(in crate::editor) enum Outcome {
         allow(dead_code)
     )]
     PodIdentityReleaseFailed,
-    #[cfg_attr(
-        not(any(test, all(feature = "usb", target_os = "macos"))),
-        allow(dead_code)
-    )]
+    #[cfg(all(feature = "usb", any(test, target_os = "macos")))]
     MacListenerUnavailable(String),
     #[cfg_attr(
         not(any(

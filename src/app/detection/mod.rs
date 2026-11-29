@@ -514,9 +514,11 @@ impl Bridge {
             }
         }
         match outcome {
-            Outcome::Notices(_)
-            | Outcome::ListenerCleanupFailed
-            | Outcome::MacListenerUnavailable(_) => {
+            Outcome::Notices(_) | Outcome::ListenerCleanupFailed => {
+                unreachable!("listener results have their own dispatch")
+            }
+            #[cfg(all(feature = "usb", any(test, target_os = "macos")))]
+            Outcome::MacListenerUnavailable(_) => {
                 unreachable!("listener results have their own dispatch")
             }
             Outcome::Deferred | Outcome::OtherProcessBusy => {
@@ -781,6 +783,7 @@ impl Bridge {
         label
     }
 
+    #[cfg(all(feature = "usb", any(test, target_os = "macos")))]
     fn mac_listener_unavailable(&mut self, error: String) {
         self.mac_pairing_error = Some(error);
         if self.guitar.is_none() && self.queued.is_none() && !self.suspended {
@@ -932,7 +935,7 @@ impl DetectionService {
             })
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "usb"))]
     pub fn refresh(
         &mut self,
         scan: Scan,
@@ -1671,6 +1674,7 @@ impl DetectionService {
                 }
                 return false;
             }
+            #[cfg(all(feature = "usb", any(test, target_os = "macos")))]
             Outcome::MacListenerUnavailable(error) => {
                 diagnostics::record(&trace, &job, ConnectionOutcome::Unavailable);
                 if !revoked
