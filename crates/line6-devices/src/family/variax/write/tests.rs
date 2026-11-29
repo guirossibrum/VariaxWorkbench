@@ -355,12 +355,46 @@ fn invalid_names_and_closed_or_incorrect_gates_send_nothing() {
     assert!(session.link.writes.is_empty());
     let mut session = Session::new(Recording::default(), &G6Only, &mut log);
     assert!(store(&mut session, Preset::new(0, 0).unwrap(), &program, || false).is_err());
-    assert!(rename_bank(&mut session, 0, "Custom").is_err());
+    assert!(rename_bank_with_readback(&mut session, 0, "Custom").is_err());
     assert!(session.link.writes.is_empty());
     let mut session = Session::new(Recording::default(), &G7Only, &mut log);
-    let error = rename_bank(&mut session, 0, "Custom").unwrap_err();
+    let error = rename_bank_with_readback(&mut session, 0, "Custom").unwrap_err();
     assert!(error.contains("VariaxBankNameRead"));
     assert!(session.link.writes.is_empty());
+}
+
+#[test]
+fn bank_name_store_switch_blocks_both_entry_points_without_traffic() {
+    let mut log = Quiet;
+    let mut session = Session::new(Recording::default(), &AllowAll, &mut log);
+    for result in [
+        store_editor_bank_name(&mut session, 1, "New bank"),
+        rename_bank(&mut session, 1, "New bank").map(drop),
+    ] {
+        assert_eq!(result.unwrap_err(), bank_name_store_refusal().unwrap());
+    }
+    assert!(session.link.transcript.is_empty());
+}
+
+#[test]
+fn original_bank_name_send_has_zero_padding_and_no_ack_or_readback() {
+    let mut log = Quiet;
+    let mut session = Session::new(Recording::default(), &AllowAll, &mut log);
+    let bank = Preset::new(1, 0).unwrap();
+    send_bank_name(&mut session, bank, &name_field("New bank", 0).unwrap()).unwrap();
+    let wire = &session.link;
+    assert_eq!(
+        wire.transcript,
+        [
+            "out c040",
+            "pause 200",
+            "out f000010c0700",
+            "out 6c4e65772062616e6b00000000000000000000",
+            "out f7",
+            "pause 700",
+        ]
+    );
+    assert_eq!(wire.elapsed, Duration::from_millis(900));
 }
 
 #[test]
@@ -383,7 +417,7 @@ fn bank_name_reply_validation_and_timeout_keep_cleanup_order() {
             &AllowAll,
             &mut log,
         );
-        let result = rename_bank(&mut session, 1, "New bank");
+        let result = rename_bank_with_readback(&mut session, 1, "New bank");
         match expected_error {
             Some(error) => assert!(result.unwrap_err().contains(error)),
             None => assert_eq!(result.unwrap(), "New bank"),
@@ -818,7 +852,7 @@ fn original_transcripts() {
             ..Default::default()
         };
         let mut session = Session::new(link, &AllowAll, &mut log);
-        rename_bank(&mut session, location.bank(), bank_name).unwrap();
+        rename_bank_with_readback(&mut session, location.bank(), bank_name).unwrap();
         assert_reference(root, &session, index, "bank");
     }
 }

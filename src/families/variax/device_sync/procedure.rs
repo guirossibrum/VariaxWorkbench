@@ -1,4 +1,4 @@
-use super::{Action, Report, Target};
+use super::{Action, Batch, Report, Target, bank_name_store_refusal};
 use crate::{
     hardware_gates::{Gate, is_locked, run_if_unlocked},
     preset::PresetFile,
@@ -39,7 +39,7 @@ impl GatePolicy for Action {
         let gate = match operation {
             Operation::VariaxIdentity => Gate::IdentityRequest,
             Operation::VariaxRead => Gate::CurrentSettingsRead,
-            Operation::VariaxPresetSwitch => Gate::FullBackupRead,
+            Operation::VariaxPresetSwitch | Operation::VariaxBankNameRead => Gate::FullBackupRead,
             Operation::VariaxStoreRestore if self.writes() => Gate::StoreRestore,
             Operation::VariaxEditBufferWrite if !SYNC_PLAYBACK_LOCKED => Gate::EditBufferWrite,
             _ => return false,
@@ -130,19 +130,40 @@ pub fn sync_on<L: Link>(
     stopping: impl Fn() -> bool,
     notice: impl FnMut(String),
 ) -> Report {
-    sync_with_playback(session, targets, stores, None, stopping, notice)
+    sync_with_playback(
+        session,
+        Batch {
+            models: targets,
+            banks: &[],
+            stores,
+        },
+        None,
+        stopping,
+        notice,
+    )
 }
 
 pub fn sync_with_playback<L: Link>(
     session: &mut Session<L>,
-    targets: &[Target],
-    stores: Option<&[Image]>,
+    batch: Batch<'_>,
     playback: Option<&TaskPlayback>,
     stopping: impl Fn() -> bool,
     mut notice: impl FnMut(String),
 ) -> Report {
     let mut report = Report::default();
-    if targets.is_empty() {
+    let Batch {
+        models: targets,
+        banks,
+        stores,
+    } = batch;
+    if stores.is_some()
+        && !banks.is_empty()
+        && let Some(reason) = bank_name_store_refusal()
+    {
+        report.error = Some(reason.into());
+        return report;
+    }
+    if targets.is_empty() && banks.is_empty() {
         if let Some(playback) = playback
             && !stopping()
         {
@@ -153,6 +174,10 @@ pub fn sync_with_playback<L: Link>(
         }
         return report;
     }
+    if banks.iter().any(|bank| Preset::new(bank.bank, 0).is_none()) {
+        report.error = Some("Invalid Variax bank.".into());
+        return report;
+    }
     if stores.is_some_and(|stores| stores.len() != targets.len()) {
         report.error = Some("Incomplete Variax store preparation.".into());
         return report;
@@ -161,40 +186,71 @@ pub fn sync_with_playback<L: Link>(
         session,
         stores.is_some(),
         |session| {
-            for (index, target) in targets.iter().enumerate() {
-                if stopping() {
-                    return Err("Cancelled remaining guitar library work.".into());
+            let mut models: Vec<_> = targets.iter().enumerate().collect();
+            models.sort_by_key(|(_, target)| target.position.slot());
+            for bank in 0..line6_devices::family::variax::BANKS.len() as u8 {
+                for target in banks.iter().filter(|target| target.bank == bank) {
+                    if stopping() {
+                        return Err("Cancelled remaining guitar library work.".into());
+                    }
+                    let label = format!("bank {} name", bank + 1);
+                    if stores.is_some() {
+                        notice(format!("Storing {label}…"));
+                        write::store_editor_bank_name(session, bank, &target.name).map_err(
+                            |error| {
+                                report.bank_store_unknown = true;
+                                format!("{label}: {error}. Bank-name storage outcome is unknown.")
+                            },
+                        )?;
+                        report.sent_banks.push(bank);
+                    } else {
+                        notice(format!("Reading saved {label}…"));
+                        let name = write::read_editor_bank_name(session, bank)
+                            .map_err(|error| format!("{label}: {error}"))?;
+                        report.bank_names.push((usize::from(bank), name));
+                    }
                 }
-                let slot = target.position.slot() + 1;
-                let label = format!("{} {slot}", target.position.bank_name());
-                let model = if let Some(candidate) = stores.map(|images| &images[index]) {
-                    let program = Program::new(target.model.name(), candidate)?;
-                    notice(format!("Storing {label}…"));
-                    write::store_editor_patch(session, target.position, &program, &stopping)
-                        .map_err(|error| {
-                            report.store_unknown =
-                                !matches!(error, procedures::VerifiedStoreError::BeforeCommit(_));
-                            if report.store_unknown {
-                                format!(
-                                    "{label}: {error} {}",
-                                    procedures::spare_warning(target.position)
-                                )
-                            } else {
-                                format!("{label}: {error}")
-                            }
-                        })?;
-                    target.model.clone()
-                } else {
-                    notice(format!("Reading saved {label}…"));
-                    procedures::read_editor_patch(session, Some(target.position), &stopping)
-                        .and_then(model_from_metadata)
-                        .map_err(|error| format!("{label}: {error}"))?
-                };
-                report.verified.push((
-                    usize::from(target.position.bank()),
-                    usize::from(slot - 1),
-                    model,
-                ));
+                for (index, target) in models
+                    .iter()
+                    .copied()
+                    .filter(|(_, target)| target.position.bank() == bank)
+                {
+                    if stopping() {
+                        return Err("Cancelled remaining guitar library work.".into());
+                    }
+                    let slot = target.position.slot() + 1;
+                    let label = format!("{} {slot}", target.position.bank_name());
+                    let model = if let Some(candidate) = stores.map(|images| &images[index]) {
+                        let program = Program::new(target.model.name(), candidate)?;
+                        notice(format!("Storing {label}…"));
+                        write::store_editor_patch(session, target.position, &program, &stopping)
+                            .map_err(|error| {
+                                report.store_unknown = !matches!(
+                                    error,
+                                    procedures::VerifiedStoreError::BeforeCommit(_)
+                                );
+                                if report.store_unknown {
+                                    format!(
+                                        "{label}: {error} {}",
+                                        procedures::spare_warning(target.position)
+                                    )
+                                } else {
+                                    format!("{label}: {error}")
+                                }
+                            })?;
+                        target.model.clone()
+                    } else {
+                        notice(format!("Reading saved {label}…"));
+                        procedures::read_editor_patch(session, Some(target.position), &stopping)
+                            .and_then(model_from_metadata)
+                            .map_err(|error| format!("{label}: {error}"))?
+                    };
+                    report.verified.push((
+                        usize::from(target.position.bank()),
+                        usize::from(slot - 1),
+                        model,
+                    ));
+                }
             }
             Ok(())
         },

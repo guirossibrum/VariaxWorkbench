@@ -35,14 +35,14 @@ the [approved restore procedure](../../../../docs/variax-any-selection-test-card
    one distinct approved edit in each position. Use a clear tuning change
    in one and a clearly different pickup or body in the other. Start on
    **Spank 1** and confirm that the guitar still plays its unmodified sound.
-2. Choose **Sync**. Confirm the dialog reports two modified Models. Choose
-   **Save modified Models to Variax**, then review and confirm **Overwrite**
+2. Choose **Sync**. Confirm the dialog lists two modified models, both selected. Choose
+   **Write selected to Variax**, then review and confirm **Overwrite**
    for Spank 1 and Spank 2 only. The editor sends one store and waits for
    one acknowledgement per slot. After completion, select and play both
    slots on the guitar and compare their sounds with the planned edits.
 3. Check that **Sync** now shows “There are no modified tones!” Restore
    both originals with the approved procedure. A separate Sync test may
-   choose **Revert to unmodified Models** and confirm it replaces the
+   choose **Read unmodified selected from Variax** and confirm it replaces the
    editor copies with stored models without issuing a store.
 
 Leave the knobs and selector alone during reads and stores. The editor
@@ -68,3 +68,26 @@ library. They exercise both closing the Variax tab and quitting the app.
   preserves its edits. A clean library or standalone preset closes directly.
 - Close and quit never start a guitar store. **Write to device** and
   **Sync** have separate confirmations in the procedures above.
+
+
+## Bank-name rows
+
+On the verified attachment, rename one bank and edit one model. Sync lists
+a checked name row and a checked model row. With the name checked, the
+write button stays disabled. Uncheck the name to see a model-only overwrite
+confirmation in a build approved for model Sync.
+
+After separate approval to run this read test, select the bank-name row
+alone and choose **Read unmodified selected from Variax**. Check that the
+saved name replaces the edited name, the model edit remains, and Undo
+restores the draft name. The read selects the bank's first position, waits
+200 ms and requests its name with `0x6D`. With #399 post-task playback
+enabled for an approved test, check the return to the editor's model.
+
+For a name-only edit, check that tab close and Quit list the bank name.
+Keep editing preserves the draft. A confirmed file copy preserves the name
+in the copied library and satisfies the close warning. The active document
+still has a pending bank-name row while attached.
+
+Bank-name storage awaits the evidence and direct owner approval in the
+[device acceptance requirements](bank-name-sync-design.md#device-acceptance-boundary).

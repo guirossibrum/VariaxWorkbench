@@ -383,6 +383,10 @@ impl VariaxEditor {
             .library_origin
             .as_ref()
             .is_some_and(super::LibraryOrigin::is_guitar_library);
+        #[cfg(feature = "usb")]
+        let current_guitar_library = self.has_current_guitar_library();
+        #[cfg(not(feature = "usb"))]
+        let current_guitar_library = false;
         let example = cfg!(test) && document.source.as_os_str().is_empty();
         let suffix = if example { " (example)" } else { "" };
         let previous = document.selection();
@@ -395,8 +399,14 @@ impl VariaxEditor {
             if let (Some(banks), Some((bank_index, selected))) = (document.banks(), next) {
                 let bank = &banks[bank_index];
                 ui.add_enabled_ui(available, |ui| {
+                    let mark = if current_guitar_library && document.bank_name_is_unsent(bank_index)
+                    {
+                        " *"
+                    } else {
+                        ""
+                    };
                     let dropdown = egui::ComboBox::from_id_salt("editing-bank")
-                        .selected_text(format!("Editing bank: {}{suffix}", bank.name))
+                        .selected_text(format!("Editing bank: {}{mark}{suffix}", bank.name))
                         .width(if example { 204.0 } else { 174.0 })
                         .show_ui(ui, |ui| {
                             #[cfg(test)]
@@ -415,11 +425,18 @@ impl VariaxEditor {
                                 variax_workbench::variax_inspection::bank_titles(banks).enumerate()
                             {
                                 let count = banks[index].presets().len();
+                                let mark = if current_guitar_library
+                                    && document.bank_name_is_unsent(index)
+                                {
+                                    " *"
+                                } else {
+                                    ""
+                                };
                                 let response = ui.add_enabled(
                                     count != 0,
                                     egui::Button::selectable(
                                         index == bank_index,
-                                        format!("{title}{suffix}"),
+                                        format!("{title}{mark}{suffix}"),
                                     ),
                                 );
                                 #[cfg(test)]

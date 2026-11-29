@@ -60,6 +60,7 @@ pub enum Command {
     PickupPositions,
     StringVolume,
     Sync,
+    SelectSyncRow,
     LiveEditUpdate,
     RecallDeviceModel,
     SelectDevicePreset,
@@ -278,6 +279,13 @@ pub enum EditorAction {
     Decision {
         dialog: Dialog,
         decision: Decision,
+        input: WidgetInput,
+    },
+    SyncRow {
+        command: Command,
+        bank: usize,
+        slot: Option<usize>,
+        selected: bool,
         input: WidgetInput,
     },
     Follow {

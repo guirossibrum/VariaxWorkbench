@@ -16,27 +16,44 @@ use std::{
 use variax_workbench::ui::interaction::button_input;
 #[cfg(any(test, target_os = "linux"))]
 use variax_workbench::variax_device_sync::TaskPlayback;
-pub(super) use variax_workbench::variax_device_sync::{Action, Report, Target};
+pub(super) use variax_workbench::variax_device_sync::{Action, Report};
+use variax_workbench::variax_device_sync::{BankTarget, Batch, Target, bank_name_store_refusal};
 #[cfg(not(any(test, target_os = "linux")))]
 struct TaskPlayback;
 
 type Position = (usize, usize);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Row {
+    Bank(usize),
+    Model(Position),
+}
+
+impl Row {
+    fn address(self) -> (usize, Option<usize>) {
+        match self {
+            Self::Bank(bank) => (bank, None),
+            Self::Model((bank, slot)) => (bank, Some(slot)),
+        }
+    }
+}
+
 enum Prompt {
-    Choose(Vec<Position>),
-    Confirm(Action, Vec<Position>),
+    Choose(Vec<(Row, bool)>),
+    Confirm(Action, Vec<Row>),
 }
 
 struct Worker {
     action: Action,
     trace: Operation,
+    attachment: Option<Attachment>,
     cancel: Arc<AtomicBool>,
     status: Receiver<String>,
     thread: JoinHandle<Report>,
 }
 
 #[cfg(test)]
-type SyncFixture = fn(Action, &[Target], &AtomicBool) -> Report;
+type SyncFixture = fn(Action, Batch<'_>, &AtomicBool) -> Report;
 
 #[derive(Default)]
 pub(super) struct DeviceSync {
@@ -106,7 +123,7 @@ pub(super) fn unavailable(
     _: Action,
     _: &Attachment,
     _: (Option<&std::path::Path>, Option<&std::path::Path>),
-    _: &[Target],
+    _: Batch<'_>,
     _: Option<&TaskPlayback>,
     _: &AtomicBool,
     _: &mpsc::Sender<String>,
@@ -118,17 +135,43 @@ pub(super) fn unavailable(
 }
 
 impl VariaxEditor {
+    #[cfg(test)]
     pub(super) fn modified_guitar_positions(&self) -> Vec<Position> {
+        self.modified_guitar_rows()
+            .into_iter()
+            .filter_map(|row| match row {
+                Row::Model(position) => Some(position),
+                Row::Bank(_) => None,
+            })
+            .collect()
+    }
+
+    pub(super) fn has_modified_guitar_rows(&self) -> bool {
+        !self.modified_guitar_rows().is_empty()
+    }
+
+    fn modified_guitar_rows(&self) -> Vec<Row> {
         if !self.has_current_guitar_library() {
             return Vec::new();
         }
         let Some(document) = &self.document else {
             return Vec::new();
         };
-        Preset::all()
-            .map(|p| (usize::from(p.bank()), usize::from(p.slot())))
-            .filter(|&(bank, slot)| document.slot_is_unsent(bank, slot))
-            .collect()
+        let Some(banks) = document.banks() else {
+            return Vec::new();
+        };
+        let mut rows = Vec::new();
+        for (bank, entry) in banks.iter().enumerate() {
+            if document.bank_name_is_unsent(bank) {
+                rows.push(Row::Bank(bank));
+            }
+            rows.extend(
+                (0..entry.presets().len())
+                    .filter(|&slot| document.slot_is_unsent(bank, slot))
+                    .map(|slot| Row::Model((bank, slot))),
+            );
+        }
+        rows
     }
 
     pub(super) fn sync_ready(&self, action: Action) -> bool {
@@ -160,19 +203,21 @@ impl VariaxEditor {
             #[cfg(test)]
             self.slot_file_buttons.insert("sync-button", sync.rect);
             if let Some(input) = button_input(&sync) {
-                let positions = self.modified_guitar_positions();
+                let rows = self.modified_guitar_rows();
                 self.device_sync.prompt_trace = Some(diagnostics::action(
                     EditorAction::Command {
                         command: Command::Sync,
                         input,
                     },
-                    if positions.is_empty() {
+                    if rows.is_empty() {
                         Disposition::NoOp
                     } else {
                         Disposition::Accepted
                     },
                 ));
-                self.device_sync.prompt = Some(Prompt::Choose(positions));
+                self.device_sync.prompt = Some(Prompt::Choose(
+                    rows.into_iter().map(|row| (row, true)).collect(),
+                ));
             }
         }
     }
@@ -183,8 +228,12 @@ impl VariaxEditor {
         position: Position,
         trace: Operation,
     ) {
-        if self.sync_ready(action) {
-            self.device_sync.prompt = Some(Prompt::Confirm(action, vec![position]));
+        self.confirm_row_action(action, Row::Model(position), trace);
+    }
+
+    fn confirm_row_action(&mut self, action: Action, row: Row, trace: Operation) {
+        if self.sync_rows_ready(action, &[row]) {
+            self.device_sync.prompt = Some(Prompt::Confirm(action, vec![row]));
             self.device_sync.prompt_trace = Some(trace);
         } else {
             trace.variax_editor(
@@ -195,6 +244,65 @@ impl VariaxEditor {
                 Disposition::Blocked,
             );
         }
+    }
+
+    fn sync_rows_ready(&self, action: Action, rows: &[Row]) -> bool {
+        !rows.is_empty()
+            && self.sync_ready(action)
+            && !(action.writes()
+                && bank_name_store_refusal().is_some()
+                && rows.iter().any(|row| matches!(row, Row::Bank(_))))
+    }
+
+    pub(super) fn bank_sync_actions(&mut self, ui: &mut egui::Ui, available: bool) {
+        if !self.has_current_guitar_library() {
+            return;
+        }
+        let Some(bank) = self
+            .document
+            .as_ref()
+            .and_then(|doc| doc.selection().map(|(bank, _)| bank))
+        else {
+            return;
+        };
+        let row = Row::Bank(bank);
+        for (action, label) in [
+            (Action::WriteSelected, "Write bank name to device…"),
+            (Action::ReadUnmodified, "Read unmodified bank name…"),
+        ] {
+            let response = ui.add_enabled(
+                available && self.sync_rows_ready(action, &[row]),
+                egui::Button::new(label),
+            );
+            let response = if action.writes() {
+                response.on_disabled_hover_text(
+                    bank_name_store_refusal()
+                        .unwrap_or("A verified guitar is required to write its bank name."),
+                )
+            } else {
+                response
+            };
+            if let Some(trace) = diagnostics::command_button(&response, action.command()) {
+                self.confirm_row_action(action, row, trace);
+                ui.close();
+            }
+        }
+    }
+
+    fn sync_row_label(&self, row: Row) -> Option<String> {
+        let banks = self.document.as_ref()?.banks()?;
+        let (bank, slot) = row.address();
+        let entry = banks.get(bank)?;
+        Some(if let Some(slot) = slot {
+            format!(
+                "{} {} · {}",
+                entry.name,
+                slot + 1,
+                entry.presets().get(slot)?.name()
+            )
+        } else {
+            format!("Bank {} name: {}", bank + 1, entry.name)
+        })
     }
 
     pub(super) fn sync_dialog(&mut self, ctx: &egui::Context) {
@@ -220,7 +328,7 @@ impl VariaxEditor {
             });
             return;
         }
-        let Some(prompt) = self.device_sync.prompt.take() else {
+        let Some(mut prompt) = self.device_sync.prompt.take() else {
             return;
         };
         let trace = self
@@ -239,7 +347,7 @@ impl VariaxEditor {
             )
         };
         let modal = egui::Modal::new(egui::Id::new("variax-sync")).show(ctx, |ui| {
-            match &prompt {
+            match &mut prompt {
                 Prompt::Choose(positions) if positions.is_empty() => {
                     ui.heading("Nothing to do");
                     ui.label("There are no modified tones!");
@@ -248,47 +356,74 @@ impl VariaxEditor {
                         None
                     })
                 }
-                Prompt::Choose(positions) => {
+                Prompt::Choose(rows) => {
                     ui.heading("Sync");
-                    ui.label(format!("There are {} modified Models.", positions.len()));
-                    let write = ui.add_enabled(self.sync_ready(Action::Sync), egui::Button::new("Save modified Models to Variax"))
-                        .on_disabled_hover_text("Sync stores await their first owner test and require a verified guitar.");
+                    let bank_count = rows.iter().filter(|(row, _)| matches!(row, Row::Bank(_))).count();
+                    let model_count = rows.len() - bank_count;
+                    ui.label(format!("Modified models: {model_count} · Modified bank names: {bank_count}"));
+                    egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
+                        for (row, selected) in rows.iter_mut() {
+                            if let Some(label) = self.sync_row_label(*row) {
+                                let response = ui.checkbox(selected, label);
+                                #[cfg(test)]
+                                if *row == Row::Bank(2) {
+                                    self.slot_file_buttons.insert("sync-bank-2", response.rect);
+                                }
+                                if response.changed() {
+                                    let (bank, slot) = row.address();
+                                    trace.variax_editor(
+                                        EditorAction::SyncRow {
+                                            command: Command::SelectSyncRow,
+                                            bank, slot, selected: *selected,
+                                            input: diagnostics::input(&response),
+                                        },
+                                        Disposition::Accepted,
+                                    );
+                                }
+                            }
+                        }
+                    });
+                    let rows: Vec<_> = rows.iter().filter_map(|(row, selected)| selected.then_some(*row)).collect();
+                    let bank_refusal = rows.iter().any(|row| matches!(row, Row::Bank(_)))
+                        .then(bank_name_store_refusal).flatten();
+                    let write = ui.add_enabled(self.sync_rows_ready(Action::Sync, &rows), egui::Button::new("Write selected to Variax"))
+                        .on_disabled_hover_text(bank_refusal.unwrap_or("Sync stores await their first owner test and require a verified guitar."));
                     #[cfg(test)]
                     self.slot_file_buttons.insert("sync-write", write.rect);
                     if let Some(input) = button_input(&write) {
                         record(Decision::Write, input, Disposition::Accepted);
-                        return Some(Some(Prompt::Confirm(Action::Sync, positions.clone())));
+                        return Some(Some(Prompt::Confirm(Action::Sync, rows)));
                     }
-                    let read = ui.add_enabled(self.sync_ready(Action::ReadUnmodified), egui::Button::new("Revert to unmodified Models"));
+                    let read = ui.add_enabled(self.sync_rows_ready(Action::ReadUnmodified, &rows), egui::Button::new("Read unmodified selected from Variax"));
                     #[cfg(test)]
                     self.slot_file_buttons.insert("sync-read", read.rect);
                     button_input(&read).map(|input| {
                         record(Decision::ReadUnmodified, input, Disposition::Accepted);
-                        Some(Prompt::Confirm(Action::ReadUnmodified, positions.clone()))
+                        Some(Prompt::Confirm(Action::ReadUnmodified, rows))
                     })
                 }
-                Prompt::Confirm(action, positions) => {
+                Prompt::Confirm(action, rows) => {
                     let (title, detail, button) = if action.writes() {
-                        ("Overwrite?", "Replace the stored guitar models at these positions?", "Overwrite")
+                        ("Overwrite?", "Replace the selected stored guitar items?", "Overwrite")
                     } else {
-                        ("Read unmodified from device?", "Reload the guitar’s saved models into these positions?", "Read unmodified")
+                        ("Overwrite?", "Replace the selected edits with saved guitar items?", "Read unmodified")
                     };
                     ui.heading(title);
                     ui.label(detail);
                     egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
-                        if let Some(banks) = self.document.as_ref().and_then(|doc| doc.banks()) {
-                            for &(bank, slot) in positions {
-                                ui.label(format!("{} {} · {}", banks[bank].name, slot + 1, banks[bank].presets()[slot].name()));
+                        for &row in rows.iter() {
+                            if let Some(label) = self.sync_row_label(row) {
+                                ui.label(label);
                             }
                         }
                     });
                     ui.label("The guitar plays each position as it is read.");
-                    let confirm = ui.add_enabled(self.sync_ready(*action), egui::Button::new(button));
+                    let confirm = ui.add_enabled(self.sync_rows_ready(*action, rows), egui::Button::new(button));
                     #[cfg(test)]
                     self.slot_file_buttons.insert("sync-confirm", confirm.rect);
                     if let Some(input) = button_input(&confirm) {
                         record(Decision::Confirm, input, Disposition::Accepted);
-                        if let Err(error) = self.start_device_sync(*action, positions, trace.clone()) {
+                        if let Err(error) = self.start_device_sync(*action, rows, trace.clone()) {
                             trace.variax_editor(EditorAction::Command { command: action.command(), input: WidgetInput::Other },
                                 Disposition::Failed);
                             self.error = Some(error);
@@ -316,10 +451,10 @@ impl VariaxEditor {
     fn start_device_sync(
         &mut self,
         action: Action,
-        positions: &[Position],
+        rows: &[Row],
         trace: Operation,
     ) -> Result<(), String> {
-        if !self.sync_ready(action) || positions.is_empty() {
+        if !self.sync_rows_ready(action, rows) {
             return Err("The guitar library action is unavailable.".into());
         }
         let attachment = self
@@ -332,22 +467,30 @@ impl VariaxEditor {
             .as_ref()
             .and_then(|doc| doc.banks())
             .ok_or("Open a guitar library first.")?;
-        let targets = positions
-            .iter()
-            .map(|&(bank, slot)| {
-                let position = u8::try_from(bank)
+        let mut bank_targets = Vec::new();
+        let mut targets = Vec::new();
+        for &row in rows {
+            let (bank, slot) = row.address();
+            let entry = banks.get(bank).ok_or("Missing guitar library bank.")?;
+            let bank = u8::try_from(bank).map_err(|_| "Invalid guitar bank.")?;
+            if let Some(slot) = slot {
+                let position = u8::try_from(slot)
                     .ok()
-                    .zip(u8::try_from(slot).ok())
-                    .and_then(|(bank, slot)| Preset::new(bank, slot))
+                    .and_then(|slot| Preset::new(bank, slot))
                     .ok_or("Invalid guitar position.")?;
-                let model = banks
-                    .get(bank)
-                    .and_then(|bank| bank.presets().get(slot))
+                let model = entry
+                    .presets()
+                    .get(slot)
                     .ok_or("Missing guitar library position.")?
                     .clone();
-                Ok(Target { position, model })
-            })
-            .collect::<Result<Vec<_>, String>>()?;
+                targets.push(Target { position, model });
+            } else {
+                bank_targets.push(BankTarget {
+                    bank,
+                    name: entry.name.clone(),
+                });
+            }
+        }
         let preferences = self.preferences_path.clone();
         #[cfg(any(test, target_os = "linux"))]
         let playback = if TaskPlayback::enabled() {
@@ -383,19 +526,25 @@ impl VariaxEditor {
         let worker_trace = trace.clone();
         #[cfg(test)]
         let fixture = self.device_sync.fixture;
+        let worker_attachment = attachment.clone();
         let thread = std::thread::Builder::new()
             .name("variax-library-sync".into())
             .spawn(move || {
                 worker_trace.observe_device(|| {
+                    let batch = Batch {
+                        models: &targets,
+                        banks: &bank_targets,
+                        stores: None,
+                    };
                     #[cfg(test)]
                     if let Some(fixture) = fixture {
-                        return fixture(action, &targets, &stopping);
+                        return fixture(action, batch, &stopping);
                     }
                     execute(
                         action,
                         &attachment,
                         (preferences.as_deref(), imported_backup.as_deref()),
-                        &targets,
+                        batch,
                         playback.as_ref(),
                         &stopping,
                         &send,
@@ -408,6 +557,7 @@ impl VariaxEditor {
         self.device_sync.worker = Some(Worker {
             action,
             trace,
+            attachment: Some(worker_attachment),
             cancel,
             status,
             thread,
@@ -422,6 +572,7 @@ impl VariaxEditor {
         self.device_sync.worker = Some(Worker {
             action: Action::WriteSelected,
             trace: diagnostics::begin(),
+            attachment: None,
             cancel: Arc::new(AtomicBool::new(false)),
             status,
             thread: std::thread::spawn(move || {
@@ -443,6 +594,8 @@ impl VariaxEditor {
             self.status = status;
         }
         if worker.thread.is_finished() {
+            // A queued disconnect belongs to the finished worker's attachment.
+            self.observe_follow(ctx);
             let worker = self
                 .device_sync
                 .worker
@@ -460,7 +613,19 @@ impl VariaxEditor {
             match worker.thread.join() {
                 Ok(report) => {
                     let cancelled = worker.cancel.load(Ordering::Relaxed);
-                    let failed = report.error.is_some() || report.store_unknown;
+                    let failed =
+                        report.error.is_some() || report.store_unknown || report.bank_store_unknown;
+                    if worker.attachment.as_ref().is_some_and(|attachment| {
+                        self.device_sync.attachment.as_ref() != Some(attachment)
+                            || !attachment.current_for_companion()
+                            || self.follow.disconnected()
+                            || !self.has_current_guitar_library()
+                    }) {
+                        self.device_sync.unsafe_store |=
+                            report.store_unknown || report.bank_store_unknown;
+                        complete(Disposition::Cancelled);
+                        return;
+                    }
                     self.finish_device_sync(worker.action, report);
                     complete(if failed || self.error.is_some() {
                         Disposition::Failed
@@ -482,21 +647,25 @@ impl VariaxEditor {
     }
 
     fn finish_device_sync(&mut self, action: Action, report: Report) {
-        self.device_sync.unsafe_store |= report.store_unknown;
+        self.device_sync.unsafe_store |= report.store_unknown || report.bank_store_unknown;
         let count = report.verified.len();
-        if count != 0
+        let names = report.bank_names.len();
+        if (count != 0 || names != 0)
             && let Some(document) = &mut self.document
         {
-            if let Err(error) = document.accept_guitar_models(&report.verified, !action.writes()) {
+            if let Err(error) =
+                document.accept_guitar_sync(&report.verified, &report.bank_names, !action.writes())
+            {
                 self.error = Some(error);
                 return;
             }
             self.clear_text_drafts();
         }
         self.status = if action.writes() {
-            format!("Acknowledged {count} stored model(s).")
+            let sent = report.sent_banks.len();
+            format!("Acknowledged {count} stored model(s). Sent {sent} bank name(s).")
         } else {
-            format!("Read {count} unmodified model(s).")
+            format!("Read {count} unmodified model(s) and {names} bank name(s).")
         };
         self.error = report.error;
     }
@@ -543,7 +712,16 @@ mod tests {
                 .unwrap();
             editor.document.as_mut().unwrap().select(2, 1).unwrap();
             editor.change(|model| model.rename("Original"));
-            assert_eq!(editor.modified_guitar_positions(), [(2, 1)]);
+            editor
+                .document
+                .as_mut()
+                .unwrap()
+                .rename_selected_bank("Pending name")
+                .unwrap();
+            assert_eq!(
+                editor.modified_guitar_rows(),
+                [Row::Bank(2), Row::Model((2, 1))]
+            );
             editor.device_sync.fixture = Some(checked_sync_wire);
 
             let capture = TestCapture::open();
@@ -565,7 +743,12 @@ mod tests {
                     );
                 });
             };
-            for button in ["sync-button", decision_button, "sync-confirm"] {
+            for button in [
+                "sync-button",
+                "sync-bank-2",
+                decision_button,
+                "sync-confirm",
+            ] {
                 frame(editor, vec![]);
                 frame(editor, vec![]);
                 let pos = editor.slot_file_buttons[button].center();
@@ -585,7 +768,7 @@ mod tests {
                 std::thread::yield_now();
             }
             assert!(editor.error.is_none(), "{:?}", editor.error);
-            assert!(editor.modified_guitar_positions().is_empty());
+            assert_eq!(editor.modified_guitar_rows(), [Row::Bank(2)]);
 
             let (_, records) = capture.finish();
             let intent = records
@@ -594,6 +777,11 @@ mod tests {
                 .unwrap();
             let operation = &intent["operation"];
             assert_eq!(intent["action"]["input"], "pointer");
+            assert!(records.iter().any(|r| &r["operation"] == operation
+                && r["action"]["command"] == "select_sync_row"
+                && r["action"]["bank"] == 2
+                && r["action"]["slot"].is_null()
+                && r["action"]["selected"] == false));
             for decision in [decision, "confirm"] {
                 assert!(records.iter().any(|r| &r["operation"] == operation
                     && r["action"]["decision"] == decision
@@ -691,6 +879,116 @@ mod tests {
     }
 
     #[test]
+    fn bank_rows_have_independent_identity_and_reload_history() {
+        let (_, mut app) = app();
+        let editor = app.variax_mut();
+        let tab = verified_tab();
+        editor.observe_device(Some(&tab));
+        editor
+            .adopt_startup_library(
+                BundleFile::new_default_bundle().unwrap(),
+                LibraryOrigin::AttachedDownload(SystemTime::UNIX_EPOCH, tab.device.key),
+            )
+            .unwrap();
+        assert!(editor.modified_guitar_rows().is_empty());
+
+        let doc = editor.document.as_mut().unwrap();
+        doc.rename_selected_bank("Same Title").unwrap();
+        assert_eq!(editor.modified_guitar_rows(), [Row::Bank(0)]);
+        assert_eq!(editor.pending_changes(), ["Bank 1 name: Same Title"]);
+
+        let doc = editor.document.as_mut().unwrap();
+        doc.select(1, 2).unwrap();
+        doc.rename_selected_bank("Same Title").unwrap();
+        editor.change(|model| model.rename("Model Edit"));
+        let rows = [Row::Bank(0), Row::Bank(1), Row::Model((1, 2))];
+        assert_eq!(editor.modified_guitar_rows(), rows);
+        assert_ne!(
+            editor.sync_row_label(rows[0]),
+            editor.sync_row_label(rows[1])
+        );
+
+        editor.device_sync.fixture = Some(super::super::procedure_device::tests::checked_sync_wire);
+        assert!(!editor.sync_rows_ready(Action::Sync, &rows));
+        assert!(!editor.sync_rows_ready(Action::WriteSelected, &rows[..1]));
+        assert_eq!(
+            editor.sync_rows_ready(Action::Sync, &rows[2..]),
+            cfg!(target_os = "linux")
+        );
+        editor.finish_device_sync(
+            Action::ReadUnmodified,
+            Report {
+                bank_names: vec![(1, "Saved Title".into())],
+                ..Default::default()
+            },
+        );
+        let doc = editor.document.as_ref().unwrap();
+        assert_eq!(doc.banks().unwrap()[1].name, "Saved Title");
+        assert_eq!(doc.preset().name(), "Model Edit");
+        assert_eq!(editor.modified_guitar_rows(), [rows[0], rows[2]]);
+        assert_eq!(editor.pending_changes().len(), 2);
+
+        editor.undo();
+        assert_eq!(editor.modified_guitar_rows(), rows);
+        editor.redo();
+        assert_eq!(editor.modified_guitar_rows(), [rows[0], rows[2]]);
+
+        let doc = editor.document.as_mut().unwrap();
+        doc.rename_selected_bank("Saved Title ").unwrap();
+        assert!(doc.bank_name_is_dirty(1));
+        assert!(!doc.bank_name_is_unsent(1));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn queued_disconnect_keeps_the_pending_bank_name_when_sync_finishes() {
+        let (ctx, mut app) = app();
+        let editor = app.variax_mut();
+        attach(editor);
+        download(editor, &ctx);
+        let doc = editor.document.as_mut().unwrap();
+        doc.rename_selected_bank("Keep this name").unwrap();
+        let (bank, _) = doc.selection().unwrap();
+
+        editor.device_sync.fixture = Some(|action, batch, _| {
+            assert_eq!(action, Action::ReadUnmodified);
+            assert!(batch.models.is_empty());
+            let [target] = batch.banks else {
+                panic!("expected one bank name");
+            };
+            Report {
+                bank_names: vec![(usize::from(target.bank), "Saved name".into())],
+                ..Default::default()
+            }
+        });
+        editor
+            .start_device_sync(
+                Action::ReadUnmodified,
+                &[Row::Bank(bank)],
+                diagnostics::begin(),
+            )
+            .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while !editor
+            .device_sync
+            .worker
+            .as_ref()
+            .unwrap()
+            .thread
+            .is_finished()
+        {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        editor.follow.queue_disconnect(&ctx);
+        FamilyTab::poll(editor, &ctx);
+        assert!(!editor.device_sync.busy());
+        let doc = editor.document.as_ref().unwrap();
+        assert_eq!(doc.banks().unwrap()[bank].name, "Keep this name");
+        assert!(doc.bank_name_is_unsent(bank));
+    }
+
+    #[test]
     fn write_and_sync_switches_stay_closed_separately() {
         assert!(!Action::WriteSelected.permitted());
         assert!(!Action::Sync.permitted());
@@ -737,7 +1035,7 @@ mod tests {
             assert!(!editor.device_sync.prompting());
             assert!(
                 editor
-                    .start_device_sync(action, &[position], diagnostics::begin())
+                    .start_device_sync(action, &[Row::Model(position)], diagnostics::begin())
                     .is_err()
             );
         }

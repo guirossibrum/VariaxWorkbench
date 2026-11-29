@@ -1,5 +1,13 @@
 # Variax bank names in Sync (#205)
 
+This checkpoint records the original design and prerequisites. The #205
+implementation provides indexed bank-name rows and addressed device revert
+in Sync. Its bank-name write switch is closed. A file save satisfies the
+shared #342 close warning while retaining pending guitar Sync state in the
+active attached document. The implemented read and send sequences follow
+`L6VariaxPatchManager.RequestBankName` and `L6VariaxPatchManager.SendBankName`.
+See the [current test card](device-sync-test-card.md#bank-name-rows).
+
 Offline design checkpoint for the Variax 600 on firmware 3.10 through PODxt
 Live 3.01. The proposed editor state and UI can be reviewed independently of
 the device transaction. The [preset owner card](device-sync-test-card.md)

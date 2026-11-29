@@ -109,6 +109,18 @@ Variax editor bank and slot indices start at zero. PODxt file positions use
 one-based `BANK:TONE` values. Stored Variax recall uses a named bank and
 one-based selector position.
 
+### Reload selected Variax items
+
+For Variax Sync and Read unmodified, repeat `--slot BANK SLOT` and `--bank BANK`
+to select model and bank-name rows independently. Indices start at zero.
+This command reloads bank 2’s saved name and its model at slot 1 into a new file.
+
+```sh
+variax-workbench device read-unmodified variax draft.vwb restored.vwb --bank 2 --slot 2 1 --yes --confirm
+```
+ A write that includes
+a bank-name row is refused while its separate switch is closed.
+
 ### Run Rig Check and read the report
 
 ```sh
@@ -253,7 +265,7 @@ their evidence is unavailable.
 | `device stage podxt`, `device edit podxt` | `edit` has string `control` and `channel`, integer `before` and `requested`, integer or null `observed` and boolean `unsaved`. |
 | `device store podxt`, `device store-current podxt` | String `stored_slot` when verified. |
 | `device review-locker-channel podxt`, `device review-current-store podxt`, `device verify-current-store-backup podxt`, `device verify-whole-tone-backup podxt` | Review and verification text is in `detail`. |
-| `device write-to-device variax`, `device sync variax`, `device read-unmodified variax`, `device revert variax` | `variax_sync` has `verified` and `pending` arrays of zero-based integer pairs `[bank, slot]`, boolean `store_unknown` and string or null `output`. |
+| `device write-to-device variax`, `device sync variax`, `device read-unmodified variax`, `device revert variax` | `variax_sync` has `verified` and `pending` arrays of zero-based integer pairs `[bank, slot]`, boolean `store_unknown` and string or null `output`. When present, `reloaded_banks` and `sent_banks` contain zero-based bank indices, and `bank_store_unknown` flags an uncertain bank-name send. |
 
 ### Follow and tuner events
 

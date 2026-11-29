@@ -110,6 +110,8 @@ impl VariaxEditor {
                         ui.separator();
                     }
                     let rename = self.rename_bank_button(ui, available);
+                    #[cfg(feature = "usb")]
+                    self.bank_sync_actions(ui, available);
                     let export = self.html_export_button(ui, services, available);
                     self.save_selected_models_menu(ui, services, available);
                     self.library_edit_menu(ui, available);

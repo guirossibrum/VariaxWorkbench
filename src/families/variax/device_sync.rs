@@ -41,6 +41,19 @@ impl Action {
     }
 }
 
+pub use line6_devices::family::variax::bank_name_store_refusal;
+
+pub struct BankTarget {
+    pub bank: u8,
+    pub name: String,
+}
+
+pub struct Batch<'a> {
+    pub models: &'a [Target],
+    pub banks: &'a [BankTarget],
+    pub stores: Option<&'a [line6_devices::family::variax::procedures::Image]>,
+}
+
 type ModelUpdate = (usize, usize, PresetFile);
 
 pub struct Target {
@@ -51,6 +64,9 @@ pub struct Target {
 #[derive(Default)]
 pub struct Report {
     pub verified: Vec<ModelUpdate>,
+    pub bank_names: Vec<(usize, String)>,
+    pub sent_banks: Vec<u8>,
+    pub bank_store_unknown: bool,
     pub error: Option<String>,
     pub store_unknown: bool,
 }

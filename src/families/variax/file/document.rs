@@ -81,6 +81,7 @@ pub struct EditorDocument {
     saved: DocumentState,
     library_baseline: Option<Arc<BundleFile>>,
     verified_guitar_positions: BTreeSet<(usize, usize)>,
+    verified_guitar_banks: BTreeSet<usize>,
     group_base: Option<DocumentState>,
     pub source: PathBuf,
 }
@@ -151,6 +152,7 @@ impl EditorDocument {
             saved: state.clone(),
             library_baseline: state.bundle.as_ref().map(|bundle| Arc::clone(&bundle.file)),
             verified_guitar_positions: BTreeSet::new(),
+            verified_guitar_banks: BTreeSet::new(),
             state,
             undo: vec![],
             redo: vec![],
@@ -308,6 +310,18 @@ impl EditorDocument {
         self.state.bank_name(bank) != self.saved.bank_name(bank)
     }
 
+    pub fn bank_name_is_unsent(&self, bank: usize) -> bool {
+        fn readable(name: &str) -> &str {
+            name.trim_end_matches([' ', '\0'])
+        }
+        let baseline = self
+            .library_baseline
+            .as_ref()
+            .and_then(|bundle| bundle.banks().get(bank))
+            .map(|bank| bank.name.as_str());
+        self.state.bank_name(bank).map(readable) != baseline.map(readable)
+    }
+
     pub fn bundle_layout_is_dirty(&self) -> bool {
         match (&self.state.bundle, &self.saved.bundle) {
             (Some(current), Some(saved)) => {
@@ -329,14 +343,28 @@ impl EditorDocument {
         models: &[(usize, usize, PresetFile)],
         replace_working: bool,
     ) -> Result<(), String> {
+        self.accept_guitar_sync(models, &[], replace_working)
+    }
+
+    pub fn accept_guitar_sync(
+        &mut self,
+        models: &[(usize, usize, PresetFile)],
+        names: &[(usize, String)],
+        replace_working: bool,
+    ) -> Result<(), String> {
         let Some(baseline) = &self.library_baseline else {
             return Err("Open a guitar library first.".into());
         };
         let mut baseline = (**baseline).clone();
-        self.end_gesture();
         let mut next = self.state.clone();
         let selected = next.bundle.as_mut().ok_or("Open a guitar library first.")?;
         let mut working = (*selected.file).clone();
+        for (bank, name) in names {
+            baseline = baseline.with_renamed_bank(*bank, name)?;
+            if replace_working {
+                working = working.with_renamed_bank(*bank, name)?;
+            }
+        }
         for (bank, slot, model) in models {
             validate_slot_model(model)?;
             baseline.replace(*bank, *slot, model)?;
@@ -344,6 +372,7 @@ impl EditorDocument {
                 working.replace(*bank, *slot, model)?;
             }
         }
+        self.end_gesture();
         if replace_working && working.as_bytes() != selected.file.as_bytes() {
             next.preset = Some(working.banks()[selected.bank].presets()[selected.preset].clone());
             selected.file = Arc::new(working);
@@ -359,6 +388,8 @@ impl EditorDocument {
         }
         self.verified_guitar_positions
             .extend(models.iter().map(|&(bank, slot, _)| (bank, slot)));
+        self.verified_guitar_banks
+            .extend(names.iter().map(|(bank, _)| *bank));
         self.library_baseline = Some(Arc::new(baseline));
         Ok(())
     }
@@ -422,7 +453,10 @@ impl EditorDocument {
         }
         if let Some(banks) = self.banks() {
             for (bank, entry) in banks.iter().enumerate() {
-                if self.bank_name_is_dirty(bank) {
+                if self.bank_name_is_dirty(bank)
+                    && (!self.verified_guitar_banks.contains(&bank)
+                        || self.bank_name_is_unsent(bank))
+                {
                     pending.push(format!("Bank {} name: {}", bank + 1, entry.name));
                 }
                 for (slot, preset) in entry.presets().iter().enumerate() {

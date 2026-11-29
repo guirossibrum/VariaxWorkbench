@@ -644,6 +644,7 @@ gui_inventory! {
       workbench(W::VariaxTunings) => [
         TuningSelection,
       ];
+      workbench(W::DeviceVariaxSync) => [SyncRow,];
     }
     VariaxCommand {
       workbench(W::Session) => [
@@ -716,6 +717,7 @@ gui_inventory! {
       ];
       workbench(W::DeviceVariaxSync) => [
         Sync,
+        SelectSyncRow,
       ];
       workbench(W::DeviceVariaxReadUnmodified) => [
         ReadUnmodified,

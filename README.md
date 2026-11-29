@@ -48,8 +48,8 @@ Earlier captures from floating windows using test presets with device discovery 
   `device edit-session podxt` to Apply staged controls together, restore the
   playing snapshot or discard local drafts.
   Stream Variax or PODxt Live Follow events and PODxt tuner samples with
-  explicit consent. On Linux, reload saved Variax models into a new library
-  copy. Use `podxt device-locker` in a session to stage, preview and queue
+  explicit consent. On Linux, reload saved Variax models and bank names
+  independently into a new library copy. Use `podxt device-locker` in a session to stage, preview and queue
   saved PODxt slots. PODxt stores and Locker Sync, Variax session live editing,
   and Variax Write and Sync share the desktop's switches and await owner tests.
   [Device reads](docs/cli-coverage.md#device-reads) ·
