@@ -476,6 +476,29 @@ fn later_disconnect_reopens_dismissed_window_with_linked_loss() {
 }
 
 #[test]
+fn movable_connection_window_offers_the_closed_guitar_editor() {
+    let mut screen = Screen::new();
+    let connections = &mut screen.connections;
+    connections.detection(Detection::Complete);
+    connections.arrived(GUITAR, guitar(None));
+    connections.verified(GUITAR, Verification::Verified);
+    let read = started(connections, GUITAR, 32);
+    connections.finished(read, Ok(()));
+    connections.set_guitar_editor_offers(&[GUITAR]);
+
+    screen.draw(vec![]);
+    screen.now += COMPLETE_PAUSE * 2;
+    screen.click_text("Open guitar editor");
+    assert_eq!(screen.action, Some(Action::OpenEditor(GUITAR)));
+
+    screen.connections.set_guitar_editor_offers(&[]);
+    screen.draw(vec![]);
+    screen.now += COMPLETE_PAUSE;
+    screen.draw(vec![]);
+    assert!(!screen.connections.visible);
+}
+
+#[test]
 fn window_keeps_its_dragged_position_and_draws_progress_error_and_offline_rows() {
     let mut screen = Screen::new();
     let c = &mut screen.connections;

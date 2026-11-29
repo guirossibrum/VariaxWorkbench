@@ -565,6 +565,10 @@ impl Tabs {
         Ok((id, true))
     }
 
+    pub fn is_dismissed(&self, key: &DeviceKey) -> bool {
+        self.dismissed.contains(key)
+    }
+
     pub fn index(&self, id: TabId) -> Option<usize> {
         self.entries.iter().position(|entry| entry.id == id)
     }

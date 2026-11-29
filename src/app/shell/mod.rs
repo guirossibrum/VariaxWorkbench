@@ -932,6 +932,20 @@ impl Workbench {
                             );
                             self.connections.show_progress();
                         }
+                        // A reverified guitar can keep the same attachment after
+                        // its tab was closed. Offer that editor beside device status.
+                        let guitar_offers: Vec<_> = self
+                            .guitar_editor_offers()
+                            .map(|(_, key)| key.clone())
+                            .collect();
+                        for key in guitar_offers {
+                            ui.push_id(("open-guitar-editor", &key), |ui| {
+                                if command_button(ui, "Open guitar editor", allow_refresh).clicked()
+                                {
+                                    self.open_connected_editor_action(&key, ui.ctx());
+                                }
+                            });
+                        }
                         let mut cancelled_read = None;
                         self.with_active(|entry, _| {
                             if entry.editor.shows_operation_progress() {
@@ -1289,6 +1303,8 @@ impl Workbench {
     }
 
     fn connection_window(&mut self, ctx: &egui::Context) {
+        let guitar_offers: Vec<_> = self.guitar_editor_offers().map(|(row, _)| row).collect();
+        self.connections.set_guitar_editor_offers(&guitar_offers);
         let was_hidden = self.connections.progress_hidden();
         let mut closed = false;
         let action = connections::show_observing_close(
@@ -1339,7 +1355,17 @@ impl Workbench {
                     self.connection_family(attachment),
                 );
                 let route = self.connection_route(attachment);
-                if self.startup_connection
+                if !self.startup_connection && !self.has_prompt() && !self.permit_close {
+                    let key = self
+                        .guitar_editor_offers()
+                        .find(|(row, _)| *row == attachment)
+                        .map(|(_, key)| key.clone());
+                    if let Some(key) = key {
+                        self.open_connected_editor_action(&key, ctx);
+                    } else {
+                        invocation.record(Disposition::Blocked);
+                    }
+                } else if self.startup_connection
                     && !self.has_prompt()
                     && !self.permit_close
                     && let Some(tab) = self.completed_connection_tab(attachment)
@@ -1451,17 +1477,7 @@ impl Workbench {
                             data.insert_temp(egui::Id::new(("test-connected-open", key)), open.id);
                         });
                         if open.clicked() {
-                            let opened = self.open_connected_editor(key).is_some();
-                            self.shell_button(
-                                ShellAction::OpenConnectedEditor,
-                                key.family_id,
-                                if opened {
-                                    Disposition::Applied
-                                } else {
-                                    Disposition::Failed
-                                },
-                            );
-                            ui.ctx().request_repaint();
+                            self.open_connected_editor_action(key, ui.ctx());
                         }
                         if devices.iter().filter(|(_, model)| model == name).count() > 1 {
                             ui.label(&key.attachment.path);

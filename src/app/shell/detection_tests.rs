@@ -4052,6 +4052,119 @@ fn home_reopens_clean_complete_editors_without_a_read_and_preserves_dirty_close(
     assert_eq!(pod.borrow().gain, 1);
 }
 
+#[cfg(feature = "usb")]
+#[test]
+fn guitar_replug_offers_the_closed_editor_on_the_same_attachment() {
+    let StartupRig {
+        ctx,
+        mut app,
+        source,
+        pod,
+        guitar,
+    } = completed_startup_rig();
+    let (_, guitar_tab, device) = entries(&app)[1];
+    let key = device.device.key.clone();
+    let pod_tab = app.tabs.active;
+    click_tab_close(&ctx, &mut app, guitar_tab);
+    assert_eq!(entries(&app).len(), 1);
+    assert_eq!(app.tabs.active, pod_tab);
+
+    simulate_guitar_poll(
+        &ctx,
+        &mut app,
+        &source,
+        &key.attachment,
+        SimulatedGuitar::Silent,
+    );
+    let unverified = frame(&ctx, &mut app, vec![]);
+    assert!(!has_label(&unverified.shapes, "Open guitar editor"));
+
+    simulate_guitar_poll(
+        &ctx,
+        &mut app,
+        &source,
+        &key.attachment,
+        SimulatedGuitar::Verified("3.10"),
+    );
+    let replugged = frame(&ctx, &mut app, vec![]);
+    assert!(has_label(&replugged.shapes, "Guitar: Variax 600 3.10"));
+    assert!(has_label(&replugged.shapes, "Open guitar editor"));
+    assert_eq!(app.tabs.active, pod_tab);
+    assert_eq!(entries(&app).len(), 1);
+
+    let opened = click_sync_label(&ctx, &mut app, "Open guitar editor");
+    assert!(!has_label(&opened.shapes, "Device connections"));
+    assert_eq!(entries(&app).len(), 2);
+    assert_eq!(entries(&app)[1].2.device.key, key);
+    assert_eq!(app.tabs.active, Some(guitar_tab));
+    assert_eq!(guitar.borrow().starts, 1);
+    assert_eq!(pod.borrow().starts, 1);
+    assert!(!has_label(
+        &frame(&ctx, &mut app, vec![]).shapes,
+        "Open guitar editor"
+    ));
+}
+
+#[cfg(feature = "usb")]
+#[test]
+fn guitar_replug_keeps_the_open_editor_and_its_edits_on_the_same_attachment() {
+    let StartupRig {
+        ctx,
+        mut app,
+        source,
+        pod,
+        guitar,
+    } = completed_startup_rig();
+    let (_, guitar_tab, device) = entries(&app)[1];
+    let key = device.device.key.clone();
+    guitar.borrow_mut().gain = 7;
+    let pod_tab = app.tabs.active;
+
+    simulate_guitar_poll(
+        &ctx,
+        &mut app,
+        &source,
+        &key.attachment,
+        SimulatedGuitar::Silent,
+    );
+    assert!(entries(&app)[1].2.verified_attachment().is_none());
+    simulate_guitar_poll(
+        &ctx,
+        &mut app,
+        &source,
+        &key.attachment,
+        SimulatedGuitar::Verified("3.10"),
+    );
+    let replugged = frame(&ctx, &mut app, vec![]);
+    assert!(has_label(&replugged.shapes, "Guitar: Variax 600 3.10"));
+    assert!(!has_label(&replugged.shapes, "Open guitar editor"));
+    assert!(!has_label(&replugged.shapes, "Device connections"));
+    assert_eq!(app.tabs.active, pod_tab);
+    assert_eq!(entries(&app).len(), 2);
+    assert_eq!(entries(&app)[1].1, guitar_tab);
+    assert_eq!(entries(&app)[1].2.device.key, key);
+    assert!(entries(&app)[1].2.verified_attachment().is_some());
+    assert_eq!(guitar.borrow().gain, 7);
+    assert_eq!(guitar.borrow().starts, 1);
+    assert_eq!(pod.borrow().starts, 1);
+}
+
+#[cfg(feature = "usb")]
+fn simulate_guitar_poll(
+    ctx: &egui::Context,
+    app: &mut Workbench,
+    source: &FakePresence,
+    relay: &AttachmentKey,
+    result: SimulatedGuitar,
+) {
+    source.finish(relay.clone(), result);
+    app.detection
+        .as_mut()
+        .unwrap()
+        .make_linux_guitar_poll_due(relay);
+    tick(ctx, app);
+}
+
 #[test]
 fn known_usb_return_restores_a_parked_editor_without_resync() {
     let StartupRig {
