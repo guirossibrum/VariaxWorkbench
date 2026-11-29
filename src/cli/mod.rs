@@ -207,6 +207,11 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 | W::DeviceTuner
                 | W::DeviceRecall
                 | W::DeviceStore
+                | W::DeviceReviewLockerChannel
+                | W::DeviceReviewCurrentStore
+                | W::DeviceVerifyCurrentStoreBackup
+                | W::DeviceVerifyWholeToneBackup
+                | W::DeviceStoreCurrent
                 | W::DevicePodxtStage
                 | W::DevicePodxtEdit
                 | W::DeviceRecallVariax

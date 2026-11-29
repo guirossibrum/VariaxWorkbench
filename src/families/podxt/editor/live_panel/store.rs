@@ -5,7 +5,6 @@ use podxt::{ConfirmedStore, PreparedStore, StoreControl, StoreResult, StoreSourc
 use variax_workbench::session_log::PodxtStoreOutcome;
 
 const SETUP_STORE_OWNER_APPROVED: bool = false;
-const SYNC_OWNER_APPROVED: bool = false;
 
 #[derive(Clone, Copy)]
 enum StoreStage {
@@ -30,12 +29,11 @@ impl StoreStage {
     }
 
     fn approved(self) -> bool {
-        hardware_gates::STORE_OWNER_APPROVED
-            && match self {
-                Self::Tone => true,
-                Self::Setup => SETUP_STORE_OWNER_APPROVED,
-                Self::Sync => SYNC_OWNER_APPROVED,
-            }
+        match self {
+            Self::Tone => hardware_gates::STORE_OWNER_APPROVED,
+            Self::Setup => hardware_gates::STORE_OWNER_APPROVED && SETUP_STORE_OWNER_APPROVED,
+            Self::Sync => hardware_gates::podxt_replacement_store_approved(),
+        }
     }
 }
 
@@ -292,12 +290,7 @@ impl StorePanel {
         tone: Option<&EditBuffer>,
     ) -> bool {
         self.clear_preparation();
-        let result = tone
-            .ok_or("Refresh the current tone before storing.".to_owned())
-            .and_then(podxt::TonePayload::from_dump)
-            .and_then(|tone| {
-                podxt::prepare_tone_store(directory, slot, StoreSource::Replacement(tone))
-            });
+        let result = variax_workbench::podxt_current_store::prepare(directory, slot, tone);
         self.status = match result {
             Ok(prepared) => {
                 // The existing replacement gate is required for current edits too.

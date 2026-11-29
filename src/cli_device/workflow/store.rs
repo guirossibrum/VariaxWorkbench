@@ -105,7 +105,7 @@ pub(super) fn run_admitted<B: Backend>(
     })
 }
 
-fn store_on(
+pub(super) fn store_on(
     link: &mut dyn Link,
     confirmation: ConfirmedStore,
     control: &StoreControl,

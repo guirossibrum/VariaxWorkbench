@@ -16,15 +16,15 @@ pub(super) enum Scenario {
 
 type Step = (Vec<u8>, Option<Vec<u8>>);
 
-fn step(request: PodxtRequest, bytes: impl Into<Option<Vec<u8>>>) -> Step {
+pub(super) fn step(request: PodxtRequest, bytes: impl Into<Option<Vec<u8>>>) -> Step {
     (request.bytes(), bytes.into())
 }
 
-fn channel(label: &str) -> Channel {
+pub(super) fn channel(label: &str) -> Channel {
     crate::families::podxt::parse_channel(label).unwrap()
 }
 
-fn playing(slot: Channel) -> Step {
+pub(super) fn playing(slot: Channel) -> Step {
     let index = slot.index() as u8;
     step(
         PodxtRequest::QueryGlobal(Global::CurrentChannel),
@@ -45,7 +45,7 @@ fn playing(slot: Channel) -> Step {
     )
 }
 
-fn tone(name: &[u8], treble: u8) -> Vec<u8> {
+pub(super) fn tone(name: &[u8], treble: u8) -> Vec<u8> {
     let mut raw = vec![0; podxt::EDIT_BUFFER_LEN];
     raw[..7].copy_from_slice(&[0xf0, 0, 1, 0x0c, 3, 0x74, 0x0a]);
     raw[7..7 + name.len()].copy_from_slice(name);
@@ -372,6 +372,7 @@ fn closed_channel_policy_sends_no_identity_or_program_requests() {
     let result = super::super::recall::recall_on(
         &mut link,
         channel("1B"),
+        false,
         &|| false,
         &mut row,
         &trace,

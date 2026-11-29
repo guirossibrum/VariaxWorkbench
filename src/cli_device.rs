@@ -6,6 +6,7 @@ use std::{ffi::OsString, fmt::Write as _, path::PathBuf};
 use crate::{
     cli_actions::{WorkbenchCommand, family_id},
     rig::{DeviceFamily, ProductProfile},
+    session_log::PodxtAction,
 };
 
 #[cfg(all(
@@ -39,11 +40,34 @@ enum Action {
     Backup,
     PodxtEdit(podxt_edit::Request),
     Store(podxt::Location, PathBuf),
+    PodxtReview(PodxtReview),
+    CancelPodxt(PodxtAction),
     RecallVariax(variax::Preset),
     RecallLinked(podxt::Location),
     FullBackup,
     Follow,
     Tuner,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum PodxtReview {
+    Locker(podxt::Location),
+    CurrentStore,
+    CurrentBackup(PathBuf),
+    WholeToneBackup(PathBuf),
+    Store(podxt::Location, PathBuf),
+}
+
+impl PodxtReview {
+    fn intent(&self) -> PodxtAction {
+        match self {
+            Self::Locker(_) => PodxtAction::ReviewLockerChannel,
+            Self::CurrentStore => PodxtAction::ReviewCurrentStore,
+            Self::CurrentBackup(_) => PodxtAction::VerifyCurrentStoreBackup,
+            Self::WholeToneBackup(_) => PodxtAction::VerifyWholeToneBackup,
+            Self::Store(..) => PodxtAction::StoreCurrentTone,
+        }
+    }
 }
 
 impl Action {
@@ -65,7 +89,24 @@ struct Request {
     analog: bool,
     yes: bool,
     confirm: bool,
+    discard_playing_edits: bool,
     output: Option<std::path::PathBuf>,
+}
+
+impl Request {
+    fn new(action: Action, family: Option<DeviceFamily>) -> Self {
+        Self {
+            action,
+            family,
+            unit: None,
+            json: false,
+            analog: false,
+            yes: false,
+            confirm: false,
+            discard_playing_edits: false,
+            output: None,
+        }
+    }
 }
 
 fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String> {
@@ -73,6 +114,22 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
     let usage = || format!("Usage: variax-workbench {}", command.spec().usage());
     let tone_slot =
         |slot: &OsString| crate::families::podxt::parse_channel(slot.to_str().ok_or_else(usage)?);
+    let is_path = |path: &OsString| !path.is_empty() && !path.as_encoded_bytes().starts_with(b"-");
+    let cancel = match command {
+        W::DeviceRecall => Some(PodxtAction::CancelChannelSwitch),
+        W::DeviceReviewLockerChannel => Some(PodxtAction::DismissLockerChannelReview),
+        W::DeviceReviewCurrentStore | W::DeviceStoreCurrent => Some(PodxtAction::CloseCurrentStore),
+        _ => None,
+    };
+    if let Some(cancel) = cancel
+        && args.len() == 1
+        && args[0] == "--cancel"
+    {
+        return Ok(Request::new(
+            Action::CancelPodxt(cancel),
+            Some(DeviceFamily::PodXt),
+        ));
+    }
     let (action, family, args) = match command {
         W::DeviceList => (Action::List, None, args),
         W::DeviceStatus => (Action::Status, None, args),
@@ -87,19 +144,42 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
             _ => return Err(usage()),
         },
         W::DeviceStore => match args {
-            [family, slot, backup, rest @ ..]
-                if family == "podxt"
-                    && !backup.is_empty()
-                    && !backup.as_encoded_bytes().starts_with(b"-") =>
-            {
-                (
-                    Action::Store(tone_slot(slot)?, backup.into()),
-                    Some(DeviceFamily::PodXt),
-                    rest,
-                )
-            }
+            [family, slot, backup, rest @ ..] if family == "podxt" && is_path(backup) => (
+                Action::Store(tone_slot(slot)?, backup.into()),
+                Some(DeviceFamily::PodXt),
+                rest,
+            ),
             _ => return Err(usage()),
         },
+        W::DeviceReviewLockerChannel
+        | W::DeviceReviewCurrentStore
+        | W::DeviceVerifyCurrentStoreBackup
+        | W::DeviceVerifyWholeToneBackup
+        | W::DeviceStoreCurrent => {
+            let [family, args @ ..] = args else {
+                return Err(usage());
+            };
+            if family != "podxt" {
+                return Err(usage());
+            }
+            let (review, rest) = match (command, args) {
+                (W::DeviceReviewLockerChannel, [channel, rest @ ..]) => {
+                    (PodxtReview::Locker(tone_slot(channel)?), rest)
+                }
+                (W::DeviceReviewCurrentStore, rest) => (PodxtReview::CurrentStore, rest),
+                (W::DeviceVerifyCurrentStoreBackup, [backup, rest @ ..]) if is_path(backup) => {
+                    (PodxtReview::CurrentBackup(backup.into()), rest)
+                }
+                (W::DeviceVerifyWholeToneBackup, [backup, rest @ ..]) if is_path(backup) => {
+                    (PodxtReview::WholeToneBackup(backup.into()), rest)
+                }
+                (W::DeviceStoreCurrent, [channel, backup, rest @ ..]) if is_path(backup) => {
+                    (PodxtReview::Store(tone_slot(channel)?, backup.into()), rest)
+                }
+                _ => return Err(usage()),
+            };
+            (Action::PodxtReview(review), Some(DeviceFamily::PodXt), rest)
+        }
         W::DevicePodxtStage | W::DevicePodxtEdit => {
             let (edit, rest) =
                 podxt_edit::Request::parse(args, command == W::DevicePodxtStage, usage)?;
@@ -145,18 +225,9 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
     };
     let confirmed_action = matches!(
         action,
-        Action::Recall(_) | Action::PodxtEdit(_) | Action::Store(..)
+        Action::Recall(_) | Action::PodxtEdit(_) | Action::Store(..) | Action::PodxtReview(_)
     ) || action.is_variax_recall();
-    let mut request = Request {
-        action,
-        family,
-        unit: None,
-        json: false,
-        analog: false,
-        yes: false,
-        confirm: false,
-        output: None,
-    };
+    let mut request = Request::new(action, family);
     let mut args = args.iter().map(|arg| {
         arg.to_str()
             .ok_or("Device arguments must be valid Unicode.")
@@ -165,6 +236,12 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
         match arg {
             "--confirm" if confirmed_action && !request.confirm => {
                 request.confirm = true;
+            }
+            "--discard-playing-edits"
+                if matches!(request.action, Action::Recall(_))
+                    && !request.discard_playing_edits =>
+            {
+                request.discard_playing_edits = true;
             }
             "--json" if !request.json => request.json = true,
             "--analog" if request.action == Action::Tuner && !request.analog => {
@@ -587,7 +664,7 @@ const RECALL_CONSENT: &str = "Channel recall is declined by default. Supply --ye
 
 pub fn print_recall_help() {
     println!(
-        "{RECALL_CONSENT}\nUse a channel from 1A to 32D. Unsaved playing-tone edits block the switch. A saved tone can recall a model on the linked Variax.\nPress Ctrl+C to stop and allow checked release."
+        "{RECALL_CONSENT}\nUse a channel from 1A to 32D. Unsaved playing-tone edits block the switch unless you explicitly add --discard-playing-edits. Use --cancel alone to keep the playing tone. A saved tone can recall a model on the linked Variax.\nPress Ctrl+C to stop and allow checked release."
     );
     println!(
         "For Variax recall, see 'device recall variax --help' and 'device recall variax-linked --help'."
@@ -621,6 +698,34 @@ fn store_refusal(request: &Request) -> Option<&'static str> {
         Some(crate::hardware_gates::PODXT_STORE_APPROVAL_REQUIRED)
     } else {
         None
+    }
+}
+
+const PODXT_REVIEW_CONSENT: &str =
+    "Supply --yes for device access and --confirm for the requested PODxt action.";
+
+fn podxt_review_refusal(request: &Request, action: &PodxtReview) -> Option<&'static str> {
+    if !request.yes || !request.confirm {
+        Some(PODXT_REVIEW_CONSENT)
+    } else if matches!(action, PodxtReview::Store(..))
+        && !crate::hardware_gates::podxt_replacement_store_approved()
+    {
+        Some(crate::hardware_gates::PODXT_STORE_APPROVAL_REQUIRED)
+    } else {
+        None
+    }
+}
+
+fn cancel_podxt(action: PodxtAction, trace: &crate::session_log::Operation) -> &'static str {
+    use crate::session_log::{Disposition, Endpoint};
+    let trace = trace.child(Endpoint::Podxt);
+    trace.podxt_action(action, Disposition::Cancelled);
+    trace.finished(true);
+    match action {
+        PodxtAction::CancelChannelSwitch => "Kept the playing tone.",
+        PodxtAction::DismissLockerChannelReview => "Channel review dismissed.",
+        PodxtAction::CloseCurrentStore => "Current-tone store review closed.",
+        _ => unreachable!("only PODxt cancellation actions"),
     }
 }
 
@@ -687,6 +792,10 @@ pub fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), String> {
     };
     let _guard = crate::session_log::start(crate::session_log::default_data_root());
     let trace = crate::session_log::Operation::begin(crate::session_log::Endpoint::Workbench);
+    if let Action::CancelPodxt(action) = request.action {
+        println!("{}", cancel_podxt(action, &trace));
+        return Ok(());
+    }
     if matches!(request.action, Action::Follow | Action::Tuner) {
         #[cfg(all(
             not(test),
@@ -749,6 +858,14 @@ pub fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), String> {
                     Action::Recall(_) => "Channel recall requires a supported USB build.",
                     Action::Store(..) => store_refusal(&request)
                         .unwrap_or("PODxt Live store requires a supported USB build."),
+                    Action::PodxtReview(action) => {
+                        use crate::session_log::{Disposition, Endpoint};
+                        let trace = trace.child(Endpoint::Podxt);
+                        trace.podxt_action(action.intent(), Disposition::Blocked);
+                        trace.finished(false);
+                        podxt_review_refusal(&request, action)
+                            .unwrap_or("PODxt Live review requires a supported USB build.")
+                    }
                     action if action.is_variax_recall() => {
                         if request.yes && request.confirm {
                             "Variax recall requires a supported USB build."

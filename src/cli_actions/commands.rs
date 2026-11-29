@@ -97,8 +97,13 @@ command_specs! { WorkbenchCommand {
     PodxtBackupExtract => ["podxt", "backup-extract"], "DIRECTORY OUTPUT BANK:TONE", "Save a tone or setup from a verified library backup", Podxt;
     DeviceList => ["device", "list"], "[--json]", "List OS-observed units and possible bridge routes", Device;
     DeviceStatus => ["device", "status"], "[FAMILY] [--unit ID] [--json] [--yes]", "Verify a connected unit's identity and available operations", Device;
-    DeviceRecall => ["device", "recall"], "podxt CHANNEL [--unit ID] [--json] [--yes] [--confirm]", "Recall a saved PODxt Live channel and verify the playing tone", Device;
+    DeviceRecall => ["device", "recall"], "podxt CHANNEL --yes --confirm [--discard-playing-edits] [--unit ID] [--json] | --cancel", "Recall a saved PODxt Live channel and verify the playing tone", Device;
     DeviceStore => ["device", "store"], "podxt SLOT BACKUP_DIR --yes --confirm [--unit ID] [--json]", "Store a PODxt Live tone slot's own verified backup bytes and check read-back", Device;
+    DeviceReviewLockerChannel => ["device", "review-locker-channel"], "podxt CHANNEL --yes --confirm [--unit ID] [--json] | --cancel", "Review a Tone Locker channel and its linked-guitar warning", Device;
+    DeviceReviewCurrentStore => ["device", "review-current-store"], "podxt --yes --confirm [--unit ID] [--json] | --cancel", "Review storage of the playing PODxt tone in its current channel", Device;
+    DeviceVerifyCurrentStoreBackup => ["device", "verify-current-store-backup"], "podxt BACKUP_DIR --yes --confirm [--unit ID] [--json]", "Verify a full library backup for storing the playing PODxt tone", Device;
+    DeviceVerifyWholeToneBackup => ["device", "verify-whole-tone-backup"], "podxt BACKUP_DIR --yes --confirm [--unit ID] [--json]", "Verify a full library backup for whole-tone resend", Device;
+    DeviceStoreCurrent => ["device", "store-current"], "podxt CHANNEL BACKUP_DIR --yes --confirm [--unit ID] [--json] | --cancel", "Store the playing PODxt tone to its current channel and check read-back", Device;
     DeviceRecallVariax => ["device", "recall", "variax"], "BANK SLOT [--unit ID] [--json] [--yes] [--confirm]", "Recall a verified stored Variax preset", Device;
     DeviceRecallLinked => ["device", "recall", "variax-linked"], "CHANNEL [--unit ID] [--json] [--yes] [--confirm]", "Recall a stored PODxt Live channel and verify its linked Variax model", Device;
     DeviceReadCurrent => ["device", "read-current"], "variax|podxt [--unit ID] [--json] [--yes]", "Read verified Variax settings or the PODxt Live current tone", Device;

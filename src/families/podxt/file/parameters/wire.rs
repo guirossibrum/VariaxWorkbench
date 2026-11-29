@@ -36,6 +36,25 @@ impl PodVariaxLink {
     }
 }
 
+/// Warn when the destination can change the sound on the linked guitar.
+pub fn podxt_channel_link_warning(
+    slot: line6_devices::family::podxt::Location,
+    target: &[u8; PODXT_PAYLOAD_BYTES],
+    active: Option<&[u8; PODXT_PAYLOAD_BYTES]>,
+) -> Option<String> {
+    let link = pod_variax_link(target);
+    let active = active.map(pod_variax_link);
+    if (link.recalls_model() || (5..127).contains(&link.family)) && active.as_ref() != Some(&link) {
+        Some(format!(
+            "Channel {} can recall {} on the linked guitar. Standalone recall was owner-verified. USB-triggered recall is unverified.",
+            slot.label(),
+            link.label
+        ))
+    } else {
+        None
+    }
+}
+
 pub fn pod_variax_link(payload: &[u8; PODXT_PAYLOAD_BYTES]) -> PodVariaxLink {
     let table = pod_parameter_table();
     let family = payload[32 + 101];

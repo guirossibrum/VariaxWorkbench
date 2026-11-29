@@ -1,3 +1,4 @@
+pub mod current_store;
 pub(crate) mod file;
 #[doc(hidden)]
 pub mod live_drafts;
