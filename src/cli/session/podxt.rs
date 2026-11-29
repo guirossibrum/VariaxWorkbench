@@ -20,6 +20,8 @@ use crate::cli::podxt::{
     position,
 };
 
+mod copies;
+
 use super::{Document, Family, Resolution, outcome, output_path};
 
 pub(super) const HELP: &str = "PODxt commands for the active tab (positions are one-based):
@@ -41,6 +43,20 @@ pub(super) const HELP: &str = "PODxt commands for the active tab (positions are 
   podxt locker [DIRECTORY]             Open or refresh the offline Tone Locker
   podxt locker-open INDEX [--cancel | --discard --confirm | --save-as FILE]
   podxt locker-close
+  new podxt practice FILE amp-effects|stompbox-collection
+                                        Save a built-in practice document and open it
+  podxt playing-copy BACKUP [--cancel | --discard --confirm | --save-as FILE]
+                                        Edit the captured playing tone in a file draft
+  podxt playing                         Inspect the captured playing tone, retaining the draft
+  podxt channel-view|channel-open BACKUP BANK:TONE [OPEN OPTIONS]
+                                        Edit an offline copy of a stored tone
+  podxt export-device-list BACKUP FILE  Save the captured library listing as HTML
+  podxt locker-save-copy BACKUP BANK:TONE FILE
+                                        Save an independent file copy of a stored tone
+  podxt locker-copy-file INDEX FILE     Copy a listed file to a new path
+  podxt locker-preview-drop file|device BACKUP SOURCE TARGET FILE
+                                        Save the staged payload for offline inspection
+  podxt locker-cancel-drop file|device  Cancel a drag without modifying its source
 
 Use save-as FILE, close --save-as FILE, or quit --save-as FILE for a Save Copy.
 ";
@@ -55,6 +71,7 @@ struct Draft {
     selected: Option<usize>,
     block: Option<PodxtStageBlock>,
     locker: Option<Locker>,
+    playing_snapshot: Option<PodTone>,
 }
 
 struct Locker {
@@ -64,7 +81,11 @@ struct Locker {
 
 impl Draft {
     fn open(path: &Path) -> Result<Self, ToneError> {
-        let (library, bundle) = parse_podxt_draft(read_podxt_file(path)?)?;
+        Self::from_bytes(path, read_podxt_file(path)?)
+    }
+
+    fn from_bytes(path: &Path, bytes: Vec<u8>) -> Result<Self, ToneError> {
+        let (library, bundle) = parse_podxt_draft(bytes)?;
         Ok(Self {
             source: path.to_owned(),
             selected: (!library.is_empty()).then_some(0),
@@ -73,6 +94,7 @@ impl Draft {
             history: PodxtToneHistory::default(),
             block: None,
             locker: None,
+            playing_snapshot: None,
         })
     }
 
@@ -244,6 +266,18 @@ impl Draft {
         action: PodxtAction,
         operation: &Operation,
     ) -> Result<String, String> {
+        self.replace_with(args, action, operation, || {
+            Draft::open(path).map_err(|error| format!("{}: {}", path.display(), error.detail()))
+        })
+    }
+
+    fn replace_with(
+        &mut self,
+        args: &[String],
+        action: PodxtAction,
+        operation: &Operation,
+        candidate: impl FnOnce() -> Result<Self, String>,
+    ) -> Result<String, String> {
         let resolution = Resolution::parse(args)?;
         if let Resolution::Cancel = resolution {
             record(operation, PodxtAction::CancelOpen, Disposition::Cancelled);
@@ -259,8 +293,13 @@ impl Draft {
                 ));
             }
         }
-        let candidate =
-            Draft::open(path).map_err(|error| format!("{}: {}", path.display(), error.detail()))?;
+        let candidate = match candidate() {
+            Ok(candidate) => candidate,
+            Err(error) => {
+                record(operation, action, Disposition::Failed);
+                return Err(error);
+            }
+        };
         match resolution {
             Resolution::Save(destination) => {
                 let result = self.save(destination);
@@ -279,6 +318,9 @@ impl Draft {
         self.bundle = candidate.bundle;
         self.selected = candidate.selected;
         self.history.clear_history();
+        if let Some(snapshot) = candidate.playing_snapshot {
+            self.playing_snapshot = Some(snapshot);
+        }
         record(operation, action, Disposition::Applied);
         Ok(format!("Opened {:?} in the active tab.\n", self.source))
     }
@@ -350,6 +392,24 @@ impl Draft {
     }
 }
 
+pub(super) fn trace_create(
+    kind: &str,
+    options: &[String],
+    operation: &Operation,
+    disposition: Disposition,
+) {
+    use variax_workbench::pod_preset::PracticeTone;
+    if let ("practice", [name]) = (kind, options)
+        && let Some(sample) = copies::practice_sample(name)
+    {
+        let action = match sample {
+            PracticeTone::AmpAndEffects => PodxtAction::PracticeAmpAndEffects,
+            PracticeTone::StompboxCollection => PodxtAction::PracticeStompboxCollection,
+        };
+        record(operation, action, disposition);
+    }
+}
+
 fn record(operation: &Operation, action: PodxtAction, disposition: Disposition) {
     operation.podxt_command(action, INPUT, disposition);
 }
@@ -367,6 +427,7 @@ pub(super) fn create(kind: &str, path: &Path, options: &[String]) -> Result<(), 
         ("bank" | "collection", []) => {
             new_podxt_bundle(kind == "bank").and_then(|bundle| bundle.save_copy(path))
         }
+        ("practice", [name]) => return copies::save_practice(path, name),
         _ => {
             return Err("Use new podxt tone FILE [NAME] or new podxt bank|collection FILE.".into());
         }
@@ -595,7 +656,7 @@ impl Document for Draft {
                 record(operation, PodxtAction::CloseToneLocker, disposition);
                 Ok("Tone Locker closed.\n".into())
             }
-            _ => Err("Invalid PODxt session command. Enter help for the command list.".into()),
+            _ => self.copy_command(words, operation),
         }
     }
 }

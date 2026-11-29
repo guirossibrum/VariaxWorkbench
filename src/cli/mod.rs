@@ -241,7 +241,8 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 _,
             ) => diagnostics::run(command, values),
             (
-                W::HdInspect
+                W::HdTransformRecord
+                | W::HdInspect
                 | W::HdControls
                 | W::HdExtract
                 | W::HdSaveCopy

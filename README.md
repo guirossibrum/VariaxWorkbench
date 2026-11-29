@@ -31,7 +31,8 @@ Earlier captures from floating windows using test presets with device discovery 
   manage banks and collections, browse verified backups, and export tone lists.
   Run `variax-workbench session` to edit Variax and PODxt Live files across
   tabs with undo, redo, Variax clipboard, PODxt settings swaps and explicit
-  close decisions.
+  close decisions. Open PODxt practice tones, inspect verified captures, and
+  preview Tone Locker transfers from saved backups.
   Inspect Variax editor panels, preferences, local firmware archives and
   HD500X descriptors. Diagnostics prints Help links and repository details
   and can copy a saved session log or sanitized Device Check report.

@@ -2,17 +2,30 @@ use std::{ffi::OsString, path::Path};
 use variax_workbench::{
     cli_device::VariaxLiveEdit,
     document::{EditorDocument, SlotBuffer, save_new},
+    host::ModelLibrary,
+    rig::{RoleKind, Session},
     session_log::{
-        Command, Decision, Dialog, Disposition, EditorAction, Operation, Transfer, WidgetInput,
+        Command, Decision, Dialog, Disposition, EditorAction, Operation, PickerStage, TextField,
+        Transfer, WidgetInput,
     },
 };
 
-use super::{Document, Family, outcome, output_path};
+mod files;
+
+use super::{Document, Family, Resolution, outcome, output_path};
 use crate::cli::variax::{Edit, create_new, describe, index, parse_edit};
 
 pub(super) const HELP: &str = "Variax commands for the active tab (BANK and SLOT are zero-based):
 
   variax inspect [--slot BANK SLOT]     Inspect the document or a model
+  variax open FILE [--cancel | --discard --confirm | --save-as FILE]
+                                        Open in this tab, parking a library when opening a model
+  variax new-model FILE [--retry] [OPEN OPTIONS]
+                                        Create a standalone model at a new path
+  variax open-backup BACKUP NEW_LIBRARY --keep | --replace --confirm | --cancel
+                                        Import a verified library, optionally opening it here
+  variax return-library [same choices]  Restore the parked library
+  variax render FILE | --cancel         Save the selected model's offline program image
   variax select BANK SLOT               Select a model without editing
   variax edit [--slot BANK SLOT] [--keep-controls] [--body-definitions DIR] EDIT
                                         Apply one edit option from variax edit --help
@@ -35,6 +48,8 @@ pub(super) fn open(path: &Path) -> Result<Box<dyn Document>, String> {
     Ok(Box::new(VariaxDocument {
         document: EditorDocument::open(path)?,
         live_edit: VariaxLiveEdit::default(),
+        parked_library: None,
+        model_collision: false,
     }))
 }
 
@@ -52,6 +67,8 @@ const INPUT: WidgetInput = WidgetInput::Other;
 struct VariaxDocument {
     document: EditorDocument,
     live_edit: VariaxLiveEdit,
+    parked_library: Option<EditorDocument>,
+    model_collision: bool,
 }
 
 impl Document for VariaxDocument {
@@ -85,6 +102,15 @@ impl Document for VariaxDocument {
         Ok(Disposition::Applied)
     }
 
+    fn close_trace(
+        &mut self,
+        operation: &Operation,
+        resolution: Resolution<'_>,
+        disposition: Disposition,
+    ) {
+        files::trace_resolution(operation, resolution, disposition);
+    }
+
     fn recovery(&self) -> (&str, &[u8]) {
         (self.document.extension(), self.document.as_bytes())
     }
@@ -97,6 +123,21 @@ impl Document for VariaxDocument {
                 return Ok(format!("{}\n", VariaxLiveEdit::usage()));
             }
             return self.live_edit.send(&self.document, options, operation);
+        }
+        match args {
+            [command, path, options @ ..] if command == "open" => {
+                return self.open_in_editor(path, options, operation);
+            }
+            [command, args @ ..] if command == "open-backup" => {
+                return self.open_backup(args, operation);
+            }
+            [command, path, options @ ..] if command == "new-model" => {
+                return self.new_model(path, options, operation);
+            }
+            [command, options @ ..] if command == "return-library" => {
+                return self.return_library(options, operation);
+            }
+            _ => {}
         }
         let document = &mut self.document;
         let (action, result) = match args {
@@ -133,9 +174,29 @@ impl Document for VariaxDocument {
                     result,
                 )
             }
-            [command, options @ ..] if command == "edit" => {
-                (EditorAction::OfflineEdit, edit(document, options))
+            [command, flag] if command == "render" && flag == "--cancel" => {
+                return Ok("Render cancelled.\n".into());
             }
+            [command, path] if command == "render" => {
+                let path = output_path(path)?;
+                let preset = document
+                    .selected_preset()
+                    .ok_or("Select a Variax model first.")?;
+                Session::initial_rig()
+                    .accept_family_math(RoleKind::Guitar, preset.device_id())
+                    .map_err(|error| format!("Variax family math: {error:?}"))?;
+                let program = variax_workbench::variax_live_buffer::render(
+                    preset,
+                    ModelLibrary::built_in()?,
+                    false,
+                )?;
+                save_new(path, &program)?;
+                return Ok(format!("Saved offline program image to {path:?}.\n"));
+            }
+            [command, options @ ..] if command == "edit" => (
+                EditorAction::OfflineEdit,
+                edit(document, options, operation),
+            ),
             [command, bank, slot, output] if command == "extract" => {
                 let path = output_path(output)?;
                 let result = (|| {
@@ -150,9 +211,34 @@ impl Document for VariaxDocument {
                     result,
                 )
             }
+            [command, flag] if command == "replace" && flag == "--cancel" => {
+                files::decision(
+                    operation,
+                    Dialog::SlotReplacement,
+                    Decision::Cancel,
+                    Disposition::Cancelled,
+                );
+                return Ok("Replacement cancelled.\n".into());
+            }
             [command, bank, slot, input, flag] if command == "replace" && flag == "--confirm" => {
+                files::decision(
+                    operation,
+                    Dialog::SlotReplacement,
+                    Decision::Confirm,
+                    Disposition::Accepted,
+                );
                 let result = (|| {
-                    document.select(index(bank)?, index(slot)?)?;
+                    let position = (index(bank)?, index(slot)?);
+                    operation.variax_editor(
+                        EditorAction::SlotCommand {
+                            command: Command::ReplaceSlot,
+                            previous: document.selection().map(Into::into),
+                            position: position.into(),
+                            input: INPUT,
+                        },
+                        Disposition::Accepted,
+                    );
+                    document.select(position.0, position.1)?;
                     let replacement = document.read_slot_replacement(Path::new(input))?;
                     document.replace_slot_model(replacement)?;
                     Ok("Replaced selected model.\n".into())
@@ -227,7 +313,11 @@ impl Document for VariaxDocument {
     }
 }
 
-fn edit(document: &mut EditorDocument, options: &[String]) -> Result<String, String> {
+fn edit(
+    document: &mut EditorDocument,
+    options: &[String],
+    operation: &Operation,
+) -> Result<String, String> {
     let (slot, options) = match options {
         [flag, bank, slot, rest @ ..] if flag == "--slot" => {
             (Some((index(bank)?, index(slot)?)), rest)
@@ -257,7 +347,24 @@ fn edit(document: &mut EditorDocument, options: &[String]) -> Result<String, Str
         }
         document.select(bank, slot)?;
     }
-    edit.apply(document, auto_controls, definitions)?;
+    let result = edit.apply(document, auto_controls, definitions);
+    let field = match option.as_str() {
+        "--name" => Some(TextField::ModelName),
+        "--author" => Some(TextField::Author),
+        "--notes" => Some(TextField::Notes),
+        "--bank-name" => Some(TextField::BankName),
+        _ => None,
+    };
+    if let Some(field) = field {
+        operation.variax_editor(
+            EditorAction::TextEdited {
+                field,
+                input: INPUT,
+            },
+            outcome(&result),
+        );
+    }
+    result?;
     Ok("Edited document.\n".into())
 }
 

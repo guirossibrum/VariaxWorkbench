@@ -336,3 +336,41 @@ fn saved_library_backup_is_verified_and_extracts_the_right_file_type() {
         "does not match MANIFEST.sha256",
     );
 }
+
+#[test]
+fn volume_pedal_edits_the_file_value_and_reserved_p5_rows_are_unavailable() {
+    let temp = tempfile::tempdir().unwrap();
+    let input = temp.path().join("source.l6t");
+    let edited = temp.path().join("edited.l6t");
+    let input = input.to_str().unwrap();
+    let edited = edited.to_str().unwrap();
+    success(cli(["new-tone", input]));
+    let controls = success(cli(["controls", input]));
+    assert!(controls.contains("VOL_PEDAL_LEVEL"), "{controls}");
+    success(cli([
+        "edit",
+        input,
+        edited,
+        "--set",
+        "VOL_PEDAL_LEVEL",
+        "42",
+    ]));
+    let tone = PodTone::parse(fs::read(edited).unwrap()).unwrap();
+    let level = tone.editor_control("VOL_PEDAL_LEVEL", 0).unwrap();
+    assert_eq!(level.displayed(level.bits.unwrap()), Some(42.0));
+    assert_eq!(tone.to_podxt_payload().unwrap()[39], 127);
+    for key in ["MOD_PARAM5", "DELAY_PARAM5"] {
+        assert!(!controls.contains(key), "{controls}");
+        let rejected = temp.path().join(format!("{key}.l6t"));
+        let result = cli([
+            "edit",
+            input,
+            rejected.to_str().unwrap(),
+            "--set",
+            key,
+            "42",
+        ]);
+        assert!(!result.status.success(), "{result:?}");
+        assert!(!rejected.exists());
+    }
+}

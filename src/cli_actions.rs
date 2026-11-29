@@ -79,8 +79,8 @@ impl Coverage {
     }
 }
 
-const PODXT_OFFLINE_PENDING: Coverage = Coverage::Pending {
-    issue: 345,
+const OFFLINE_REST_PENDING: Coverage = Coverage::Pending {
+    issue: 369,
     split: Split::OfflineFile,
 };
 
@@ -128,7 +128,7 @@ fn inventory_rows() -> Vec<(String, Coverage)> {
             {
                 workbench(WorkbenchCommand::PodxtEdit)
             } else {
-                PODXT_OFFLINE_PENDING
+                OFFLINE_REST_PENDING
             },
         ));
         rows.push((

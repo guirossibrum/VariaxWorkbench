@@ -97,6 +97,10 @@ fn session_help_and_inventory_cover_close_and_family_actions() {
         "variax live-edit --cancel",
         "podxt swap-settings [--confirm]",
         "podxt locker-open INDEX",
+        "new podxt practice FILE",
+        "podxt locker-preview-drop",
+        "variax return-library",
+        "variax open-backup BACKUP",
     ] {
         assert!(help.contains(command), "Missing {command} in {help}");
     }
@@ -143,12 +147,31 @@ fn session_help_and_inventory_cover_close_and_family_actions() {
         "PodxtAction::ManageEntry",
         "PodxtAction::OpenToneLocker",
         "PodxtAction::CloseToneLocker",
+        "PodxtAction::PracticeAmpAndEffects",
+        "PodxtAction::PracticeStompboxCollection",
+        "PodxtAction::EditPlayingCopy",
+        "PodxtAction::ExportDeviceList",
+        "PodxtDropDirection::DeviceToFiles",
+        "PodxtDropDirection::DeviceToDevice",
+        "PodxtDropDirection::FileToDevice",
+        "VariaxCommand::ReturnToLibrary",
+        "VariaxDecision::KeepDocument",
+        "VariaxDecision::ReplaceDocument",
+        "VariaxDecision::Retry",
     ] {
         assert!(
             coverage.contains(&format!("| `{row}` | Implemented · `session` |")),
             "Missing row {row}"
         );
     }
+    for row in ["OpenModelMenu", "OpenLibraryMenu", "OpenSlotMenu"] {
+        assert!(coverage.contains(&format!("VariaxCommand::{row}` | Pending · [#369]")));
+    }
+    assert!(coverage.contains("PODxt control/vol-pedal (offline file) | Implemented"));
+    assert!(coverage.contains("PODxt control/mod-p5 (offline file) | Pending · [#369]"));
+    assert!(coverage.contains("PODxt control/delay-p5 (offline file) | Pending · [#369]"));
+    assert!(coverage.contains("`variax/ApplyFamilyMath` · Variax 600 | Implemented"));
+    assert!(coverage.contains("`hd500x/TransformOfflineRecord` · POD HD500X | Implemented"));
 }
 
 #[test]
@@ -718,4 +741,227 @@ fn podxt_live_session_dispatches_local_staging_and_discard_offline() {
     assert!(output.contains("2 PODxt controls staged"));
     assert!(output.contains("Staged PODxt working-buffer controls"));
     assert!(output.contains("No pending PODxt changes"));
+}
+
+#[test]
+fn podxt_practice_documents_reuse_the_desktop_examples_and_refuse_collisions() {
+    use variax_workbench::pod_preset::PracticeTone;
+
+    let fixture = Fixture::new();
+    success(fixture.script(
+        "new podxt practice practice.l6t amp-effects\n\
+         new podxt practice stomp.l6c stompbox-collection\n\
+         quit\n",
+    ));
+    assert_eq!(
+        fs::read(fixture.path("practice.l6t")).unwrap(),
+        PracticeTone::AmpAndEffects.bytes()
+    );
+    assert_eq!(
+        fs::read(fixture.path("stomp.l6c")).unwrap(),
+        PracticeTone::StompboxCollection.bytes()
+    );
+    let failed = fixture.script("new podxt practice practice.l6t stompbox-collection\n");
+    assert!(!failed.status.success());
+    assert_eq!(
+        fs::read(fixture.path("practice.l6t")).unwrap(),
+        PracticeTone::AmpAndEffects.bytes()
+    );
+}
+
+fn captured_podxt(fixture: &Fixture, list_playing_tone: bool) {
+    use line6_devices::{
+        backup::BackupFolder,
+        family::podxt::{BankKind, Location, backup::podxt_entry_name},
+    };
+
+    let dump = |name| {
+        let payload = PodTone::new_podxt_tone(name)
+            .unwrap()
+            .to_podxt_payload()
+            .unwrap();
+        let mut dump = vec![0xf0, 0, 1, 0x0c, 3, 0x74, 0x0a];
+        dump.extend(payload);
+        dump.push(0xf7);
+        dump
+    };
+    let mut folder = BackupFolder::create(fixture.dir.path(), "podxt-capture").unwrap();
+    folder.record("PODxt Live library backup at 2024-01-01 00:00:00 UTC.".into());
+    folder
+        .file(
+            "identity.syx",
+            &variax_workbench::identity_stage::bridge_reply(),
+        )
+        .unwrap();
+    if list_playing_tone {
+        folder.file("current-before.syx", &dump("Playing")).unwrap();
+    }
+    let first = Location::new(BankKind::Tones, 0).unwrap();
+    for slot in Location::all(&BankKind::ALL) {
+        let bytes = dump(if slot == first {
+            "Saved first"
+        } else {
+            "Stored"
+        });
+        folder.file(&podxt_entry_name(slot), &bytes).unwrap();
+    }
+    fs::rename(folder.finish(true).unwrap(), fixture.path("capture")).unwrap();
+    if !list_playing_tone {
+        fs::write(fixture.path("capture/current-before.syx"), dump("Unlisted")).unwrap();
+    }
+}
+
+#[test]
+fn podxt_capture_copies_locker_stage_and_html_use_offline_sources() {
+    use variax_workbench::pod_preset::ContainerKind;
+
+    let fixture = Fixture::new();
+    captured_podxt(&fixture, true);
+    let output = success(fixture.script(
+        "new podxt tone seed.l6t Seed\n\
+         podxt playing-copy capture\n\
+         podxt edit --name Edited\n\
+         podxt playing\n\
+         podxt channel-view capture 1:1 --save-as edited.l6t\n\
+         podxt inspect selected\n\
+         podxt channel-open capture 2:1\n\
+         podxt inspect selected\n\
+         podxt export-device-list capture slots.html\n\
+         podxt locker-save-copy capture 1:1 saved.l6t\n\
+         podxt locker .\n\
+         podxt locker-copy-file 2 twin.l6t\n\
+         podxt locker-preview-drop file capture edited.l6t 1:2 staged-file.bin\n\
+         podxt locker-preview-drop device capture 1:1 1:2 staged-slot.bin\n\
+         podxt locker-preview-drop device capture 1:1 1:1 no-change.bin\n\
+         podxt locker-cancel-drop file\n\
+         podxt locker-cancel-drop device\n\
+         quit\n",
+    ));
+    for expected in ["Playing", "Saved first", "Stored", "source matches"] {
+        assert!(output.contains(expected), "{output}");
+    }
+    let read_tone = |path| PodTone::parse(fs::read(fixture.path(path)).unwrap()).unwrap();
+    assert_eq!(read_tone("edited.l6t").name(), "Edited");
+    assert_eq!(read_tone("saved.l6t").name(), "Saved first");
+    // Alphabetic Tone Locker listing includes the Variax library candidate.
+    assert_eq!(
+        fs::read(fixture.path("twin.l6t")).unwrap(),
+        fs::read(fixture.path("library.l6c")).unwrap()
+    );
+    for (file, name) in [
+        ("staged-file.bin", "Edited"),
+        ("staged-slot.bin", "Saved first"),
+    ] {
+        let bytes = fs::read(fixture.path(file)).unwrap().try_into().unwrap();
+        assert_eq!(
+            PodTone::from_podxt_payload(&bytes, ContainerKind::L6pa)
+                .unwrap()
+                .name(),
+            name
+        );
+    }
+    assert!(!fixture.path("no-change.bin").exists());
+    assert!(
+        fs::read_to_string(fixture.path("slots.html"))
+            .unwrap()
+            .contains("Saved first")
+    );
+    let before = fs::read(fixture.path("saved.l6t")).unwrap();
+    let refusal = fixture.script(
+        "open podxt seed.l6t\n\
+         podxt locker-save-copy capture 1:2 saved.l6t\n\
+         podxt locker-preview-drop file capture edited.l6t 2:1 wrong-kind.bin\n\
+         podxt playing-copy /missing --cancel\n\
+         quit\n",
+    );
+    let errors = failure(&refusal);
+    assert!(errors.contains("accepts L6AS"), "{errors}");
+    assert!(String::from_utf8_lossy(&refusal.stdout).contains("Open cancelled"));
+    assert_eq!(fs::read(fixture.path("saved.l6t")).unwrap(), before);
+    assert!(!fixture.path("wrong-kind.bin").exists());
+}
+
+#[test]
+fn podxt_playing_copy_refuses_an_unlisted_playing_capture() {
+    let fixture = Fixture::new();
+    captured_podxt(&fixture, false);
+    let output = fixture.script(
+        "new podxt tone seed.l6t Seed\n\
+         podxt playing-copy capture\n\
+         podxt inspect selected\n\
+         quit\n",
+    );
+    assert!(failure(&output).contains("absent from the verified manifest"));
+    let printed = String::from_utf8(output.stdout).unwrap();
+    assert!(printed.contains("Seed"), "{printed}");
+    assert!(!printed.contains("Unlisted"), "{printed}");
+}
+
+#[test]
+fn variax_parks_library_retries_collision_and_restores_the_selected_slot() {
+    let fixture = Fixture::new();
+    let output = fixture.script(
+        "new variax bank library.vwb\n\
+         variax select 1 2\n\
+         variax edit --name 'Retained slot'\n\
+         save-as marked.vwb\n\
+         variax open missing.vwm --cancel\n\
+         variax new-model 'original model.vwm'\n\
+         variax new-model scratch.vwm --retry\n\
+         variax edit --name 'Scratch draft'\n\
+         variax return-library\n\
+         variax return-library --cancel\n\
+         variax return-library --save --confirm\n\
+         variax return-library --save-as scratch-copy.vwm\n\
+         variax copy model\n\
+         variax select 0 0\n\
+         variax paste model --confirm\n\
+         variax extract 0 0 restored-slot.vwm\n\
+         variax replace --cancel\n\
+         save-as updated.vwb\n\
+         quit\n",
+    );
+    let errors = failure(&output);
+    assert!(errors.contains("filename already in use"), "{errors}");
+    assert!(errors.contains("Unsaved Variax edits"), "{errors}");
+    let printed = String::from_utf8(output.stdout).unwrap();
+    for expected in [
+        "Open cancelled",
+        "Return cancelled",
+        "Returned to library",
+        "Copied to model buffer",
+    ] {
+        assert!(printed.contains(expected), "{printed}");
+    }
+    assert_eq!(
+        model(&fixture.path("scratch-copy.vwm")).name(),
+        "Scratch draft"
+    );
+    assert_eq!(
+        model(&fixture.path("restored-slot.vwm")).name(),
+        "Retained slot"
+    );
+    assert_eq!(fs::read(fixture.path("original model.vwm")).unwrap(), MODEL);
+}
+
+#[test]
+fn variax_render_writes_only_a_new_file_and_matches_the_shared_renderer() {
+    use variax_workbench::{host::ModelLibrary, variax_live_buffer};
+
+    let fixture = Fixture::new();
+    let output = fixture.script(
+        "open variax 'original model.vwm'\n\
+         variax render rendered.bin\n\
+         variax render rendered.bin\n\
+         quit\n",
+    );
+    failure(&output);
+    let expected = variax_live_buffer::render(
+        &model(&fixture.path("original model.vwm")),
+        ModelLibrary::built_in().unwrap(),
+        false,
+    )
+    .unwrap();
+    assert_eq!(fs::read(fixture.path("rendered.bin")).unwrap(), expected);
+    assert_eq!(fs::read(fixture.path("original model.vwm")).unwrap(), MODEL);
 }

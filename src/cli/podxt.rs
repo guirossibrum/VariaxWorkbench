@@ -26,7 +26,7 @@ impl Entry {
         })
     }
 
-    fn backup_location(self) -> Result<Location, String> {
+    pub(super) fn backup_location(self) -> Result<Location, String> {
         BankKind::ALL
             .get(self.bank)
             .and_then(|&bank| {
