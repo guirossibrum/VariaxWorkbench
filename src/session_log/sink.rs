@@ -7,7 +7,7 @@ use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 const QUEUE_CAPACITY: usize = 1024;
 const ROUTINE_CAPACITY: usize = QUEUE_CAPACITY * 3 / 4;
@@ -182,12 +182,24 @@ fn platform_data_root(absolute: impl Fn(&str) -> Option<PathBuf>) -> Option<Path
         .or_else(|| absolute("HOME").map(|home| home.join(".local/share/variax-workbench")));
 }
 
+/// Resolve an explicit data directory the same way for Workbench and the CLI.
+pub fn data_root(explicit: Option<&Path>) -> Option<PathBuf> {
+    match explicit {
+        Some(path) => std::path::absolute(path).ok(),
+        None => default_data_root(),
+    }
+}
+
+pub fn log_folder(root: &Path) -> PathBuf {
+    root.join("logs")
+}
+
 /// Starts logging for a single application process. File creation is asynchronous.
 pub fn start(data_root: Option<PathBuf>) -> Option<SessionGuard> {
     if current().is_some() {
         return None;
     }
-    let folder = data_root.map(|root| root.join("logs"));
+    let folder = data_root.as_deref().map(log_folder);
     let (log, guard) = SessionLog::open(folder, DEFAULT_LEVEL);
     CURRENT.set(log).ok()?;
     Some(guard)
@@ -558,47 +570,141 @@ impl Writer {
     }
 
     fn export(&mut self, destination: &Path) -> io::Result<()> {
-        let parent = destination
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        let mut copy = tempfile::NamedTempFile::new_in(parent)?;
-        self.file.seek(SeekFrom::Start(0))?;
-        let copied = io::copy(
-            &mut (&mut self.file).take(self.bytes as u64),
-            copy.as_file_mut(),
-        );
-        self.file.seek(SeekFrom::Start(self.bytes as u64))?;
-        copied?;
-        copy.as_file().sync_all()?;
-        copy.persist_noclobber(destination)
-            .map_err(|error| error.error)?;
-        Ok(())
+        publish_copy(destination, |copy| {
+            self.file.seek(SeekFrom::Start(0))?;
+            let copied = io::copy(&mut (&mut self.file).take(self.bytes as u64), copy);
+            self.file.seek(SeekFrom::Start(self.bytes as u64))?;
+            copied?;
+            Ok(())
+        })
     }
 }
 
-fn prune(folder: &Path, current: &Path) {
-    let Ok(entries) = fs::read_dir(folder) else {
-        return;
-    };
-    let mut sessions: Vec<_> = entries
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name();
-            let stamp_and_id = name
-                .to_str()?
-                .strip_prefix(LOG_PREFIX)?
-                .strip_suffix(LOG_SUFFIX)?;
-            let (stamp, id) = stamp_and_id.split_once('-')?;
-            (stamp.len() == 20
+fn publish_copy(
+    destination: &Path,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
+    let parent = destination
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut copy = tempfile::NamedTempFile::new_in(parent)?;
+    write(copy.as_file_mut())?;
+    copy.as_file().sync_all()?;
+    copy.persist_noclobber(destination)
+        .map_err(|error| error.error)?;
+    Ok(())
+}
+
+fn session_name(name: &std::ffi::OsStr) -> bool {
+    name.to_str()
+        .and_then(|name| name.strip_prefix(LOG_PREFIX))
+        .and_then(|name| name.strip_suffix(LOG_SUFFIX))
+        .and_then(|name| name.split_once('-'))
+        .is_some_and(|(stamp, id)| {
+            stamp.len() == 20
                 && stamp.bytes().all(|byte| byte.is_ascii_digit())
                 && matches!(id.len(), 6 | SESSION_ID_LEN)
                 && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
-                && entry.file_type().ok()?.is_file())
-            .then(|| entry.path())
         })
-        .collect();
+}
+
+/// List retained Workbench session files by name, oldest first.
+pub fn session_files(folder: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut sessions = Vec::new();
+    for entry in fs::read_dir(folder)?.flatten() {
+        if session_name(&entry.file_name()) && entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            sessions.push(entry.path());
+        }
+    }
     sessions.sort_unstable();
+    Ok(sessions)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectedLogStatus {
+    InUse,
+    Snapshot { finished: bool, size_limit: bool },
+}
+
+/// Inspect an explicitly selected file. A writer's lock indicates that the
+/// desktop owns the current log, so only the desktop can obtain its snapshot.
+pub fn inspect_selected(path: &Path) -> io::Result<SelectedLogStatus> {
+    match read_snapshot(path) {
+        Ok((status, _)) => Ok(status),
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(SelectedLogStatus::InUse),
+        Err(error) => Err(error),
+    }
+}
+
+/// Copy a previously written session log without changing the original.
+pub fn export_selected(source: &Path, destination: &Path) -> io::Result<()> {
+    let (_, bytes) = read_snapshot(source)?;
+    publish_copy(destination, |copy| copy.write_all(&bytes))
+}
+
+fn read_snapshot(path: &Path) -> io::Result<(SelectedLogStatus, Vec<u8>)> {
+    if !crate::path_facts(path)?.regular_file {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "session log must be a regular file",
+        ));
+    }
+    let file = crate::open_regular_file(path)?;
+    file.try_lock_shared().map_err(io::Error::from)?;
+
+    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid Workbench session log");
+    let mut bytes = Vec::new();
+    file.take(FILE_LIMIT as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > FILE_LIMIT {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "session log exceeds the 4 MiB limit",
+        ));
+    }
+
+    let mut finished = false;
+    let mut size_limit = false;
+    if bytes.is_empty() {
+        // A public session can legitimately have no records at its ERROR level.
+        if !path.file_name().is_some_and(session_name) {
+            return Err(invalid());
+        }
+    } else {
+        #[derive(Deserialize)]
+        struct Entry<'a> {
+            schema: u8,
+            session_id: &'a str,
+            category: &'a str,
+        }
+
+        let records = bytes.strip_suffix(b"\n").ok_or_else(invalid)?;
+        let mut session_id = None;
+        for line in records.split(|byte| *byte == b'\n') {
+            let entry: Entry<'_> = serde_json::from_slice(line).map_err(|_| invalid())?;
+            if entry.schema != 1
+                || entry.session_id.is_empty()
+                || *session_id.get_or_insert(entry.session_id) != entry.session_id
+            {
+                return Err(invalid());
+            }
+            finished = entry.category == "session_finished";
+            size_limit |= entry.category == "size_limit";
+        }
+    }
+    Ok((
+        SelectedLogStatus::Snapshot {
+            finished,
+            size_limit,
+        },
+        bytes,
+    ))
+}
+
+fn prune(folder: &Path, current: &Path) {
+    let Ok(sessions) = session_files(folder) else {
+        return;
+    };
     let mut excess = sessions.len().saturating_sub(RETAINED_SESSIONS);
     // Active writers keep their own files locked. If more than eight
     // sessions are running, the cap is re-applied as active sessions close.

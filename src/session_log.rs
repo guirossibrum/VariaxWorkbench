@@ -2,6 +2,7 @@
 //! The file worker owns serialization, writes, retention and explicit exports.
 
 mod connection;
+mod diagnostics;
 mod hd500x;
 mod podxt_ui;
 mod profile;
@@ -27,15 +28,17 @@ pub use crate::families::variax::diagnostics::*;
 pub use connection::{
     CompletedVariaxFetch, ConnectionOutcome, ConnectionReason, ConnectionRoute, ConnectionStage,
 };
+pub use diagnostics::{export_error, open_folder, status_message};
 pub use hd500x::{
     Hd500xChoices, Hd500xDefaultGroup, Hd500xEdit, Hd500xField, Hd500xFileCommand, Hd500xFilePhase,
     Hd500xIntent, Hd500xParameter, Hd500xSurface, Hd500xValue,
 };
 pub use podxt_ui::{PodxtCommandInput, PodxtDropDirection, PodxtSelection, PodxtStageBlock};
 pub use profile::{DEFAULT_LEVEL, Severity};
-pub use sink::default_data_root;
 pub use sink::{
-    Export, LogStatus, SessionGuard, SessionLog, SinkState, current, export_current, start, status,
+    Export, LogStatus, SelectedLogStatus, SessionGuard, SessionLog, SinkState, current, data_root,
+    default_data_root, export_current, export_selected, inspect_selected, log_folder,
+    session_files, start, status,
 };
 
 pub use widget::{

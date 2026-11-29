@@ -58,6 +58,7 @@ macro_rules! command_specs {
 command_specs! { WorkbenchCommand {
     Gui => ["gui"], "[OPTIONS]", "Launch the desktop app (requires the gui feature)", Workbench;
     Help => ["help"], "", "Show this help (also -h and --help)", Workbench;
+    Version => ["version"], "", "Print the Workbench version and build (also --version)", Workbench;
     Coverage => ["coverage"], "", "Print the CLI action coverage inventory as Markdown", Workbench;
     PresetInspect => ["preset", "inspect"], "FILE", "Show an offline preset's family, name and metadata", Preset;
     PresetRename => ["preset", "rename"], "INPUT OUTPUT NAME", "Save a renamed preset copy to a new file", Preset;
@@ -68,6 +69,10 @@ command_specs! { WorkbenchCommand {
     VariaxEdit => ["variax", "edit"], "INPUT [--slot BANK SLOT] [EDIT...] (--output FILE | --save --confirm | --cancel)", "Edit a Variax document and save the requested result", Variax;
     VariaxNew => ["variax", "new"], "model|bank|collection (OUTPUT | --cancel) [--author AUTHOR]", "Create a default Workbench model, bank or collection", Variax;
     DeviceCapabilities => ["device", "capabilities"], "[FAMILY]", "List declared models, firmware and capabilities offline", Device;
+    DiagnosticsStatus => ["diagnostics", "status"], "[--log FILE]", "Show CLI logging status or inspect a selected session log", Diagnostics;
+    LogFolder => ["diagnostics", "log-folder"], "[--data-dir DIR] [--open]", "Print the log folder and optionally open it in the file manager", Diagnostics;
+    LogList => ["diagnostics", "logs"], "[--data-dir DIR]", "List existing session logs for explicit selection", Diagnostics;
+    ExportSessionLog => ["diagnostics", "export-log"], "(--log FILE --output FILE | [--log FILE] --cancel)", "Copy a selected session log to a new file or cancel the destination", Diagnostics;
     LogDefaultLevel => ["diagnostics", "log-default-level"], "", "Print this build's default session log level", Diagnostics;
     RigCheckPractice => ["rig-check", "practice"], "NEW_REPORT.txt", "Run the interactive simulation and save its report", RigCheck;
     RigCheckReportShow => ["rig-check", "report-show"], "REPORT", "Read a saved Practice or Real report", RigCheck;
@@ -150,6 +155,9 @@ impl Command {
     pub fn resolve(args: &[OsString]) -> Option<Self> {
         if matches!(args, [help] if help == "--help" || help == "-h") {
             return Some(Self::Workbench(WorkbenchCommand::Help));
+        }
+        if matches!(args, [version] if version == "--version") {
+            return Some(Self::Workbench(WorkbenchCommand::Version));
         }
         Self::all().find(|command| {
             let path = command.spec().path;

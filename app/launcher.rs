@@ -1,22 +1,6 @@
 use std::path::PathBuf;
 use variax_workbench::session_log;
 
-pub(crate) use variax_workbench::BUILD_NUMBER;
-
-pub(crate) const APP_VERSION: &str = if env!("CARGO_PKG_VERSION_MINOR").len() == 1 {
-    concat!(
-        env!("CARGO_PKG_VERSION_MAJOR"),
-        ".0",
-        env!("CARGO_PKG_VERSION_MINOR")
-    )
-} else {
-    concat!(
-        env!("CARGO_PKG_VERSION_MAJOR"),
-        ".",
-        env!("CARGO_PKG_VERSION_MINOR")
-    )
-};
-
 // Keep one discoverable marker in every thin Workbench executable. The
 // metadata command and static package check read these same compiled bytes.
 static LOG_DEFAULT: &str = match session_log::DEFAULT_LEVEL {
@@ -26,7 +10,7 @@ static LOG_DEFAULT: &str = match session_log::DEFAULT_LEVEL {
 };
 
 pub(crate) fn launch(arguments: impl IntoIterator<Item = String>) -> eframe::Result {
-    let title = format!("Variax Workbench {APP_VERSION} (build {BUILD_NUMBER})");
+    let title = variax_workbench::app_title();
     let arguments: Vec<_> = arguments
         .into_iter()
         .filter(|arg| !cfg!(target_os = "macos") || !arg.starts_with("-psn_"))
@@ -57,15 +41,9 @@ pub(crate) fn launch(arguments: impl IntoIterator<Item = String>) -> eframe::Res
 }
 
 fn log_data_root(arguments: &[String]) -> Option<PathBuf> {
-    if let Some(data_root) = arguments.windows(2).rev().find_map(|pair| {
-        (pair[0] == "--data-dir" && !pair[1].starts_with("--")).then(|| PathBuf::from(&pair[1]))
-    }) {
-        return if data_root.is_absolute() {
-            Some(data_root)
-        } else {
-            std::env::current_dir().ok().map(|cwd| cwd.join(data_root))
-        };
-    }
-
-    session_log::default_data_root()
+    let explicit = arguments.windows(2).rev().find_map(|pair| {
+        (pair[0] == "--data-dir" && !pair[1].starts_with("--"))
+            .then(|| std::path::Path::new(&pair[1]))
+    });
+    session_log::data_root(explicit)
 }

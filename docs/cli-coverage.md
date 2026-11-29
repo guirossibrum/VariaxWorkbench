@@ -89,11 +89,36 @@ track their respective family file workflows.
 
 ### Shell and diagnostics
 
-Expose Help/diagnostics status, explicit log selection and atomic export,
-including collisions and cancelled destinations. Give navigation and close
-decisions scriptable equivalents where they affect state. Follow with separate
-bounded Recording simulation and report tools that reuse offline inputs and
-format writers.
+Run `variax-workbench version` for the version and build shown in desktop Help.
+The diagnostics commands work in core-only builds.
+
+```sh
+variax-workbench diagnostics status
+variax-workbench diagnostics log-folder
+variax-workbench diagnostics logs --data-dir /path/to/workbench-data
+variax-workbench diagnostics status --log SESSION.jsonl
+variax-workbench diagnostics export-log --log SESSION.jsonl --output NEW-COPY.jsonl
+variax-workbench diagnostics export-log --cancel
+```
+
+`log-folder` prints a path for scripts. Add `--open` to use the same file-manager
+action as the GUI. `status` reports that logging is inactive for the standalone
+CLI and shows its compiled default level. With `--log`, it reports whether the
+file is in use, records a shutdown, or reached the size limit. Archived logs
+may omit a shutdown record when the minimum level excluded it.
+
+Choose the source explicitly. For a log in use by an open desktop session,
+use the desktop Diagnostics export so the writer can take the snapshot.
+CLI export publishes a new copy atomically and refuses existing destinations.
+Canceling leaves the filesystem untouched.
+
+Stateful editor close and quit decisions remain on
+[#347](https://github.com/guirossibrum/VariaxWorkbench/issues/347). The current
+CLI runs one operation per invocation and has no open editor tabs or pending
+drafts. A focused follow-up should reuse the GUI's dirty-item checks and family
+save paths in a scriptable editor session. It should cover Keep editing,
+explicit discard confirmation, Save and Save As, and Quit across affected tabs.
+Recording simulation and report tools can follow as separate bounded work.
 
 ### Rig Check
 

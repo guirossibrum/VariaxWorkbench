@@ -42,6 +42,11 @@ macro_rules! gui_inventory {
     };
 }
 
+const PENDING_SHELL_CLOSE: Coverage = Coverage::Pending {
+    issue: 347,
+    split: Split::Shell,
+};
+
 // Launcher actions without a session-log control ID.
 const DESKTOP_METADATA: &[(&str, Coverage)] = &[
     ("Atomic file copy", workbench(W::FileCopy)),
@@ -50,7 +55,7 @@ const DESKTOP_METADATA: &[(&str, Coverage)] = &[
         "Desktop launcher compiled log default",
         workbench(W::LogDefaultLevel),
     ),
-    ("Desktop launcher version and build", Split::Shell.pending()),
+    ("Desktop launcher version and build", workbench(W::Version)),
     ("Desktop screenshot output", Split::Shell.pending()),
 ];
 
@@ -87,6 +92,8 @@ gui_inventory! {
         Button,
         Recording,
         ShellCommand,
+      ];
+      PENDING_SHELL_CLOSE => [
         ShellCloseTab,
       ];
       Split::OfflineFile.pending() => [
@@ -120,20 +127,28 @@ gui_inventory! {
         EditOffline,
         OpenOfflineEditor,
       ];
-      Split::Shell.pending() => [
+      PENDING_SHELL_CLOSE => [
         Quit,
-        Home,
-        SelectTab,
         CloseTab,
         CancelClose,
         CloseAffectedTab,
         DiscardClose,
         SaveClose,
+      ];
+      Split::Shell.pending() => [
+        Home,
+        SelectTab,
         OfflineMenu,
         ToolsMenu,
         OpenRecording,
+      ];
+      workbench(W::DiagnosticsStatus) => [
         Diagnostics,
+      ];
+      workbench(W::LogFolder) => [
         OpenLogFolder,
+      ];
+      workbench(W::ExportSessionLog) => [
         ExportSessionLog,
       ];
       Split::DeviceReads.pending() => [

@@ -10,7 +10,7 @@ mod editor;
 mod launcher;
 
 #[cfg(feature = "gui")]
-pub(crate) use launcher::{APP_VERSION, BUILD_NUMBER};
+pub(crate) use variax_workbench::{APP_VERSION, BUILD_NUMBER};
 
 use std::{env, ffi::OsString, process::ExitCode};
 use variax_workbench::cli_actions::{Command, WorkbenchCommand};

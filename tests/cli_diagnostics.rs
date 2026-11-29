@@ -1,0 +1,260 @@
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+
+use variax_workbench::session_log::{self, SessionGuard, SessionLog, Severity};
+
+fn cli() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_variax-workbench"))
+}
+
+fn diagnostics(root: &Path, command: &str) -> Command {
+    let mut cli = cli();
+    cli.env("VARIAX_WORKBENCH_DATA_DIR", root)
+        .args(["diagnostics", command]);
+    cli
+}
+
+fn success(command: &mut Command) -> String {
+    let output = command.output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn failure(command: &mut Command, message: &str) {
+    let Output {
+        status,
+        stdout,
+        stderr,
+    } = command.output().unwrap();
+    assert_eq!(status.code(), Some(1));
+    assert!(stdout.is_empty());
+    let stderr = String::from_utf8(stderr).unwrap();
+    assert!(stderr.contains(message), "{stderr}");
+}
+
+fn writer(folder: &Path, level: Severity) -> (SessionLog, SessionGuard) {
+    let (log, guard) = SessionLog::open(Some(folder.into()), level);
+    // The worker processes the export after opening the log and writing its
+    // initial milestone. The collision gives us a barrier without a copy.
+    let result = log.export_current(folder.into()).unwrap();
+    assert!(result.recv().unwrap().is_err());
+    (log, guard)
+}
+
+#[test]
+fn reports_version_build_and_registry_help_in_core_and_gui_profiles() {
+    let title = success(cli().arg("version"));
+    assert_eq!(title, success(cli().arg("--version")));
+    assert_eq!(title.trim_end(), variax_workbench::app_title());
+    #[cfg(feature = "gui")]
+    assert_eq!(title, success(cli().args(["gui", "--version"])));
+
+    assert!(success(cli().args(["version", "--help"])).contains("Print the Workbench version"));
+    let group = success(cli().args(["diagnostics", "--help"]));
+    for name in [
+        "status",
+        "log-folder",
+        "logs",
+        "export-log",
+        "log-default-level",
+    ] {
+        assert!(group.contains(&format!("diagnostics {name}")), "{group}");
+        let help = success(cli().args(["diagnostics", name, "--help"]));
+        assert!(help.starts_with(&format!("Usage: variax-workbench diagnostics {name}")));
+    }
+
+    let inventory = success(cli().arg("coverage"));
+    assert!(inventory.contains("| `Desktop launcher version and build` | Implemented · `version`"));
+    for (action, command) in [
+        ("Diagnostics", "status"),
+        ("OpenLogFolder", "log-folder"),
+        ("ExportSessionLog", "export-log"),
+    ] {
+        assert!(inventory.contains(&format!(
+            "`ShellAction::{action}` | Implemented · `diagnostics {command}`",
+        )));
+    }
+    for action in [
+        "Quit",
+        "CloseTab",
+        "CancelClose",
+        "CloseAffectedTab",
+        "DiscardClose",
+        "SaveClose",
+    ] {
+        assert!(inventory.contains(&format!("`ShellAction::{action}` | Pending · [#347]")));
+    }
+}
+
+#[test]
+fn resolves_the_log_folder_and_lists_only_generated_session_files() {
+    let data = tempfile::tempdir().unwrap();
+    let folder = data.path().join("logs");
+    let output = success(&mut diagnostics(data.path(), "status"));
+    assert!(output.contains("Session logging is inactive."));
+    assert!(output.contains(&format!(
+        "Build default level: {}",
+        session_log::DEFAULT_LEVEL.label()
+    )));
+    assert!(output.contains(&format!("Log folder: {}", folder.display())));
+    assert_eq!(
+        success(&mut diagnostics(data.path(), "log-folder")).trim_end(),
+        folder.to_str().unwrap()
+    );
+    assert!(success(&mut diagnostics(data.path(), "logs")).is_empty());
+    assert!(!folder.exists());
+
+    failure(
+        diagnostics(data.path(), "log-folder").arg("--open"),
+        "Could not open log folder",
+    );
+    assert!(!folder.exists());
+
+    let explicit = data.path().join("explicit");
+    let folder = explicit.join("logs");
+    let (log, guard) = writer(&folder, Severity::Trace);
+    drop(guard);
+    let first = log.status().path.unwrap();
+    let (log, guard) = writer(&folder, Severity::Error);
+    drop(guard);
+    let second = log.status().path.unwrap();
+    fs::write(folder.join("unrelated.jsonl"), b"stay local").unwrap();
+    fs::create_dir(folder.join("workbench-session-00000000000000000000-ZYXWVU.jsonl")).unwrap();
+
+    let mut expected = [first, second];
+    expected.sort();
+    let output = success(
+        diagnostics(data.path(), "logs")
+            .arg("--data-dir")
+            .arg(&explicit),
+    );
+    assert_eq!(
+        output.lines().map(Path::new).collect::<Vec<_>>(),
+        expected
+            .iter()
+            .map(|path| path.as_path())
+            .collect::<Vec<_>>(),
+    );
+}
+
+#[test]
+fn exports_only_the_selected_log_and_preserves_original_and_existing_destinations() {
+    let data = tempfile::tempdir().unwrap();
+    let folder = data.path().join("logs");
+    let (log, guard) = writer(&folder, Severity::Trace);
+    drop(guard);
+    let source = log.status().path.unwrap();
+    let original = fs::read(&source).unwrap();
+    assert!(!original.is_empty());
+
+    let (log, guard) = writer(&folder, Severity::Error);
+    drop(guard);
+    let quiet = log.status().path.unwrap();
+    assert_eq!(fs::metadata(&quiet).unwrap().len(), 0);
+    let status = |path: &Path| success(diagnostics(data.path(), "status").arg("--log").arg(path));
+    assert!(status(&source).contains("The session log is closed."));
+    assert!(status(&quiet).contains("no recorded shutdown"));
+
+    let export = |input: &Path, dest: &Path| {
+        let mut command = diagnostics(data.path(), "export-log");
+        command.arg("--log").arg(input).arg("--output").arg(dest);
+        command
+    };
+    let output = data.path().join("share with support.jsonl");
+    assert!(success(&mut export(&source, &output)).contains("Session log exported"));
+    assert_eq!(fs::read(&output).unwrap(), original);
+    assert!(status(&output).contains("The session log is closed."));
+    failure(&mut export(&quiet, &output), "already exists");
+    failure(&mut export(&source, &source), "already exists");
+    assert_eq!(fs::read(&source).unwrap(), original);
+    assert_eq!(fs::read(&output).unwrap(), original);
+
+    let empty_copy = data.path().join("quiet copy.jsonl");
+    success(&mut export(&quiet, &empty_copy));
+    assert_eq!(fs::read(empty_copy).unwrap(), b"");
+
+    let arbitrary = data.path().join("other-data.jsonl");
+    fs::write(&arbitrary, b"{\"private\":true}\n").unwrap();
+    let invalid_output = data.path().join("invalid-output.jsonl");
+    failure(
+        &mut export(&arbitrary, &invalid_output),
+        "invalid Workbench session log",
+    );
+    failure(
+        &mut export(data.path(), &invalid_output),
+        "must be a regular file",
+    );
+    assert!(!invalid_output.exists());
+
+    #[cfg(unix)]
+    {
+        let target = data.path().join("absent-target");
+        let dangling = data.path().join("dangling-link");
+        std::os::unix::fs::symlink(&target, &dangling).unwrap();
+        failure(&mut export(&source, &dangling), "already exists");
+        assert_eq!(fs::read_link(&dangling).unwrap(), target);
+        assert!(!target.exists());
+    }
+}
+
+#[test]
+fn active_writer_refuses_external_copy_until_shutdown() {
+    let data = tempfile::tempdir().unwrap();
+    let (log, guard) = writer(&data.path().join("logs"), Severity::Trace);
+    let source = log.status().path.unwrap();
+    let output = data.path().join("out.jsonl");
+    let mut status = diagnostics(data.path(), "status");
+    status.arg("--log").arg(&source);
+    let mut export = diagnostics(data.path(), "export-log");
+    export
+        .arg("--log")
+        .arg(&source)
+        .arg("--output")
+        .arg(&output);
+
+    assert!(success(&mut status).contains("The session log is in use."));
+    failure(&mut export, "The session log is in use.");
+    assert!(!output.exists());
+
+    drop(guard);
+    assert!(success(&mut status).contains("The session log is closed."));
+    success(&mut export);
+    assert_eq!(fs::read(output).unwrap(), fs::read(source).unwrap());
+}
+
+#[test]
+fn cancel_has_no_filesystem_effect_and_missing_decisions_are_refused() {
+    let data = tempfile::tempdir().unwrap();
+    let missing = data.path().join("never-opened.jsonl");
+    let cancelled = success(diagnostics(data.path(), "export-log").arg("--cancel"));
+    assert!(cancelled.contains("canceled"));
+    assert_eq!(
+        success(
+            diagnostics(data.path(), "export-log")
+                .arg("--log")
+                .arg(&missing)
+                .arg("--cancel")
+        ),
+        cancelled,
+    );
+
+    for args in [
+        &[][..],
+        &["--log", "missing-source"][..],
+        &["--output", "implicit-source"][..],
+        &["--log", "missing-source", "--output", "--cancel"][..],
+        &["--cancel", "--output", "cancelled-output"][..],
+    ] {
+        failure(
+            diagnostics(data.path(), "export-log")
+                .current_dir(data.path())
+                .args(args),
+            "Usage: variax-workbench diagnostics export-log",
+        );
+    }
+    assert!(data.path().read_dir().unwrap().next().is_none());
+}

@@ -15,8 +15,6 @@ mod editor;
 #[path = "../app/launcher.rs"]
 mod launcher;
 #[cfg(all(test, feature = "gui"))]
-use launcher::APP_VERSION;
-#[cfg(all(test, feature = "gui"))]
 // Keep checking the desktop entry point with the test build's adapters.
 const _: fn(std::iter::Empty<String>) -> eframe::Result = launcher::launch;
 
@@ -30,6 +28,25 @@ pub const BUILD_NUMBER: &str = match option_env!("VARIAX_BUILD_NUMBER") {
     Some(number) => number,
     None => "dev",
 };
+
+/// The application version shown in desktop Help and CLI version output.
+pub const APP_VERSION: &str = if env!("CARGO_PKG_VERSION_MINOR").len() == 1 {
+    concat!(
+        env!("CARGO_PKG_VERSION_MAJOR"),
+        ".0",
+        env!("CARGO_PKG_VERSION_MINOR")
+    )
+} else {
+    concat!(
+        env!("CARGO_PKG_VERSION_MAJOR"),
+        ".",
+        env!("CARGO_PKG_VERSION_MINOR")
+    )
+};
+
+pub fn app_title() -> String {
+    format!("Variax Workbench {APP_VERSION} (build {BUILD_NUMBER})")
+}
 
 pub mod body;
 pub mod cli_actions;
