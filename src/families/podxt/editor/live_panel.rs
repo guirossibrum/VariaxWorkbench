@@ -1703,7 +1703,7 @@ impl LivePanel {
         ui: &mut egui::Ui,
         services: &mut EditorServices<'_>,
     ) {
-        ui.collapsing("PODxt Live diagnostics", |ui| {
+        let panel = ui.collapsing("PODxt Live diagnostics", |ui| {
             self.show_advanced(ui, services);
             if !self.locker.syncing() && self.panel != Some(StagePanel::Store) {
                 let ready = self.device_ready();
@@ -1717,6 +1717,9 @@ impl LivePanel {
                 );
             }
         });
+        panel
+            .header_response
+            .podxt_clicked(PodxtAction::ToggleLiveDiagnostics);
     }
 
     fn show_advanced(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>) {
@@ -1819,7 +1822,7 @@ impl LivePanel {
             }
         }
         if let Some(values) = &self.snapshot.globals {
-            ui.collapsing("Global settings", |ui| {
+            let panel = ui.collapsing("Global settings", |ui| {
                 for (field, value) in values {
                     ui.label(format!(
                         "{} · {}",
@@ -1828,6 +1831,9 @@ impl LivePanel {
                     ));
                 }
             });
+            panel
+                .header_response
+                .podxt_clicked(PodxtAction::ToggleGlobalSettings);
         }
         if let Some(tone) = &self.snapshot.tone {
             tone_panel(ui, "Current tone", tone, &mut self.show_values);
@@ -1852,7 +1858,13 @@ fn tone_panel(ui: &mut egui::Ui, heading: &str, tone: &EditBuffer, show_values: 
         tone.knob(13) * 100.0,
         tone.tempo_bpm()
     ));
-    ui.checkbox(show_values, "Show control values");
+    let toggle = ui.checkbox(show_values, "Show control values");
+    if toggle.changed() {
+        let input = diagnostics::click_input(&toggle).unwrap_or(diagnostics::PodxtInput::Other);
+        diagnostics::CommandLog::begin(ui.ctx(), PodxtAction::ToggleToneControlValues)
+            .with_input(input.into())
+            .record(Disposition::Applied);
+    }
     if *show_values {
         ui.push_id(heading, |ui| {
             for control in Control::ALL

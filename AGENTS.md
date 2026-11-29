@@ -248,6 +248,12 @@ confirmation, Rig Check prerequisites and session logging. Destructive CLI
 actions require explicit confirmation flags. CLI parity grants no hardware
 permission.
 
+Use typed action helpers when wiring egui input. The offline
+[GUI source guard](docs/cli-coverage.md#gui-source-guard) flags changes to raw
+widget and input call sites. For each flagged site, verify its typed action,
+redacted session log and CLI inventory row before updating the reviewed list.
+Record gaps with their tracking issue and split.
+
 ## README status ledger
 
 Keep the detailed ledger in [docs/status.md](docs/status.md) for verified work

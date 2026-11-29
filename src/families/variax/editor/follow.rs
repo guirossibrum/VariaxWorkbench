@@ -922,6 +922,7 @@ impl Follow {
                     )
                     .on_hover_text(&message)
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
+                diagnostics::button(&response, Command::OpenFollowError);
                 egui::Popup::menu(&response).show(|ui| {
                     ui.set_max_width(420.0);
                     ui.add(egui::Label::new(&message).wrap().selectable(true));

@@ -452,6 +452,48 @@ fn different_opens_a_field_and_enter_records_exact_text() {
 }
 
 #[test]
+fn technical_details_toggle_logs_visibility_without_report_text_or_repaints() {
+    use crate::session_log::{SessionLog, Severity};
+
+    let folder = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(folder.path().into()), Severity::Trace);
+    let mut record = StepRecord::new(StepId(2, 2));
+    record.started = Some("practice".into());
+    record.outcome = Outcome::Passed;
+    record
+        .imported_technical
+        .push("private technical evidence".into());
+    let (mut wizard, replies) = wired(Prompt::Finished(Box::new(record)));
+    wizard.local = Some(Active::local(&log));
+    let ctx = egui::Context::default();
+
+    click_wizard(&ctx, &mut wizard, "Show technical details");
+    assert!(wizard.technical);
+    frame(&ctx, &mut wizard, Vec::new());
+    click_wizard(&ctx, &mut wizard, "Hide technical details");
+    assert!(!wizard.technical);
+    assert!(replies.try_recv().is_err());
+
+    drop(guard);
+    let rows = log_rows(&log);
+    assert!(
+        rows.iter()
+            .all(|row| !row.to_string().contains("private technical evidence"))
+    );
+    let actions: Vec<_> = rows
+        .iter()
+        .filter(|row| row["control"] == "technical_details")
+        .collect();
+    assert_eq!(actions.len(), 2);
+    for (action, visible) in actions.into_iter().zip([true, false]) {
+        assert_eq!(action["severity"], "TRACE");
+        assert_eq!(action["disposition"], "applied");
+        assert_eq!(action["visible"], visible);
+    }
+}
+
+#[test]
 fn difference_entry_open_and_cancel_log_without_publishing_a_result() {
     use crate::session_log::{Endpoint, Operation, SessionLog, Severity};
 

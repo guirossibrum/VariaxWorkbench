@@ -335,7 +335,9 @@ pub(super) fn bank_group(
             if loaded > 0 {
                 entries(ui);
             }
-        });
+        })
+        .header_response
+        .podxt_clicked(PodxtAction::ToggleLockerBank);
 }
 
 #[derive(Default)]

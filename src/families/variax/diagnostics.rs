@@ -54,6 +54,7 @@ pub enum Command {
     SendEditBuffer,
     GetEditBuffer,
     Download,
+    OpenFollowError,
     CopyFollowError,
 }
 

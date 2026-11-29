@@ -1083,7 +1083,9 @@ impl PodxtEditor {
                 if legacy {
                     render_rows(ui);
                 } else if rows.len() > 1 {
-                    ui.collapsing("Tones", render_rows);
+                    ui.collapsing("Tones", render_rows)
+                        .header_response
+                        .podxt_clicked(PodxtAction::ToggleFileTones);
                 }
                 #[cfg(test)]
                 if self.legacy_control_widgets() {

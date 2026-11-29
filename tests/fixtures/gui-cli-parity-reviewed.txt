@@ -1,0 +1,180 @@
+# Reviewed source sites for tests/gui_cli_parity.rs.
+# Each line inventories raw interaction categories and counts in one function.
+# See docs/cli-coverage.md#gui-source-guard for review and update instructions.
+src/app/detection/variax_companion.rs Dispatch::observe_presence field:changed
+src/app/detection/variax_companion.rs Dispatch::register field:changed
+src/app/detection/variax_companion.rs Dispatch::serve field:changed*2
+src/app/detection/variax_companion.rs Dispatch::stop field:changed
+src/app/detection/variax_companion.rs Dispatch::submit field:changed
+src/app/detection/variax_companion.rs Dispatch::withhold_guitar_verification field:changed
+src/app/shell/detect.rs Workbench::detect_button clicked
+src/app/shell/detect.rs Workbench::detect_dialog clicked*2 should_close
+src/app/shell/detect.rs Workbench::retry_guitar_button Button::new clicked
+src/app/shell/detect.rs detect_choice Button::new
+src/app/shell/device_check_stage.rs Workbench::device_check_running_window clicked open(&mut)
+src/app/shell/events.rs Workbench::shell_quit_input close_requested key_pressed
+src/app/shell/events.rs Workbench::shell_shortcuts key_pressed*5
+src/app/shell/mod.rs Workbench::connected_home clicked*2
+src/app/shell/mod.rs Workbench::editor_commands clicked*5
+src/app/shell/mod.rs Workbench::home_page clicked*2
+src/app/shell/mod.rs Workbench::open_commands clicked*2 menu_button
+src/app/shell/mod.rs Workbench::render button clicked*5 menu_button open(&mut)
+src/app/shell/mod.rs Workbench::tab_strip Button::selectable clicked*3
+src/app/shell/mod.rs Workbench::tool_commands clicked*3
+src/app/shell/mod.rs Workbench::usb_details clicked collapsing
+src/app/shell/mod.rs command_button Button::new
+src/app/shell/mod.rs start_card Sense::click
+src/app/shell/mod.rs toolbar_command Button::new
+src/app/shell/session_log_panel.rs SessionLogPanel::show Button::new*2 clicked*2 open(&mut)
+src/families/hd500x/editor/logging.rs HdEditor::record_hd_menu button_input
+src/families/hd500x/editor/logging.rs HdEditor::record_hd_slider dragged
+src/families/hd500x/editor/logging.rs hd_option button_input selectable_value
+src/families/hd500x/editor/mod.rs HdEditor::hd_button button button_input
+src/families/hd500x/editor/mod.rs HdEditor::hd_editor_panel CollapsingHeader::new ComboBox::from_id_salt*10 ComboBox::from_label*3 button_input changed*11 selectable_label
+src/families/hd500x/editor/mod.rs HdEditor::hd_quit_dialog button*24 button_input*24
+src/families/podxt/editor/diagnostics.rs Response::podxt_cancelled click_input
+src/families/podxt/editor/diagnostics.rs Response::podxt_command click_input
+src/families/podxt/editor/diagnostics.rs click_input clicked clicked_by key_pressed*2
+src/families/podxt/editor/diagnostics.rs file_option click_input
+src/families/podxt/editor/live_panel.rs LivePanel::device_check_panel collapsing
+src/families/podxt/editor/live_panel.rs LivePanel::show_advanced Button::new*2 click_input*2 collapsing
+src/families/podxt/editor/live_panel.rs LivePanel::show_current_store Button::new clicked
+src/families/podxt/editor/live_panel.rs LivePanel::show_locker Button::new
+src/families/podxt/editor/live_panel.rs LivePanel::stage_status button clicked
+src/families/podxt/editor/live_panel.rs LivePanel::toolbar Button::new*3 Button::selectable button click_input*2
+src/families/podxt/editor/live_panel.rs LivePanel::tuner_command Button::new click_input
+src/families/podxt/editor/live_panel.rs tone_panel changed checkbox click_input
+src/families/podxt/editor/live_panel/edit.rs LiveEditor::complete_job button*2
+src/families/podxt/editor/live_panel/edit.rs LiveEditor::recall_blocked button
+src/families/podxt/editor/live_panel/edit.rs LiveEditor::show Button::new*4 clicked*3
+src/families/podxt/editor/live_panel/edit.rs LiveEditor::show_cached_selection_cancel Button::new clicked
+src/families/podxt/editor/live_panel/edit.rs LiveEditor::show_recall_confirmation Button::new button clicked*2 collapsing key_pressed
+src/families/podxt/editor/live_panel/edit.rs LiveEditor::toolbar Button::new*2 button*2 clicked*4
+src/families/podxt/editor/live_panel/edit/diagnostics.rs RecallLog::requested button
+src/families/podxt/editor/live_panel/locker.rs Locker::device_tree Sense::click_and_drag click_input dnd_release_payload dnd_set_drag_payload selectable_label
+src/families/podxt/editor/live_panel/locker.rs Locker::selection Button::new*3 button*5 changed text_edit_singleline
+src/families/podxt/editor/live_panel/locker.rs Locker::sync Button::new*7 click_input*3
+src/families/podxt/editor/live_panel/locker.rs Locker::toolbar Button::new*3 click_input*4
+src/families/podxt/editor/live_panel/store.rs StorePanel::show Button::new*2 ComboBox::from_label*2 button changed click_input*4 clicked collapsing selectable_value*2 text_edit_singleline
+src/families/podxt/editor/locker.rs FileBrowser::show Sense::click_and_drag button*4 click_input*2 clicked dnd_release_payload dnd_set_drag_payload selectable_label
+src/families/podxt/editor/locker.rs LockerWindow::finish_drag any_released
+src/families/podxt/editor/locker.rs LockerWindow::saved_library button click_input selectable_label
+src/families/podxt/editor/locker.rs LockerWindow::show button click_input close_requested consume_key key_pressed*2 open(&mut) primary_clicked
+src/families/podxt/editor/locker.rs LockerWindow::toolbar button
+src/families/podxt/editor/locker.rs bank_group CollapsingHeader::new
+src/families/podxt/editor/locker.rs read_library_button Button::new
+src/families/podxt/editor/mod.rs PodxtEditor::model_enable_menu changed checkbox
+src/families/podxt/editor/mod.rs PodxtEditor::pod_amp_quit_dialog button*3
+src/families/podxt/editor/mod.rs PodxtEditor::pod_bundle_quit_dialog button*3 click_input
+src/families/podxt/editor/mod.rs PodxtEditor::pod_button clicked
+src/families/podxt/editor/mod.rs PodxtEditor::pod_button_enabled clicked
+src/families/podxt/editor/mod.rs PodxtEditor::pod_button_response Button::new
+src/families/podxt/editor/mod.rs PodxtEditor::pod_eq_reset_quit_dialog button*3
+src/families/podxt/editor/mod.rs PodxtEditor::pod_pedalboard Button::new*2 clicked*2 pod_button*2 pod_button_enabled*6
+src/families/podxt/editor/mod.rs PodxtEditor::pod_quit_dialog button*9 click_input
+src/families/podxt/editor/mod.rs PodxtEditor::pod_window clicked collapsing menu_button pod_button*5 pod_button_enabled*3 selectable_label
+src/families/podxt/editor/mod.rs PodxtEditor::practice_tone_menu ComboBox::from_id_salt selectable_label
+src/families/podxt/editor/mod.rs PodxtEditor::show_new_documents Button::new button*2 clicked
+src/families/podxt/editor/parameter_panel.rs PodxtEditor::metadata_panel changed collapsing text_edit_multiline text_edit_singleline
+src/families/podxt/editor/stage.rs PodxtEditor::show_stage pod_button
+src/families/podxt/editor/stage.rs PodxtEditor::stage_amp collapsing
+src/families/podxt/editor/stage.rs PodxtEditor::stage_chain click_input
+src/families/podxt/editor/stage.rs PodxtEditor::stage_control drag_stopped dragged field:changed*3
+src/families/podxt/editor/stage.rs PodxtEditor::stage_document_prompt button*3 click_input*3
+src/families/podxt/editor/stage.rs PodxtEditor::stage_header TextEdit::singleline button*2 changed click_input key_pressed
+src/families/podxt/editor/stage.rs PodxtEditor::stage_library Button::new Button::selectable click_input menu_button
+src/families/podxt/editor/stage.rs PodxtEditor::stage_settings changed*2 checkbox*2 collapsing menu_button
+src/families/podxt/editor/stage.rs PodxtEditor::stage_side_library Button::selectable button*2 click_input context_menu secondary_clicked
+src/families/podxt/editor/stage.rs PodxtEditor::stage_strip_choice ComboBox::from_id_salt
+src/families/podxt/editor/stage.rs PodxtEditor::stage_strip_tempo DragValue::new changed click_input clicked drag_stopped_id dragged_id
+src/families/podxt/editor/stage.rs PodxtEditor::stage_toolbar Button::new button*2 click_input*2 menu_button
+src/families/podxt/editor/stage.rs Tile::show Sense::click*3 click_input*2
+src/families/podxt/editor/stage.rs stage_choice_items changed click_input selectable_value
+src/families/podxt/editor/stage.rs stage_drag_active drag_started dragged
+src/families/podxt/editor/stage.rs stage_drag_value drag_stopped
+src/families/podxt/editor/stage.rs stage_selector ComboBox::from_id_salt
+src/families/podxt/editor/stage.rs tempo_input drag_stopped
+src/families/podxt/editor/stage.rs tempo_pointer_blur any_pressed clicked_elsewhere
+src/families/variax/editor/device_sync.rs VariaxEditor::sync_button Button::new button_input
+src/families/variax/editor/device_sync.rs VariaxEditor::sync_dialog Button::new*3 button*3 button_input*6
+src/families/variax/editor/diagnostics.rs command_button button_input
+src/families/variax/editor/diagnostics.rs decision button_input
+src/families/variax/editor/diagnostics.rs input button_input drag_started drag_stopped dragged
+src/families/variax/editor/diagnostics.rs keyboard_input any_pressed key_pressed
+src/families/variax/editor/diagnostics.rs modal_dismissal button_input clicked should_close*2
+src/families/variax/editor/factory_selector.rs VariaxEditor::factory_selector_reference Popup::from_toggle_button_response button key_pressed
+src/families/variax/editor/follow.rs Follow::show Checkbox::new Popup::menu Sense::click button changed
+src/families/variax/editor/follow.rs ObservedSlot::validate field:changed
+src/families/variax/editor/guitar.rs VariaxEditor::bank_strip Button::new*2 Button::selectable ComboBox::from_id_salt button button_input*4 context_menu secondary_clicked
+src/families/variax/editor/guitar.rs VariaxEditor::limited_text changed*2
+src/families/variax/editor/guitar.rs VariaxEditor::metadata_field TextEdit::multiline TextEdit::singleline changed
+src/families/variax/editor/guitar.rs VariaxEditor::model_details Button::new*2 TextEdit::singleline
+src/families/variax/editor/guitar.rs VariaxEditor::tuning_preset_menu button*2 button_input
+src/families/variax/editor/guitar.rs bank_slot Sense::click
+src/families/variax/editor/guitar.rs help_link button_input hyperlink_to middle_clicked
+src/families/variax/editor/guitar.rs show_source_checkout button
+src/families/variax/editor/html_export.rs VariaxEditor::html_export_button Button::new button_input
+src/families/variax/editor/knobs.rs VariaxEditor::electrical_controls changed checkbox
+src/families/variax/editor/knobs.rs VariaxEditor::float_choices ComboBox::from_id_salt button_input selectable_value
+src/families/variax/editor/live_edit.rs VariaxEditor::edit_buffer_actions Button::new*2 button_input*2
+src/families/variax/editor/live_edit.rs VariaxEditor::live_edit_toggle Checkbox::new changed
+src/families/variax/editor/mod.rs VariaxEditor::actions clicked menu_button
+src/families/variax/editor/mod.rs VariaxEditor::apply_numeric_control drag_started drag_stopped
+src/families/variax/editor/mod.rs VariaxEditor::boolean_control Checkbox::new changed
+src/families/variax/editor/mod.rs VariaxEditor::controls Button::selectable button_input
+src/families/variax/editor/mod.rs VariaxEditor::enabled_control Checkbox::new changed
+src/families/variax/editor/mod.rs VariaxEditor::float_control Button::new Slider::new button_input
+src/families/variax/editor/mod.rs VariaxEditor::front_control Button::new
+src/families/variax/editor/mod.rs VariaxEditor::guitar_workspace button*3
+src/families/variax/editor/mod.rs VariaxEditor::model_control ComboBox::from_id_salt button_input selectable_value
+src/families/variax/editor/mod.rs VariaxEditor::pickup_column button_input
+src/families/variax/editor/mod.rs VariaxEditor::taper_control ComboBox::from_id_salt button_input selectable_value
+src/families/variax/editor/mod.rs VariaxEditor::unsaved_controls button*4
+src/families/variax/editor/new_files.rs VariaxEditor::empty_collection Button::new
+src/families/variax/editor/new_files.rs VariaxEditor::new_file_menu button*2 menu_button
+src/families/variax/editor/new_files.rs VariaxEditor::new_model_collision_prompt button*2
+src/families/variax/editor/new_files.rs VariaxEditor::rename_bank_button Button::new clicked
+src/families/variax/editor/new_files.rs VariaxEditor::rename_bank_dialog button*2 button_input*2 changed field:changed*2 key_pressed text_edit_singleline
+src/families/variax/editor/pickup_positions.rs VariaxEditor::pickup_position_dialog ComboBox::from_id_salt button*2 button_input*3 selectable_value
+src/families/variax/editor/pickup_positions.rs VariaxEditor::standard_pickup_positions Button::new
+src/families/variax/editor/preferences.rs VariaxEditor::preference_button button
+src/families/variax/editor/preferences.rs VariaxEditor::preference_dialog button*5 button_input*2 changed field:changed*2 text_edit_singleline
+src/families/variax/editor/refresh.rs VariaxEditor::draw_download_button Button::new button_input
+src/families/variax/editor/refresh.rs VariaxEditor::open_download_button Button::new
+src/families/variax/editor/refresh.rs VariaxEditor::refresh_confirmation button*3 button_input*3
+src/families/variax/editor/slot_files.rs VariaxEditor::file_mode_actions Button::new*2
+src/families/variax/editor/slot_files.rs VariaxEditor::library_position ComboBox::from_id_salt button_input selectable_label
+src/families/variax/editor/slot_files.rs VariaxEditor::slot_file_actions Button::new button*2 button_input menu_button*2
+src/families/variax/editor/slot_files.rs VariaxEditor::slot_replacement_dialog button*2 button_input*2
+src/families/variax/editor/slot_transfers.rs VariaxEditor::slot_transfer_dialog button*2 button_input*2
+src/families/variax/editor/slot_transfers.rs VariaxEditor::transfer_commands Button::new button_input
+src/families/variax/editor/string_volume.rs VariaxEditor::string_volume_button Button::new button_input
+src/families/variax/editor/string_volume.rs VariaxEditor::string_volume_dialog Button::new Slider::new button*5 button_input*6
+src/families/variax/editor/tuning_presets.rs VariaxEditor::browse_tunings button_input double_clicked selectable_label
+src/families/variax/editor/tuning_presets.rs VariaxEditor::tuning_button Button::new button_input
+src/families/variax/editor/tuning_presets.rs VariaxEditor::tuning_presets_dialog changed key_pressed text_edit_singleline
+src/families/variax/editor/twelve_string.rs VariaxEditor::twelve_string_knob DragValue::new
+src/families/variax/editor/twelve_string.rs VariaxEditor::twelve_string_panel Button::new button_input
+src/rig_check/gui/mod.rs App::update close_requested
+src/rig_check/gui/mod.rs Launch::show clicked*6
+src/rig_check/gui/mod.rs Wizard::action_time clicked
+src/rig_check/gui/mod.rs Wizard::blocked_resume clicked*3
+src/rig_check/gui/mod.rs Wizard::card clicked*4 clicked_by consume_key key_pressed*3
+src/rig_check/gui/mod.rs Wizard::central clicked*6 consume_key
+src/rig_check/gui/mod.rs Wizard::not_seen clicked*3
+src/rig_check/gui/mod.rs Wizard::prepare_action clicked*3
+src/rig_check/gui/mod.rs Wizard::progress_panel Button::new clicked
+src/rig_check/gui/mod.rs Wizard::question TextEdit::singleline clicked*3
+src/rig_check/gui/mod.rs Wizard::recovery_confirmation clicked*2 consume_key
+src/rig_check/gui/mod.rs Wizard::result clicked*8 consume_key text_edit_singleline
+src/rig_check/gui/mod.rs Wizard::review_navigation clicked*2 consume_key
+src/rig_check/gui/mod.rs Wizard::save TextEdit::singleline clicked*2
+src/rig_check/gui/mod.rs Wizard::start_notice clicked*2
+src/rig_check/gui/mod.rs Wizard::summary clicked*2
+src/rig_check/gui/mod.rs Wizard::technical_toggle clicked
+src/rig_check/gui/mod.rs Wizard::waiting clicked
+src/rig_check/gui/mod.rs button Button::new
+src/tools/recording/panel.rs Workbench::record_button button clicked
+src/tools/recording/panel.rs Workbench::record_choice clicked selectable_label
+src/tools/recording/panel.rs Workbench::recording_quit_dialog Button::new button*2 clicked*3
+src/tools/recording/panel.rs Workbench::recording_window open(&mut)

@@ -1101,6 +1101,11 @@ impl PodxtEditor {
                         response.scroll_to_me(Some(egui::Align::Center));
                         self.stage.library_highlight = Some(*slot);
                     }
+                    if response.secondary_clicked() {
+                        diagnostics::CommandLog::begin(ui.ctx(), PodxtAction::OpenChannelMenu)
+                            .with_input(diagnostics::PodxtCommandInput::Pointer)
+                            .record(Disposition::Accepted);
+                    }
                     response.context_menu(|ui| {
                         if let Some(dump) = dump
                             && let Some(log) = ui.button("Open as file copy").podxt_command(PodxtAction::OpenChannelCopy)
@@ -1526,7 +1531,9 @@ impl PodxtEditor {
             }
         });
         if let Some(row) = get(rows, "ROOM_LEVEL") {
-            ui.collapsing("A.I.R. settings", |ui| self.stage_control(ui, index, row));
+            ui.collapsing("A.I.R. settings", |ui| self.stage_control(ui, index, row))
+                .header_response
+                .podxt_clicked(PodxtAction::ToggleAirSettings);
         }
     }
 
@@ -1942,7 +1949,7 @@ impl PodxtEditor {
     }
 
     fn stage_settings(&mut self, ui: &mut egui::Ui, index: usize, rows: &[PodControl<'static>]) {
-        ui.collapsing("More tone settings", |ui| {
+        let panel = ui.collapsing("More tone settings", |ui| {
             if index != CURRENT_STAGE {
                 ui.horizontal_wrapped(|ui| {
                     let mut amp_defaults = !self.parameter_panel.keep_amp_settings;
@@ -1995,6 +2002,9 @@ impl PodxtEditor {
                 }
             });
         });
+        panel
+            .header_response
+            .podxt_clicked(PodxtAction::ToggleMoreToneSettings);
     }
 }
 

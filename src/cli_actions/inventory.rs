@@ -153,6 +153,7 @@ gui_inventory! {
         ConfirmDetection,
       ];
       workbench(W::DeviceCheck) => [OpenDeviceCheck,];
+      Split::Presentation.pending() => [ToggleUsbDetails,];
       Split::DeviceReads.pending() => [
         RetryGuitar,
         ConfirmGuitarRecovery,
@@ -204,6 +205,19 @@ gui_inventory! {
       ];
     }
     PodxtAction {
+      Split::Presentation.pending() => [
+        ToggleFileTones,
+        ToggleAirSettings,
+        ToggleMoreToneSettings,
+        ToggleToneMetadata,
+        OpenChannelMenu,
+        ToggleLiveDiagnostics,
+        ToggleGlobalSettings,
+        ToggleToneControlValues,
+        ToggleRecallComparison,
+        ToggleStoreConfirmation,
+        ToggleLockerBank,
+      ];
       workbench(W::Session) => [
         PracticeAmpAndEffects,
         PracticeStompboxCollection,
@@ -561,6 +575,7 @@ gui_inventory! {
       workbench(W::VariaxFactory) => [FactoryReference,];
       workbench(W::RepositoryStatus) => [RefreshRepository,];
       Split::Shell.pending() => [CopyFollowError,];
+      Split::Presentation.pending() => [OpenFollowError,];
       workbench(W::Session) => [ReturnToLibrary,];
       OFFLINE_REST_PENDING => [
         OpenModelMenu,
@@ -796,6 +811,7 @@ gui_inventory! {
       ];
     }
     RigCheckControl {
+      Split::Presentation.pending() => [TechnicalDetails,];
       workbench(W::RigCheckPractice) => [
         StartNew,
         Mode,

@@ -91,6 +91,8 @@ md-5 = "0.10"
 sha2 = "0.10"
 
 [dev-dependencies]
+# Parse GUI source in the offline CLI parity guard.
+syn = { version = "=2.0.119", features = ["full", "visit"] }
 # eframe's private screenshot hook (EFRAME_SCREENSHOT_TO) is for test builds only.
 # `x11` only gives winit a Linux backend in core-only test builds (X11 is loaded
 # at run time, so no system library is needed to build); it is a no-op elsewhere.
