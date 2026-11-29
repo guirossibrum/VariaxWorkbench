@@ -3,7 +3,7 @@ use super::{
     workflow::{Backend, Failure, checked_link},
 };
 use crate::{rig::ProductProfile, session_log::Operation as Trace};
-use line6_devices::{device_lock::DeviceLock, session::Link, transport::usb::UsbInterfaceLink};
+use line6_devices::{device_lock::DeviceLock, session::Link};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(super) struct Native;
@@ -283,7 +283,7 @@ impl Native {
         {
             use line6_devices::transport::{
                 rawmidi::{RawMidiAttachment, ScopedRawMidiLink},
-                usb::{VariaxDriverBinding, variax_driver_binding},
+                usb::{UsbInterfaceLink, VariaxDriverBinding, variax_driver_binding},
             };
             let path = &location.path;
             let address = location.address;

@@ -49,9 +49,7 @@ impl Kind {
             Self::VariaxLibrary => gates.extend([Gate::FullBackupRead, Gate::StoreRestore]),
             Self::ToneBank | Self::PodxtLibrary => gates.push(Gate::FullBackupRead),
             Self::EditBuffer | Self::RecoverDriver if !cfg!(target_os = "linux") => {
-                return Err(Failure::refused(
-                    "That Variax editor operation requires Linux.",
-                ));
+                return Err(Failure::refused(VARIAX_EDITOR_REQUIRES_LINUX));
             }
             _ => {}
         }
@@ -478,7 +476,10 @@ impl<B: Backend, F: FnMut(Progress<'_>) -> Result<(), String>> Selected<'_, B, F
         let entry = || self.progress.entry();
         let captured = match kind {
             Kind::VariaxLibrary => read_variax(&mut session, &stopped, entry, retry),
+            #[cfg(any(test, all(feature = "usb", target_os = "linux")))]
             Kind::EditBuffer => read_edit_buffer(&mut session, &stopped, entry),
+            #[cfg(not(any(test, all(feature = "usb", target_os = "linux"))))]
+            Kind::EditBuffer => Err(Failure::refused(VARIAX_EDITOR_REQUIRES_LINUX)),
             _ => read_podxt(&mut session, kind, &stopped, outstanding, entry),
         };
         if guarded.stale {
@@ -503,6 +504,7 @@ impl<B: Backend, F: FnMut(Progress<'_>) -> Result<(), String>> Selected<'_, B, F
 }
 
 const DETACHED: &str = "The selected attachment disconnected or changed during the read.";
+const VARIAX_EDITOR_REQUIRES_LINUX: &str = "That Variax editor operation requires Linux.";
 
 fn detached() -> Failure {
     incomplete(DETACHED)
@@ -651,6 +653,7 @@ fn read_variax<L: Link>(
     })
 }
 
+#[cfg(any(test, all(feature = "usb", target_os = "linux")))]
 fn read_edit_buffer<L: Link>(
     session: &mut Session<'_, L>,
     stopping: &dyn Fn() -> bool,

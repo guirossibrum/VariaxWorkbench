@@ -1249,7 +1249,7 @@ pub fn with_verified_workbench_link<T>(
     release_log: Option<&crate::session_log::Operation>,
     run: impl FnOnce(&mut dyn Link) -> Result<T, String>,
 ) -> Result<T, String> {
-    use line6_devices::transport::usb::{UsbInterfaceLink, macos};
+    use line6_devices::transport::usb::macos;
 
     if !workbench_link_available() {
         return Err("PODxt USB is unavailable in this build.".into());
