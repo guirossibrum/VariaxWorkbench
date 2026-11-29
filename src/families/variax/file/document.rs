@@ -93,26 +93,13 @@ impl EditorDocument {
     pub fn from_file_bytes(bytes: Vec<u8>, path: &Path) -> Result<Self, String> {
         if matches!(bytes.get(8..12), Some(b"L6BA" | b"L6CO")) {
             let file = BundleFile::parse(bytes)?;
-            if file
-                .banks()
-                .iter()
-                .flat_map(|bank| bank.presets())
-                .any(PresetFile::is_podxt_live_target)
-            {
-                return Err(
-                    "this bank contains a PODxt Live tone; the guitar editor does not open it"
-                        .into(),
-                );
+            for model in file.banks().iter().flat_map(Bank::presets) {
+                validate_open_model(model)?;
             }
             Self::from_bundle(file, path.to_owned())
         } else {
             let preset = PresetFile::parse(bytes)?;
-            if preset.is_podxt_live_target() {
-                return Err(
-                    "this file is a PODxt Live tone, not a Variax preset. Use the offline POD librarian"
-                        .into(),
-                );
-            }
+            validate_open_model(&preset)?;
             Ok(Self::from_preset(preset, path.to_owned()))
         }
     }
@@ -654,6 +641,20 @@ fn read_variax_file(path: &Path) -> Result<Vec<u8>, String> {
     .map_err(|error| error.detail())
 }
 
+fn validate_open_model(model: &PresetFile) -> Result<(), String> {
+    if model.is_podxt_live_target() {
+        return Err("A PODxt Live tone belongs in the PODxt editor.".into());
+    }
+    // The offline file editor also opens legacy Variax files for inspection.
+    // Placing a model in an electric library has its own compatibility check.
+    if model.device_id() & 0xffff_0000 != 0x0007_0000
+        || model.as_bytes().get(8..12) != Some(b"L6PA")
+    {
+        return Err("Choose a Variax model (.vwm) or a library of Variax models.".into());
+    }
+    Ok(())
+}
+
 fn validate_slot_model(model: &PresetFile) -> Result<(), String> {
     if model.is_podxt_live_target() {
         return Err("A PODxt Live tone cannot be placed in a Variax model slot.".into());
@@ -845,27 +846,39 @@ mod tests {
     }
 
     #[test]
-    fn guitar_document_rejects_a_podxt_live_tone_and_a_bank_that_contains_one() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("pod.vwm");
-        let mut bytes = include_bytes!("../../../../tests/fixtures/editor-preset.vwm").to_vec();
-        bytes[24..28].copy_from_slice(&0x0003_000au32.to_be_bytes());
-        std::fs::write(&path, &bytes).unwrap();
-        match EditorDocument::open(&path) {
-            Err(error) => assert!(error.contains("PODxt Live"), "{error}"),
-            Ok(_) => panic!("opened a PODxt Live tone as a guitar document"),
-        }
-        let bank_path = directory.path().join("pod.vwb");
-        let mut bank = include_bytes!("../../../../tests/fixtures/synthetic-bank.vwb").to_vec();
-        let at = bank
+    fn guitar_document_rejects_foreign_tones_in_models_and_mixed_banks() {
+        let bank_bytes = include_bytes!("../../../../tests/fixtures/synthetic-bank.vwb");
+        let bank_target = bank_bytes
             .windows(4)
             .position(|item| item == 0x0007_0004u32.to_be_bytes())
             .expect("bank fixture has a Variax 300/600 id");
-        bank[at..at + 4].copy_from_slice(&0x0003_000au32.to_be_bytes());
-        std::fs::write(&bank_path, bank).unwrap();
-        match EditorDocument::open(&bank_path) {
-            Err(error) => assert!(error.contains("PODxt Live"), "{error}"),
-            Ok(_) => panic!("opened a bank that contains a PODxt Live tone"),
+        for (target, error_fragment) in [
+            (0x0003_000au32, "PODxt Live"),
+            (0x0003_0002, "Choose a Variax model"),
+        ] {
+            let model = model_bytes(target, b"L6PA");
+            let mut bank = bank_bytes.to_vec();
+            bank[bank_target..bank_target + 4].copy_from_slice(&target.to_be_bytes());
+            for (bytes, name) in [(model, "foreign.vwm"), (bank, "mixed.vwb")] {
+                let result = EditorDocument::from_file_bytes(bytes, Path::new(name));
+                match result {
+                    Err(error) => assert!(error.contains(error_fragment), "{error}"),
+                    Ok(_) => panic!("opened incompatible document {name}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn guitar_document_requires_model_form_and_keeps_offline_variax_reads() {
+        let path = Path::new("offline.vwm");
+        for target in [0x0007_0000, 0x0007_0001, 0x0007_0004] {
+            let bytes = model_bytes(target, b"L6PA");
+            let document = EditorDocument::from_file_bytes(bytes.clone(), path).unwrap();
+            assert_eq!(document.as_bytes(), bytes);
+        }
+        for form in [b"L6AS", b"L6FS"] {
+            assert!(EditorDocument::from_file_bytes(model_bytes(0x0007_0004, form), path).is_err());
         }
     }
 }
