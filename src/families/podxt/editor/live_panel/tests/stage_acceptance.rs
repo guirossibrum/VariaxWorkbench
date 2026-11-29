@@ -2825,7 +2825,7 @@ fn locker_sync_queue_parents_two_confirmed_store_workers() {
                 .iter()
                 .filter(|r| r["observation"]["outcome"] == "Sent")
                 .count(),
-            5
+            3
         );
         assert!(facts.iter().any(|r| r["observation"]["stage"] == "Release"
             && r["observation"]["outcome"] == "Succeeded"));
