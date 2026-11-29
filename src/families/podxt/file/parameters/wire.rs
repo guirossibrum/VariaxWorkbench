@@ -7,6 +7,22 @@ pub const PODXT_BANKS: [(&str, ContainerKind, usize); 3] = [
     ("FX Setups", ContainerKind::L6fs, 64),
 ];
 
+/// Convert a verified PODxt dump to the file type corresponding to its bank.
+pub fn podxt_tone_from_dump(
+    dump: &line6_devices::family::podxt::EditBuffer,
+    bank: line6_devices::family::podxt::BankKind,
+) -> Result<PodTone, ToneError> {
+    use line6_devices::family::podxt::{BankKind, TonePayload};
+    let kind = match bank {
+        BankKind::Tones => ContainerKind::L6pa,
+        BankKind::AmpSetups => ContainerKind::L6as,
+        BankKind::FxSetups => ContainerKind::L6fs,
+    };
+    let payload =
+        TonePayload::from_dump(dump).map_err(|error| ToneError::format(error.to_string()))?;
+    PodTone::from_podxt_payload(payload.as_bytes(), kind)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PodVariaxLink {
     pub family: u8,

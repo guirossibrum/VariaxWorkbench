@@ -1,0 +1,586 @@
+use line6_devices::family::podxt::{BankKind, Location};
+use std::{borrow::Cow, ffi::OsString, path::Path, str::FromStr};
+use variax_workbench::{
+    cli_actions::WorkbenchCommand,
+    pod_preset::{
+        PodBundleLibrary, PodMetadata, PodTone, ToneError, UnknownPodDefaults, list_podxt_files,
+        load_complete_podxt_backup, new_podxt_bundle, podxt_tone_from_dump, read_podxt_file,
+        save_podxt_html,
+    },
+};
+
+#[derive(Clone, Copy)]
+struct Entry {
+    bank: usize,
+    tone: usize,
+}
+
+impl Entry {
+    fn parse(value: &OsString) -> Result<Self, String> {
+        let (bank, tone) = value
+            .to_str()
+            .and_then(|value| value.split_once(':'))
+            .ok_or("expected a one-based BANK:TONE selector")?;
+        Ok(Self {
+            bank: position(bank)?,
+            tone: position(tone)?,
+        })
+    }
+
+    fn backup_location(self) -> Result<Location, String> {
+        BankKind::ALL
+            .get(self.bank)
+            .and_then(|&bank| {
+                u16::try_from(self.tone)
+                    .ok()
+                    .and_then(|tone| Location::new(bank, tone))
+            })
+            .ok_or_else(|| "BANK:TONE is outside the supported PODxt backup slots.".into())
+    }
+}
+
+fn position(value: &str) -> Result<usize, String> {
+    value
+        .parse::<usize>()
+        .ok()
+        .and_then(|position| position.checked_sub(1))
+        .ok_or_else(|| "bank and tone positions are positive integers".into())
+}
+
+enum Document {
+    Tone(PodTone),
+    Bundle(PodBundleLibrary),
+}
+
+impl Document {
+    fn read(input: &OsString) -> Result<Self, String> {
+        let path = Path::new(input);
+        let parse = |bytes: Vec<u8>| {
+            if matches!(bytes.get(8..12), Some(b"L6BA" | b"L6CO")) {
+                PodBundleLibrary::parse(bytes).map(Self::Bundle)
+            } else {
+                PodTone::parse(bytes).map(Self::Tone)
+            }
+        };
+        read_podxt_file(path)
+            .and_then(parse)
+            .map_err(|error| format!("{}: {}", path.display(), error.detail()))
+    }
+
+    fn bundle(self) -> Result<PodBundleLibrary, String> {
+        match self {
+            Self::Bundle(bundle) => Ok(bundle),
+            Self::Tone(_) => Err("This command requires a PODxt Live bank or collection.".into()),
+        }
+    }
+
+    fn tone(&self, entry: Option<Entry>) -> Result<Cow<'_, PodTone>, ToneError> {
+        match (self, entry) {
+            (Self::Tone(tone), None) => Ok(Cow::Borrowed(tone)),
+            (Self::Bundle(bundle), Some(entry)) => {
+                bundle.tone(entry.bank, entry.tone).map(Cow::Owned)
+            }
+            (Self::Tone(_), Some(_)) => Err(ToneError::format(
+                "BANK:TONE selects an entry in a bank or collection only.",
+            )),
+            (Self::Bundle(_), None) => Err(ToneError::format(
+                "Select a bank or collection entry with BANK:TONE.",
+            )),
+        }
+    }
+
+    fn edit(
+        &mut self,
+        entry: Option<Entry>,
+        apply: impl FnOnce(&mut PodTone) -> Result<(), ToneError>,
+    ) -> Result<(), ToneError> {
+        match (self, entry) {
+            (Self::Tone(tone), None) => apply(tone),
+            (Self::Bundle(bundle), Some(entry)) => bundle.edit_tone(entry.bank, entry.tone, apply),
+            (document, entry) => document.tone(entry).map(|_| ()),
+        }
+    }
+
+    fn save_copy(self, output: &Path) -> Result<(), ToneError> {
+        match self {
+            Self::Tone(tone) => tone.save_copy(output),
+            Self::Bundle(bundle) => bundle.save_copy(output),
+        }
+    }
+
+    fn entries(&self) -> Result<Vec<(String, String)>, ToneError> {
+        match self {
+            Self::Tone(tone) => Ok(vec![("1".into(), tone.name().into())]),
+            Self::Bundle(bundle) => (0..bundle.entry_count())
+                .map(|index| {
+                    let (bank, tone) = bundle.entry_location(index).expect("parsed entry");
+                    Ok((
+                        bundle.entry_label(bank, tone).expect("parsed bank"),
+                        bundle.tone(bank, tone)?.name().into(),
+                    ))
+                })
+                .collect(),
+        }
+    }
+}
+
+pub(super) fn print_help() {
+    println!(
+        "\nBANK:TONE and the final move position TO use one-based positions.\n\
+         For writes, use --cancel in place of OUTPUT to cancel before reading any files.\n\
+         Edit options may be repeated and run in order. --set accepts the displayed numeric value.\n\
+         --choice accepts a choice ID from controls (decimal or 0x hexadecimal).\n\
+         Amp model changes use the editor's defaults policy. --keep-amp-settings disables it.\n\
+         --packs is a bit mask: 1 Metal Shop, 2 Collector Classics, 4 FX Junkie, 8 Bass Expansion.\n\
+         Metadata fields: song, guitarist, band, author, pickup-type, pickup-position, style, notes.\n\
+         Writes create new files. Removal and EQ reset require --confirm."
+    );
+}
+
+pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), String> {
+    use WorkbenchCommand as W;
+    let spec = command.spec();
+    let usage = || format!("Usage: variax-workbench {}", spec.usage());
+    if matches!(args, [help] if help == "--help" || help == "-h") {
+        println!("{}\n{}", usage(), spec.description);
+        print_help();
+        return Ok(());
+    }
+
+    match (command, args) {
+        (W::PodxtInspect, [input, entry @ ..]) if entry.len() <= 1 => {
+            let entry = entry.first().map(Entry::parse).transpose()?;
+            inspect(&Document::read(input)?, entry).map_err(|error| error.detail())
+        }
+        (W::PodxtControls, [input, options @ ..]) => {
+            let (entry, options) = match options {
+                [entry, rest @ ..] if entry != "--packs" && entry != "--block" => {
+                    (Some(Entry::parse(entry)?), rest)
+                }
+                rest => (None, rest),
+            };
+            let mut packs = None;
+            let mut block = None;
+            for option in options.chunks(2) {
+                match option {
+                    [flag, value] if flag == "--packs" && packs.is_none() => {
+                        packs = Some(pack_mask(value)?);
+                    }
+                    [flag, value] if flag == "--block" && block.is_none() => {
+                        block = Some(utf8(value)?);
+                    }
+                    _ => return Err(usage()),
+                }
+            }
+            controls(
+                &Document::read(input)?,
+                entry,
+                packs.unwrap_or_default(),
+                block,
+            )
+            .map_err(|error| error.detail())
+        }
+        (W::PodxtNewTone, [output, name @ ..]) if name.len() <= 1 => {
+            let name = name.first().map(utf8).transpose()?.unwrap_or("New Tone");
+            write(output, |path| {
+                PodTone::new_podxt_tone(name)?.save_copy(path)
+            })
+        }
+        (W::PodxtNewBank | W::PodxtNewCollection, [output]) => write(output, |path| {
+            new_podxt_bundle(command == W::PodxtNewBank)?.save_copy(path)
+        }),
+        (W::PodxtCopy, [input, output]) => write_document(input, output, Document::save_copy),
+        (W::PodxtEdit, [input, output, options @ ..]) => {
+            let options = EditOptions::parse(options)?;
+            if output != "--cancel"
+                && !options.confirmed
+                && options
+                    .edits
+                    .iter()
+                    .any(|edit| matches!(edit, Edit::ResetEq))
+            {
+                return Err("Resetting EQ requires --confirm.".into());
+            }
+            write_document(input, output, move |document, path| {
+                let mut document = document;
+                document.edit(options.entry, |tone| options.apply(tone))?;
+                document.save_copy(path)
+            })
+        }
+        (W::PodxtExtract | W::PodxtDuplicate, [input, output, entry]) => {
+            let entry = Entry::parse(entry)?;
+            write_bundle(input, output, |mut bundle, path| match command {
+                W::PodxtExtract => bundle.tone(entry.bank, entry.tone)?.save_copy(path),
+                _ => {
+                    bundle.duplicate_entry(entry.bank, entry.tone)?;
+                    bundle.save_copy(path)
+                }
+            })
+        }
+        (W::PodxtRemove, [input, output, entry, flags @ ..]) => {
+            let entry = Entry::parse(entry)?;
+            if !matches!(flags, [flag] if flag == "--confirm") && output != "--cancel" {
+                return Err("Removing a collection entry requires --confirm.".into());
+            }
+            write_bundle(input, output, |mut bundle, path| {
+                bundle.remove_entry(entry.bank, entry.tone)?;
+                bundle.save_copy(path)
+            })
+        }
+        (W::PodxtMove, [input, output, from, to]) => {
+            let from = Entry::parse(from)?;
+            let to = position(utf8(to)?)?;
+            write_bundle(input, output, |mut bundle, path| {
+                bundle.move_entry(from.bank, from.tone, to)?;
+                bundle.save_copy(path)
+            })
+        }
+        (W::PodxtExport, [input, output]) => write_document(input, output, |document, path| {
+            let entries = document.entries()?;
+            save_podxt_html(
+                path,
+                entries
+                    .iter()
+                    .map(|(label, name)| (label.as_str(), name.as_str())),
+            )
+        }),
+        (W::PodxtFiles, [directory]) => {
+            for path in list_podxt_files(Path::new(directory)).map_err(|error| error.to_string())? {
+                println!("{path:?}");
+            }
+            Ok(())
+        }
+        (W::PodxtBackupList, [directory, selected @ ..]) if selected.len() <= 1 => {
+            let selected = selected
+                .first()
+                .map(|arg| Entry::parse(arg)?.backup_location())
+                .transpose()?;
+            let backup = load_complete_podxt_backup(Path::new(directory))?;
+            for entry in backup
+                .entries
+                .into_iter()
+                .filter(|entry| selected.is_none_or(|location| entry.location == location))
+            {
+                let slot = entry.location;
+                let bank = BankKind::ALL
+                    .iter()
+                    .position(|kind| *kind == slot.kind())
+                    .expect("known bank");
+                println!(
+                    "{}:{}\t{}\t{:?}",
+                    bank + 1,
+                    usize::from(slot.index()) + 1,
+                    slot.slot_name(),
+                    entry.tone.name()
+                );
+            }
+            Ok(())
+        }
+        (W::PodxtBackupExtract, [directory, output, entry]) => {
+            let entry = Entry::parse(entry)?;
+            write_file(output, |path| {
+                let location = entry.backup_location()?;
+                let backup = load_complete_podxt_backup(Path::new(directory))?;
+                let entry = backup
+                    .entries
+                    .iter()
+                    .find(|entry| entry.location == location)
+                    .ok_or("Requested slot is absent from the verified backup.")?;
+                podxt_tone_from_dump(&entry.tone, location.kind())
+                    .and_then(|tone| tone.save_copy(path))
+                    .map_err(|error| error.detail())
+            })
+        }
+        _ => Err(usage()),
+    }
+}
+
+fn write(
+    output: &OsString,
+    save: impl FnOnce(&Path) -> Result<(), ToneError>,
+) -> Result<(), String> {
+    write_file(output, |path| save(path).map_err(|error| error.detail()))
+}
+
+fn write_file(
+    output: &OsString,
+    save: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    if output == "--cancel" {
+        println!("Cancelled. No file was written.");
+        return Ok(());
+    }
+    save(Path::new(output))
+}
+
+fn write_document(
+    input: &OsString,
+    output: &OsString,
+    save: impl FnOnce(Document, &Path) -> Result<(), ToneError>,
+) -> Result<(), String> {
+    write_file(output, |path| {
+        save(Document::read(input)?, path).map_err(|error| error.detail())
+    })
+}
+
+fn write_bundle(
+    input: &OsString,
+    output: &OsString,
+    save: impl FnOnce(PodBundleLibrary, &Path) -> Result<(), ToneError>,
+) -> Result<(), String> {
+    write_file(output, |path| {
+        save(Document::read(input)?.bundle()?, path).map_err(|error| error.detail())
+    })
+}
+
+fn inspect(document: &Document, entry: Option<Entry>) -> Result<(), ToneError> {
+    if let Document::Bundle(bundle) = document
+        && entry.is_none()
+    {
+        let entries = document.entries()?;
+        let tag = if &bundle.as_bytes()[8..12] == b"L6BA" {
+            "L6BA"
+        } else {
+            "L6CO"
+        };
+        println!(
+            "family\tPODxt Live\nformat\tFORM/{tag}\nbanks\t{}\ntones\t{}",
+            bundle.bank_count(),
+            bundle.entry_count()
+        );
+        for (index, (location, name)) in entries.iter().enumerate() {
+            let (bank, tone) = bundle.entry_location(index).expect("parsed entry");
+            println!("{}:{}\t{location:?}\t{name:?}", bank + 1, tone + 1);
+        }
+        return Ok(());
+    }
+    let tone = document.tone(entry)?;
+    println!(
+        "family\tPODxt Live\nformat\tFORM/{}\nname\t{:?}\ndevice\t{:08x}\nversion\t{:08x}",
+        tone.container().tag(),
+        tone.name(),
+        tone.device_id(),
+        tone.device_version(),
+    );
+    for field in PodMetadata::ALL {
+        if let Some(value) = tone.metadata(field)? {
+            println!("{}\t{value:?}", field.label());
+        }
+    }
+    Ok(())
+}
+
+fn controls(
+    document: &Document,
+    entry: Option<Entry>,
+    packs: u8,
+    block: Option<&str>,
+) -> Result<(), ToneError> {
+    let tone = document.tone(entry)?;
+    let controls: Vec<_> = tone
+        .table_controls(packs)
+        .into_iter()
+        .filter(|row| block.is_none_or(|block| row.parameter.block.eq_ignore_ascii_case(block)))
+        .collect();
+    if controls.is_empty()
+        && let Some(block) = block
+    {
+        return Err(ToneError::format(format!(
+            "No editable controls in block {block:?} for this tone"
+        )));
+    }
+    println!("key\tblock\tlabel\tvalue\trange or choices");
+    for control in controls {
+        let value = control
+            .bits
+            .map(|bits| {
+                if control.choices.is_empty()
+                    && let Some(number) = control.displayed(bits)
+                {
+                    return number.to_string();
+                }
+                format!("{bits:#x}")
+            })
+            .unwrap_or_else(|| "-".into());
+        let domain = if control.choices.is_empty() {
+            control
+                .display_range()
+                .map(|[min, max]| format!("{min}..{max}"))
+                .unwrap_or_default()
+        } else {
+            control
+                .choices
+                .iter()
+                .map(|(id, label)| format!("{id:#x}={label}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        println!(
+            "{}\t{}\t{}\t{value}\t{domain}",
+            control.parameter.key,
+            control.parameter.block,
+            control.label()
+        );
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct EditOptions<'a> {
+    entry: Option<Entry>,
+    packs: u8,
+    keep_amp_settings: bool,
+    confirmed: bool,
+    edits: Vec<Edit<'a>>,
+}
+
+enum Edit<'a> {
+    Name(&'a str),
+    Metadata(PodMetadata, &'a str),
+    Set(&'a str, f64),
+    Choice(&'a str, u32),
+    ResetEq,
+}
+
+impl<'a> EditOptions<'a> {
+    fn parse(mut args: &'a [OsString]) -> Result<Self, String> {
+        let mut options = Self::default();
+        let mut packs_seen = false;
+        while let Some((flag, remaining)) = args.split_first() {
+            let take = |count| {
+                remaining
+                    .get(..count)
+                    .map(|values| (values, &remaining[count..]))
+                    .ok_or_else(|| format!("Missing argument for {}", flag.to_string_lossy()))
+            };
+            args = match utf8(flag)? {
+                "--entry" if options.entry.is_none() => {
+                    let (values, rest) = take(1)?;
+                    options.entry = Some(Entry::parse(&values[0])?);
+                    rest
+                }
+                "--packs" if !packs_seen => {
+                    let (values, rest) = take(1)?;
+                    options.packs = pack_mask(&values[0])?;
+                    packs_seen = true;
+                    rest
+                }
+                "--load-amp-defaults" | "--keep-amp-settings" => {
+                    options.keep_amp_settings = flag == "--keep-amp-settings";
+                    remaining
+                }
+                "--confirm" => {
+                    options.confirmed = true;
+                    remaining
+                }
+                "--reset-eq" => {
+                    options.edits.push(Edit::ResetEq);
+                    remaining
+                }
+                "--name" => {
+                    let (values, rest) = take(1)?;
+                    options.edits.push(Edit::Name(utf8(&values[0])?));
+                    rest
+                }
+                "--metadata" | "--set" | "--choice" => {
+                    let (values, rest) = take(2)?;
+                    let key = utf8(&values[0])?;
+                    let value = utf8(&values[1])?;
+                    let edit = match utf8(flag)? {
+                        "--metadata" => Edit::Metadata(metadata_field(key)?, value),
+                        "--set" => Edit::Set(key, parse_number(value)?),
+                        _ => Edit::Choice(key, unsigned(value)?),
+                    };
+                    options.edits.push(edit);
+                    rest
+                }
+                flag => return Err(format!("Unknown or repeated edit option {flag}")),
+            };
+        }
+        if options.edits.is_empty() {
+            return Err("Specify at least one edit. See 'podxt edit --help'.".into());
+        }
+        Ok(options)
+    }
+
+    fn apply(&self, tone: &mut PodTone) -> Result<(), ToneError> {
+        for edit in &self.edits {
+            match *edit {
+                Edit::Name(name) => {
+                    if name != tone.name() {
+                        tone.rename(name)?;
+                    }
+                }
+                Edit::Metadata(field, value) => tone.set_metadata(field, value)?,
+                Edit::Set(key, value) => {
+                    let row = tone.editor_control(key, self.packs).ok_or_else(|| {
+                        ToneError::format(format!("Control {key} is unavailable"))
+                    })?;
+                    if !row.choices.is_empty() || row.parameter.catalog.is_some() {
+                        return Err(ToneError::format(format!("Use --choice for {key}")));
+                    }
+                    let bits = row.bits_from_display(value).ok_or_else(|| {
+                        ToneError::format(format!("Value is outside the editor domain for {key}"))
+                    })?;
+                    tone.set_table_parameter(key, bits)?;
+                }
+                Edit::Choice(key, id) => {
+                    let row = tone.editor_control(key, self.packs).ok_or_else(|| {
+                        ToneError::format(format!("Control {key} is unavailable"))
+                    })?;
+                    if row.parameter.catalog.is_some() {
+                        tone.set_table_model(
+                            key,
+                            id,
+                            self.packs,
+                            !self.keep_amp_settings,
+                            &UnknownPodDefaults,
+                        )?;
+                    } else if row.choices.is_empty() {
+                        return Err(ToneError::format(format!(
+                            "Use --set for numeric control {key}"
+                        )));
+                    } else {
+                        tone.set_table_parameter(key, id)?;
+                    }
+                }
+                Edit::ResetEq => tone.reset_podxt_eq()?,
+            }
+        }
+        Ok(())
+    }
+}
+
+fn utf8(value: &OsString) -> Result<&str, String> {
+    value
+        .to_str()
+        .ok_or_else(|| "this argument must be valid Unicode".into())
+}
+
+fn parse_number<T: FromStr>(text: &str) -> Result<T, String> {
+    text.parse().map_err(|_| format!("Invalid number {text:?}"))
+}
+
+fn unsigned(text: &str) -> Result<u32, String> {
+    match text.strip_prefix("0x") {
+        Some(hex) => {
+            u32::from_str_radix(hex, 16).map_err(|_| format!("Invalid choice or mask {text:?}"))
+        }
+        None => parse_number(text),
+    }
+}
+
+fn pack_mask(value: &OsString) -> Result<u8, String> {
+    let value = unsigned(utf8(value)?)?;
+    if value > 15 {
+        return Err("Pack mask must be in 0..15.".into());
+    }
+    Ok(value as u8)
+}
+
+fn metadata_field(key: &str) -> Result<PodMetadata, String> {
+    PodMetadata::ALL
+        .into_iter()
+        .find(|field| field.label().to_ascii_lowercase().replace(' ', "-") == key)
+        .ok_or_else(|| format!("Unknown metadata field {key:?}"))
+}

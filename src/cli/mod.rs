@@ -2,6 +2,7 @@ mod diagnostics;
 mod files;
 mod hd500x;
 mod legacy;
+mod podxt;
 mod preset;
 mod rig_check;
 mod variax;
@@ -139,6 +140,24 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 | W::VariaxNew,
                 _,
             ) => variax::run(command, values),
+            (
+                W::PodxtInspect
+                | W::PodxtControls
+                | W::PodxtNewTone
+                | W::PodxtNewBank
+                | W::PodxtNewCollection
+                | W::PodxtEdit
+                | W::PodxtCopy
+                | W::PodxtExtract
+                | W::PodxtDuplicate
+                | W::PodxtRemove
+                | W::PodxtMove
+                | W::PodxtExport
+                | W::PodxtFiles
+                | W::PodxtBackupList
+                | W::PodxtBackupExtract,
+                _,
+            ) => podxt::run(command, values),
             (W::DeviceCapabilities, []) => print_device_capabilities(None),
             (W::DeviceCapabilities, [family]) => print_device_capabilities(Some(
                 family.to_str().ok_or("family must be valid Unicode")?,
@@ -198,6 +217,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 Section::Preset => preset::print_formats(),
                 Section::Variax => variax::print_help(),
                 Section::Hd500x => hd500x::print_help(),
+                Section::Podxt => podxt::print_help(),
                 Section::Device => println!(
                     "\nOffline catalogue only. Run 'variax-workbench device capabilities' to list family IDs."
                 ),

@@ -370,18 +370,7 @@ fn write_file_name(slot: Location) -> String {
 }
 
 pub(super) fn read_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
-    pod_preset::read_regular_bundle(pod_preset::path_facts(path), || {
-        let file = fs::File::open(path)?;
-        let metadata = file.metadata()?;
-        Ok((
-            pod_preset::PathFacts {
-                regular_file: metadata.is_file(),
-                len: metadata.len(),
-            },
-            file,
-        ))
-    })
-    .map_err(|error| error.detail())
+    pod_preset::read_podxt_file(path).map_err(|error| error.detail())
 }
 
 impl FileBrowser {
@@ -400,21 +389,7 @@ impl FileBrowser {
         let Some(directory) = &self.directory else {
             return Ok(());
         };
-        self.files = fs::read_dir(directory)
-            .map_err(|error| error.to_string())?
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .filter(|path| {
-                path.extension()
-                    .and_then(|ext| ext.to_str())
-                    .is_some_and(|ext| {
-                        ["l6t", "tone", "l6a", "l6s", "l6f", "l6b", "l6c", "vwb"]
-                            .iter()
-                            .any(|kind| ext.eq_ignore_ascii_case(kind))
-                    })
-            })
-            .collect();
-        self.files.sort();
+        self.files = pod_preset::list_podxt_files(directory).map_err(|error| error.to_string())?;
         Ok(())
     }
 

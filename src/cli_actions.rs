@@ -76,6 +76,11 @@ impl Coverage {
     }
 }
 
+const PODXT_OFFLINE_PENDING: Coverage = Coverage::Pending {
+    issue: 345,
+    split: Split::OfflineFile,
+};
+
 const fn workbench(command: WorkbenchCommand) -> Coverage {
     Coverage::Implemented(Command::Workbench(command))
 }
@@ -113,7 +118,15 @@ fn inventory_rows() -> Vec<(String, Coverage)> {
     {
         rows.push((
             format!("PODxt control/{} (offline file)", control.name()),
-            Split::OfflineFile.pending(),
+            if crate::pod_preset::pod_parameter_table()
+                .parameters
+                .iter()
+                .any(|parameter| parameter.file_live_control() == Some(control))
+            {
+                workbench(WorkbenchCommand::PodxtEdit)
+            } else {
+                PODXT_OFFLINE_PENDING
+            },
         ));
         rows.push((
             format!("PODxt control/{} (staged or live)", control.name()),

@@ -4,17 +4,20 @@ use line6_devices::{
     backup::{LoadedPodxt, load_podxt_library},
     family::podxt::{BankKind, Location, verify_tone_backup},
 };
+#[cfg(feature = "gui")]
 use serde::{Deserialize, Serialize};
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::path::Path;
+#[cfg(feature = "gui")]
+use std::{fs, path::PathBuf, time::SystemTime};
 
+#[cfg(feature = "gui")]
 #[derive(Deserialize, Serialize)]
 struct BackupRecord {
     path: PathBuf,
     completed: SystemTime,
 }
 
+#[cfg(feature = "gui")]
 fn records_directory(preferences: &Path) -> PathBuf {
     preferences.with_file_name("podxt-library-backups")
 }
@@ -36,6 +39,7 @@ pub fn load_complete_podxt_backup(path: &Path) -> Result<LoadedPodxt, String> {
     Ok(backup)
 }
 
+#[cfg(feature = "gui")]
 pub fn latest_podxt_backup(preferences: &Path) -> Option<LoadedPodxt> {
     let mut records: Vec<BackupRecord> = fs::read_dir(records_directory(preferences))
         .into_iter()
@@ -50,6 +54,7 @@ pub fn latest_podxt_backup(preferences: &Path) -> Option<LoadedPodxt> {
         .find_map(|record| load_complete_podxt_backup(&record.path).ok())
 }
 
+#[cfg(feature = "gui")]
 pub fn remember_podxt_backup(preferences: &Path, path: &Path) -> Result<(), String> {
     load_complete_podxt_backup(path)?;
     let path = fs::canonicalize(path).map_err(|error| error.to_string())?;

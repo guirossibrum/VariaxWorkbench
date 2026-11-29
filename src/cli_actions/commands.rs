@@ -4,6 +4,7 @@ use std::ffi::OsString;
 pub enum Section {
     Workbench,
     Preset,
+    Podxt,
     Device,
     Diagnostics,
     RigCheck,
@@ -69,6 +70,21 @@ command_specs! { WorkbenchCommand {
     VariaxReplace => ["variax", "replace"], "INPUT BANK SLOT MODEL (OUTPUT --confirm | --cancel)", "Replace a model slot in a new copy of a bank or collection", Variax;
     VariaxEdit => ["variax", "edit"], "INPUT [--slot BANK SLOT] [EDIT...] (--output FILE | --save --confirm | --cancel)", "Edit a Variax document and save the requested result", Variax;
     VariaxNew => ["variax", "new"], "model|bank|collection (OUTPUT | --cancel) [--author AUTHOR]", "Create a default Workbench model, bank or collection", Variax;
+    PodxtInspect => ["podxt", "inspect"], "INPUT [BANK:TONE]", "Inspect a tone, bank, collection or selected entry", Podxt;
+    PodxtControls => ["podxt", "controls"], "INPUT [BANK:TONE] [--packs MASK] [--block BLOCK]", "List available edit keys, values, ranges and choices", Podxt;
+    PodxtNewTone => ["podxt", "new-tone"], "OUTPUT [NAME]", "Create the editor's initial tone in a new file", Podxt;
+    PodxtNewBank => ["podxt", "new-bank"], "OUTPUT", "Create an editor starter bank in a new file", Podxt;
+    PodxtNewCollection => ["podxt", "new-collection"], "OUTPUT", "Create an editor starter collection in a new file", Podxt;
+    PodxtEdit => ["podxt", "edit"], "INPUT OUTPUT [--entry BANK:TONE] [--packs MASK] [--load-amp-defaults|--keep-amp-settings] [--name NAME | --metadata FIELD TEXT | --set KEY VALUE | --choice KEY ID | --reset-eq --confirm]...", "Apply edits in order and save a new document", Podxt;
+    PodxtCopy => ["podxt", "copy"], "INPUT OUTPUT", "Save an exact copy of a tone, bank or collection", Podxt;
+    PodxtExtract => ["podxt", "extract"], "INPUT OUTPUT BANK:TONE", "Save one entry from a bank or collection as a tone file", Podxt;
+    PodxtDuplicate => ["podxt", "duplicate"], "INPUT OUTPUT BANK:TONE", "Duplicate a tone in a collection folder", Podxt;
+    PodxtRemove => ["podxt", "remove"], "INPUT OUTPUT BANK:TONE --confirm", "Remove a collection entry in a new copy", Podxt;
+    PodxtMove => ["podxt", "move"], "INPUT OUTPUT BANK:TONE TO", "Move a tone to a final position in the same bank or folder", Podxt;
+    PodxtExport => ["podxt", "export"], "INPUT OUTPUT", "Export the editor's HTML tone list to a new file", Podxt;
+    PodxtFiles => ["podxt", "files"], "DIRECTORY", "List local Tone Locker file candidates", Podxt;
+    PodxtBackupList => ["podxt", "backup-list"], "DIRECTORY [BANK:TONE]", "Verify and list a complete saved PODxt library backup", Podxt;
+    PodxtBackupExtract => ["podxt", "backup-extract"], "DIRECTORY OUTPUT BANK:TONE", "Save a tone or setup from a verified library backup", Podxt;
     DeviceCapabilities => ["device", "capabilities"], "[FAMILY]", "List declared models, firmware and capabilities offline", Device;
     DiagnosticsStatus => ["diagnostics", "status"], "[--log FILE]", "Show CLI logging status or inspect a selected session log", Diagnostics;
     LogFolder => ["diagnostics", "log-folder"], "[--data-dir DIR] [--open]", "Print the log folder and optionally open it in the file manager", Diagnostics;

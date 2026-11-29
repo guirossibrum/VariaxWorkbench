@@ -19,7 +19,7 @@ use crate::{
     },
 };
 
-use super::{Coverage, Split, WorkbenchCommand as W, workbench};
+use super::{Coverage, PODXT_OFFLINE_PENDING, Split, WorkbenchCommand as W, workbench};
 
 const VARIAX_FILES: Coverage = Coverage::Pending {
     issue: 344,
@@ -59,6 +59,11 @@ const DESKTOP_METADATA: &[(&str, Coverage)] = &[
     ("Desktop screenshot output", Split::Shell.pending()),
 ];
 
+const PODXT_SESSION_PENDING: Coverage = Coverage::Pending {
+    issue: 351,
+    split: Split::OfflineFile,
+};
+
 const HD500X_SESSION_PENDING: Coverage = Coverage::Pending {
     issue: 351,
     split: Split::OfflineFile,
@@ -70,12 +75,16 @@ gui_inventory! {
       workbench(W::HdEdit) => [HdEffectEnabled,];
       workbench(W::HdControls) => [HdEffectSlot,];
       Split::OfflineFile.pending() => [
-        PodxtFileControl,
-        PodxtCommand,
         SharedWidget,
       ];
       VARIAX_FILES => [
         VariaxEditor,
+      ];
+      workbench(W::PodxtEdit) => [
+        PodxtFileControl,
+      ];
+      PODXT_OFFLINE_PENDING => [
+        PodxtCommand,
       ];
       Split::Recall.pending() => [
         PodxtChannel,
@@ -107,6 +116,8 @@ gui_inventory! {
         Switch,
         Dial,
         Choice,
+      ];
+      PODXT_OFFLINE_PENDING => [
         PodxtCommand,
         PodxtSelection,
         PodxtDrop,
@@ -209,18 +220,19 @@ gui_inventory! {
       ];
     }
     PodxtAction {
-      Split::OfflineFile.pending() => [
-        FileActions,
-        OpenFileEditor,
-        OpenToneFile,
-        ImportLibraryBackup,
-        NewTone,
-        NewBundle,
-        NewCollection,
+      PODXT_OFFLINE_PENDING => [
         PracticeAmpAndEffects,
         PracticeStompboxCollection,
-        ExportFileToneList,
-        SaveCopy,
+        EditPlayingCopy,
+        BackToPlayingTone,
+        ViewChannelCopy,
+        OpenChannelCopy,
+        ExportDeviceList,
+        SaveDroppedDeviceCopy,
+        DropLockerTone,
+      ];
+      PODXT_SESSION_PENDING => [
+        FileActions,
         RevertFileEdits,
         ConfirmFileRevert,
         CancelFileRevert,
@@ -231,8 +243,6 @@ gui_inventory! {
         SaveCopyAndOpen,
         DiscardAndOpen,
         CancelOpen,
-        ApplyName,
-        ApplyMetadata,
         KeepEditingOnClose,
         DiscardLockerChangesOnClose,
         DiscardDraftsOnClose,
@@ -241,31 +251,62 @@ gui_inventory! {
         DiscardToneOnClose,
         SaveBankAndClose,
         DiscardBankOnClose,
-        EditPlayingCopy,
-        BackToPlayingTone,
-        ViewChannelCopy,
-        OpenChannelCopy,
-        SelectFileBank,
-        SelectFileTone,
         ManageEntry,
-        DuplicateEntry,
-        RemoveEntry,
-        MoveEntryUp,
-        MoveEntryDown,
-        SelectStageBlock,
-        ResetEq,
         OpenToneLocker,
         CloseToneLocker,
-        ChooseFileFolder,
-        SelectLockerFile,
+      ];
+      workbench(W::PodxtInspect) => [
+        OpenFileEditor,
+        OpenToneFile,
+        SelectFileBank,
+        SelectFileTone,
         OpenLockerFile,
+        SelectLockerFile,
+      ];
+      workbench(W::PodxtControls) => [
+        SelectStageBlock,
+      ];
+      workbench(W::PodxtNewTone) => [
+        NewTone,
+      ];
+      workbench(W::PodxtNewBank) => [
+        NewBundle,
+      ];
+      workbench(W::PodxtNewCollection) => [
+        NewCollection,
+      ];
+      workbench(W::PodxtEdit) => [
+        ApplyName,
+        ApplyMetadata,
+        ResetEq,
+      ];
+      workbench(W::PodxtCopy) => [
+        SaveCopy,
         CopyLockerFileTone,
         SaveLockerClipboard,
+      ];
+      workbench(W::PodxtExport) => [
+        ExportFileToneList,
+      ];
+      workbench(W::PodxtDuplicate) => [
+        DuplicateEntry,
+      ];
+      workbench(W::PodxtRemove) => [
+        RemoveEntry,
+      ];
+      workbench(W::PodxtMove) => [
+        MoveEntryUp,
+        MoveEntryDown,
+      ];
+      workbench(W::PodxtFiles) => [
+        ChooseFileFolder,
+      ];
+      workbench(W::PodxtBackupList) => [
+        ImportLibraryBackup,
         SelectBackupSlot,
+      ];
+      workbench(W::PodxtBackupExtract) => [
         OpenBackupCopy,
-        ExportDeviceList,
-        SaveDroppedDeviceCopy,
-        DropLockerTone,
       ];
       Split::LiveEdits.pending() => [
         DiscardStagedEditsOnClose,
@@ -342,7 +383,7 @@ gui_inventory! {
       ];
     }
     PodxtFileControl {
-      Split::OfflineFile.pending() => [
+      workbench(W::PodxtEdit) => [
         VolumePedalLevel,
         DelayCrossover,
         DiToModel,
@@ -369,7 +410,7 @@ gui_inventory! {
       ];
     }
     PodxtEditScope {
-      Split::OfflineFile.pending() => [
+      workbench(W::PodxtEdit) => [
         File,
       ];
       Split::LiveEdits.pending() => [
@@ -377,12 +418,16 @@ gui_inventory! {
       ];
     }
     PodxtSelection {
-      Split::OfflineFile.pending() => [
-        StageBlock,
-        BackupSlot,
+      workbench(W::PodxtInspect) => [
         FileBank,
         FileTone,
         LockerFile,
+      ];
+      workbench(W::PodxtBackupList) => [
+        BackupSlot,
+      ];
+      workbench(W::PodxtControls) => [
+        StageBlock,
       ];
       Split::Stores.pending() => [
         StoreBank,
@@ -391,7 +436,7 @@ gui_inventory! {
       ];
     }
     PodxtDropDirection {
-      Split::OfflineFile.pending() => [
+      PODXT_OFFLINE_PENDING => [
         DeviceToFiles,
         FileToFiles,
         FileOutside,
@@ -403,7 +448,7 @@ gui_inventory! {
       ];
     }
     PodxtStageBlock {
-      Split::OfflineFile.pending() => [
+      workbench(W::PodxtControls) => [
         Gate,
         Wah,
         Stomp,
