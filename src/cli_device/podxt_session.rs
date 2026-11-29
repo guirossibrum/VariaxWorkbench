@@ -1,41 +1,110 @@
 use super::podxt_edit::parse_target;
 use crate::{
     pod_preset::{PodBundleLibrary, load_complete_podxt_backup, read_podxt_file},
+    podxt_live_actions::{tapped_bpm, whole_tone_admission},
     podxt_live_drafts::{self, Drafts, LockerDrafts},
-    session_log::{self, Disposition, Endpoint, Operation, PodxtAction, PodxtCommandInput},
+    session_log::{
+        self, Disposition, Endpoint, Operation, PodxtAction, PodxtCommandInput, UiAction,
+    },
 };
-use line6_devices::family::podxt::{BankKind, LiveTarget, Location};
+use line6_devices::family::podxt::{BankKind, LiveTarget, Location, Setting};
 use std::{
     ffi::OsString,
     io::{self, BufRead, BufReader, Write},
     path::Path,
+    time::Duration,
 };
 
 pub const HELP: &str = "One command per line. Use quotes for paths and # for comments.
   stage CONTROL VALUE [CONTROL VALUE ...]
   apply --yes --confirm | apply --cancel
   undo --yes --confirm | undo --cancel
+  enter-edit
+  enter-live --yes | enter-live --cancel
+  recover --yes | recover --cancel
+  end-edit-session --confirm | end-edit-session --cancel
+  control CONTROL VALUE --yes --confirm
+  tap-tempo INTERVAL_MS [--yes --confirm | --cancel]
+  resend-whole-tone VERIFIED_BACKUP --yes --confirm
+  replay-draft VERIFIED_BACKUP --yes --confirm
   locker-stage BUNDLE VERIFIED_BACKUP
   pending
   discard staged|drafts|locker --confirm
   discard locker-slot SLOT --confirm
   quit
-Use device edit --help for control names and values.
+Use device edit --help for control names and values. Control sends in Live mode.
+Tap uses the interval between two taps. In Edit mode it stages tempo locally.
+End edit session clears the snapshot and staged controls and retains channel drafts
+for the pending-work decision. Whole-tone sends accept --cancel by itself.
 Discard drops local work. Undo restores the playing buffer.
 Use Ctrl+C during device activity to stop and allow checked release.";
 
 #[derive(Clone, Copy)]
-pub(super) enum Send {
+pub(super) enum Send<'a> {
     Apply,
     Undo,
+    EnterLive,
+    Recover,
+    Control { target: LiveTarget, tap: bool },
+    WholeTone { backup: &'a str, replay: bool },
 }
 
-impl Send {
-    fn action(self) -> PodxtAction {
-        match self {
+impl Send<'_> {
+    fn action(self) -> Option<PodxtAction> {
+        Some(match self {
             Self::Apply => PodxtAction::ApplyStagedEdits,
             Self::Undo => PodxtAction::UndoLiveEdits,
+            Self::EnterLive => PodxtAction::EnterLive,
+            Self::Recover => PodxtAction::RecoverEditSession,
+            Self::Control { tap: true, .. } => PodxtAction::TapTempo,
+            Self::Control { tap: false, .. } => return None,
+            Self::WholeTone { replay: true, .. } => PodxtAction::ReplaySessionDraft,
+            Self::WholeTone { replay: false, .. } => PodxtAction::ResendWholeTone,
+        })
+    }
+
+    fn record(self, trace: &Operation, disposition: Disposition) {
+        if let Some(action) = self.action() {
+            trace.podxt_command(action, PodxtCommandInput::Cli, disposition);
+        } else if let Self::Control { target, .. } = self {
+            trace.podxt_control(target.control(), UiAction::Button, disposition);
         }
+    }
+
+    pub(super) fn is_read(self) -> bool {
+        matches!(self, Self::EnterLive | Self::Recover)
+    }
+
+    fn admit(self, editor: &Session) -> Result<(), CommandError> {
+        match self {
+            Self::WholeTone { backup, replay } => {
+                if backup.is_empty() || backup.starts_with('-') {
+                    return Err(blocked("Supply a verified backup folder."));
+                }
+                whole_tone_admission(replay).map_err(blocked)?;
+                if replay && !editor.live {
+                    return Err(blocked("Enter Live before replaying a session draft."));
+                }
+            }
+            Self::Apply if editor.targets.is_empty() => {
+                return Err(blocked("Stage at least one control before Apply."));
+            }
+            Self::Control { .. } if !editor.live => {
+                return Err(blocked(
+                    "Enter Live before using control. Use stage in Edit mode.",
+                ));
+            }
+            _ => {}
+        }
+        if !editor.targets.is_empty()
+            && matches!(
+                self,
+                Self::EnterLive | Self::Recover | Self::Undo | Self::WholeTone { .. }
+            )
+        {
+            return Err(blocked("Apply or discard staged edits first."));
+        }
+        Ok(())
     }
 }
 
@@ -44,6 +113,7 @@ pub(super) struct Session {
     pub(super) targets: Vec<LiveTarget>,
     pub(super) drafts: Drafts,
     locker: LockerDrafts,
+    live: bool,
     #[cfg(any(
         test,
         all(feature = "usb", any(target_os = "linux", target_os = "macos"))
@@ -91,7 +161,7 @@ pub fn run(args: &[OsString]) -> Result<(), String> {
         _ => return Err(usage()),
     };
     let _guard = session_log::start(session_log::default_data_root());
-    let mut execute = |session: &mut Session, send, trace: &Operation| {
+    let mut execute = |session: &mut Session, send: Send<'_>, trace: &Operation| {
         #[cfg(all(
             not(test),
             feature = "usb",
@@ -113,7 +183,7 @@ pub fn run(args: &[OsString]) -> Result<(), String> {
         {
             let _ = (session, send, unit, trace);
             Err(blocked(
-                "PODxt Live Apply and Undo require a supported USB build.",
+                "PODxt Live session device commands require a supported USB build.",
             ))
         }
     };
@@ -143,7 +213,7 @@ impl Session {
         mut output: impl Write,
         mut errors: impl Write,
         trace: &Operation,
-        execute: &mut impl FnMut(&mut Self, Send, &Operation) -> Result<String, CommandError>,
+        execute: &mut impl FnMut(&mut Self, Send<'_>, &Operation) -> Result<String, CommandError>,
     ) -> Result<(), String> {
         let mut failed = false;
         for (index, line) in input.lines().enumerate() {
@@ -186,7 +256,7 @@ impl Session {
         &mut self,
         words: &[&str],
         trace: &Operation,
-        execute: impl FnOnce(&mut Self, Send, &Operation) -> Result<String, CommandError>,
+        execute: impl FnOnce(&mut Self, Send<'_>, &Operation) -> Result<String, CommandError>,
     ) -> Result<String, CommandError> {
         match words {
             ["help"] => Ok(HELP.into()),
@@ -199,6 +269,9 @@ impl Session {
                 })
             }
             ["stage", words @ ..] => {
+                if self.live {
+                    return Err(blocked("Enter Edit before staging controls."));
+                }
                 let (pairs, remainder) = words.as_chunks::<2>();
                 if pairs.is_empty() || !remainder.is_empty() {
                     return Err(blocked("Use stage CONTROL VALUE [CONTROL VALUE ...]."));
@@ -222,6 +295,69 @@ impl Session {
             }
             ["apply", flags @ ..] => self.send(Send::Apply, flags, trace, execute),
             ["undo", flags @ ..] => self.send(Send::Undo, flags, trace, execute),
+            ["enter-edit"] => {
+                self.live = false;
+                record(
+                    &trace.child(Endpoint::Podxt),
+                    PodxtAction::EnterEdit,
+                    &Ok(String::new()),
+                );
+                Ok("PODxt session is in Edit mode.".into())
+            }
+            ["enter-live", flags @ ..] => self.send(Send::EnterLive, flags, trace, execute),
+            ["recover", flags @ ..] => self.send(Send::Recover, flags, trace, execute),
+            ["end-edit-session", flags @ ..] => self.end(flags, trace),
+            ["control", control, value, flags @ ..] => {
+                let target = parse_target(control, value).map_err(blocked)?;
+                self.send(Send::Control { target, tap: false }, flags, trace, execute)
+            }
+            ["tap-tempo", "--cancel"] => {
+                let result = Err((Disposition::Cancelled, "PODxt tap cancelled.".into()));
+                record(
+                    &trace.child(Endpoint::Podxt),
+                    PodxtAction::TapTempo,
+                    &result,
+                );
+                result
+            }
+            ["tap-tempo", interval, flags @ ..] => {
+                let bpm = interval
+                    .parse::<u64>()
+                    .ok()
+                    .and_then(|ms| tapped_bpm(Duration::from_millis(ms)))
+                    .ok_or_else(|| blocked("Use a tap interval of 250 to 2000 milliseconds."))?;
+                let target = LiveTarget::Additional(Setting::Tempo, (bpm * 10.0).round() as u16);
+                if self.live {
+                    self.send(Send::Control { target, tap: true }, flags, trace, execute)
+                } else if flags.is_empty() {
+                    podxt_live_drafts::stage_control(&mut self.targets, target);
+                    let result = Ok(format!("Staged tempo at {bpm:.1} BPM."));
+                    record(
+                        &trace.child(Endpoint::Podxt),
+                        PodxtAction::TapTempo,
+                        &result,
+                    );
+                    result
+                } else {
+                    Err(blocked(
+                        "Use tap-tempo INTERVAL_MS to stage tempo in Edit mode.",
+                    ))
+                }
+            }
+            [verb @ ("resend-whole-tone" | "replay-draft"), rest @ ..] => {
+                let replay = *verb == "replay-draft";
+                match rest {
+                    ["--cancel"] => {
+                        self.send(Send::WholeTone { backup: "", replay }, rest, trace, execute)
+                    }
+                    [backup, flags @ ..] => {
+                        self.send(Send::WholeTone { backup, replay }, flags, trace, execute)
+                    }
+                    _ => Err(blocked(
+                        "Supply VERIFIED_BACKUP --yes --confirm or --cancel.",
+                    )),
+                }
+            }
             ["locker-stage", bundle, backup] => {
                 let trace = trace.child(Endpoint::Podxt);
                 let result = self.stage_locker(Path::new(bundle), Path::new(backup));
@@ -323,45 +459,77 @@ impl Session {
         result
     }
 
-    fn send(
-        &mut self,
-        send: Send,
-        flags: &[&str],
-        trace: &Operation,
-        execute: impl FnOnce(&mut Self, Send, &Operation) -> Result<String, CommandError>,
-    ) -> Result<String, CommandError> {
+    fn end(&mut self, flags: &[&str], trace: &Operation) -> Result<String, CommandError> {
         let trace = trace.child(Endpoint::Podxt);
         let result = match flags {
-            ["--cancel"] => Err((Disposition::Cancelled, "PODxt send cancelled.".into())),
-            ["--yes", "--confirm"] | ["--confirm", "--yes"] => {
-                if matches!(send, Send::Apply) && self.targets.is_empty() {
-                    Err(blocked("Stage at least one control before Apply."))
-                } else {
-                    trace.podxt_command(
-                        send.action(),
-                        PodxtCommandInput::Other,
-                        Disposition::Accepted,
-                    );
-                    execute(self, send, &trace)
+            ["--confirm"] => {
+                self.live = false;
+                self.targets.clear();
+                self.drafts.end_attachment();
+                #[cfg(any(
+                    test,
+                    all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+                ))]
+                {
+                    self.playing = None;
                 }
+                Ok("PODxt edit session ended. Retained drafts still count as pending work.".into())
             }
-            _ => Err(blocked("PODxt sends require both --yes and --confirm.")),
+            ["--cancel"] => Err((
+                Disposition::Cancelled,
+                "PODxt end edit session cancelled.".into(),
+            )),
+            _ => Err(blocked("Ending the edit session requires --confirm.")),
+        };
+        record(&trace, PodxtAction::EndEditSession, &result);
+        result
+    }
+
+    fn send(
+        &mut self,
+        send: Send<'_>,
+        flags: &[&str],
+        trace: &Operation,
+        execute: impl FnOnce(&mut Self, Send<'_>, &Operation) -> Result<String, CommandError>,
+    ) -> Result<String, CommandError> {
+        let trace = trace.child(Endpoint::Podxt);
+        let result = if flags == ["--cancel"] {
+            Err((
+                Disposition::Cancelled,
+                "PODxt device operation cancelled.".into(),
+            ))
+        } else if send.is_read() && flags != ["--yes"] {
+            Err(blocked("Reading the PODxt playing tone requires --yes."))
+        } else if !send.is_read()
+            && !matches!(flags, ["--yes", "--confirm"] | ["--confirm", "--yes"])
+        {
+            Err(blocked("PODxt sends require both --yes and --confirm."))
+        } else {
+            send.admit(self).and_then(|()| {
+                send.record(&trace, Disposition::Accepted);
+                let result = execute(self, send, &trace);
+                if result.is_ok() && matches!(send, Send::EnterLive) {
+                    self.live = true;
+                }
+                result
+            })
         };
         if matches!(send, Send::Undo) && matches!(&result, Err((Disposition::Cancelled, _))) {
             trace.podxt_action(PodxtAction::CancelLiveUndo, Disposition::Cancelled);
         }
-        record(&trace, send.action(), &result);
+        send.record(&trace, result_disposition(&result));
+        trace.finished(result.is_ok());
         result
     }
 }
 
 fn record(trace: &Operation, action: PodxtAction, result: &Result<String, CommandError>) {
-    trace.podxt_command(
-        action,
-        PodxtCommandInput::Other,
-        result
-            .as_ref()
-            .map_or_else(|(disposition, _)| *disposition, |_| Disposition::Applied),
-    );
+    trace.podxt_command(action, PodxtCommandInput::Cli, result_disposition(result));
     trace.finished(result.is_ok());
+}
+
+fn result_disposition(result: &Result<String, CommandError>) -> Disposition {
+    result
+        .as_ref()
+        .map_or_else(|(disposition, _)| *disposition, |_| Disposition::Applied)
 }

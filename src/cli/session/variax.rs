@@ -31,6 +31,7 @@ pub(super) const HELP: &str = "Variax commands for the active tab (BANK and SLOT
                                         Apply one edit option from variax edit --help
   variax live-edit [--unit ID] --yes --confirm
   variax live-edit --cancel
+  variax send-edit-buffer [--unit ID] --yes --confirm | --cancel
   variax extract BANK SLOT FILE         Save a model to a new file
   variax replace BANK SLOT FILE --confirm
   variax copy BUFFER
@@ -123,6 +124,16 @@ impl Document for VariaxDocument {
                 return Ok(format!("{}\n", VariaxLiveEdit::usage()));
             }
             return self.live_edit.send(&self.document, options, operation);
+        }
+        if let [command, options @ ..] = args
+            && command == "send-edit-buffer"
+        {
+            if matches!(options, [flag] if flag == "--help" || flag == "-h") {
+                return Ok(format!("{}\n", VariaxLiveEdit::manual_usage()));
+            }
+            return self
+                .live_edit
+                .send_edit_buffer(&self.document, options, operation);
         }
         match args {
             [command, path, options @ ..] if command == "open" => {

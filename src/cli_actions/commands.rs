@@ -103,10 +103,11 @@ command_specs! { WorkbenchCommand {
     DeviceRecallLinked => ["device", "recall", "variax-linked"], "CHANNEL [--unit ID] [--json] [--yes] [--confirm]", "Recall a stored PODxt Live channel and verify its linked Variax model", Device;
     DeviceReadCurrent => ["device", "read-current"], "variax|podxt [--unit ID] [--json] [--yes]", "Read verified Variax settings or the PODxt Live current tone", Device;
     DeviceCheck => ["device", "check"], "[--report] [--save-report FILE]", "Run the guided Device Check with separate consent for each step", Device;
+    DeviceTryCurrentTone => ["device", "try-current-tone"], "[--unit ID] --yes --confirm | --cancel", "Try temporary PODxt Live control changes and verify restoration", Device;
     DeviceBackup => ["device", "backup"], "variax|podxt --output DIRECTORY [--full] [--unit ID] [--json] [--yes]", "Back up a device library into a new folder. Variax changes presets while reading", Device;
     DevicePodxtStage => ["device", "stage"], "podxt CONTROL VALUE --yes --confirm [--unit ID] [--json] | --cancel", "Validate and preview a PODxt Live control against the playing tone", Device;
     DevicePodxtEdit => ["device", "edit"], "podxt CONTROL VALUE --yes --confirm [--unit ID] [--json] | --cancel", "Send one checked PODxt Live working-buffer edit and verify read-back", Device;
-    DevicePodxtSession => ["device", "edit-session"], "podxt [--unit ID] [SCRIPT]", "Stage and apply PODxt Live controls, restore the playing snapshot, or discard local drafts", Device;
+    DevicePodxtSession => ["device", "edit-session"], "podxt [--unit ID] [SCRIPT]", "Stage and apply PODxt Live controls, manage the edit session and replay retained drafts", Device;
     DeviceVariaxWrite => ["device", "write-to-device", "variax"], "DRAFT.vwb BACKUP_DIR --slot BANK SLOT [--slot BANK SLOT]... --yes --confirm [--unit ID] [--json] | --cancel", "Store selected Variax models and verify their full read-back", Device;
     DeviceVariaxReadUnmodified => ["device", "read-unmodified", "variax"], "DRAFT.vwb NEW.vwb --slot BANK SLOT [--slot BANK SLOT]... --yes --confirm [--unit ID] [--json] | --cancel", "Reload saved Variax models into a new library copy", Device;
     DeviceVariaxRevert => ["device", "revert", "variax"], "DRAFT.vwb NEW.vwb --slot BANK SLOT [--slot BANK SLOT]... --yes --confirm [--unit ID] [--json] | --cancel", "Revert selected draft models to the saved guitar models in a new library copy", Device;

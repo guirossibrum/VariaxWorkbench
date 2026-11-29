@@ -782,8 +782,7 @@ channel draft leaves the tone playing. Replace the consent flags
 with `--cancel` to cancel a send or discard. Quit refuses pending work and
 keeps the session open. Ending input with pending work reports a failure.
 
-The first device run awaits the owner. Separate live panel actions remain
-tracked on [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316).
+The first device run awaits the owner.
 
 [#361](https://github.com/guirossibrum/VariaxWorkbench/issues/361) adds a
 confirmed Variax working-buffer update to the shared editor session.
@@ -813,8 +812,70 @@ partway through, check the active guitar model before retrying.
 A verified send leaves the document's pending changes intact. Close and
 Quit still require a save or explicit discard for a dirty draft. The
 shared live-edit switch remains closed pending the first owner test.
-The separate Send Edit Buffer action and stored-preset workflows remain
-tracked under [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316).
+Stored-preset workflows are covered under [Stores](#stores).
+
+#### PODxt session modes, tone recovery and Device Check
+
+[#373](https://github.com/guirossibrum/VariaxWorkbench/issues/373) adds these
+commands to `device edit-session podxt`.
+
+```text
+enter-edit
+tap-tempo 500
+apply --yes --confirm
+enter-live --yes
+control drive 64 --yes --confirm
+tap-tempo 600 --yes --confirm
+recover --yes
+resend-whole-tone VERIFIED_BACKUP --yes --confirm
+replay-draft VERIFIED_BACKUP --yes --confirm
+end-edit-session --confirm
+```
+
+- A session starts in Edit. `tap-tempo` takes the elapsed milliseconds between
+  two taps, from 250 to 2000. Edit stages the resulting tempo for Apply. Live
+  uses the panel's checked controller write for `control` and `tap-tempo`.
+- `enter-live` reads the playing tone first. `enter-edit` changes the local
+  mode. `recover` takes a verified read of the playing buffer on the same
+  attachment and refreshes the session. A different playing channel sets a
+  new Undo snapshot. Apply or discard staged controls before either read.
+  `end-edit-session` clears the snapshot and staged controls, returns to Edit
+  and retains channel drafts for the pending-work decision.
+- Whole-tone resend uses the last verified playing tone. Replay uses a
+  retained draft on the current attachment in Live mode for the already
+  playing channel. Both use the panel's whole-tone transfer, verify a
+  complete library backup against the stored slot before sending and verify
+  the entire playing tone afterward. The #222 whole-tone switch and the
+  separate replay switch are closed. Each send accepts `--cancel` by itself.
+- `UiAction::PodxtEdit` and `podxt/SendControl` use the existing `device edit`
+  and `device edit-session` workflows because both already accept the typed
+  live controls, including model choices. File edits use `podxt edit`.
+- The offline `session` represents close-time amp choice and four-band EQ
+  reset as explicit file edits. Use `podxt edit --choice AMP_MODEL ID` or
+  `podxt edit --reset-eq --confirm` before closing to apply the change. Omit
+  the command to discard the unapplied choice. The terminal applies each
+  edit when issued and has no pending selector dialog. Close still checks
+  for unsaved file edits and accepts the existing Save Copy or discard.
+
+```sh
+variax-workbench device try-current-tone --yes --confirm
+```
+
+Device Check Try uses the desktop's temporary PODxt edits and verifies
+restoration of the affected controls. Use `--unit ID` if multiple PODxt Live units match. A stop
+requested after the operation begins lets restoration and checked release
+finish before returning the result. There is no Program Change or store.
+
+In the shared file-editor `session`, use
+`variax send-edit-buffer [--unit ID] --yes --confirm` to request a full
+working-buffer upload of the selected legacy electric model followed by
+read-back. This manual action uses the same verified backup and rendering
+prerequisites as the live editor. It uses its own closed owner-test switch.
+Use `variax send-edit-buffer --cancel` to cancel before discovery. The draft
+still requires a file save after verification.
+
+POD HD500X `SendControl` is catalogue-only. The current HD500X implementation
+supports offline file editing and has no eligible live control route.
 
 ### Recall
 

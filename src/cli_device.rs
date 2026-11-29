@@ -23,6 +23,7 @@ mod workflow;
 mod check;
 mod podxt_edit;
 mod podxt_session;
+mod try_tone;
 mod variax_sync;
 pub use podxt_edit::print_podxt_edit_help;
 pub use podxt_session::{HELP as PODXT_SESSION_HELP, run as run_podxt_session};
@@ -671,6 +672,12 @@ pub fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), String> {
             | W::DeviceVariaxSync
     ) {
         return variax_sync::run(command, args);
+    }
+    if command == W::DeviceTryCurrentTone {
+        let _guard = crate::session_log::start(crate::session_log::default_data_root());
+        let trace = crate::session_log::Operation::begin(crate::session_log::Endpoint::Workbench);
+        println!("{}", try_tone::run(args, &trace)?);
+        return Ok(());
     }
     let request = if command == WorkbenchCommand::DeviceCheck {
         #[cfg(test)]

@@ -248,7 +248,7 @@ fn execute(
     paths: &[&str],
 ) -> Result<String, String> {
     run(
-        unit,
+        (unit, Mode::Automatic),
         document,
         baseline,
         &Trace::begin(Endpoint::Variax),
@@ -396,4 +396,46 @@ fn partial_upload_cancellation_ends_sysex_and_checks_release() {
         assert_eq!(rig.releases.get(), 3);
         assert!(baseline.is_none());
     }
+}
+
+#[test]
+fn manual_send_uses_full_upload_even_with_a_same_selection_baseline() {
+    let source = Rendering::load(std::path::Path::new("unused-preferences-path")).unwrap();
+    let mut document = fixture();
+    let before = render(document.preset(), &source.models, false).unwrap();
+    document
+        .apply(|preset| preset.rename("Manual send"))
+        .unwrap();
+    let image = render(document.preset(), &source.models, false).unwrap();
+    let mut steps = vec![identity(guitar_reply())];
+    start(&mut steps);
+    steps.extend(upload_packets(&image));
+    finish(&mut steps);
+    readback(&mut steps, &image);
+    let rig = Fake {
+        script: steps.into(),
+        ..Fake::default()
+    };
+    let mut baseline = Some(Baseline {
+        location: inventory(&["8-2.1"]).pop().unwrap().location.unwrap(),
+        slot: document.selection(),
+        model: document.preset().clone(),
+        image: Box::new(before),
+    });
+    run(
+        (None, Mode::Manual),
+        &document,
+        &mut baseline,
+        &Trace::begin(Endpoint::Variax),
+        || Ok(inventory(&["8-2.1"])),
+        &rig,
+        |model, previous| {
+            assert!(previous.is_none());
+            prepare_rendered(&source, model, previous)
+        },
+    )
+    .unwrap();
+    assert_eq!(*baseline.unwrap().image, image);
+    assert!(document.is_dirty());
+    assert_eq!(rig.releases.get(), 3);
 }

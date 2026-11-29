@@ -2,11 +2,13 @@ use crate::{
     document::EditorDocument,
     hardware_gates::VARIAX_LIVE_EDIT_SEND_LOCKED,
     session_log::{Command, Disposition, EditorAction, Operation, WidgetInput},
-    variax_live_buffer::LIVE_EDIT_LOCK_REASON,
+    variax_live_buffer::{
+        LIVE_EDIT_LOCK_REASON, MANUAL_EDIT_BUFFER_SEND_LOCKED, MANUAL_SEND_LOCK_REASON,
+    },
 };
 
-pub(super) const COMMAND: Command = Command::LiveEditUpdate;
 const USAGE: &str = "variax live-edit ([--unit ID] --yes --confirm | --cancel)";
+const MANUAL_USAGE: &str = "variax send-edit-buffer ([--unit ID] --yes --confirm | --cancel)";
 const CONSENT: &str = "Live editing is declined by default. Supply --yes for device access and --confirm to send the selected draft to the working buffer.";
 
 #[derive(Default)]
@@ -15,15 +17,42 @@ pub struct VariaxLiveEdit {
     baseline: Option<super::workflow::variax_live::Baseline>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Mode {
+    Automatic,
+    Manual,
+}
+
+impl Mode {
+    pub(super) fn command(self) -> Command {
+        match self {
+            Self::Automatic => Command::LiveEditUpdate,
+            Self::Manual => Command::SendEditBuffer,
+        }
+    }
+
+    fn admission(self) -> Result<(), String> {
+        match self {
+            Self::Automatic if VARIAX_LIVE_EDIT_SEND_LOCKED => Err(LIVE_EDIT_LOCK_REASON.into()),
+            Self::Manual if MANUAL_EDIT_BUFFER_SEND_LOCKED => Err(MANUAL_SEND_LOCK_REASON.into()),
+            _ => Ok(()),
+        }
+    }
+}
+
 enum Request<'a> {
     Cancel,
     Send { unit: Option<&'a str> },
 }
 
-fn request(options: &[String]) -> Result<Request<'_>, String> {
+fn request(options: &[String], mode: Mode) -> Result<Request<'_>, String> {
     if matches!(options, [flag] if flag == "--cancel") {
         return Ok(Request::Cancel);
     }
+    let usage = match mode {
+        Mode::Automatic => USAGE,
+        Mode::Manual => MANUAL_USAGE,
+    };
     let mut unit = None;
     let mut yes = false;
     let mut confirm = false;
@@ -35,20 +64,18 @@ fn request(options: &[String]) -> Result<Request<'_>, String> {
                     options
                         .next()
                         .filter(|id| !id.is_empty() && !id.starts_with('-'))
-                        .ok_or(USAGE)?,
+                        .ok_or(usage)?,
                 );
             }
             "--yes" if !yes => yes = true,
             "--confirm" if !confirm => confirm = true,
-            _ => return Err(USAGE.into()),
+            _ => return Err(usage.into()),
         }
     }
     if !(yes && confirm) {
         return Err(CONSENT.into());
     }
-    if VARIAX_LIVE_EDIT_SEND_LOCKED {
-        return Err(LIVE_EDIT_LOCK_REASON.into());
-    }
+    mode.admission()?;
     Ok(Request::Send { unit })
 }
 
@@ -57,17 +84,40 @@ impl VariaxLiveEdit {
         USAGE
     }
 
+    pub fn manual_usage() -> &'static str {
+        MANUAL_USAGE
+    }
+
     pub fn send(
         &mut self,
         document: &EditorDocument,
         options: &[String],
         operation: &Operation,
     ) -> Result<String, String> {
-        let request = request(options);
+        self.run(document, options, operation, Mode::Automatic)
+    }
+
+    pub fn send_edit_buffer(
+        &mut self,
+        document: &EditorDocument,
+        options: &[String],
+        operation: &Operation,
+    ) -> Result<String, String> {
+        self.run(document, options, operation, Mode::Manual)
+    }
+
+    fn run(
+        &mut self,
+        document: &EditorDocument,
+        options: &[String],
+        operation: &Operation,
+        mode: Mode,
+    ) -> Result<String, String> {
+        let request = request(options, mode);
         let record = |outcome| {
             operation.variax_editor(
                 EditorAction::Command {
-                    command: COMMAND,
+                    command: mode.command(),
                     input: WidgetInput::Other,
                 },
                 outcome,
@@ -76,7 +126,11 @@ impl VariaxLiveEdit {
         match request {
             Ok(Request::Cancel) => {
                 record(Disposition::Cancelled);
-                Ok("Variax live edit cancelled.\n".into())
+                Ok(match mode {
+                    Mode::Automatic => "Variax live edit cancelled.\n",
+                    Mode::Manual => "Variax Send Edit Buffer cancelled.\n",
+                }
+                .into())
             }
             Err(error) => {
                 record(Disposition::Blocked);
@@ -87,7 +141,7 @@ impl VariaxLiveEdit {
                 #[cfg(all(not(test), feature = "usb", target_os = "linux"))]
                 {
                     super::workflow::variax_live::run_native(
-                        unit,
+                        (unit, mode),
                         document,
                         &mut self.baseline,
                         operation,
@@ -138,5 +192,34 @@ fn live_edit_requires_consent_and_confirmation_and_shares_the_gui_switch() {
         session
             .send(&document, &["--cancel".into()], &trace)
             .is_ok()
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn manual_send_requires_both_flags_and_refuses_its_own_closed_switch() {
+    let mut session = VariaxLiveEdit::default();
+    let document = EditorDocument::from_preset(
+        crate::preset::PresetFile::default_legacy_model().unwrap(),
+        "test.vwm".into(),
+    );
+    let trace = Operation::begin(crate::session_log::Endpoint::Variax);
+    assert_eq!(
+        session
+            .send_edit_buffer(&document, &["--yes".into()], &trace)
+            .unwrap_err(),
+        CONSENT
+    );
+    assert_eq!(
+        session
+            .send_edit_buffer(&document, &["--yes".into(), "--confirm".into()], &trace)
+            .unwrap_err(),
+        MANUAL_SEND_LOCK_REASON
+    );
+    assert!(
+        session
+            .send_edit_buffer(&document, &["--cancel".into()], &trace)
+            .unwrap()
+            .contains("cancelled")
     );
 }

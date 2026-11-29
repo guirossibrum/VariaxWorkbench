@@ -83,6 +83,10 @@ pub(super) fn capability_coverage(profile: ProductProfile, op: Operation) -> Cov
         }
         EnumerateUsb | ReadInstalledUsbComponent | OpenMidi | BindDriver => Split::DeviceReads,
         SendControl if profile == ProductProfile::Variax600 => return workbench(W::Session),
+        SendControl if profile == ProductProfile::PodxtLive => {
+            return workbench(W::DevicePodxtEdit);
+        }
+        SendControl if profile == ProductProfile::PodHd500x => Split::CatalogueOnly,
         SendControl => Split::LiveEdits,
         SwitchBank if profile == ProductProfile::PodxtLive => return workbench(W::DeviceRecall),
         SwitchBank if profile == ProductProfile::Variax600 => {

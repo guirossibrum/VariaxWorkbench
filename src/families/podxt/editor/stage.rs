@@ -1886,8 +1886,10 @@ impl PodxtEditor {
                     let now = Instant::now();
                     let prior = self.stage.tap.replace((scope, now));
                     if let Some((_, prior)) = prior.filter(|(previous, _)| *previous == scope)
-                        && let Some(bits) =
-                            row.bits_from_display(60.0 / now.duration_since(prior).as_secs_f64())
+                        && let Some(bpm) = variax_workbench::podxt_live_actions::tapped_bpm(
+                            now.duration_since(prior),
+                        )
+                        && let Some(bits) = row.bits_from_display(bpm)
                     {
                         let input = diagnostics::click_input(&tap).unwrap_or(PodxtInput::Other);
                         self.edit_stage_value_with_ui(
