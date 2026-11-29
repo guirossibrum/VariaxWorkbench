@@ -336,11 +336,10 @@ fn guitar_and_pod_quit_continuations_cannot_skip_an_unsaved_take() {
     let (context, mut app) = app();
     context.style_mut(|style| style.animation_time = 0.0);
     let dir = tempfile::tempdir().unwrap();
-    let saved = dir.path().join("guitar.vwm");
-    app.dialogs = Box::new(FakeDialogs {
-        save: [Some(saved.clone())].into(),
-        ..Default::default()
-    });
+    let source = dir.path().join("Original.vwm");
+    let saved = dir.path().join("Guitar changed.vwm");
+    std::fs::write(&source, app.variax().document.as_ref().unwrap().as_bytes()).unwrap();
+    app.variax_mut().load(&source);
     app.variax_mut()
         .change(|preset| preset.rename("Guitar changed"));
     let index = app
@@ -355,7 +354,7 @@ fn guitar_and_pod_quit_continuations_cannot_skip_an_unsaved_take() {
     app.request_close(&context);
     assert!(matches!(app.test_pending(), Some(Pending::Quit)));
     click_prompt(&context, &mut app, "save");
-    app.poll_picker(&context);
+    click_prompt(&context, &mut app, "rename");
     assert!(saved.exists());
     assert!(!app.variax().dirty());
     assert!(matches!(app.test_pending(), Some(Pending::QuitPod)));

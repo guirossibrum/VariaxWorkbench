@@ -31,7 +31,10 @@ impl VariaxEditor {
             if self.parked_library.is_some() {
                 self.file_mode_actions(ui, available);
             } else {
-                self.html_export_button(ui, services, available);
+                ui.horizontal(|ui| {
+                    self.html_export_button(ui, services, available);
+                    self.current_patch_actions(ui, available);
+                });
             }
             self.device_edit_controls(ui);
             return;
@@ -100,6 +103,7 @@ impl VariaxEditor {
                             }
                             ui.separator();
                             self.model_transfer_actions(ui);
+                            self.current_patch_actions(ui, enabled);
                         })
                     })
                     .inner;
@@ -154,6 +158,7 @@ impl VariaxEditor {
                 .on_disabled_hover_text(
                     "Save the model first and select a compatible library slot.",
                 );
+            self.current_patch_actions(ui, available);
             let back = ui.add_enabled(available, egui::Button::new("Return to library"));
             #[cfg(test)]
             {

@@ -479,7 +479,7 @@ impl FileBrowser {
         }
     }
 
-    fn browser_mut(&mut self, id: usize) -> Option<&mut browser::Browser> {
+    pub(super) fn browser_mut(&mut self, id: usize) -> Option<&mut browser::Browser> {
         if let Some(browser) = self.browser.as_mut().filter(|browser| browser.id == id) {
             Some(browser)
         } else {
@@ -882,8 +882,11 @@ impl FileBrowser {
                     }
                 }
                 if let Some(log) = copy {
-                    let result = read_file(&path)
-                        .and_then(|bytes| PodTone::parse(bytes).map_err(|error| error.detail()));
+                    let result = read_file(&path).and_then(|bytes| {
+                        PodTone::import_editor_tone(bytes)
+                            .map(|(tone, _)| tone)
+                            .map_err(|error| error.detail())
+                    });
                     log.result(result.is_ok());
                     match result {
                         Ok(tone) => self.clipboard = Some(tone),

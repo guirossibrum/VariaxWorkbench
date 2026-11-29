@@ -1,4 +1,5 @@
 use super::*;
+use variax_workbench::document::{ask_save_write_error, continue_after_failed_named_ask_save};
 
 pub(super) fn decision(
     operation: &Operation,
@@ -32,6 +33,93 @@ pub(super) fn trace_resolution(
 }
 
 impl VariaxDocument {
+    pub(super) fn save_name(
+        &mut self,
+        options: &[String],
+        operation: &Operation,
+    ) -> Result<String, String> {
+        let choice = match options {
+            [flag] if flag == "--rename" => Decision::MatchFilename,
+            [flag, confirm] if flag == "--keep-name" && confirm == "--confirm" => {
+                Decision::KeepFilename
+            }
+            [flag] if flag == "--cancel" => {
+                decision(
+                    operation,
+                    Dialog::MatchFilename,
+                    Decision::Cancel,
+                    Disposition::Cancelled,
+                );
+                return Ok("Save cancelled.\n".into());
+            }
+            _ => {
+                return Err(
+                    "Use variax save-name --rename, --keep-name --confirm or --cancel.".into(),
+                );
+            }
+        };
+        trace_command(operation, Command::Save);
+        decision(
+            operation,
+            Dialog::MatchFilename,
+            choice,
+            Disposition::Accepted,
+        );
+        let result = if matches!(choice, Decision::MatchFilename) {
+            self.document.save_matching_model_name()
+        } else {
+            self.save(None)
+        };
+        operation.variax_editor(
+            EditorAction::CommandResult {
+                command: Command::Save,
+            },
+            outcome(&result),
+        );
+        result.map(|()| "Saved model.\n".into())
+    }
+
+    pub(super) fn current_patch_settings(
+        &mut self,
+        command: &str,
+        options: &[String],
+        operation: &Operation,
+    ) -> Result<String, String> {
+        use CurrentPatchAction::{Copy, CopyToSwap, Paste, PasteSwap, Swap};
+        let (command, action) = match command {
+            "copy-settings" => (Command::CopyCurrentPatch, Copy),
+            "paste-settings" => (Command::PasteCurrentPatch, Paste),
+            "copy-settings-to-swap" => (Command::CopyCurrentPatchToSwap, CopyToSwap),
+            "paste-settings-from-swap" => (Command::PasteCurrentPatchFromSwap, PasteSwap),
+            "swap-settings" => (Command::SwapCurrentPatch, Swap),
+            _ => unreachable!("current patch command"),
+        };
+        let confirmed = if matches!(action, Copy | CopyToSwap) {
+            options.is_empty()
+        } else {
+            matches!(options, [flag] if flag == "--confirm")
+        };
+        if !confirmed {
+            return Err("Use --confirm for paste and swap. Copy takes no options.".into());
+        }
+        trace_command(operation, command);
+        let result = self.current_patch_buffers.apply(&mut self.document, action);
+        let disposition = match result {
+            Ok(true) => Disposition::Applied,
+            Ok(false) => Disposition::NoOp,
+            Err(_) => Disposition::Failed,
+        };
+        operation.variax_editor(EditorAction::CommandResult { command }, disposition);
+        result.map(|applied| {
+            if applied {
+                "Model settings updated.\n"
+            } else {
+                "The buffer is empty.\n"
+            }
+            .into()
+        })
+    }
+
     fn resolve_dirty(
         &mut self,
         resolution: Resolution<'_>,
@@ -42,7 +130,7 @@ impl VariaxDocument {
         }
         let result = match resolution {
             Resolution::Report => Err(
-                "Unsaved Variax edits. Use --cancel, --discard --confirm or --save-as FILE.".into(),
+                "Unsaved Variax edits. Use --cancel, --discard --confirm, --save --confirm or --save-as FILE.".into(),
             ),
             Resolution::Save(path) => self.save(path),
             Resolution::Discard => {
@@ -52,7 +140,17 @@ impl VariaxDocument {
             Resolution::Cancel => unreachable!("caller handles cancellation"),
         };
         trace_resolution(operation, resolution, outcome(&result));
-        result
+        if result.is_err()
+            && matches!(resolution, Resolution::Save(None))
+            && continue_after_failed_named_ask_save()
+        {
+            return Ok(());
+        }
+        if matches!(resolution, Resolution::Save(_)) {
+            result.map_err(|error| ask_save_write_error(&error))
+        } else {
+            result
+        }
     }
 
     pub(super) fn open_in_editor(
@@ -61,7 +159,7 @@ impl VariaxDocument {
         options: &[String],
         operation: &Operation,
     ) -> Result<String, String> {
-        let resolution = file_resolution(options)?;
+        let resolution = Resolution::parse(options)?;
         let command = Command::OpenFile;
         trace_command(operation, command);
         let (result, disposition) = if matches!(resolution, Resolution::Cancel) {
@@ -83,8 +181,8 @@ impl VariaxDocument {
         operation: &Operation,
     ) -> Result<String, String> {
         let path = output_path(path)?;
-        if matches!(resolution, Resolution::Report) {
-            self.resolve_dirty(resolution, operation)?;
+        if self.document.source == path {
+            return Ok("The selected model is already open.\n".into());
         }
         let command = Command::OpenFile;
         operation.variax_editor(
@@ -103,7 +201,12 @@ impl VariaxDocument {
             outcome(&candidate),
         );
         let candidate = candidate?;
-        self.resolve_dirty(resolution, operation)?;
+        if self.document.banks().is_none()
+            || candidate.banks().is_some()
+            || !matches!(resolution, Resolution::Report)
+        {
+            self.resolve_dirty(resolution, operation)?;
+        }
         self.adopt(candidate);
         Ok(format!("Opened {path:?} in the active tab.\n"))
     }

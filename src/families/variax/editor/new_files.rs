@@ -851,10 +851,9 @@ mod tests {
         choose_file(&ctx, &mut app, COMMAND);
         assert!(app.has_prompt());
         click_prompt(&ctx, &mut app, "save");
-        assert!(app.has_prompt());
+        assert!(!app.has_prompt());
         assert!(!inside_copy.exists());
         assert!(!output.exists());
-        click_prompt(&ctx, &mut app, "cancel");
         assert_eq!(app.variax().document.as_ref().unwrap().as_bytes(), edited);
 
         choose_file(&ctx, &mut app, COMMAND);

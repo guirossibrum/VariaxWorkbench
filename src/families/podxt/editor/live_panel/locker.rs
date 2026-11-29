@@ -86,7 +86,11 @@ fn link_warning(snapshot: &Snapshot, slot: Location) -> Option<String> {
 
 impl Locker {
     pub(super) fn dirty(&self) -> bool {
-        !self.staging.slots.is_empty()
+        self.modified_count() != 0
+    }
+
+    pub(super) fn modified_count(&self) -> usize {
+        self.staging.slots.len()
     }
 
     pub(super) fn busy(&self) -> bool {

@@ -668,13 +668,15 @@ impl Browser {
         confirm: Confirm,
         log: CommandLog,
     ) -> bool {
+        let close_text =
+            variax_workbench::document::bundle_close_message(self.library.is_collection());
         let (text, yes) = match confirm {
             Confirm::Delete => ("Delete the selected items?", "Delete"),
             Confirm::Unlock => (
                 "Convert this bundle to a collection? A collection cannot be sent as a device bundle.",
                 "Convert",
             ),
-            Confirm::Close => ("Save changes to this library before closing?", "Save"),
+            Confirm::Close => (close_text.as_str(), "Yes"),
         };
         let modal = egui::Modal::new(egui::Id::new((
             "podxt-library-confirm",
@@ -682,11 +684,14 @@ impl Browser {
             self.id,
         )))
         .show(ctx, |ui| {
+            if matches!(confirm, Confirm::Close) {
+                ui.heading("Are you sure?");
+            }
             ui.label(text);
             ui.horizontal(|ui| {
                 let yes = diagnostics::click_input(&ui.button(yes)).is_some();
                 let discard = matches!(confirm, Confirm::Close)
-                    && diagnostics::click_input(&ui.button("Discard")).is_some();
+                    && diagnostics::click_input(&ui.button("No")).is_some();
                 let cancel = diagnostics::click_input(&ui.button("Cancel")).is_some();
                 (yes, discard, cancel)
             })
@@ -729,12 +734,30 @@ impl Browser {
     }
 
     pub(in super::super) fn save(
-        &self,
+        &mut self,
         ctx: &egui::Context,
         services: &mut EditorServices<'_>,
         log: CommandLog,
         close: bool,
     ) {
+        if close && let Some(path) = self.source.as_deref() {
+            let result = pod_preset::save_open_podxt_bundle(&mut self.library, path);
+            match result {
+                Ok(()) => {
+                    log.result(true);
+                    self.saved_and_closed = true;
+                }
+                Err(error) => {
+                    log.result(false);
+                    self.status = variax_workbench::document::ask_save_write_error(&error.detail());
+                    if services.close_discards.is_some() {
+                        services.close_save(Disposition::Failed);
+                        services.close = crate::editor::tabs::CloseResult::Cancelled;
+                    }
+                }
+            }
+            return;
+        }
         let library = self.library.clone();
         let id = self.id;
         let ext = if library.is_collection() {
@@ -756,15 +779,20 @@ impl Browser {
                 name,
                 extension: ext.into(),
             },
-            move |editor, path, _, log| {
+            move |editor, path, services, log| {
                 if let Some(browser) = editor.locker.files.browser_mut(id) {
                     let result = library.save_copy(&path);
-                    if browser.report(result, log.clone()).is_some()
-                        && browser.library.as_bytes() == library.as_bytes()
-                    {
-                        browser.source = Some(path);
-                        browser.library.note_saved();
-                        browser.saved_and_closed = close;
+                    if browser.report(result, log.clone()).is_some() {
+                        if browser.library.as_bytes() == library.as_bytes() {
+                            browser.source = Some(path);
+                            browser.library.note_saved();
+                            browser.saved_and_closed = close;
+                        }
+                    } else if close {
+                        browser.status =
+                            variax_workbench::document::ask_save_write_error(&browser.status);
+                        services.close_save(Disposition::Failed);
+                        services.close = crate::editor::tabs::CloseResult::Cancelled;
                     }
                 }
             },

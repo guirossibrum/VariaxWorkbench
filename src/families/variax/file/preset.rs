@@ -324,6 +324,54 @@ impl PresetFile {
         })
     }
 
+    pub(super) fn copy_model_data_from(&mut self, source: &Self) -> Result<(), String> {
+        if !self.is_legacy_electric() || !source.is_legacy_electric() {
+            return Err("Copy settings between Variax 300/600 or 500/700 models.".into());
+        }
+        fn patch(bytes: &[u8]) -> Result<Chunk, String> {
+            chunks(bytes, 12..bytes.len())?
+                .into_iter()
+                .find(|chunk| container(bytes, chunk, b"PATC"))
+                .ok_or_else(|| "Missing PATC container.".into())
+        }
+        fn chunk_span(chunk: &Chunk) -> std::ops::Range<usize> {
+            chunk.data.start - 8..chunk.data.end + (chunk.data.len() & 1)
+        }
+        let from = patch(&source.bytes)?;
+        let to = patch(&self.bytes)?;
+        let mut models = Vec::new();
+        for chunk in chunks(&source.bytes, from.data.start + 4..from.data.end)? {
+            if container(&source.bytes, &chunk, b"MODL") {
+                models.extend_from_slice(&source.bytes[chunk_span(&chunk)]);
+            }
+        }
+        let mut payload = b"PATC".to_vec();
+        let mut inserted = false;
+        for chunk in chunks(&self.bytes, to.data.start + 4..to.data.end)? {
+            if container(&self.bytes, &chunk, b"MODL") {
+                if !inserted {
+                    payload.extend_from_slice(&models);
+                    inserted = true;
+                }
+            } else {
+                payload.extend_from_slice(&self.bytes[chunk_span(&chunk)]);
+            }
+        }
+        if !inserted {
+            payload.extend_from_slice(&models);
+        }
+        let length = u32::try_from(payload.len()).map_err(|_| "Too much model data.")?;
+        let mut replacement = to.id.to_vec();
+        replacement.extend_from_slice(&length.to_be_bytes());
+        replacement.extend(payload);
+        let mut bytes = self.bytes.clone();
+        bytes.splice(chunk_span(&to), replacement);
+        let form_length = u32::try_from(bytes.len() - 8).map_err(|_| "Too much preset data.")?;
+        bytes[4..8].copy_from_slice(&form_length.to_be_bytes());
+        *self = Self::parse(bytes)?;
+        Ok(())
+    }
+
     pub fn as_bytes(&self) -> &[u8] {
         &self.bytes
     }

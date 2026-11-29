@@ -44,3 +44,15 @@ fn podxt_new_tone_controller_projection_records_remaining_differences() {
     // Track the two observed default differences until the PODxt path is aligned.
     assert_eq!(differences, [(40, 64, 0), (101, 0, 127)]);
 }
+
+#[test]
+#[ignore = "requires the local original Line 6 Edit default PODxt file"]
+fn podxt_editor_import_retags_the_original_default_tone() {
+    let path = PathBuf::from(std::env::var_os("PODXT_ORIGINAL_DEFAULT_TONE").unwrap());
+    let original = fs::read(&path).unwrap();
+    let (tone, retagged) = PodTone::import_editor_tone(original.clone()).unwrap();
+    assert!(retagged);
+    assert_eq!(tone.device_id(), 0x0003_000a);
+    assert_eq!(tone.name(), "Default Tone");
+    assert_eq!(fs::read(path).unwrap(), original);
+}

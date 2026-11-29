@@ -1,4 +1,9 @@
 use super::*;
+use variax_workbench::document::{
+    CurrentPatchAction, CurrentPatchBuffers, ask_save_message, ask_save_write_error,
+    bundle_close_message, continue_after_failed_named_ask_save, patch_filename,
+    unsynced_quit_message,
+};
 use variax_workbench::variax_models::{ModelArt, load_catalog};
 
 mod body_scene;
@@ -132,6 +137,9 @@ pub(super) struct VariaxEditor {
     pub(super) document: Option<EditorDocument>,
     source_path: Option<PathBuf>,
     opening_file: bool,
+    opened_candidate: Option<EditorDocument>,
+    current_patch_buffers: CurrentPatchBuffers,
+    save_name_prompt: Option<(bool, diagnostics::Operation)>,
     parked_library: Option<ParkedLibrary>,
     library_origin: Option<LibraryOrigin>,
     #[cfg(feature = "usb")]
@@ -251,6 +259,9 @@ impl VariaxEditor {
             document: None,
             source_path: None,
             opening_file: false,
+            opened_candidate: None,
+            current_patch_buffers: CurrentPatchBuffers::default(),
+            save_name_prompt: None,
             parked_library: None,
             library_origin: None,
             #[cfg(feature = "usb")]
@@ -356,6 +367,7 @@ impl VariaxEditor {
         self.load_picked_file(path);
     }
 
+    #[cfg(test)]
     fn load_picked_file(&mut self, path: &Path) -> Disposition {
         if self.is_reading() {
             return Disposition::Blocked;
@@ -374,6 +386,15 @@ impl VariaxEditor {
     }
 
     fn adopt_opened_document(&mut self, document: EditorDocument, path: Option<&Path>) {
+        self.adopt_opened_document_with_library(document, path, false);
+    }
+
+    fn adopt_opened_document_with_library(
+        &mut self,
+        document: EditorDocument,
+        path: Option<&Path>,
+        keep_library_edits: bool,
+    ) {
         self.park_browser_editor();
         let parked_library = if document.banks().is_none() {
             if self
@@ -382,7 +403,7 @@ impl VariaxEditor {
                 .is_some_and(|current| current.banks().is_some())
             {
                 self.document.take().map(|mut library| {
-                    if library.is_dirty() {
+                    if library.is_dirty() && !keep_library_edits {
                         library.discard_changes();
                     }
                     ParkedLibrary {
@@ -631,11 +652,44 @@ impl VariaxEditor {
             diagnostics::command_result(Command::OpenFile, Disposition::Blocked);
             return;
         }
-        if self.dirty() {
-            self.pend(GuitarPending::Open(OpenDestination::File));
-        } else {
-            self.choose_open_file(ctx, services);
+        self.choose_open_file(ctx, services);
+    }
+
+    fn accept_open_candidate(&mut self, path: &Path) -> Disposition {
+        if self.source_path.as_deref() == Some(path) {
+            return Disposition::NoOp;
         }
+        match EditorDocument::open(path) {
+            Ok(document)
+                if self.ask_save_needed() || (self.dirty() && document.banks().is_some()) =>
+            {
+                self.opened_candidate = Some(document);
+                self.pend(GuitarPending::Open(OpenDestination::File));
+                Disposition::Queued
+            }
+            Ok(document) => {
+                self.open_candidate(document);
+                Disposition::Applied
+            }
+            Err(error) => {
+                self.error = Some(error);
+                Disposition::Failed
+            }
+        }
+    }
+
+    fn open_candidate(&mut self, document: EditorDocument) {
+        let path = document.source.clone();
+        self.adopt_opened_document_with_library(document, Some(&path), true);
+        self.status = format!("Opened {}", path.display());
+    }
+
+    fn ask_save_needed(&self) -> bool {
+        self.dirty()
+            && self
+                .document
+                .as_ref()
+                .is_some_and(|doc| doc.banks().is_none())
     }
 
     fn choose_open_file(&mut self, ctx: &egui::Context, services: &mut EditorServices<'_>) {
@@ -656,7 +710,7 @@ impl VariaxEditor {
                 let Some(path) = path else {
                     return Disposition::Cancelled;
                 };
-                editor.load_picked_file(&path)
+                editor.accept_open_candidate(&path)
             },
         ) {
             self.opening_file = true;
@@ -677,14 +731,12 @@ impl VariaxEditor {
             diagnostics::command_result(Command::SaveAs, Disposition::Blocked);
             return;
         };
-        let stem = model_filename_stem(
-            document
-                .selected_preset()
-                .map_or("New Collection", PresetFile::name),
-        );
+        let name = document
+            .selected_preset()
+            .map_or("New Collection", PresetFile::name);
         let extension = document.extension();
         let request = PickRequest::SaveWorkbenchFile {
-            name: format!("{stem} - edited.{extension}"),
+            name: patch_filename(name, extension),
             extension: extension.into(),
         };
         let continuation_ctx = ctx.clone();
@@ -702,9 +754,14 @@ impl VariaxEditor {
                         && (!closing || editor.current_editor_pending_changes().is_empty())
                     {
                         editor.continue_pending(&continuation_ctx, services);
+                    } else if !saved && continue_after_save {
+                        editor.abort_failed_ask_save(services);
                     }
                     diagnostics::applied_or_failed(saved)
                 } else {
+                    if continue_after_save {
+                        editor.cancel_pending(services);
+                    }
                     Disposition::Cancelled
                 };
                 if closing {
@@ -763,25 +820,68 @@ impl VariaxEditor {
             diagnostics::command_result(Command::Save, Disposition::Blocked);
             return;
         }
-        let Some(path) = self.source_path.as_ref() else {
+        if self.source_path.is_none() {
             self.save_dialog(ctx, services, continue_after_save);
             return;
-        };
+        }
+        if self
+            .document
+            .as_ref()
+            .and_then(EditorDocument::matching_model_path)
+            .is_some()
+        {
+            self.save_name_prompt = Some((continue_after_save, diagnostics::begin()));
+            return;
+        }
+        self.finish_named_save(ctx, services, false, continue_after_save);
+    }
+
+    fn finish_named_save(
+        &mut self,
+        ctx: &egui::Context,
+        services: &mut EditorServices<'_>,
+        match_name: bool,
+        continue_after_save: bool,
+    ) {
         let Some(document) = &mut self.document else {
-            diagnostics::command_result(Command::Save, Disposition::Blocked);
             return;
         };
-        if let Err(error) = document.save_open_file(path) {
-            self.error = Some(error);
-            diagnostics::command_result(Command::Save, Disposition::Failed);
-            return;
+        let result = if match_name {
+            document.save_matching_model_name()
+        } else {
+            document.save_open_file(&document.source.clone())
+        };
+        let saved = result.is_ok();
+        diagnostics::command_result(Command::Save, diagnostics::applied_or_failed(saved));
+        match result {
+            Ok(()) => {
+                let path = document.source.clone();
+                self.status = format!("Saved {}", path.display());
+                self.source_path = Some(path);
+                self.error = None;
+            }
+            Err(error) => self.error = Some(error),
         }
-        self.error = None;
-        self.status = format!("Saved {}", path.display());
-        diagnostics::command_result(Command::Save, Disposition::Applied);
+        let closing = matches!(self.pending, Some(GuitarPending::Quit));
+        if closing {
+            services.close_save(diagnostics::applied_or_failed(saved));
+        }
         if continue_after_save {
-            self.continue_pending(ctx, services);
+            if saved || continue_after_failed_named_ask_save() {
+                if !closing || !FamilyTab::dirty(self) {
+                    self.continue_pending(ctx, services);
+                }
+            } else {
+                self.abort_failed_ask_save(services);
+            }
         }
+    }
+
+    fn abort_failed_ask_save(&mut self, services: &mut EditorServices<'_>) {
+        if let Some(error) = &mut self.error {
+            *error = ask_save_write_error(error);
+        }
+        self.cancel_pending(services);
     }
 
     fn return_to_library(&mut self) {
@@ -849,6 +949,7 @@ impl VariaxEditor {
             return true;
         }
         self.pending.is_some()
+            || self.save_name_prompt.is_some()
             || self.tuning_dialog.is_some()
             || self.slot_replacement.is_some()
             || self.slot_transfer.is_some()
@@ -1569,6 +1670,228 @@ impl VariaxEditor {
         ui.advance_cursor_after_rect(workspace);
     }
 
+    fn unsynced_close_count(&self) -> usize {
+        #[cfg(feature = "usb")]
+        {
+            let count = |document: &EditorDocument| {
+                document
+                    .banks()
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                    .map(|(bank, entry)| {
+                        (0..entry.presets().len())
+                            .filter(|&slot| document.slot_is_unsent(bank, slot))
+                            .count()
+                    })
+                    .sum::<usize>()
+            };
+            let active = self
+                .document
+                .as_ref()
+                .filter(|_| self.has_current_guitar_library())
+                .map_or(0, count);
+            let parked = self.parked_library.as_ref().filter(|library| {
+                library
+                    .origin
+                    .as_ref()
+                    .is_some_and(|origin| origin.belongs_to(self.connected_library_attachment()))
+            });
+            active + parked.map_or(0, |library| count(&library.document))
+        }
+        #[cfg(not(feature = "usb"))]
+        {
+            0
+        }
+    }
+
+    fn parked_offline_bundle_dirty(&self) -> bool {
+        self.parked_library.as_ref().is_some_and(|library| {
+            if !library.document.is_dirty() {
+                return false;
+            }
+            #[cfg(feature = "usb")]
+            if library
+                .origin
+                .as_ref()
+                .is_some_and(|origin| origin.belongs_to(self.connected_library_attachment()))
+            {
+                return false;
+            }
+            true
+        })
+    }
+
+    fn guitar_parked_close(&mut self, services: &mut EditorServices<'_>, ui: &mut egui::Ui) {
+        let collection = self
+            .parked_library
+            .as_ref()
+            .and_then(|library| library.document.bundle())
+            .is_some_and(|bundle| !bundle.fixed);
+        ui.label(bundle_close_message(collection));
+        ui.horizontal(|ui| {
+            for (label, key, choice) in [
+                ("Yes", "save", Decision::Save),
+                ("No", "discard", Decision::Discard),
+                ("Cancel", "cancel", Decision::Cancel),
+            ] {
+                let response = ui.button(label);
+                #[cfg(test)]
+                services.prompt_buttons.insert(key, response.rect);
+                #[cfg(not(test))]
+                let _ = key;
+                if diagnostics::decision(&response, Dialog::UnsavedChanges, choice) {
+                    match choice {
+                        Decision::Save => self.save_parked_library(ui.ctx(), services),
+                        Decision::Discard => self.continue_pending(ui.ctx(), services),
+                        Decision::Cancel => self.cancel_pending(services),
+                        _ => unreachable!("Bundle close choice"),
+                    }
+                }
+            }
+        });
+    }
+
+    fn save_parked_library(&mut self, ctx: &egui::Context, services: &mut EditorServices<'_>) {
+        let Some(library) = self.parked_library.as_mut() else {
+            return;
+        };
+        if let Some(path) = library.path.as_ref() {
+            let result = library.document.save_open_file(path);
+            self.finish_parked_library_save(ctx, services, result);
+            return;
+        }
+        let extension = library.document.extension();
+        let continuation = ctx.clone();
+        diagnostics::request_picker(
+            services,
+            ctx,
+            PickRequest::SaveWorkbenchFile {
+                name: format!("Variax Library.{extension}"),
+                extension: extension.into(),
+            },
+            Command::SaveAs,
+            move |editor, path, services| {
+                let Some(path) = path else {
+                    editor.cancel_pending(services);
+                    return Disposition::Cancelled;
+                };
+                let result = editor
+                    .parked_library
+                    .as_mut()
+                    .ok_or("The library is closed.".to_owned())
+                    .and_then(|library| {
+                        library.document.save_as(&path)?;
+                        library.path = Some(library.document.source.clone());
+                        Ok(())
+                    });
+                let saved = result.is_ok();
+                editor.finish_parked_library_save(&continuation, services, result);
+                diagnostics::applied_or_failed(saved)
+            },
+        );
+    }
+
+    fn finish_parked_library_save(
+        &mut self,
+        ctx: &egui::Context,
+        services: &mut EditorServices<'_>,
+        result: Result<(), String>,
+    ) {
+        services.close_save(diagnostics::applied_or_failed(result.is_ok()));
+        match result {
+            Ok(()) => self.continue_pending(ctx, services),
+            Err(error) => {
+                self.error = Some(error);
+                self.abort_failed_ask_save(services);
+            }
+        }
+    }
+
+    fn guitar_unsynced_close(&mut self, services: &mut EditorServices<'_>, ui: &mut egui::Ui) {
+        ui.label(unsynced_quit_message(
+            "Variax Workbench",
+            "Model",
+            self.unsynced_close_count(),
+        ));
+        ui.horizontal(|ui| {
+            for (label, key, choice) in [
+                ("Cancel", "cancel", Decision::Cancel),
+                ("Exit", "discard", Decision::Discard),
+            ] {
+                let response = ui.button(label);
+                #[cfg(test)]
+                services.prompt_buttons.insert(key, response.rect);
+                #[cfg(not(test))]
+                let _ = key;
+                if diagnostics::decision(&response, Dialog::UnsavedChanges, choice) {
+                    if matches!(choice, Decision::Cancel) {
+                        self.cancel_pending(services);
+                    } else {
+                        if services.close_discards.is_some() {
+                            services.defer_discard::<Self>(
+                                egui::Id::new("variax-device-changes"),
+                                |_| {},
+                            );
+                        }
+                        if !self.parked_offline_bundle_dirty() {
+                            services.close = CloseResult::Ready;
+                            self.pending = None;
+                            self.pending_trace = None;
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    fn current_patch_actions(&mut self, ui: &mut egui::Ui, available: bool) {
+        use CurrentPatchAction::{Copy, CopyToSwap, Paste, PasteSwap, Swap};
+        let menu = ui.add_enabled_ui(available, |ui| {
+            ui.menu_button("Model settings", |ui| {
+                for (label, command, action) in [
+                    ("Copy All Settings", Command::CopyCurrentPatch, Copy),
+                    ("Paste All Settings", Command::PasteCurrentPatch, Paste),
+                    (
+                        "Copy to Swap Buffer",
+                        Command::CopyCurrentPatchToSwap,
+                        CopyToSwap,
+                    ),
+                    (
+                        "Paste Swap Buffer",
+                        Command::PasteCurrentPatchFromSwap,
+                        PasteSwap,
+                    ),
+                    ("Swap with Swap Buffer", Command::SwapCurrentPatch, Swap),
+                ] {
+                    let response = ui.button(label);
+                    if let Some(trace) = diagnostics::command_button(&response, command) {
+                        Self::with_operation(&trace, || {
+                            let result = self
+                                .document
+                                .as_mut()
+                                .ok_or_else(|| "Select a Variax model first.".to_owned())
+                                .and_then(|document| {
+                                    self.current_patch_buffers.apply(document, action)
+                                });
+                            let outcome = match result {
+                                Ok(true) => Disposition::Applied,
+                                Ok(false) => Disposition::NoOp,
+                                Err(error) => {
+                                    self.error = Some(error);
+                                    Disposition::Failed
+                                }
+                            };
+                            diagnostics::command_result(command, outcome);
+                        });
+                        ui.close();
+                    }
+                }
+            })
+        });
+        diagnostics::button(&menu.inner.response, Command::OpenCurrentPatchMenu);
+    }
+
     fn device_edit_controls(&mut self, ui: &mut egui::Ui) {
         #[cfg(feature = "usb")]
         if self.connection_status.is_some() {
@@ -1586,6 +1909,12 @@ impl VariaxEditor {
         services: &mut EditorServices<'_>,
         ctx: &egui::Context,
     ) {
+        if let Some((continuing, trace)) = self.save_name_prompt.clone() {
+            Self::with_operation(&trace, || {
+                self.show_save_name_prompt(services, ctx, continuing);
+            });
+            return;
+        }
         if self.pending.is_some() || self.new_file.is_some() {
             let trace = self
                 .pending_trace
@@ -1595,8 +1924,65 @@ impl VariaxEditor {
         }
     }
 
+    fn show_save_name_prompt(
+        &mut self,
+        services: &mut EditorServices<'_>,
+        ctx: &egui::Context,
+        continuing: bool,
+    ) {
+        egui::Window::new("Rename?")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .show(ctx, |ui| {
+                self.save_name_controls(ui, services, ctx, continuing);
+            });
+    }
+
+    fn save_name_controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        services: &mut EditorServices<'_>,
+        ctx: &egui::Context,
+        continuing: bool,
+    ) {
+        ui.label("Would you like to rename this file to match the Model name?");
+        ui.horizontal(|ui| {
+            for (label, key, decision, save) in [
+                ("Rename", "rename", Decision::MatchFilename, Some(true)),
+                (
+                    "Keep name",
+                    "keep-name",
+                    Decision::KeepFilename,
+                    Some(false),
+                ),
+                ("Cancel", "cancel-name", Decision::Cancel, None),
+            ] {
+                let response = ui.button(label);
+                #[cfg(test)]
+                services.prompt_buttons.insert(key, response.rect);
+                #[cfg(not(test))]
+                let _ = key;
+                if diagnostics::decision(&response, Dialog::MatchFilename, decision) {
+                    self.save_name_prompt = None;
+                    match save {
+                        Some(match_name) => {
+                            self.finish_named_save(ctx, services, match_name, continuing)
+                        }
+                        None => {
+                            diagnostics::command_result(Command::Save, Disposition::Cancelled);
+                            if continuing {
+                                self.cancel_pending(services);
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    }
+
     fn unsaved_dialog(&mut self, services: &mut EditorServices<'_>, ctx: &egui::Context) {
-        egui::Window::new("Unsaved changes")
+        egui::Window::new("Save Changes?")
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
@@ -1609,79 +1995,50 @@ impl VariaxEditor {
         ctx: &egui::Context,
         ui: &mut egui::Ui,
     ) {
-        let save_open =
-            matches!(self.pending, Some(GuitarPending::Open(_))) && self.source_path.is_some();
         let closing = matches!(self.pending, Some(GuitarPending::Quit));
+        let saving_patch = closing
+            || matches!(self.pending, Some(GuitarPending::Open(_)))
+            || self
+                .new_file
+                .as_ref()
+                .is_some_and(|new| matches!(new.command(), Command::NewModel));
+        let save_open = saving_patch && self.source_path.is_some();
         let mut discard = false;
         let mut save = false;
         let mut cancel = false;
-        if !closing {
-            ui.label("Save or discard your changes before continuing.");
+        if closing && let Some(bundle) = self.document.as_ref().and_then(EditorDocument::bundle) {
+            ui.label(bundle_close_message(!bundle.fixed));
+        } else {
+            let filename = self.source_path.as_deref().and_then(Path::file_name);
+            ui.label(ask_save_message(filename, "Model"));
         }
         if let Some(error) = &self.error {
             ui.label(error);
         }
+        let choices = [
+            ("Yes", "save", Decision::Save),
+            ("No", "discard", Decision::Discard),
+            ("Cancel", "cancel", Decision::Cancel),
+        ];
         ui.horizontal(|ui| {
-            let response = ui.button(if save_open {
-                "Save and continue"
-            } else {
-                "Save As and continue…"
-            });
-            #[cfg(test)]
-            services.prompt_buttons.insert("save", response.rect);
-            if diagnostics::decision(&response, Dialog::UnsavedChanges, Decision::Save) {
-                save = true;
-            }
-            if save_open {
-                let save_as = ui.button("Save As…");
+            for (label, key, decision) in choices {
+                let response = ui.button(label);
                 #[cfg(test)]
-                services.prompt_buttons.insert("save-as", save_as.rect);
-                if diagnostics::decision(&save_as, Dialog::UnsavedChanges, Decision::SaveAs) {
-                    self.save_dialog(ctx, services, true);
+                services.prompt_buttons.insert(key, response.rect);
+                #[cfg(not(test))]
+                let _ = key;
+                if diagnostics::decision(&response, Dialog::UnsavedChanges, decision) {
+                    match decision {
+                        Decision::Save => save = true,
+                        Decision::Discard => discard = true,
+                        Decision::Cancel => cancel = true,
+                        _ => unreachable!("AskSave choice"),
+                    }
                 }
-            }
-            let response = ui.button("Keep editing");
-            #[cfg(test)]
-            services.prompt_buttons.insert("cancel", response.rect);
-            if diagnostics::decision(&response, Dialog::UnsavedChanges, Decision::Cancel) {
-                cancel = true;
-            }
-            let response = ui.button("Discard changes");
-            #[cfg(test)]
-            services.prompt_buttons.insert("discard", response.rect);
-            if diagnostics::decision(&response, Dialog::UnsavedChanges, Decision::Discard) {
-                discard = true;
             }
         });
         if cancel {
-            if matches!(
-                self.pending,
-                Some(GuitarPending::Open(OpenDestination::Browser))
-            ) {
-                self.cancel_browser_load();
-            }
-            #[cfg(feature = "usb")]
-            if matches!(
-                self.pending,
-                Some(GuitarPending::Open(OpenDestination::EditBuffer))
-            ) {
-                self.cancel_get_edit_buffer();
-            }
-            if matches!(self.pending, Some(GuitarPending::Quit)) {
-                services.close = CloseResult::Cancelled;
-            }
-            if let Some(command) = self
-                .new_file
-                .as_ref()
-                .map(NewFile::command)
-                .or_else(|| self.pending.as_ref().and_then(GuitarPending::command))
-            {
-                diagnostics::command_result(command, Disposition::Cancelled);
-            }
-            self.pending = None;
-            self.pending_trace = None;
-            self.new_file = None;
-            self.library_import = None;
+            self.cancel_pending(services);
         }
         if save {
             if save_open {
@@ -1693,9 +2050,46 @@ impl VariaxEditor {
         if discard {
             if closing && services.close_discards.is_some() {
                 services.defer_discard::<Self>(egui::Id::new("variax-tab"), |_| {});
+                if self.ask_save_needed()
+                    && (self.unsynced_close_count() > 0 || self.parked_offline_bundle_dirty())
+                {
+                    return;
+                }
             }
             self.continue_pending(ctx, services);
         }
+    }
+
+    fn cancel_pending(&mut self, services: &mut EditorServices<'_>) {
+        if matches!(
+            self.pending,
+            Some(GuitarPending::Open(OpenDestination::Browser))
+        ) {
+            self.cancel_browser_load();
+        }
+        #[cfg(feature = "usb")]
+        if matches!(
+            self.pending,
+            Some(GuitarPending::Open(OpenDestination::EditBuffer))
+        ) {
+            self.cancel_get_edit_buffer();
+        }
+        if matches!(self.pending, Some(GuitarPending::Quit)) {
+            services.close = CloseResult::Cancelled;
+        }
+        if let Some(command) = self
+            .new_file
+            .as_ref()
+            .map(NewFile::command)
+            .or_else(|| self.pending.as_ref().and_then(GuitarPending::command))
+        {
+            diagnostics::command_result(command, Disposition::Cancelled);
+        }
+        self.pending = None;
+        self.pending_trace = None;
+        self.new_file = None;
+        self.library_import = None;
+        self.opened_candidate = None;
     }
 
     fn continue_pending(&mut self, ctx: &egui::Context, services: &mut EditorServices<'_>) {
@@ -1703,14 +2097,17 @@ impl VariaxEditor {
         Self::with_operation(&trace, || self.resume_pending(ctx, services));
     }
 
-    fn resume_pending(&mut self, ctx: &egui::Context, services: &mut EditorServices<'_>) {
+    fn resume_pending(&mut self, _ctx: &egui::Context, services: &mut EditorServices<'_>) {
         if self.new_file.is_some() {
             self.create_pending_file();
             return;
         }
         match self.pending.take() {
             Some(GuitarPending::Open(OpenDestination::File)) => {
-                self.choose_open_file(ctx, services)
+                if let Some(document) = self.opened_candidate.take() {
+                    self.open_candidate(document);
+                    diagnostics::command_result(Command::OpenFile, Disposition::Applied);
+                }
             }
             Some(GuitarPending::Open(OpenDestination::Library)) => self.return_to_library(),
             Some(GuitarPending::Open(OpenDestination::Browser)) => self.continue_browser_load(),
@@ -1823,6 +2220,22 @@ impl FamilyTab for VariaxEditor {
         }
         summary
     }
+    fn close_prompt_title(&self, services: &EditorServices<'_>) -> &'static str {
+        if self.save_name_prompt.is_some() {
+            "Rename?"
+        } else if (self.unsynced_close_count() > 0 || self.parked_offline_bundle_dirty())
+            && (!self.ask_save_needed() || services.discard_approved(egui::Id::new("variax-tab")))
+            || self
+                .document
+                .as_ref()
+                .is_some_and(|doc| doc.bundle().is_some())
+        {
+            "Are you sure?"
+        } else {
+            "Save Changes?"
+        }
+    }
+
     fn close_prompt(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>) {
         if self.browser_quit_prompt(ui, services) {
             return;
@@ -1839,7 +2252,23 @@ impl FamilyTab for VariaxEditor {
             .clone()
             .unwrap_or_else(diagnostics::begin);
         let ctx = ui.ctx().clone();
-        Self::with_operation(&trace, || self.unsaved_controls(services, &ctx, ui));
+        Self::with_operation(&trace, || {
+            if let Some((continuing, _)) = self.save_name_prompt.as_ref() {
+                self.save_name_controls(ui, services, &ctx, *continuing);
+            } else if self.ask_save_needed()
+                && !services.discard_approved(egui::Id::new("variax-tab"))
+            {
+                self.unsaved_controls(services, &ctx, ui);
+            } else if self.unsynced_close_count() > 0
+                && !services.discard_approved(egui::Id::new("variax-device-changes"))
+            {
+                self.guitar_unsynced_close(services, ui);
+            } else if self.parked_offline_bundle_dirty() {
+                self.guitar_parked_close(services, ui);
+            } else {
+                self.unsaved_controls(services, &ctx, ui);
+            }
+        });
     }
     #[cfg(feature = "usb")]
     fn begin_close(&mut self) {

@@ -591,7 +591,7 @@ fn podxt_replace_and_close_require_decisions_and_keep_drafts_on_failed_save() {
         r#"new podxt tone replacement.l6t Replacement
 new podxt tone original.l6t Original
 podxt edit --name 'Private POD draft'
-podxt open missing.l6t
+podxt open replacement.l6t
 podxt open missing.l6t --cancel
 podxt open missing.l6t --discard --confirm
 podxt locker .
@@ -1121,4 +1121,57 @@ fn podxt_presentation_uses_verified_captures_for_read_only_views() {
     captured_podxt(&other, false);
     let result = run(&["live-diagnostics", other.path("capture").to_str().unwrap()]);
     assert!(failure(&result).contains("absent from the verified manifest"));
+}
+
+#[test]
+fn podxt_compatible_import_protects_the_source_and_named_save_publishes_after_the_choice() {
+    use variax_workbench::pod_preset::PodTone;
+
+    let fixture = Fixture::new();
+    let original = PodTone::new_podxt_tone("Original").unwrap();
+    let mut legacy = original.as_bytes().to_vec();
+    let target = legacy
+        .windows(4)
+        .position(|window| window == 0x0003_000au32.to_be_bytes())
+        .unwrap();
+    legacy[target..target + 4].copy_from_slice(&0x0003_0002u32.to_be_bytes());
+    fs::write(fixture.path("legacy.l6t"), &legacy).unwrap();
+
+    let output = fixture.script(
+        "open podxt legacy.l6t\n\
+         podxt edit --name Imported\n\
+         save --confirm\n\
+         save-as imported.l6t\n\
+         podxt edit --name Renamed\n\
+         podxt save-tone --cancel\n\
+         podxt save-tone --rename\n\
+         podxt edit --name 'Kept name'\n\
+         podxt save-tone --keep-name --confirm\n\
+         quit\n",
+    );
+    assert!(failure(&output).contains("no eligible tone source"));
+    assert_eq!(fs::read(fixture.path("legacy.l6t")).unwrap(), legacy);
+    let imported = PodTone::parse(fs::read(fixture.path("imported.l6t")).unwrap()).unwrap();
+    assert_eq!(imported.name(), "Imported");
+    assert_eq!(imported.device_id(), 0x0003_000a);
+    let renamed = PodTone::parse(fs::read(fixture.path("Renamed.l6t")).unwrap()).unwrap();
+    assert_eq!(renamed.name(), "Kept name");
+}
+
+#[test]
+fn podxt_bundle_close_yes_saves_the_opened_bundle_file() {
+    let fixture = Fixture::new();
+    let output = fixture.script(
+        "new podxt bank library.l6b\n\
+         podxt edit --entry 1:2 --name 'Bundle Update'\n\
+         close --save --confirm\n\
+         quit\n",
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let file = pod_bank(&fixture.path("library.l6b"));
+    assert_eq!(file.tone(0, 1).unwrap().name(), "Bundle Update");
 }

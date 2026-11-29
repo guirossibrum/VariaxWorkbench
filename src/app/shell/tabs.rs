@@ -243,6 +243,9 @@ pub(super) trait FamilyTab: std::any::Any {
     fn dirty(&self) -> bool {
         !self.pending_changes().is_empty()
     }
+    fn close_prompt_title(&self, _services: &EditorServices<'_>) -> &'static str {
+        "Unsaved changes"
+    }
     /// Supply resolution controls inside the common unsaved-changes window.
     fn close_prompt(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>);
     /// Stop background work after the user has approved closing.

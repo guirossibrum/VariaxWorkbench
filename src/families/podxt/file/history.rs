@@ -10,6 +10,7 @@ use super::{PodControl, PodModelChange, PodTone, PodToneSettings, ToneError};
 #[derive(Default)]
 pub struct PodxtToneHistory {
     histories: BTreeMap<usize, ToneHistory>,
+    clipboard: Option<SwapSettings>,
     pub swap_buffer: Option<Arc<SwapSettings>>,
     pub unknown: BTreeMap<usize, BTreeSet<u32>>,
 }
@@ -74,6 +75,12 @@ impl ToneHistory {
             stack.remove(0);
         }
     }
+}
+
+#[derive(Clone, Copy)]
+pub enum PodxtSettingsBuffer {
+    Clipboard,
+    Swap,
 }
 
 impl PodxtToneHistory {
@@ -152,6 +159,46 @@ impl PodxtToneHistory {
             unknown: self.unknown.get(&index).cloned().unwrap_or_default(),
             swap,
         }
+    }
+
+    pub fn copy_settings(&mut self, index: usize, tone: &PodTone, buffer: PodxtSettingsBuffer) {
+        let settings = SwapSettings {
+            settings: tone.settings(),
+            unknown: self.unknown.get(&index).cloned().unwrap_or_default(),
+        };
+        match buffer {
+            PodxtSettingsBuffer::Clipboard => self.clipboard = Some(settings),
+            PodxtSettingsBuffer::Swap => self.swap_buffer = Some(Arc::new(settings)),
+        }
+    }
+
+    pub fn paste_settings(
+        &mut self,
+        index: usize,
+        tone: &PodTone,
+        buffer: PodxtSettingsBuffer,
+        replace: impl FnOnce(Vec<u8>) -> Result<(), ToneError>,
+    ) -> Result<bool, ToneError> {
+        let source = match buffer {
+            PodxtSettingsBuffer::Clipboard => self.clipboard.as_ref(),
+            PodxtSettingsBuffer::Swap => self.swap_buffer.as_deref(),
+        };
+        let Some(source) = source else {
+            return Ok(false);
+        };
+        let candidate = tone.with_settings(&source.settings)?;
+        let unknown = source.unknown.clone();
+        if candidate.as_bytes() == tone.as_bytes()
+            && self
+                .unknown
+                .get(&index)
+                .map_or_else(|| unknown.is_empty(), |prior| *prior == unknown)
+        {
+            return Ok(false);
+        }
+        replace(candidate.into_bytes())?;
+        self.record_edit(index, tone, unknown, None);
+        Ok(true)
     }
 
     pub fn swap(

@@ -185,6 +185,19 @@ fn read_parameters(
 
 impl PodTone {
     pub fn parse(bytes: Vec<u8>) -> Result<Self, ToneError> {
+        Self::parse_with_target(bytes, false).map(|(tone, _)| tone)
+    }
+
+    /// Import one tone using the original editor's data-compatible targets.
+    /// A retagged tone needs a new destination to keep the source intact.
+    pub fn import_editor_tone(bytes: Vec<u8>) -> Result<(Self, bool), ToneError> {
+        Self::parse_with_target(bytes, true)
+    }
+
+    fn parse_with_target(
+        mut bytes: Vec<u8>,
+        allow_compatible: bool,
+    ) -> Result<(Self, bool), ToneError> {
         if bytes.len() as u64 > TONE_BYTES_CEILING {
             return Err(ToneError::format(
                 "tone file exceeds the 1 MiB offline librarian ceiling",
@@ -214,9 +227,18 @@ impl PodTone {
                 "unsupported PINF version; the shared layout uses version word 1",
             ));
         }
-        let device_id = preset::word(&bytes, start + 4);
-        if device_id != PODXT_LIVE_TONE_ID {
-            return Err(ToneError::WrongTarget { device_id });
+        let source_target = preset::word(&bytes, start + 4);
+        let retagged = source_target != PODXT_LIVE_TONE_ID;
+        if retagged {
+            // L6ToneCompatibilityFilter.IsDataCompatible groups these with PODxt Live.
+            if !allow_compatible
+                || !matches!(source_target, 0x0003_0002 | 0x0003_0005 | 0x0008_0001)
+            {
+                return Err(ToneError::WrongTarget {
+                    device_id: source_target,
+                });
+            }
+            bytes[start + 4..start + 8].copy_from_slice(&PODXT_LIVE_TONE_ID.to_be_bytes());
         }
         let name_offset = start + 8;
         let name = utf16_name(&bytes[name_offset..name_offset + 64])?;
@@ -277,21 +299,24 @@ impl PodTone {
             parameter_value_offsets.push(offsets);
             opaque_parameter_id_hints.push(id_hints);
         }
-        Ok(Self {
-            bytes,
-            name_offset,
-            name,
-            device_id,
-            device_version,
-            pinf_data_len: info.data.len(),
-            container,
-            models,
-            model_minfo_ranges,
-            patch_children: patch.data.start + 4..patch.data.end,
-            model_chunk_ranges,
-            parameter_value_offsets,
-            opaque_parameter_id_hints,
-        })
+        Ok((
+            Self {
+                bytes,
+                name_offset,
+                name,
+                device_id: PODXT_LIVE_TONE_ID,
+                device_version,
+                pinf_data_len: info.data.len(),
+                container,
+                models,
+                model_minfo_ranges,
+                patch_children: patch.data.start + 4..patch.data.end,
+                model_chunk_ranges,
+                parameter_value_offsets,
+                opaque_parameter_id_hints,
+            },
+            retagged,
+        ))
     }
 
     pub fn settings(&self) -> PodToneSettings {

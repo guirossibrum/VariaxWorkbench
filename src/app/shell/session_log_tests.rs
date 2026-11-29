@@ -782,9 +782,8 @@ fn deferred_variax_open_keeps_the_shell_operation_when_its_picker_is_discarded()
     });
     frame(&mut app, &ctx, vec![]);
     shortcut(&mut app, &ctx, egui::Key::O, egui::Modifiers::COMMAND);
-    assert!(!app.picker.is_open());
-    click_prompt(&ctx, &mut app, "discard");
     assert!(app.picker.is_open());
+    assert!(!app.has_prompt());
     app.tabs.close(tab);
     frame(&mut app, &ctx, vec![]);
     assert!(app.picker.is_open(), "the native picker keeps its slot");
@@ -796,9 +795,12 @@ fn deferred_variax_open_keeps_the_shell_operation_when_its_picker_is_discarded()
     drop(guard);
     let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
     let shell = shell_records(&text);
-    assert_eq!(shell.len(), 1, "{text}");
+    assert_eq!(shell.len(), 2, "{text}");
     assert_eq!(shell[0]["action"]["id"], "open_in_editor");
-    assert_eq!(shell[0]["disposition"], "accepted");
+    assert_eq!(shell[0]["disposition"], "queued");
+    assert_eq!(shell[1]["action"]["id"], "open_in_editor");
+    assert_eq!(shell[1]["disposition"], "cancelled");
+    assert_eq!(shell[0]["operation"], shell[1]["operation"]);
     let family: Vec<_> = text
         .lines()
         .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())

@@ -79,6 +79,35 @@ impl PodxtEditor {
         Ok(result)
     }
 
+    pub(super) fn apply_file_tone_settings(
+        &mut self,
+        buffer: pod_preset::PodxtSettingsBuffer,
+        paste: bool,
+    ) -> Disposition {
+        let Some(index) = self.pod_selected else {
+            return Disposition::Blocked;
+        };
+        if !paste {
+            let Some(tone) = self.pod_library.tone(index) else {
+                return Disposition::Blocked;
+            };
+            self.parameter_panel
+                .history
+                .copy_settings(index, tone, buffer);
+            return Disposition::Applied;
+        }
+        match self.with_tone_history(index, |history, tone, replace| {
+            history.paste_settings(index, tone, buffer, replace)
+        }) {
+            Ok(true) => Disposition::Applied,
+            Ok(false) => Disposition::NoOp,
+            Err(error) => {
+                self.pod_message = error.detail();
+                Disposition::Failed
+            }
+        }
+    }
+
     pub(super) fn swap_tone_settings(&mut self) -> Disposition {
         let Some(index) = self
             .pod_selected

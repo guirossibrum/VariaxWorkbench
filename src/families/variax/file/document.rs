@@ -3,10 +3,10 @@ use crate::{
     bundle::{Bank, BundleFile},
     preset::PresetFile,
 };
+#[cfg(test)]
+use std::fs;
 use std::{
     collections::BTreeSet,
-    fs,
-    io::{Read, Write},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -500,7 +500,7 @@ impl EditorDocument {
         &mut self,
         change: impl FnOnce(&mut PresetFile) -> Result<(), String>,
     ) -> Result<(), String> {
-        self.apply_preset_change(change).map(|_| ())
+        self.apply_preset_change(change, false).map(|_| ())
     }
 
     #[cfg(feature = "gui")]
@@ -508,18 +508,24 @@ impl EditorDocument {
         &mut self,
         change: impl FnOnce(&mut PresetFile) -> Result<(), String>,
     ) -> Result<bool, String> {
-        self.apply_preset_change(change)
+        self.apply_preset_change(change, false)
     }
 
     fn apply_preset_change(
         &mut self,
         change: impl FnOnce(&mut PresetFile) -> Result<(), String>,
+        mark_position: bool,
     ) -> Result<bool, String> {
         let mut next = self.state.clone();
         let preset = next.preset.as_mut().ok_or("No model is selected.")?;
         change(preset)?;
-        if preset.as_bytes() != self.preset().as_bytes() {
-            if let Some(bundle) = &mut next.bundle {
+        let changed = preset.as_bytes() != self.preset().as_bytes();
+        let marked = mark_position
+            && self
+                .selection()
+                .is_some_and(|position| next.pasted_positions.insert(position));
+        if changed || marked {
+            if changed && let Some(bundle) = &mut next.bundle {
                 bundle.file = Arc::new(
                     bundle
                         .file
@@ -567,40 +573,30 @@ impl EditorDocument {
         Ok(())
     }
 
+    /// A matching-name Save publishes a new file beside the eligible source.
+    pub fn save_matching_model_name(&mut self) -> Result<(), String> {
+        let path = self
+            .matching_model_path()
+            .ok_or("The model and filename already match.")?;
+        self.replaceable_source(&self.source)?;
+        self.save_as(&path)
+    }
+
+    pub fn matching_model_path(&self) -> Option<PathBuf> {
+        let model = self.selected_preset().filter(|_| self.bundle().is_none())?;
+        matching_patch_path(&self.source, model.name(), self.extension())
+    }
+
     pub fn save_open_file(&mut self, path: &Path) -> Result<(), String> {
         let path = self.replaceable_source(path)?;
-        let permissions = fs::metadata(&path)
-            .map_err(|e| e.to_string())?
-            .permissions();
-        let parent = path.parent().expect("canonical file has a parent");
-        let mut temporary = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-        temporary
-            .write_all(self.as_bytes())
-            .map_err(|e| e.to_string())?;
-        temporary
-            .as_file()
-            .set_permissions(permissions)
-            .map_err(|e| e.to_string())?;
-        temporary.as_file().sync_all().map_err(|e| e.to_string())?;
-        // Compare just before publishing so an external edit is normally caught.
-        let saved = self.saved.bytes();
-        let mut current = Vec::new();
-        fs::File::open(&path)
-            .and_then(|file| file.take(saved.len() as u64 + 1).read_to_end(&mut current))
-            .map_err(|e| e.to_string())?;
-        if current != saved {
-            return Err("The original changed on disk. Use Save As to keep your edits.".into());
-        }
-        temporary
-            .persist(&path)
-            .map_err(|e| format!("{}: {}", path.display(), e.error))?;
+        crate::shared::file::replace_editor_file(&path, self.saved.bytes(), self.as_bytes())?;
         self.end_gesture();
         self.mark_saved();
         Ok(())
     }
 
     fn replaceable_source(&self, path: &Path) -> Result<PathBuf, String> {
-        let protected = "Save can only replace an opened or created Workbench file outside backups, logs, captures, vendor archives and firmware. Use Save As.";
+        let protected = crate::shared::file::PROTECTED_EDITOR_SAVE;
         if self.source != path
             || !path
                 .extension()
@@ -608,33 +604,7 @@ impl EditorDocument {
         {
             return Err(protected.into());
         }
-        let metadata = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
-        if !metadata.is_file() || metadata.permissions().readonly() {
-            return Err(protected.into());
-        }
-        let canonical = path.canonicalize().map_err(|e| e.to_string())?;
-        if [path, canonical.as_path()].into_iter().any(|location| {
-            location.ancestors().skip(1).any(|directory| {
-                directory.join("MANIFEST.sha256").exists()
-                    || directory.file_name().is_some_and(|name| {
-                        matches!(
-                            name.to_ascii_lowercase().to_str(),
-                            Some(
-                                "backup"
-                                    | "backups"
-                                    | "logs"
-                                    | "capture"
-                                    | "captures"
-                                    | "vendor"
-                                    | "firmware"
-                            )
-                        )
-                    })
-            })
-        }) {
-            return Err(protected.into());
-        }
-        Ok(canonical)
+        crate::shared::file::editor_save_target(path)
     }
 
     fn mark_saved(&mut self) {
@@ -654,6 +624,106 @@ impl EditorDocument {
             self.redo.clear();
         }
     }
+}
+
+#[derive(Clone, Copy)]
+pub enum CurrentPatchAction {
+    Copy,
+    Paste,
+    CopyToSwap,
+    PasteSwap,
+    Swap,
+}
+
+#[derive(Default)]
+pub struct CurrentPatchBuffers {
+    clipboard: Option<PresetFile>,
+    swap: Option<PresetFile>,
+}
+
+impl CurrentPatchBuffers {
+    pub fn apply(
+        &mut self,
+        document: &mut EditorDocument,
+        action: CurrentPatchAction,
+    ) -> Result<bool, String> {
+        use CurrentPatchAction::{Copy, CopyToSwap, Paste, PasteSwap, Swap};
+        let current = document
+            .selected_preset()
+            .ok_or("Select a Variax model first.")?;
+        if !current.is_legacy_electric() {
+            return Err("Select a Variax 300/600 or 500/700 model.".into());
+        }
+        let previous = matches!(action, Copy | CopyToSwap | Swap).then(|| current.clone());
+        let source = match action {
+            Paste => self.clipboard.as_ref(),
+            PasteSwap | Swap => self.swap.as_ref(),
+            Copy | CopyToSwap => None,
+        };
+        if let Some(source) = source {
+            document.apply_preset_change(|preset| preset.copy_model_data_from(source), true)?;
+        }
+        let applied = source.is_some() || previous.is_some();
+        match action {
+            Copy => self.clipboard = previous,
+            CopyToSwap | Swap => self.swap = previous,
+            Paste | PasteSwap => {}
+        }
+        Ok(applied)
+    }
+}
+
+pub fn ask_save_message(filename: Option<&std::ffi::OsStr>, patch: &str) -> String {
+    match filename {
+        Some(name) => format!(
+            "You have made changes to the file {}. Do you want to save your changes?",
+            name.to_string_lossy()
+        ),
+        None => format!("You have made changes to this {patch}. Do you want to save it to disk?"),
+    }
+}
+
+pub fn unsynced_quit_message(application: &str, patch: &str, count: usize) -> String {
+    format!(
+        "Are you sure you want to exit {application}?\nThere are {count} modified {patch}s.\nThe changes you have made to these {patch}s will be lost if you exit."
+    )
+}
+
+pub fn bundle_close_message(collection: bool) -> String {
+    let kind = if collection { "collection" } else { "bundle" };
+    format!("You have made changes to this {kind}. Do you want to save it?")
+}
+
+pub fn ask_save_write_error(error: &str) -> String {
+    format!("Your changes were not saved. {error}")
+}
+
+/// The #401 owner decision aborts AskSave transitions when a named-file write fails.
+pub fn continue_after_failed_named_ask_save() -> bool {
+    false
+}
+
+pub fn patch_filename(name: &str, extension: &str) -> String {
+    let stem: String = name
+        .chars()
+        .map(|character| {
+            if character.is_alphanumeric() || matches!(character, ' ' | '-') {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let stem = stem.trim();
+    let stem = if stem.is_empty() { "Untitled" } else { stem };
+    format!("{stem}.{extension}")
+}
+
+pub fn matching_patch_path(source: &Path, name: &str, extension: &str) -> Option<PathBuf> {
+    let filename = patch_filename(name, extension);
+    let current_stem = source.file_stem()?;
+    (current_stem != name && source.file_name()? != filename.as_str())
+        .then(|| source.with_file_name(filename))
 }
 
 /// Workbench's offline open limit for Variax models, banks and collections.

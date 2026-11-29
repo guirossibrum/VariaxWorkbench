@@ -391,7 +391,11 @@ impl Workbench {
             let summaries = self.close_summaries();
             let mut discards = std::mem::take(&mut self.close_discards);
             let prior_discards = discards.len();
-            let result = egui::Window::new("Unsaved changes")
+            let mut title = "Unsaved changes";
+            self.with_tab_prompt(id, Some(&mut discards), |entry, services| {
+                title = entry.editor.close_prompt_title(services);
+            });
+            let result = egui::Window::new(title)
                 .id(egui::Id::new("workbench-close-warning"))
                 .collapsible(false)
                 .resizable(false)

@@ -96,7 +96,8 @@ src/families/podxt/editor/mod.rs PodxtEditor::pod_button_enabled clicked
 src/families/podxt/editor/mod.rs PodxtEditor::pod_button_response Button::new
 src/families/podxt/editor/mod.rs PodxtEditor::pod_eq_reset_quit_dialog button*3
 src/families/podxt/editor/mod.rs PodxtEditor::pod_pedalboard Button::new*2 clicked*2 pod_button*2 pod_button_enabled*6
-src/families/podxt/editor/mod.rs PodxtEditor::pod_quit_dialog button*12 click_input
+src/families/podxt/editor/mod.rs PodxtEditor::pod_quit_dialog button*9
+src/families/podxt/editor/mod.rs PodxtEditor::pod_tone_close_dialog button*3 click_input
 src/families/podxt/editor/mod.rs PodxtEditor::pod_window clicked collapsing menu_button pod_button*5 pod_button_enabled*3 selectable_label
 src/families/podxt/editor/mod.rs PodxtEditor::practice_tone_menu ComboBox::from_id_salt selectable_label
 src/families/podxt/editor/mod.rs PodxtEditor::show_new_documents Button::new button*2 clicked
@@ -108,8 +109,10 @@ src/families/podxt/editor/stage.rs PodxtEditor::direct_tempo_input TextEdit::sin
 src/families/podxt/editor/stage.rs PodxtEditor::show_stage pod_button
 src/families/podxt/editor/stage.rs PodxtEditor::stage_amp collapsing
 src/families/podxt/editor/stage.rs PodxtEditor::stage_chain click_input
+src/families/podxt/editor/stage.rs PodxtEditor::stage_clipboard button menu_button
 src/families/podxt/editor/stage.rs PodxtEditor::stage_control drag_stopped*2 dragged field:changed*3
 src/families/podxt/editor/stage.rs PodxtEditor::stage_document_prompt button*3 click_input*3
+src/families/podxt/editor/stage.rs PodxtEditor::stage_filename_controls button click_input
 src/families/podxt/editor/stage.rs PodxtEditor::stage_header TextEdit::singleline button*2 changed click_input key_pressed
 src/families/podxt/editor/stage.rs PodxtEditor::stage_library Button::new Button::selectable click_input menu_button
 src/families/podxt/editor/stage.rs PodxtEditor::stage_settings changed*2 checkbox*2 collapsing menu_button
@@ -162,6 +165,9 @@ src/families/variax/editor/librarian/browsers/ui.rs model_load_buttons button
 src/families/variax/editor/librarian/browsers/ui.rs show_library_window close_requested
 src/families/variax/editor/live_edit.rs VariaxEditor::edit_buffer_actions Button::new*2 button_input*2
 src/families/variax/editor/live_edit.rs VariaxEditor::live_edit_toggle Checkbox::new changed
+src/families/variax/editor/mod.rs VariaxEditor::guitar_parked_close button
+src/families/variax/editor/mod.rs VariaxEditor::guitar_unsynced_close button
+src/families/variax/editor/mod.rs VariaxEditor::current_patch_actions button menu_button
 src/families/variax/editor/mod.rs VariaxEditor::actions clicked menu_button
 src/families/variax/editor/mod.rs VariaxEditor::apply_numeric_control drag_started drag_stopped
 src/families/variax/editor/mod.rs VariaxEditor::boolean_control Checkbox::new changed
@@ -173,7 +179,8 @@ src/families/variax/editor/mod.rs VariaxEditor::guitar_workspace button*3
 src/families/variax/editor/mod.rs VariaxEditor::model_control ComboBox::from_id_salt button_input selectable_value
 src/families/variax/editor/mod.rs VariaxEditor::pickup_column button_input
 src/families/variax/editor/mod.rs VariaxEditor::taper_control ComboBox::from_id_salt button_input selectable_value
-src/families/variax/editor/mod.rs VariaxEditor::unsaved_controls button*4
+src/families/variax/editor/mod.rs VariaxEditor::save_name_controls button
+src/families/variax/editor/mod.rs VariaxEditor::unsaved_controls button
 src/families/variax/editor/new_files.rs VariaxEditor::empty_collection Button::new
 src/families/variax/editor/new_files.rs VariaxEditor::new_file_menu button*2 menu_button
 src/families/variax/editor/new_files.rs VariaxEditor::new_model_collision_prompt button*2
