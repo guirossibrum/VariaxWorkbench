@@ -243,6 +243,7 @@ fn sidebar_recall_falls_back_to_owned_link_after_passive_yield() {
 }
 
 type Requests = Vec<(PodxtRequest, Vec<u8>)>;
+type HeldSend = (mpsc::Sender<()>, mpsc::Receiver<Result<(), String>>);
 
 struct RetainedWire<'a> {
     link: FakeLink<'a>,
@@ -250,7 +251,7 @@ struct RetainedWire<'a> {
     notifications: mpsc::Receiver<Vec<u8>>,
     overrun: Arc<AtomicBool>,
     wire_writes: Arc<std::sync::atomic::AtomicUsize>,
-    acknowledge: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
+    acknowledge: Option<HeldSend>,
     mac_interrupt_ingress: bool,
 }
 
@@ -269,16 +270,18 @@ impl Link for RetainedWire<'_> {
     }
 
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
-        // Hold the first post-selection Edited response while inspecting the UI.
-        if self.link.writes.get() == 129 + 5
+        // Hold the first Program Change before it is sent.
+        let outcome = if self.link.writes.get() == 129
             && let Some((reached, resume)) = self.acknowledge.take()
         {
             reached.send(()).unwrap();
-            resume.recv_timeout(WAIT).unwrap();
-        }
+            resume.recv_timeout(WAIT).unwrap()
+        } else {
+            Ok(())
+        };
         self.link.write(bytes)?;
         self.wire_writes.fetch_add(1, Ordering::Release);
-        Ok(())
+        outcome
     }
 
     fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
@@ -339,18 +342,14 @@ struct RetainedReceiver {
 }
 
 impl RetainedReceiver {
-    fn start(
-        panel: &LivePanel,
-        script: Requests,
-        acknowledge: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
-    ) -> Self {
+    fn start(panel: &LivePanel, script: Requests, acknowledge: Option<HeldSend>) -> Self {
         Self::start_with_idle(panel, script, acknowledge, || Ok(false))
     }
 
     fn start_with_idle(
         panel: &LivePanel,
         script: Requests,
-        acknowledge: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
+        acknowledge: Option<HeldSend>,
         idle: impl FnMut() -> Result<bool, String> + Send + 'static,
     ) -> Self {
         Self::start_worker(
@@ -364,7 +363,7 @@ impl RetainedReceiver {
     fn start_worker(
         panel: &LivePanel,
         script: Requests,
-        acknowledge: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
+        acknowledge: Option<HeldSend>,
         fixture: ReceiverFixture,
     ) -> Self {
         let endpoint = panel.device.clone().unwrap();
@@ -526,8 +525,11 @@ fn linux_sidebar_uses_one_receiver_from_startup_bank_through_clean_round_trip() 
     let (mut app, _, steps) = recall_startup(&ctx, &saved_a);
     let log = EditorLog::attach(&ctx, &mut app);
     let mut script = startup_library(&saved_a, &saved_b);
-    script.extend(cached_recall::fast_requests(a, b));
-    script.extend(cached_recall::fast_requests(b, a));
+    script.push((
+        PodxtRequest::Program(b),
+        vec![0xc0, b.index() as u8, 0xb0, 7, 100],
+    ));
+    script.extend(cached_recall::fast_requests(a));
     let (reached, wait) = mpsc::channel();
     let (resume, acknowledge) = mpsc::channel();
     let receiver = RetainedReceiver::start(&app.podxt().live, script, Some((reached, acknowledge)));
@@ -536,14 +538,16 @@ fn linux_sidebar_uses_one_receiver_from_startup_bank_through_clean_round_trip() 
 
     click_text(&ctx, &mut app, "2B  Saved 2B");
     wait.recv_timeout(WAIT).unwrap();
-    let visible = rendered(
-        &ctx,
-        &mut app,
-        &["Playing · 2A", "Select channel…", "Cancel selection"],
-    );
-    assert!(!visible.contains("Reading model settings"), "{visible}");
+    let visible = rendered(&ctx, &mut app, &["Playing · 2A"]);
+    for label in [
+        "Cancel selection",
+        "Select channel…",
+        "Reading model settings",
+    ] {
+        assert!(!visible.contains(label), "{visible}");
+    }
     assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&saved_a));
-    resume.send(()).unwrap();
+    resume.send(Ok(())).unwrap();
     finish_action(&ctx, &mut app, &steps);
     assert_eq!(app.podxt().live.playing_channel(), Some(b));
     assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&saved_b));
@@ -559,7 +563,7 @@ fn linux_sidebar_uses_one_receiver_from_startup_bank_through_clean_round_trip() 
         Err(mpsc::TryRecvError::Empty)
     ));
     receiver.finish();
-    rendered(&ctx, &mut app, &["Last verified tone · resync required"]);
+    rendered(&ctx, &mut app, &["Playing tone · resync required"]);
 
     let rows = log.read(&["Saved 2A", "Saved 2B"]);
     let bank = position(&rows, |row| {
@@ -603,24 +607,26 @@ fn linux_sidebar_uses_one_receiver_from_startup_bank_through_clean_round_trip() 
     for target in [a, b] {
         let operation = operation_for(&rows, target);
         assert_eq!(operation.iter().filter(|row| program_sent(row)).count(), 1);
-        assert_eq!(
-            operation
-                .iter()
-                .filter(|row| row["observation"]["request"] == "PodxtGlobalRead"
-                    && row["observation"]["outcome"] == "Reply"
-                    && row["observation"]["stage"] == "WaitForReply"
-                    && row["observation"]["reply_kind"] == "PodxtGlobal"
-                    && row["observation"]["request_kind"] == "PodxtGlobal"
-                    && row["observation"]["route"] == "linux_podxt_raw_midi"
-                    && row["observation"]["sequence"].as_u64().is_some())
-                .count(),
-            4
-        );
+        assert!(!operation.iter().any(|row| {
+            matches!(
+                row["observation"]["stage"].as_str(),
+                Some("Poll" | "WaitForReply")
+            )
+        }));
+        if target == b {
+            for phase in ["program_echo", "controller_echo"] {
+                assert!(
+                    operation
+                        .iter()
+                        .any(|row| row["observation"]["podxt"]["phase"] == phase)
+                );
+            }
+        }
         for evidence in ["retained_route", "cached_slot"] {
             assert!(
                 operation
                     .iter()
-                    .any(|row| row["reason"] == "verified" && row["evidence"] == evidence)
+                    .any(|row| row["reason"] == "sent" && row["evidence"] == evidence)
             );
         }
         assert!(
@@ -678,39 +684,93 @@ fn linux_sidebar_checks_the_addressed_tone_after_a_save_or_overrun() {
 }
 
 #[test]
-fn linux_sidebar_requires_resync_after_unconfirmed_selection_without_a_second_program() {
+fn linux_sidebar_sends_one_program_without_readback_or_a_reply() {
     let ctx = egui::Context::default();
     let (a, b) = recall_pair();
     let saved_a = valid_dump("Saved 2A");
     let saved_b = valid_dump("Saved 2B");
     let (mut app, _, steps) = recall_startup(&ctx, &saved_a);
+    let log = EditorLog::attach(&ctx, &mut app);
     let mut script = startup_library(&saved_a, &saved_b);
-    let mut failed = cached_recall::fast_requests(a, b);
-    failed.truncate(4);
-    failed.push(recall_channel(a));
-    script.extend(failed);
+    script.extend(cached_recall::fast_requests(b));
     let receiver = RetainedReceiver::start(&app.podxt().live, script, None);
     download_startup_bank(&ctx, &mut app, &steps);
 
+    assert_eq!(app.podxt().live.playing_channel(), Some(a));
     click_text(&ctx, &mut app, "2B  Saved 2B");
     finish_action(&ctx, &mut app, &steps);
+    rendered(&ctx, &mut app, &["Playing · 2B", "Saved 2B"]);
+    assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&saved_b));
     receiver.finish();
-    let panel = &app.podxt().live;
-    assert_eq!(panel.playing_channel(), Some(a));
-    assert_eq!(panel.snapshot.tone.as_ref(), Some(&saved_a));
+
+    let rows = operation_for(&log.read(&["Saved 2A", "Saved 2B"]), b);
+    let sends: Vec<_> = rows
+        .iter()
+        .filter(|row| {
+            row["observation"]["stage"] == "Send" && row["observation"]["outcome"] != "Started"
+        })
+        .collect();
+    assert_eq!(sends.len(), 1);
+    assert!(program_sent(sends[0]));
+    assert!(!rows.iter().any(|row| {
+        matches!(
+            row["observation"]["stage"].as_str(),
+            Some("Poll" | "WaitForReply")
+        )
+    }));
+    assert!(
+        rows.iter()
+            .any(|row| row["reason"] == "sent" && row["evidence"] == "cached_slot")
+    );
+    assert!(!rows.iter().any(|row| row["reason"] == "verified"));
+}
+
+#[test]
+fn linux_sidebar_leaves_the_playing_tone_visible_on_a_send_failure() {
+    let ctx = egui::Context::default();
+    let (a, b) = recall_pair();
+    let saved_a = valid_dump("Saved 2A");
+    let saved_b = valid_dump("Saved 2B");
+    let (mut app, _, steps) = recall_startup(&ctx, &saved_a);
+    let log = EditorLog::attach(&ctx, &mut app);
+    let mut script = startup_library(&saved_a, &saved_b);
+    script.extend(cached_recall::fast_requests(b));
+    let (reached, wait) = mpsc::channel();
+    let (send_result, acknowledge) = mpsc::channel();
+    let receiver = RetainedReceiver::start(&app.podxt().live, script, Some((reached, acknowledge)));
+    download_startup_bank(&ctx, &mut app, &steps);
+    click_text(&ctx, &mut app, "2B  Saved 2B");
+    wait.recv_timeout(WAIT).unwrap();
+    send_result
+        .send(Err("Scripted MIDI send failure.".into()))
+        .unwrap();
+    finish_action(&ctx, &mut app, &steps);
+    receiver.finish();
+
     rendered(
         &ctx,
         &mut app,
-        &["Last verified tone · resync required", "Read playing tone"],
+        &["Playing · 2A", "Could not send the channel switch."],
     );
-
-    let mut actual = recall_source(b, &saved_b);
-    actual.extend([recall_packs(), recall_channel(b)]);
-    expect_action(&steps, None, actual, || Ok(()));
-    click_text(&ctx, &mut app, "Read playing tone");
-    finish_action(&ctx, &mut app, &steps);
-    assert_eq!(app.podxt().live.playing_channel(), Some(b));
-    assert!(!app.podxt().live.playing_unverified());
+    assert_eq!(app.podxt().live.playing_channel(), Some(a));
+    assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&saved_a));
+    let rows = operation_for(
+        &log.read(&["Saved 2A", "Saved 2B", "Scripted MIDI send failure"]),
+        b,
+    );
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row["observation"]["stage"] == "Send"
+                && row["observation"]["outcome"] != "Started")
+            .count(),
+        1
+    );
+    assert!(
+        rows.iter()
+            .any(|row| row["observation"]["podxt"]["phase"] == "send"
+                && row["observation"]["outcome"] == "Failed")
+    );
+    assert!(!rows.iter().any(|row| row["disposition"] == "applied"));
 }
 
 #[test]
@@ -778,8 +838,8 @@ fn paired_linux_startup_and_due_guitar_watch_preserve_clean_normal_sidebar_round
         .linux_guitar_watch_for_test(&attachment);
     let (checked, outcome) = mpsc::channel();
     let mut script = startup_library(&saved_a, &saved_b);
-    script.extend(cached_recall::fast_requests(a, b));
-    script.extend(cached_recall::fast_requests(b, a));
+    script.extend(cached_recall::fast_requests(b));
+    script.extend(cached_recall::fast_requests(a));
     let receiver = RetainedReceiver::start_with_idle(panel, script, None, move || {
         let ran = watch.poll(Instant::now(), || {
             detection::SimulatedOutcome::BindingObserved
@@ -1006,8 +1066,8 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
             .unwrap()
             .variax_companion_for_test(&parent);
         let mut script = startup_library(&saved_a, &saved_b);
-        script.extend(cached_recall::fast_requests(a, b));
-        script.extend(cached_recall::fast_requests(b, a));
+        script.extend(cached_recall::fast_requests(b));
+        script.extend(cached_recall::fast_requests(a));
         let mut receiver = RetainedReceiver::start_worker(
             panel,
             script,
