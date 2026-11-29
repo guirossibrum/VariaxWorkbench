@@ -6,16 +6,14 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "gui", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum BackupSource {
     DeviceCheck,
     FullBackup,
     ImportedBackup,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "gui", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BackupIdentity {
     pub device: String,
     pub firmware: String,
@@ -24,10 +22,9 @@ pub struct BackupIdentity {
 }
 
 /// Only a completed capture with a verified manifest produces a receipt.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "gui", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CompletedVariaxBackup {
-    #[cfg_attr(feature = "gui", serde(with = "crate::library_preferences::os_path"))]
+    #[serde(with = "crate::library_preferences::os_path")]
     pub(crate) folder: PathBuf,
     pub source: BackupSource,
     pub completed_at: SystemTime,
@@ -45,8 +42,8 @@ impl CompletedVariaxBackup {
     }
 
     #[cfg(any(
-        all(feature = "usb", any(test, target_os = "linux", target_os = "macos")),
-        all(feature = "gui", test)
+        test,
+        all(feature = "usb", any(target_os = "linux", target_os = "macos"))
     ))]
     pub(crate) fn verify(
         folder: PathBuf,
@@ -105,7 +102,6 @@ impl CompletedVariaxBackup {
         })
     }
 
-    #[cfg(feature = "gui")]
     pub(crate) fn verified_entries(&self) -> Result<Vec<String>, String> {
         let entries = verify_complete_manifest(&self.folder, self.source)?;
         if entries.len() != self.manifest_verified_files {
@@ -114,7 +110,6 @@ impl CompletedVariaxBackup {
         Ok(entries)
     }
 
-    #[cfg(feature = "gui")]
     pub(crate) fn verify_again(&self) -> bool {
         self.verified_entries().is_ok()
     }
@@ -179,5 +174,4 @@ pub enum BackupResult {
     },
 }
 
-#[cfg(feature = "gui")]
 pub use crate::library_preferences::{LibraryPreferences, variax_cache};

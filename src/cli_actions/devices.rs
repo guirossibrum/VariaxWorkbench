@@ -62,6 +62,7 @@ pub(super) fn capability_coverage(profile: ProductProfile, op: Operation) -> Cov
         | TransformOfflineRecord => Split::OfflineFile,
         InspectFirmware | InspectOfflineDeviceDescriptor | SelectRecordRoute => Split::Shell,
         EnumerateUsb | ReadInstalledUsbComponent | OpenMidi | BindDriver => Split::DeviceReads,
+        SendControl if profile == ProductProfile::Variax600 => return workbench(W::Session),
         SendControl => Split::LiveEdits,
         SwitchBank if profile == ProductProfile::PodxtLive => return workbench(W::DeviceRecall),
         SwitchBank => Split::Recall,

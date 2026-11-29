@@ -93,6 +93,8 @@ fn session_help_and_inventory_cover_close_and_family_actions() {
         "close [--cancel",
         "quit  [--cancel",
         "variax paste BUFFER --confirm",
+        "variax live-edit [--unit ID] --yes --confirm",
+        "variax live-edit --cancel",
         "podxt swap-settings [--confirm]",
         "podxt locker-open INDEX",
     ] {
@@ -114,6 +116,9 @@ fn session_help_and_inventory_cover_close_and_family_actions() {
         "ShellAction::SaveClose",
         "VariaxCommand::Undo",
         "VariaxCommand::Redo",
+        "VariaxCommand::LiveEditUpdate",
+        "EditorAction::LiveEditing",
+        "EditorAction::LiveDispatch",
         "VariaxTransfer::Copy",
         "VariaxTransfer::Paste",
         "VariaxTransfer::Swap",
@@ -144,6 +149,29 @@ fn session_help_and_inventory_cover_close_and_family_actions() {
             "Missing row {row}"
         );
     }
+}
+
+#[test]
+fn unconfirmed_or_cancelled_live_edit_leaves_the_draft_pending() {
+    let fixture = Fixture::new();
+    let output = fixture.script(
+        r#"
+open variax "original model.vwm"
+variax edit --name "Studio Draft"
+variax live-edit --yes
+variax live-edit --confirm
+variax live-edit --cancel
+close
+close --discard --confirm
+quit
+"#,
+    );
+    let errors = failure(&output);
+    assert_eq!(errors.matches("Supply --yes").count(), 2, "{errors}");
+    assert!(errors.contains("Variax model: Studio Draft"), "{errors}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("Variax live edit cancelled."));
+    assert_eq!(fs::read(fixture.path("original model.vwm")).unwrap(), MODEL);
 }
 
 #[test]

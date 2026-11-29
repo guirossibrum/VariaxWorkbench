@@ -56,6 +56,8 @@ pub const G5_FULL_BACKUP_READ_LOCKED: bool = false;
 pub const G5_DEVICE_CHECK_BACKUP_LOCKED: bool = false;
 /// Released 2026-11-23 with every other gate.
 pub const G6_EDIT_BUFFER_WRITE_LOCKED: bool = false;
+/// Live editing and stored-model recall share the editor's owner-test switch.
+pub const VARIAX_LIVE_EDIT_SEND_LOCKED: bool = true;
 /// Open for the Device check tone try only. The try changes a few PODxt Live
 /// controls, reads them back, and puts the original values back. It does not
 /// store the tone. The stomp is not one of those controls. Agents do not run it.

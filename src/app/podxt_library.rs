@@ -1,24 +1,8 @@
 //! Verified PODxt Live library receipts used for offline startup.
 
-#[cfg(any(
-    feature = "gui",
-    all(feature = "usb", any(test, target_os = "linux", target_os = "macos"))
-))]
 use line6_devices::backup::{podxt_entry_name, verified_manifest_entries};
-#[cfg(any(
-    feature = "gui",
-    all(feature = "usb", any(test, target_os = "linux", target_os = "macos"))
-))]
 use line6_devices::family::podxt::{BankKind, IDENTITY_FAMILY, Location, PODXT_LIVE_MEMBER};
-#[cfg(any(
-    feature = "gui",
-    all(feature = "usb", any(test, target_os = "linux", target_os = "macos"))
-))]
 use line6_devices::identity::Identity;
-#[cfg(any(
-    feature = "gui",
-    all(feature = "usb", any(test, target_os = "linux", target_os = "macos"))
-))]
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -26,15 +10,14 @@ use std::time::SystemTime;
 #[cfg(feature = "gui")]
 pub use crate::library_preferences::LibraryPreferences;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "gui", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CompletedPodxtBackup {
-    #[cfg_attr(feature = "gui", serde(with = "crate::library_preferences::os_path"))]
+    #[serde(with = "crate::library_preferences::os_path")]
     pub(crate) folder: PathBuf,
     pub completed_at: SystemTime,
     pub firmware: String,
     pub product_id: u32,
-    #[cfg_attr(feature = "gui", serde(with = "crate::library_preferences::os_path"))]
+    #[serde(with = "crate::library_preferences::os_path")]
     pub midi_device: PathBuf,
     manifest_verified_files: usize,
 }
@@ -73,7 +56,6 @@ impl CompletedPodxtBackup {
         })
     }
 
-    #[cfg(feature = "gui")]
     pub(crate) fn verified_entries(&self) -> Result<Vec<String>, String> {
         let (entries, identity) = verify_complete_manifest(&self.folder)?;
         if entries.len() != self.manifest_verified_files
@@ -86,10 +68,6 @@ impl CompletedPodxtBackup {
     }
 }
 
-#[cfg(any(
-    feature = "gui",
-    all(feature = "usb", any(test, target_os = "linux", target_os = "macos"))
-))]
 fn verify_complete_manifest(folder: &Path) -> Result<(Vec<String>, Identity), String> {
     if folder
         .file_name()

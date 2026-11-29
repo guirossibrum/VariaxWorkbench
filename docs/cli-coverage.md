@@ -539,9 +539,40 @@ not automatically restore or resend after an interrupted or mismatched edit.
 The first physical run awaits the owner.
 
 Multi-control staged apply and discard, playing-snapshot Undo, other live
-panel actions and Variax live editing remain under
+panel actions remain under
 [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316)
 for separate follow-ups.
+
+[#361](https://github.com/guirossibrum/VariaxWorkbench/issues/361) adds a
+confirmed Variax working-buffer update to the shared editor session.
+
+```text
+open variax "my model.vwm"
+variax edit --name "Stage draft"
+variax live-edit --yes --confirm
+variax live-edit --cancel
+```
+
+Stage as many local edits as needed before submitting a send. The first
+send or a change of selection uses a full upload. On a subsequent send
+from the same tab, slot and attachment, the command waits for the editor's
+debounce period and rechecks the full previous image before sending a
+difference. An alternate-tuning enable change uses the editor's tuning
+transition. A stale image stops the operation before the difference.
+
+Use `--unit ID` from `device list` when several Variax units match. The
+supported Linux USB route verifies the PODxt Live bridge and the guitar.
+The command uses the desktop's verified backup, rendering profile and
+optional Workbench reference under the shared app data directory.
+`--yes` allows device access and `--confirm` authorizes the working-buffer
+update. Ctrl+C requests a stop and checked release. If a send stops
+partway through, check the active guitar model before retrying.
+
+A verified send leaves the document's pending changes intact. Close and
+Quit still require a save or explicit discard for a dirty draft. The
+shared live-edit switch remains closed pending the first owner test.
+The separate Send Edit Buffer action and stored-preset workflows remain
+tracked under [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316).
 
 ### Recall
 
