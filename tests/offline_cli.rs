@@ -108,7 +108,14 @@ fn gui_log_default_reports_the_compiled_level_without_creating_session_data() {
 
 #[test]
 fn structured_help_describes_offline_commands_and_build_capabilities() {
-    assert!(success(cli(["device", "--help"])).contains("device check"));
+    let device = success(cli(["device", "--help"]));
+    for command in [
+        "device check",
+        "device podxt-diagnostic",
+        "device string-volume",
+    ] {
+        assert!(device.contains(command));
+    }
     let check = success(cli(["device", "check", "--help"]));
     assert!(check.contains("Enter defaults to No"));
     assert!(check.contains("--save-report FILE"));
@@ -557,7 +564,21 @@ fn coverage_lists_gui_controls_and_capabilities() {
         "`DeviceCheckStage::UsbRecognition` | Implemented · `device check`",
         "`DeviceCheckStage::Identification` | Implemented · `device check`",
         "`DeviceCheckStage::SettingsRead` | Implemented · `device check`",
-        "`DeviceCheckStage::ChangeCheck` | Pending",
+        "`DeviceCheckStage::ChangeCheck` | Implemented · `device check`",
+        "`VariaxCommand::StringVolume` | Implemented · `device string-volume`",
+        "`VariaxDialog::StringVolume` | Implemented · `device string-volume`",
+        "`EditorAction::StringPreview` | Implemented · `device string-volume`",
+        "`EditorAction::StringLevel` | Implemented · `device string-volume`",
+        "`PodxtAction::ReadDiagnosticTone` | Implemented · `device podxt-diagnostic`",
+        "`PodxtAction::ReadDiagnosticPacks` | Implemented · `device podxt-diagnostic`",
+        "`PodxtAction::ReadDiagnosticGlobals` | Implemented · `device podxt-diagnostic`",
+        "`PodxtAction::CancelDiagnosticRead` | Implemented · `device podxt-diagnostic`",
+        "`variax/BindDriver` · Variax 600 | Implemented · `device check`",
+        "`podxt/OpenMidi` · PODxt Live | Implemented · `device status`",
+        "`variax/ReadInstalledUsbComponent` · Variax 600 | Catalogue only",
+        "`podxt/ReadInstalledUsbComponent` · PODxt Live | Catalogue only",
+        "`variax/OpenMidi` · Variax 600 | Catalogue only",
+        "`podxt/BindDriver` · PODxt Live | Catalogue only",
         "`DeviceCheckAuxAction::VariaxFullBackup` | Implemented · `device backup`",
         "`hd500x/EditPodPreset` · POD HD500X | Implemented · `hd500x edit`",
         "PODxt control/drive (staged or live) | Implemented · `device edit`",

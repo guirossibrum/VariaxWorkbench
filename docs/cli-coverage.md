@@ -770,8 +770,6 @@ variax-workbench device backup variax --full --output BACKUP_ROOT --json --yes
   completed files in an `-INCOMPLETE` folder and reports how many full
   programs it captured. Nothing is stored on the guitar.
 
-Step 4 (change check) stays unavailable on a real rig.
-
 [#368](https://github.com/guirossibrum/VariaxWorkbench/issues/368) adds
 checked editor downloads on supported USB routes.
 
@@ -819,9 +817,45 @@ family or a numbered capture in a new tab. The session keeps earlier captures
 and existing tabs through cancelled and failed reads. Use Save As to keep a
 downloaded document. Standalone captures require a new output path and use
 atomic, non-overwriting saves. The owner runs the first native checks.
-Standalone PODxt diagnostic packs, globals and diagnostic tone reads, and the
-remaining connection-window actions are tracked on
+Remaining connection-window actions are tracked on
 [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316).
+
+#### Device diagnostics and string volume (#379)
+
+```sh
+variax-workbench device podxt-diagnostic globals --yes --json
+variax-workbench device podxt-diagnostic packs --yes
+variax-workbench device podxt-diagnostic tone --yes
+variax-workbench device podxt-diagnostic --cancel
+variax-workbench device check --simulation changed
+variax-workbench device check --simulation unchanged
+variax-workbench device string-volume preview BACKUP_DIR 1 1 1 0.9 0.9 0.9 --yes --confirm
+variax-workbench device string-volume store BACKUP_DIR 1 1 1 0.9 0.9 0.9 --yes --confirm
+variax-workbench device string-volume --cancel
+```
+
+PODxt diagnostics use the editor's read procedures for a verified PODxt Live
+3.01. Results appear after checked release. Global fields without a reply are
+shown as unknown. In a supported USB build, Ctrl+C cancels an active read.
+When a reply may still be pending, the CLI also reports the editor's reconnect
+message. Use `--cancel` to cancel before opening a device.
+
+Device Check simulation offers step 4 after the first settings read passes.
+Answer yes to compare the synthetic string tuning with the first reading. The
+guided live check offers steps 1–3. Its sanitized report still covers steps 1–2.
+
+String Volume Setup uses the editor's Linux USB route and separate approval
+switches, which are closed in this build. Give the six fractions in low-E to
+high-E order. Both modes create and verify a new backup of the six exact RAM
+words before applying a change. Enter, EOF or Ctrl+C closes a preview and
+restores those original words with read-back. The store mode saves pre-store
+evidence and sends one request. Flash persistence requires separate verification.
+
+| Capability | Variax 600 | PODxt Live |
+| --- | --- | --- |
+| `ReadInstalledUsbComponent` | The bridged guitar has no separate USB firmware component. | The installed USB component remains unknown in [#20](https://github.com/guirossibrum/VariaxWorkbench/issues/20). |
+| `OpenMidi` | `device status variax --yes` verifies the guitar over its bridged USB route. There is no standalone guitar MIDI port in the app. | `device status podxt --yes` opens the supported MIDI route and verifies live identity. |
+| `BindDriver` | On Linux, `device check` steps 2 and 3 exercise the checked return of the existing guitar driver. | `device check` inspects the PODxt driver binding. Driver installation or binding is catalogue-only. |
 
 ### Follow and tuner
 

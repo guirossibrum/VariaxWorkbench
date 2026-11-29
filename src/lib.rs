@@ -64,10 +64,12 @@ pub mod cli_output;
 pub mod device_probe;
 #[doc(hidden)]
 pub mod device_stream;
+
 pub mod dsp;
 pub mod factory_comparison;
 pub mod factory_reference;
 mod families;
+pub mod string_volume;
 #[doc(hidden)]
 pub use families::hd500x::document as hd_editor;
 #[doc(hidden)]

@@ -119,7 +119,8 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
                 W::DeviceCheck => variax_workbench::cli_device::print_check_help(),
                 W::DeviceDownload => variax_workbench::cli_device::print_download_help(),
                 W::DeviceBackup => variax_workbench::cli_device::print_backup_help(),
-                W::DeviceStatus | W::DeviceReadCurrent => {
+                W::DeviceStringVolume => variax_workbench::cli_device::print_string_volume_help(),
+                W::DeviceStatus | W::DeviceReadCurrent | W::DevicePodxtDiagnostic => {
                     variax_workbench::cli_device::print_help_notes();
                 }
                 W::DevicePodxtStage | W::DevicePodxtEdit => {
@@ -211,6 +212,8 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
                 W::DeviceList
                 | W::DeviceStatus
                 | W::DeviceReadCurrent
+                | W::DevicePodxtDiagnostic
+                | W::DeviceStringVolume
                 | W::DeviceCheck
                 | W::DeviceTryCurrentTone
                 | W::DeviceDownload

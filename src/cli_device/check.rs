@@ -2,7 +2,8 @@
 
 use crate::{
     device_probe::{
-        Consent, DEFAULT_CONSENT, ProbeBackend, ProbeSession, Stage, StageStatus, consent_yes_label,
+        Consent, DEFAULT_CONSENT, ProbeBackend, ProbeMode, ProbeSession, Stage, StageStatus,
+        consent_yes_label,
     },
     session_log::{DeviceCheckIntent, Disposition, Operation as Trace},
 };
@@ -23,10 +24,6 @@ pub(super) fn guide<B: ProbeBackend>(
     }
 
     while let Some(stage) = session.awaiting() {
-        // The live Device Check ends at step 3, even on a simulated backend.
-        if stage == Stage::ChangeCheck {
-            break;
-        }
         let choice = if stopping() {
             Consent::Cancel
         } else {
@@ -92,15 +89,23 @@ fn prompt<B: ProbeBackend>(
     terminal: &mut impl Write,
     stopping: &impl Fn() -> bool,
 ) -> Result<Consent, String> {
-    writeln!(
-        terminal,
-        "\nStep {} – {}\n{}\n{}",
-        stage.number(),
-        stage.title(),
-        stage.action(),
-        stage.risk()
-    )
-    .map_err(|error| error.to_string())?;
+    writeln!(terminal, "\nStep {} – {}", stage.number(), stage.title())
+        .and_then(|()| {
+            if session.mode() == ProbeMode::Simulation {
+                let action = match stage {
+                    Stage::UsbRecognition => "Read the synthetic USB inventory.",
+                    Stage::Identification => "Read the synthetic guitar identity.",
+                    Stage::SettingsRead => "Read the initial synthetic settings.",
+                    Stage::ChangeCheck => {
+                        "Read the later synthetic settings and compare the first-string tuning."
+                    }
+                };
+                writeln!(terminal, "{action}")
+            } else {
+                writeln!(terminal, "{}\n{}", stage.action(), stage.risk())
+            }
+        })
+        .map_err(|error| error.to_string())?;
     write!(
         terminal,
         "{}? [y/N] ",
@@ -145,7 +150,7 @@ fn prompt<B: ProbeBackend>(
 pub(super) fn run(args: &[std::ffi::OsString], trace: &Trace) -> Result<(), super::CommandError> {
     use super::CommandError;
     use crate::cli_actions::WorkbenchCommand;
-    use std::io;
+    let mut simulation = None;
     let mut print_report = false;
     let mut save_report = None;
     let mut values = args.iter();
@@ -157,6 +162,14 @@ pub(super) fn run(args: &[std::ffi::OsString], trace: &Trace) -> Result<(), supe
     };
     while let Some(arg) = values.next() {
         match arg.to_str() {
+            Some("--simulation") if simulation.is_none() => {
+                use crate::device_probe::Scenario;
+                simulation = Some(match values.next().and_then(|value| value.to_str()) {
+                    Some("changed") => Scenario::Connected,
+                    Some("unchanged") => Scenario::NoChange,
+                    _ => return Err(usage()),
+                });
+            }
             Some("--report") if !print_report => print_report = true,
             Some("--save-report") if save_report.is_none() => {
                 save_report = Some(
@@ -172,10 +185,17 @@ pub(super) fn run(args: &[std::ffi::OsString], trace: &Trace) -> Result<(), supe
         }
     }
 
+    if let Some(scenario) = simulation {
+        eprintln!("Device Check simulation. The settings and any change are synthetic.");
+        let mut session = ProbeSession::new(crate::device_probe::SimulatedRig::new(scenario));
+        return run_session(&mut session, trace, print_report, save_report, || false);
+    }
+
     use crate::device_probe::{HostRig, LinuxSysfs};
     let rig = HostRig::new(LinuxSysfs::new());
     #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
-    let _cancellation = super::native::Cancellation::install().map_err(|error| error.detail)?;
+    let _cancellation = super::native::Cancellation::install()
+        .map_err(|error| CommandError::new(error.state.status(), error.detail))?;
     #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
     let rig = {
         let rig = rig.with_cancellation(&super::native::STOP);
@@ -192,8 +212,20 @@ pub(super) fn run(args: &[std::ffi::OsString], trace: &Trace) -> Result<(), supe
         #[cfg(not(all(feature = "usb", any(target_os = "linux", target_os = "macos"))))]
         false
     };
+    run_session(&mut session, trace, print_report, save_report, stopping)
+}
+
+#[cfg(not(test))]
+fn run_session(
+    session: &mut ProbeSession<impl ProbeBackend>,
+    trace: &Trace,
+    print_report: bool,
+    save_report: Option<&std::ffi::OsString>,
+    stopping: impl Fn() -> bool,
+) -> Result<(), super::CommandError> {
+    use std::io;
     let outcome = guide(
-        &mut session,
+        session,
         trace,
         &mut io::stdin().lock(),
         &mut io::stderr().lock(),

@@ -2,10 +2,9 @@ use super::diagnostics::{
     self, Command as UiCommand, Decision, Dialog, Disposition, EditorAction, Operation, WidgetInput,
 };
 use super::{FamilyTab, VariaxEditor, egui, live_attachment::Attachment};
-use line6_devices::family::variax::string_levels::{
-    self, APPROVED_STRING_LEVEL_EDIT, APPROVED_STRING_LEVEL_READ, APPROVED_STRING_LEVEL_STORE,
-    Levels, StoreRequestSent,
-};
+#[cfg(any(test, target_os = "linux"))]
+use line6_devices::family::variax::string_levels;
+use line6_devices::family::variax::string_levels::{Levels, StoreRequestSent};
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -16,26 +15,13 @@ use std::{
     thread::{self, JoinHandle},
     time::Duration,
 };
-use variax_workbench::hardware_gates::{Gate, is_locked, run_if_unlocked};
+use variax_workbench::string_volume::{
+    EDIT_UNAVAILABLE, EditSession, STORE_UNAVAILABLE, editing_approved, save_store_evidence,
+    store_approved, store_evidence_path, verify_ram_backup,
+};
+#[cfg(all(target_os = "linux", not(test)))]
+use variax_workbench::string_volume::{StringVolumePolicy, backup_name, check_edit_approval};
 use variax_workbench::ui::interaction::button_input;
-
-const EDIT_GATES: [Gate; 5] = [
-    Gate::OsDiscovery,
-    Gate::IdentityRequest,
-    Gate::CurrentSettingsRead,
-    Gate::FullBackupRead,
-    Gate::EditBufferWrite,
-];
-
-fn editing_approved() -> bool {
-    APPROVED_STRING_LEVEL_READ
-        && APPROVED_STRING_LEVEL_EDIT
-        && EDIT_GATES.into_iter().all(|gate| !is_locked(gate))
-}
-
-fn store_approved() -> bool {
-    APPROVED_STRING_LEVEL_STORE && !is_locked(Gate::StoreRestore)
-}
 
 enum Command {
     Preview([f32; 6], Option<Operation>),
@@ -66,50 +52,10 @@ impl WorkerIo {
     }
 }
 
-// The device crate's approvals also block its public API in tests. The dialog
-// loop can use a fake edit session without exposing any approval override.
-trait EditSession {
-    fn original(&self) -> Levels;
-    fn backup_folder(&self) -> &Path;
-    fn set_ram(&mut self, levels: Levels) -> Result<Levels, String>;
-    fn restore_ram(&mut self) -> Result<(), String>;
-    fn request_store(&mut self) -> Result<StoreRequestSent, String>;
-}
-
-impl<L: line6_devices::session::Link> EditSession for string_levels::Edit<'_, '_, L> {
-    fn original(&self) -> Levels {
-        self.original()
-    }
-    fn backup_folder(&self) -> &Path {
-        self.backup_folder()
-    }
-    fn set_ram(&mut self, levels: Levels) -> Result<Levels, String> {
-        self.set_ram(levels)
-    }
-    fn restore_ram(&mut self) -> Result<(), String> {
-        self.restore_ram()
-    }
-    fn request_store(&mut self) -> Result<StoreRequestSent, String> {
-        run_if_unlocked(Gate::StoreRestore, || self.request_store())
-    }
-}
-
 fn run_dialog(edit: &mut impl EditSession, io: &WorkerIo, can_store: bool) -> Result<(), String> {
     let original = edit.original();
     let backup = edit.backup_folder().to_owned();
-    let path = backup.join(string_levels::BACKUP_FILE);
-    let bytes = std::fs::read(&path)
-        .map_err(|error| format!("Could not verify {}: {error}", path.display()))?;
-    if bytes != original.backup_bytes()
-        || !line6_devices::backup::verified_manifest_entries(&backup)?
-            .iter()
-            .any(|name| name == string_levels::BACKUP_FILE)
-    {
-        return Err(format!(
-            "String-level RAM backup did not verify: {}",
-            backup.display()
-        ));
-    }
+    verify_ram_backup(&backup, original)?;
     let _ = io.updates.send(Update::Ready(original, backup.clone()));
     let mut verified = original;
     while !io.cancelled()
@@ -143,14 +89,7 @@ fn run_dialog(edit: &mut impl EditSession, io: &WorkerIo, can_store: bool) -> Re
             Command::Store if can_store => {
                 // This is the same verified value the device API will compare
                 // against a fresh 0x57 read before sending the store request.
-                let evidence = store_evidence_path(&backup);
-                variax_workbench::document::save_new(&evidence, &verified.backup_bytes())
-                    .map_err(|error| {
-                        format!(
-                            "Store request not sent. Could not save pre-store RAM evidence at {}: {error}",
-                            evidence.display()
-                        )
-                    })?;
+                save_store_evidence(&backup, verified)?;
                 let _ = io.updates.send(Update::Store(StoreProgress::EvidenceSaved));
                 if io.cancelled() {
                     break;
@@ -161,14 +100,10 @@ fn run_dialog(edit: &mut impl EditSession, io: &WorkerIo, can_store: bool) -> Re
                     .send(Update::Store(StoreProgress::Sent(ram_before_request)));
                 return Ok(());
             }
-            Command::Store => return Err("String-level storage awaits separate approval.".into()),
+            Command::Store => return Err(STORE_UNAVAILABLE.into()),
         }
     }
     edit.restore_ram()
-}
-
-fn store_evidence_path(backup_folder: &Path) -> PathBuf {
-    backup_folder.with_extension("before-store-ram.bin")
 }
 
 struct Draft {
@@ -401,7 +336,7 @@ impl VariaxEditor {
             && !self.blocking_prompt();
         let setup = ui
             .add_enabled(ready, egui::Button::new("String Volume Setup…"))
-            .on_disabled_hover_text("Requires an idle, verified guitar and approval for string-level reads and temporary edits.");
+            .on_disabled_hover_text(EDIT_UNAVAILABLE);
         if let Some(input) = button_input(&setup) {
             self.string_volume.trace = Some(diagnostics::action(
                 EditorAction::Command {
@@ -581,7 +516,7 @@ impl VariaxEditor {
             ui.horizontal(|ui| {
                 let ok = ui
                     .add_enabled(worker.ready_to_store(), egui::Button::new("OK"))
-                    .on_disabled_hover_text("Storage needs separate approval and verified RAM levels.");
+                    .on_disabled_hover_text(STORE_UNAVAILABLE);
                 if let Some(input) = button_input(&ok) {
                     record(Decision::Confirm, input, Disposition::Accepted);
                     worker.confirm_store = true;
@@ -608,30 +543,9 @@ impl VariaxEditor {
 fn edit_attached(attachment: &Attachment, root: &Path, io: &WorkerIo) -> Result<(), String> {
     use line6_devices::{
         device_lock::DeviceLock,
-        gate::{GatePolicy, Operation},
         session::{Quiet, Session},
     };
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    struct Policy;
-    impl GatePolicy for Policy {
-        fn allows(&self, operation: Operation) -> bool {
-            match operation {
-                Operation::VariaxIdentity => !is_locked(Gate::IdentityRequest),
-                Operation::VariaxRead => editing_approved(),
-                Operation::VariaxEditBufferWrite => editing_approved(),
-                Operation::VariaxStoreRestore => store_approved(),
-                _ => false,
-            }
-        }
-    }
-
-    if !editing_approved() {
-        return Err("String-level reads and temporary edits await owner approval.".into());
-    }
-    for gate in EDIT_GATES {
-        run_if_unlocked(gate, || Ok(()))?;
-    }
+    check_edit_approval()?;
     if io.cancelled() {
         return Ok(());
     }
@@ -639,20 +553,13 @@ fn edit_attached(attachment: &Attachment, root: &Path, io: &WorkerIo) -> Result<
     if io.cancelled() {
         return Ok(());
     }
-    let time = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|error| error.to_string())?;
-    let name = format!(
-        "variax-string-levels-{}-{:09}",
-        line6_devices::backup::utc(time.as_secs()).0,
-        time.subsec_nanos()
-    );
+    let name = backup_name()?;
     let link = variax_workbench::usb::open_variax_bridge_borrowed(
         &rig,
         (&attachment.path, attachment.address),
     )?;
     let mut log = Quiet;
-    let mut session = Session::new(link, &Policy, &mut log);
+    let mut session = Session::new(link, &StringVolumePolicy, &mut log);
     session.log_packets = false;
     let result = string_levels::with_temporary_edit(&mut session, root, &name, |edit| {
         run_dialog(edit, io, store_approved())
