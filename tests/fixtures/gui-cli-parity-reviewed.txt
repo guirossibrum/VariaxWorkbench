@@ -89,15 +89,16 @@ src/families/podxt/editor/locker/browser.rs Browser::show button*2 click_input o
 src/families/podxt/editor/locker/browser.rs Browser::tree Button::selectable Sense::click_and_drag consume_key*2 dnd_set_drag_payload drag_started
 src/families/podxt/editor/locker/selected_export.rs FileBrowser::show_selected_export Button::new button*4 click_input*5 should_close*2
 src/families/podxt/editor/mod.rs PodxtEditor::model_enable_menu changed checkbox
-src/families/podxt/editor/mod.rs PodxtEditor::pod_amp_quit_dialog button*3
-src/families/podxt/editor/mod.rs PodxtEditor::pod_bundle_quit_dialog button*3 click_input
+src/families/podxt/editor/mod.rs PodxtEditor::pod_amp_quit_dialog close_buttons
+src/families/podxt/editor/mod.rs PodxtEditor::pod_bundle_quit_dialog click_input
 src/families/podxt/editor/mod.rs PodxtEditor::pod_button clicked
 src/families/podxt/editor/mod.rs PodxtEditor::pod_button_enabled clicked
 src/families/podxt/editor/mod.rs PodxtEditor::pod_button_response Button::new
-src/families/podxt/editor/mod.rs PodxtEditor::pod_eq_reset_quit_dialog button*3
+src/families/podxt/editor/mod.rs PodxtEditor::pod_eq_reset_quit_dialog close_buttons
+src/families/podxt/editor/mod.rs PodxtEditor::pod_file_close_buttons close_buttons
 src/families/podxt/editor/mod.rs PodxtEditor::pod_pedalboard Button::new*2 clicked*2 pod_button*2 pod_button_enabled*6
-src/families/podxt/editor/mod.rs PodxtEditor::pod_quit_dialog button*9
-src/families/podxt/editor/mod.rs PodxtEditor::pod_tone_close_dialog button*3 click_input
+src/families/podxt/editor/mod.rs PodxtEditor::pod_quit_dialog close_buttons*4
+src/families/podxt/editor/mod.rs PodxtEditor::pod_tone_close_dialog click_input
 src/families/podxt/editor/mod.rs PodxtEditor::pod_window clicked collapsing menu_button pod_button*5 pod_button_enabled*3 selectable_label
 src/families/podxt/editor/mod.rs PodxtEditor::practice_tone_menu ComboBox::from_id_salt selectable_label
 src/families/podxt/editor/mod.rs PodxtEditor::show_new_documents Button::new button*2 clicked
@@ -156,17 +157,16 @@ src/families/variax/editor/knobs.rs VariaxEditor::float_choices ComboBox::from_i
 src/families/variax/editor/librarian.rs VariaxEditor::library_edit_dialog button*2 button_input*2
 src/families/variax/editor/librarian.rs VariaxEditor::library_edit_menu Button::new button*3 changed menu_button selectable_label text_edit_singleline
 src/families/variax/editor/librarian/browsers/ui.rs VariaxEditor::browser_controls button*3 button_input text_edit_singleline
-src/families/variax/editor/librarian/browsers/ui.rs VariaxEditor::browser_quit_prompt button*3
+src/families/variax/editor/librarian/browsers/ui.rs VariaxEditor::browser_quit_prompt close_buttons
 src/families/variax/editor/librarian/browsers/ui.rs VariaxEditor::library_files button*2 button_input double_clicked selectable_label text_edit_singleline
-src/families/variax/editor/librarian/browsers/ui.rs VariaxEditor::parked_library_quit_prompt button*3
+src/families/variax/editor/librarian/browsers/ui.rs VariaxEditor::parked_library_quit_prompt close_buttons
 src/families/variax/editor/librarian/browsers/ui.rs library_button Button::new
 src/families/variax/editor/librarian/browsers/ui.rs library_tree Button::selectable Sense::click_and_drag button_input dnd_release_payload dnd_set_drag_payload key_pressed*2
 src/families/variax/editor/librarian/browsers/ui.rs model_load_buttons button
 src/families/variax/editor/librarian/browsers/ui.rs show_library_window close_requested
 src/families/variax/editor/live_edit.rs VariaxEditor::edit_buffer_actions Button::new*2 button_input*2
 src/families/variax/editor/live_edit.rs VariaxEditor::live_edit_toggle Checkbox::new changed
-src/families/variax/editor/mod.rs VariaxEditor::guitar_parked_close button
-src/families/variax/editor/mod.rs VariaxEditor::guitar_unsynced_close button
+src/families/variax/editor/mod.rs VariaxEditor::close_save_choice close_buttons
 src/families/variax/editor/mod.rs VariaxEditor::current_patch_actions button menu_button
 src/families/variax/editor/mod.rs VariaxEditor::actions clicked menu_button
 src/families/variax/editor/mod.rs VariaxEditor::apply_numeric_control drag_started drag_stopped
@@ -180,7 +180,7 @@ src/families/variax/editor/mod.rs VariaxEditor::model_control ComboBox::from_id_
 src/families/variax/editor/mod.rs VariaxEditor::pickup_column button_input
 src/families/variax/editor/mod.rs VariaxEditor::taper_control ComboBox::from_id_salt button_input selectable_value
 src/families/variax/editor/mod.rs VariaxEditor::save_name_controls button
-src/families/variax/editor/mod.rs VariaxEditor::unsaved_controls button
+src/families/variax/editor/mod.rs VariaxEditor::unsaved_controls button*3
 src/families/variax/editor/new_files.rs VariaxEditor::empty_collection Button::new
 src/families/variax/editor/new_files.rs VariaxEditor::new_file_menu button*2 menu_button
 src/families/variax/editor/new_files.rs VariaxEditor::new_model_collision_prompt button*2

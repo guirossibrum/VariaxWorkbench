@@ -1,3 +1,5 @@
+use variax_workbench::ui::chrome::DocumentStatus;
+
 use super::*;
 use diagnostics::{PodxtCommandInput, PodxtFileControl, PodxtGesture, PodxtInput, PodxtSelection};
 use line6_devices::backup::LoadedPodxt;
@@ -1358,14 +1360,38 @@ impl PodxtEditor {
             ui.horizontal_wrapped(|ui| {
                 ui.strong(tone.name());
                 #[cfg(feature = "usb")]
-                if let Some(status) = self.live.playing_draft_status() {
-                    ui.label(status);
-                } else if self
-                    .live
-                    .playing_channel()
-                    .is_some_and(|slot| self.live.channel_modified(slot))
                 {
-                    ui.label("Unsynchronized");
+                    use super::live_panel::PlayingDraftStatus;
+
+                    let draft_status = self.live.playing_draft_status();
+                    let differs_from_device_slot = match draft_status {
+                        Some(PlayingDraftStatus::Playing | PlayingDraftStatus::Imported) => true,
+                        Some(PlayingDraftStatus::Differs | PlayingDraftStatus::Unverified) => false,
+                        None => self
+                            .live
+                            .playing_channel()
+                            .is_some_and(|slot| self.live.channel_modified(slot)),
+                    };
+                    DocumentStatus {
+                        unsaved: false,
+                        differs_from_device_slot,
+                    }
+                    .show(ui);
+                    let detail = match draft_status {
+                        Some(PlayingDraftStatus::Imported) => {
+                            Some("Device edit buffer · retained as draft")
+                        }
+                        Some(PlayingDraftStatus::Differs) => {
+                            Some("Draft retained · playing tone differs")
+                        }
+                        Some(PlayingDraftStatus::Unverified) => {
+                            Some("Draft retained · playing tone unverified")
+                        }
+                        Some(PlayingDraftStatus::Playing) | None => None,
+                    };
+                    if let Some(detail) = detail {
+                        ui.label(detail);
+                    }
                 }
                 if let Some(log) = ui
                     .button("Edit a file copy")
@@ -1436,9 +1462,11 @@ impl PodxtEditor {
                     });
                 });
                 controls::readout(ui, &context);
-                if self.pod_dirty() {
-                    controls::readout(ui, "Unsaved");
+                DocumentStatus {
+                    unsaved: self.pod_dirty(),
+                    differs_from_device_slot: false,
                 }
+                .show(ui);
             });
         }
         ui.add_space(theme::SPACE_8);

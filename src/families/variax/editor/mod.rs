@@ -4,6 +4,7 @@ use variax_workbench::document::{
     bundle_close_message, continue_after_failed_named_ask_save, patch_filename,
     unsynced_quit_message,
 };
+use variax_workbench::ui::chrome;
 use variax_workbench::variax_models::{ModelArt, load_catalog};
 
 mod body_scene;
@@ -1729,27 +1730,12 @@ impl VariaxEditor {
             .and_then(|library| library.document.bundle())
             .is_some_and(|bundle| !bundle.fixed);
         ui.label(bundle_close_message(collection));
-        ui.horizontal(|ui| {
-            for (label, key, choice) in [
-                ("Yes", "save", Decision::Save),
-                ("No", "discard", Decision::Discard),
-                ("Cancel", "cancel", Decision::Cancel),
-            ] {
-                let response = ui.button(label);
-                #[cfg(test)]
-                services.prompt_buttons.insert(key, response.rect);
-                #[cfg(not(test))]
-                let _ = key;
-                if diagnostics::decision(&response, Dialog::UnsavedChanges, choice) {
-                    match choice {
-                        Decision::Save => self.save_parked_library(ui.ctx(), services),
-                        Decision::Discard => self.continue_pending(ui.ctx(), services),
-                        Decision::Cancel => self.cancel_pending(services),
-                        _ => unreachable!("Bundle close choice"),
-                    }
-                }
-            }
-        });
+        match Self::close_save_choice(ui, services, None) {
+            Some(Decision::Save) => self.save_parked_library(ui.ctx(), services),
+            Some(Decision::Discard) => self.continue_pending(ui.ctx(), services),
+            Some(Decision::Cancel) => self.cancel_pending(services),
+            _ => {}
+        }
     }
 
     fn save_parked_library(&mut self, ctx: &egui::Context, services: &mut EditorServices<'_>) {
@@ -1814,35 +1800,21 @@ impl VariaxEditor {
             "Model",
             self.unsynced_close_count(),
         ));
-        ui.horizontal(|ui| {
-            for (label, key, choice) in [
-                ("Cancel", "cancel", Decision::Cancel),
-                ("Exit", "discard", Decision::Discard),
-            ] {
-                let response = ui.button(label);
-                #[cfg(test)]
-                services.prompt_buttons.insert(key, response.rect);
-                #[cfg(not(test))]
-                let _ = key;
-                if diagnostics::decision(&response, Dialog::UnsavedChanges, choice) {
-                    if matches!(choice, Decision::Cancel) {
-                        self.cancel_pending(services);
-                    } else {
-                        if services.close_discards.is_some() {
-                            services.defer_discard::<Self>(
-                                egui::Id::new("variax-device-changes"),
-                                |_| {},
-                            );
-                        }
-                        if !self.parked_offline_bundle_dirty() {
-                            services.close = CloseResult::Ready;
-                            self.pending = None;
-                            self.pending_trace = None;
-                        }
-                    }
+        let unavailable = "Save is unavailable for unstored guitar changes.";
+        match Self::close_save_choice(ui, services, Some(unavailable)) {
+            Some(Decision::Cancel) => self.cancel_pending(services),
+            Some(Decision::Discard) => {
+                if services.close_discards.is_some() {
+                    services.defer_discard::<Self>(egui::Id::new("variax-device-changes"), |_| {});
+                }
+                if !self.parked_offline_bundle_dirty() {
+                    services.close = CloseResult::Ready;
+                    self.pending = None;
+                    self.pending_trace = None;
                 }
             }
-        });
+            _ => {}
+        }
     }
 
     fn current_patch_actions(&mut self, ui: &mut egui::Ui, available: bool) {
@@ -2003,9 +1975,6 @@ impl VariaxEditor {
                 .as_ref()
                 .is_some_and(|new| matches!(new.command(), Command::NewModel));
         let save_open = saving_patch && self.source_path.is_some();
-        let mut discard = false;
-        let mut save = false;
-        let mut cancel = false;
         if closing && let Some(bundle) = self.document.as_ref().and_then(EditorDocument::bundle) {
             ui.label(bundle_close_message(!bundle.fixed));
         } else {
@@ -2015,49 +1984,75 @@ impl VariaxEditor {
         if let Some(error) = &self.error {
             ui.label(error);
         }
-        let choices = [
-            ("Yes", "save", Decision::Save),
-            ("No", "discard", Decision::Discard),
-            ("Cancel", "cancel", Decision::Cancel),
-        ];
-        ui.horizontal(|ui| {
-            for (label, key, decision) in choices {
-                let response = ui.button(label);
-                #[cfg(test)]
-                services.prompt_buttons.insert(key, response.rect);
-                #[cfg(not(test))]
-                let _ = key;
-                if diagnostics::decision(&response, Dialog::UnsavedChanges, decision) {
-                    match decision {
-                        Decision::Save => save = true,
-                        Decision::Discard => discard = true,
-                        Decision::Cancel => cancel = true,
-                        _ => unreachable!("AskSave choice"),
+        let choice = if closing {
+            Self::close_save_choice(ui, services, None)
+        } else {
+            ui.horizontal(|ui| {
+                let save = ui.button("Yes");
+                let discard = ui.button("No");
+                let cancel = ui.button("Cancel");
+                Self::ask_save_choice(services, &save, &discard, &cancel)
+            })
+            .inner
+        };
+        match choice {
+            Some(Decision::Cancel) => self.cancel_pending(services),
+            Some(Decision::Save) => {
+                if save_open {
+                    self.save_file(ctx, services, true);
+                } else {
+                    self.save_dialog(ctx, services, true);
+                }
+            }
+            Some(Decision::Discard) => {
+                if closing && services.close_discards.is_some() {
+                    services.defer_discard::<Self>(egui::Id::new("variax-tab"), |_| {});
+                    if self.ask_save_needed()
+                        && (self.unsynced_close_count() > 0 || self.parked_offline_bundle_dirty())
+                    {
+                        return;
                     }
                 }
+                self.continue_pending(ctx, services);
             }
-        });
-        if cancel {
-            self.cancel_pending(services);
+            _ => {}
         }
-        if save {
-            if save_open {
-                self.save_file(ctx, services, true);
-            } else {
-                self.save_dialog(ctx, services, true);
-            }
-        }
-        if discard {
-            if closing && services.close_discards.is_some() {
-                services.defer_discard::<Self>(egui::Id::new("variax-tab"), |_| {});
-                if self.ask_save_needed()
-                    && (self.unsynced_close_count() > 0 || self.parked_offline_bundle_dirty())
-                {
-                    return;
-                }
-            }
-            self.continue_pending(ctx, services);
-        }
+    }
+
+    fn close_save_choice(
+        ui: &mut egui::Ui,
+        services: &mut EditorServices<'_>,
+        save_unavailable: Option<&str>,
+    ) -> Option<Decision> {
+        let buttons = chrome::close_buttons(ui, save_unavailable);
+        Self::ask_save_choice(
+            services,
+            &buttons.save,
+            &buttons.discard,
+            &buttons.keep_editing,
+        )
+    }
+
+    fn ask_save_choice(
+        services: &mut EditorServices<'_>,
+        save: &egui::Response,
+        discard: &egui::Response,
+        cancel: &egui::Response,
+    ) -> Option<Decision> {
+        #[cfg(not(test))]
+        let _ = services;
+        let choices = [
+            (save, "save", Decision::Save),
+            (discard, "discard", Decision::Discard),
+            (cancel, "cancel", Decision::Cancel),
+        ];
+        choices.into_iter().find_map(|(response, key, decision)| {
+            #[cfg(test)]
+            services.prompt_buttons.insert(key, response.rect);
+            #[cfg(not(test))]
+            let _ = key;
+            diagnostics::decision(response, Dialog::UnsavedChanges, decision).then_some(decision)
+        })
     }
 
     fn cancel_pending(&mut self, services: &mut EditorServices<'_>) {

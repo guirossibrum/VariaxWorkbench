@@ -139,7 +139,7 @@ fn reselecting_with_an_app_draft_shows_saved_bytes_and_keeps_the_draft() {
     assert_eq!(panel.channel_draft(a), Some(&draft));
     assert_eq!(
         panel.playing_draft_status(),
-        Some("Draft retained · playing tone differs")
+        Some(crate::editor::podxt_panel::live_panel::PlayingDraftStatus::Differs)
     );
 }
 

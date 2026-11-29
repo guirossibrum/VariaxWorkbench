@@ -18,7 +18,7 @@ intermediate image for each tuning transition tested.
 2. Turn the guitar selector to another saved position, let Follow settle,
    and enable **Live editing**. Move one pickup
    control in discrete steps and listen to the changes. Check the
-   **Modified · not stored on guitar** marker. Move the editor's saved tone
+   **Modified · not stored on device** marker. Move the editor's saved tone
    position control and listen for the linked tone change. Change the
    alternate-tuning Enable flag. Expect the muted difference followed by the
    final program and listen for the resulting tuning.

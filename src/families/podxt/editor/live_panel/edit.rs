@@ -18,6 +18,14 @@ const UNDO_PENDING: &str = "Undo pending while the live control change finishes"
 use variax_workbench::podxt_live_actions::WholeToneWrite;
 use variax_workbench::podxt_live_actions::whole_tone_admission;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::editor::podxt_panel) enum PlayingDraftStatus {
+    Playing,
+    Imported,
+    Differs,
+    Unverified,
+}
+
 pub(super) struct LiveEditor {
     pub(super) reply_pending: Arc<AtomicBool>,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -727,7 +735,7 @@ impl LiveEditor {
         }
     }
 
-    pub(super) fn playing_draft_status(&self, slot: Location) -> Option<&'static str> {
+    pub(super) fn playing_draft_status(&self, slot: Location) -> Option<PlayingDraftStatus> {
         let draft = self.drafts.attached.get(&slot.address())?;
         let confirmed = self.session.as_ref().filter(|active| {
             active.current.channel == slot
@@ -739,13 +747,13 @@ impl LiveEditor {
                 if TonePayload::from_dump(&active.current.tone).as_ref() == Ok(&draft.payload) =>
             {
                 if draft.imported {
-                    "Device edit buffer · retained as draft"
+                    PlayingDraftStatus::Imported
                 } else {
-                    "Session draft · playing"
+                    PlayingDraftStatus::Playing
                 }
             }
-            Some(_) => "Draft retained · playing tone differs",
-            None => "Draft retained · playing tone unverified",
+            Some(_) => PlayingDraftStatus::Differs,
+            None => PlayingDraftStatus::Unverified,
         })
     }
 

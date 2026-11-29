@@ -449,7 +449,11 @@ fn retained_draft_status_survives_file_preview_and_warns_before_close() {
     rendered(
         &ctx,
         &mut app,
-        &["Session draft · playing", "1A · Draft", "Saved Channel"],
+        &[
+            "Modified · not stored on device",
+            "1A · Draft",
+            "Saved Channel",
+        ],
     );
     assert_eq!(app.podxt().live.stored_tone(slot), Some(&saved));
     assert!(app.podxt().dirty());
@@ -475,9 +479,17 @@ fn retained_draft_status_survives_file_preview_and_warns_before_close() {
     rendered(
         &ctx,
         &mut app,
-        &["Closing discards one retained PODxt channel draft."],
+        &[
+            "Closing discards one retained PODxt channel draft.",
+            "Save",
+            "Keep editing",
+            "Discard",
+        ],
     );
-    click_text(&ctx, &mut app, "Keep drafts");
+    click_text(&ctx, &mut app, "Save");
+    assert!(!app.permit_close);
+    assert_eq!(app.podxt().live.draft_counts(), (0, 1));
+    click_text(&ctx, &mut app, "Keep editing");
     assert!(!app.permit_close);
     assert_eq!(app.podxt().live.draft_counts(), (0, 1));
     assert_eq!(app.podxt().live.device_requests, requests);
@@ -498,17 +510,17 @@ fn retained_draft_status_survives_file_preview_and_warns_before_close() {
             "Position 1-2: Pending edit",
         ],
     );
-    click_text(&ctx, &mut app, "Discard drafts and close");
-    click_text(&ctx, &mut app, "Cancel");
+    click_text(&ctx, &mut app, "Discard");
+    click_text(&ctx, &mut app, "Keep editing");
     assert!(!app.permit_close);
     assert!(app.variax().dirty());
     assert_eq!(app.podxt().live.draft_counts(), (0, 1));
 
     app.request_close(&ctx);
-    click_text(&ctx, &mut app, "Keep drafts");
+    click_text(&ctx, &mut app, "Keep editing");
     assert!(!app.permit_close);
     app.close_tab(podxt_tab, &ctx);
-    click_text(&ctx, &mut app, "Discard drafts and close");
+    click_text(&ctx, &mut app, "Discard");
     assert!(app.tabs.index(podxt_tab).is_none());
     assert!(app.tabs.index(variax_tab).is_some());
     assert!(!app.permit_close);
