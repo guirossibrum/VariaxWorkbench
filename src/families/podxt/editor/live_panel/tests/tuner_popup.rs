@@ -164,6 +164,11 @@ fn tuner_pairs_use_receipt_time_and_escape_waits_for_worker_release() {
     let fake = FakeTuner::start_logged(&mut app, now, Some(command));
     let visible = stage_frame(&ctx, &mut app);
     assert!(visible.contains("Starting tuner…"), "{visible}");
+    assert!(!visible.contains("Reading model settings…"), "{visible}");
+    assert!(
+        !visible.lines().any(|label| label == "Cancel read"),
+        "{visible}"
+    );
     assert!(app.podxt().busy());
     assert!(!matches!(
         app.podxt().live.connection_sync_admission(),
@@ -196,9 +201,9 @@ fn tuner_pairs_use_receipt_time_and_escape_waits_for_worker_release() {
     assert!(app.podxt().busy());
     fake.complete(&app, Err("PODxt read cancelled.".into()));
 
-    assert!(stage_frame(&ctx, &mut app).contains("Tuner stopped"));
+    assert!(!stage_frame(&ctx, &mut app).contains("Tuner stopped"));
+    assert!(!app.podxt().live.tuner.is_open());
     assert!(!app.podxt().busy());
-    escape(&ctx, &mut app);
     let output = render_stage(&ctx, &mut app, vec![]);
     let fallback = ctx
         .memory(|memory| memory.focused())
@@ -214,6 +219,27 @@ fn tuner_pairs_use_receipt_time_and_escape_waits_for_worker_release() {
     assert_eq!(app.podxt().live.device_requests, requests);
     assert_eq!(app.podxt().live.snapshot.tone, playing);
     assert_tuner_input(log.read(&[]), "keyboard");
+}
+
+#[test]
+fn tuner_title_close_dismisses_after_one_click_and_successful_off() {
+    let ctx = egui::Context::default();
+    let (mut app, _) = connected_fixture(&ctx);
+    let now = Instant::now();
+    let log = super::stage_acceptance::EditorLog::attach(&ctx, &mut app);
+    let command = CommandLog::begin(&ctx, PodxtAction::OpenTuner);
+    command.record(Disposition::Accepted);
+    let fake = FakeTuner::start_logged(&mut app, now, Some(command));
+    stage_frame(&ctx, &mut app);
+
+    click(&ctx, &mut app, popup_close(&ctx));
+    assert!(fake.stop.load(Ordering::Acquire));
+    assert!(stage_frame(&ctx, &mut app).contains("Stopping tuner…"));
+    fake.complete(&app, Err("PODxt read cancelled.".into()));
+
+    assert!(!stage_frame(&ctx, &mut app).contains("Tuner stopped"));
+    assert!(!app.podxt().live.tuner.is_open());
+    assert_tuner_input(log.read(&[]), "pointer");
 }
 
 #[test]

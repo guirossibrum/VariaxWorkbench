@@ -714,7 +714,9 @@ impl LivePanel {
     }
 
     pub(super) fn shows_operation_progress(&self) -> bool {
-        self.worker.is_some()
+        self.worker
+            .as_ref()
+            .is_some_and(|worker| worker.command != ReadCommand::Tuner)
             || self.editor.shows_read_progress()
             || self.store.busy()
             || self.locker.busy()
@@ -834,7 +836,7 @@ impl LivePanel {
             previous.refresh_selection = None;
             previous.library_save_baseline = self.save_ingress.revision();
         }
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(test, target_os = "linux", target_os = "macos"))]
         let ingress = Arc::clone(&self.save_ingress);
         let snapshot = Arc::new(Mutex::new(previous));
         let stop = Arc::new(AtomicBool::new(false));
@@ -929,6 +931,20 @@ impl LivePanel {
                         repaint.request_repaint();
                         return result;
                     }
+                }
+                #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+                if command == ReadCommand::Tuner
+                    && let Some(result) = tuner::run_on_receiver(
+                        &ingress,
+                        &endpoint.attachment,
+                        &worker_stop,
+                        &reply_pending,
+                        &operation,
+                        publish(),
+                    )
+                {
+                    repaint.request_repaint();
+                    return result;
                 }
                 #[cfg(test)]
                 if let Some(script) = test_tuner {
@@ -1494,7 +1510,7 @@ impl LivePanel {
             if same_device && !stopped && result.is_ok() {
                 self.snapshot.tuner_mode = false;
             }
-            self.tuner.finished(stopped, result);
+            self.tuner.finished(ctx, stopped, result);
             ctx.request_repaint();
         } else if !same_device {
             if let Some(log) = &worker.log {
@@ -2208,32 +2224,18 @@ impl LivePanel {
         }
     }
 
-    pub(super) fn tuner_menu(&mut self, ui: &mut egui::Ui) {
-        if !self.visible() && !self.tuner.is_open() {
-            return;
-        }
-        let menu = ui.menu_button("Editor", |ui| {
-            if self.tuner_button(ui, true).clicked() {
-                ui.close();
-            }
-        });
-        diagnostics::popup_open(&menu, PodxtAction::TunerMenu);
-    }
-
     pub(super) fn tuner_command(&mut self, ui: &mut egui::Ui) -> Option<egui::Response> {
-        self.visible().then(|| self.tuner_button(ui, false))
-    }
-
-    fn tuner_button(&mut self, ui: &mut egui::Ui, menu: bool) -> egui::Response {
-        let mut button = egui::Button::new("Tuner").selected(self.tuner.is_open());
-        if menu {
-            button = button.shortcut_text(ui.ctx().format_shortcut(&tuner::SHORTCUT));
+        if !self.visible() {
+            return None;
         }
+        let button = egui::Button::new("Tuner")
+            .selected(self.tuner.is_open())
+            .shortcut_text(ui.ctx().format_shortcut(&tuner::SHORTCUT));
         let response = ui.add_enabled(self.can_open_tuner() || self.tuner.is_open(), button);
         if let Some(input) = diagnostics::click_input(&response) {
             self.toggle_tuner(ui.ctx(), input.into());
         }
-        response
+        Some(response)
     }
 
     fn toggle_tuner(&mut self, ctx: &egui::Context, input: PodxtCommandInput) {
@@ -2574,13 +2576,17 @@ impl LivePanel {
                     egui::Button::new(label),
                 );
                 if let Some(input) = diagnostics::click_input(&button) {
-                    let action = match worker.command {
-                        ReadCommand::Tuner => PodxtAction::StopTuner,
-                        command if requires_library(command) => PodxtAction::CancelLibraryRead,
-                        _ => PodxtAction::CancelDiagnosticRead,
-                    };
-                    worker.cancel_action(action, Some(input.into()));
-                    self.cancel();
+                    if worker.command == ReadCommand::Tuner {
+                        self.toggle_tuner(ui.ctx(), input.into());
+                    } else {
+                        let action = if requires_library(worker.command) {
+                            PodxtAction::CancelLibraryRead
+                        } else {
+                            PodxtAction::CancelDiagnosticRead
+                        };
+                        worker.cancel_action(action, Some(input.into()));
+                        self.cancel();
+                    }
                 }
             }
         });

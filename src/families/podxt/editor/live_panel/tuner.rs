@@ -3,7 +3,7 @@ use variax_workbench::ui::tuner_popup::{
     TunerAction, TunerNote, TunerPopup, TunerReading as DisplayReading, TunerState,
 };
 
-// A physical on notice can start the same CC 69 write path as the menu.
+// A physical on notice can start the same CC 69 write path as the toolbar.
 const DEVICE_TUNER_AUTO_OPEN_LOCKED: bool = true;
 
 pub(super) const SHORTCUT: egui::KeyboardShortcut =
@@ -49,7 +49,7 @@ pub(super) struct Tuner {
     popup: TunerPopup,
     state: State,
     pending_device_open: bool,
-    dismiss_after_stop: bool,
+    dismiss_after_stop: Option<PodxtCommandInput>,
     restore_focus: bool,
     #[cfg(test)]
     pub(super) presentation_time: Option<Instant>,
@@ -97,11 +97,7 @@ impl Tuner {
             return false;
         }
         if let State::Running { detached: false } = self.state {
-            let worker = worker.expect("an active tuner owns the read worker");
-            if !worker.stop.load(Ordering::Acquire) {
-                self.dismiss_after_stop = true;
-                worker.cancel_action(PodxtAction::StopTuner, Some(input));
-            }
+            self.stop(worker.expect("an active tuner owns the read worker"), input);
         } else if !matches!(self.state, State::Running { .. }) {
             self.dismiss(ctx, input);
         }
@@ -109,10 +105,17 @@ impl Tuner {
         true
     }
 
+    fn stop(&mut self, worker: &Worker, input: PodxtCommandInput) {
+        if !worker.stop.load(Ordering::Acquire) {
+            self.dismiss_after_stop = Some(input);
+            worker.cancel_action(PodxtAction::StopTuner, Some(input));
+        }
+    }
+
     pub(super) fn started(&mut self, result: Result<(), String>, log: Option<CommandLog>) {
         self.log = log;
         self.pending_device_open = false;
-        self.dismiss_after_stop = false;
+        self.dismiss_after_stop = None;
         self.state = match result {
             Ok(()) => State::Running { detached: false },
             Err(error) => State::Error(error),
@@ -126,18 +129,27 @@ impl Tuner {
         }
     }
 
-    pub(super) fn finished(&mut self, stop_requested: bool, result: Result<(), String>) {
+    pub(super) fn finished(
+        &mut self,
+        ctx: &egui::Context,
+        stop_requested: bool,
+        result: Result<(), String>,
+    ) {
         let State::Running { detached } = self.state else {
             return;
         };
         let cancelled = stop_requested && read_cancelled(&result);
-        let close = !detached
-            && (!stop_requested || self.dismiss_after_stop)
-            && (result.is_ok() || cancelled);
+        let input = self.dismiss_after_stop.take();
+        let close =
+            (input.is_some() || !detached && !stop_requested) && (result.is_ok() || cancelled);
         if close {
-            self.log = None;
-            self.state = State::Hidden;
-            self.restore_focus = true;
+            if let Some(input) = input {
+                self.dismiss(ctx, input);
+            } else {
+                self.log = None;
+                self.state = State::Hidden;
+                self.restore_focus = true;
+            }
             return;
         }
         self.state = match result {
@@ -201,8 +213,10 @@ impl Tuner {
         let action = self.popup.show_with_input(ctx, state);
         match action {
             Some((TunerAction::Stop, input)) => {
-                let worker = worker.expect("tuner stop requires an active worker");
-                worker.cancel_action(PodxtAction::StopTuner, Some(input.into()));
+                self.stop(
+                    worker.expect("tuner stop requires an active worker"),
+                    input.into(),
+                );
                 ctx.request_repaint();
             }
             Some((TunerAction::Dismiss, input)) => {
@@ -214,4 +228,46 @@ impl Tuner {
             None => {}
         }
     }
+}
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+pub(super) fn run_on_receiver(
+    ingress: &detection::PodxtSaveIngress,
+    attachment: &detection::AttachmentKey,
+    stop: &Arc<AtomicBool>,
+    reply_pending: &Arc<AtomicBool>,
+    log: &TraceOperation,
+    publish: impl FnMut(ReadUpdate) + Send + 'static,
+) -> Option<Result<(), String>> {
+    use detection::ordered::AfterExchange;
+    use variax_workbench::device_stream::PodxtEditorReadPolicy;
+
+    let worker_stop = Arc::clone(stop);
+    let pending = Arc::clone(reply_pending);
+    ingress
+        .ordered
+        .submit_retained(
+            attachment,
+            PodxtEditorReadPolicy(ReadCommand::Tuner),
+            Some(log.clone()),
+            Duration::ZERO,
+            || stop.load(Ordering::Acquire),
+            move |session, _| {
+                let cancelled = || worker_stop.load(Ordering::Acquire);
+                let result = hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
+                    hardware_gates::run_if_unlocked(Gate::CurrentSettingsRead, || {
+                        check_session_admission(cancelled, &pending)?;
+                        podxt::tuner_on_verified_session(session, cancelled, publish)
+                    })
+                });
+                // Ordinary cancellation includes successful tuner-off. Return it
+                // as the operation outcome without releasing the shared link.
+                if read_cancelled(&result) {
+                    Ok(AfterExchange::Retain(result))
+                } else {
+                    result.map(|()| AfterExchange::Retain(Ok(())))
+                }
+            },
+        )
+        .map(|result| result.and_then(|outcome| outcome))
 }

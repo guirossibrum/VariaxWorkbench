@@ -79,8 +79,8 @@ Earlier captures from floating windows using test presets with device discovery 
   Open Tone Locker to browse local files and the PODxt Live tones and setup
   banks side by side, including imported library backups offline. Open multiple
   bundle and collection browsers and drag groups between compatible libraries.
-  On a supported
-  connection, Editor → Tuner or Ctrl/Command+T opens the Digital and Analog tuner.
+  On a supported connection, the Tuner toolbar button or Ctrl/Command+T
+  opens the Digital and Analog tuner.
 - **HD500X files (early).** Opens HD Edit presets, setlists, and bundles and
   saves copies. Only a few settings on nine effect models can be edited; the
   rest is kept as is. The CLI inspects, extracts, edits and saves file copies.
