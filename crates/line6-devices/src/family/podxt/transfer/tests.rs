@@ -174,3 +174,5 @@ fn whole_tone_validates_length_model_and_seven_bit_payload() {
         original
     );
 }
+
+mod parity;
