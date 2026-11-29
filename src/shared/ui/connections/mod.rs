@@ -90,6 +90,7 @@ struct Row {
     presence_uncertain: bool,
     wait_reason: Option<&'static str>,
     reconnected: bool,
+    offer_guitar_editor: bool,
     shown: bool,
     status_trace: Operation,
     last_drawn_status: Cell<Option<ConnectionCardState>>,
@@ -165,6 +166,7 @@ impl Connections {
             presence_uncertain: false,
             wait_reason: None,
             reconnected: existing.is_some(),
+            offer_guitar_editor: false,
             shown: true,
             status_trace: Operation::begin(Endpoint::Workbench),
             last_drawn_status: Cell::new(None),
@@ -464,6 +466,7 @@ impl Connections {
             || !self.completed_read
             || !self.shown_rows().all(|row| {
                 !row.presence_uncertain
+                    && !row.offer_guitar_editor
                     && matches!(row.status, Status::Complete { .. } | Status::Unsupported)
             })
         {
@@ -496,6 +499,12 @@ impl Connections {
         self.diagnostics.push(message);
         self.manual_close = true;
         self.close_at = None;
+    }
+
+    pub fn set_guitar_editor_offers(&mut self, offers: &[Attachment]) {
+        for row in &mut self.rows {
+            row.offer_guitar_editor = offers.contains(&row.attachment);
+        }
     }
 
     pub fn is_complete(&self, attachment: Attachment) -> bool {

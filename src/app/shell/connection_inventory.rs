@@ -91,6 +91,27 @@ impl Workbench {
         }
     }
 
+    pub(super) fn guitar_editor_offers(&self) -> impl Iterator<Item = (Attachment, &DeviceKey)> {
+        self.connection_inventory.rows.values().filter_map(|row| {
+            let key = row.current.as_ref()?;
+            let device = self.connection_inventory.devices.get(key)?;
+            (key.family_id == "variax"
+                && self.tabs.is_dismissed(key)
+                && matches!(device.support, DeviceSupport::Verified(_)))
+            .then_some((row.attachment, key))
+        })
+    }
+
+    pub(super) fn open_connected_editor_action(&mut self, key: &DeviceKey, ctx: &egui::Context) {
+        let disposition = if self.open_connected_editor(key).is_some() {
+            Disposition::Applied
+        } else {
+            Disposition::Failed
+        };
+        self.shell_button(ShellAction::OpenConnectedEditor, key.family_id, disposition);
+        ctx.request_repaint();
+    }
+
     pub(super) fn open_connected_editor(&mut self, key: &DeviceKey) -> Option<super::TabId> {
         let device = self.connection_inventory.devices.get(key)?;
         if !matches!(device.support, DeviceSupport::Verified(_)) {

@@ -268,7 +268,14 @@ fn device_row(
                         if row.reconnected && row.status != Status::Disconnected {
                             ui.label("Reconnected after disconnect");
                         }
-                        row_status(ui, row, startup)
+                        let action = row_status(ui, row, startup);
+                        if !startup
+                            && row.offer_guitar_editor
+                            && ui.add(action_button("Open guitar editor")).clicked()
+                        {
+                            return Some(Action::OpenEditor(row.attachment));
+                        }
+                        action
                     })
                     .inner
                 })
