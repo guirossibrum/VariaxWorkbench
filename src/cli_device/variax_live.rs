@@ -1,10 +1,9 @@
 use crate::{
     document::EditorDocument,
-    hardware_gates::VARIAX_LIVE_EDIT_SEND_LOCKED,
     session_log::{Command, Disposition, EditorAction, Operation, WidgetInput},
     variax_live_buffer::{
-        LIBRARIAN_AUDITION_LOCK_REASON, LIBRARIAN_AUDITION_LOCKED, LIVE_EDIT_LOCK_REASON,
-        MANUAL_EDIT_BUFFER_SEND_LOCKED, MANUAL_SEND_LOCK_REASON,
+        LIBRARIAN_AUDITION_LOCK_REASON, LIBRARIAN_AUDITION_LOCKED, MANUAL_EDIT_BUFFER_SEND_LOCKED,
+        MANUAL_SEND_LOCK_REASON, live_edit_admission,
     },
 };
 
@@ -38,7 +37,7 @@ impl Mode {
 
     fn admission(self) -> Result<(), String> {
         match self {
-            Self::Automatic if VARIAX_LIVE_EDIT_SEND_LOCKED => Err(LIVE_EDIT_LOCK_REASON.into()),
+            Self::Automatic => live_edit_admission().map_err(str::to_owned),
             Self::Manual if MANUAL_EDIT_BUFFER_SEND_LOCKED => Err(MANUAL_SEND_LOCK_REASON.into()),
             Self::Audition if LIBRARIAN_AUDITION_LOCKED => {
                 Err(LIBRARIAN_AUDITION_LOCK_REASON.into())
@@ -198,11 +197,9 @@ fn live_edit_requires_consent_and_confirmation_and_shares_the_gui_switch() {
         );
     }
     let flags = ["--yes".into(), "--confirm".into()];
-    let expected = if VARIAX_LIVE_EDIT_SEND_LOCKED {
-        LIVE_EDIT_LOCK_REASON
-    } else {
-        "Variax live editing requires a supported Linux USB build."
-    };
+    let expected = live_edit_admission()
+        .err()
+        .unwrap_or("Variax live editing requires a supported Linux USB build.");
     assert_eq!(
         session.send(&document, &flags, &trace).unwrap_err(),
         expected

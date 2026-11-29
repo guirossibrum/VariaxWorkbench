@@ -606,7 +606,7 @@ fn whole_tone_transport_verifies_saved_snapshot_and_reads_back_resend_or_replay(
 }
 
 #[test]
-fn direct_gestures_share_the_closed_owner_switch_before_discovery() {
+fn direct_gestures_require_live_mode_and_send_only_the_original_control_message() {
     let mut editor = EditSession::default();
     assert!(!editor.keep_amp_settings);
     local(&mut editor, &["load-amp-defaults", "off"]).unwrap();
@@ -623,8 +623,27 @@ fn direct_gestures_share_the_closed_owner_switch_before_discovery() {
         command.extend(["--yes", "--confirm"]);
         let (disposition, detail) = local(&mut editor, &command).unwrap_err();
         assert_eq!(disposition, Disposition::Blocked);
-        assert!(detail.contains("owner-run"), "{detail}");
+        assert!(detail.contains("Enter Live"), "{detail}");
     }
+
+    let trace = Trace::begin(Endpoint::Podxt);
+    let enter = fake(read_playing(40, 0));
+    attempt(
+        &mut editor,
+        &["enter-live", "--yes"],
+        None,
+        &trace,
+        fixture,
+        &enter,
+    )
+    .unwrap();
+
+    let edit = fake(vec![identity(), (vec![0xb0, 13, 64], None)]);
+    let command = ["direct", "set", "DRIVE", "50", "--yes", "--confirm"];
+    let result = attempt(&mut editor, &command, None, &trace, fixture, &edit).unwrap();
+    assert!(result.contains("direct edit sent"));
+    assert_eq!(editor.drafts.counts(), (1, 0));
+    assert_eq!(edit.closed.get(), 1);
 }
 
 #[test]

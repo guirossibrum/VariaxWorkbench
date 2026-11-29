@@ -1,9 +1,9 @@
 # Variax editor working-buffer test (#204)
 
-The editor has separate closed compile-time switches for automatic live
-editing and manual Send Edit Buffer. This card is for an owner-run build
-after approval of the specific switch used for the test. Offline tests
-check the editor sequences against Workbench 1.75.
+The editor has separate compile-time switches for automatic live editing,
+physical draft replay and manual Send Edit Buffer. #410 decision 1 opens
+automatic live editing and explicit preset selection for the first owner run.
+Offline tests check the editor sequences against Workbench 1.75.
 
 Use the standard host math build and a verified recorded library backup.
 The editor uses the bundled model library. To override it with local data,
@@ -22,12 +22,12 @@ intermediate image for each tuning transition tested.
    position control and listen for the linked tone change. Change the
    alternate-tuning Enable flag. Expect the muted difference followed by the
    final program and listen for the resulting tuning.
-3. Select another position in the editor. Turn the guitar selector to a
-   clean position and confirm the editor follows it. Turn back to the dirty
-   position and confirm the draft becomes audible after the Follow settle
-   window. **Read current model from guitar…** opens an editable copy and
-   keeps the library accessible. Use **Save As** to write that copy to disk.
-   Test **Send Edit Buffer** in the build approved for its separate switch.
+3. Select another position in the editor, then click the dirty position
+   to audition its draft. Turn the guitar selector to a clean position
+   and confirm the editor follows. Turn back to the dirty position and
+   confirm the physical selector recalls the saved sound while the local
+   draft remains in the editor. Physical draft replay and manual **Send
+   Edit Buffer** require their separate approved builds.
 4. Turn Live editing off during a local edit. Confirm it stops sending
    updates. After a disconnect and verified reconnect, confirm Live
    editing is off and local edits remain in the editor.

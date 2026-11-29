@@ -56,10 +56,10 @@ pub const G5_FULL_BACKUP_READ_LOCKED: bool = false;
 pub const G5_DEVICE_CHECK_BACKUP_LOCKED: bool = false;
 /// Released 2026-11-23 with every other gate.
 pub const G6_EDIT_BUFFER_WRITE_LOCKED: bool = false;
-/// Working-buffer live editing and checked CLI recall await their owner test.
-pub const VARIAX_LIVE_EDIT_SEND_LOCKED: bool = true;
-/// Single-message preset selection awaits the owner's first rig test (#388).
-pub const VARIAX_PRESET_SELECT_LOCKED: bool = true;
+/// Working-buffer live editing is open for the first owner run (#410 decision 1).
+pub const VARIAX_LIVE_EDIT_SEND_LOCKED: bool = false;
+/// Single-message preset selection is open for the first owner run (#410 decision 1).
+pub const VARIAX_PRESET_SELECT_LOCKED: bool = false;
 pub const VARIAX_PRESET_SELECT_LOCK_REASON: &str =
     "Guitar preset switching is closed pending its first owner rig test.";
 
@@ -82,6 +82,9 @@ impl line6_devices::gate::GatePolicy for VariaxPresetSelectPolicy {
             && !is_locked(Gate::EditBufferWrite)
     }
 }
+/// Checked CLI recall (#358) has its own first owner run.
+pub const VARIAX_CHECKED_RECALL_LOCKED: bool = true;
+
 /// Linked recall through the app awaits its first owner run. The approval
 /// for the worktree probe does not release this app path.
 pub const VARIAX_LINKED_RECALL_LOCKED: bool = true;

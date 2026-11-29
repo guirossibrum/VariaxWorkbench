@@ -56,7 +56,7 @@ Copy to Swap and an empty Swap Buffer need no device connection.
 Use device edit --help for control names and values. Control sends in Live mode.
 Tap uses the interval between two taps. In Edit mode it stages tempo locally.
 Direct gestures use one editor event and the current model and pack selection.
-New direct sends remain closed until the owner-run rig test (#391).
+Direct sends audition in the working buffer and require both consent flags.
 The linked panel selection is local. Model and Tone send wrapped electric
 Variax changes and remain closed until the separate owner-run rig test (#392).
 End edit session clears the snapshot and staged controls and retains channel drafts

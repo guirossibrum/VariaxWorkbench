@@ -51,9 +51,12 @@ impl GatePolicy for WholeToneWrite {
 /// Validate a direct gesture against the playing model and project the
 /// editor's dependent values into its working copy.
 pub mod direct {
-    use crate::pod_preset::{PodTone, podxt_tone_from_dump};
+    use crate::{
+        pod_preset::{PodTone, podxt_tone_from_dump},
+        shared::audition::{WorkingBufferEdit, audition},
+    };
     use line6_devices::family::podxt::{
-        EditorBuffer, TonePayload, controls::direct_edit, linked_variax,
+        EditorBuffer, Packs, TonePayload, controls::direct_edit, linked_variax,
     };
     use line6_devices::session::{Link, Session};
 
@@ -69,6 +72,27 @@ pub mod direct {
         projected: EditorBuffer,
         reset_payload: Option<TonePayload>,
         linked_control: Option<(linked_variax::ElectricControl, u8)>,
+    }
+
+    struct DirectSend<'a> {
+        gesture: direct_edit::Gesture<'a>,
+        packs: Packs,
+        load_amp_defaults: bool,
+        outstanding: &'a mut bool,
+    }
+
+    impl WorkingBufferEdit for DirectSend<'_> {
+        type Output = Option<line6_devices::family::podxt::EditBuffer>;
+
+        fn send<L: Link>(self, session: &mut Session<L>) -> Result<Self::Output, String> {
+            direct_edit::send(
+                session,
+                self.gesture,
+                self.packs,
+                self.load_amp_defaults,
+                self.outstanding,
+            )
+        }
     }
 
     impl Edit {
@@ -220,12 +244,14 @@ pub mod direct {
                 direct_edit::Gesture::Parameters(&self.changes),
                 direct_edit::Gesture::ResetEq,
             );
-            let merged = direct_edit::send(
+            let merged = audition(
                 session,
-                gesture,
-                self.projected.packs,
-                load_amp_defaults,
-                outstanding,
+                DirectSend {
+                    gesture,
+                    packs: self.projected.packs,
+                    load_amp_defaults,
+                    outstanding,
+                },
             )?;
             let mut projected = self.projected.clone();
             if let Some(mut merged) = merged {

@@ -1,9 +1,10 @@
 //! Shared Variax editor working-buffer preparation and send.
 use crate::{
     edit::{TUNING, WIRING},
-    hardware_gates::{Gate, is_locked},
+    hardware_gates::{Gate, VARIAX_LIVE_EDIT_SEND_LOCKED, is_locked},
     host::{HostEngine, HostOptions, HostParameters, ModelLibrary},
     preset::PresetFile,
+    shared::audition::{WorkingBufferEdit, audition},
     variax_library::{CompletedVariaxBackup, LibraryPreferences},
 };
 use line6_devices::{
@@ -18,6 +19,14 @@ use sha2::{Digest, Sha256};
 use std::{borrow::Cow, io::Read, path::Path};
 
 pub const LIVE_EDIT_LOCK_REASON: &str = "Live editing awaits its first owner test.";
+
+pub fn live_edit_admission() -> Result<(), &'static str> {
+    if VARIAX_LIVE_EDIT_SEND_LOCKED {
+        Err(LIVE_EDIT_LOCK_REASON)
+    } else {
+        Ok(())
+    }
+}
 
 pub const LIBRARIAN_AUDITION_LOCKED: bool = true;
 pub const LIBRARIAN_AUDITION_LOCK_REASON: &str =
@@ -68,7 +77,54 @@ pub fn send_tone<L: Link>(
     position: f32,
     stopping: impl FnMut() -> bool,
 ) -> Result<(), String> {
-    write::edit_editor(session, Edit::Tone(position), stopping)
+    send_edit(session, Edit::Tone(position), stopping, Connection::Scoped)
+}
+
+/// Send the tone control while the editor's relay and MIDI session are active.
+pub fn send_tone_connected<L: Link>(
+    session: &mut Session<L>,
+    position: f32,
+    stopping: impl FnMut() -> bool,
+) -> Result<(), String> {
+    send_edit(session, Edit::Tone(position), stopping, Connection::Held)
+}
+
+enum Connection {
+    Scoped,
+    Held,
+}
+
+fn send_edit<L: Link>(
+    session: &mut Session<L>,
+    edit: Edit<'_>,
+    stopping: impl FnMut() -> bool,
+    connection: Connection,
+) -> Result<(), String> {
+    audition(
+        session,
+        EditorSend {
+            edit,
+            stopping,
+            connection,
+        },
+    )
+}
+
+struct EditorSend<'a, F> {
+    edit: Edit<'a>,
+    stopping: F,
+    connection: Connection,
+}
+
+impl<F: FnMut() -> bool> WorkingBufferEdit for EditorSend<'_, F> {
+    type Output = ();
+
+    fn send<L: Link>(self, session: &mut Session<L>) -> Result<(), String> {
+        match self.connection {
+            Connection::Scoped => write::edit_editor(session, self.edit, self.stopping),
+            Connection::Held => write::edit_editor_connected(session, self.edit, self.stopping),
+        }
+    }
 }
 
 pub struct BufferWrite;
@@ -173,7 +229,7 @@ impl PreparedSend {
             &self.image,
             self.transition.as_ref(),
             previous,
-            |edit| write::edit_editor_connected(session, edit, stopping),
+            |edit| send_edit(session, edit, stopping, Connection::Held),
         )
     }
 }
@@ -187,7 +243,7 @@ pub(crate) fn send_on<L: Link>(
     stopping: impl Fn() -> bool,
 ) -> Result<Image, String> {
     send_using(name, image, transition, previous, |edit| {
-        write::edit_editor(session, edit, stopping)
+        send_edit(session, edit, stopping, Connection::Scoped)
     })
 }
 

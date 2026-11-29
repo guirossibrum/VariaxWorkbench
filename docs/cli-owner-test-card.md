@@ -572,7 +572,7 @@ being absent instead of the stated switch reason is a build mismatch.
 | --- | --- | --- |
 | PODxt `store`, `store-current` | `STORE_OWNER_APPROVED` and `PODXT_REPLACEMENT_STORE_OWNER_APPROVED` are false. | PODxt store is not approved. Backup verification is available offline. |
 | Variax Write and Sync | The separate `WRITE_TO_DEVICE_LOCKED` and `SYNC_TO_DEVICE_LOCKED` are true. [Variax shared admission](../src/families/variax/device_sync.rs) | This Variax store path is closed pending its first owner test. |
-| Variax stored recall | `VARIAX_LIVE_EDIT_SEND_LOCKED` is true. | Stored Variax recall is closed by the editor Live switch. |
+| Variax stored recall | `VARIAX_CHECKED_RECALL_LOCKED` is true. | Checked Variax recall awaits its first owner test. |
 | Linked recall | `VARIAX_LINKED_RECALL_LOCKED` is true. | Linked Variax recall is closed pending its first owner test. |
 
 Expect `units: []` and nonzero exit. Check typed blocked store, Sync or

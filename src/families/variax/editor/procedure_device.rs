@@ -29,16 +29,13 @@ fn get_on<L: line6_devices::session::Link>(
 
 #[cfg(not(test))]
 use {
-    line6_devices::family::variax::{
-        self,
-        write::{self, Edit},
-    },
+    line6_devices::family::variax,
     std::{
         path::{Path, PathBuf},
         sync::Arc,
     },
     variax_workbench::variax_live_buffer::{
-        BufferWrite, prepare_recalled_send, prepare_send, prepare_tone,
+        BufferWrite, prepare_recalled_send, prepare_send, prepare_tone, send_tone_connected,
     },
 };
 
@@ -114,9 +111,7 @@ impl EditBufferDevice for EditorDevice {
             BufferWrite,
             cancel,
             attachment.command_trace.clone(),
-            move |session, stopping| {
-                write::edit_editor_connected(session, Edit::Tone(position), stopping)
-            },
+            move |session, stopping| send_tone_connected(session, position, stopping),
         )
     }
 

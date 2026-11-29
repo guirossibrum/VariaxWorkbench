@@ -401,7 +401,7 @@ fn linked_request() -> Request {
 #[test]
 fn real_dispatch_requires_both_flags_and_keeps_compile_time_switches_closed() {
     for (mut request, flags) in [
-        (stored_request(), "Live switch"),
+        (stored_request(), "first owner test"),
         (linked_request(), "first owner test"),
     ] {
         let fake = Fake::default();

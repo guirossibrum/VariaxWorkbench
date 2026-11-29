@@ -18,14 +18,16 @@ use std::{
     time::Duration,
 };
 use variax_workbench::{
-    hardware_gates::{
-        Gate, VARIAX_LIVE_EDIT_SEND_LOCKED, VARIAX_PRESET_SELECT_LOCKED, run_if_unlocked,
-    },
+    hardware_gates::{Gate, VARIAX_PRESET_SELECT_LOCKED, run_if_unlocked},
     variax_live_buffer::{
-        LIBRARIAN_AUDITION_LOCKED, LIVE_EDIT_LOCK_REASON, MANUAL_EDIT_BUFFER_SEND_LOCKED,
-        MANUAL_SEND_LOCK_REASON, Previous,
+        LIBRARIAN_AUDITION_LOCKED, MANUAL_EDIT_BUFFER_SEND_LOCKED, MANUAL_SEND_LOCK_REASON,
+        Previous, live_edit_admission,
     },
 };
+
+// Turning the guitar's selector still follows locally. Replaying a dirty
+// slot in response to that physical event needs its own approval.
+const FOLLOW_DRAFT_REPLAY_LOCKED: bool = true;
 
 /// Editor commands borrow the current guitar connection. Working-buffer
 /// sends return the transmitted image for subsequent differences. A preset
@@ -186,9 +188,9 @@ pub(super) struct LiveEdit {
     worker: Option<Work>,
     fetched: Option<(PresetFile, Operation)>,
     #[cfg(test)]
-    fake_unlocked: bool,
+    fake_manual_send_unlocked: bool,
     #[cfg(test)]
-    fake_program_unlocked: bool,
+    fake_follow_replay_unlocked: bool,
     #[cfg(test)]
     fake_librarian_unlocked: bool,
 }
@@ -280,17 +282,13 @@ impl LiveEdit {
 
     fn permits(&self, action: Action) -> bool {
         #[cfg(test)]
-        if matches!(action, Action::Program(_)) && self.fake_program_unlocked
+        if matches!(action, Action::Send) && self.fake_manual_send_unlocked
             || matches!(action, Action::LibrarianAudition) && self.fake_librarian_unlocked
-            || !matches!(
-                action,
-                Action::Program(_) | Action::GetPlayback | Action::LibrarianAudition
-            ) && self.fake_unlocked
         {
             return true;
         }
         match action {
-            Action::Automatic | Action::Tone(_) | Action::Select => !VARIAX_LIVE_EDIT_SEND_LOCKED,
+            Action::Automatic | Action::Tone(_) | Action::Select => live_edit_admission().is_ok(),
             Action::Program(_) => !VARIAX_PRESET_SELECT_LOCKED,
             Action::Send => !MANUAL_EDIT_BUFFER_SEND_LOCKED,
             Action::LibrarianAudition => !LIBRARIAN_AUDITION_LOCKED,
@@ -299,6 +297,14 @@ impl LiveEdit {
                 !variax_workbench::variax_live_buffer::GET_EDIT_BUFFER_PLAYBACK_LOCKED
             }
         }
+    }
+
+    fn permits_follow_replay(&self) -> bool {
+        #[cfg(test)]
+        if self.fake_follow_replay_unlocked {
+            return true;
+        }
+        !FOLLOW_DRAFT_REPLAY_LOCKED
     }
 
     fn ready(&self, action: Action) -> bool {
@@ -601,7 +607,7 @@ impl VariaxEditor {
         }
         let unsent = document.slot_is_unsent(bank, slot);
         let action = if physical {
-            if !unsent || !self.live_edit.enabled() {
+            if !unsent || !self.live_edit.enabled() || !self.live_edit.permits_follow_replay() {
                 return None;
             }
             Action::Select
@@ -746,12 +752,16 @@ impl VariaxEditor {
         let can_enable = self.edit_buffer_available()
             && self.has_edit_buffer_model()
             && self.live_edit.ready(Action::Automatic);
-        let toggle = ui
-            .add_enabled(
-                enabled || can_enable,
-                egui::Checkbox::new(&mut enabled, "Live editing"),
-            )
-            .on_disabled_hover_text(LIVE_EDIT_LOCK_REASON);
+        let toggle = ui.add_enabled(
+            enabled || can_enable,
+            egui::Checkbox::new(&mut enabled, "Live editing"),
+        );
+        if let Err(reason) = live_edit_admission() {
+            ui.weak(reason);
+        }
+        #[cfg(test)]
+        self.slot_file_buttons
+            .insert("live-edit-toggle", toggle.rect);
         if toggle.changed() {
             diagnostics::action(
                 EditorAction::LiveEditing {
@@ -1381,7 +1391,7 @@ mod tests {
         let tab = super::super::refresh::tests::verified_tab();
         editor.observe_device(Some(&tab));
         editor.live_edit.device = Some(Arc::new(CheckedWireDevice));
-        editor.live_edit.fake_unlocked = true;
+        editor.live_edit.fake_manual_send_unlocked = true;
 
         let frame = |editor: &mut VariaxEditor, events| {
             diagnostics::with_log(&capture.log, || {
@@ -1393,6 +1403,7 @@ mod tests {
                     },
                     |ctx| {
                         egui::CentralPanel::default().show(ctx, |ui| {
+                            editor.live_edit_toggle(ui);
                             editor.edit_buffer_actions(ui);
                             editor.float_control(
                                 ui,
@@ -1421,7 +1432,9 @@ mod tests {
         click(editor, send);
         complete(editor);
         assert!(editor.error.is_none());
-        editor.live_edit.enabled = true;
+        let live = editor.slot_file_buttons["live-edit-toggle"].center();
+        click(editor, live);
+        assert!(editor.live_edit.enabled());
 
         let slider = editor.pickup_slider.unwrap();
         let start = Pos2::new(slider.left() + 30., slider.center().y);
@@ -1521,7 +1534,6 @@ mod tests {
         let editor = app.variax_mut();
         editor.open_example();
         let device = connect(editor, None);
-        editor.live_edit.fake_unlocked = true;
         editor.live_edit.enabled = true;
         editor.change(|preset| preset.set_parameter(WIRING, 0x200005, 0, 0));
         editor.live_selection_followed();
@@ -1570,7 +1582,7 @@ mod tests {
         assert_eq!(editor.document.as_ref().unwrap().selection(), Some(origin));
         assert!(device.calls.lock().unwrap().is_empty());
 
-        // Closed live switch still follows locally.
+        // The replay switch stays closed with ordinary Live editing enabled.
         editor
             .follow
             .test_program(dirty, now - Duration::from_secs(2));
@@ -1580,7 +1592,6 @@ mod tests {
 
         // A clean physical destination never echoes the PC.
         let clean = Preset::new(origin.0 as u8, origin.1 as u8).unwrap();
-        editor.live_edit.fake_unlocked = true;
         editor
             .follow
             .test_program(clean, now - Duration::from_secs(2));
@@ -1588,6 +1599,7 @@ mod tests {
         assert_eq!(editor.document.as_ref().unwrap().selection(), Some(origin));
         assert!(device.calls.lock().unwrap().is_empty());
 
+        editor.live_edit.fake_follow_replay_unlocked = true;
         editor
             .follow
             .test_program(dirty, now - Duration::from_secs(3));
@@ -1662,8 +1674,7 @@ mod tests {
         };
         frame(&mut app, vec![]);
         frame(&mut app, vec![]);
-        // An enabled fixture with the closed send switch admits local selection only.
-        app.variax_mut().live_edit.enabled = true;
+        // Before enabling Live, the example bundle is selected locally.
         let slot = app.variax().bank_slots[&0].center();
         click(&mut app, slot);
         assert_eq!(
@@ -1673,7 +1684,6 @@ mod tests {
         assert!(device.calls.lock().unwrap().is_empty());
 
         let editor = app.variax_mut();
-        editor.live_edit.fake_unlocked = true;
         editor.live_edit.enabled = true;
         editor.change(|preset| preset.rename("Keep local draft"));
         let before = editor.document.as_ref().unwrap().as_bytes().to_vec();
@@ -1732,11 +1742,8 @@ mod tests {
             .iter()
             .filter(|r| r["action"]["id"] == "selection")
             .collect();
-        for (index, input, outcome) in [
-            (0, "pointer", "blocked"),
-            (1, "pointer", "applied"),
-            (2, "keyboard", "applied"),
-        ] {
+        assert_eq!(selections[0]["action"]["input"], "pointer");
+        for (index, input) in [(1, "pointer"), (2, "keyboard")] {
             let selection = selections[index];
             assert_eq!(selection["action"]["input"], input);
             assert!(
@@ -1744,7 +1751,7 @@ mod tests {
                     .iter()
                     .any(|r| r["operation"] == selection["operation"]
                         && r["action"]["command"] == "load_slot"
-                        && r["disposition"] == outcome)
+                        && r["disposition"] == "applied")
             );
         }
     }
@@ -1755,7 +1762,6 @@ mod tests {
         let editor = app.variax_mut();
         editor.open_example();
         let device = connect(editor, None);
-        editor.live_edit.fake_unlocked = true;
         editor.live_edit.enabled = true;
         let first = editor.document.as_ref().unwrap().preset().name().to_owned();
         editor.advance_edit_buffer();
@@ -1834,17 +1840,12 @@ mod tests {
     }
 
     #[test]
-    fn closed_switches_refuse_sends_and_manual_get_keeps_the_library() {
+    fn closed_manual_send_and_get_playback_keep_the_library() {
         let (_, mut app) = app();
         let editor = app.variax_mut();
         editor.open_example();
         let device = connect(editor, None);
-        for action in [
-            Action::Automatic,
-            Action::Tone(0.5),
-            Action::Select,
-            Action::Send,
-        ] {
+        for action in [Action::Send, Action::GetPlayback, Action::LibrarianAudition] {
             assert!(
                 editor
                     .live_edit
@@ -1854,7 +1855,7 @@ mod tests {
         }
         assert!(device.calls.lock().unwrap().is_empty());
 
-        editor.live_edit.fake_unlocked = true;
+        editor.live_edit.fake_manual_send_unlocked = true;
         let before = editor.document.as_ref().unwrap().as_bytes().to_vec();
         let initial = editor.document.as_ref().unwrap().preset().name().to_owned();
         editor.start_edit_buffer_with(Action::Send, editor.live_model(), diagnostics::begin());
@@ -1915,7 +1916,6 @@ mod tests {
             )
             .unwrap();
         let device = connect(editor, None);
-        editor.live_edit.fake_unlocked = true;
         editor.live_edit.enabled = true;
         editor.start_edit_buffer_with(Action::Send, editor.live_model(), diagnostics::begin());
         editor.advance_edit_buffer();
@@ -1937,7 +1937,6 @@ mod tests {
         let editor = app.variax_mut();
         let (tx, rx) = mpsc::channel();
         let device = connect(editor, Some(tx));
-        editor.live_edit.fake_unlocked = true;
         editor.live_edit.enabled = true;
         editor.advance_edit_buffer();
         let timeout = Instant::now() + Duration::from_secs(2);
