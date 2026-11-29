@@ -16,9 +16,11 @@ use std::{
     thread::JoinHandle,
     time::{Duration, Instant},
 };
-use variax_workbench::session_log::{ConnectionOutcome, ConnectionReason, ConnectionStage};
+use variax_workbench::{
+    device_stream::FOLLOW_CONTROLLER_SETTLE as CONTROLLER_SETTLE,
+    session_log::{ConnectionOutcome, ConnectionReason, ConnectionStage},
+};
 
-const CONTROLLER_SETTLE: Duration = Duration::from_millis(250);
 const SLOT_SETTLE: Duration = Duration::from_millis(300);
 const EDITED_SLOT_SETTLE: Duration = Duration::from_secs(1);
 const CLIP_PULSE: Duration = Duration::from_millis(200);
@@ -1275,24 +1277,12 @@ fn follow_on_rig(
     publish: &mut dyn FnMut(FollowUpdate, Instant),
 ) -> crate::editor::detection::variax_companion::Completed<Result<ListenEnd, String>> {
     use crate::editor::detection::variax_companion::Completed;
-    use line6_devices::{
-        family::variax::follow_reporting_preflight,
-        gate::{GatePolicy, Operation},
-        session::Session,
-    };
+    use line6_devices::{family::variax::follow_reporting_preflight, session::Session};
     use std::cell::Cell;
-    use variax_workbench::hardware_gates::{Gate, is_locked, run_if_unlocked};
-
-    struct Policy;
-    impl GatePolicy for Policy {
-        fn allows(&self, operation: Operation) -> bool {
-            match operation {
-                Operation::VariaxIdentity => !is_locked(Gate::IdentityRequest),
-                Operation::VariaxRead => !is_locked(Gate::CurrentSettingsRead),
-                _ => false,
-            }
-        }
-    }
+    use variax_workbench::{
+        device_stream::VariaxFollowPolicy,
+        hardware_gates::{Gate, run_if_unlocked},
+    };
 
     let cleanup_uncertain = Cell::new(false);
     let result = (|| {
@@ -1310,7 +1300,7 @@ fn follow_on_rig(
                 ready,
                 listening: false,
             };
-            let mut session = Session::new(link, &Policy, &mut log);
+            let mut session = Session::new(link, &VariaxFollowPolicy, &mut log);
             session.log_packets = false;
             let identity_miss = Cell::new(None);
             let result = follow_reporting_preflight(

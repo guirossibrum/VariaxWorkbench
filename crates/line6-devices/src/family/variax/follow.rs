@@ -82,6 +82,20 @@ pub fn follow_reporting_preflight<L: Link>(
     cleanup_failed: impl Fn(),
     identity_missed: impl Fn(FollowIdentityMiss),
 ) -> Result<(), String> {
+    follow_on_link(session, cancelled, publish, cleanup_failed, identity_missed)
+}
+
+/// Run the continuous editor Follow session on an already locked link.
+///
+/// The caller owns the rig lock from before opening the exact attachment
+/// until after checked native release.
+pub fn follow_on_link<L: Link>(
+    session: &mut Session<L>,
+    cancelled: impl Fn() -> bool,
+    publish: impl FnMut(FollowUpdate),
+    cleanup_failed: impl Fn(),
+    identity_missed: impl Fn(FollowIdentityMiss),
+) -> Result<(), String> {
     follow_on_reporting_cleanup(
         session,
         None,

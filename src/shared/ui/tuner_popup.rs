@@ -15,8 +15,9 @@ use super::interaction::{self, WidgetInput, button_input};
 use super::theme;
 
 const READING_LIFETIME: Duration = Duration::from_secs(1);
-const IN_TUNE: i16 = 2;
-const METER_LIMIT: i16 = 50;
+use crate::device_stream::{
+    TUNER_IN_TUNE_CENTS as IN_TUNE, TUNER_METER_LIMIT_CENTS as METER_LIMIT,
+};
 
 fn window_id() -> egui::Id {
     egui::Id::new("shared-tuner-popup")

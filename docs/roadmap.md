@@ -12,6 +12,7 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 - [ ] [#354](https://github.com/guirossibrum/VariaxWorkbench/issues/354) awaits the owner's first native CLI PODxt Live channel recall and result check. [Recall command](cli-coverage.md#recall).
 - [ ] [#361](https://github.com/guirossibrum/VariaxWorkbench/issues/361) awaits the owner's first Variax live edit. The CLI shares the desktop's closed switch. [Working-buffer command](cli-coverage.md#live-edits).
 - [ ] [#349](https://github.com/guirossibrum/VariaxWorkbench/issues/349) awaits the owner's first CLI rig check.
+- [ ] [#363](https://github.com/guirossibrum/VariaxWorkbench/issues/363) awaits the owner's first CLI Variax Follow, PODxt Live Follow and PODxt tuner runs.
 - [ ] [#355](https://github.com/guirossibrum/VariaxWorkbench/issues/355) awaits the owner's first CLI PODxt tone read and Variax and PODxt Device Check backups.
 - [ ] [#362](https://github.com/guirossibrum/VariaxWorkbench/issues/362) awaits the owner's first native guided CLI Device Check and full-program Variax backup. [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316) tracks editor device-read follow-ups.
 - [ ] [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316) tracks the remaining CLI parity work. See the [generated inventory instructions and proposed implementation splits](cli-coverage.md) for pending actions and capabilities.

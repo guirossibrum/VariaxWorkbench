@@ -13,8 +13,8 @@ pub mod firmware_read;
 mod follow;
 pub mod procedures;
 pub use follow::{
-    FollowIdentityMiss, FollowUpdate, follow, follow_action, follow_reporting_cleanup,
-    follow_reporting_preflight, follow_window,
+    FollowIdentityMiss, FollowUpdate, follow, follow_action, follow_on_link,
+    follow_reporting_cleanup, follow_reporting_preflight, follow_window,
 };
 pub mod slot_read;
 pub mod span_read;

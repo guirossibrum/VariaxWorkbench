@@ -1,6 +1,7 @@
 use super::*;
 use diagnostics::{CommandLog, PodxtCommandInput, PodxtGesture};
 use tabs::{SyncAdmission, SyncUpdate};
+use variax_workbench::device_stream::PODXT_PENDING_REPLY as PENDING_REPLY;
 #[cfg(all(not(target_os = "linux"), not(test), feature = "usb"))]
 use variax_workbench::hardware_gates::Gate;
 use variax_workbench::session_log::Disposition;
@@ -25,7 +26,6 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-const PENDING_REPLY: &str = "A PODxt reply may still be pending or the link did not close cleanly. Reconnect the PODxt Live before using device actions.";
 const PULSE: Duration = Duration::from_millis(850);
 const REPAINT_WHILE_READING: Duration = Duration::from_millis(80);
 
@@ -183,42 +183,8 @@ impl Snapshot {
             ReadUpdate::Clip => self.clip = Some(now + PULSE),
             ReadUpdate::Tap => self.tap = Some(now + PULSE),
             ReadUpdate::Channel(location) => self.channel = Some(location),
+            ReadUpdate::SaveNotice(_) => (),
             ReadUpdate::FollowWarning(message) => self.warning = Some(message),
-        }
-    }
-}
-
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
-struct ReadPolicy(ReadCommand);
-
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
-impl GatePolicy for ReadPolicy {
-    fn allows(&self, operation: Operation) -> bool {
-        match operation {
-            Operation::PodxtIdentity => !hardware_gates::is_locked(Gate::CurrentSettingsRead),
-            Operation::PodxtRead => {
-                matches!(self.0, ReadCommand::Current | ReadCommand::Follow)
-                    && !hardware_gates::is_locked(Gate::CurrentSettingsRead)
-            }
-            Operation::PodxtPackQuery => {
-                self.0 == ReadCommand::Packs
-                    && !hardware_gates::is_locked(Gate::CurrentSettingsRead)
-            }
-            Operation::PodxtGlobalRead => {
-                matches!(self.0, ReadCommand::Globals | ReadCommand::Tuner)
-                    && !hardware_gates::is_locked(Gate::CurrentSettingsRead)
-            }
-            Operation::PodxtTunerMode => {
-                self.0 == ReadCommand::Tuner
-                    && !hardware_gates::is_locked(Gate::CurrentSettingsRead)
-            }
-            Operation::PodxtLibraryRead => {
-                matches!(
-                    self.0,
-                    ReadCommand::Library | ReadCommand::ToneBank | ReadCommand::Follow
-                ) && !hardware_gates::is_locked(Gate::FullBackupRead)
-            }
-            _ => false,
         }
     }
 }
@@ -299,7 +265,7 @@ fn transaction<'a, G>(
             reply_pending,
             lock,
             with_link,
-            ReadPolicy(command),
+            variax_workbench::device_stream::PodxtEditorReadPolicy(command),
             log,
             move |session| {
                 track_reply(reply_pending, |outstanding| {
@@ -811,7 +777,7 @@ impl LivePanel {
                     let wait = Duration::from_secs(2);
                     let ordered = ingress.ordered.submit_retained(
                         &endpoint.attachment,
-                        ReadPolicy(command),
+                        variax_workbench::device_stream::PodxtEditorReadPolicy(command),
                         Some(operation.clone()),
                         wait,
                         || worker_stop.load(Ordering::Acquire),

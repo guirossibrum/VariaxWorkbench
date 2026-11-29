@@ -56,6 +56,8 @@ pub mod cli_actions;
 #[doc(hidden)]
 pub mod cli_device;
 pub mod device_probe;
+#[doc(hidden)]
+pub mod device_stream;
 pub mod dsp;
 pub mod factory_comparison;
 pub mod factory_reference;

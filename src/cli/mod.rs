@@ -124,6 +124,9 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 W::DevicePodxtStage | W::DevicePodxtEdit => {
                     variax_workbench::cli_device::print_podxt_edit_help();
                 }
+                W::DeviceFollow | W::DeviceTuner => {
+                    variax_workbench::cli_device::print_stream_help(command);
+                }
                 W::RigCheckRun | W::RigCheckContinue => rig_check::print_real_help(),
                 _ => (),
             }
@@ -197,6 +200,8 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 | W::DeviceReadCurrent
                 | W::DeviceCheck
                 | W::DeviceBackup
+                | W::DeviceFollow
+                | W::DeviceTuner
                 | W::DeviceRecall
                 | W::DeviceStore
                 | W::DevicePodxtStage

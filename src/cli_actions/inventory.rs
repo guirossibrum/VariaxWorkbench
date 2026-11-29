@@ -334,16 +334,20 @@ gui_inventory! {
       workbench(W::PodxtPacks) => [
         OpenModelPacks,
       ];
-      Split::DeviceReads.pending() => [
-        ReadPlayingTone,
+      workbench(W::DeviceTuner) => [
         OpenTuner,
         StopTuner,
         DismissTuner,
+      ];
+      workbench(W::DeviceFollow) => [
+        FollowPlayingTone,
+      ];
+      Split::DeviceReads.pending() => [
+        ReadPlayingTone,
         ReadLibrary,
         CancelLibraryRead,
         SaveDeviceBackup,
         CancelDiagnosticRead,
-        FollowPlayingTone,
         ReadDiagnosticGlobals,
         ReadDiagnosticPacks,
         ReadDiagnosticTone,
@@ -545,7 +549,7 @@ gui_inventory! {
       workbench(W::VariaxPanel) => [Inspector,];
       workbench(W::HelpLinks) => [HelpLink,];
       Split::Shell.pending() => [FrontPickup,];
-      Split::DeviceReads.pending() => [
+      workbench(W::DeviceFollow) => [
         Follow,
       ];
       Split::Stores.pending() => [
@@ -779,7 +783,7 @@ gui_inventory! {
         PickupPosition,
         PickupAngle,
       ];
-      Split::DeviceReads.pending() => [
+      workbench(W::DeviceTuner) => [
         TunerView,
       ];
       workbench(W::VariaxTunings) => [

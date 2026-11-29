@@ -593,6 +593,30 @@ variax-workbench device backup variax --full --output BACKUP_ROOT --json --yes
 Step 4 (change check) stays unavailable on a real rig. Editor-specific
 device reads remain on [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316).
 
+### Follow and tuner
+
+[#363](https://github.com/guirossibrum/VariaxWorkbench/issues/363) exposes the
+editor's Variax Follow, PODxt Live Follow and bounded PODxt tuner sessions in
+supported Linux and macOS USB builds.
+
+```sh
+variax-workbench device follow variax --yes
+variax-workbench device follow podxt --yes --json
+variax-workbench device tuner podxt --yes --analog
+```
+
+Use `--unit ID` from `device list` when several units of the requested family
+are observed. Follow reports physical notices and any PODxt tone refreshes from
+the editor's checked reader. Variax Follow stops when the guitar disconnects.
+The PODxt tuner enters and exits tuner mode and samples note and signed cents
+for up to 60 seconds. Text samples show signed cents by default. Use
+`--analog` for a meter or `--json` for one object per line, with `unit` and
+`event` on each record. A terminal stop record follows checked release.
+Ctrl+C requests a stop. Both commands use the existing editor setup, read and
+cleanup messages and send no preset or tone edits or stores.
+
+The first native runs await the owner.
+
 ### Live edits
 
 [#359](https://github.com/guirossibrum/VariaxWorkbench/issues/359) exposes

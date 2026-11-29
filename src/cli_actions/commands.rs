@@ -110,6 +110,8 @@ command_specs! { WorkbenchCommand {
     DeviceVariaxReadUnmodified => ["device", "read-unmodified", "variax"], "DRAFT.vwb NEW.vwb --slot BANK SLOT [--slot BANK SLOT]... --yes --confirm [--unit ID] [--json] | --cancel", "Reload saved Variax models into a new library copy", Device;
     DeviceVariaxRevert => ["device", "revert", "variax"], "DRAFT.vwb NEW.vwb --slot BANK SLOT [--slot BANK SLOT]... --yes --confirm [--unit ID] [--json] | --cancel", "Revert selected draft models to the saved guitar models in a new library copy", Device;
     DeviceVariaxSync => ["device", "sync", "variax"], "DRAFT.vwb BACKUP_DIR --slot BANK SLOT [--slot BANK SLOT]... --yes --confirm [--unit ID] [--json] | --cancel", "Store and verify modified Variax models at the named positions", Device;
+    DeviceFollow => ["device", "follow"], "variax|podxt --yes [--unit ID] [--json]", "Stream Variax or PODxt Live Follow events until stopped", Device;
+    DeviceTuner => ["device", "tuner"], "podxt --yes [--unit ID] [--json | --analog]", "Stream the bounded PODxt Live tuner session", Device;
     DeviceCapabilities => ["device", "capabilities"], "[FAMILY]", "List declared models, firmware and capabilities offline", Device;
     HelpLinks => ["diagnostics", "help-links"], "", "Print the desktop Help links without opening them", Diagnostics;
     RepositoryStatus => ["diagnostics", "repository"], "[CHECKOUT] [--json]", "Refresh local Git details without fetching", Diagnostics;

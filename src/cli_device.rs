@@ -40,6 +40,8 @@ enum Action {
     RecallVariax(variax::Preset),
     RecallLinked(podxt::Location),
     FullBackup,
+    Follow,
+    Tuner,
 }
 
 impl Action {
@@ -58,6 +60,7 @@ struct Request {
     family: Option<DeviceFamily>,
     unit: Option<String>,
     json: bool,
+    analog: bool,
     yes: bool,
     confirm: bool,
     output: Option<std::path::PathBuf>,
@@ -134,6 +137,8 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
                 rest,
             )
         }
+        W::DeviceFollow => (Action::Follow, None, args),
+        W::DeviceTuner => (Action::Tuner, None, args),
         _ => return Err(usage()),
     };
     let confirmed_action = matches!(
@@ -145,6 +150,7 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
         family,
         unit: None,
         json: false,
+        analog: false,
         yes: false,
         confirm: false,
         output: None,
@@ -159,6 +165,9 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
                 request.confirm = true;
             }
             "--json" if !request.json => request.json = true,
+            "--analog" if request.action == Action::Tuner && !request.analog => {
+                request.analog = true
+            }
             "--yes" if request.action != Action::List && !request.yes => request.yes = true,
             "--full" if request.action == Action::Backup => {
                 request.action = Action::FullBackup;
@@ -192,7 +201,8 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
             _ => return Err(usage()),
         }
     }
-    if (matches!(request.action, Action::ReadCurrent) || request.action.is_backup())
+    if (matches!(request.action, Action::ReadCurrent | Action::Follow)
+        || request.action.is_backup())
         && !matches!(
             request.family,
             Some(DeviceFamily::VariaxWorkbench | DeviceFamily::PodXt)
@@ -200,6 +210,8 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
         || request.action.is_backup() && request.output.is_none()
         || request.action == Action::FullBackup
             && request.family != Some(DeviceFamily::VariaxWorkbench)
+        || request.action == Action::Tuner && request.family != Some(DeviceFamily::PodXt)
+        || request.analog && request.json
     {
         return Err(usage());
     }
@@ -633,6 +645,20 @@ pub fn print_help_notes() {
     println!("{CONSENT}\nPress Ctrl+C to stop and allow checked release.");
 }
 
+const STREAM_CONSENT: &str = "Supply --yes to open the selected device for Follow or the tuner.";
+
+pub fn print_stream_help(command: WorkbenchCommand) {
+    println!(
+        "{STREAM_CONSENT} Use --json for one JSON object per line. Press Ctrl+C to stop and allow checked release."
+    );
+    if command == WorkbenchCommand::DeviceTuner {
+        println!(
+            "The tuner starts and stops PODxt tuner mode and reads note and deviation for up to {} seconds.",
+            line6_devices::family::podxt::TUNER_MAX.as_secs()
+        );
+    }
+}
+
 pub fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), String> {
     use WorkbenchCommand as W;
     if matches!(
@@ -659,6 +685,43 @@ pub fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), String> {
     };
     let _guard = crate::session_log::start(crate::session_log::default_data_root());
     let trace = crate::session_log::Operation::begin(crate::session_log::Endpoint::Workbench);
+    if matches!(request.action, Action::Follow | Action::Tuner) {
+        #[cfg(all(
+            not(test),
+            feature = "usb",
+            any(target_os = "linux", target_os = "macos")
+        ))]
+        {
+            use std::io::{Write, stdout};
+            return workflow::stream::run(
+                &request,
+                &trace,
+                system_inventory,
+                &native::Native,
+                |unit, event| {
+                    let mut output = stdout().lock();
+                    writeln!(
+                        output,
+                        "{}",
+                        event.render(unit, request.json, request.analog)?
+                    )
+                    .and_then(|()| output.flush())
+                    .map_err(|error| error.to_string())
+                },
+            );
+        }
+        #[cfg(not(all(
+            not(test),
+            feature = "usb",
+            any(target_os = "linux", target_os = "macos")
+        )))]
+        return Err(if request.yes {
+            "Follow and the tuner require a supported USB build."
+        } else {
+            STREAM_CONSENT
+        }
+        .into());
+    }
     let report = match &request.action {
         Action::PodxtEdit(edit) => podxt_edit::run(&request, *edit, &trace),
         Action::List => {

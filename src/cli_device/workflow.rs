@@ -4,6 +4,7 @@ use super::*;
 
 mod recall;
 mod store;
+pub(super) mod stream;
 #[cfg(any(test, target_os = "linux"))]
 pub(super) mod variax_live;
 #[cfg(any(test, target_os = "linux"))]
