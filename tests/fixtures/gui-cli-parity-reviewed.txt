@@ -173,7 +173,7 @@ src/families/variax/editor/slot_transfers.rs VariaxEditor::direct_transfer_menus
 src/families/variax/editor/slot_transfers.rs VariaxEditor::slot_transfer_dialog button*2 button_input*2
 src/families/variax/editor/slot_transfers.rs VariaxEditor::transfer_commands Button::new button_input
 src/families/variax/editor/string_volume.rs VariaxEditor::string_volume_button Button::new button_input
-src/families/variax/editor/string_volume.rs VariaxEditor::string_volume_dialog Button::new Slider::new button*5 button_input*6
+src/families/variax/editor/string_volume.rs VariaxEditor::string_volume_dialog Button::new Slider::new button*3 button_input*4
 src/families/variax/editor/tuning_presets.rs VariaxEditor::browse_tunings button_input double_clicked selectable_label
 src/families/variax/editor/tuning_presets.rs VariaxEditor::tuning_button Button::new button_input
 src/families/variax/editor/tuning_presets.rs VariaxEditor::tuning_presets_dialog changed key_pressed text_edit_singleline

@@ -12,8 +12,8 @@ const CONSENT: &str = "Supply --yes for device access and --confirm for string-l
 
 #[derive(Debug)]
 struct Setup {
-    root: PathBuf,
-    values: [f32; 6],
+    evidence: Option<PathBuf>,
+    values: Option<[f32; 6]>,
     store: bool,
     unit: Option<String>,
 }
@@ -38,7 +38,11 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
     if matches!(args, [cancel] if cancel == "--cancel") {
         return Ok(Request::Cancel);
     }
-    let [mode, root, low_e, a, d, g, b, high_e, flags @ ..] = args else {
+    let (test, args) = match args {
+        [test, rest @ ..] if test == "test" => (true, rest),
+        _ => (false, args),
+    };
+    let [mode, rest @ ..] = args else {
         return Err(usage());
     };
     let store = match mode.to_str() {
@@ -46,17 +50,35 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
         Some("store") => true,
         _ => return Err(usage()),
     };
-    if root.is_empty() || root.as_encoded_bytes().starts_with(b"-") {
-        return Err(usage());
-    }
-    let mut values = [0.0; 6];
-    for (value, arg) in values.iter_mut().zip([low_e, a, d, g, b, high_e]) {
-        *value = arg
-            .to_str()
-            .and_then(|value| value.parse::<f32>().ok())
-            .filter(|value| (0.0..=1.0).contains(value))
-            .ok_or("Variax string level fractions must be in 0..=1.")?;
-    }
+    let (evidence, values_and_flags) = if test {
+        let [root, rest @ ..] = rest else {
+            return Err(usage());
+        };
+        if root.is_empty() || root.as_encoded_bytes().starts_with(b"-") {
+            return Err(usage());
+        }
+        (Some(PathBuf::from(root)), rest)
+    } else {
+        (None, rest)
+    };
+    let (values, flags) = match values_and_flags {
+        [current, flags @ ..] if !test && current == "--current" => (None, flags),
+        [low_e, a, d, g, b, high_e, flags @ ..] => {
+            let mut values = [0.0; 6];
+            for (value, arg) in values.iter_mut().zip([low_e, a, d, g, b, high_e]) {
+                *value = arg
+                    .to_str()
+                    .and_then(|value| value.parse::<f32>().ok())
+                    .filter(|value| (0.0..=1.0).contains(value))
+                    .ok_or("Variax string level fractions must be in 0..=1.")?;
+            }
+            if !test {
+                values = values.map(|value| (value * 1000.0).round() / 1000.0);
+            }
+            (Some(values), flags)
+        }
+        _ => return Err(usage()),
+    };
     let mut unit = None;
     let mut yes = false;
     let mut confirm = false;
@@ -80,7 +102,7 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
     }
     Ok(Request::Setup {
         setup: Setup {
-            root: root.into(),
+            evidence,
             values,
             store,
             unit,
@@ -92,7 +114,7 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
 
 pub fn print_help() -> Result<(), CommandError> {
     outputln!(
-        "{CONSENT}\nSet six fractions from 0 to 1, low E to high E. These levels affect every model. String Volume Setup requires the Linux USB build and the editor's approvals. Preview restores the original RAM levels on Enter, EOF, or Ctrl+C. Store sends one request after read-back and saves the evidence locally. Flash persistence is checked separately. Use --cancel to exit before opening the device."
+        "{CONSENT}\nSupply six fractions from 0 to 1 in low-E to high-E order, or use --current to leave the sliders at their starting positions. String levels affect every model. Preview restores the starting levels on Enter, EOF, or Ctrl+C. Store sends one request. The owner-run test mode saves exact RAM evidence and uses read-back. Flash persistence is checked separately. Use --cancel to exit before opening the device."
     )?;
     Ok(())
 }
@@ -165,18 +187,24 @@ fn dispatch(
     }
     command(trace, Disposition::Accepted);
     let Setup {
-        root,
+        evidence,
         values,
         store,
         unit,
     } = setup;
     #[cfg(all(not(test), feature = "usb", target_os = "linux"))]
     {
-        super::workflow::string_volume::run_native(&root, values, store, unit.as_deref(), trace)
+        super::workflow::string_volume::run_native(
+            evidence.as_deref(),
+            values,
+            store,
+            unit.as_deref(),
+            trace,
+        )
     }
     #[cfg(not(all(not(test), feature = "usb", target_os = "linux")))]
     {
-        let _ = (root, values, store, unit);
+        let _ = (evidence, values, store, unit);
         Err(CommandError::refused(
             "This build cannot open a USB link for String Volume Setup.",
         ))
@@ -191,16 +219,7 @@ mod tests {
     fn string_volume_requires_both_flags_and_honors_the_closed_gui_switch() {
         let trace = Operation::begin(Endpoint::Variax);
         let folder = tempfile::tempdir().unwrap();
-        let base = [
-            "preview",
-            folder.path().to_str().unwrap(),
-            "0",
-            "0.2",
-            "0.4",
-            "0.6",
-            "0.8",
-            "1",
-        ];
+        let base = ["preview", "0", "0.2", "0.4", "0.6", "0.8", "1"];
         for (flags, reason) in [
             (&[][..], CONSENT),
             (&["--yes"][..], CONSENT),

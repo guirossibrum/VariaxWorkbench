@@ -17,6 +17,9 @@ use std::{
     time::Duration,
 };
 
+mod editor;
+pub use editor::{APPROVED_STRING_LEVEL_PIEZO, EditorDialog, with_editor_dialog};
+
 pub const APPROVED_STRING_LEVEL_READ: bool = false;
 pub const APPROVED_STRING_LEVEL_EDIT: bool = false;
 pub const APPROVED_STRING_LEVEL_STORE: bool = false;
@@ -98,6 +101,7 @@ enum LevelRequest {
     Read,
     Set(Levels),
     Store,
+    Piezo(bool),
 }
 
 impl Request for LevelRequest {
@@ -113,6 +117,7 @@ impl Request for LevelRequest {
                 }
             }
             Self::Store => bytes.push(0x56),
+            Self::Piezo(listen) => bytes.extend([0x4c, u8::from(listen)]),
         }
         bytes.push(0xf7);
         bytes
@@ -125,7 +130,7 @@ impl Request for LevelRequest {
     fn operation(self) -> Operation {
         match self {
             Self::Read => READ,
-            Self::Set(_) => EDIT,
+            Self::Set(_) | Self::Piezo(_) => EDIT,
             Self::Store => STORE,
         }
     }

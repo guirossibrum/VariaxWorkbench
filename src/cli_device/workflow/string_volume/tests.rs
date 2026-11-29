@@ -125,3 +125,65 @@ fn stores_once_after_evidence_and_refuses_a_damaged_backup() {
     assert_eq!(edit.stores, 1);
     assert_eq!(edit.writes.len(), 1);
 }
+
+#[test]
+fn normal_cli_uses_the_dialog_actions_in_order() {
+    let trace = Trace::begin(Endpoint::Variax);
+    let starting = [0.5; 6];
+    let changed = [0.25; 6];
+    for (values, store, interrupt, expected, outcome) in [
+        (
+            Some(changed),
+            false,
+            false,
+            vec![EditorRequest::Preview(changed), EditorRequest::Cancel],
+            RunOutcome::Restored,
+        ),
+        (
+            Some(changed),
+            false,
+            true,
+            vec![EditorRequest::Preview(changed), EditorRequest::Cancel],
+            RunOutcome::Cancelled,
+        ),
+        (
+            Some(changed),
+            true,
+            false,
+            vec![EditorRequest::Preview(changed), EditorRequest::Store],
+            RunOutcome::Stored(starting),
+        ),
+        (
+            None,
+            true,
+            false,
+            vec![EditorRequest::Store],
+            RunOutcome::Stored(starting),
+        ),
+    ] {
+        let stop = Cell::new(false);
+        let mut sent = Vec::new();
+        assert_eq!(
+            apply_editor(
+                values,
+                starting,
+                store,
+                &trace,
+                &|| stop.get(),
+                &mut |action| {
+                    sent.push(action);
+                    Ok(())
+                },
+                |levels| {
+                    assert!(!store);
+                    assert_eq!(levels, starting);
+                    stop.set(interrupt);
+                    Ok(())
+                }
+            )
+            .unwrap(),
+            outcome,
+        );
+        assert_eq!(sent, expected);
+    }
+}

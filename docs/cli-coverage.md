@@ -874,9 +874,11 @@ variax-workbench device podxt-diagnostic tone --yes
 variax-workbench device podxt-diagnostic --cancel
 variax-workbench device check --simulation changed
 variax-workbench device check --simulation unchanged
-variax-workbench device string-volume preview BACKUP_DIR 1 1 1 0.9 0.9 0.9 --yes --confirm
-variax-workbench device string-volume store BACKUP_DIR 1 1 1 0.9 0.9 0.9 --yes --confirm
+variax-workbench device string-volume preview 1 1 1 0.9 0.9 0.9 --yes --confirm
+variax-workbench device string-volume store 1 1 1 0.9 0.9 0.9 --yes --confirm
 variax-workbench device string-volume --cancel
+variax-workbench device string-volume test preview BACKUP_DIR 1 1 1 0.9 0.9 0.9 --yes --confirm
+variax-workbench device string-volume test store BACKUP_DIR 1 1 1 0.9 0.9 0.9 --yes --confirm
 ```
 
 PODxt diagnostics use the editor's read procedures for a verified PODxt Live
@@ -889,12 +891,14 @@ Device Check simulation offers step 4 after the first settings read passes.
 Answer yes to compare the synthetic string tuning with the first reading. The
 guided live check offers steps 1–3. Its sanitized report still covers steps 1–2.
 
-String Volume Setup uses the editor's Linux USB route and separate approval
-switches, which are closed in this build. Give the six fractions in low-E to
-high-E order. Both modes create and verify a new backup of the six exact RAM
-words before applying a change. Enter, EOF or Ctrl+C closes a preview and
-restores those original words with read-back. The store mode saves pre-store
-evidence and sends one request. Flash persistence requires separate verification.
+String Volume Setup uses the editor's Linux USB route and separate closed
+approval switches. Give slider fractions in low-E to high-E order or pass
+`--current` to use the initial slider positions. Enter, EOF or Ctrl+C
+restores the starting levels when previewing. `store` sends one request
+after applying the selected positions. The owner-run `test` modes retain
+the exact RAM backup, read-back and pre-store evidence procedure. Flash
+persistence requires separate owner verification.
+[Owner test card](../src/families/variax/editor/string-volume-test-card.md)
 
 | Capability | Variax 600 | PODxt Live |
 | --- | --- | --- |
