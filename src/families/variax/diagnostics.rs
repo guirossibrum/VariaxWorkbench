@@ -49,6 +49,12 @@ pub enum Command {
     Redo,
     RenameSlot,
     CopySlot,
+    OpenCurrentPatchMenu,
+    CopyCurrentPatch,
+    PasteCurrentPatch,
+    CopyCurrentPatchToSwap,
+    PasteCurrentPatchFromSwap,
+    SwapCurrentPatch,
     PasteSlot,
     EditSlot,
     LoadSlot,
@@ -96,6 +102,7 @@ pub enum Command {
 #[serde(rename_all = "snake_case")]
 pub enum Dialog {
     UnsavedChanges,
+    MatchFilename,
     Preferences,
     BankRename,
     NewModelCollision,
@@ -116,6 +123,8 @@ pub enum Dialog {
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Decision {
+    MatchFilename,
+    KeepFilename,
     Save,
     SaveAs,
     Discard,

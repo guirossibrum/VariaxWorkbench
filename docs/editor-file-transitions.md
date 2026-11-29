@@ -17,11 +17,22 @@ recording transmitter.
 | S08, P01, V01 | `L6Editor.SetCurrentPatch` calls the family preselection hook before AskSave. If AskSave rejects the transition, it retains the current patch and file. On the paths for which the original did not request a device selection send, it calls `SendEditBuffer` on the old patch. An explicit selection that has yet to send does not replay it. `L6EditorApp.OnEditorClosed` calls AskSave without a replay. | Variax and PODxt file replacement Cancel currently preserve the local draft. Applying the original distinction to working-buffer replay belongs in the editor paths with first-run owner switches. #388 owns the Variax explicit preset selection send. |
 | S04 | `L6Editor.CopyCurrentPatchToClipboard` is local. Paste and swap-buffer application use `L6PatchManager.SetCurrentPatchData` and `L6Patch.CopyModelDataFrom`: the destination keeps its identity and file metadata, the model data is cloned, and a device position is marked unsynchronized. A connected application sends the working buffer with no AskSave or stored write. The swap buffer is separate from the clipboard. The first Swap only seeds the buffer. | The Variax #205 library Copy/Paste workflow is separate from current-patch model-only Paste. PODxt has local swap settings. #393 owns connected PODxt Swap and #402 owns bulk export and library transfers, including the remainder of `SaveSelectedPatches`. |
 
-The ordinary `L6Editor.SetCurrentPatch` path uses a second device-save prompt
-only when the original discard-on-patch-change preference is enabled. Its
-field defaults to false. Implementation of that preference and any device
-store remains subject to #403 and the store gates. The library browser
-`L6BundleBrowser.AskClose` is part of #402.
+## Shipped controls
+
+Both builds install `L6EditorApp.AppMenuBar` with its editor branch enabled.
+That branch contains Save, Save As, Copy All Settings, Paste All Settings,
+and the three Swap Buffer actions. The same menu installs New and Open for
+both editor and librarian. `L6BundleBrowser` exposes Edit and Load for a
+compatible single selection through its button and popup enable checks.
+`L6Librarian.MaybeAskRenameFileToMatchPatch` defaults to asking.
+
+The device-store prompt inside `L6Editor._OnSetCurrentPatch` is unreachable
+in both shipped builds. The private discard-on-patch-change switch initializes
+to false and has no setter or assignment that enables it. The force-mark
+translated option used by `L6TonePatcher.TranslatePatch` also defaults to
+false in both builds. Ordinary compatibility and translation still have
+their own enabled routes. The library browser `L6BundleBrowser.AskClose`
+belongs to #402.
 
 ## Offline reference checks
 

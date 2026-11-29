@@ -3,8 +3,8 @@ use variax_workbench::{
     bundle::{LibraryDrop, LibraryRow},
     cli_device::VariaxLiveEdit,
     document::{
-        CollectionEdit, EditorDocument, LibraryDirectory, LibraryTransfer, SlotBuffer, save_new,
-        save_selected_variax_models,
+        CollectionEdit, CurrentPatchAction, CurrentPatchBuffers, EditorDocument, LibraryDirectory,
+        LibraryTransfer, SlotBuffer, save_new, save_selected_variax_models,
     },
     host::ModelLibrary,
     rig::{RoleKind, Session},
@@ -22,8 +22,13 @@ use crate::cli::variax::{Edit, create_new, describe, index, parse_edit};
 pub(super) const HELP: &str = "Variax commands for the active tab (BANK and SLOT are zero-based):
 
   variax inspect [--slot BANK SLOT]     Inspect the document or a model
-  variax open FILE [--cancel | --discard --confirm | --save-as FILE]
+  variax open FILE [--cancel | --discard --confirm | --save --confirm | --save-as FILE]
                                         Open in this tab, parking a library when opening a model
+  variax save-name --rename | --keep-name --confirm | --cancel
+                                        Save after choosing how to handle a name mismatch
+  variax copy-settings | copy-settings-to-swap
+  variax paste-settings --confirm | paste-settings-from-swap --confirm | swap-settings --confirm
+                                        Apply only model settings to the current patch
   variax new-model FILE [--retry] [OPEN OPTIONS]
                                         Create a standalone model at a new path
   variax open-backup BACKUP NEW_LIBRARY --keep | --replace --confirm | --cancel
@@ -75,6 +80,7 @@ pub(super) fn open(path: &Path) -> Result<Box<dyn Document>, String> {
         parked_library: None,
         model_collision: false,
         directory: None,
+        current_patch_buffers: CurrentPatchBuffers::default(),
     }))
 }
 
@@ -93,6 +99,7 @@ pub(super) fn downloaded(
         parked_library: None,
         model_collision: false,
         directory: None,
+        current_patch_buffers: CurrentPatchBuffers::default(),
     }))
 }
 
@@ -113,6 +120,7 @@ struct VariaxDocument {
     parked_library: Option<EditorDocument>,
     model_collision: bool,
     directory: Option<LibraryDirectory>,
+    current_patch_buffers: CurrentPatchBuffers,
 }
 
 impl Document for VariaxDocument {
@@ -179,6 +187,21 @@ impl Document for VariaxDocument {
                 .send_edit_buffer(&self.document, options, operation);
         }
         match args {
+            [command, options @ ..] if command == "save-name" => {
+                return self.save_name(options, operation);
+            }
+            [command, options @ ..]
+                if matches!(
+                    command.as_str(),
+                    "copy-settings"
+                        | "paste-settings"
+                        | "copy-settings-to-swap"
+                        | "paste-settings-from-swap"
+                        | "swap-settings"
+                ) =>
+            {
+                return self.current_patch_settings(command, options, operation);
+            }
             [command, path, options @ ..] if command == "open" => {
                 return self.open_in_editor(path, options, operation);
             }

@@ -14,6 +14,55 @@ pub fn parse_podxt_draft(bytes: Vec<u8>) -> Result<(Library, Option<PodBundleLib
     }
 }
 
+/// Parse one editor selection, recording when a compatible source was retagged.
+pub fn parse_podxt_editor_draft(
+    bytes: Vec<u8>,
+) -> Result<(Library, Option<PodBundleLibrary>, bool), ToneError> {
+    if matches!(bytes.get(8..12), Some(b"L6BA" | b"L6CO")) {
+        let (library, bundle) = parse_podxt_draft(bytes)?;
+        return Ok((library, bundle, false));
+    }
+
+    let (tone, retagged) = PodTone::import_editor_tone(bytes)?;
+    let saved = tone.as_bytes().to_vec();
+    let library = Library {
+        tones: vec![library::StoredTone { tone, saved }],
+    };
+    Ok((library, None, retagged))
+}
+
+/// Save an individual opened PODxt tone by replacing the eligible source atomically.
+pub fn save_open_podxt_tone(
+    library: &mut Library,
+    index: usize,
+    source: &Path,
+    match_name: bool,
+) -> Result<std::path::PathBuf, ToneError> {
+    use crate::shared::file::{editor_save_target, replace_editor_file};
+    let entry = library
+        .tones
+        .get(index)
+        .ok_or_else(|| ToneError::format("Select a PODxt tone."))?;
+    let canonical = editor_save_target(source).map_err(ToneError::format)?;
+    let destination = if match_name {
+        let extension = source
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or("l6t");
+        let destination =
+            crate::document::matching_patch_path(source, entry.tone.name(), extension)
+                .ok_or_else(|| ToneError::format("The tone and filename already match."))?;
+        entry.tone.save_copy(&destination)?;
+        destination
+    } else {
+        replace_editor_file(&canonical, &entry.saved, entry.tone.as_bytes())
+            .map_err(ToneError::format)?;
+        source.to_owned()
+    };
+    library.note_saved(index)?;
+    Ok(destination)
+}
+
 pub fn podxt_bundle_tones(bundle: &PodBundleLibrary) -> Result<Library, ToneError> {
     let mut library = Library::default();
     for index in 0..bundle.entry_count() {

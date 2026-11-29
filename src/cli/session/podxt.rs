@@ -4,11 +4,12 @@ use std::{
     path::{Path, PathBuf},
 };
 use variax_workbench::{
+    document::continue_after_failed_named_ask_save,
     pod_preset::{
-        Library, PodBundleLibrary, PodTone, PodxtSwap, PodxtToneHistory, ToneError,
-        list_podxt_files, new_podxt_bundle_with_author, parse_podxt_draft, podxt_bundle_tones,
-        podxt_pending_file_changes, read_podxt_file, replace_podxt_draft_tone, revert_podxt_draft,
-        save_podxt_draft_copy,
+        Library, PodBundleLibrary, PodTone, PodxtSettingsBuffer, PodxtSwap, PodxtToneHistory,
+        ToneError, list_podxt_files, new_podxt_bundle_with_author, parse_podxt_draft,
+        parse_podxt_editor_draft, podxt_bundle_tones, podxt_pending_file_changes, read_podxt_file,
+        replace_podxt_draft_tone, revert_podxt_draft, save_open_podxt_tone, save_podxt_draft_copy,
     },
     podxt_live_actions::linked_variax::Panel,
     session_log::{
@@ -36,12 +37,17 @@ pub(super) const HELP: &str = "PODxt commands for the active tab (positions are 
   podxt variax-panel none|electric|acoustic|bass
                                        View the chosen linked Variax controls
   podxt edit [--entry BANK:TONE] EDIT  Apply one edit option from podxt edit --help
+  podxt save-tone --rename | --keep-name --confirm | --cancel
+                                        Save the current tone after a filename choice
+  podxt copy-settings | copy-settings-to-swap
+  podxt paste-settings --confirm | paste-settings-from-swap --confirm
+                                        Apply settings to the selected tone or setup
   podxt swap-settings [--confirm]     Capture settings, then exchange them with the buffer
   podxt file-actions                   List available document actions
   podxt revert --confirm | --cancel   Restore the last saved file state
   podxt entry                          List available actions for the selected entry
   podxt duplicate | remove --confirm | move POSITION
-  podxt open FILE [--cancel | --discard --confirm | --save-as FILE]
+  podxt open FILE [--cancel | --discard --confirm | --save --confirm | --save-as FILE]
                                         Replace the active document
   podxt locker [DIRECTORY]             Open or refresh the offline Tone Locker
   podxt locker-open INDEX [--cancel | --discard --confirm | --save-as FILE]
@@ -65,13 +71,14 @@ pub(super) const HELP: &str = "PODxt commands for the active tab (positions are 
                                         Save the staged payload for offline inspection
   podxt locker-cancel-drop file|device  Cancel a drag without modifying its source
 
-Use save-as FILE, close --save-as FILE, or quit --save-as FILE for a Save Copy.
+Use save-as FILE for a new copy. Close and Quit save copies through --save-as FILE.
 ";
 
 const INPUT: PodxtCommandInput = PodxtCommandInput::Cli;
 
 struct Draft {
     source: PathBuf,
+    named_file: bool,
     library: Library,
     bundle: Option<PodBundleLibrary>,
     history: PodxtToneHistory,
@@ -97,13 +104,25 @@ pub(super) fn downloaded(path: &Path, bytes: &[u8]) -> Result<Box<dyn Document>,
 
 impl Draft {
     fn open(path: &Path) -> Result<Self, ToneError> {
-        Self::from_bytes(path, read_podxt_file(path)?)
+        let (library, bundle, retagged) = parse_podxt_editor_draft(read_podxt_file(path)?)?;
+        let named_file = !retagged && bundle.is_none();
+        Ok(Self::from_document(path, library, bundle, named_file))
     }
 
     fn from_bytes(path: &Path, bytes: Vec<u8>) -> Result<Self, ToneError> {
         let (library, bundle) = parse_podxt_draft(bytes)?;
-        Ok(Self {
+        Ok(Self::from_document(path, library, bundle, false))
+    }
+
+    fn from_document(
+        path: &Path,
+        library: Library,
+        bundle: Option<PodBundleLibrary>,
+        named_file: bool,
+    ) -> Self {
+        Self {
             source: path.to_owned(),
+            named_file,
             selected: (!library.is_empty()).then_some(0),
             library,
             bundle,
@@ -114,7 +133,7 @@ impl Draft {
             playing_snapshot: None,
             browsers: Default::default(),
             next_browser: 1,
-        })
+        }
     }
 
     fn selected(&self) -> Result<usize, String> {
@@ -225,6 +244,94 @@ impl Draft {
         .into())
     }
 
+    fn save_named_tone(&mut self, match_name: bool) -> Result<(), String> {
+        if !self.named_file {
+            return Err("PODxt files use Save Copy when there is no eligible tone source. Supply a new path with save-as FILE.".into());
+        }
+        let index = self.selected()?;
+        self.source = save_open_podxt_tone(&mut self.library, index, &self.source, match_name)
+            .map_err(|error| error.detail())?;
+        Ok(())
+    }
+
+    fn save_tone_choice(
+        &mut self,
+        args: &[String],
+        operation: &Operation,
+    ) -> Result<String, String> {
+        let (action, match_name) = match args {
+            [flag] if flag == "--rename" => (PodxtAction::MatchToneFilename, true),
+            [flag, confirm] if flag == "--keep-name" && confirm == "--confirm" => {
+                (PodxtAction::KeepToneFilename, false)
+            }
+            [flag] if flag == "--cancel" => {
+                record(
+                    operation,
+                    PodxtAction::CancelToneFilename,
+                    Disposition::Cancelled,
+                );
+                return Ok("Save cancelled.\n".into());
+            }
+            _ => {
+                return Err(
+                    "Use podxt save-tone --rename, --keep-name --confirm or --cancel.".into(),
+                );
+            }
+        };
+        record(operation, action, Disposition::Accepted);
+        let result = self.save_named_tone(match_name);
+        record(operation, PodxtAction::SaveNamedTone, outcome(&result));
+        result.map(|()| "Saved tone.\n".into())
+    }
+
+    fn tone_settings(
+        &mut self,
+        command: &str,
+        args: &[String],
+        operation: &Operation,
+    ) -> Result<String, String> {
+        use PodxtSettingsBuffer::{Clipboard, Swap};
+        let (action, buffer, paste) = match command {
+            "copy-settings" => (PodxtAction::CopyCurrentSettings, Clipboard, false),
+            "copy-settings-to-swap" => (PodxtAction::CaptureSwapBuffer, Swap, false),
+            "paste-settings" => (PodxtAction::PasteCurrentSettings, Clipboard, true),
+            "paste-settings-from-swap" => (PodxtAction::PasteSwapSettings, Swap, true),
+            _ => unreachable!("PODxt settings command"),
+        };
+        let index = self.selected()?;
+        let tone = self.tone()?.clone();
+        if !paste && args.is_empty() {
+            self.history.copy_settings(index, &tone, buffer);
+            record(operation, action, Disposition::Applied);
+            return Ok("Copied tone settings.\n".into());
+        }
+        if !paste || args != ["--confirm"] {
+            return Err("Use --confirm for paste. Copy takes no options.".into());
+        }
+        let result = self.history.paste_settings(index, &tone, buffer, |bytes| {
+            replace_podxt_draft_tone(&mut self.library, &mut self.bundle, index, bytes)
+        });
+        record(
+            operation,
+            action,
+            match &result {
+                Ok(true) => Disposition::Applied,
+                Ok(false) => Disposition::NoOp,
+                Err(_) => Disposition::Failed,
+            },
+        );
+        result
+            .map(|changed| {
+                if changed {
+                    "Applied tone settings.\n"
+                } else {
+                    "Tone is unchanged.\n"
+                }
+                .into()
+            })
+            .map_err(|error| error.detail())
+    }
+
     fn swap(&mut self, flags: &[String], operation: &Operation) -> Result<String, String> {
         let action = if self.history.swap_buffer.is_some() {
             if flags != ["--confirm"] {
@@ -285,6 +392,13 @@ impl Draft {
         action: PodxtAction,
         operation: &Operation,
     ) -> Result<String, String> {
+        if self.named_file
+            && self.source == path
+            && !matches!(Resolution::parse(args)?, Resolution::Cancel)
+        {
+            record(operation, action, Disposition::NoOp);
+            return Ok("The selected tone is already open.\n".into());
+        }
         self.replace_with(args, action, operation, || {
             Draft::open(path).map_err(|error| format!("{}: {}", path.display(), error.detail()))
         })
@@ -302,16 +416,6 @@ impl Draft {
             record(operation, PodxtAction::CancelOpen, Disposition::Cancelled);
             return Ok("Open cancelled.\n".into());
         }
-        if matches!(resolution, Resolution::Report) {
-            let pending = self.pending_changes();
-            if !pending.is_empty() {
-                record(operation, action, Disposition::Blocked);
-                return Err(format!(
-                    "Opening another file requires --save-as FILE, --discard --confirm, or --cancel.\n  {}",
-                    pending.join("\n  ")
-                ));
-            }
-        }
         let candidate = match candidate() {
             Ok(candidate) => candidate,
             Err(error) => {
@@ -319,11 +423,29 @@ impl Draft {
                 return Err(error);
             }
         };
+        if matches!(resolution, Resolution::Report) {
+            let pending = self.pending_changes();
+            if !pending.is_empty() {
+                record(operation, action, Disposition::Blocked);
+                return Err(format!(
+                    "Opening another file requires --save --confirm, --save-as FILE, --discard --confirm, or --cancel.\n  {}",
+                    pending.join("\n  ")
+                ));
+            }
+        }
         match resolution {
             Resolution::Save(destination) => {
                 let result = self.save(destination);
-                record(operation, PodxtAction::SaveCopyAndOpen, outcome(&result));
-                result?;
+                let named = destination.is_none() && self.named_file;
+                let save_action = if named {
+                    PodxtAction::SaveNamedToneAndOpen
+                } else {
+                    PodxtAction::SaveCopyAndOpen
+                };
+                record(operation, save_action, outcome(&result));
+                if !named || !continue_after_failed_named_ask_save() {
+                    result?;
+                }
             }
             Resolution::Discard => {
                 record(operation, PodxtAction::DiscardAndOpen, Disposition::Applied)
@@ -333,6 +455,7 @@ impl Draft {
         // As in the desktop editor, replacing the document clears its entry
         // history but keeps the Swap Buffer and the selected control block.
         self.source = candidate.source;
+        self.named_file = candidate.named_file;
         self.library = candidate.library;
         self.bundle = candidate.bundle;
         self.selected = candidate.selected;
@@ -572,13 +695,24 @@ impl Document for Draft {
     }
 
     fn save(&mut self, destination: Option<&Path>) -> Result<(), String> {
-        let path =
-            destination.ok_or("PODxt files use Save Copy. Supply a new path with save-as FILE.")?;
+        let Some(path) = destination else {
+            return self.save_named_tone(false);
+        };
         let index = self.selected.unwrap_or(0);
         save_podxt_draft_copy(&mut self.library, self.bundle.as_mut(), index, path)
             .map_err(|error| error.detail())?;
         self.source = path.to_owned();
+        self.named_file = self.bundle.is_none();
         Ok(())
+    }
+
+    fn save_close(
+        &mut self,
+        destination: Option<&Path>,
+        _operation: &Operation,
+    ) -> Result<(), String> {
+        let path = destination.ok_or("PODxt Close and Quit save a copy. Supply --save-as FILE.")?;
+        self.save(Some(path))
     }
 
     fn close_trace(
@@ -631,6 +765,20 @@ impl Document for Draft {
 
     fn command(&mut self, words: &[String], operation: &Operation) -> Result<String, String> {
         match words {
+            [command, args @ ..] if command == "save-tone" => {
+                self.save_tone_choice(args, operation)
+            }
+            [command, args @ ..]
+                if matches!(
+                    command.as_str(),
+                    "copy-settings"
+                        | "copy-settings-to-swap"
+                        | "paste-settings"
+                        | "paste-settings-from-swap"
+                ) =>
+            {
+                self.tone_settings(command, args, operation)
+            }
             [command] if command == "inspect" => self
                 .bundle
                 .as_ref()

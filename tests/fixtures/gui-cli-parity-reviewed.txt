@@ -162,6 +162,7 @@ src/families/variax/editor/librarian/browsers/ui.rs model_load_buttons button
 src/families/variax/editor/librarian/browsers/ui.rs show_library_window close_requested
 src/families/variax/editor/live_edit.rs VariaxEditor::edit_buffer_actions Button::new*2 button_input*2
 src/families/variax/editor/live_edit.rs VariaxEditor::live_edit_toggle Checkbox::new changed
+src/families/variax/editor/mod.rs VariaxEditor::current_patch_actions button menu_button
 src/families/variax/editor/mod.rs VariaxEditor::actions clicked menu_button
 src/families/variax/editor/mod.rs VariaxEditor::apply_numeric_control drag_started drag_stopped
 src/families/variax/editor/mod.rs VariaxEditor::boolean_control Checkbox::new changed
@@ -173,7 +174,8 @@ src/families/variax/editor/mod.rs VariaxEditor::guitar_workspace button*3
 src/families/variax/editor/mod.rs VariaxEditor::model_control ComboBox::from_id_salt button_input selectable_value
 src/families/variax/editor/mod.rs VariaxEditor::pickup_column button_input
 src/families/variax/editor/mod.rs VariaxEditor::taper_control ComboBox::from_id_salt button_input selectable_value
-src/families/variax/editor/mod.rs VariaxEditor::unsaved_controls button*4
+src/families/variax/editor/mod.rs VariaxEditor::show_save_name_prompt button
+src/families/variax/editor/mod.rs VariaxEditor::unsaved_controls button*3
 src/families/variax/editor/new_files.rs VariaxEditor::empty_collection Button::new
 src/families/variax/editor/new_files.rs VariaxEditor::new_file_menu button*2 menu_button
 src/families/variax/editor/new_files.rs VariaxEditor::new_model_collision_prompt button*2

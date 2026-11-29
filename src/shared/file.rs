@@ -1,7 +1,8 @@
 #![forbid(unsafe_code)]
 //! Common regular-file and bounded input helpers.
-use std::io::{self, Read};
-use std::path::Path;
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
 #[cfg(test)]
 use {std::cell::Cell, std::rc::Rc};
 
@@ -90,6 +91,65 @@ pub(crate) fn read_bounded_file<R: Read>(
         return Err(ToneError::format(too_large));
     }
     Ok(bytes)
+}
+
+pub(crate) const PROTECTED_EDITOR_SAVE: &str = "Save can only replace an opened or created Workbench file outside backups, logs, captures, vendor archives and firmware. Use Save As.";
+
+pub(crate) fn editor_save_target(path: &Path) -> Result<PathBuf, String> {
+    let protected = PROTECTED_EDITOR_SAVE;
+    let metadata = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if !metadata.is_file() || metadata.permissions().readonly() {
+        return Err(protected.into());
+    }
+    let canonical = path.canonicalize().map_err(|e| e.to_string())?;
+    if [path, canonical.as_path()].into_iter().any(|location| {
+        location.ancestors().skip(1).any(|directory| {
+            directory.join("MANIFEST.sha256").exists()
+                || directory.file_name().is_some_and(|name| {
+                    matches!(
+                        name.to_ascii_lowercase().to_str(),
+                        Some(
+                            "backup"
+                                | "backups"
+                                | "logs"
+                                | "capture"
+                                | "captures"
+                                | "vendor"
+                                | "extracted"
+                                | "installers"
+                                | "firmware"
+                        )
+                    )
+                })
+        })
+    }) {
+        return Err(protected.into());
+    }
+    Ok(canonical)
+}
+
+pub(crate) fn replace_editor_file(path: &Path, saved: &[u8], edited: &[u8]) -> Result<(), String> {
+    let permissions = fs::metadata(path).map_err(|e| e.to_string())?.permissions();
+    let parent = path.parent().expect("canonical file has a parent");
+    let mut temporary = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+    temporary.write_all(edited).map_err(|e| e.to_string())?;
+    temporary
+        .as_file()
+        .set_permissions(permissions)
+        .map_err(|e| e.to_string())?;
+    temporary.as_file().sync_all().map_err(|e| e.to_string())?;
+    // Compare just before publishing so an external edit is normally caught.
+    let mut current = Vec::new();
+    fs::File::open(path)
+        .and_then(|file| file.take(saved.len() as u64 + 1).read_to_end(&mut current))
+        .map_err(|e| e.to_string())?;
+    if current != saved {
+        return Err("The original changed on disk. Use Save As to keep your edits.".into());
+    }
+    temporary
+        .persist(path)
+        .map_err(|e| format!("{}: {}", path.display(), e.error))?;
+    Ok(())
 }
 
 #[cfg(test)]

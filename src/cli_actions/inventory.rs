@@ -277,6 +277,14 @@ gui_inventory! {
         RevertFileEdits,
         ConfirmFileRevert,
         CancelFileRevert,
+        CopyCurrentSettings,
+        PasteCurrentSettings,
+        PasteSwapSettings,
+        SaveNamedTone,
+        SaveNamedToneAndOpen,
+        MatchToneFilename,
+        KeepToneFilename,
+        CancelToneFilename,
         CaptureSwapBuffer,
         SwapToneSettings,
         UndoFileEdit,
@@ -699,6 +707,12 @@ gui_inventory! {
         Undo,
         Redo,
         CopySlot,
+        OpenCurrentPatchMenu,
+        CopyCurrentPatch,
+        PasteCurrentPatch,
+        CopyCurrentPatchToSwap,
+        PasteCurrentPatchFromSwap,
+        SwapCurrentPatch,
         PasteSlot,
       ];
       workbench(W::VariaxPreferences) => [Preferences,];
@@ -808,6 +822,7 @@ gui_inventory! {
     VariaxDialog {
       workbench(W::Session) => [
         UnsavedChanges,
+        MatchFilename,
         SlotTransfer,
         LibraryTransfer,
         CollectionEdit,
@@ -840,7 +855,7 @@ gui_inventory! {
       ];
     }
     VariaxDecision {
-      workbench(W::Session) => [Discard, Cancel, Confirm, KeepDocument, ReplaceDocument, Retry,];
+      workbench(W::Session) => [Discard, Cancel, Confirm, KeepDocument, ReplaceDocument, Retry, MatchFilename, KeepFilename,];
       Coverage::Exempt {
         issue: 366,
         reason: "Desktop dialog dismissal. The CLI returns after reporting the result.",
