@@ -274,6 +274,31 @@ pub fn read_live_tracking_reply<L: Link>(
     )
 }
 
+/// Read the editor library on the receiver that already verified this link.
+pub fn read_library_on_verified_session<L: Link>(
+    session: &mut Session<L>,
+    command: ReadCommand,
+    cancelled: impl Fn() -> bool,
+    outstanding: &mut bool,
+    mut publish: impl FnMut(ReadUpdate),
+) -> Result<(), String> {
+    if !matches!(
+        command,
+        ReadCommand::Library | ReadCommand::ToneBank | ReadCommand::Refresh { .. }
+    ) {
+        return Err("This operation is not a PODxt editor library read.".into());
+    }
+    read_live_on(
+        session,
+        command,
+        None,
+        false,
+        cancelled,
+        outstanding,
+        &mut publish,
+    )
+}
+
 /// Run the editor Follow reader for a bounded interval on the caller's locked link.
 pub fn follow_window<L: Link>(
     session: &mut Session<L>,

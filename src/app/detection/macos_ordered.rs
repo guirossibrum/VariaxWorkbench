@@ -4,7 +4,7 @@ use super::{
     diagnostics,
     identity::{Job, Outcome},
     notice::PodxtSaveIngress,
-    ordered::{Companion, Receiver},
+    ordered::{Companion, Receiver, verify_receiver},
     variax_companion::Dispatch,
 };
 use line6_devices::{
@@ -103,6 +103,19 @@ fn listen_on(
             return Outcome::ListenerCleanupFailed;
         }
         return Outcome::MacListenerUnavailable(error);
+    }
+    if let Err(error) = verify_receiver(&mut link, || cancelled() || yielding()) {
+        if let Err(cleanup) = finish(link) {
+            pending_reply.store(true, Ordering::Release);
+            rig.cleanup_failed();
+            eprintln!("PODxt USB receiver: {error} {cleanup}");
+            return Outcome::ListenerCleanupFailed;
+        }
+        return if cancelled() || yielding() {
+            Outcome::Notices(Vec::new())
+        } else {
+            Outcome::MacListenerUnavailable(error)
+        };
     }
     let saves = ingress.begin();
     let receiver = Receiver {
