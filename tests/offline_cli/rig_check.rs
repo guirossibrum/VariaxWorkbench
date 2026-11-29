@@ -103,6 +103,7 @@ fn practice_recovers_a_skipped_result_and_returns_to_the_pending_check() {
     assert!(text.contains("You stopped the run at step 0.2."));
     let (results, attempts) = text.split_once("EARLIER ATTEMPTS").unwrap();
     assert!(results.contains("[0.1] Computer and operating system — PASSED"));
+    assert!(results.contains("Messages: 0 · Retries: 0 · Missing bytes in retried replies: 0"));
     assert!(attempts.contains("[0.1] Computer and operating system — SKIPPED (by you)"));
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
 }

@@ -2899,8 +2899,7 @@ impl PodxtEditor {
             self.pod_practice_combo = Some(combo.response.rect);
             self.pod_practice_options.extend(option_rects);
         }
-        #[cfg(not(test))]
-        let _ = combo;
+        diagnostics::popup_open(&combo, PodxtAction::OpenPracticeChoices);
         chosen
     }
 

@@ -75,3 +75,21 @@ pub fn remember_podxt_backup(preferences: &Path, path: &Path) -> Result<(), Stri
         .map_err(|error| error.error.to_string())?;
     Ok(())
 }
+
+/// Return the playing tone only when the verified manifest includes it.
+pub fn captured_playing_tone<'a>(
+    path: &Path,
+    backup: &'a LoadedPodxt,
+) -> Result<&'a line6_devices::family::podxt::EditBuffer, String> {
+    let captured = backup
+        .before
+        .as_ref()
+        .ok_or("Backup has no captured playing tone.")?;
+    if !line6_devices::backup::verified_manifest_entries(path)?
+        .iter()
+        .any(|name| name == "current-before.syx")
+    {
+        return Err("The playing-tone capture is absent from the verified manifest.".into());
+    }
+    Ok(captured)
+}

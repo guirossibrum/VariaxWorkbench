@@ -1092,3 +1092,41 @@ fn session_import_keep_and_replace_resolve_only_after_verified_publication() {
     assert_eq!(fixture.read("source.vwm"), MODEL);
     assert_eq!(synthetic_backup::snapshot(&source), before);
 }
+
+#[test]
+fn variax_selector_views_use_editor_choices_and_file_positions() {
+    let fixture = Fixture::new();
+    fixture.success(&["variax", "new", "bank", "bank.vwb"]);
+    fixture.success(&["variax", "new", "model", "guitar.vwm"]);
+    let before = fixture.read("bank.vwb");
+    let electrical = fixture.success(&["variax", "choices", "electrical"]);
+    assert!(electrical.contains("Taper\t0\tLinear\nTaper\t1\tAudio"));
+    assert!(electrical.contains("Tone capacitance\t-0.047\tBypass tone (47 nF)"));
+    let models = fixture.success(&["variax", "models"]);
+    assert!(models.contains("body\t03100000\t"));
+    assert!(models.contains("pickup\t03110000\t"));
+    assert!(
+        fixture
+            .success(&["variax", "choices", "banks", "bank.vwb"])
+            .contains("\tavailable")
+    );
+    let placements = fixture.success(&["variax", "choices", "placement", "bank.vwb"]);
+    assert_eq!(placements.lines().count(), 60);
+    assert!(placements.starts_with("0\t0\t"));
+    let positions = fixture.success(&["variax", "choices", "pickup-positions", "guitar.vwm"]);
+    assert!(positions.starts_with("bridge\tBridge\n"));
+    assert!(positions.ends_with("neck\tNeck\n"));
+    let bad_slot = fixture.run(&[
+        "variax",
+        "choices",
+        "pickup-positions",
+        "bank.vwb",
+        "--slot",
+        "bad",
+        "0",
+    ]);
+    assert_eq!(bad_slot.status.code(), Some(2), "{bad_slot:?}");
+    let missing_file = fixture.run(&["variax", "choices", "banks", "missing.vwb"]);
+    assert_eq!(missing_file.status.code(), Some(1), "{missing_file:?}");
+    assert_eq!(fixture.read("bank.vwb"), before);
+}

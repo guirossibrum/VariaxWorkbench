@@ -68,6 +68,9 @@ pub use families::hd500x::document as hd_editor;
 #[doc(hidden)]
 pub use families::podxt::current_store as podxt_current_store;
 #[doc(hidden)]
+#[path = "families/podxt/inspection.rs"]
+pub mod podxt_inspection;
+#[doc(hidden)]
 pub use families::podxt::live_actions as podxt_live_actions;
 #[doc(hidden)]
 pub use families::podxt::live_drafts as podxt_live_drafts;

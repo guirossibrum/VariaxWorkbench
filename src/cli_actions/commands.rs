@@ -72,6 +72,7 @@ command_specs! { WorkbenchCommand {
     VariaxReplace => ["variax", "replace"], "INPUT BANK SLOT MODEL (OUTPUT --confirm | --cancel)", "Replace a model slot in a new copy of a bank or collection", Variax;
     VariaxEdit => ["variax", "edit"], "INPUT [--slot BANK SLOT] [EDIT...] (--output FILE | --save --confirm | --cancel)", "Edit a Variax document and save the requested result", Variax;
     VariaxNew => ["variax", "new"], "model|bank|collection (OUTPUT | --cancel) [--author AUTHOR]", "Create a default Workbench model, bank or collection", Variax;
+    VariaxChoices => ["variax", "choices"], "electrical | banks FILE | placement FILE | pickup-positions FILE [--slot BANK SLOT] [--body-definitions DIR]", "List Variax selector choices from the editor", Variax;
     VariaxModels => ["variax", "models"], "", "List supported body and pickup model IDs and names", Variax;
     VariaxTunings => ["variax", "tunings"], "[LIBRARY_DIR | --cancel]", "List built-in and optionally saved tuning presets", Variax;
     VariaxSaveTuning => ["variax", "save-tuning"], "INPUT [--slot BANK SLOT] (LIBRARY_DIR NAME [--confirm] | --cancel)", "Save a model's tuning, with confirmation for replacement", Variax;
@@ -82,6 +83,13 @@ command_specs! { WorkbenchCommand {
     VariaxExportHtml => ["variax", "export-html"], "INPUT (OUTPUT.html | --cancel)", "Export a Variax model, bank or collection as an HTML model list", Variax;
     PodxtInspect => ["podxt", "inspect"], "INPUT [BANK:TONE]", "Inspect a tone, bank, collection or selected entry", Podxt;
     PodxtControls => ["podxt", "controls"], "INPUT [BANK:TONE] [--packs MASK] [--block BLOCK]", "List available edit keys, values, ranges and choices", Podxt;
+    PodxtPractice => ["podxt", "practice"], "", "List the desktop Practice samples", Podxt;
+    PodxtChannelActions => ["podxt", "channel-actions"], "BACKUP_DIR BANK:TONE", "Show the channel menu for a captured channel", Podxt;
+    PodxtLiveDiagnostics => ["podxt", "live-diagnostics"], "[BACKUP_DIR [--controls]]", "Show diagnostic read options or a captured playing tone", Podxt;
+    PodxtGlobalSettings => ["podxt", "global-settings"], "[ID=RAW|ID=- ...]", "List global IDs or display supplied PODxt global replies", Podxt;
+    PodxtRecallComparison => ["podxt", "recall-comparison"], "BACKUP_DIR BANK:TONE", "Compare captured playing and saved tones offline", Podxt;
+    PodxtStoreDestinations => ["podxt", "store-destinations"], "[BANK]", "List Store banks or slots in a bank", Podxt;
+    PodxtStorePreview => ["podxt", "store-preview"], "BACKUP_DIR BANK:TONE [--playing]", "Preview Store confirmation from captured tones offline", Podxt;
     PodxtNewTone => ["podxt", "new-tone"], "OUTPUT [NAME]", "Create the editor's initial tone in a new file", Podxt;
     PodxtNewBank => ["podxt", "new-bank"], "OUTPUT", "Create an editor starter bank in a new file", Podxt;
     PodxtNewCollection => ["podxt", "new-collection"], "OUTPUT", "Create an editor starter collection in a new file", Podxt;
@@ -93,7 +101,7 @@ command_specs! { WorkbenchCommand {
     PodxtMove => ["podxt", "move"], "INPUT OUTPUT BANK:TONE TO", "Move a tone to a final position in the same bank or folder", Podxt;
     PodxtExport => ["podxt", "export"], "INPUT OUTPUT", "Export the editor's HTML tone list to a new file", Podxt;
     PodxtFiles => ["podxt", "files"], "DIRECTORY", "List local Tone Locker file candidates", Podxt;
-    PodxtBackupList => ["podxt", "backup-list"], "DIRECTORY [BANK:TONE]", "Verify and list a complete saved PODxt library backup", Podxt;
+    PodxtBackupList => ["podxt", "backup-list"], "DIRECTORY [BANK:TONE | --bank BANK]", "Verify and list a complete saved PODxt library backup", Podxt;
     PodxtBackupExtract => ["podxt", "backup-extract"], "DIRECTORY OUTPUT BANK:TONE", "Save a tone or setup from a verified library backup", Podxt;
     DeviceList => ["device", "list"], "[--json]", "List OS-observed units and possible bridge routes", Device;
     DeviceStatus => ["device", "status"], "[FAMILY] [--unit ID] [--json] [--yes]", "Verify a connected unit's identity and available operations", Device;

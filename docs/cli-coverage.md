@@ -81,7 +81,7 @@ activation of a panel or menu whose contents already emit typed actions.
 Automatic dismissal, focus traversal and private unsubmitted text retain
 the existing logging rules.
 
-| Surface | Control found | Typed route or remaining work |
+| Surface | Control found | Typed route and presentation coverage |
 | --- | --- | --- |
 | Workbench shell | USB details, both the attached-device and passive-device rows | The shared shell renderer records `ShellAction::ToggleUsbDetails` on header activation. |
 | Variax editor | Follow error popup | The Variax command helper records `Command::OpenFollowError`. Copy uses the existing `CopyFollowError` action. |
@@ -89,9 +89,9 @@ the existing logging rules.
 | PODxt channel sidebar | Secondary-click channel actions menu | Records `PodxtAction::OpenChannelMenu` for the pointer activation. Opening a file copy retains its own action. |
 | PODxt live panels and Locker | PODxt Live diagnostics, Global settings, Show control values, Playing tone comparison, store confirmation headers and Locker bank headers | Records `PodxtAction::ToggleLiveDiagnostics`, `ToggleGlobalSettings`, `ToggleToneControlValues`, `ToggleRecallComparison`, `ToggleStoreConfirmation` and `ToggleLockerBank`. |
 | Rig Check | Show or Hide technical details in result and summary views | Records `RigCheckControl::TechnicalDetails` with the resulting visibility. |
-| Variax selector popups | Volume taper, model and electrical choices, library bank, preset placement and standard pickup position | Existing choice and commit handlers carry typed actions. Popup-only activations remain in the [presentation split](#presentation-controls). |
-| PODxt selector popups | Practice, stage parameter choices and Store destination bank and slot | Existing choices are typed. Popup-only activations remain in the [presentation split](#presentation-controls). |
-| PODxt Tone Locker drag sources | Start a file or device entry drag before release resolves the target | The drop, blocked-drop and outside-drop outcomes use `PodxtDropDirection`. Gesture start remains in the [presentation split](#presentation-controls). |
+| Variax selector popups | Volume taper, model and electrical choices, library bank, preset placement and standard pickup position | Popup opens and selected choices use separate typed actions. See [Variax selector views](#presentation-controls). |
+| PODxt selector popups | Practice, stage parameter choices and Store destination bank and slot | Practice, Stage and Store popup opens and selected choices use separate typed actions. See [PODxt selector views](#presentation-controls). |
+| PODxt Tone Locker drag sources | Start a file or device entry drag before release resolves the target | Typed file and device drag starts precede the existing `PodxtDropDirection` outcomes. See [explicit Locker copy and move commands](#presentation-controls). |
 | HD500X and Recording | Default and parameter panels, indexed options, slider commits, dialogs, picker and recording actions | The reviewed routes use typed HD500X or Recording actions. See their session log inventories for producer and fixture details. |
 
 ## Proposed follow-ups
@@ -482,12 +482,33 @@ Add further commands to apply or discard the stages and save the result.
 
 ### Presentation controls
 
-[#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316) tracks
-terminal equivalents for the newly registered panel and menu actions in the
-[#374 audit](#audit-of-controls-outside-the-typed-vocabulary). It also tracks
-typed wiring and CLI disposition for the remaining popup-only and drag-start
-routes listed there. Existing commands handle selected values, submitted
-decisions and drop results.
+[#377](https://github.com/guirossibrum/VariaxWorkbench/issues/377) covers
+the panel, menu, selector and drag-start rows in the [#374 audit](#audit-of-controls-outside-the-typed-vocabulary).
+
+| Desktop view or gesture | CLI equivalent |
+| --- | --- |
+| USB details | `device list` shows observed units and their route details. The macOS USB build includes the shared USB sidebar text for each observed PODxt Live. Firmware stays unverified in passive listings. |
+| Variax Follow error | `device follow variax --yes` displays errors directly in the terminal, or as error events with `--json`. Follow retains its existing device consent and admission. |
+| Variax model selector | `variax models` lists the shared body and pickup catalogue with model IDs. |
+| Variax taper and electrical selectors | `variax choices electrical` lists values and GUI labels for taper, resistance and capacitance. Use the values with `variax edit --set`. |
+| Variax library bank and placement selectors | `variax choices banks FILE` shows the editor's bank titles and availability. `variax choices placement FILE` lists the existing target slots with their bank and preset names. Indices are zero-based. |
+| Variax standard pickup position selector | `variax choices pickup-positions FILE [--slot BANK SLOT] [--body-definitions DIR]` lists the positions for the selected body. As in the editor, a middle position appears only for bodies that define one. |
+| PODxt file Tones and Tone metadata | `podxt inspect FILE` lists the bank or collection. Add `BANK:TONE` to view a selected tone and its metadata. |
+| PODxt A.I.R., More tone settings and Stage parameter selectors | `podxt controls FILE [BANK:TONE] [--packs MASK] [--block BLOCK]` lists the shared table rows, including `ROOM_LEVEL` where the selected tone exposes it. Edit flags for loading amp defaults and selecting packs are listed by `podxt edit --help`. |
+| PODxt channel actions menu | `podxt channel-actions BACKUP_DIR BANK:TONE` previews the captured channel and its file-copy action. Use `podxt channel-open` in `session` to open a copy. |
+| PODxt Live diagnostics and Show control values | `podxt live-diagnostics` lists the read options. Supply `BACKUP_DIR` to inspect the verified playing-tone capture, and add `--controls` for the diagnostic control values. |
+| PODxt Global settings | `podxt global-settings` lists the global IDs. Add captured replies as decimal `ID=RAW` values or `ID=-` for no reply. The view uses the editor's signed display. |
+| PODxt Playing tone comparison | `podxt recall-comparison BACKUP_DIR BANK:TONE` compares the verified playing-tone capture and a saved tone channel with the editor's recall comparison. |
+| PODxt Store confirmation and destination selectors | `podxt store-destinations [BANK]` lists banks or slots. `podxt store-preview BACKUP_DIR BANK:TONE` shows the verified original, candidate and confirmation phrase. Add `--playing` to preview the captured playing tone at a tone-channel destination. For staged Sync slots, use `podxt device-locker prepare SLOT` in `session`. These previews only read local data. |
+| PODxt Tone Locker bank headers | `podxt backup-list BACKUP_DIR --bank BANK` lists a captured bank. Use `tones`, `amp-setups` or `fx-setups`, or a one-based bank number. |
+| PODxt Practice selector | `podxt practice` lists the desktop samples and their IDs for `new podxt practice` in `session`. |
+| PODxt Tone Locker file and device drag starts | In `session`, use `podxt locker-copy-file` for a listed file and `podxt locker-save-copy` for a captured device slot. Use `podxt move` for a move within an editable file bank or folder, or `podxt locker-preview-drop file\|device` to compare the candidate at the captured destination. |
+| Rig Check technical details | `rig-check report-show REPORT` includes the result and summary technical lines in the saved report. |
+
+The captured PODxt views use local backups. Showing the captured playing
+tone requires a manifest-listed `current-before.syx`. Popup activations
+and Locker drag starts log typed action and input facts. The logs omit the
+choice text, unsubmitted input and drag payloads.
 
 ### Shell and diagnostics
 

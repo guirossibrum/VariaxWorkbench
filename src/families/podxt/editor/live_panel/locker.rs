@@ -324,6 +324,7 @@ impl Locker {
                                     "Drop here to stage changes for {}.",
                                     slot.slot_name()
                                 ));
+                            diagnostics::drag_start(&response, PodxtAction::StartLockerDeviceDrag);
                             response.dnd_set_drag_payload(Drag::Device(slot));
                             if let Some(input) = diagnostics::click_input(&response) {
                                 let old = self.selected.replace(slot);

@@ -192,14 +192,16 @@ impl VariaxEditor {
                 slot + 1
             ))
         });
-        egui::ComboBox::from_id_salt("put-file-position")
+        let popup = egui::ComboBox::from_id_salt("put-file-position")
             .selected_text(label.unwrap_or_else(|| "No library positions".into()))
             .height(250.0)
             .show_ui(ui, |ui| {
                 for (bank, entry) in library.banks().into_iter().flatten().enumerate() {
                     for (slot, preset) in entry.presets().iter().enumerate() {
                         let position = Some((bank, slot));
-                        let label = format!("{} · {} {}", entry.name, slot + 1, preset.name());
+                        let label = variax_workbench::variax_inspection::placement_label(
+                            entry, slot, preset,
+                        );
                         let response = ui.selectable_label(selection == position, label);
                         if let Some(selected) =
                             variax_workbench::ui::interaction::button_input(&response)
@@ -211,6 +213,7 @@ impl VariaxEditor {
                     }
                 }
             });
+        diagnostics::popup_open(&popup, Command::OpenPlacementChoices);
         if let Some((bank, slot)) = selection
             && let Some(input) = input
         {

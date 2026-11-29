@@ -85,6 +85,21 @@ impl CommandLog {
     }
 }
 
+pub(super) fn popup_open<T>(popup: &egui::InnerResponse<Option<T>>, action: PodxtAction) {
+    if popup.inner.is_some() {
+        popup.response.podxt_clicked(action);
+    }
+}
+
+#[cfg(feature = "usb")]
+pub(super) fn drag_start(response: &egui::Response, action: PodxtAction) {
+    if response.drag_started() {
+        CommandLog::begin(&response.ctx, action)
+            .with_input(PodxtCommandInput::Pointer)
+            .record(Disposition::Accepted);
+    }
+}
+
 pub(super) trait PodxtClick {
     fn podxt_command(&self, action: PodxtAction) -> Option<CommandLog>;
     fn podxt_clicked(&self, action: PodxtAction) -> bool;

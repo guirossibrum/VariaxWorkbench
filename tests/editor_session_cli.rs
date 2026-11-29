@@ -1039,3 +1039,57 @@ quit --discard --confirm
     let original = PodTone::parse(fs::read(fixture.path("initial.l6t")).unwrap()).unwrap();
     assert_eq!(original.name(), "Initial");
 }
+
+#[test]
+fn podxt_presentation_uses_verified_captures_for_read_only_views() {
+    let fixture = Fixture::new();
+    captured_podxt(&fixture, true);
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_variax-workbench"))
+            .current_dir(fixture.dir.path())
+            .arg("podxt")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+
+    let menu = success(run(&["channel-actions", "capture", "1:1"]));
+    assert!(menu.contains("1A · Saved first"), "{menu}");
+    assert!(menu.contains("Open as file copy"), "{menu}");
+    let diagnostics = success(run(&["live-diagnostics"]));
+    assert!(diagnostics.contains("Read current tone (diagnostic snapshot)"));
+    assert!(diagnostics.contains("Read globals"));
+    let tone = success(run(&["live-diagnostics", "capture"]));
+    assert!(tone.contains("Captured current tone · Playing"));
+    let values = success(run(&["live-diagnostics", "capture", "--controls"]));
+    assert!(values.starts_with(&tone));
+    assert!(values.lines().count() > tone.lines().count());
+    let comparison = success(run(&["recall-comparison", "capture", "1:1"]));
+    assert!(comparison.contains("Captured saved slot 1A\nTone name differs."));
+    let wrong_bank = run(&["recall-comparison", "capture", "2:1"]);
+    assert_eq!(wrong_bank.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&wrong_bank.stderr).contains("tone channel"));
+
+    let banks = success(run(&["store-destinations"]));
+    assert!(banks.contains("2\tamp-setups\tAmp Setups"), "{banks}");
+    let slots = success(run(&["store-destinations", "tones"]));
+    assert_eq!(slots.lines().count(), 128);
+    assert!(slots.ends_with("1:128\t32D\n"), "{slots}");
+    let fx = success(run(&["backup-list", "capture", "--bank", "fx-setups"]));
+    assert_eq!(fx.lines().count(), 64);
+    assert!(fx.lines().all(|line| line.starts_with("3:")));
+
+    let original = success(run(&["store-preview", "capture", "1:1"]));
+    assert!(original.contains("Candidate · Saved first"));
+    let playing = success(run(&["store-preview", "capture", "1:1", "--playing"]));
+    assert!(playing.contains("Verified backup · Saved first\nCandidate · Playing"));
+    assert!(playing.contains("Type STORE PODXT 1A to confirm the destination."));
+    let wrong_destination = run(&["store-preview", "capture", "2:1", "--playing"]);
+    assert_eq!(wrong_destination.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&wrong_destination.stderr).contains("tone channel"));
+
+    let other = Fixture::new();
+    captured_podxt(&other, false);
+    let result = run(&["live-diagnostics", other.path("capture").to_str().unwrap()]);
+    assert!(failure(&result).contains("absent from the verified manifest"));
+}

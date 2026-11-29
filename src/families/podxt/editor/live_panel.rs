@@ -1,9 +1,15 @@
 use super::*;
 use diagnostics::{CommandLog, PodxtCommandInput, PodxtGesture};
+#[cfg(test)]
+use line6_devices::family::podxt::Control;
 use tabs::{SyncAdmission, SyncUpdate};
 use variax_workbench::device_stream::PODXT_PENDING_REPLY as PENDING_REPLY;
 #[cfg(all(not(target_os = "linux"), not(test), feature = "usb"))]
 use variax_workbench::hardware_gates::Gate;
+use variax_workbench::podxt_inspection::{
+    comparison_text, diagnostic_read_title as title, diagnostic_reads, global_line,
+    tone_control_lines, tone_summary,
+};
 use variax_workbench::session_log::Disposition;
 use variax_workbench::session_log::Operation as TraceOperation;
 
@@ -14,7 +20,7 @@ mod recall_cache;
 mod store;
 mod tuner;
 use line6_devices::family::podxt::{
-    self, BankKind, Control, EditBuffer, GlobalValues, LiveControl, Location, Packs, ReadCommand,
+    self, BankKind, EditBuffer, GlobalValues, LiveControl, Location, Packs, ReadCommand,
     ReadUpdate, Setting, TunerReading,
 };
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
@@ -514,18 +520,6 @@ fn library_total(command: ReadCommand) -> usize {
             .map(|bank| usize::from(bank.size()))
             .sum(),
         _ => 0,
-    }
-}
-
-const fn title(command: ReadCommand) -> &'static str {
-    match command {
-        ReadCommand::Current => "Read current tone (diagnostic snapshot)",
-        ReadCommand::Library => "Read library",
-        ReadCommand::ToneBank => "Read tone channels",
-        ReadCommand::Packs => "Read installed packs",
-        ReadCommand::Globals => "Read globals",
-        ReadCommand::Tuner => "Start tuner",
-        ReadCommand::Follow => "Follow the POD",
     }
 }
 
@@ -1725,14 +1719,9 @@ impl LivePanel {
     fn show_advanced(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>) {
         ui.heading("PODxt Live reads");
         ui.horizontal_wrapped(|ui| {
-            for command in [
-                ReadCommand::Current,
-                ReadCommand::Library,
-                ReadCommand::Packs,
-                ReadCommand::Globals,
-            ] {
+            for (command, title) in diagnostic_reads() {
                 let enabled = self.device_ready() && !self.busy() && self.admitted(command);
-                let response = ui.add_enabled(enabled, egui::Button::new(title(command)));
+                let response = ui.add_enabled(enabled, egui::Button::new(title));
                 let response = if command == ReadCommand::Current {
                     response.on_hover_text("Update the diagnostic snapshot of the current tone.")
                 } else {
@@ -1824,11 +1813,7 @@ impl LivePanel {
         if let Some(values) = &self.snapshot.globals {
             let panel = ui.collapsing("Global settings", |ui| {
                 for (field, value) in values {
-                    ui.label(format!(
-                        "{} · {}",
-                        field.name(),
-                        value.map_or("No reply".into(), |raw| podxt::signed(raw).to_string())
-                    ));
+                    ui.label(global_line(*field, *value));
                 }
             });
             panel
@@ -1850,14 +1835,7 @@ impl LivePanel {
 
 fn tone_panel(ui: &mut egui::Ui, heading: &str, tone: &EditBuffer, show_values: &mut bool) {
     ui.label(format!("{heading} · {}", tone.name()));
-    ui.label(format!(
-        "{} · {} · {} · Drive {:.0}% · {:.1} BPM",
-        tone.amp().name,
-        tone.cab().name,
-        tone.reverb().name,
-        tone.knob(13) * 100.0,
-        tone.tempo_bpm()
-    ));
+    ui.label(tone_summary(tone));
     let toggle = ui.checkbox(show_values, "Show control values");
     if toggle.changed() {
         let input = diagnostics::click_input(&toggle).unwrap_or(diagnostics::PodxtInput::Other);
@@ -1867,16 +1845,8 @@ fn tone_panel(ui: &mut egui::Ui, heading: &str, tone: &EditBuffer, show_values: 
     }
     if *show_values {
         ui.push_id(heading, |ui| {
-            for control in Control::ALL
-                .into_iter()
-                .map(LiveControl::Basic)
-                .chain(Setting::ALL.into_iter().map(LiveControl::Additional))
-            {
-                ui.label(format!(
-                    "{} · {}",
-                    control.name(),
-                    control.describe(control.read(tone))
-                ));
+            for line in tone_control_lines(tone) {
+                ui.label(line);
             }
         });
     }
@@ -1884,38 +1854,3 @@ fn tone_panel(ui: &mut egui::Ui, heading: &str, tone: &EditBuffer, show_values: 
 
 #[cfg(test)]
 mod tests;
-
-fn comparison_text(source: &str, comparison: &podxt::RecallComparison) -> String {
-    use std::fmt::Write as _;
-
-    let mut text = source.to_owned();
-    if comparison.name_changed {
-        text.push_str("\nTone name differs.");
-    }
-    for &difference in &comparison.controls {
-        let label = difference.name().unwrap_or("Unidentified control");
-        let category = if difference.volatile() {
-            " · volatile live state"
-        } else {
-            ""
-        };
-        let _ = write!(
-            text,
-            "\n{label}, CC {}{category} · playing {}, saved {}",
-            difference.cc, difference.playing, difference.saved,
-        );
-    }
-    if !comparison.opaque_offsets.is_empty() {
-        let offsets = comparison
-            .opaque_offsets
-            .iter()
-            .map(usize::to_string)
-            .collect::<Vec<_>>();
-        let _ = write!(
-            text,
-            "\nOpaque dump offsets (zero-based) {}",
-            offsets.join(", ")
-        );
-    }
-    text
-}

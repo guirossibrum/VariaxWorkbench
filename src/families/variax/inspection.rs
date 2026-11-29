@@ -233,6 +233,55 @@ fn model_label(preset: &PresetFile, catalog: &[ModelArt]) -> String {
     label
 }
 
+pub const VOLUME_TAPERS: [(i32, &str); 2] = [(0, "Linear"), (1, "Audio")];
+pub const RESISTANCE_CHOICES: [(f32, &str); 7] = [
+    (25.0, "25k Ω"),
+    (50.0, "50k Ω"),
+    (100.0, "100k Ω"),
+    (250.0, "250k Ω"),
+    (470.0, "470k Ω"),
+    (500.0, "500k Ω"),
+    (1000.0, "1M Ω"),
+];
+pub const CAPACITANCE_CHOICES: [(f32, &str); 8] = [
+    (-0.047, "Bypass tone (47 nF)"),
+    (0.0011, "1.1 nF"),
+    (0.0022, "2.2 nF"),
+    (0.0047, "4.7 nF"),
+    (0.011, "11 nF"),
+    (0.022, "22 nF"),
+    (0.047, "47 nF"),
+    (0.1, "0.1 µF"),
+];
+
+pub fn bank_titles(banks: &[crate::bundle::Bank]) -> impl Iterator<Item = String> + '_ {
+    use std::collections::HashSet;
+
+    let mut names = HashSet::new();
+    let repeated_names: HashSet<_> = banks
+        .iter()
+        .map(|bank| bank.name.as_str())
+        .filter(|name| !names.insert(*name))
+        .collect();
+    banks.iter().enumerate().map(move |(index, bank)| {
+        if bank.name.is_empty() {
+            format!("Bank {}", index + 1)
+        } else if repeated_names.contains(bank.name.as_str()) {
+            format!("{} ({})", bank.name, index + 1)
+        } else {
+            bank.name.clone()
+        }
+    })
+}
+
+pub fn placement_label(
+    bank: &crate::bundle::Bank,
+    slot: usize,
+    preset: &crate::preset::PresetFile,
+) -> String {
+    format!("{} · {} {}", bank.name, slot + 1, preset.name())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

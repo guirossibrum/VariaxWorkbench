@@ -153,7 +153,7 @@ gui_inventory! {
         ConfirmDetection,
       ];
       workbench(W::DeviceCheck) => [OpenDeviceCheck,];
-      Split::Presentation.pending() => [ToggleUsbDetails,];
+      workbench(W::DeviceList) => [ToggleUsbDetails,];
       workbench(W::DeviceDownload) => [
         RetryGuitar,
         ConfirmGuitarRecovery,
@@ -209,19 +209,17 @@ gui_inventory! {
       ];
     }
     PodxtAction {
-      Split::Presentation.pending() => [
-        ToggleFileTones,
-        ToggleAirSettings,
-        ToggleMoreToneSettings,
-        ToggleToneMetadata,
-        OpenChannelMenu,
-        ToggleLiveDiagnostics,
-        ToggleGlobalSettings,
-        ToggleToneControlValues,
-        ToggleRecallComparison,
-        ToggleStoreConfirmation,
-        ToggleLockerBank,
-      ];
+      workbench(W::PodxtInspect) => [ToggleFileTones, ToggleToneMetadata,];
+      workbench(W::PodxtControls) => [ToggleAirSettings, ToggleMoreToneSettings, OpenStageChoices,];
+      workbench(W::PodxtChannelActions) => [OpenChannelMenu,];
+      workbench(W::PodxtLiveDiagnostics) => [ToggleLiveDiagnostics, ToggleToneControlValues,];
+      workbench(W::PodxtGlobalSettings) => [ToggleGlobalSettings,];
+      workbench(W::PodxtRecallComparison) => [ToggleRecallComparison,];
+      workbench(W::PodxtStorePreview) => [ToggleStoreConfirmation,];
+      workbench(W::PodxtBackupList) => [ToggleLockerBank,];
+      workbench(W::PodxtPractice) => [OpenPracticeChoices,];
+      workbench(W::PodxtStoreDestinations) => [OpenStoreBankChoices, OpenStoreSlotChoices,];
+      workbench(W::Session) => [StartLockerFileDrag, StartLockerDeviceDrag,];
       workbench(W::Session) => [
         PracticeAmpAndEffects,
         PracticeStompboxCollection,
@@ -579,7 +577,15 @@ gui_inventory! {
       workbench(W::VariaxFactory) => [FactoryReference,];
       workbench(W::RepositoryStatus) => [RefreshRepository,];
       Split::Shell.pending() => [CopyFollowError,];
-      Split::Presentation.pending() => [OpenFollowError,];
+      workbench(W::DeviceFollow) => [OpenFollowError,];
+      workbench(W::VariaxModels) => [OpenModelChoices,];
+      workbench(W::VariaxChoices) => [
+        OpenTaperChoices,
+        OpenElectricalChoices,
+        OpenBankChoices,
+        OpenPlacementChoices,
+        OpenPickupPositionChoices,
+      ];
       workbench(W::Session) => [ReturnToLibrary,];
       OFFLINE_REST_PENDING => [
         OpenModelMenu,
@@ -817,7 +823,7 @@ gui_inventory! {
       ];
     }
     RigCheckControl {
-      Split::Presentation.pending() => [TechnicalDetails,];
+      workbench(W::RigCheckReportShow) => [TechnicalDetails,];
       workbench(W::RigCheckPractice) => [
         StartNew,
         Mode,
