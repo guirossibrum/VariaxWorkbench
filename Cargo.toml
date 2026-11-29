@@ -50,6 +50,8 @@ required-features = ["owner-reso5-test"]
 default = ["gui", "usb"]
 # Experimental, versioned software mathematics; normal builds retain host math.
 portable-math = ["dep:libm"]
+# Proof profile for #424. It inherits the experimental profile’s device policy.
+pinned-math = ["portable-math", "dep:fpmath"]
 gui = ["dep:eframe", "dep:winit", "dep:image", "dep:rfd", "podxt-table"]
 podxt-table = []
 # Live USB adapter (rusb/libusb). Separate from `gui`: the `gui` feature never links libusb.
@@ -79,6 +81,7 @@ libloading = { version = "=0.8.9", optional = true }
 rfd = { version = "0.18", optional = true }
 
 [dependencies]
+fpmath = { version = "=0.2.0", optional = true }
 libm = { version = "=0.2.16", optional = true, default-features = false, features = ["force-soft-floats"] }
 # Tokenize UTF-8 session commands without invoking a shell.
 shlex = "=2.0.1"

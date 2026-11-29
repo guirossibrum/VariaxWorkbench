@@ -10,6 +10,8 @@ Detailed evidence and limitations: [body interpolation](body-definitions.md),
 
 ## Verified and passing
 
+- [x] [#424](https://github.com/guirossibrum/VariaxWorkbench/issues/424) inventories the 13 original coefficient imports and adds an opt-in Rust profile that matches 206,228 recorded scalar tuples, 110 generator cases and 60 original Java/native factory programs on Linux x86-64. Double tangent uses two exact lookups and differs from host glibc on 544 of 262,143 unrecorded grid inputs. [Sources, licences and offline replay](math-profiles.md#pinned-glibc-corpus-candidate-424).
+
 - [x] [#421](https://github.com/guirossibrum/VariaxWorkbench/issues/421) publishes a complete startup Variax library with zero, one or several starting-name matches. Fake transports cover the last matching preset or program 55, admitted working-buffer and post-refresh playback, and publication with a separate, logged playback warning. Owner verification with an edited buffer is pending.
 
 - [x] [#420](https://github.com/guirossibrum/VariaxWorkbench/issues/420) checks Linux Variax interface release on quit, tab close and disconnect for both Follow and the held editor connection. Startup makes one recovery attempt for an unbound guitar driver after verifying the PODxt Live, then checks the binding before the guitar identity exchange. Fake transports cover release ordering, recovery and session log outcomes. The Linux rig check awaits the owner.

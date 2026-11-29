@@ -4,6 +4,8 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 
 ## Pending implementation or validation
 
+- [ ] [#424](https://github.com/guirossibrum/VariaxWorkbench/issues/424) awaits the owner’s native macOS arm64 replay, the Gatekeeper’s acceptance of the reference-corpus limits and the Linux/macOS profile switch. [Offline replay and tangent limits](math-profiles.md#pinned-glibc-corpus-candidate-424).
+
 - [ ] [#421](https://github.com/guirossibrum/VariaxWorkbench/issues/421) awaits owner startup sync with an edited Variax buffer. The existing #399 Refresh playback switch still controls working-buffer sends.
 
 - [ ] [#420](https://github.com/guirossibrum/VariaxWorkbench/issues/420) awaits the owner’s Linux quit and relaunch check with the guitar connected.

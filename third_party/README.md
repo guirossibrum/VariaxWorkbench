@@ -37,3 +37,12 @@ These bytes are test reference data. They are not a Cargo dependency and they
 are not linked into the application. Message buffers passed to the interpreter
 are separate synthetic inputs. The activate buffer is the committed
 `VARIAX_ACTIVATE` constant.
+
+## Pinned glibc corpus candidate
+
+The optional `pinned-math` feature uses Rust ports of the Arm optimized-routines
+v24.01 scalar `sinf`, `cosf`, `powf` and `expf` kernels, and fpmath 0.2.0.
+The MIT notices are under [notices](notices/). The exact sources for each
+function are listed in [math profiles](../docs/math-profiles.md#pinned-glibc-corpus-candidate-424).
+Include the notices for those sources with a distribution that uses the
+candidate.
