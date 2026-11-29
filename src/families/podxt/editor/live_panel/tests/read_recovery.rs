@@ -254,13 +254,11 @@ fn abandoned_or_ambiguous_diagnostics_reads_block_later_workbench_reads() {
 }
 
 #[test]
-fn follow_refresh_retries_while_forwarding_tuner_events_during_drain_and_guard() {
+fn follow_reports_tuner_notifications_in_order_through_one_tap_read() {
     let pending = AtomicBool::new(false);
     let initial = tone(b"Initial");
-    let fresh = tone(b"New channel");
-    let channel = Location::new(BankKind::Tones, 41).unwrap();
+    let fresh = tone(b"Post Tap");
     let mut sequence = Vec::new();
-    let mut tuner_on = 0;
     let (result, writes) = read(
         ReadCommand::Follow,
         vec![
@@ -273,11 +271,9 @@ fn follow_refresh_retries_while_forwarding_tuner_events_during_drain_and_guard()
                         [initial.raw.clone(), vec![0xf0, 0, 1, 0x0c, 3, 0x10, 0]].concat(),
                     ),
                     (2, vec![69, 127, 0xf7]),
-                    (3, vec![0xc0, 41]),
+                    (3, vec![0xc0, 41, 0xb0, 64, 127]),
                 ],
             ),
-            (PodxtRequest::EditBuffer, vec![(2100, vec![0xb0, 69, 127])]),
-            // The tuner-off notification uses MIDI running status across the retry.
             (
                 PodxtRequest::EditBuffer,
                 vec![
@@ -292,44 +288,38 @@ fn follow_refresh_retries_while_forwarding_tuner_events_during_drain_and_guard()
         |update, stop| {
             sequence.push(match update {
                 ReadUpdate::Current(tone) if tone == initial => "initial",
-                ReadUpdate::Channel(slot) if slot == channel => "channel",
-                ReadUpdate::TunerMode(true) => {
-                    tuner_on += 1;
-                    if tuner_on == 1 {
-                        "split tuner notice"
-                    } else {
-                        "tuner on"
-                    }
-                }
+                ReadUpdate::Channel(slot) if slot.index() == 41 => "channel",
+                ReadUpdate::Tap => "tap",
+                ReadUpdate::TunerMode(true) => "tuner on",
                 ReadUpdate::TunerMode(false) => "tuner off",
-                ReadUpdate::Clip => "clip",
-                ReadUpdate::Current(tone) if tone == fresh => {
+                ReadUpdate::Clip => {
                     stop.store(true, Ordering::Release);
-                    "fresh"
+                    "clip"
                 }
+                ReadUpdate::Current(tone) if tone == fresh => "fresh",
                 _ => panic!("unexpected Follow update"),
             })
         },
     );
     assert_eq!(result, Err("PODxt read cancelled.".into()));
-    assert_eq!(writes, 4);
+    assert_eq!(writes, 3);
     assert_eq!(
         sequence,
         [
             "initial",
-            "split tuner notice",
-            "channel",
             "tuner on",
+            "channel",
+            "tap",
+            "fresh",
             "tuner off",
-            "clip",
-            "fresh"
+            "clip"
         ]
     );
     assert!(!pending.load(Ordering::Acquire));
 }
 
 #[test]
-fn follow_forwards_channel_and_control_changes_and_refuses_to_retry_across_them() {
+fn a_program_during_fx_refresh_invalidates_the_reply_without_a_retry() {
     let pending = AtomicBool::new(false);
     let initial = tone(b"Initial");
     let mut sequence = Vec::new();
@@ -339,11 +329,14 @@ fn follow_forwards_channel_and_control_changes_and_refuses_to_retry_across_them(
             identity_reply(),
             (
                 PodxtRequest::EditBuffer,
-                vec![(1, initial.raw.clone()), (2, vec![0xc0, 41])],
+                vec![(1, initial.raw.clone()), (2, vec![0xc0, 41, 0xb0, 19, 3])],
             ),
             (
                 PodxtRequest::EditBuffer,
-                vec![(2100, vec![0xc0, 42, 0xb0, 13, 7, 0xb0, 69, 127])],
+                vec![
+                    (5, vec![0xc0, 42, 0xb0, 13, 7, 0xb0, 69, 127]),
+                    (10, tone(b"Ambiguous").raw),
+                ],
             ),
         ],
         Duration::MAX,
@@ -362,7 +355,7 @@ fn follow_forwards_channel_and_control_changes_and_refuses_to_retry_across_them(
             })
         },
     );
-    assert!(result.unwrap_err().contains("changed during recovery"));
+    assert!(result.unwrap_err().contains("reply is ambiguous"));
     assert_eq!(
         sequence,
         ["initial", "channel 41", "channel 42", "drive", "tuner on"]

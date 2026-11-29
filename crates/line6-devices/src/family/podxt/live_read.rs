@@ -43,31 +43,33 @@ pub enum ReadUpdate {
     FollowWarning(String),
 }
 
-enum Notice {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FollowNotice {
     Controller(u8, u8),
+    WrappedController(u8, u8),
     Save(Location),
     Clip,
     Channel(Location),
 }
 
-fn notice(event: &Event) -> Option<Notice> {
+pub fn follow_notification(event: &Event) -> Option<FollowNotice> {
     match event {
         Event::Short(message) => match message.as_slice() {
             [status, number, value] if status & 0xf0 == 0xb0 => {
-                Some(Notice::Controller(*number, *value))
+                Some(FollowNotice::Controller(*number, *value))
             }
             [status, program] if status & 0xf0 == 0xc0 => {
-                Location::new(BankKind::Tones, u16::from(*program)).map(Notice::Channel)
+                Location::new(BankKind::Tones, u16::from(*program)).map(FollowNotice::Channel)
             }
             _ => None,
         },
         Event::Sysex(frame) => match frame.as_slice() {
             // Line 6 Edit's OnSysex passes the controller and value to OnCC.
             [0xf0, 0x00, 0x01, 0x0c, 0x03, 0x10, _, number, value, 0xf7] => {
-                Some(Notice::Controller(*number, *value))
+                Some(FollowNotice::WrappedController(*number, *value))
             }
-            [0xf0, 0x00, 0x01, 0x0c, 0x03, 0x0f, 0xf7] => Some(Notice::Clip),
-            _ => save_notification(frame).map(Notice::Save),
+            [0xf0, 0x00, 0x01, 0x0c, 0x03, 0x0f, 0xf7] => Some(FollowNotice::Clip),
+            _ => save_notification(frame).map(FollowNotice::Save),
         },
     }
 }
@@ -83,13 +85,144 @@ pub fn save_notification(frame: &[u8]) -> Option<Location> {
 
 /// Decode a physical controller notification using the editor's Follow parser.
 pub fn controller_notification(event: &Event) -> Option<(u8, u8)> {
-    match notice(event) {
-        Some(Notice::Controller(number, value)) => Some((number, value)),
-        _ => None,
-    }
+    follow_notification(event)?.controller()
 }
 
 const DEVICE_SAVE_SETTLE: Duration = Duration::from_millis(2500);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FollowRead {
+    MergeCurrent,
+    Saved(Location),
+}
+
+impl FollowNotice {
+    fn controller(self) -> Option<(u8, u8)> {
+        match self {
+            Self::Controller(number, value) | Self::WrappedController(number, value) => {
+                Some((number, value))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn update(self) -> Option<ReadUpdate> {
+        // OnSysex routes wrapped CC through the same OnCC handler.
+        if let Some((number, value)) = self.controller() {
+            return match number {
+                64 => Some(ReadUpdate::Tap),
+                TUNER_CC => Some(ReadUpdate::TunerMode(value > 63)),
+                number if is_follow_parameter(number) && value < 128 => {
+                    Some(ReadUpdate::Controller { number, value })
+                }
+                _ => None,
+            };
+        }
+        match self {
+            Self::Save(location) => Some(ReadUpdate::SaveNotice(location)),
+            Self::Clip => Some(ReadUpdate::Clip),
+            Self::Channel(location) => Some(ReadUpdate::Channel(location)),
+            _ => None,
+        }
+    }
+
+    pub fn read(self) -> Option<(Duration, FollowRead)> {
+        match (self.controller(), self) {
+            // L6SharcToneEditor.OnTapTempo, OnFXSetup and OnParamChange.
+            // Cab selection only refreshes local room/mic controls.
+            (Some((2 | 3 | 11 | 12 | 19 | 37 | 58 | 64 | 75 | 88 | 91, _)), _) => {
+                Some((Duration::ZERO, FollowRead::MergeCurrent))
+            }
+            (_, Self::Save(location)) if location.kind() != BankKind::AmpSetups => {
+                Some((DEVICE_SAVE_SETTLE, FollowRead::Saved(location)))
+            }
+            _ => None,
+        }
+    }
+}
+
+// Incoming PODxt Live parameters recognized by DecodeCCParamChange.
+fn is_follow_parameter(cc: u8) -> bool {
+    matches!(cc,
+        1..=5 | 7 | 9 | 11..=18 | 21..=26 | 28..=31 | 33..=41 | 43..=45 |
+        47..=57 | 58 | 61..=63 | 65 | 70 | 71 | 75 | 76 | 79..=91 |
+        96..=101 | 105 | 107 | 108 | 111 | 114 | 116 | 117 | 119..=127 |
+        20 | 42 | 60 | 77
+    )
+}
+
+/// Execute one notification-driven request on an already verified Follow link.
+pub fn read_follow_notification<L: Link>(
+    session: &mut Session<L>,
+    read: FollowRead,
+    cancelled: impl Fn() -> bool,
+    outstanding: &mut bool,
+    mut observe: impl FnMut(FollowNotice, Duration),
+) -> Result<ReadUpdate, String> {
+    read_follow_on(session, read, None, &cancelled, outstanding, &mut observe)
+}
+
+fn read_follow_on<L: Link>(
+    session: &mut Session<L>,
+    read: FollowRead,
+    deadline: Option<Duration>,
+    cancelled: &dyn Fn() -> bool,
+    outstanding: &mut bool,
+    observe: &mut dyn FnMut(FollowNotice, Duration),
+) -> Result<ReadUpdate, String> {
+    if *outstanding {
+        return Err("An earlier PODxt reply may still be pending.".into());
+    }
+    match read {
+        FollowRead::MergeCurrent => {
+            // Tap and FX setup use one request. A deadline of one reply window
+            // leaves the shared reader no time to start a recovery attempt.
+            let end = (session.link.elapsed() + WINDOW).min(deadline.unwrap_or(Duration::MAX));
+            let tone = read_verified_current_tone(
+                session,
+                || check_cancel(cancelled),
+                Some(end),
+                outstanding,
+                |event, now, after| {
+                    let notice = follow_notification(event);
+                    if let Some(notice) = notice {
+                        observe(notice, now);
+                    }
+                    let disposition = tone_event(event);
+                    Ok(if after && notice.is_some() {
+                        ToneReadEvent::Ignore
+                    } else {
+                        disposition
+                    })
+                },
+            )?;
+            Ok(ReadUpdate::Current(tone))
+        }
+        FollowRead::Saved(location) => {
+            let tone = read_stored_tone_observing(
+                session,
+                location,
+                || check_cancel(cancelled),
+                StoredRead::Once(deadline),
+                outstanding,
+                |event, now| {
+                    if let Some(notice) = follow_notification(event) {
+                        observe(notice, now);
+                        true
+                    } else {
+                        false
+                    }
+                },
+            )?
+            .ok_or("No addressed PODxt save reply arrived.")?;
+            if tone.raw[6] != PODXT_LIVE_MEMBER as u8 {
+                return Err("The stored reply is from an unexpected PODxt family member.".into());
+            }
+            *outstanding = false;
+            Ok(ReadUpdate::Stored(StoredTone { location, tone }))
+        }
+    }
+}
 const CURRENT_SETTLE: Duration = Duration::from_millis(100);
 const IDENTITY_WINDOW: Duration = Duration::from_secs(3);
 const IDENTITY_ORPHAN_QUIET: Duration = Duration::from_millis(300);
@@ -192,7 +325,7 @@ pub fn listen_channel_recall<L: Link>(
         let events = session.poll(wait.min(POLL))?;
         check_cancel(&cancelled)?;
         for event in events.into_iter().flatten() {
-            if let Some(Notice::Channel(location)) = notice(&event) {
+            if let Some(FollowNotice::Channel(location)) = follow_notification(&event) {
                 due = (location == expected).then(|| session.link.elapsed() + CURRENT_SETTLE);
                 observe_channel(location);
             }
@@ -210,7 +343,7 @@ pub fn listen_channel_recall<L: Link>(
             check_cancel(&cancelled)?;
             let mut reply = None;
             for event in events.into_iter().flatten() {
-                if let Some(Notice::Channel(location)) = notice(&event) {
+                if let Some(FollowNotice::Channel(location)) = follow_notification(&event) {
                     return Err(format!(
                         "PODxt channel notification ({}) interrupted the edit-buffer readback for {}.",
                         location.label(),
@@ -309,8 +442,7 @@ fn read_live_on<L: Link>(
         updates: Updates {
             publish,
             follow: command == ReadCommand::Follow,
-            saves: VecDeque::new(),
-            current_due: None,
+            notices: VecDeque::new(),
         },
     };
     if verify {
@@ -338,8 +470,7 @@ struct Reader<'a, 's, L: Link> {
 struct Updates<'a> {
     publish: &'a mut dyn FnMut(ReadUpdate),
     follow: bool,
-    saves: VecDeque<(Location, Duration)>,
-    current_due: Option<Duration>,
+    notices: VecDeque<(Duration, FollowNotice)>,
 }
 
 impl<L: Link> Reader<'_, '_, L> {
@@ -646,38 +777,59 @@ impl<L: Link> Reader<'_, '_, L> {
     }
 
     fn follow(&mut self, window: Option<Duration>) -> Result<(), String> {
-        self.current(None)?;
+        if let Err(error) = self.current(None) {
+            self.updates.publish_pending();
+            return Err(error);
+        }
         let end = window.map(|window| self.session.link.elapsed() + window);
+        let mut read_due = None;
         loop {
             let now = self.session.link.elapsed();
             if end.is_some_and(|end| end <= now) {
                 return Ok(());
             }
             self.check_cancel()?;
-            if self.updates.current_due.is_some_and(|due| due <= now) {
-                self.updates.current_due = None;
-                self.current(end)?;
+            if read_due.is_none()
+                && let Some((_, notice)) = self.updates.notices.pop_front()
+            {
+                if let Some(update) = notice.update() {
+                    (self.updates.publish)(update);
+                }
+                read_due = notice.read().map(|(delay, read)| (now + delay, read));
+                continue;
             }
-            if let Some(&(location, due)) = self.updates.saves.front()
+            if let Some((due, read)) = read_due
                 && due <= now
             {
-                self.updates.saves.pop_front();
-                if self.session.allows(Operation::PodxtLibraryRead) {
-                    self.stored(location, StoredRead::Once(end))?;
-                } else {
+                read_due = None;
+                if matches!(read, FollowRead::Saved(_))
+                    && !self.session.allows(Operation::PodxtLibraryRead)
+                {
                     (self.updates.publish)(ReadUpdate::FollowWarning(
                         "A PODxt save was detected. The library read gate is closed.".into(),
                     ));
+                } else {
+                    let result = read_follow_on(
+                        self.session,
+                        read,
+                        end,
+                        self.cancelled,
+                        self.outstanding,
+                        &mut |notice, now| self.updates.receive(notice, now),
+                    );
+                    match result {
+                        Ok(update) => (self.updates.publish)(update),
+                        Err(error) => {
+                            self.updates.publish_pending();
+                            return Err(error);
+                        }
+                    }
                 }
+                continue;
             }
-            let now = self.session.link.elapsed();
-            let wait = self
-                .updates
-                .saves
-                .front()
-                .map(|&(_, due)| due)
+            let wait = read_due
+                .map(|(due, _)| due)
                 .into_iter()
-                .chain(self.updates.current_due)
                 .chain(end)
                 .min()
                 .map_or(POLL, |due| due.saturating_sub(now).min(POLL));
@@ -692,6 +844,7 @@ impl<L: Link> Reader<'_, '_, L> {
                     }
                 }
                 if *self.outstanding {
+                    self.updates.publish_pending();
                     return Err("An unsolicited PODxt tone reply arrived while following. The next read is ambiguous.".into());
                 }
             }
@@ -701,55 +854,34 @@ impl<L: Link> Reader<'_, '_, L> {
 
 impl Updates<'_> {
     fn incoming(&mut self, event: &Event, now: Duration) -> bool {
-        let Some(notice) = notice(event).filter(|_| self.follow) else {
+        let Some(notice) = follow_notification(event).filter(|_| self.follow) else {
             return false;
         };
-        match notice {
-            Notice::Controller(64, _) => {
-                (self.publish)(ReadUpdate::Tap);
-                self.current_due = Some(now + CURRENT_SETTLE);
-            }
-            Notice::Controller(TUNER_CC, value) => {
-                (self.publish)(ReadUpdate::TunerMode(value > 63));
-            }
-            Notice::Controller(19, _) => {
-                // Line 6 Edit refreshes the edit buffer after an FX setup recall.
-                self.current_due = Some(now + CURRENT_SETTLE);
-            }
-            Notice::Controller(number, value) => {
-                (self.publish)(ReadUpdate::Controller { number, value });
-                if matches!(number, 11 | 12 | 37 | 58 | 71 | 75 | 88 | 91) {
-                    // Model selection can change companion controls without
-                    // sending separate controller feedback for every value.
-                    self.current_due = Some(now + CURRENT_SETTLE);
-                }
-            }
-            Notice::Channel(location) => {
-                (self.publish)(ReadUpdate::Channel(location));
-                self.current_due = Some(now + CURRENT_SETTLE);
-            }
-            Notice::Clip => (self.publish)(ReadUpdate::Clip),
-            Notice::Save(location) => {
-                (self.publish)(ReadUpdate::SaveNotice(location));
-                // Line 6 Edit does not request a stored dump for an amp-setup save.
-                if location.kind() != BankKind::AmpSetups {
-                    // Repeated saves to one slot refresh its latest value once.
-                    self.saves.retain(|(pending, _)| *pending != location);
-                    self.saves.push_back((location, now + DEVICE_SAVE_SETTLE));
-                }
+        self.receive(notice, now);
+        true
+    }
+
+    fn receive(&mut self, notice: FollowNotice, now: Duration) {
+        self.notices.push_back((now, notice));
+    }
+
+    fn publish_pending(&mut self) {
+        while let Some((_, notice)) = self.notices.pop_front() {
+            if let Some(update) = notice.update() {
+                (self.publish)(update);
             }
         }
-        true
     }
 }
 
 /// Tuner mode, clip and save notices carry no edit-buffer change by themselves.
 pub(super) fn tone_event(event: &Event) -> ToneReadEvent {
-    match notice(event) {
-        Some(Notice::Controller(TUNER_CC, _) | Notice::Clip | Notice::Save(_)) => {
+    match follow_notification(event) {
+        Some(notice) if notice.controller().is_some_and(|(cc, _)| cc == TUNER_CC) => {
             ToneReadEvent::Ignore
         }
-        Some(Notice::Channel(_) | Notice::Controller(..)) => ToneReadEvent::StateChanged,
+        Some(FollowNotice::Clip | FollowNotice::Save(_)) => ToneReadEvent::Ignore,
+        Some(_) => ToneReadEvent::StateChanged,
         None => match event {
             Event::Sysex(_) => ToneReadEvent::Unexpected,
             Event::Short(message) if message[0] & 0xf0 == 0xc0 => ToneReadEvent::StateChanged,
@@ -1117,7 +1249,7 @@ mod tests {
 
     #[test]
     fn bounded_follow_refresh_does_not_borrow_time_for_a_retry() {
-        let initial = [tone(b"Before"), vec![0xc0, 41]].concat();
+        let initial = [tone(b"Before"), vec![0xb0, 64, 127]].concat();
         let mut fake = Fake::new(
             Path::PodxtMidi,
             vec![
@@ -1135,10 +1267,11 @@ mod tests {
             || false,
             |update| updates.push(update),
         );
-        assert!(result.unwrap_err().contains("time limit"));
+        assert!(result.unwrap_err().contains("dump arrived"));
+        assert_eq!(fake.writes.len(), 3);
         assert!(matches!(
             updates.as_slice(),
-            [ReadUpdate::Current(_), ReadUpdate::Channel(_)]
+            [ReadUpdate::Current(_), ReadUpdate::Tap]
         ));
         fake.assert_finished();
     }
@@ -1171,18 +1304,13 @@ mod tests {
     }
 
     #[test]
-    fn guided_follow_reads_the_new_tone_when_the_channel_notice_follows_startup() {
-        let target = Location::new(BankKind::Tones, 41).unwrap();
+    fn guided_follow_reports_rapid_program_notices_without_any_read_or_echo() {
         let starting_tone = tone(b"Starting tone");
-        let target_tone = tone(b"Target tone");
         let mut startup_packets = packets(&starting_tone);
-        startup_packets.extend([vec![0xc0, 41], vec![0xb0, 7, 50]]);
+        startup_packets.extend([vec![0xc0, 41, 42], vec![0xb0, 7, 50]]);
         let mut fake = Fake::new(
             Path::PodxtMidi,
-            vec![
-                (PodxtRequest::EditBuffer, startup_packets),
-                (PodxtRequest::EditBuffer, packets(&target_tone)),
-            ],
+            vec![(PodxtRequest::EditBuffer, startup_packets)],
         );
         let mut log = Quiet;
         let mut session = Session::new(&mut fake, &ReadsOnly { stored: false }, &mut log);
@@ -1192,27 +1320,20 @@ mod tests {
             &mut session,
             || stop.get(),
             |update| {
-                if matches!(&update, ReadUpdate::Current(tone) if tone.raw == target_tone) {
+                if matches!(&update, ReadUpdate::Controller { number: 7, .. }) {
                     stop.set(true);
                 }
                 updates.push(update);
             },
         );
-
         assert_eq!(result, Err("PODxt read cancelled.".into()));
         assert!(matches!(
             updates.as_slice(),
-            [ReadUpdate::Current(first), ReadUpdate::Channel(channel),
-             ReadUpdate::Controller { number: 7, value: 50 }, ReadUpdate::Current(last)]
-                if first.raw == starting_tone && *channel == target && last.raw == target_tone
+            [ReadUpdate::Current(first), ReadUpdate::Channel(a), ReadUpdate::Channel(b),
+             ReadUpdate::Controller { number: 7, value: 50 }]
+                if first.raw == starting_tone && a.index() == 41 && b.index() == 42
         ));
-        assert_eq!(
-            session.link.writes,
-            [
-                PodxtRequest::EditBuffer.bytes(),
-                PodxtRequest::EditBuffer.bytes()
-            ]
-        );
+        assert_eq!(session.link.writes, [PodxtRequest::EditBuffer.bytes()]);
         session.link.assert_finished();
     }
 
@@ -1220,7 +1341,7 @@ mod tests {
     fn follow_delivers_controller_clip_tap_and_rereads_saved_slot_without_writing_tones() {
         let slot = Location::new(BankKind::Tones, 80).unwrap();
         let mut current = tone(b"Current");
-        current.extend([0xb4, 13, 37, 0xb4, 11, 20, 0xb4, 64, 127]);
+        current.extend([0xb4, 13, 37, 0xb4, 71, 20, 0xb4, 64, 127]);
         current.extend([0xf0, 0, 1, 0x0c, 3, 0x0f, 0xf7]);
         current.extend([0xf0, 0, 1, 0x0c, 3, 0x24, 1, 80, 0xf7]);
         current.extend([0xc2, 80]);
@@ -1240,7 +1361,7 @@ mod tests {
             ReadCommand::Follow,
             || stop.get(),
             |event| {
-                if matches!(event, ReadUpdate::Stored(_)) {
+                if matches!(event, ReadUpdate::Channel(_)) {
                     stop.set(true);
                 }
                 events.push(event);
@@ -1250,9 +1371,9 @@ mod tests {
         assert!(error.contains("cancelled"));
         assert!(matches!(events.as_slice(), [
             ReadUpdate::Current(first), ReadUpdate::Controller { number: 13, value: 37 },
-            ReadUpdate::Controller { number: 11, value: 20 },
-            ReadUpdate::Tap, ReadUpdate::Clip, ReadUpdate::SaveNotice(saved), ReadUpdate::Channel(channel),
-            ReadUpdate::Current(next), ReadUpdate::Stored(stored)
+            ReadUpdate::Controller { number: 71, value: 20 },
+            ReadUpdate::Tap, ReadUpdate::Current(next), ReadUpdate::Clip, ReadUpdate::SaveNotice(saved),
+            ReadUpdate::Stored(stored), ReadUpdate::Channel(channel)
         ] if first.name() == "Current" && *saved == slot && *channel == slot && next.name() == "New current"
             && stored.location == slot && stored.tone.name() == "Stored 80"));
         fake.assert_finished();
@@ -1301,6 +1422,39 @@ mod tests {
             ] if first.name() == "Before FX recall" && next.name() == "After FX recall"));
             fake.assert_finished();
         }
+    }
+
+    #[test]
+    fn model_follow_requests_each_merge_and_cab_updates_locally() {
+        let cc = [11, 12, 75, 58, 88, 37, 91, 2, 3, 71];
+        let mut current = tone(b"Before");
+        for number in cc {
+            current.extend([0xb0, number, 12]);
+        }
+        let mut script = vec![
+            (PodxtRequest::Identity, packets(&identity())),
+            (PodxtRequest::EditBuffer, vec![current]),
+        ];
+        script.extend((0..9).map(|_| (PodxtRequest::EditBuffer, packets(&tone(b"Model")))));
+        let mut fake = Fake::new(Path::PodxtMidi, script);
+        let mut quiet = Quiet;
+        let mut session = Session::new(&mut fake, &ReadsOnly { stored: false }, &mut quiet);
+        let mut controllers = Vec::new();
+        let mut dumps = 0;
+        follow_window(
+            &mut session,
+            Duration::from_secs(3),
+            || false,
+            |update| match update {
+                ReadUpdate::Controller { number, .. } => controllers.push(number),
+                ReadUpdate::Current(_) => dumps += 1,
+                _ => panic!("unexpected update"),
+            },
+        )
+        .unwrap();
+        assert_eq!(controllers, cc);
+        assert_eq!(dumps, 10);
+        fake.assert_finished();
     }
 
     #[derive(Default)]

@@ -1,6 +1,6 @@
 use super::super::tests::{FakeLink, FakeLock, connected_fixture, stage_frame, valid_dump};
 use super::*;
-use podxt::{Global, PodxtRequest};
+use podxt::PodxtRequest;
 use std::{cell::Cell, collections::VecDeque};
 
 fn buffer(name: &str, slot: u16) -> EditorBuffer {
@@ -11,45 +11,9 @@ fn buffer(name: &str, slot: u16) -> EditorBuffer {
     }
 }
 
-fn read_script(buffer: &EditorBuffer) -> VecDeque<(PodxtRequest, Vec<u8>)> {
-    let channel = || {
-        (
-            PodxtRequest::QueryGlobal(Global::CurrentChannel),
-            vec![
-                0xf0,
-                0,
-                1,
-                0x0c,
-                3,
-                0x56,
-                17,
-                0,
-                0,
-                (buffer.channel.index() >> 4) as u8,
-                (buffer.channel.index() & 15) as u8,
-                0xf7,
-            ],
-        )
-    };
-    VecDeque::from([
-        (
-            PodxtRequest::Identity,
-            variax_workbench::identity_stage::bridge_reply(),
-        ),
-        channel(),
-        (PodxtRequest::EditBuffer, buffer.tone.raw.clone()),
-        (
-            PodxtRequest::InstalledPacks,
-            vec![0xf0, 0, 1, 0x0c, 3, 0x0e, 0, 4, 0xf7],
-        ),
-        channel(),
-    ])
-}
-
 #[test]
-fn mac_follow_settles_the_latest_program_and_publishes_after_release() {
+fn mac_follow_delivers_rapid_programs_and_saves_in_order_without_sending() {
     for checked_release_fails in [false, true] {
-        let expected = buffer("Physical 32D", 127);
         let held = Cell::new(true);
         let rig = FakeLock(&held);
         let writes = Cell::new(0);
@@ -57,15 +21,16 @@ fn mac_follow_settles_the_latest_program_and_publishes_after_release() {
         let pending = AtomicBool::new(false);
         let cleanup = Cell::new(false);
         let ingress = Arc::new(detection::PodxtSaveIngress::default());
+        ingress.set_follow_repaint(Some(&egui::Context::default()));
         let saves = ingress.begin();
         let baseline = ingress.revision();
         let result = follow_on_link(
-            || false,
+            || clock.get() >= POLL_TEST_TIMEOUT,
             &pending,
             false,
             &saves,
             |run| {
-                let mut packet = vec![0xb0, 0, 1, 0xc0, 2, 0xc0, 127];
+                let mut packet = vec![0xc0, 2, 127, 0xb0, 13, 51];
                 for (bank, slot) in [(1, 127), (2, 106), (3, 63), (1, 127)] {
                     packet.extend([0xf0, 0, 1, 12, 3, 0x24, bank, slot, 0xf7]);
                 }
@@ -73,17 +38,13 @@ fn mac_follow_settles_the_latest_program_and_publishes_after_release() {
                     held: &held,
                     writes: &writes,
                     time: &clock,
-                    script: read_script(&expected),
-                    // A bank-select CC on its own doesn't select the playing
-                    // tone. Two program notices in one packet settle together.
+                    script: VecDeque::new(),
                     reply: Some(packet),
                 };
                 let outcome = run(&mut link)?;
                 assert!(held.get());
-                assert!(clock.get() >= CHANNEL_SETTLE);
                 assert!(ingress.saved_since(baseline));
-                assert_eq!(ingress.revision(), baseline + 5); // four saves and one gap
-                drop(link);
+                assert_eq!(ingress.revision(), baseline + 5);
                 if checked_release_fails {
                     Err("macOS interface release failed".into())
                 } else {
@@ -96,8 +57,7 @@ fn mac_follow_settles_the_latest_program_and_publishes_after_release() {
             },
         );
         drop(rig);
-        assert!(!held.get());
-        assert_eq!(writes.get(), 5);
+        assert_eq!(writes.get(), 0);
         assert_eq!(cleanup.get(), checked_release_fails);
         assert_eq!(pending.load(Ordering::Acquire), checked_release_fails);
         if checked_release_fails {
@@ -106,15 +66,241 @@ fn mac_follow_settles_the_latest_program_and_publishes_after_release() {
                 Some("macOS interface release failed")
             );
         } else {
-            let Outcome::Changed(actual) = result.unwrap() else {
-                panic!("expected settled program change");
-            };
-            assert_eq!(actual.program_target, Some(expected.channel));
-            assert_eq!(actual.buffer.channel, expected.channel);
-            assert_eq!(actual.buffer.tone, expected.tone);
+            assert!(matches!(result, Ok(Outcome::Stopped)));
         }
+        let notices: Vec<_> = ingress
+            .take_follow()
+            .into_iter()
+            .map(|(_, notice)| notice)
+            .collect();
+        assert!(matches!(
+            notices.as_slice(),
+            [podxt::FollowNotice::Channel(a), podxt::FollowNotice::Channel(b),
+             podxt::FollowNotice::Controller(13, 51), podxt::FollowNotice::Save(c),
+             podxt::FollowNotice::Save(d), podxt::FollowNotice::Save(e), podxt::FollowNotice::Save(f)]
+                if a.index() == 2 && b.index() == 127 && c == f
+                    && d.kind() == BankKind::AmpSetups && e.kind() == BankKind::FxSetups
+        ));
     }
 }
+
+#[test]
+fn notification_reads_send_only_the_original_requests_through_the_gui_gate() {
+    use variax_workbench::device_stream::PodxtEditorReadPolicy;
+
+    let saved = Location::tone_from_label("2A").unwrap();
+    let amp = Location::new(BankKind::AmpSetups, 2).unwrap();
+    let fx = Location::new(BankKind::FxSetups, 3).unwrap();
+    let notices = [
+        podxt::FollowNotice::Controller(13, 22),
+        podxt::FollowNotice::Channel(saved),
+        podxt::FollowNotice::Controller(64, 127),
+        podxt::FollowNotice::Controller(69, 127),
+        podxt::FollowNotice::Controller(19, 3),
+        podxt::FollowNotice::Clip,
+        podxt::FollowNotice::Save(saved),
+        podxt::FollowNotice::Save(amp),
+        podxt::FollowNotice::Save(fx),
+    ];
+    let expected = [
+        (
+            Duration::ZERO,
+            podxt::FollowRead::MergeCurrent,
+            PodxtRequest::EditBuffer,
+        ),
+        (
+            Duration::ZERO,
+            podxt::FollowRead::MergeCurrent,
+            PodxtRequest::EditBuffer,
+        ),
+        (
+            Duration::from_millis(2500),
+            podxt::FollowRead::Saved(saved),
+            PodxtRequest::Stored(saved),
+        ),
+        (
+            Duration::from_millis(2500),
+            podxt::FollowRead::Saved(fx),
+            PodxtRequest::Stored(fx),
+        ),
+    ];
+    let plan: Vec<_> = notices
+        .into_iter()
+        .filter_map(podxt::FollowNotice::read)
+        .collect();
+    assert_eq!(plan, expected.map(|(delay, read, _)| (delay, read)));
+    for approved in [false, true] {
+        let script = expected
+            .into_iter()
+            .filter(|_| approved)
+            .map(|(_, _, request)| (request, valid_dump("Physical").raw))
+            .collect();
+        let held = Cell::new(true);
+        let clock = Cell::new(Duration::ZERO);
+        let writes = Cell::new(0);
+        let mut link = FakeLink {
+            held: &held,
+            writes: &writes,
+            time: &clock,
+            script,
+            reply: None,
+        };
+        let mut quiet = Quiet;
+        let mut session = MidiSession::new(
+            &mut link,
+            &PodxtEditorReadPolicy(ReadCommand::Follow),
+            &mut quiet,
+        );
+        let stop = AtomicBool::new(false);
+        let pending = AtomicBool::new(false);
+        for (delay, request) in &plan {
+            session.link.pause(*delay);
+            let result =
+                notification_request(approved, &mut session, *request, &stop, &pending, |_| {
+                    panic!("no unsolicited MIDI in this fixture")
+                });
+            match (approved, request, result) {
+                (false, _, Err(error)) => assert!(error.contains("first rig test")),
+                (true, podxt::FollowRead::MergeCurrent, Ok(ReadUpdate::Current(tone))) => {
+                    assert_eq!(tone.name(), "Physical");
+                }
+                (true, podxt::FollowRead::Saved(location), Ok(ReadUpdate::Stored(stored))) => {
+                    assert_eq!(stored.location, *location);
+                }
+                _ => panic!("unexpected notification read result"),
+            }
+        }
+        assert_eq!(writes.get(), if approved { expected.len() } else { 0 });
+        assert!(!pending.load(Ordering::Acquire));
+    }
+}
+
+#[test]
+fn physical_controls_mark_local_drafts_and_a_tone_save_synchronizes_the_destination() {
+    let ctx = egui::Context::default();
+    let (app, _) = connected_fixture(&ctx);
+    let mut panel = LivePanel::default();
+    assert!(panel.set_device(app.tabs.entries[0].device.as_ref()));
+    let initial = buffer("Initial", 0);
+    let saved = buffer("Saved", 1);
+    let amp = Location::new(BankKind::AmpSetups, 0).unwrap();
+    panel
+        .snapshot
+        .library
+        .insert(saved.channel.address(), saved.tone.clone());
+    panel
+        .snapshot
+        .library
+        .insert(amp.address(), valid_dump("Amp name"));
+    panel.editor.accept_follow(initial.clone());
+    panel.accept_editor_read(initial.clone(), &ctx);
+    panel.startup = None;
+
+    let listener = panel.save_ingress.begin();
+    listener.observe_follow(podxt::FollowNotice::Controller(7, 66), Instant::now());
+    panel.poll_follow(&ctx);
+    assert_eq!(panel.snapshot.tone.as_ref().unwrap().cc(7), 66);
+    assert!(panel.editor.draft(initial.channel).is_none());
+
+    for notice in [
+        podxt::FollowNotice::Controller(13, 50),
+        podxt::FollowNotice::Controller(69, 64),
+        podxt::FollowNotice::Controller(64, 127),
+        podxt::FollowNotice::Clip,
+        podxt::FollowNotice::Save(amp),
+        podxt::FollowNotice::Channel(saved.channel),
+    ] {
+        listener.observe_follow(notice, Instant::now());
+    }
+    panel.poll_follow(&ctx);
+    assert_eq!(panel.playing_channel(), Some(saved.channel));
+    assert!(
+        panel.snapshot.tuner_mode && panel.snapshot.tap.is_some() && panel.snapshot.clip.is_some()
+    );
+    let amp_setup = panel.stored_tone(amp).unwrap();
+    assert_eq!(amp_setup.name(), "Amp name");
+    assert_eq!(amp_setup.cc(13), 50);
+    assert_eq!(panel.device_requests, 0);
+    assert!(panel.editor.draft(initial.channel).is_some());
+    assert_eq!(panel.snapshot.tone.as_ref(), Some(&saved.tone));
+
+    panel.apply_follow_update(
+        ReadUpdate::Controller {
+            number: 13,
+            value: 15,
+        },
+        Instant::now(),
+    );
+    let read = valid_dump("Hardware name");
+    panel.apply_follow_update(
+        ReadUpdate::Stored(podxt::StoredTone {
+            location: initial.channel,
+            tone: read,
+        }),
+        Instant::now(),
+    );
+    assert_eq!(panel.playing_channel(), Some(initial.channel));
+    assert!(panel.editor.draft(initial.channel).is_none());
+    assert!(panel.editor.draft(saved.channel).is_some());
+    let playing = panel.snapshot.tone.as_ref().unwrap();
+    assert_eq!(playing.name(), "Hardware name");
+    assert_eq!(playing.cc(13), 15);
+}
+
+#[test]
+fn rapid_short_programs_discard_superseded_controls_without_dropping_wrapped_notices() {
+    let ctx = egui::Context::default();
+    let (app, _) = connected_fixture(&ctx);
+    let mut panel = LivePanel::default();
+    assert!(panel.set_device(app.tabs.entries[0].device.as_ref()));
+    let initial = buffer("Initial", 0);
+    panel.editor.accept_follow(initial.clone());
+    panel.accept_editor_read(initial, &ctx);
+    panel.startup = None;
+    let slots = [buffer("A", 1), buffer("B", 2), buffer("C", 3)];
+    for slot in &slots {
+        panel
+            .snapshot
+            .library
+            .insert(slot.channel.address(), slot.tone.clone());
+    }
+    let listener = panel.save_ingress.begin();
+    for notice in [
+        podxt::FollowNotice::Channel(slots[0].channel),
+        podxt::FollowNotice::Channel(slots[1].channel),
+        podxt::FollowNotice::Controller(13, 50),
+        podxt::FollowNotice::Channel(slots[2].channel),
+        podxt::FollowNotice::WrappedController(13, 17),
+    ] {
+        listener.observe_follow(notice, Instant::now());
+    }
+    panel.poll_follow(&ctx);
+    assert_eq!(panel.playing_channel(), Some(slots[2].channel));
+    assert_eq!(panel.snapshot.tone.as_ref().unwrap().cc(13), 17);
+    assert!(panel.editor.draft(slots[1].channel).is_none());
+    assert!(panel.editor.draft(slots[2].channel).is_some());
+    assert_eq!(panel.device_requests, 0);
+}
+
+#[test]
+fn the_tweak_pedal_updates_its_selected_parameter_without_requesting_a_dump() {
+    let mut tone = valid_dump("Tweak");
+    tone.raw[39 + 108] = 4; // Mod speed in the PODxt Live Tweak list
+    tone.raw[39 + 51] = 5; // synced to NOTE
+    let mut snapshot = Snapshot {
+        tone: Some(tone),
+        ..Default::default()
+    };
+    let notice = podxt::FollowNotice::Controller(1, 45);
+    assert_eq!(notice.read(), None);
+    snapshot.apply(notice.update().unwrap(), Instant::now());
+    let tone = snapshot.tone.unwrap();
+    assert_eq!((tone.cc(29), tone.cc(61)), (45, 45));
+    assert_eq!(tone.cc(51), 5);
+    assert_eq!(tone.cc(1), 0);
+}
+
+const POLL_TEST_TIMEOUT: Duration = Duration::from_millis(100);
 
 #[test]
 fn yielding_while_the_program_is_settling_closes_without_requesting_a_tone() {
@@ -349,13 +535,18 @@ fn physical_follow_moves_the_library_view_to_the_verified_playing_channel() {
         Location::tone_from_label("32D").unwrap().address(),
         valid_dump("Last Saved Row"),
     );
-    completion(panel, program(buffer("Physical 32D", 127)));
+    let saved = panel.save_ingress.begin();
+    saved.observe_follow(
+        podxt::FollowNotice::Channel(Location::tone_from_label("32D").unwrap()),
+        Instant::now(),
+    );
+    let writes = panel.device_requests;
     let mut visible = String::new();
     for _ in 0..10 {
         visible = stage_frame(&ctx, &mut app);
     }
     assert!(visible.contains("Playing · 32D"), "{visible}");
-    assert!(visible.contains("Physical 32D"), "{visible}");
+    assert_eq!(app.podxt().live.device_requests, writes);
     assert!(visible.contains("Last Saved Row"), "{visible}");
     assert_eq!(
         app.podxt().live.playing_channel(),
@@ -547,18 +738,18 @@ fn linux_program_reuses_detection_and_waits_for_the_managed_startup_download() {
     panel.editor.discard_staged();
 
     panel.poll_follow(&ctx);
-    assert_eq!(panel.device_requests, previous_requests + 1);
+    assert_eq!(panel.device_requests, previous_requests);
     assert!(panel.linux_follow_due.is_none());
-    assert_eq!(panel.playing_channel(), Location::tone_from_label("1A"));
-
-    // The notification alone cannot publish a tone. The checked read supplies it.
-    panel.accept_editor_read(buffer("Verified 32D", 127), &ctx);
     assert_eq!(panel.playing_channel(), Location::tone_from_label("32D"));
+    assert_eq!(
+        panel.snapshot.tone.as_ref().unwrap().name(),
+        "Managed download"
+    );
     assert!(panel.take_playing_reveal());
     panel.enter_edit();
     assert!(!panel.set_device(Some(device)));
     panel.poll_follow(&ctx);
-    assert_eq!(panel.device_requests, previous_requests + 1);
+    assert_eq!(panel.device_requests, previous_requests);
     panel.resume_live = true;
     panel.accept_editor_read(buffer("Return to Live", 2), &ctx);
     assert!(!panel.set_device(Some(device)));

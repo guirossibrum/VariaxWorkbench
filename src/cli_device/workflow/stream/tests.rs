@@ -257,7 +257,7 @@ fn podxt_follow_publishes_notifications_through_the_checked_refresh_sequence() {
                 PodxtRequest::EditBuffer,
                 vec![
                     tone(b"Private current"),
-                    vec![0xc0, 17, 0xb0, 13, 35, 69, 127],
+                    vec![0xc0, 17, 0xb0, 13, 35, 69, 127, 64, 127],
                     vec![0xf0, 0, 1, 0x0c, 3, 0x0f, 0xf7],
                     vec![0xf0, 0, 1, 0x0c, 3, 0x24, 1, 17, 0xf7],
                     vec![0xf0, 0, 1, 0x0c, 3, 0x24, 2, 17, 0xf7],
@@ -284,7 +284,13 @@ fn podxt_follow_publishes_notifications_through_the_checked_refresh_sequence() {
         || Ok(inventory()),
         &fake,
         |unit, event| {
-            if matches!(event, Event::SavedTone { .. }) {
+            if matches!(
+                event,
+                Event::Save {
+                    bank: "amp-setups",
+                    ..
+                }
+            ) {
                 fake.stop.set(true);
             }
             assert_eq!(fake.released.get(), matches!(event, Event::Ended { .. }));
@@ -303,20 +309,21 @@ fn podxt_follow_publishes_notifications_through_the_checked_refresh_sequence() {
             "channel",
             "controller",
             "tuner_mode",
+            "tap",
+            "current_tone",
             "clip",
             "save",
-            "save",
-            "current_tone",
             "saved_tone",
+            "save",
             "ended"
         ]
     );
     assert_eq!(events[1]["label"], "5B");
     assert_eq!(events[2]["value"], 35);
     assert_eq!(events[3]["active"], true);
-    assert_eq!(events[5]["slot"], "5B");
-    assert_eq!(events[6]["bank"], "amp-setups");
-    assert_eq!(events[9]["outcome"], "stopped");
+    assert_eq!(events[7]["slot"], "5B");
+    assert_eq!(events[9]["bank"], "amp-setups");
+    assert_eq!(events[10]["outcome"], "stopped");
     drop(guard);
     let logged = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
     assert!(!logged.contains("Private"));

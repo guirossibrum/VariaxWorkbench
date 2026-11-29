@@ -4,6 +4,7 @@ use podxt::EditorBuffer;
 
 #[cfg(any(test, target_os = "macos"))]
 const RETRY: Duration = Duration::from_millis(200);
+#[cfg(test)]
 pub(super) const CHANNEL_SETTLE: Duration = Duration::from_millis(100);
 
 enum Outcome {
@@ -57,6 +58,16 @@ impl Follow {
             worker.saves.gap();
             self.reconcile = true;
         }
+    }
+
+    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+    pub(super) fn pause_for_notification(&mut self, ctx: &egui::Context) -> bool {
+        self.pause();
+        self.reconcile = false;
+        if self.worker.is_some() {
+            ctx.request_repaint_after(REPAINT_WHILE_READING);
+        }
+        self.worker.is_none()
     }
 
     pub(super) fn reset(&mut self) {
@@ -228,63 +239,39 @@ fn listen(
     saves: &SaveListener,
 ) -> Result<Outcome, String> {
     use line6_devices::{midi::Event, session::POLL};
-    let mut changed = None;
-    while !stop() {
-        let now = session.link.elapsed();
-        let settled = changed.filter(|&(at, _)| now >= at);
-        if settled.is_some() || reconcile && changed.is_none() {
-            // The checked read consumes MIDI replies on this link without
-            // forwarding save notices, so passive coverage ends here.
-            saves.gap();
-            // Finish a read already in flight before yielding the shared link.
-            // Its result stays private until release, and a stopped worker's
-            // result is discarded. Never start a read after a stop is observed.
-            return track_reply(reply_pending, |outstanding| {
-                podxt::get_editor_buffer_tracking_reply(session, || false, outstanding)
+    if reconcile && !stop() {
+        // A new receiver after a coverage gap may still need the existing
+        // checked reconciliation. A physical PC never triggers this read.
+        saves.gap();
+        return track_reply(reply_pending, |outstanding| {
+            podxt::get_editor_buffer_tracking_reply(session, || false, outstanding)
+        })
+        .map(|buffer| {
+            Outcome::Changed(Update {
+                buffer,
+                program_target: None,
+                log: None,
             })
-            .map(|buffer| {
-                Outcome::Changed(Update {
-                    buffer,
-                    program_target: settled.map(|(_, target)| target),
-                    log: None,
-                })
-            });
-        }
-        let wait = changed
-            .map(|(at, _)| at)
-            .filter(|&at| at > now)
-            .map_or(POLL, |at| (at - now).min(POLL));
-        let Some(events) = session.poll(wait)? else {
+        });
+    }
+    while !stop() {
+        let Some(events) = session.poll(POLL)? else {
             continue;
         };
-        // Save evidence invalidates immediately, including when another event
-        // in the same packet makes the playing-tone result unusable.
+        let now = Instant::now();
         for event in &events {
-            if let Event::Sysex(frame) = event
-                && let Some(slot) = podxt::save_notification(frame)
-            {
-                saves.observe(slot);
+            line6_devices::midi::ReceiveObserver::event(saves, event);
+            if let Some(notice) = podxt::follow_notification(event) {
+                saves.observe_follow(notice, now);
             }
         }
-        for event in events {
-            match event {
-                Event::Short(message) => {
-                    if let [status, program] = message.as_slice()
-                        && status & 0xf0 == 0xc0
-                        && let Some(target) = Location::new(BankKind::Tones, u16::from(*program))
-                    {
-                        changed = Some((session.link.elapsed() + CHANNEL_SETTLE, target));
-                    }
-                }
-                Event::Sysex(frame)
-                    if frame.starts_with(&[0xf0, 0, 1, 0x0c, 3, 0x74])
-                        || frame == [0xf0, 0, 1, 0x0c, 3, 0x72, 0xf7] =>
-                {
-                    reply_pending.store(true, Ordering::Release);
-                    return Err("An unsolicited PODxt tone reply arrived while following.".into());
-                }
-                _ => {}
-            }
+        if events.iter().any(|event| {
+            matches!(event, Event::Sysex(frame)
+            if frame.starts_with(&[0xf0, 0, 1, 0x0c, 3, 0x74])
+                || frame == &[0xf0, 0, 1, 0x0c, 3, 0x72, 0xf7])
+        }) {
+            reply_pending.store(true, Ordering::Release);
+            return Err("An unsolicited PODxt tone reply arrived while following.".into());
         }
     }
     Ok(Outcome::Stopped)
@@ -390,6 +377,218 @@ fn platform_follow(
     _operation: &variax_workbench::session_log::Operation,
 ) -> Result<Outcome, String> {
     Ok(Outcome::Stopped)
+}
+
+// The first GUI notification-read run is reserved for the owner.
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+const NOTIFICATION_READS_APPROVED: bool = false;
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+pub(super) fn notification_reads_approved() -> bool {
+    NOTIFICATION_READS_APPROVED
+}
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+type ReadResult = (
+    Result<ReadUpdate, String>,
+    VecDeque<(Instant, podxt::FollowNotice)>,
+);
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+pub(super) struct NotificationRead {
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<ReadResult>>,
+}
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+impl Drop for NotificationRead {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+impl NotificationRead {
+    pub(super) fn start(
+        device: detection::DeviceKey,
+        ordered: Option<Arc<detection::PodxtSaveIngress>>,
+        reply_pending: Arc<AtomicBool>,
+        request: podxt::FollowRead,
+        log: CommandLog,
+        ctx: &egui::Context,
+    ) -> Result<Self, String> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let worker_stop = Arc::clone(&stop);
+        let repaint = ctx.clone();
+        let thread = std::thread::Builder::new()
+            .name("podxt-notification-read".into())
+            .spawn(move || {
+                log.record(Disposition::Accepted);
+                let result = notification_read_on_route(
+                    &device,
+                    ordered,
+                    &reply_pending,
+                    request,
+                    &worker_stop,
+                    &log,
+                );
+                log.result(result.0.is_ok());
+                repaint.request_repaint();
+                result
+            })
+            .map_err(|error| format!("Could not start PODxt Follow read: {error}"))?;
+        Ok(Self {
+            stop,
+            thread: Some(thread),
+        })
+    }
+
+    pub(super) fn cancel(&self) {
+        self.stop.store(true, Ordering::Release);
+    }
+
+    pub(super) fn poll(&mut self, ctx: &egui::Context) -> Option<ReadResult> {
+        if !self.thread.as_ref()?.is_finished() {
+            ctx.request_repaint_after(REPAINT_WHILE_READING);
+            return None;
+        }
+        Some(self.thread.take()?.join().unwrap_or_else(|_| {
+            (
+                Err("PODxt notification read stopped unexpectedly.".into()),
+                VecDeque::new(),
+            )
+        }))
+    }
+}
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+fn notification_request<L: Link>(
+    approved: bool,
+    session: &mut MidiSession<'_, L>,
+    request: podxt::FollowRead,
+    stop: &AtomicBool,
+    pending: &AtomicBool,
+    mut publish: impl FnMut(podxt::FollowNotice),
+) -> Result<ReadUpdate, String> {
+    if !approved {
+        return Err("PODxt notification reads await the owner's first rig test.".into());
+    }
+    let cancelled = || stop.load(Ordering::Acquire);
+    hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
+        hardware_gates::run_if_unlocked(Gate::CurrentSettingsRead, || {
+            let mut read = || {
+                check_session_admission(cancelled, pending)?;
+                track_reply(pending, |outstanding| {
+                    podxt::read_follow_notification(
+                        session,
+                        request,
+                        cancelled,
+                        outstanding,
+                        |notice, _| publish(notice),
+                    )
+                })
+            };
+            if matches!(request, podxt::FollowRead::Saved(_)) {
+                hardware_gates::run_if_unlocked(Gate::FullBackupRead, read)
+            } else {
+                read()
+            }
+        })
+    })
+}
+
+#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+fn notification_read_on_route(
+    device: &detection::DeviceKey,
+    ordered: Option<Arc<detection::PodxtSaveIngress>>,
+    reply_pending: &Arc<AtomicBool>,
+    request: podxt::FollowRead,
+    stop: &Arc<AtomicBool>,
+    log: &CommandLog,
+) -> ReadResult {
+    use detection::ordered::AfterExchange;
+    use line6_devices::device_lock::DeviceLock;
+    use std::time::Duration;
+    use variax_workbench::device_stream::PodxtEditorReadPolicy;
+
+    let notices = Arc::new(Mutex::new(VecDeque::new()));
+    let captured = Arc::clone(&notices);
+    let pending = Arc::clone(reply_pending);
+    let cancelled = Arc::clone(stop);
+    let operation = log.operation.clone();
+    let policy = PodxtEditorReadPolicy(ReadCommand::Follow);
+    let result = if let Some(ordered) = ordered {
+        ordered
+            .ordered
+            .submit_retained(
+                &device.attachment,
+                policy,
+                Some(operation),
+                Duration::from_secs(2),
+                || stop.load(Ordering::Acquire),
+                move |session, _| {
+                    notification_request(
+                        NOTIFICATION_READS_APPROVED,
+                        session,
+                        request,
+                        &cancelled,
+                        &pending,
+                        |notice| {
+                            captured
+                                .lock()
+                                .expect("Follow notices")
+                                .push_back((Instant::now(), notice));
+                        },
+                    )
+                    .map(AfterExchange::Retain)
+                },
+            )
+            .unwrap_or_else(|| Err("The PODxt Follow receiver became unavailable.".into()))
+    } else {
+        with_session(
+            || stop.load(Ordering::Acquire),
+            reply_pending,
+            || DeviceLock::acquire().map_err(|error| error.to_string()),
+            |rig, run| with_platform_link(device, rig, reply_pending, Some(&log.operation), run),
+            policy,
+            Some(operation),
+            |session| {
+                notification_request(
+                    NOTIFICATION_READS_APPROVED,
+                    session,
+                    request,
+                    stop,
+                    reply_pending,
+                    |notice| {
+                        captured
+                            .lock()
+                            .expect("Follow notices")
+                            .push_back((Instant::now(), notice));
+                    },
+                )
+            },
+        )
+    };
+    let notices = std::mem::take(&mut *notices.lock().expect("Follow notices"));
+    (result, notices)
+}
+
+#[cfg(test)]
+fn notification_read_on_route(
+    _device: &detection::DeviceKey,
+    _ordered: Option<Arc<detection::PodxtSaveIngress>>,
+    _reply_pending: &Arc<AtomicBool>,
+    _request: podxt::FollowRead,
+    _stop: &Arc<AtomicBool>,
+    _log: &CommandLog,
+) -> ReadResult {
+    (
+        Err("PODxt notification reads are unavailable in test builds.".into()),
+        VecDeque::new(),
+    )
 }
 
 #[cfg(test)]
