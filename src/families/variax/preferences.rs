@@ -118,14 +118,18 @@ pub fn clear_optional_dialogs(path: &Path, family: EditorFamily) -> Result<(), S
     })
 }
 
-pub fn startup_help(path: &Path, family: EditorFamily, version: &str) -> Result<bool, String> {
-    let mut show = false;
+pub fn should_show_help(settings: &Preferences, version: &str) -> bool {
+    settings.show_help_on_startup || settings.last_help_version.as_deref() != Some(version)
+}
+
+pub fn remember_help_version(
+    path: &Path,
+    family: EditorFamily,
+    version: &str,
+) -> Result<(), String> {
     update(&family.settings_path(path), |settings| {
-        show =
-            settings.show_help_on_startup || settings.last_help_version.as_deref() != Some(version);
         settings.last_help_version = Some(version.to_owned());
-    })?;
-    Ok(show)
+    })
 }
 
 pub fn settings_path(editor_preferences: &Path) -> PathBuf {
@@ -272,10 +276,15 @@ mod general_tests {
                 },
             )
             .unwrap();
-            assert!(startup_help(&path, family, "1.0").unwrap());
-            assert!(!startup_help(&path, family, "1.0").unwrap());
-            assert!(startup_help(&path, family, "1.1").unwrap());
-            assert!(!startup_help(&path, family, "1.1").unwrap());
+            let should_show =
+                |version| should_show_help(&load(&family.settings_path(&path)).unwrap(), version);
+            assert!(should_show("1.0"));
+            assert!(should_show("1.0")); // An interrupted startup has not recorded the version.
+            remember_help_version(&path, family, "1.0").unwrap();
+            assert!(!should_show("1.0"));
+            assert!(should_show("1.1"));
+            remember_help_version(&path, family, "1.1").unwrap();
+            assert!(!should_show("1.1"));
             let restarted = load(&family.settings_path(&path)).unwrap();
             assert!(!restarted.show_help_on_startup && !restarted.double_click_opens_editor);
             assert_eq!(family.library_home(&restarted).as_deref(), Some(dir.path()));

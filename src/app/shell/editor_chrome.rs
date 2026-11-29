@@ -1,13 +1,19 @@
 use super::{Disposition, PickRequest, PickerAction, ShellAction, ShellInput, Workbench, tabs};
 use eframe::egui;
-use std::path::PathBuf;
-use variax_workbench::editor_help::{support_url, topics};
+use std::{collections::HashMap, path::PathBuf};
+use variax_workbench::editor_help::{Picture, support_url, topics};
 use variax_workbench::ui::interaction::button_input;
 use variax_workbench::variax_preferences::{self as settings, EditorFamily, GeneralChanges};
 
 #[derive(Default)]
 pub(in crate::editor) struct EditorChrome {
     pub(super) startup_pending: bool,
+    pub(super) skip_startup_help: bool,
+    startup_family: Option<EditorFamily>,
+    help_family: Option<EditorFamily>,
+    pub(super) focus_help: bool,
+    focus_about: bool,
+    help_pictures: HashMap<&'static str, Option<egui::TextureHandle>>,
     pub(super) topic: usize,
     pub(super) preferences: Option<Draft>,
     about: bool,
@@ -61,12 +67,100 @@ fn supported(id: Option<&str>) -> Option<EditorFamily> {
     }
 }
 
+/// egui counts rapid pointer clicks across widgets. Require both clicks on the same row.
+pub(in crate::editor) struct LibrarianClicks {
+    key: egui::Id,
+    previous: Option<egui::Id>,
+    current: Option<egui::Id>,
+}
+
+impl LibrarianClicks {
+    pub(in crate::editor) fn new(ctx: &egui::Context, key: egui::Id) -> Self {
+        Self {
+            key,
+            previous: ctx.data(|data| data.get_temp(key)),
+            current: None,
+        }
+    }
+
+    pub(in crate::editor) fn double_click(
+        &mut self,
+        response: &egui::Response,
+        row: impl std::hash::Hash,
+    ) -> bool {
+        if !response.clicked_by(egui::PointerButton::Primary) {
+            return false;
+        }
+        let row = egui::Id::new(row);
+        let activate =
+            self.previous == Some(row) && (response.double_clicked() || response.triple_clicked());
+        self.current = (!activate).then_some(row);
+        activate
+    }
+
+    pub(in crate::editor) fn finish(self, ctx: &egui::Context) {
+        if ctx.input(|input| input.pointer.primary_clicked()) {
+            ctx.data_mut(|data| match self.current {
+                Some(id) => data.insert_temp(self.key, id),
+                None => data.remove::<egui::Id>(self.key),
+            });
+        }
+    }
+}
+
+const CHILD_HELP_REQUEST: &str = "editor-child-help-request";
+
+pub(in crate::editor) fn librarian_window_controls(ui: &mut egui::Ui, id: &'static str) {
+    let show_editor = button_input(&ui.button("Show Editor")).is_some();
+    let ctx = ui.ctx();
+    if ctx.viewport_id() != egui::ViewportId::ROOT
+        && ctx.input(|input| input.key_pressed(egui::Key::F1))
+    {
+        ctx.data_mut(|data| data.insert_temp(egui::Id::new(CHILD_HELP_REQUEST), id));
+        ctx.request_repaint_of(egui::ViewportId::ROOT);
+    }
+    if show_editor {
+        ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
+        super::ShellInvocation::new(
+            None,
+            super::events::endpoint(id),
+            ShellAction::ShowEditorWindow,
+            ShellInput::Button,
+        )
+        .record(Disposition::Applied);
+    }
+}
+
 impl Workbench {
+    pub(super) fn poll_librarian_help(&mut self, ctx: &egui::Context) {
+        if let Some(id) =
+            ctx.data_mut(|data| data.remove_temp::<&'static str>(egui::Id::new(CHILD_HELP_REQUEST)))
+        {
+            self.open_editor_help();
+            self.shell_invocation(ShellAction::Help, ShellInput::Shortcut, id)
+                .record(Disposition::Applied);
+        }
+    }
+
     pub(super) fn open_editor_help(&mut self) {
         if !self.help {
             self.editor_chrome.topic = 0;
             self.editor_chrome.help_startup = None;
+            self.editor_chrome.help_family = supported(self.active_family());
             self.help = true;
+        }
+        self.editor_chrome.focus_help = true;
+    }
+
+    pub(in crate::editor) fn finish_editor_preferences(&mut self) {
+        self.editor_help_closed();
+        if let (Some(path), Some(family)) = (
+            &self.defaults.preferences,
+            self.editor_chrome.startup_family.take(),
+        ) && let Err(error) =
+            settings::remember_help_version(path, family, variax_workbench::APP_VERSION)
+        {
+            eprintln!("Could not save the editor's last-run version: {error}");
         }
     }
 
@@ -104,10 +198,18 @@ impl Workbench {
         }
         let Some(family) = supported(id) else { return };
         self.editor_chrome.startup_pending = false;
+        self.editor_chrome.startup_family = Some(family);
+        if self.editor_chrome.skip_startup_help {
+            return;
+        }
         if let Some(path) = self.defaults.preferences.as_deref() {
-            match settings::startup_help(path, family, variax_workbench::APP_VERSION) {
-                Ok(true) => self.open_editor_help(),
-                Ok(false) => {}
+            match settings::load(&family.settings_path(path)) {
+                Ok(preferences)
+                    if settings::should_show_help(&preferences, variax_workbench::APP_VERSION) =>
+                {
+                    self.open_editor_help();
+                }
+                Ok(_) => {}
                 Err(error) => self.shell_error = Some(error),
             }
         }
@@ -136,7 +238,7 @@ impl Workbench {
     pub(super) fn editor_help_menu(&mut self, ui: &mut egui::Ui, id: Option<&str>) {
         let family = supported(id).unwrap_or(EditorFamily::Variax);
         let menu = ui.menu_button("Help", |ui| {
-            if button_input(&ui.button("Help Contents")).is_some() {
+            if button_input(&ui.button("Help")).is_some() {
                 self.open_editor_help();
                 self.shell_button(ShellAction::Help, "", Disposition::Accepted);
                 ui.close();
@@ -153,6 +255,7 @@ impl Workbench {
             }
             if button_input(&ui.button("About")).is_some() {
                 self.editor_chrome.about = true;
+                self.editor_chrome.focus_about = true;
                 self.shell_button(ShellAction::EditorAbout, family.id(), Disposition::Accepted);
                 ui.close();
             }
@@ -167,7 +270,9 @@ impl Workbench {
     }
 
     pub(super) fn editor_help_contents(&mut self, ui: &mut egui::Ui, id: Option<&str>) {
-        let Some(family) = supported(id) else { return };
+        let Some(family) = self.editor_chrome.help_family.or_else(|| supported(id)) else {
+            return;
+        };
         let pages = topics(family);
         let mut selected = self.editor_chrome.topic.min(pages.len() - 1);
         ui.horizontal_wrapped(|ui| {
@@ -183,7 +288,9 @@ impl Workbench {
             }
         });
         self.editor_chrome.topic = selected;
-        ui.label(pages[selected].body);
+        let topic = &pages[selected];
+        ui.label(topic.body);
+        self.editor_help_picture(ui, &topic.picture);
         if self.editor_chrome.help_startup.is_none()
             && let Some(path) = &self.defaults.preferences
         {
@@ -195,6 +302,33 @@ impl Workbench {
             ui.checkbox(show, "Show help on startup");
         }
         ui.separator();
+    }
+
+    fn editor_help_picture(&mut self, ui: &mut egui::Ui, picture: &Picture) {
+        let texture = self
+            .editor_chrome
+            .help_pictures
+            .entry(picture.id)
+            .or_insert_with(|| {
+                let decoded =
+                    image::load_from_memory_with_format(picture.png, image::ImageFormat::Png)
+                        .ok()?
+                        .into_rgba8();
+                let pixels = [decoded.width() as usize, decoded.height() as usize];
+                let color = egui::ColorImage::from_rgba_unmultiplied(pixels, decoded.as_raw());
+                Some(
+                    ui.ctx()
+                        .load_texture(picture.id, color, egui::TextureOptions::LINEAR),
+                )
+            });
+        if let Some(texture) = texture {
+            let size = texture.size_vec2();
+            let scale = (ui.available_width() / size.x).min(1.0);
+            ui.add(egui::Image::new(&*texture).fit_to_exact_size(size * scale));
+            if let Some(caption) = picture.caption() {
+                ui.weak(caption);
+            }
+        }
     }
 
     pub(super) fn editor_window_menu(&mut self, ui: &mut egui::Ui, id: Option<&str>) {
@@ -246,12 +380,17 @@ impl Workbench {
 
     pub(super) fn editor_chrome_dialogs(&mut self, ctx: &egui::Context) {
         if self.editor_chrome.about {
-            egui::Window::new("About Variax Workbench")
+            let about = egui::Window::new("About Variax Workbench")
                 .open(&mut self.editor_chrome.about)
                 .collapsible(false)
                 .show(ctx, |ui| {
                     ui.label(variax_workbench::app_title());
                 });
+            if std::mem::take(&mut self.editor_chrome.focus_about)
+                && let Some(about) = about
+            {
+                ctx.move_to_top(about.response.layer_id);
+            }
             if !self.editor_chrome.about {
                 self.shell_invocation(ShellAction::EditorAbout, ShellInput::Window, "")
                     .record(Disposition::Applied);

@@ -12,11 +12,14 @@ src/app/shell/detect.rs Workbench::detect_dialog clicked*2 should_close
 src/app/shell/detect.rs Workbench::retry_guitar_button Button::new clicked
 src/app/shell/detect.rs detect_choice Button::new
 src/app/shell/device_check_stage.rs Workbench::device_check_running_window clicked open(&mut)
+src/app/shell/editor_chrome.rs LibrarianClicks::double_click clicked_by double_clicked triple_clicked
+src/app/shell/editor_chrome.rs LibrarianClicks::finish primary_clicked
 src/app/shell/editor_chrome.rs Workbench::editor_chrome_dialogs button*4 button_input*4 checkbox*2 open(&mut) should_close text_edit_singleline
 src/app/shell/editor_chrome.rs Workbench::editor_help_contents button_input checkbox selectable_label
 src/app/shell/editor_chrome.rs Workbench::editor_help_menu button*3 button_input*4 menu_button
 src/app/shell/editor_chrome.rs Workbench::editor_preferences_button button button_input
 src/app/shell/editor_chrome.rs Workbench::editor_window_menu button button_input*2 menu_button
+src/app/shell/editor_chrome.rs librarian_window_controls button button_input key_pressed
 src/app/shell/events.rs Workbench::shell_quit_input close_requested key_pressed
 src/app/shell/events.rs Workbench::shell_shortcuts key_pressed*6
 src/app/shell/mod.rs Workbench::connected_home clicked*2
@@ -65,15 +68,15 @@ src/families/podxt/editor/live_panel/edit/diagnostics.rs RecallLog::queued butto
 src/families/podxt/editor/live_panel/edit/diagnostics.rs RecallLog::requested button
 src/families/podxt/editor/live_panel/locker.rs Locker::confirm_bundle button*2 click_input*2 should_close
 src/families/podxt/editor/live_panel/locker.rs Locker::confirm_bundle_sync button*2 click_input should_close
-src/families/podxt/editor/live_panel/locker.rs Locker::device_tree Sense::click_and_drag button click_input context_menu dnd_release_payload dnd_set_drag_payload double_clicked selectable_label
+src/families/podxt/editor/live_panel/locker.rs Locker::device_tree Sense::click_and_drag button click_input context_menu dnd_release_payload dnd_set_drag_payload selectable_label
 src/families/podxt/editor/live_panel/locker.rs Locker::selection Button::new*3 button*5 changed text_edit_singleline
 src/families/podxt/editor/live_panel/locker.rs Locker::sync Button::new*7 button*2 changed checkbox should_close*2
 src/families/podxt/editor/live_panel/locker.rs Locker::toolbar Button::new*3
 src/families/podxt/editor/live_panel/locker.rs Locker::transfers button*4
 src/families/podxt/editor/live_panel/store.rs StorePanel::show Button::new*2 ComboBox::from_label*2 button changed click_input*4 clicked collapsing selectable_value*2 text_edit_singleline
-src/families/podxt/editor/locker.rs FileBrowser::show Sense::click_and_drag button*8 click_input*2 clicked dnd_release_payload dnd_set_drag_payload double_clicked selectable_label
+src/families/podxt/editor/locker.rs FileBrowser::show Sense::click_and_drag button*8 click_input*2 clicked dnd_release_payload dnd_set_drag_payload selectable_label
 src/families/podxt/editor/locker.rs LockerWindow::finish_drag any_released
-src/families/podxt/editor/locker.rs LockerWindow::saved_library button click_input double_clicked selectable_label
+src/families/podxt/editor/locker.rs LockerWindow::saved_library button click_input selectable_label
 src/families/podxt/editor/locker.rs LockerWindow::show button click_input close_requested consume_key key_pressed*2 open(&mut) primary_clicked
 src/families/podxt/editor/locker.rs LockerWindow::toolbar button
 src/families/podxt/editor/locker.rs bank_group CollapsingHeader::new
@@ -146,7 +149,7 @@ src/families/variax/editor/knobs.rs VariaxEditor::electrical_controls changed ch
 src/families/variax/editor/knobs.rs VariaxEditor::float_choices ComboBox::from_id_salt button_input selectable_value
 src/families/variax/editor/librarian.rs VariaxEditor::library_edit_dialog button*2 button_input*2
 src/families/variax/editor/librarian.rs VariaxEditor::library_edit_menu Button::new button*3 changed menu_button selectable_label text_edit_singleline
-src/families/variax/editor/librarian.rs VariaxEditor::show_librarian button_input close_requested double_clicked open(&mut) selectable_label
+src/families/variax/editor/librarian.rs VariaxEditor::show_librarian button_input close_requested open(&mut) selectable_label
 src/families/variax/editor/live_edit.rs VariaxEditor::edit_buffer_actions Button::new*2 button_input*2
 src/families/variax/editor/live_edit.rs VariaxEditor::live_edit_toggle Checkbox::new changed
 src/families/variax/editor/mod.rs VariaxEditor::actions clicked menu_button

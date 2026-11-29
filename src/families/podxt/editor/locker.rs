@@ -101,6 +101,7 @@ impl LockerWindow {
                 let mut close = false;
                 let content = |ui: &mut egui::Ui| {
                     ui.set_style(theme::style());
+                    crate::editor::shell::librarian_window_controls(ui, "podxt");
                     let close_button = ui
                         .horizontal(|ui| {
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -276,6 +277,8 @@ impl LockerWindow {
         });
         let mut document = None;
         let mut activate = false;
+        let mut clicks =
+            crate::editor::shell::LibrarianClicks::new(ui.ctx(), ui.id().with("backup-click"));
         egui::ScrollArea::vertical()
             .id_salt("locker-backup")
             .max_height(list_height(ui))
@@ -294,7 +297,7 @@ impl LockerWindow {
                             );
                             if let Some(input) = diagnostics::click_input(&response) {
                                 let old = self.backup_slot.replace(slot);
-                                activate = response.double_clicked();
+                                activate = clicks.double_click(&response, slot.address());
                                 diagnostics::selection(
                                     ui.ctx(),
                                     PodxtSelection::BackupSlot {
@@ -309,6 +312,7 @@ impl LockerWindow {
                     });
                 }
             });
+        clicks.finish(ui.ctx());
         if let Some(entry) = self
             .backup_slot
             .and_then(|slot| backup?.entries.iter().find(|entry| entry.location == slot))
@@ -536,6 +540,8 @@ impl FileBrowser {
         }
         let mut enter_folder = None;
         let mut activate_file = false;
+        let mut clicks =
+            crate::editor::shell::LibrarianClicks::new(ui.ctx(), ui.id().with("file-click"));
         let _area = egui::ScrollArea::vertical()
             .id_salt("locker-files")
             .max_height(list_height(ui))
@@ -566,7 +572,7 @@ impl FileBrowser {
                             self.files.iter().position(|path| path == selected)
                         });
                         self.file = Some(path.clone());
-                        activate_file = response.double_clicked();
+                        activate_file = clicks.double_click(&response, path);
                         diagnostics::selection(
                             ui.ctx(),
                             PodxtSelection::LockerFile {
@@ -583,6 +589,7 @@ impl FileBrowser {
                     ui.weak("Drop a PODxt Live entry here to save a new file.");
                 }
             });
+        clicks.finish(ui.ctx());
         if let Some((path, log)) = enter_folder {
             self.navigate(path, log);
         }

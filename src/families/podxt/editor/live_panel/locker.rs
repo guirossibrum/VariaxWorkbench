@@ -472,6 +472,8 @@ impl Locker {
 
     fn device_tree(&mut self, ui: &mut egui::Ui, snapshot: &Snapshot) -> Option<Location> {
         let mut activate = None;
+        let mut clicks =
+            crate::editor::shell::LibrarianClicks::new(ui.ctx(), ui.id().with("device-click"));
         egui::ScrollArea::vertical()
             .id_salt("locker-device")
             .max_height(list_height(ui))
@@ -520,7 +522,7 @@ impl Locker {
                                 let old = self.selected;
                                 self.selected_bank = None;
                                 let modifiers = ui.input(|input| input.modifiers);
-                                if response.double_clicked()
+                                if clicks.double_click(&response, slot.address())
                                     && !modifiers.command
                                     && !modifiers.shift
                                 {
@@ -617,6 +619,7 @@ impl Locker {
                     });
                 }
             });
+        clicks.finish(ui.ctx());
         activate
     }
 

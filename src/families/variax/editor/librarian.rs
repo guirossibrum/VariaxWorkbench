@@ -59,6 +59,11 @@ impl VariaxEditor {
                 .with_inner_size([480.0, 520.0]),
             |ctx, class| {
                 let content = |ui: &mut egui::Ui| {
+                    crate::editor::shell::librarian_window_controls(ui, "variax");
+                    let mut clicks = crate::editor::shell::LibrarianClicks::new(
+                        ui.ctx(),
+                        ui.id().with("model-click"),
+                    );
                     ui.add_enabled_ui(available, |ui| {
                         egui::ScrollArea::vertical().show(ui, |ui| {
                             for (bank, entry) in banks.iter().enumerate() {
@@ -71,7 +76,7 @@ impl VariaxEditor {
                                     );
                                     if let Some(input) = button_input(&response) {
                                         highlight = Some((position, input));
-                                        if response.double_clicked()
+                                        if clicks.double_click(&response, position)
                                             || input == diagnostics::WidgetInput::Keyboard
                                         {
                                             activate = highlight;
@@ -81,6 +86,7 @@ impl VariaxEditor {
                             }
                         });
                     });
+                    clicks.finish(ui.ctx());
                 };
                 if class == egui::ViewportClass::Embedded {
                     let window = egui::Window::new("Variax Tone Locker")

@@ -8,7 +8,7 @@ mod detect;
 mod device_check_stage;
 mod editor_chrome;
 mod events;
-pub(super) use editor_chrome::EditorChrome;
+pub(super) use editor_chrome::{EditorChrome, LibrarianClicks, librarian_window_controls};
 mod session_log_panel;
 pub(super) use connection_inventory::ConnectionInventory;
 pub(super) use device_check_stage::DeviceCheckStage;
@@ -143,8 +143,8 @@ impl Workbench {
                 startup_panel: options.tab,
             },
         );
-        app.editor_chrome.startup_pending =
-            options.preset.is_none() && options.tab.is_none() && options.screenshot.is_none();
+        app.editor_chrome.startup_pending = options.screenshot.is_none();
+        app.editor_chrome.skip_startup_help = options.preset.is_some() || options.tab.is_some();
         if let Some(path) = options.preset {
             app.shell_error = app.open_file(path).err();
         } else if options.tab.is_some() || options.screenshot.is_some() {
@@ -1104,10 +1104,11 @@ impl Workbench {
                 self.home_page(ui);
             }
         });
+        self.poll_librarian_help(ctx);
         if self.help {
             let mut help_visible = true;
             let mut open_diagnostics = false;
-            egui::Window::new(format!("Workbench Help · {}", crate::APP_VERSION))
+            let help = egui::Window::new(format!("Workbench Help · {}", crate::APP_VERSION))
                 .open(&mut help_visible)
                 .collapsible(false)
                 .default_width(400.0)
@@ -1137,6 +1138,11 @@ impl Workbench {
                         family.help(ui);
                     }
                 });
+            if std::mem::take(&mut self.editor_chrome.focus_help)
+                && let Some(help) = help
+            {
+                ctx.move_to_top(help.response.layer_id);
+            }
             if open_diagnostics {
                 self.shell_button(ShellAction::Diagnostics, "", Disposition::Applied);
             }
