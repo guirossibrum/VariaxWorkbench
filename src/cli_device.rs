@@ -1,6 +1,6 @@
 //! Device commands with explicit consent. The native adapter is excluded from unit tests.
 use serde::Serialize;
-use std::{ffi::OsString, fmt::Write as _};
+use std::{ffi::OsString, fmt::Write as _, path::PathBuf};
 
 use crate::{
     cli_actions::{WorkbenchCommand, family_id},
@@ -22,7 +22,7 @@ mod workflow;
 mod podxt_edit;
 pub use podxt_edit::print_podxt_edit_help;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 enum Action {
     List,
     Status,
@@ -30,6 +30,7 @@ enum Action {
     Recall(line6_devices::family::podxt::Location),
     Backup,
     PodxtEdit(podxt_edit::Request),
+    Store(line6_devices::family::podxt::Location, PathBuf),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -46,16 +47,32 @@ struct Request {
 fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String> {
     use WorkbenchCommand as W;
     let usage = || format!("Usage: variax-workbench {}", command.spec().usage());
+    let tone_slot =
+        |slot: &OsString| crate::families::podxt::parse_channel(slot.to_str().ok_or_else(usage)?);
     let (action, family, args) = match command {
         W::DeviceList => (Action::List, None, args),
         W::DeviceStatus => (Action::Status, None, args),
         W::DeviceReadCurrent => (Action::ReadCurrent, None, args),
         W::DeviceBackup => (Action::Backup, None, args),
         W::DeviceRecall => match args {
-            [family, channel, rest @ ..] if family == "podxt" => {
-                let channel =
-                    crate::families::podxt::parse_channel(channel.to_str().ok_or_else(usage)?)?;
-                (Action::Recall(channel), Some(DeviceFamily::PodXt), rest)
+            [family, channel, rest @ ..] if family == "podxt" => (
+                Action::Recall(tone_slot(channel)?),
+                Some(DeviceFamily::PodXt),
+                rest,
+            ),
+            _ => return Err(usage()),
+        },
+        W::DeviceStore => match args {
+            [family, slot, backup, rest @ ..]
+                if family == "podxt"
+                    && !backup.is_empty()
+                    && !backup.as_encoded_bytes().starts_with(b"-") =>
+            {
+                (
+                    Action::Store(tone_slot(slot)?, backup.into()),
+                    Some(DeviceFamily::PodXt),
+                    rest,
+                )
             }
             _ => return Err(usage()),
         },
@@ -66,6 +83,10 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
         }
         _ => return Err(usage()),
     };
+    let confirmed_action = matches!(
+        action,
+        Action::Recall(_) | Action::PodxtEdit(_) | Action::Store(..)
+    );
     let mut request = Request {
         action,
         family,
@@ -75,21 +96,19 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
         confirm: false,
         output: None,
     };
+    let action = &request.action;
     let mut args = args.iter().map(|arg| {
         arg.to_str()
             .ok_or("Device arguments must be valid Unicode.")
     });
     while let Some(arg) = args.next().transpose()? {
         match arg {
-            "--confirm"
-                if matches!(action, Action::Recall(_) | Action::PodxtEdit(_))
-                    && !request.confirm =>
-            {
+            "--confirm" if confirmed_action && !request.confirm => {
                 request.confirm = true;
             }
             "--json" if !request.json => request.json = true,
-            "--yes" if action != Action::List && !request.yes => request.yes = true,
-            "--output" if action == Action::Backup && request.output.is_none() => {
+            "--yes" if *action != Action::List && !request.yes => request.yes = true,
+            "--output" if *action == Action::Backup && request.output.is_none() => {
                 let root = args
                     .next()
                     .transpose()?
@@ -97,7 +116,7 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
                     .ok_or_else(usage)?;
                 request.output = Some(root.into());
             }
-            "--unit" if action != Action::List && request.unit.is_none() => {
+            "--unit" if *action != Action::List && request.unit.is_none() => {
                 let id = args
                     .next()
                     .transpose()?
@@ -106,7 +125,7 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
                 request.unit = Some(id.into());
             }
             family
-                if action != Action::List
+                if *action != Action::List
                     && request.family.is_none()
                     && !family.starts_with('-') =>
             {
@@ -123,7 +142,7 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
             request.family,
             Some(DeviceFamily::VariaxWorkbench | DeviceFamily::PodXt)
         )
-        || action == Action::Backup && request.output.is_none()
+        || *action == Action::Backup && request.output.is_none()
     {
         return Err(usage());
     }
@@ -164,6 +183,11 @@ enum State {
         test,
         all(feature = "usb", any(target_os = "linux", target_os = "macos"))
     ))]
+    SlotStateUnknown,
+    #[cfg(any(
+        test,
+        all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+    ))]
     Cancelled,
     #[cfg(any(
         test,
@@ -193,6 +217,8 @@ struct UnitReport {
     backup: Option<BackupReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     edit: Option<podxt_edit::ResultRow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stored_slot: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -360,6 +386,7 @@ impl Bridge {
             tone: None,
             backup: None,
             edit: None,
+            stored_slot: None,
         }
     }
 }
@@ -440,6 +467,24 @@ pub fn print_recall_help() {
     );
 }
 
+const STORE_CONSENT: &str = "PODxt Live store is declined by default. Supply --yes for device access and --confirm to store the selected slot.";
+
+fn store_refusal(request: &Request) -> Option<&'static str> {
+    if !request.yes || !request.confirm {
+        Some(STORE_CONSENT)
+    } else if !crate::hardware_gates::STORE_OWNER_APPROVED {
+        Some(crate::hardware_gates::PODXT_STORE_APPROVAL_REQUIRED)
+    } else {
+        None
+    }
+}
+
+pub fn print_store_help() {
+    println!(
+        "{STORE_CONSENT}\nUse a tone slot from 1A to 32D and a complete, verified PODxt Live library backup. The candidate comes from that slot's own backup entry.\nPress Ctrl+C to cancel before dispatch. After dispatch, wait for the result and checked release."
+    );
+}
+
 pub fn print_help_notes() {
     println!("{CONSENT}\nPress Ctrl+C to stop and allow checked release.");
 }
@@ -448,8 +493,8 @@ pub fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), String> {
     let request = parse(command, args)?;
     let _guard = crate::session_log::start(crate::session_log::default_data_root());
     let trace = crate::session_log::Operation::begin(crate::session_log::Endpoint::Workbench);
-    let report = match request.action {
-        Action::PodxtEdit(edit) => podxt_edit::run(&request, edit, &trace),
+    let report = match &request.action {
+        Action::PodxtEdit(edit) => podxt_edit::run(&request, *edit, &trace),
         Action::List => {
             discover(&trace, system_inventory).map_or_else(Report::failed, |found| list(&found))
         }
@@ -468,9 +513,11 @@ pub fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), String> {
                 any(target_os = "linux", target_os = "macos")
             )))]
             {
-                Report::failed(match request.action {
+                Report::failed(match &request.action {
                     Action::Recall(_) if !request.yes || !request.confirm => RECALL_CONSENT,
                     Action::Recall(_) => "Channel recall requires a supported USB build.",
+                    Action::Store(..) => store_refusal(&request)
+                        .unwrap_or("PODxt Live store requires a supported USB build."),
                     _ if request.yes => {
                         "Device verification and reads require a supported USB build."
                     }

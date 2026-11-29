@@ -570,10 +570,33 @@ for separate follow-ups.
 
 ### Stores
 
-Start with one existing explicit single-slot store in a family, including the
-verified backup, Rig Check prerequisites, path switch and confirmation.
-Use separate children for other family stores and Sync. Preserve the existing
-silent-timeout stop, read-back and cleanup policy.
+[#360](https://github.com/guirossibrum/VariaxWorkbench/issues/360) covers
+the Tone Locker's original-tone store to a single PODxt Live slot.
+
+```sh
+variax-workbench device store podxt 17B /path/to/podxt-backup --yes --confirm
+```
+
+Choose a tone slot from 1A to 32D. Supply the complete manifest-verified
+PODxt Live library backup. The selected slot and `--confirm` authorize the
+slot-specific store of its own backup bytes. Use `--unit ID` when multiple
+PODxt Live units match, and `--json` for a structured result.
+
+The shared #222 approval switch is closed. The Tone Locker and CLI use the
+same switch, gates and backup validation. The Tone Locker path verifies PODxt
+Live identity and compares the addressed slot with its backup entry before
+dispatch. Its store admission uses the separate owner decision in the [#222
+test card](podxt-store-test-card.md). Rig Check's save-step prerequisites
+apply within Rig Check. Ctrl+C can cancel before dispatch. After dispatch, the
+procedure waits for the receipt and verifies the addressed read-back before
+checked release. A missing receipt stops the transaction at seven seconds and
+reports that the slot state is unknown. Leave the rig untouched and report the
+result. The owner runs the first native CLI store after approval.
+
+PODxt setup stores, current-tone stores and Sync remain under
+[#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316) for separate
+children. Variax Write to device, Sync and bank-name storage remain separate
+from this slice under [#205](https://github.com/guirossibrum/VariaxWorkbench/issues/205).
 
 ### Catalogue only capabilities
 
