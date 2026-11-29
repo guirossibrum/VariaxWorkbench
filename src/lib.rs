@@ -90,6 +90,8 @@ pub mod firmware_notice;
 pub mod hardware_gates;
 #[cfg(all(target_os = "macos", feature = "gui"))]
 pub mod macos_dialog;
+#[path = "families/variax/editor_library.rs"]
+pub mod variax_editor_library;
 #[doc(hidden)]
 #[path = "families/variax/live_buffer.rs"]
 pub mod variax_live_buffer;

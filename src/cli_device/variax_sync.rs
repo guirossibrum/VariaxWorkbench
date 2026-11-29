@@ -16,6 +16,8 @@ pub(super) struct Request {
     pub draft: PathBuf,
     pub destination: PathBuf,
     pub slots: Vec<Preset>,
+    pub playing_slot: Option<Preset>,
+    pub playing_model: Option<PathBuf>,
     pub unit: Option<String>,
     pub json: bool,
     pub yes: bool,
@@ -33,11 +35,19 @@ pub(super) fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Requ
     };
     let usage = || format!("Usage: variax-workbench {}", command.spec().usage());
     let mut args = args.iter();
+    let read_slot = |args: &mut std::slice::Iter<'_, OsString>| {
+        let index = |value: Option<&OsString>| value?.to_str()?.parse::<u8>().ok();
+        index(args.next())
+            .zip(index(args.next()))
+            .and_then(|(bank, slot)| Preset::new(bank, slot))
+    };
     let mut request = Request {
         action,
         draft: PathBuf::new(),
         destination: PathBuf::new(),
         slots: Vec::new(),
+        playing_slot: None,
+        playing_model: None,
         unit: None,
         json: false,
         yes: false,
@@ -64,17 +74,21 @@ pub(super) fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Requ
     while let Some(option) = args.next() {
         match option.to_str() {
             Some("--slot") => {
-                let index = |value: Option<&OsString>| value?.to_str()?.parse::<u8>().ok();
-                let bank = index(args.next());
-                let slot = index(args.next());
-                let position = bank
-                    .zip(slot)
-                    .and_then(|(bank, slot)| Preset::new(bank, slot))
+                let position = read_slot(&mut args)
                     .ok_or("Use --slot BANK SLOT with bank 0–11 and slot 0–4.")?;
                 if request.slots.contains(&position) {
                     return Err("Each Variax slot may be specified only once.".into());
                 }
                 request.slots.push(position);
+            }
+            Some("--playing-slot") if request.playing_slot.is_none() => {
+                request.playing_slot = Some(
+                    read_slot(&mut args)
+                        .ok_or("Use --playing-slot BANK SLOT with bank 0–11 and slot 0–4.")?,
+                );
+            }
+            Some("--playing-model") if request.playing_model.is_none() => {
+                request.playing_model = Some(path(args.next())?);
             }
             Some("--unit") if request.unit.is_none() => {
                 request.unit = Some(

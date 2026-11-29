@@ -212,18 +212,10 @@ apply. The checked owner test paths have their own read-back procedures.
   `L6Editor.SetCurrentPatch` → `L6PatchManager.SendEditBufferOrPC` →
   `L6SharcTonePatchManager.ChangeDeviceProgram`. The checked recall fallback
   still adds the probes described in P01.
-- **Variax download and task playback:** `L6EditorApp.RefreshDevice` or
-  `BackupDevice` → `L6PatchManager.RefreshBundle` or `RequestBundle` →
-  `L6VariaxPatchManager.RequestDeviceBank` and `RequestBankName` read the
-  library. The existing editor sweep adds initial metadata and a checked
-  return. After a successful or non-throwing device task, the original
-  `L6EditorApp.DeviceTask.Task` calls
-  `L6VariaxPatchManager.OnPostDeviceTask` →
-  `L6PatchManager.SendEditBufferOrPC` to send a PC for a synchronized slot or upload the
-  unsynchronized working buffer. That follow-on recall remains open for
-  Variax Write, Sync, Read unmodified and download. Get's subsequent
-  `L6Editor.SetCurrentPatch` can also send the adopted working buffer.
-  The Get read path in this change does not enable that write.
+- **Variax Get, library tasks and playback (#399):** The desktop and
+  CLI routes share the read and playback procedures described below.
+  The first owner tests and the Refresh exit decision remain pending.
+
 - **Variax global string levels (#206, V08):**
   `L6VariaxEditor.OnAction` → `L6VariaxStringVolumeDialog.Show` reads
   the original levels through `L6VariaxDevice.GetStringVolumes` into
@@ -239,6 +231,37 @@ apply. The checked owner test paths have their own read-back procedures.
   `L6SharcTonePatchManager.SendDeviceParamChange`. #390 owns Follow
   and notification refreshes from `L6SharcTonePatchManager.OnCC` and
   `OnSysex`. #401 owns the original `L6Editor.AskSave` transitions.
+
+## Variax librarian task evidence (#399)
+
+The shipped Workbench 1.75 has the librarian Refresh button, Save Backup Bundle
+in Transfer, and Get Edit Buffer in Transfer and Editor.
+`L6Librarian` wires the Refresh button to `OnRefreshDevice`.
+`L6EditorApp.AppMenuBar` registers the two Transfer commands and
+`L6EditorApp.UpdateCommandsEnabled` enables them on a connected, idle editor.
+`L6Librarian.SaveBundle` implements Transfer → Get Bundle as an export of
+the in-memory fixed bundle. Get Selected also exports from that image.
+`L6VariaxPatchManager.RequestDeviceBank` is an internal loop step. The shipped
+menu exposes no standalone live download of one bank. The PODxt Live and
+Line 6 Edit 3.06 path belongs to #397.
+
+| Action | Workbench 1.75 source and task traffic |
+| --- | --- |
+| Get Edit Buffer | `L6EditorApp.OnAction` → `L6PatchManager.RequestEditBuffer` → `L6VariaxPatchManager.RequestDeviceEditBuffer` → `RequestDevicePatch`. No PC and no DSP switch. Two 32-word `0x3C` reads at 851 and 883. Each wait is 2.5 seconds and starts again after an unrelated SysEx. A metadata timeout throws. `L6Editor.SetCurrentPatch` then calls `AskSave`. Acceptance adopts a standalone working model and sends one `0x43`. Cancel keeps the prior model and can resend that buffer. Desktop reads before prompting. CLI `--edit-buffer` captures to a file and `--adopt-edit-buffer` selects the additionally gated playback. |
+| RequestDeviceBank | `L6VariaxPatchManager.RequestDeviceBank` reads five slots in bank order. Each `RequestDevicePatch` sends a PC followed by the same two metadata requests. `RequestBankName(-1)` sends one `0x6D` with the fifth slot still selected. It starts a new one-second wait after each unrelated SysEx. Silence gives a null name, represented by a blank BINF field. The 200 ms PC-to-name delay belongs to `RequestBankName(bank)`, used by `RequestDeviceBankAttributes`. |
+| Refresh | `L6EditorApp.RefreshDevice` → `L6PatchManager.RefreshBundle` sends DSP bypass `0x4C 01`, reads 12 banks, and sends DSP enable `0x4C 00` on normal completion. `L6VariaxDevice` enables `needs_eb_after_refresh`. `L6EditorApp.RecallPatchAfterRefresh` first sends the working buffer, then `L6EditorApp.DeviceTask.Task` calls `L6VariaxPatchManager.OnPostDeviceTask` → `L6PatchManager.SendEditBufferOrPC`. Restored sync flags cause a PC when the current model has a device position. An unpositioned working model is uploaded again. |
+| Save Backup Bundle | `L6EditorApp.BackupDeviceTask.PreTask` chooses the file before the sweep. `DoTask` → `L6PatchManager.RequestBundle` reads the same 12 banks with DSP active, then `ResetBundleAuthor` and `L6IFFUtils.SaveFile` write the fixed native bundle before post-task playback. `L6VariaxWorkbenchApp` sets the default bundle extension to `.vwb`. `L6Bundle.WriteIFFContainer` and `L6PatchBank.WriteIFFContainer` define the fixed bundle and bank fields. The file contains model settings. G5 full-program backup remains a separate procedure. Rust saves atomically to a new path. |
+| Write, Sync and Read unmodified | `L6EditorApp.SyncDeviceTask.DoTask` → `L6PatchManager.Synchronize_Write` or `Synchronize_Read`. For a write and a positioned current entry it calls `SetCurrentPatch` after the batch. `L6EditorApp.DeviceTask.Task` then calls `OnPostDeviceTask` after a non-throwing, non-cancelled task. A synchronized position uses one PC per playback. An unsynchronized or unpositioned model uses `0x43`. A thrown read error or silent store ACK stops post-task playback. #205 retains its own first-test admission. |
+| Stop or timeout | `RequestDeviceBank` checks Stop after a complete metadata pair. A mid-bank stop returns a null bank. `RefreshBundle` accesses this bank before its outer Stop check and exits with an exception. A stop after a completed bank takes its name-based PC branch, using the last matching model or PC 55 when no name matched. The subsequent refresh callback can upload the working buffer, while `DeviceTask.Task` skips post-task playback. These exits skip the normal DSP-enable command. `L6VariaxDevice.OnClose` enables DSP on original device close. After Stop, `RequestBundle` keeps prior completed banks and still visits the first slot of each remaining bank. `L6IFFParser.WriteObject` skips null banks. The Rust save reports the resulting partial bundle. |
+
+The existing desktop startup queue and download publication remain in place
+for #384 and #310. Until owner acceptance, the existing checked download uses
+its admitted pre-sweep metadata and verified return. The parity task uses
+the current editor model and slot state for playback, with no extra metadata
+or verification probes in the original task. USB attachment verification, the
+rig lease and checked release are shared transport requirements. The new task
+switches are closed. Owner disposition is pending on preserving the original
+Refresh cancellation and timeout exits or enabling DSP during native release.
 
 ## Scope notes and evidence limits
 

@@ -9,6 +9,7 @@ use crate::{
         Command, ConnectionReason, EditorAction, PodxtAction, PodxtCommandInput, ShellAction,
         WidgetInput,
     },
+    variax_editor_library::{Action as TransferAction, Transfer},
 };
 use line6_devices::{
     family::{
@@ -42,7 +43,27 @@ impl Kind {
         }
     }
 
+    fn variax_transfer(self) -> Option<TransferAction> {
+        match self {
+            Self::VariaxRefresh => Some(TransferAction::Refresh),
+            Self::VariaxBackupBundle => Some(TransferAction::SaveBackupBundle),
+            _ => None,
+        }
+    }
+
     fn gates(self) -> Result<(), Failure> {
+        if let Some(action) = self.variax_transfer() {
+            action.check_gates().map_err(Failure::refused)?;
+        }
+        if self == Self::AdoptEditBuffer {
+            use crate::variax_live_buffer::{
+                GET_EDIT_BUFFER_PLAYBACK_LOCKED, GET_PLAYBACK_LOCK_REASON,
+            };
+            if GET_EDIT_BUFFER_PLAYBACK_LOCKED {
+                return Err(Failure::refused(GET_PLAYBACK_LOCK_REASON));
+            }
+            run_if_unlocked(Gate::EditBufferWrite, || Ok(())).map_err(Failure::refused)?;
+        }
         let mut gates = vec![Gate::OsDiscovery, Gate::CurrentSettingsRead];
         if self.profile() == ProductProfile::Variax600 {
             gates.extend([Gate::IdentityRequest, Gate::DeviceCheckCurrentSettingsRead]);
@@ -52,7 +73,9 @@ impl Kind {
             Self::ToneBank | Self::PodxtLibrary | Self::PodxtRefresh { .. } => {
                 gates.push(Gate::FullBackupRead)
             }
-            Self::EditBuffer | Self::RecoverDriver if !cfg!(target_os = "linux") => {
+            Self::EditBuffer | Self::AdoptEditBuffer | Self::RecoverDriver
+                if !cfg!(target_os = "linux") =>
+            {
                 return Err(Failure::refused(VARIAX_EDITOR_REQUIRES_LINUX));
             }
             _ => {}
@@ -65,7 +88,9 @@ impl Kind {
 
     fn total(self) -> usize {
         match self {
-            Self::VariaxLibrary => variax::Preset::all().count(),
+            Self::VariaxLibrary | Self::VariaxRefresh | Self::VariaxBackupBundle => {
+                variax::Preset::all().count()
+            }
             Self::PodxtLibrary | Self::PodxtRefresh { .. } => {
                 podxt::Location::all(&BankKind::ALL).count()
             }
@@ -78,12 +103,16 @@ impl Kind {
         match self {
             Self::RetryGuitar => shell(trace, ShellAction::RetryGuitar, disposition),
             Self::RecoverDriver => shell(trace, ShellAction::ConfirmGuitarRecovery, disposition),
-            Self::EditBuffer | Self::VariaxLibrary => trace.variax_editor(
+            Self::EditBuffer
+            | Self::AdoptEditBuffer
+            | Self::VariaxLibrary
+            | Self::VariaxRefresh
+            | Self::VariaxBackupBundle => trace.variax_editor(
                 EditorAction::Command {
-                    command: if self == Self::EditBuffer {
-                        Command::GetEditBuffer
-                    } else {
-                        Command::Download
+                    command: match self {
+                        Self::EditBuffer | Self::AdoptEditBuffer => Command::GetEditBuffer,
+                        Self::VariaxBackupBundle => Command::SaveBackupBundle,
+                        _ => Command::Download,
                     },
                     input: WidgetInput::Other,
                 },
@@ -121,13 +150,20 @@ impl GatePolicy for Kind {
                 Self::VariaxLibrary,
                 Operation::VariaxLibraryBridge | Operation::VariaxPresetSwitch,
             ) => Gate::FullBackupRead,
-            (Self::VariaxLibrary | Self::EditBuffer, Operation::VariaxIdentity) => {
-                Gate::IdentityRequest
-            }
-            (Self::VariaxLibrary | Self::EditBuffer, Operation::VariaxRead) => {
-                Gate::CurrentSettingsRead
-            }
+            (
+                Self::VariaxLibrary | Self::EditBuffer | Self::AdoptEditBuffer,
+                Operation::VariaxIdentity,
+            ) => Gate::IdentityRequest,
+            (
+                Self::VariaxLibrary | Self::EditBuffer | Self::AdoptEditBuffer,
+                Operation::VariaxRead,
+            ) => Gate::CurrentSettingsRead,
             (Self::VariaxLibrary, Operation::VariaxBankNameRead) => Gate::StoreRestore,
+            (Self::AdoptEditBuffer, Operation::VariaxEditBufferWrite)
+                if !crate::variax_live_buffer::GET_EDIT_BUFFER_PLAYBACK_LOCKED =>
+            {
+                Gate::EditBufferWrite
+            }
             _ => return false,
         };
         !is_locked(gate)
@@ -190,6 +226,33 @@ pub(in crate::cli_device) fn run<B: Backend>(
             return Err(Failure::cancelled());
         }
         kind.gates()?;
+        let transfer = kind
+            .variax_transfer()
+            .map(|action| {
+                let path = request
+                    .playing_model
+                    .as_deref()
+                    .ok_or("Provide --playing-model FILE.")?;
+                let document = crate::document::EditorDocument::open(path)?;
+                let model = document
+                    .selected_preset()
+                    .ok_or("Open a Variax playing model.")?;
+                let preferences = crate::session_log::default_data_root()
+                    .map(|root| root.join("editor-preferences.txt"));
+                Transfer::prepare(
+                    preferences.as_deref(),
+                    model,
+                    request.playing_slot,
+                    match action {
+                        TransferAction::Refresh => None,
+                        TransferAction::SaveBackupBundle => {
+                            Some(request.output.clone().ok_or("Provide --output FILE.")?)
+                        }
+                    },
+                )
+            })
+            .transpose()
+            .map_err(Failure::refused)?;
         let bridges = discover(trace, inventory).map_err(Failure::refused)?;
         let candidates = list(&bridges).units;
         let [index] = select_units(Some(request.family), request.unit.as_deref(), &candidates)
@@ -212,6 +275,7 @@ pub(in crate::cli_device) fn run<B: Backend>(
             request,
             trace,
             progress: &progress,
+            transfer,
         }
         .read(downloads)
     })();
@@ -304,6 +368,7 @@ struct Selected<'a, B, F> {
     request: &'a Request,
     trace: &'a Trace,
     progress: &'a ReadProgress<F>,
+    transfer: Option<Transfer>,
 }
 
 impl<B: Backend, F: FnMut(Progress<'_>) -> Result<(), CommandError>> Selected<'_, B, F> {
@@ -495,16 +560,49 @@ impl<B: Backend, F: FnMut(Progress<'_>) -> Result<(), CommandError>> Selected<'_
             stale: false,
         };
         let mut log = trace.clone();
-        let mut session = Session::new(&mut guarded, &kind, &mut log);
+        let transfer_policy = kind.variax_transfer();
+        let policy: &dyn GatePolicy = if let Some(policy) = transfer_policy.as_ref() {
+            policy
+        } else {
+            &kind
+        };
+        let mut session = Session::new(&mut guarded, policy, &mut log);
         session.log_packets = false;
         let stopped = || self.stopping();
         let entry = || self.progress.entry();
         let captured = match kind {
             Kind::VariaxLibrary => read_variax(&mut session, &stopped, entry, retry),
+            Kind::VariaxRefresh | Kind::VariaxBackupBundle => {
+                let transfer = self.transfer.as_ref().expect("prepared Variax transfer");
+                let (bundle, cleanup) = transfer.run(&mut session, stopped, |_| entry());
+                bundle
+                    .map(|bundle| Download {
+                        family: DeviceFamily::VariaxWorkbench,
+                        bytes: bundle.as_bytes().to_vec(),
+                        selection: transfer
+                            .position()
+                            .map(|to| (usize::from(to.bank()), usize::from(to.slot()))),
+                        edited_tone: None,
+                    })
+                    .map_err(|detail| Failure {
+                        state: if cleanup {
+                            State::CleanupFailed
+                        } else if self.stopping() {
+                            State::Cancelled
+                        } else {
+                            State::Incomplete
+                        },
+                        detail,
+                    })
+            }
             #[cfg(any(test, all(feature = "usb", target_os = "linux")))]
-            Kind::EditBuffer => read_edit_buffer(&mut session, &stopped, entry),
+            Kind::EditBuffer | Kind::AdoptEditBuffer => {
+                read_edit_buffer(&mut session, kind == Kind::AdoptEditBuffer, &stopped, entry)
+            }
             #[cfg(not(any(test, all(feature = "usb", target_os = "linux"))))]
-            Kind::EditBuffer => Err(Failure::refused(VARIAX_EDITOR_REQUIRES_LINUX)),
+            Kind::EditBuffer | Kind::AdoptEditBuffer => {
+                Err(Failure::refused(VARIAX_EDITOR_REQUIRES_LINUX))
+            }
             _ => read_podxt(&mut session, kind, &stopped, outstanding, entry),
         };
         if guarded.stale {
@@ -594,7 +692,11 @@ impl Link for ObserveLink<'_> {
         };
         for event in self.midi.feed(bytes)? {
             self.stale |= match self.kind {
-                Kind::VariaxLibrary | Kind::EditBuffer => matches!(
+                Kind::VariaxLibrary
+                | Kind::VariaxRefresh
+                | Kind::VariaxBackupBundle
+                | Kind::EditBuffer
+                | Kind::AdoptEditBuffer => matches!(
                     variax::decode_follow_event(&event),
                     Some(FollowUpdate::Disconnected)
                 ),
@@ -682,13 +784,25 @@ fn read_variax<L: Link>(
 #[cfg(any(test, all(feature = "usb", target_os = "linux")))]
 fn read_edit_buffer<L: Link>(
     session: &mut Session<'_, L>,
+    adopt: bool,
     stopping: &dyn Fn() -> bool,
     entry: impl FnOnce(),
 ) -> Result<Download, Failure> {
     use variax::procedures;
     procedures::identify(session).map_err(incomplete)?;
-    let metadata = procedures::read_editor_buffer(session, stopping).map_err(incomplete)?;
-    let model = crate::variax_device_sync::model_from_metadata(metadata).map_err(incomplete)?;
+    let model = procedures::with_editor_buffer(session, stopping, |session, metadata| {
+        let model = crate::variax_device_sync::model_from_metadata(metadata)?;
+        if adopt && !stopping() {
+            use crate::variax_live_buffer::prepare_send;
+            use variax::editor_library::Playback;
+            let preferences = crate::session_log::default_data_root()
+                .map(|root| root.join("editor-preferences.txt"));
+            let prepared = prepare_send(preferences.as_deref(), &model, None)?;
+            Playback::Working(&prepared.program()?).send(session)?;
+        }
+        Ok(model)
+    })
+    .map_err(incomplete)?;
     entry();
     Ok(Download {
         family: DeviceFamily::VariaxWorkbench,

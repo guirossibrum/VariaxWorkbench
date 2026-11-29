@@ -95,6 +95,7 @@ enum Action {
     Program(Preset),
     Send,
     Get,
+    GetPlayback,
 }
 
 impl Action {
@@ -104,7 +105,7 @@ impl Action {
             Self::Select => Command::LoadSlot,
             Self::Program(_) => Command::SelectDevicePreset,
             Self::Send => Command::SendEditBuffer,
-            Self::Get => Command::GetEditBuffer,
+            Self::Get | Self::GetPlayback => Command::GetEditBuffer,
         }
     }
 }
@@ -164,7 +165,7 @@ pub(super) struct LiveEdit {
     queued: Option<QueuedEdit>,
     edit_trace: Option<Operation>,
     worker: Option<Work>,
-    get_trace: Option<Operation>,
+    fetched: Option<(PresetFile, Operation)>,
     #[cfg(test)]
     fake_unlocked: bool,
     #[cfg(test)]
@@ -190,9 +191,12 @@ impl LiveEdit {
     }
 
     pub(super) fn shows_operation_progress(&self) -> bool {
-        self.worker
-            .as_ref()
-            .is_some_and(|work| matches!(work.action, Action::Send | Action::Get))
+        self.worker.as_ref().is_some_and(|work| {
+            matches!(
+                work.action,
+                Action::Send | Action::Get | Action::GetPlayback
+            )
+        })
     }
 
     pub(super) fn selecting(&self) -> bool {
@@ -210,6 +214,9 @@ impl LiveEdit {
     pub(super) fn observe(&mut self, attachment: Option<Attachment>) {
         if self.attachment != attachment {
             self.stop();
+            if let Some((_, trace)) = self.fetched.take() {
+                record(&trace, Action::Get, Disposition::Cancelled);
+            }
             self.attachment = attachment;
         }
     }
@@ -266,7 +273,7 @@ impl LiveEdit {
     fn permits(&self, action: Action) -> bool {
         #[cfg(test)]
         if matches!(action, Action::Program(_)) && self.fake_program_unlocked
-            || !matches!(action, Action::Program(_)) && self.fake_unlocked
+            || !matches!(action, Action::Program(_) | Action::GetPlayback) && self.fake_unlocked
         {
             return true;
         }
@@ -275,6 +282,9 @@ impl LiveEdit {
             Action::Program(_) => !VARIAX_PRESET_SELECT_LOCKED,
             Action::Send => !MANUAL_EDIT_BUFFER_SEND_LOCKED,
             Action::Get => true,
+            Action::GetPlayback => {
+                !variax_workbench::variax_live_buffer::GET_EDIT_BUFFER_PLAYBACK_LOCKED
+            }
         }
     }
 
@@ -710,26 +720,17 @@ impl VariaxEditor {
                 },
                 Disposition::Accepted,
             );
-            self.live_edit.get_trace = Some(trace.clone());
-            if self.dirty() {
-                Self::with_operation(&trace, || {
-                    self.pend(super::GuitarPending::Open(
-                        super::OpenDestination::EditBuffer,
-                    ))
-                });
-            } else {
-                self.get_edit_buffer();
-            }
+            self.read_edit_buffer(trace);
             ui.close();
         }
     }
 
+    #[cfg(test)]
     pub(super) fn get_edit_buffer(&mut self) {
-        let trace = self
-            .live_edit
-            .get_trace
-            .take()
-            .unwrap_or_else(diagnostics::begin);
+        self.read_edit_buffer(diagnostics::begin());
+    }
+
+    fn read_edit_buffer(&mut self, trace: Operation) {
         if !self.device_sync.stopped_after_store()
             && !self.is_reading()
             && !self.follow.disconnected()
@@ -740,9 +741,30 @@ impl VariaxEditor {
         }
     }
 
+    pub(super) fn accept_get_edit_buffer(&mut self) {
+        let Some((preset, trace)) = self.live_edit.fetched.take() else {
+            return;
+        };
+        record(&trace, Action::Get, Disposition::Applied);
+        self.adopt_opened_document(
+            super::EditorDocument::from_preset(preset, "Guitar working buffer".into()),
+            None,
+        );
+        let model = self.live_model();
+        self.live_edit.seen = model.clone();
+        self.live_edit.sent = None;
+        self.status = "Read the guitar working buffer.".into();
+        if self.live_edit.ready(Action::GetPlayback) {
+            self.start_edit_buffer_with(Action::GetPlayback, model, trace);
+        }
+    }
+
     pub(super) fn cancel_get_edit_buffer(&mut self) {
-        if let Some(trace) = self.live_edit.get_trace.take() {
+        if let Some((_, trace)) = self.live_edit.fetched.take() {
             record(&trace, Action::Get, Disposition::Cancelled);
+            if self.live_edit.ready(Action::GetPlayback) {
+                self.start_edit_buffer_with(Action::GetPlayback, self.live_model(), trace);
+            }
         }
     }
 
@@ -941,7 +963,7 @@ impl VariaxEditor {
             return;
         }
         match (work.action, result) {
-            (Action::Automatic | Action::Send, Ok(Reply::Sent(image))) => {
+            (Action::Automatic | Action::Send | Action::GetPlayback, Ok(Reply::Sent(image))) => {
                 record(&work.trace, work.action, Disposition::Applied);
                 self.live_edit.sent = work.model.map(|model| (model, image));
                 if matches!(work.action, Action::Send) {
@@ -962,15 +984,16 @@ impl VariaxEditor {
                     self.live_edit.stop();
                     return;
                 }
-                record(&work.trace, work.action, Disposition::Applied);
-                self.adopt_opened_document(
-                    super::EditorDocument::from_preset(preset, "Guitar working buffer".into()),
-                    None,
-                );
-                let model = self.live_model();
-                self.live_edit.seen = model.clone();
-                self.live_edit.sent = None;
-                self.status = "Read the guitar working buffer.".into();
+                self.live_edit.fetched = Some((preset, work.trace.clone()));
+                if self.dirty() {
+                    Self::with_operation(&work.trace, || {
+                        self.pend(super::GuitarPending::Open(
+                            super::OpenDestination::EditBuffer,
+                        ));
+                    });
+                } else {
+                    self.accept_get_edit_buffer();
+                }
             }
             (_, result) => {
                 record(&work.trace, work.action, Disposition::Failed);
@@ -1580,6 +1603,30 @@ mod tests {
         );
         assert!(!editor.dirty());
         assert!(!editor.live_edit.enabled);
+    }
+
+    #[test]
+    fn get_reads_before_asking_and_cancel_preserves_dirty_model_with_playback_locked() {
+        let (_, mut app) = app();
+        let editor = app.variax_mut();
+        editor.open_example();
+        let device = connect(editor, None);
+        editor.change(|preset| preset.rename("Unsaved model"));
+        let bytes = editor.document.as_ref().unwrap().as_bytes().to_vec();
+
+        editor.get_edit_buffer();
+        assert!(editor.pending.is_none());
+        complete(editor, Instant::now());
+        assert!(matches!(
+            editor.pending,
+            Some(super::super::GuitarPending::Open(
+                super::super::OpenDestination::EditBuffer,
+            ))
+        ));
+        assert!(editor.live_edit.fetched.is_some());
+        editor.cancel_get_edit_buffer();
+        assert_eq!(*device.calls.lock().unwrap(), [Call::Get]);
+        assert_eq!(editor.document.as_ref().unwrap().as_bytes(), bytes);
     }
 
     #[test]

@@ -64,6 +64,7 @@ pub enum Command {
     SendEditBuffer,
     GetEditBuffer,
     Download,
+    SaveBackupBundle,
     OpenTaperChoices,
     OpenModelChoices,
     OpenElectricalChoices,

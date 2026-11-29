@@ -121,8 +121,18 @@ pub fn read_editor_buffer<L: Link>(
     session: &mut Session<L>,
     stopping: impl Fn() -> bool,
 ) -> Result<PresetMetadata, String> {
+    with_editor_buffer(session, stopping, |_, metadata| Ok(metadata))
+}
+
+/// Read the current metadata and optionally use it before releasing the USB route.
+pub fn with_editor_buffer<L: Link, T>(
+    session: &mut Session<L>,
+    stopping: impl Fn() -> bool,
+    use_metadata: impl FnOnce(&mut Session<L>, PresetMetadata) -> Result<T, String>,
+) -> Result<T, String> {
     super::with_bridged_read_session(session, super::span_read::BRIDGE_SETTLE, |session| {
-        read_editor_patch(session, None, stopping)
+        let metadata = read_editor_patch(session, None, stopping)?;
+        use_metadata(session, metadata)
     })
 }
 

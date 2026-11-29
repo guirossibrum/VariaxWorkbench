@@ -1663,7 +1663,7 @@ impl VariaxEditor {
             #[cfg(feature = "usb")]
             Some(GuitarPending::Open(OpenDestination::Download)) => self.open_download(),
             #[cfg(feature = "usb")]
-            Some(GuitarPending::Open(OpenDestination::EditBuffer)) => self.get_edit_buffer(),
+            Some(GuitarPending::Open(OpenDestination::EditBuffer)) => self.accept_get_edit_buffer(),
             #[cfg(test)]
             Some(GuitarPending::ReadCurrent) => self.launch_read(),
             Some(GuitarPending::Quit) => services.finish_close_if(true),
@@ -1921,6 +1921,7 @@ impl FamilyTab for VariaxEditor {
                     if ready && self.document.is_some() && self.download_button(ui).clicked() {
                         ui.close();
                     }
+                    self.backup_bundle_button(ui, services);
                     self.edit_buffer_actions(ui);
                     #[cfg(any(target_os = "linux", test))]
                     self.string_volume_button(ui);

@@ -1,0 +1,178 @@
+use crate::{
+    bundle::BundleFile,
+    document::save_new,
+    hardware_gates::{Gate, is_locked, run_if_unlocked},
+    preset::PresetFile,
+    variax_live_buffer::{PreparedSend, prepare_send},
+    variax_preferences,
+};
+use line6_devices::{
+    family::variax::{
+        Preset,
+        editor_library::{self, Playback, Task},
+        procedures,
+    },
+    gate::{GatePolicy, Operation},
+    session::{Link, Session},
+};
+use std::path::{Path, PathBuf};
+
+const REFRESH_PLAYBACK_LOCKED: bool = true;
+const BACKUP_BUNDLE_LOCKED: bool = true;
+
+#[derive(Clone, Copy)]
+pub enum Action {
+    Refresh,
+    SaveBackupBundle,
+}
+
+impl Action {
+    pub fn refusal(self) -> Option<&'static str> {
+        match self {
+            Self::Refresh if REFRESH_PLAYBACK_LOCKED => {
+                Some("Workbench Refresh playback awaits its first owner test.")
+            }
+            Self::SaveBackupBundle if BACKUP_BUNDLE_LOCKED => {
+                Some("Save Backup Bundle awaits its first owner test.")
+            }
+            _ => None,
+        }
+    }
+
+    pub fn check_gates(self) -> Result<(), String> {
+        if let Some(reason) = self.refusal() {
+            return Err(reason.into());
+        }
+        for gate in [
+            Gate::OsDiscovery,
+            Gate::IdentityRequest,
+            Gate::CurrentSettingsRead,
+            Gate::FullBackupRead,
+            Gate::StoreRestore,
+            Gate::EditBufferWrite,
+        ] {
+            run_if_unlocked(gate, || Ok(()))?;
+        }
+        Ok(())
+    }
+}
+
+impl GatePolicy for Action {
+    fn allows(&self, operation: Operation) -> bool {
+        if self.refusal().is_some() {
+            return false;
+        }
+        let gate = match operation {
+            Operation::VariaxIdentity => Gate::IdentityRequest,
+            Operation::VariaxRead => Gate::CurrentSettingsRead,
+            Operation::VariaxLibraryBridge | Operation::VariaxPresetSwitch => Gate::FullBackupRead,
+            Operation::VariaxBankNameRead => Gate::StoreRestore,
+            Operation::VariaxEditBufferWrite => Gate::EditBufferWrite,
+            _ => return false,
+        };
+        !is_locked(gate)
+    }
+}
+
+pub struct Transfer {
+    working: Option<PreparedSend>,
+    synchronized: Option<Preset>,
+    destination: Option<PathBuf>,
+    author: String,
+    working_name: String,
+}
+
+impl Transfer {
+    pub fn prepare(
+        preferences: Option<&Path>,
+        model: &PresetFile,
+        synchronized: Option<Preset>,
+        destination: Option<PathBuf>,
+    ) -> Result<Self, String> {
+        let action = if destination.is_some() {
+            Action::SaveBackupBundle
+        } else {
+            Action::Refresh
+        };
+        action.check_gates()?;
+        if let Some(path) = &destination {
+            match std::fs::symlink_metadata(path) {
+                Ok(_) => return Err(format!("Output already exists: {}", path.display())),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(format!("Cannot check {}: {error}", path.display())),
+            }
+        }
+        let working = if destination.is_none() || synchronized.is_none() {
+            Some(prepare_send(preferences, model, None)?)
+        } else {
+            None
+        };
+        let author = preferences
+            .map(|path| variax_preferences::load(&variax_preferences::settings_path(path)))
+            .transpose()?
+            .unwrap_or_default()
+            .default_author;
+        Ok(Self {
+            working,
+            synchronized,
+            destination,
+            author,
+            working_name: model.name().to_owned(),
+        })
+    }
+
+    pub fn action(&self) -> Action {
+        if self.destination.is_some() {
+            Action::SaveBackupBundle
+        } else {
+            Action::Refresh
+        }
+    }
+
+    pub fn position(&self) -> Option<Preset> {
+        self.synchronized
+    }
+
+    pub fn run<L: Link>(
+        &self,
+        session: &mut Session<L>,
+        stopping: impl Fn() -> bool,
+        progress: impl FnMut(Preset),
+    ) -> (Result<BundleFile, String>, bool) {
+        if stopping() {
+            return (Err("Variax transfer cancelled.".into()), false);
+        }
+        if let Err(error) = procedures::identify(session) {
+            return (Err(error), false);
+        }
+        let working = match self.working.as_ref().map(PreparedSend::program).transpose() {
+            Ok(program) => program,
+            Err(error) => return (Err(error), false),
+        };
+        let task = match self.action() {
+            Action::Refresh => Task::Refresh {
+                name: &self.working_name,
+                working: working.as_ref().expect("prepared working buffer"),
+            },
+            Action::SaveBackupBundle => Task::SaveBackupBundle,
+        };
+        let playback = self.synchronized.map_or_else(
+            || Playback::Working(working.as_ref().expect("prepared working buffer")),
+            Playback::Stored,
+        );
+        editor_library::download(session, task, playback, stopping, progress, |library| {
+            let partial = library.presets.len() != Preset::all().count();
+            let bundle = BundleFile::from_editor_variax(&library, &self.author)?;
+            if let Some(path) = &self.destination {
+                save_new(path, bundle.as_bytes())?;
+                if partial {
+                    return Err(format!(
+                        "Backup cancelled. Saved a partial Variax bundle ({} of 12 banks).",
+                        bundle.banks().len()
+                    ));
+                }
+            }
+            Ok(bundle)
+        })
+    }
+}

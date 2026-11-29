@@ -25,10 +25,11 @@ fn variax_edit_buffer_download_matches_the_decoder_cfg() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(dispatch.contains(&format!(
-        "{decoder_cfg}\nKind::EditBuffer => read_edit_buffer("
+        "{decoder_cfg}\nKind::EditBuffer | Kind::AdoptEditBuffer => {{\nread_edit_buffer("
     )));
     assert!(dispatch.contains(concat!(
         "#[cfg(not(any(test, all(feature = \"usb\", target_os = \"linux\"))))]\n",
-        "Kind::EditBuffer => Err(Failure::refused(VARIAX_EDITOR_REQUIRES_LINUX)),"
+        "Kind::EditBuffer | Kind::AdoptEditBuffer => {\n",
+        "Err(Failure::refused(VARIAX_EDITOR_REQUIRES_LINUX))"
     )));
 }

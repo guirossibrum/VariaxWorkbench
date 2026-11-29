@@ -79,6 +79,44 @@ impl BundleFile {
         library_bundle(snapshot.library(), 0x0007_0004, 0x0310_0000, true)
     }
 
+    /// Build the native fixed library from the original librarian read.
+    /// RequestBankName can return no name on silence.
+    pub fn from_editor_variax(loaded: &LoadedVariax, author: &str) -> Result<Self, String> {
+        use crate::preset::PresetText;
+
+        let mut banks = Vec::new();
+        let mut entries = loaded
+            .presets
+            .chunks_exact(usize::from(variax::PRESETS_PER_BANK));
+        for bank in &mut entries {
+            let index = bank[0].0.bank();
+            let name = loaded
+                .bank_names
+                .iter()
+                .find(|(bank, _)| *bank == index)
+                .map_or("", |(_, name)| name.name.as_str());
+            let models = bank
+                .iter()
+                .map(|(_, metadata)| {
+                    let mut model = PresetFile::from_metadata(
+                        &editor_metadata(metadata),
+                        0x0007_0004,
+                        0x0310_0000,
+                    )?;
+                    if !author.is_empty() {
+                        model.set_metadata(PresetText::Author, author)?;
+                    }
+                    Ok(model)
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            banks.push((name, models));
+        }
+        if !entries.remainder().is_empty() {
+            return Err("Incomplete bank in Variax editor sweep.".into());
+        }
+        BundleFile::create(true, banks.iter().map(|(name, models)| (*name, models)))
+    }
+
     /// Build a complete editor bank from a live sweep. The backup importer
     /// alone may supply Workbench defaults for missing bank names.
     pub fn from_refreshed_variax(
@@ -219,6 +257,30 @@ mod tests {
         document::{EditorDocument, save_new},
         edit::WIRING,
     };
+
+    #[test]
+    fn native_editor_backup_keeps_complete_banks_and_blank_unanswered_names() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = synthetic_backup::make_backup(root.path(), "sweep", 60, 4);
+        let mut loaded = load_variax_library(&directory).unwrap();
+        loaded.presets.truncate(5);
+        loaded.bank_names.clear();
+        let bundle = BundleFile::from_editor_variax(&loaded, "Editor author").unwrap();
+        let parsed = BundleFile::parse(bundle.as_bytes().to_vec()).unwrap();
+
+        assert!(parsed.fixed);
+        assert_eq!(parsed.banks().len(), 1);
+        let bank = &parsed.banks()[0];
+        assert!(bank.fixed);
+        assert_eq!(bank.name, "");
+        assert_eq!(bank.presets().len(), 5);
+        assert_eq!(
+            bank.presets()[0]
+                .metadata(crate::preset::PresetText::Author)
+                .unwrap(),
+            "Editor author",
+        );
+    }
 
     #[test]
     fn live_conversion_requires_a_complete_sweep_and_preserves_the_captured_tone_modes() {

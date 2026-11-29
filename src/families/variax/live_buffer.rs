@@ -21,6 +21,8 @@ pub const DEBOUNCE: Duration = Duration::from_millis(120);
 pub const LIVE_EDIT_LOCK_REASON: &str = "Live editing awaits its first owner test.";
 
 pub const MANUAL_EDIT_BUFFER_SEND_LOCKED: bool = true;
+pub const GET_EDIT_BUFFER_PLAYBACK_LOCKED: bool = true;
+pub const GET_PLAYBACK_LOCK_REASON: &str = "Get Edit Buffer playback awaits its first owner test.";
 pub const MANUAL_SEND_LOCK_REASON: &str = "Send Edit Buffer awaits its first owner test.";
 
 pub struct Previous {
@@ -94,6 +96,10 @@ pub(crate) fn prepare_rendered(
 }
 
 impl PreparedSend {
+    pub(crate) fn program(&self) -> Result<Program<'_>, String> {
+        Program::new(&self.name, &self.image)
+    }
+
     pub fn send_on<L: Link>(
         &self,
         session: &mut Session<L>,
