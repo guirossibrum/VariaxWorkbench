@@ -415,7 +415,7 @@ fn coverage_lists_gui_controls_and_capabilities() {
         "Rig Check 0.1 Computer and operating system (Practice) | Implemented · `rig-check practice`",
         "Rig Check 0.1 Computer and operating system (Real) | Pending",
         "`VariaxCommand::WriteToDevice` | Pending",
-        "`hd500x/EditPodPreset` · POD HD500X | Pending",
+        "`hd500x/EditPodPreset` · POD HD500X | Implemented · `hd500x edit`",
         "PODxt control/",
     ] {
         assert!(coverage.contains(item), "missing {item}");

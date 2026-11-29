@@ -87,6 +87,33 @@ PODxt [#345](https://github.com/guirossibrum/VariaxWorkbench/issues/345) and
 HD500X [#346](https://github.com/guirossibrum/VariaxWorkbench/issues/346)
 track their respective family file workflows.
 
+#### HD500X offline files (#346)
+
+Use `variax-workbench hd500x --help` to see the registered commands. `inspect`
+opens H5EP presets, H5ES setlists, and H5EB bundles using the editor's bounded
+file parser. `extract INPUT OUTPUT SETLIST PRESET` exports an independent
+child from a setlist or bundle. Use zero-based indices and setlist 0 for H5ES.
+`save-copy INPUT OUTPUT` preserves the original file bytes, including opaque
+data. File association leaves physical target applicability unknown.
+
+Use `controls FILE SLOT` to find the supported selectors on a zero-based FX
+slot. `edit INPUT OUTPUT SLOT …` accepts the shared editor's effect enable,
+type-1, mapped and numeric controls. Octave Fuzz model replacements use
+`defaults GROUP MODEL --confirm-reset`, with options from the GUI's fixed,
+distortion, dynamics, and reverb defaults.
+
+`choice INPUT SLOT TYPE MODEL KEY INDEX` validates one choice against the
+current file and previews it without writing. Pass `--apply OUTPUT` to save
+the changed copy or `--discard --confirm-discard` to discard the choice.
+Each invocation opens the input and validates it afresh. Every output path
+must be new. Pass `--cancel` alone after any subcommand to cancel before
+opening the input.
+
+HD500X will adopt the shared CLI session from
+[#351](https://github.com/guirossibrum/VariaxWorkbench/issues/351). This covers retaining multiple staged choices and dirty entries across actions,
+the close dialog's Save and Close, Discard Unsaved and Keep Editing decisions,
+and retained menu and panel state.
+
 ### Shell and diagnostics
 
 Run `variax-workbench version` for the version and build shown in desktop Help.

@@ -59,13 +59,17 @@ const DESKTOP_METADATA: &[(&str, Coverage)] = &[
     ("Desktop screenshot output", Split::Shell.pending()),
 ];
 
+const HD500X_SESSION_PENDING: Coverage = Coverage::Pending {
+    issue: 351,
+    split: Split::OfflineFile,
+};
+
 gui_inventory! {
     Control {
+      workbench(W::HdInspect) => [HdOpenFile, Hd500xEditor,];
+      workbench(W::HdEdit) => [HdEffectEnabled,];
+      workbench(W::HdControls) => [HdEffectSlot,];
       Split::OfflineFile.pending() => [
-        HdOpenFile,
-        HdEffectEnabled,
-        HdEffectSlot,
-        Hd500xEditor,
         PodxtFileControl,
         PodxtCommand,
         SharedWidget,
@@ -96,8 +100,8 @@ gui_inventory! {
       PENDING_SHELL_CLOSE => [
         ShellCloseTab,
       ];
+      workbench(W::HdInspect) => [Hd500xEditor,];
       Split::OfflineFile.pending() => [
-        Hd500xEditor,
         SharedWidget,
         VariaxEditor,
         Switch,
@@ -413,73 +417,38 @@ gui_inventory! {
       ];
     }
     Hd500xIntent {
-      Split::OfflineFile.pending() => [
-        File,
-        ExtractPreset,
-        Edit,
-        KeepEditing,
-        DiscardUnsaved,
-      ];
+      workbench(W::HdInspect) => [File,];
+      workbench(W::HdExtract) => [ExtractPreset,];
+      workbench(W::HdEdit) => [Edit,];
+      HD500X_SESSION_PENDING => [KeepEditing, DiscardUnsaved,];
     }
     Hd500xFileCommand {
-      Split::OfflineFile.pending() => [
-        Open,
-        SaveCopy,
-        SaveAndClose,
-      ];
+      workbench(W::HdInspect) => [Open,];
+      workbench(W::HdSaveCopy) => [SaveCopy,];
+      HD500X_SESSION_PENDING => [SaveAndClose,];
     }
     Hd500xEdit {
-      Split::OfflineFile.pending() => [
-        Select,
-        Adjust,
-        ToggleMenu,
-        Stage,
-        Apply,
-        Discard,
-        KeepEditing,
-      ];
+      workbench(W::HdControls) => [Select,];
+      workbench(W::HdEdit) => [Adjust,];
+      workbench(W::HdChoice) => [Stage, Apply, Discard,];
+      HD500X_SESSION_PENDING => [ToggleMenu, KeepEditing,];
     }
     Hd500xField {
-      Split::OfflineFile.pending() => [
-        LibraryEntry,
-        EffectEnabled,
-        EffectSlot,
-        SetlistIndex,
-        PresetIndex,
-        ReverbDefaultsPanel,
-        DefaultModel,
-        Type1Selector,
-        MappedSelector,
-        NumericSelector,
-        Parameter,
-        Choice,
-      ];
+      workbench(W::HdInspect) => [LibraryEntry,];
+      workbench(W::HdControls) => [EffectSlot, Type1Selector, MappedSelector, NumericSelector,];
+      workbench(W::HdExtract) => [SetlistIndex, PresetIndex,];
+      workbench(W::HdEdit) => [EffectEnabled, DefaultModel, Parameter,];
+      workbench(W::HdChoice) => [Choice,];
+      HD500X_SESSION_PENDING => [ReverbDefaultsPanel,];
     }
     Hd500xDefaultGroup {
-      Split::OfflineFile.pending() => [
-        Fixed,
-        Distortion,
-        Dynamics,
-        Reverb,
-      ];
+      workbench(W::HdEdit) => [Fixed, Distortion, Dynamics, Reverb,];
     }
     Hd500xParameter {
-      Split::OfflineFile.pending() => [
-        Type1,
-        Mapped,
-        Numeric,
-      ];
+      workbench(W::HdEdit) => [Type1, Mapped, Numeric,];
     }
     Hd500xChoices {
-      Split::OfflineFile.pending() => [
-        Type8,
-        Type9,
-        Type10,
-        Type11,
-        Type12,
-        Type13,
-        Type19,
-      ];
+      workbench(W::HdChoice) => [Type8, Type9, Type10, Type11, Type12, Type13, Type19,];
     }
     EditorAction {
       VARIAX_FILES => [

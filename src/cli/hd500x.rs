@@ -1,0 +1,202 @@
+mod controls;
+
+use std::ffi::{OsStr, OsString};
+use std::path::Path;
+
+use variax_workbench::{
+    cli_actions::WorkbenchCommand as W,
+    pod_preset::{self as hd, HD_EDITOR_OFFLINE_NOTICE, HdEditFile, HdFxSlot, OpaqueH5epPreset},
+    rig::{HdEditorFileSummary, HdEditorLibrary, Rejection, Session},
+};
+
+const SESSION: Session = Session::initial_rig();
+
+pub(super) fn print_help() {
+    println!(
+        "
+{HD_EDITOR_OFFLINE_NOTICE}
+INPUT must be a regular H5EP, H5ES or H5EB file. Edits and choices require H5EP.
+SLOT is zero-based (0–7). Extract takes zero-based SETLIST and PRESET indices
+(0–7 and 0–63). For a standalone setlist, use SETLIST 0.
+All output paths must be new. Use --cancel alone after any hd500x subcommand
+to cancel before opening files.
+
+Edit forms after INPUT OUTPUT SLOT:
+  enabled on|off
+  type1 CONTROL_INDEX PERCENT
+  mapped CONTROL_INDEX PERCENT
+  numeric CONTROL_INDEX VALUE
+  defaults fixed|distortion|dynamics|reverb MODEL --confirm-reset
+Use 'hd500x controls FILE SLOT' to list selectors and their current values.
+Model IDs and choice keys use 0x-prefixed hexadecimal.
+
+Choice TYPE is 8, 9, 10, 11, 12, 13 or 19 (decimal).
+Omit the decision to validate a choice and preview it without saving.
+Pass --apply OUTPUT to apply it and save a copy.
+Pass --discard --confirm-discard to discard the choice."
+    );
+}
+
+pub(super) fn run(command: W, args: &[OsString]) -> Result<(), String> {
+    let usage = || {
+        format!(
+            "Usage: variax-workbench {}\nRun 'variax-workbench hd500x --help' for details.",
+            command.spec().usage()
+        )
+    };
+    if matches!(args, [cancel] if cancel == "--cancel") {
+        println!("Cancelled HD Edit command.");
+        return Ok(());
+    }
+
+    match (command, args) {
+        (W::HdInspect, [input]) => inspect(Path::new(input)),
+        (W::HdControls, [input, slot]) => {
+            let slot = slot_arg(slot)?;
+            let (library, summary) = open(Path::new(input))?;
+            controls::list(preset(&library, summary.index)?, slot);
+            Ok(())
+        }
+        (W::HdExtract, [input, output, setlist, preset]) => {
+            let setlist = number(setlist, "setlist index")?;
+            let preset = number(preset, "preset index")?;
+            let (mut library, summary) = open(Path::new(input))?;
+            if matches!(library.file(summary.index), Some(HdEditFile::H5ep(_))) {
+                return Err("Extract requires an H5ES setlist or H5EB bundle.".into());
+            }
+            let child = SESSION
+                .extract_hd_editor_preset(&mut library, summary.index, setlist, preset)
+                .map_err(rejection)?;
+            save(&library, child.index, output_path(output)?)
+        }
+        (W::HdSaveCopy, [input, output]) => {
+            let (library, summary) = open(Path::new(input))?;
+            save(&library, summary.index, output_path(output)?)
+        }
+        (W::HdEdit, [input, output, slot, edit @ ..]) => {
+            let slot = slot_arg(slot)?;
+            let (mut library, summary) = open(Path::new(input))?;
+            controls::edit(&mut library, summary.index, slot, edit)?;
+            save(&library, summary.index, output_path(output)?)
+        }
+        (W::HdChoice, [input, slot, kind, model, key, index, decision @ ..]) => {
+            let decision = match decision {
+                [] => ChoiceDecision::Preview,
+                [flag, path] if flag == "--apply" => ChoiceDecision::Apply(output_path(path)?),
+                [flag, confirm] if flag == "--discard" && confirm == "--confirm-discard" => {
+                    ChoiceDecision::Discard
+                }
+                [flag] if flag == "--discard" => {
+                    return Err("Discard requires --confirm-discard.".into());
+                }
+                _ => return Err(usage()),
+            };
+            let slot = slot_arg(slot)?;
+            let kind = number(kind, "choice type")?;
+            let model = hex_word(model, "model ID")?;
+            let key = hex_word(key, "control key")?;
+            let choice = number(index, "choice index")?;
+            let (mut library, summary) = open(Path::new(input))?;
+            let context = controls::ChoiceContext { slot, model, key };
+            controls::apply_choice(&mut library, summary.index, context, kind, choice)?;
+            match decision {
+                ChoiceDecision::Preview => {
+                    println!("Choice validated. Pass --apply OUTPUT to save a copy.");
+                }
+                ChoiceDecision::Discard => println!("Discarded staged choice."),
+                ChoiceDecision::Apply(path) => save(&library, summary.index, path)?,
+            }
+            Ok(())
+        }
+        _ => Err(usage()),
+    }
+}
+
+enum ChoiceDecision<'a> {
+    Preview,
+    Discard,
+    Apply(&'a Path),
+}
+
+fn open(path: &Path) -> Result<(HdEditorLibrary, HdEditorFileSummary), String> {
+    let with_path = |detail| format!("{}: {detail}", path.display());
+    let bytes =
+        hd::read_regular_hd_editor_file(hd::path_facts(path), || hd::open_regular_file(path))
+            .map_err(|error| with_path(error.detail()))?;
+    let mut library = SESSION.new_hd_editor_library();
+    let summary = SESSION
+        .import_hd_editor_file(&mut library, bytes)
+        .map_err(|error| with_path(rejection(error)))?;
+    Ok((library, summary))
+}
+
+fn inspect(path: &Path) -> Result<(), String> {
+    let (library, summary) = open(path)?;
+    let file = library.file(summary.index).expect("imported file");
+    println!(
+        "family\tPOD HD Edit\nformat\t{}\nbytes\t{}\nphysical-target\tunknown",
+        summary.kind,
+        file.as_bytes().len()
+    );
+    match file {
+        HdEditFile::H5ep(_) => {
+            let (first, second) = summary.header_words_10_14.expect("H5EP header words");
+            println!("header-words-10-14\t0x{first:08x}\t0x{second:08x}");
+        }
+        HdEditFile::H5es(_) => println!("presets\t{}", hd::H5ES_PRESET_COUNT),
+        HdEditFile::H5eb(_) => println!(
+            "setlists\t{}\npresets-per-setlist\t{}",
+            hd::H5EB_SETLIST_COUNT,
+            hd::H5ES_PRESET_COUNT
+        ),
+    }
+    Ok(())
+}
+
+fn preset(library: &HdEditorLibrary, entry: usize) -> Result<&OpaqueH5epPreset, String> {
+    match library.file(entry) {
+        Some(HdEditFile::H5ep(preset)) => Ok(preset),
+        _ => Err("This action requires a standalone H5EP preset. Extract a child from a setlist or bundle first.".into()),
+    }
+}
+
+fn output_path(arg: &OsStr) -> Result<&Path, String> {
+    if arg.as_encoded_bytes().starts_with(b"--") {
+        return Err(
+            "Expected an output path. Prefix a filename starting with -- with './'.".into(),
+        );
+    }
+    Ok(Path::new(arg))
+}
+
+fn save(library: &HdEditorLibrary, entry: usize, output: &Path) -> Result<(), String> {
+    SESSION
+        .save_hd_editor_copy(library, output, entry)
+        .map_err(rejection)?;
+    println!("Saved HD Edit copy to {}", output.display());
+    Ok(())
+}
+
+fn rejection(error: Rejection) -> String {
+    match error {
+        Rejection::Format { detail } => detail,
+        other => format!("{other:?}"),
+    }
+}
+
+fn number<T: std::str::FromStr>(arg: &OsStr, name: &str) -> Result<T, String> {
+    arg.to_str()
+        .and_then(|value| value.parse().ok())
+        .ok_or_else(|| format!("Invalid {name}: {arg:?}"))
+}
+
+fn hex_word(arg: &OsStr, name: &str) -> Result<u32, String> {
+    arg.to_str()
+        .and_then(|value| value.strip_prefix("0x"))
+        .and_then(|value| u32::from_str_radix(value, 16).ok())
+        .ok_or_else(|| format!("Invalid {name}: {arg:?}. Use 0x-prefixed hexadecimal."))
+}
+
+fn slot_arg(arg: &OsStr) -> Result<HdFxSlot, String> {
+    HdFxSlot::new(number(arg, "FX slot")?).map_err(|error| error.detail())
+}
