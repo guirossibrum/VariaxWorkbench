@@ -100,6 +100,12 @@ fn gui_log_default_reports_the_compiled_level_without_creating_session_data() {
 
 #[test]
 fn structured_help_describes_offline_commands_and_build_capabilities() {
+    assert!(success(cli(["device", "--help"])).contains("device check"));
+    let check = success(cli(["device", "check", "--help"]));
+    assert!(check.contains("Enter defaults to No"));
+    assert!(check.contains("--save-report FILE"));
+    let backup = success(cli(["device", "backup", "--help"]));
+    assert!(backup.contains("--full with variax on Linux"));
     let help = success(cli(["--help"]));
     assert_eq!(help, success(cli(["-h"])));
     assert_eq!(help, success(cli(["help"])));
@@ -475,7 +481,13 @@ fn coverage_lists_gui_controls_and_capabilities() {
         "`Device Check · PODxt Live current tone` | Implemented · `device read-current`",
         "`DeviceCheckAuxAction::VariaxBackup` | Implemented · `device backup`",
         "`DeviceCheckAuxAction::PodxtBackup` | Implemented · `device backup`",
-        "`DeviceCheckAuxAction::VariaxFullBackup` | Pending",
+        "`ShellAction::OpenDeviceCheck` | Implemented · `device check`",
+        "`DeviceCheckIntent::Consent` | Implemented · `device check`",
+        "`DeviceCheckStage::UsbRecognition` | Implemented · `device check`",
+        "`DeviceCheckStage::Identification` | Implemented · `device check`",
+        "`DeviceCheckStage::SettingsRead` | Implemented · `device check`",
+        "`DeviceCheckStage::ChangeCheck` | Pending",
+        "`DeviceCheckAuxAction::VariaxFullBackup` | Implemented · `device backup`",
         "`hd500x/EditPodPreset` · POD HD500X | Implemented · `hd500x edit`",
         "PODxt control/drive (staged or live) | Implemented · `device edit`",
         "PODxt control/tempo (staged or live) | Implemented · `device edit`",

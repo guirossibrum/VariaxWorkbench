@@ -449,10 +449,10 @@ pub(crate) fn read_macos_identity(
     rig: &DeviceLock,
     observed: &line6_devices::transport::usb::macos_inventory::ObservedPodxt,
     open_error: &mut Option<String>,
+    cancel: &AtomicBool,
 ) -> Result<identity_stage::IdentityPair, identity_stage::IdentifyError> {
     use line6_devices::transport::usb::macos_inventory;
 
-    let cancel = AtomicBool::new(false);
     hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
         hardware_gates::run_if_unlocked(Gate::IdentityRequest, || {
             Ok(identity_on(
@@ -473,7 +473,7 @@ pub(crate) fn read_macos_identity(
                         ));
                     })
                 },
-                &cancel,
+                cancel,
                 identity_stage::run_identity_exchange,
             )
             .and_then(identity_stage::exchange_result))

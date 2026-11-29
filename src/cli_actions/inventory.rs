@@ -90,7 +90,7 @@ gui_inventory! {
         ShellCommand,
       ];
       workbench(W::RecordingSession) => [Recording,];
-      Split::DeviceReads.pending() => [
+      workbench(W::DeviceCheck) => [
         DeviceCheck,
       ];
     }
@@ -116,7 +116,7 @@ gui_inventory! {
         PodxtSelection,
         PodxtDrop,
       ];
-      Split::DeviceReads.pending() => [
+      workbench(W::DeviceCheck) => [
         DeviceCheck,
       ];
       Split::LiveEdits.pending() => [
@@ -164,8 +164,8 @@ gui_inventory! {
       workbench(W::DeviceStatus) => [
         ConfirmDetection,
       ];
+      workbench(W::DeviceCheck) => [OpenDeviceCheck,];
       Split::DeviceReads.pending() => [
-        OpenDeviceCheck,
         RetryGuitar,
         ConfirmGuitarRecovery,
         CancelEditorRead,
@@ -184,12 +184,10 @@ gui_inventory! {
       ];
     }
     DeviceCheckIntent {
-      Split::DeviceReads.pending() => [
+      workbench(W::DeviceCheck) => [
         Consent,
         Close,
         Restart,
-      ];
-      Split::Shell.pending() => [
         CopyReport,
         SaveReport,
       ];
@@ -198,8 +196,6 @@ gui_inventory! {
       workbench(W::DeviceBackup) => [
         VariaxBackup,
         PodxtBackup,
-      ];
-      Split::DeviceReads.pending() => [
         VariaxFullBackup,
       ];
       Split::LiveEdits.pending() => [
@@ -210,14 +206,12 @@ gui_inventory! {
       ];
     }
     DeviceCheckStage {
-      workbench(W::DeviceList) => [
+      workbench(W::DeviceCheck) => [
         UsbRecognition,
-      ];
-      workbench(W::DeviceStatus) => [
         Identification,
+        SettingsRead,
       ];
       Split::DeviceReads.pending() => [
-        SettingsRead,
         ChangeCheck,
       ];
     }

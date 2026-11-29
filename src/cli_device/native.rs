@@ -7,16 +7,16 @@ use line6_devices::{device_lock::DeviceLock, session::Link, transport::usb::UsbI
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(super) struct Native;
-static STOP: AtomicBool = AtomicBool::new(false);
+pub(super) static STOP: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn request_stop(_: libc::c_int) {
     STOP.store(true, Ordering::Relaxed);
 }
 
-struct Cancellation(Vec<(libc::c_int, libc::sigaction)>);
+pub(super) struct Cancellation(Vec<(libc::c_int, libc::sigaction)>);
 
 impl Cancellation {
-    fn install() -> Result<Self, Failure> {
+    pub(super) fn install() -> Result<Self, Failure> {
         STOP.store(false, Ordering::Relaxed);
         let mut handlers = Self(Vec::with_capacity(2));
         // Only set a flag in the handler. The thread using the link does cleanup.
