@@ -1,7 +1,8 @@
 //! Shared PODxt staging and unsaved-change evidence.
 
-use crate::pod_preset::{
-    ContainerKind, PODXT_BANKS, PodBundleLibrary, PodTone, pod_bundle_from_tones,
+use crate::{
+    families::podxt::swap_librarian_rows,
+    pod_preset::{ContainerKind, PODXT_BANKS, PodBundleLibrary, PodTone, pod_bundle_from_tones},
 };
 use line6_devices::family::podxt::{
     self, BankKind, EditBuffer, EditorBuffer, LiveTarget, Location, PreparedStore, TonePayload,
@@ -288,22 +289,20 @@ impl LockerDrafts {
         target: Location,
         library: &BTreeMap<u16, EditBuffer>,
     ) -> Result<(), String> {
-        let mut next = self.clone();
-        for (&source, index) in sources.iter().zip(target.index()..target.kind().size()) {
-            let destination = Location::new(target.kind(), index).expect("valid bank index");
-            if source == target || source == destination {
-                continue;
-            }
+        let destinations = (target.index()..target.kind().size())
+            .filter_map(|index| Location::new(target.kind(), index));
+        swap_librarian_rows(sources, target, destinations, |source, destination| {
             if source.kind() != target.kind() || source.kind() == BankKind::AmpSetups {
                 return Err("Only tones or FX setups of the same bank type can be swapped.".into());
             }
-            let first = next.tone(source, library)?;
-            let second = next.tone(destination, library)?;
+            let first = self.tone(source, library)?;
+            let second = self.tone(destination, library)?;
+            let mut next = self.clone();
             next.stage_locker_patch_marked(source, &second, library)?;
             next.stage_locker_patch_marked(destination, &first, library)?;
-        }
-        *self = next;
-        Ok(())
+            *self = next;
+            Ok(())
+        })
     }
 
     pub fn reorder_group(

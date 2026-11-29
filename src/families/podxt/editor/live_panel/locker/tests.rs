@@ -47,6 +47,27 @@ fn grouped_device_drop_uses_successive_positions_and_leaves_the_baseline_untouch
 }
 
 #[test]
+fn overlapping_drop_follows_moved_sources_and_keeps_valid_pairs_after_rejection() {
+    let tone = |index| Location::new(BankKind::Tones, index).unwrap();
+    let setup = Location::new(BankKind::AmpSetups, 0).unwrap();
+    let library = ["A", "B", "C", "D", "E", "F"]
+        .into_iter()
+        .enumerate()
+        .map(|(index, name)| (tone(index as u16).address(), fixture(name, 0)))
+        .collect();
+    let mut edits = LockerDrafts::default();
+    let result = edits.swap_group(&[tone(0), tone(1), tone(3), setup], tone(2), &library);
+    assert!(result.is_err());
+    for (index, name) in ["C", "E", "A", "B", "D", "F"].into_iter().enumerate() {
+        assert_eq!(
+            edits.tone(tone(index as u16), &library).unwrap().name(),
+            name
+        );
+    }
+    assert!(edits.queue.is_empty());
+}
+
+#[test]
 fn send_bundle_marks_every_slot_and_preserves_unassigned_device_bytes() {
     let snapshot = Snapshot {
         library: Location::all(&BankKind::ALL)

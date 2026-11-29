@@ -1,4 +1,5 @@
 use super::*;
+use crate::families::podxt::swap_librarian_rows;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
@@ -99,14 +100,19 @@ impl PodBundleLibrary {
     ) -> Result<(), ToneError> {
         self.folder(target)?;
         let mut order: Vec<_> = (0..self.bank_count()).collect();
-        for (&source, destination) in selection.iter().zip(target..order.len()) {
-            self.folder(source)?;
-            self.folder(destination)?;
-            if source != target {
+        let result = swap_librarian_rows(
+            selection,
+            target,
+            target..order.len(),
+            |source, destination| {
+                self.folder(source)?;
+                self.folder(destination)?;
                 order.swap(source, destination);
-            }
-        }
-        self.apply_bank_order(&order)
+                Ok(())
+            },
+        );
+        self.apply_bank_order(&order)?;
+        result
     }
 
     fn apply_bank_order(&mut self, order: &[usize]) -> Result<(), ToneError> {
@@ -261,20 +267,19 @@ impl PodBundleLibrary {
         self.tone(target.0, target.1)?;
         let mut next = self.clone();
         let count = self.preset_count(target.0).expect("validated bank");
-        for (&source, slot) in selection.iter().zip(target.1..count) {
-            if source != target && source != (target.0, slot) {
-                if !self.membership_editable(target.0)
-                    && next.tone(source.0, source.1)?.container() == ContainerKind::L6as
-                {
-                    return Err(ToneError::format(
-                        "Amp setups cannot be swapped in a fixed bank.",
-                    ));
-                }
-                next.swap_library_tones(source, (target.0, slot))?;
+        let destinations = (target.1..count).map(|slot| (target.0, slot));
+        let result = swap_librarian_rows(selection, target, destinations, |source, destination| {
+            if !self.membership_editable(target.0)
+                && next.tone(source.0, source.1)?.container() == ContainerKind::L6as
+            {
+                return Err(ToneError::format(
+                    "Amp setups cannot be swapped in a fixed bank.",
+                ));
             }
-        }
+            next.swap_library_tones(source, destination)
+        });
         *self = next;
-        Ok(())
+        result
     }
 
     pub fn rename_library_tone(
