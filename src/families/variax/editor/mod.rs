@@ -383,6 +383,7 @@ impl VariaxEditor {
         }
     }
 
+    #[cfg(any(feature = "usb", test))]
     fn adopt_opened_document(&mut self, document: EditorDocument, path: Option<&Path>) {
         self.adopt_opened_document_with_library(document, path, false);
     }
