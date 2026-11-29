@@ -1,4 +1,5 @@
 //! Device commands with explicit consent. The native adapter is excluded from unit tests.
+use crate::outputln;
 use line6_devices::family::{podxt, variax};
 use serde::Serialize;
 use std::{ffi::OsString, fmt::Write as _, path::PathBuf};
@@ -782,31 +783,33 @@ const CONSENT: &str = "Device access declined by default. Use --yes to let Workb
 
 const RECALL_CONSENT: &str = "Channel recall is declined by default. Supply --yes for device access and --confirm to recall the selected channel.";
 
-pub fn print_recall_help() {
-    println!(
+pub fn print_recall_help() -> Result<(), CommandError> {
+    outputln!(
         "{RECALL_CONSENT}\nUse a channel from 1A to 32D. Unsaved playing-tone edits block the switch unless you explicitly add --discard-playing-edits. Use --cancel alone to keep the playing tone. A saved tone can recall a model on the linked Variax.\nPress Ctrl+C to stop and allow checked release."
-    );
-    println!(
+    )?;
+    outputln!(
         "For Variax recall, see 'device recall variax --help' and 'device recall variax-linked --help'."
-    );
+    )?;
+    Ok(())
 }
 
 const VARIAX_RECALL_CONSENT: &str = "Recall declined by default. Use --yes to allow device access and --confirm to select the stored sound.";
 
-pub fn print_variax_recall_help(command: WorkbenchCommand) {
-    println!("{VARIAX_RECALL_CONSENT}\nPress Ctrl+C to stop and allow checked cleanup.");
+pub fn print_variax_recall_help(command: WorkbenchCommand) -> Result<(), CommandError> {
+    outputln!("{VARIAX_RECALL_CONSENT}\nPress Ctrl+C to stop and allow checked cleanup.")?;
     if command == WorkbenchCommand::DeviceRecallVariax {
-        println!("Use a guitar bank name and slot 1–5. Quote bank names that contain spaces.");
-        println!("Banks: {}", variax::BANKS.join(", "));
-        println!(
+        outputln!("Use a guitar bank name and slot 1–5. Quote bank names that contain spaces.")?;
+        outputln!("Banks: {}", variax::BANKS.join(", "))?;
+        outputln!(
             "Native recall requires the Live switch, continuous selector evidence and verified program images."
-        );
+        )?;
     } else {
-        println!("Select the variax:… unit and a PODxt Live channel such as 1B.");
-        println!(
+        outputln!("Select the variax:… unit and a PODxt Live channel such as 1B.")?;
+        outputln!(
             "The linked path is closed pending owner acceptance. Confirmation includes a checked return if selection fails."
-        );
+        )?;
     }
+    Ok(())
 }
 
 const STORE_CONSENT: &str = "PODxt Live store is declined by default. Supply --yes for device access and --confirm to store the selected slot.";
@@ -859,41 +862,46 @@ fn cancel_podxt(action: PodxtAction, trace: &crate::session_log::Operation) -> &
     }
 }
 
-pub fn print_store_help() {
-    println!(
+pub fn print_store_help() -> Result<(), CommandError> {
+    outputln!(
         "{STORE_CONSENT}\nUse a tone slot from 1A to 32D and a complete, verified PODxt Live library backup. The candidate comes from that slot's own backup entry.\nPress Ctrl+C to cancel before dispatch. After dispatch, wait for the result and checked release."
-    );
+    )?;
+    Ok(())
 }
 
-pub fn print_check_help() {
-    println!(
+pub fn print_check_help() -> Result<(), CommandError> {
+    outputln!(
         "Respond yes separately to each offered step. Enter defaults to No. Ctrl+C stops the check and allows checked release. Use --report to print the sanitized steps 1–2 report or --save-report FILE to save a new copy."
-    );
+    )?;
+    Ok(())
 }
 
-pub fn print_backup_help() {
-    print_help_notes();
-    println!(
+pub fn print_backup_help() -> Result<(), CommandError> {
+    print_help_notes()?;
+    outputln!(
         "Use --full with variax on Linux to read all program bytes in addition to the library metadata. Variax backups change presets and attempt to switch back."
-    );
+    )?;
+    Ok(())
 }
 
-pub fn print_help_notes() {
-    println!("{CONSENT}\nPress Ctrl+C to stop and allow checked release.");
+pub fn print_help_notes() -> Result<(), CommandError> {
+    outputln!("{CONSENT}\nPress Ctrl+C to stop and allow checked release.")?;
+    Ok(())
 }
 
 const STREAM_CONSENT: &str = "Supply --yes to open the selected device for Follow or the tuner.";
 
-pub fn print_stream_help(command: WorkbenchCommand) {
-    println!(
+pub fn print_stream_help(command: WorkbenchCommand) -> Result<(), CommandError> {
+    outputln!(
         "{STREAM_CONSENT} Use --json for one JSON object per line. Press Ctrl+C to stop and allow checked release."
-    );
+    )?;
     if command == WorkbenchCommand::DeviceTuner {
-        println!(
+        outputln!(
             "The tuner starts and stops PODxt tuner mode and reads note and deviation for up to {} seconds.",
             line6_devices::family::podxt::TUNER_MAX.as_secs()
-        );
+        )?;
     }
+    Ok(())
 }
 
 pub fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), CommandError> {
@@ -903,6 +911,7 @@ pub fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), CommandEr
     if json
         && let Err(error) = &result
         && !error.reported
+        && !error.is_stdout_error()
     {
         let message = Some(error.detail.as_str());
         if matches!(
@@ -937,7 +946,7 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
     if command == W::DeviceTryCurrentTone {
         let _guard = crate::session_log::start(crate::session_log::default_data_root());
         let trace = crate::session_log::Operation::begin(crate::session_log::Endpoint::Workbench);
-        println!("{}", try_tone::run(args, &trace)?);
+        outputln!("{}", try_tone::run(args, &trace)?)?;
         return Ok(());
     }
 
@@ -972,7 +981,6 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
             any(target_os = "linux", target_os = "macos")
         ))]
         {
-            use std::io::{Write, stdout};
             let mut terminal = None;
             let result = workflow::stream::run(
                 &request,
@@ -980,14 +988,12 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
                 system_inventory,
                 &native::Native,
                 |unit, event| {
-                    let mut output = stdout().lock();
-                    writeln!(
-                        output,
-                        "{}",
-                        event.render(unit, request.json, request.analog)?
-                    )
-                    .and_then(|()| output.flush())
-                    .map_err(|error| error.to_string())?;
+                    event.write(
+                        unit,
+                        request.json,
+                        request.analog,
+                        &mut std::io::stdout().lock(),
+                    )?;
                     if let Some(detail) = event.error() {
                         terminal = Some(CommandError::new(event.status(), detail).reported());
                     }
@@ -996,8 +1002,7 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
             );
             return match (terminal, result) {
                 (Some(outcome), _) => Err(outcome),
-                (_, Err(error)) if !request.yes => Err(CommandError::refused(error)),
-                (_, result) => result.map_err(admission_error),
+                (_, result) => result,
             };
         }
         #[cfg(not(all(
@@ -1075,8 +1080,7 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
 }
 
 fn output(report: Report, json: bool) -> Result<(), CommandError> {
-    use std::io::{Write as _, stdout};
-    writeln!(stdout().lock(), "{}", report.render(json)?).map_err(|error| error.to_string())?;
+    outputln!("{}", report.render(json)?)?;
     let status = report.status();
     match report.error {
         Some(mut error) => {

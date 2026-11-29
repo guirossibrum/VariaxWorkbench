@@ -16,6 +16,7 @@ use variax_workbench::{
         stored_shifts, transpose_shifts, validate_name,
     },
 };
+use variax_workbench::{output, outputln};
 
 pub(super) fn run(command: W, args: &[OsString]) -> Result<(), CommandError> {
     let usage = || {
@@ -27,7 +28,7 @@ pub(super) fn run(command: W, args: &[OsString]) -> Result<(), CommandError> {
     match (command, args) {
         (W::VariaxModels, []) => {
             for model in load_catalog() {
-                println!("{}\t{:08x}\t{}", model.kind, model.id, model.name);
+                outputln!("{}\t{:08x}\t{}", model.kind, model.id, model.name)?;
             }
             Ok(())
         }
@@ -54,8 +55,8 @@ pub(super) fn run(command: W, args: &[OsString]) -> Result<(), CommandError> {
         }
         (W::VariaxInspectBackup, [source]) => {
             let (_, backup) = open_verified_backup(Path::new(source))?;
-            print!("{}", backup.bundle().summary());
-            print_backup_scope(&backup);
+            output!("{}", backup.bundle().summary())?;
+            print_backup_scope(&backup)?;
             Ok(())
         }
         (W::VariaxImportBackup | W::VariaxConvertBackup, [source, output]) => {
@@ -66,7 +67,7 @@ pub(super) fn run(command: W, args: &[OsString]) -> Result<(), CommandError> {
             };
             let output = backup.destination(Path::new(output))?;
             save_new(&output, backup.bundle().as_bytes())?;
-            print_backup_scope(&backup);
+            print_backup_scope(&backup)?;
             Ok(())
         }
         (W::VariaxExportHtml, [input, output]) => {
@@ -78,17 +79,18 @@ pub(super) fn run(command: W, args: &[OsString]) -> Result<(), CommandError> {
     }
 }
 
-fn print_backup_scope(backup: &BackupBundle) {
-    println!(
+fn print_backup_scope(backup: &BackupBundle) -> Result<(), CommandError> {
+    outputln!(
         "Editor settings for 60 stored models. {}/12 captured bank names. Tone positions may reflect the live knob.",
         backup.captured_bank_names()
-    );
+    )?;
+    Ok(())
 }
 
-fn list_tunings(directory: Option<&Path>) -> Result<(), String> {
+fn list_tunings(directory: Option<&Path>) -> Result<(), CommandError> {
     let library = directory.map(TuningLibrary::open).transpose()?;
     for (name, shifts) in TUNINGS {
-        println!("built-in\t{name:?}\t{shifts:?}");
+        outputln!("built-in\t{name:?}\t{shifts:?}")?;
     }
     if let Some(library) = library {
         for (name, tuning) in library.presets {
@@ -97,7 +99,7 @@ fn list_tunings(directory: Option<&Path>) -> Result<(), String> {
             } else {
                 "saved"
             };
-            println!("{kind}\t{name:?}\t{:?}", tuning.shifts);
+            outputln!("{kind}\t{name:?}\t{:?}", tuning.shifts)?;
         }
     }
     Ok(())

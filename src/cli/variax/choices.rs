@@ -1,5 +1,6 @@
 use super::take_selection;
 use std::{ffi::OsString, path::Path};
+use variax_workbench::outputln;
 use variax_workbench::{
     cli_actions::WorkbenchCommand,
     cli_output::CommandError,
@@ -21,7 +22,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), CommandError> {
     match args {
         [selector] if selector == "electrical" => {
             for (value, label) in VOLUME_TAPERS {
-                println!("Taper\t{value}\t{label}");
+                outputln!("Taper\t{value}\t{label}")?;
             }
             for (group, choices) in [
                 ("Volume resistance", RESISTANCE_CHOICES.as_slice()),
@@ -29,7 +30,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), CommandError> {
                 ("Tone capacitance", CAPACITANCE_CHOICES.as_slice()),
             ] {
                 for &(value, label) in choices {
-                    println!("{group}\t{value}\t{label}");
+                    outputln!("{group}\t{value}\t{label}")?;
                 }
             }
         }
@@ -48,12 +49,12 @@ pub(super) fn run(args: &[OsString]) -> Result<(), CommandError> {
                     } else {
                         "available"
                     };
-                    println!("{index}\t{title}\t{state}");
+                    outputln!("{index}\t{title}\t{state}")?;
                 }
             } else {
                 for (bank, entry) in banks.iter().enumerate() {
                     for (slot, preset) in entry.presets().iter().enumerate() {
-                        println!("{bank}\t{slot}\t{}", placement_label(entry, slot, preset));
+                        outputln!("{bank}\t{slot}\t{}", placement_label(entry, slot, preset))?;
                     }
                 }
             }
@@ -87,11 +88,11 @@ pub(super) fn run(args: &[OsString]) -> Result<(), CommandError> {
                 );
             }
             for position in standard_positions(body.id, definitions)? {
-                println!(
+                outputln!(
                     "{}\t{}",
                     position.label.to_ascii_lowercase(),
                     position.label
-                );
+                )?;
             }
         }
         _ => return Err(usage()),

@@ -167,12 +167,18 @@ commands and flags for consent and applying drafts.
 
 | Code | Meaning |
 | --- | --- |
-| `0` | Operation completed, including a successful inventory with zero units. |
+| `0` | Operation completed, a successful inventory found zero units, or the stdout reader closed early. |
 | `1` | Operation failed, for example unreadable input, invalid file data or checked release failure. A session also returns failure when lines were rejected and the session otherwise ended cleanly. |
 | `2` | Command or argument usage error. |
 | `3` | Operation refused, including declined or missing consent, a closed switch, or an unavailable route or build. |
 | `4` | Operation incomplete, with partial or unverified results, an uncertain store, or unresolved draft work at EOF. |
 | `130` | Explicit cancellation or an active stop handled by the operation. |
+
+When a stdout write detects that a reader such as `head` or `grep -q`
+closed the pipe early, the CLI exits quietly with code `0`. This applies to
+text, JSON and JSON Lines. An active Follow, tuner or download stops and
+attempts checked release before exiting. A checked release failure is
+reported on stderr with code `1`.
 
 In text mode, use stdout for the command's results and stderr for diagnostics.
 Device reports can include errors in their stdout result. For automation,

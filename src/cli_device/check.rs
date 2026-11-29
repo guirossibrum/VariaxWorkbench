@@ -1,5 +1,7 @@
 //! Terminal front end for the same consent ladder used by Device Check.
 
+#[cfg(not(test))]
+use crate::outputln;
 use crate::{
     device_probe::{
         Consent, DEFAULT_CONSENT, ProbeBackend, ProbeMode, ProbeSession, Stage, StageStatus,
@@ -231,10 +233,12 @@ fn run_session(
         &mut io::stderr().lock(),
         stopping,
     );
-    if print_report {
+    let displayed = if print_report {
         trace.device_check(DeviceCheckIntent::CopyReport, Disposition::Applied);
-        println!("{}", session.sanitized_report());
-    }
+        outputln!("{}", session.sanitized_report())
+    } else {
+        Ok(())
+    };
     if let Some(path) = save_report {
         let saved = session.save_sanitized_report(std::path::Path::new(path));
         trace.device_check(
@@ -253,6 +257,7 @@ fn run_session(
             .into());
         }
     }
+    displayed?;
     outcome
 }
 

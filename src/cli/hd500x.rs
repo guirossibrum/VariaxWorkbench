@@ -1,4 +1,5 @@
 use variax_workbench::cli_output::CommandError;
+use variax_workbench::{output, outputln};
 pub(super) mod controls;
 mod record_transform;
 
@@ -15,8 +16,8 @@ use variax_workbench::{
 
 const SESSION: Session = Session::initial_rig();
 
-pub(super) fn print_help() {
-    println!(
+pub(super) fn print_help() -> Result<(), CommandError> {
+    outputln!(
         "
 {HD_EDITOR_OFFLINE_NOTICE}
 INPUT must be a regular H5EP, H5ES or H5EB file. Edits and choices require H5EP.
@@ -38,7 +39,8 @@ Choice TYPE is 8, 9, 10, 11, 12, 13 or 19 (decimal).
 Omit the decision to validate a choice and preview it without saving.
 Pass --apply OUTPUT to apply it and save a copy.
 Pass --discard --confirm-discard to discard the choice."
-    );
+    )?;
+    Ok(())
 }
 
 pub(super) fn run(command: W, args: &[OsString]) -> Result<(), CommandError> {
@@ -60,10 +62,10 @@ pub(super) fn run(command: W, args: &[OsString]) -> Result<(), CommandError> {
         (W::HdControls, [input, slot]) => {
             let slot = slot_arg(slot)?;
             let (library, summary) = open(Path::new(input))?;
-            print!(
+            output!(
                 "{}",
                 controls::describe(preset(&library, summary.index)?, slot)
-            );
+            )?;
             Ok(())
         }
         (W::HdExtract, [input, output, setlist, preset]) => {
@@ -110,9 +112,9 @@ pub(super) fn run(command: W, args: &[OsString]) -> Result<(), CommandError> {
                 .write(&mut library)?;
             match decision {
                 ChoiceDecision::Preview => {
-                    println!("Choice validated. Pass --apply OUTPUT to save a copy.");
+                    outputln!("Choice validated. Pass --apply OUTPUT to save a copy.")?;
                 }
-                ChoiceDecision::Discard => println!("Discarded staged choice."),
+                ChoiceDecision::Discard => outputln!("Discarded staged choice.")?,
                 ChoiceDecision::Apply(path) => save(&library, summary.index, path)?,
             }
             Ok(())
@@ -139,10 +141,10 @@ fn open(path: &Path) -> Result<(HdEditorLibrary, HdEditorFileSummary), String> {
     Ok((library, summary))
 }
 
-fn inspect(path: &Path) -> Result<(), String> {
+fn inspect(path: &Path) -> Result<(), CommandError> {
     let (library, summary) = open(path)?;
     let file = library.file(summary.index).expect("imported file");
-    print!("{}", describe(file));
+    output!("{}", describe(file))?;
     Ok(())
 }
 
@@ -185,11 +187,11 @@ fn output_path(arg: &OsStr) -> Result<&Path, String> {
     Ok(Path::new(arg))
 }
 
-fn save(library: &HdEditorLibrary, entry: usize, output: &Path) -> Result<(), String> {
+fn save(library: &HdEditorLibrary, entry: usize, output: &Path) -> Result<(), CommandError> {
     SESSION
         .save_hd_editor_copy(library, output, entry)
         .map_err(rejection)?;
-    println!("Saved HD Edit copy to {}", output.display());
+    outputln!("Saved HD Edit copy to {}", output.display())?;
     Ok(())
 }
 

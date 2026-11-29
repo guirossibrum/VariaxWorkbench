@@ -3,6 +3,7 @@ use line6_devices::family::podxt::{
     BankKind, Global, Location, RecallComparison, StoreSource, prepare_tone_store,
 };
 use std::{collections::BTreeMap, ffi::OsString, path::Path};
+use variax_workbench::outputln;
 use variax_workbench::{
     cli_actions::WorkbenchCommand as W,
     cli_output::CommandError,
@@ -43,7 +44,7 @@ pub(super) fn run(command: W, args: &[OsString]) -> Result<(), CommandError> {
     match (command, args) {
         (W::PodxtPractice, []) => {
             for sample in PracticeTone::ALL {
-                println!("{}\t{}", sample.id(), sample.label());
+                outputln!("{}\t{}", sample.id(), sample.label())?;
             }
         }
         (W::PodxtChannelActions, [directory, entry]) if directory_argument(directory) => {
@@ -54,16 +55,16 @@ pub(super) fn run(command: W, args: &[OsString]) -> Result<(), CommandError> {
                 .iter()
                 .find(|entry| entry.location == slot)
                 .ok_or("Requested slot is absent from the verified backup.")?;
-            println!("{} · {}", slot.slot_name(), entry.tone.name());
-            println!("{CHANNEL_COPY_ACTION}\tpodxt channel-open (in session)");
+            outputln!("{} · {}", slot.slot_name(), entry.tone.name())?;
+            outputln!("{CHANNEL_COPY_ACTION}\tpodxt channel-open (in session)")?;
         }
         (W::PodxtLiveDiagnostics, []) => {
             for (_, title) in diagnostic_reads() {
-                println!("{title}");
+                outputln!("{title}")?;
             }
-            println!(
+            outputln!(
                 "Inspect captured data with podxt live-diagnostics BACKUP_DIR or podxt global-settings."
-            );
+            )?;
         }
         (W::PodxtLiveDiagnostics, [directory]) if directory_argument(directory) => {
             show_tone(Path::new(directory), false)?
@@ -89,17 +90,17 @@ pub(super) fn run(command: W, args: &[OsString]) -> Result<(), CommandError> {
                 .iter()
                 .find(|entry| entry.location == slot)
                 .ok_or("Requested slot is absent from the verified backup.")?;
-            println!(
+            outputln!(
                 "{}",
                 comparison_text(
                     &format!("Captured saved slot {}", slot.slot_name()),
                     &RecallComparison::between(playing, &saved.tone),
                 )
-            );
+            )?;
         }
         (W::PodxtStoreDestinations, []) => {
             for (index, kind) in BankKind::ALL.into_iter().enumerate() {
-                println!("{}\t{}\t{}", index + 1, kind.slug(), kind.name());
+                outputln!("{}\t{}\t{}", index + 1, kind.slug(), kind.name())?;
             }
         }
         (W::PodxtStoreDestinations, [selected]) => {
@@ -110,7 +111,7 @@ pub(super) fn run(command: W, args: &[OsString]) -> Result<(), CommandError> {
                 .unwrap()
                 + 1;
             for slot in Location::all(&[kind]) {
-                println!("{index}:{}\t{}", slot.index() + 1, slot.slot_name());
+                outputln!("{index}:{}\t{}", slot.index() + 1, slot.slot_name())?;
             }
         }
         (W::PodxtStorePreview, [directory, entry, flags @ ..]) if directory_argument(directory) => {
@@ -130,7 +131,7 @@ pub(super) fn run(command: W, args: &[OsString]) -> Result<(), CommandError> {
                 }
             };
             for line in store_confirmation_lines(&prepared) {
-                println!("{line}");
+                outputln!("{line}")?;
             }
         }
         _ => {
@@ -143,14 +144,14 @@ pub(super) fn run(command: W, args: &[OsString]) -> Result<(), CommandError> {
     Ok(())
 }
 
-fn show_tone(directory: &Path, controls: bool) -> Result<(), String> {
+fn show_tone(directory: &Path, controls: bool) -> Result<(), CommandError> {
     let backup = load_complete_podxt_backup(directory)?;
     let tone = captured_playing_tone(directory, &backup)?;
-    println!("Captured current tone · {}", tone.name());
-    println!("{}", tone_summary(tone));
+    outputln!("Captured current tone · {}", tone.name())?;
+    outputln!("{}", tone_summary(tone))?;
     if controls {
         for line in tone_control_lines(tone) {
-            println!("{line}");
+            outputln!("{line}")?;
         }
     }
     Ok(())
@@ -159,7 +160,7 @@ fn show_tone(directory: &Path, controls: bool) -> Result<(), String> {
 fn show_globals(args: &[OsString]) -> Result<(), CommandError> {
     if args.is_empty() {
         for field in Global::STATUS {
-            println!("{}\t{}", field.id(), field.name());
+            outputln!("{}\t{}", field.id(), field.name())?;
         }
         return Ok(());
     }
@@ -189,7 +190,7 @@ fn show_globals(args: &[OsString]) -> Result<(), CommandError> {
     }
     for field in Global::STATUS {
         if let Some(&value) = values.get(&field.id()) {
-            println!("{}", global_line(field, value));
+            outputln!("{}", global_line(field, value))?;
         }
     }
     Ok(())

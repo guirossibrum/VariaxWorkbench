@@ -1462,7 +1462,7 @@ impl Workbench {
     }
 }
 
-const USAGE: &str = "Usage: variax-workbench-gui [FILE | --preset FILE] [--data-dir DIRECTORY] [--artwork EDITOR_IMAGE_FOLDER] [--tab body|pickups|controls] [--display auto|x11|wayland (Linux)] [--screenshot OUTPUT.png]\n       variax-workbench-gui --version | --log-default-level";
+pub(crate) const USAGE: &str = "Usage: variax-workbench-gui [FILE | --preset FILE] [--data-dir DIRECTORY] [--artwork EDITOR_IMAGE_FOLDER] [--tab body|pickups|controls] [--display auto|x11|wayland (Linux)] [--screenshot OUTPUT.png]\n       variax-workbench-gui --version | --log-default-level";
 
 fn save_screenshot(path: &Path, pixels: &[u8], width: u32, height: u32) -> Result<(), String> {
     use image::ImageEncoder;
@@ -1593,14 +1593,6 @@ pub(crate) fn run(title: &str, arguments: impl IntoIterator<Item = String>) -> e
         .into_iter()
         .filter(|arg| !cfg!(target_os = "macos") || !arg.starts_with("-psn_"))
         .collect();
-    if arguments == ["--version"] {
-        println!("{title}");
-        return Ok(());
-    }
-    if arguments.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("{USAGE}");
-        return Ok(());
-    }
     let arguments = match parse_options(arguments, &default_artwork()) {
         Ok(options) => options,
         Err(error) => {

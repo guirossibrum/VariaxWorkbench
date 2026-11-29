@@ -1,5 +1,6 @@
 use std::{ffi::OsString, io, path::Path};
 use variax_workbench::cli_output::CommandError;
+use variax_workbench::outputln;
 use variax_workbench::{
     cli_actions::WorkbenchCommand,
     session_log::{self, SelectedLogStatus, SinkState},
@@ -15,23 +16,23 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
         ))
     };
     match (command, args) {
-        (W::Version, []) => println!("{}", variax_workbench::app_title()),
-        (W::LogDefaultLevel, []) => println!("{}", session_log::DEFAULT_LEVEL.label()),
+        (W::Version, []) => outputln!("{}", variax_workbench::app_title())?,
+        (W::LogDefaultLevel, []) => outputln!("{}", session_log::DEFAULT_LEVEL.label())?,
         (W::DiagnosticsStatus, []) => {
             let folder = session_log::data_root(None)
                 .as_deref()
                 .map(session_log::log_folder);
-            println!("{}", session_log::status_message(None));
-            println!(
+            outputln!("{}", session_log::status_message(None))?;
+            outputln!(
                 "Build default level: {}",
                 session_log::DEFAULT_LEVEL.label()
-            );
-            println!(
+            )?;
+            outputln!(
                 "Log folder: {}",
                 folder
                     .as_deref()
                     .map_or("Unavailable".into(), Path::to_string_lossy),
-            );
+            )?;
         }
         (W::DiagnosticsStatus, [flag, file]) if flag == "--log" && path_arg(file) => {
             inspect(Path::new(file))?;
@@ -60,12 +61,12 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
                     .map_err(|error| format!("Could not open log folder: {error}"))?;
             }
             if command == W::LogFolder {
-                println!("{}", folder.display());
+                outputln!("{}", folder.display())?;
             } else {
                 match session_log::session_files(&folder) {
                     Ok(files) => {
                         for file in files {
-                            println!("{}", file.display());
+                            outputln!("{}", file.display())?;
                         }
                     }
                     Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -96,7 +97,7 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
                     session_log::export_error(error)
                 }
             })?;
-            println!("Session log exported to {}", output.display());
+            outputln!("Session log exported to {}", output.display())?;
         }
         _ => return Err(usage()),
     }
@@ -107,26 +108,26 @@ fn path_arg(value: &OsString) -> bool {
     !value.is_empty() && !value.as_encoded_bytes().starts_with(b"--")
 }
 
-fn inspect(path: &Path) -> Result<(), String> {
+fn inspect(path: &Path) -> Result<(), CommandError> {
     let status = session_log::inspect_selected(path)
         .map_err(|error| format!("Could not inspect session log {}: {error}", path.display()))?;
-    println!("Selected file: {}", path.display());
+    outputln!("Selected file: {}", path.display())?;
     match status {
-        SelectedLogStatus::InUse => println!("The session log is in use."),
+        SelectedLogStatus::InUse => outputln!("The session log is in use.")?,
         SelectedLogStatus::Snapshot {
             finished,
             size_limit,
         } => {
             if finished {
-                println!("{}", session_log::status_message(Some(SinkState::Closed)));
+                outputln!("{}", session_log::status_message(Some(SinkState::Closed)))?;
             } else {
-                println!("The session log has no recorded shutdown.");
+                outputln!("The session log has no recorded shutdown.")?;
             }
             if size_limit {
-                println!(
+                outputln!(
                     "{}",
                     session_log::status_message(Some(SinkState::SizeLimit))
-                );
+                )?;
             }
         }
     }

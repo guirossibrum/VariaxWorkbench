@@ -1,7 +1,5 @@
-use std::{
-    io::{self, Write},
-    path::Path,
-};
+use std::{io, path::Path};
+use variax_workbench::{output, outputln};
 
 use variax_workbench::cli_output::{CommandError, Status};
 use variax_workbench::rig_check::{
@@ -16,26 +14,28 @@ use variax_workbench::rig_check::{
     steps::RunData,
 };
 
-pub(super) fn print_practice_help() {
-    println!(
+pub(super) fn print_practice_help() -> Result<(), CommandError> {
+    outputln!(
         "\nPractice uses simulated devices. Type accept at the start notice.\n\
          Use Back from a step or result to review history. At an eligible\n\
          result, choose 'run skipped', then 'open check card' and 'run'.\n\
          Continue returns to the pending step. Stop keeps a partial report.\n\
          Declining the start notice leaves the output path untouched.\n\
          Reports can be read and copied offline."
-    );
+    )?;
+    Ok(())
 }
 
-pub(super) fn print_real_help() {
-    println!(
+pub(super) fn print_real_help() -> Result<(), CommandError> {
+    outputln!(
         "\nReal Rig Check uses the connected rig. Type accept at the start notice.\n\
          Each step requires your Run choice. Saves require every applicable earlier step\n\
          to pass and the exact typed confirmation shown in the save notice.\n\
          Type stop at a step or result to keep a partial report. In an interactive\n\
          terminal, type stop and press Enter during cancellable device activity.\n\
          To continue, use the original Real report with its checkpoint and evidence."
-    );
+    )?;
+    Ok(())
 }
 
 pub(super) fn real(source: Option<&Path>) -> Result<(), CommandError> {
@@ -46,8 +46,11 @@ pub(super) fn real(source: Option<&Path>) -> Result<(), CommandError> {
     );
     let scope = RigScope::default();
     let mut terminal = Terminal::from_real_stdin(io::stdout());
-    let run = terminal.run_checkpointed_record(&mut RealPort::new(&scope), &out, legacy, plan)?;
-    run_outcome(&run)
+    let run = terminal.run_checkpointed_record(&mut RealPort::new(&scope), &out, legacy, plan);
+    if let Some(error) = terminal.take_output_error() {
+        return Err(CommandError::stdout(error));
+    }
+    run_outcome(&run?)
 }
 
 pub(super) fn practice(out: &Path) -> Result<(), CommandError> {
@@ -67,7 +70,10 @@ pub(super) fn practice(out: &Path) -> Result<(), CommandError> {
     if run.start_notice_accepted {
         let text = report::render(&run, &Redactor::from_environment(), &utc_now());
         report::save_copy(&text, out)?;
-        println!("Saved Practice report to {}", out.display());
+        outputln!("Saved Practice report to {}", out.display())?;
+    }
+    if let Some(error) = terminal.take_output_error() {
+        return Err(CommandError::stdout(error));
     }
     run_outcome(&run)
 }
@@ -87,11 +93,11 @@ fn run_outcome(run: &rig_check::record::RunRecord) -> Result<(), CommandError> {
     Err(CommandError::new(status, run.rig_state.clone()))
 }
 
-pub(super) fn show(path: &Path) -> Result<(), String> {
+pub(super) fn show(path: &Path) -> Result<(), CommandError> {
     print_report(&resume::review_report(path)?)
 }
 
-pub(super) fn show_latest(dir: &Path) -> Result<(), String> {
+pub(super) fn show_latest(dir: &Path) -> Result<(), CommandError> {
     print_report(&resume::review_latest(dir)?)
 }
 
@@ -103,15 +109,15 @@ pub(super) fn copy(path: &Path, out: Option<&Path>) -> Result<(), CommandError> 
 
     let mut terminal = Terminal::new(io::stdin().lock(), io::stdout());
     let out = terminal.prompt_for_report_copy();
+    if let Some(error) = terminal.take_output_error() {
+        return Err(CommandError::stdout(error));
+    }
     if out.is_empty() {
         return Err(CommandError::cancelled("Report copy cancelled."));
     }
     Ok(report::save_copy(&text, Path::new(&out))?)
 }
 
-fn print_report(text: &str) -> Result<(), String> {
-    io::stdout()
-        .lock()
-        .write_all(text.as_bytes())
-        .map_err(|error| format!("Cannot display the report: {error}"))
+fn print_report(text: &str) -> Result<(), CommandError> {
+    output!("{text}")
 }

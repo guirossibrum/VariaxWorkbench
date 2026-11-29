@@ -1,4 +1,5 @@
 use super::*;
+use crate::outputln;
 use crate::{
     families::variax::diagnostics::{Command, Decision, Dialog, EditorAction},
     session_log::{Disposition, Endpoint, Operation, WidgetInput},
@@ -184,7 +185,7 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
     };
     trace.finished(report.error.is_none());
     if report.units.is_empty() && report.error.is_none() && !request.json {
-        println!("No named draft models differ from the verified backup.");
+        outputln!("No named draft models differ from the verified backup.")?;
         return Ok(());
     }
     output(report, request.json)
@@ -198,8 +199,9 @@ pub(super) struct ResultRow {
     pub output: Option<String>,
 }
 
-pub fn print_help() {
-    println!(
+pub fn print_help() -> Result<(), CommandError> {
+    outputln!(
         "{CONSENT}\nUse --slot BANK SLOT with zero-based indices (bank 0–11, slot 0–4). Repeat --slot to select several positions. Use --unit ID from 'device list' when several guitars match. Ctrl+C stops remaining work and releases the route."
-    );
+    )?;
+    Ok(())
 }

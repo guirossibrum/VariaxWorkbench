@@ -1,6 +1,8 @@
 use serde::Deserialize;
 use serde_json::json;
 use std::path::Path;
+use variax_workbench::cli_output::CommandError;
+use variax_workbench::output;
 use variax_workbench::{
     document::save_new,
     open_candidate,
@@ -23,7 +25,7 @@ enum Transfer {
     CallerToRecord { caller: Vec<u8> },
 }
 
-pub(super) fn run(input: &Path, output: Option<&Path>) -> Result<(), String> {
+pub(super) fn run(input: &Path, output: Option<&Path>) -> Result<(), CommandError> {
     let bytes = open_candidate(input, 1024 * 1024)?;
     let Request {
         mut state,
@@ -65,7 +67,7 @@ pub(super) fn run(input: &Path, output: Option<&Path>) -> Result<(), String> {
     if let Some(output) = output {
         save_new(output, data.as_bytes())?;
     } else {
-        print!("{data}");
+        output!("{data}")?;
     }
     Ok(())
 }

@@ -40,6 +40,7 @@ fn main() -> ExitCode {
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
+        Err(error) if error.is_broken_pipe() => ExitCode::SUCCESS,
         Err(error) => {
             if !error.reported {
                 eprintln!("{}", error.detail);
@@ -57,7 +58,7 @@ fn launch_gui(args: impl Iterator<Item = OsString>) -> Result<(), CommandError> 
                 .map_err(|_| CommandError::usage("GUI arguments must be valid Unicode."))
         })
         .collect::<Result<_, _>>()?;
-    launcher::launch(args).map_err(|error| error.to_string().into())
+    launcher::launch(args)
 }
 
 #[cfg(not(feature = "gui"))]

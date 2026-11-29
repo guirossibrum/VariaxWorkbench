@@ -1,4 +1,5 @@
 //! Terminal interface for a checked editor read and its progress stream.
+use crate::outputln;
 use std::{
     ffi::OsString,
     io::{self, Write},
@@ -194,15 +195,15 @@ impl<'a> Progress<'a> {
         Envelope::new(self.outcome, error, self).render()
     }
 
-    fn write(
+    pub(super) fn write(
         &self,
         family: DeviceFamily,
         json: bool,
         output: &mut impl Write,
-    ) -> Result<(), String> {
+    ) -> Result<(), CommandError> {
         let family = family_id(family);
         let result = if json {
-            let line = self.render_json().map_err(|error| error.detail)?;
+            let line = self.render_json()?;
             writeln!(output, "{line}")
         } else {
             write!(
@@ -217,7 +218,7 @@ impl<'a> Progress<'a> {
         };
         result
             .and_then(|()| output.flush())
-            .map_err(|error| format!("Cannot report editor read: {error}"))
+            .map_err(CommandError::stdout)
     }
 }
 
@@ -232,11 +233,12 @@ pub(super) fn shell(trace: &Operation, id: ShellAction, disposition: Disposition
     );
 }
 
-pub fn print_download_help() {
-    println!(
+pub fn print_download_help() -> Result<(), CommandError> {
+    outputln!(
         "{}\nProvide --output FILE for a standalone capture, or use device download within session and open-downloaded FAMILY.\nVariax library reads select presets and verify return to the original. --retry retries only preflight misses after checked release.\n--recover-driver explicitly allows Linux guitar-interface recovery before verification.\n--skip and --cancel exit before discovery. Ctrl+C cancels an active read and allows checked release.",
         WorkbenchCommand::DeviceDownload.spec().usage()
-    );
+    )?;
+    Ok(())
 }
 
 pub(super) fn standalone(args: &[OsString]) -> Result<(), CommandError> {
@@ -253,10 +255,9 @@ impl Downloads {
         args: &[String],
         root: &Operation,
         output: &mut impl Write,
-    ) -> Result<Option<Download>, String> {
+    ) -> Result<Option<Download>, CommandError> {
         let args = args.iter().map(OsString::from).collect::<Vec<_>>();
         self.execute(&args, root, output, false)
-            .map_err(|error| error.detail)
     }
 
     fn execute(
