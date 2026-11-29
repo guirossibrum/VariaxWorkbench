@@ -1526,6 +1526,7 @@ fn in_place_save_and_history_emit_typed_outcomes() {
         app.test_action(|editor: &mut VariaxEditor, services| {
             editor.save_file(&ctx, services, false)
         });
+        click_prompt(&ctx, &mut app, "keep-name");
         assert_ne!(std::fs::read(&private_path).unwrap(), original);
     });
     let (text, records) = capture.finish();

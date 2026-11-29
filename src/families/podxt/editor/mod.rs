@@ -3753,13 +3753,21 @@ impl PodxtEditor {
     ) -> Disposition {
         let outcome = if let Some(index) = index {
             log.record(Disposition::Accepted);
-            self.write_pod_copy_to(services, index, adopt)
+            if adopt {
+                self.write_pod_copy_to(services, index, true)
+            } else {
+                self.write_pod_copy(services, index)
+            }
         } else {
             self.pod_message = "Select a tone before saving a copy.".into();
             Disposition::Blocked
         };
         log.record(outcome);
         outcome
+    }
+
+    fn write_pod_copy(&mut self, services: &mut EditorServices<'_>, index: usize) -> Disposition {
+        self.write_pod_copy_to(services, index, false)
     }
 
     fn write_pod_copy_to(

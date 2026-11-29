@@ -24,10 +24,8 @@ pub fn parse_podxt_editor_draft(
     }
 
     let (tone, retagged) = PodTone::import_editor_tone(bytes)?;
-    let saved = tone.as_bytes().to_vec();
-    let library = Library {
-        tones: vec![library::StoredTone { tone, saved }],
-    };
+    let mut library = Library::default();
+    library.import_tone(tone);
     Ok((library, None, retagged))
 }
 

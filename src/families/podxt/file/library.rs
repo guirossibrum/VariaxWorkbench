@@ -32,14 +32,17 @@ impl Library {
     }
 
     pub fn import_bytes(&mut self, bytes: Vec<u8>) -> Result<usize, ToneError> {
-        let tone = PodTone::parse(bytes)?;
+        Ok(self.import_tone(PodTone::parse(bytes)?))
+    }
+
+    pub(super) fn import_tone(&mut self, tone: PodTone) -> usize {
         let saved = tone.as_bytes().to_vec();
         self.tones.push(StoredTone {
             tone,
             saved,
             applied_models: false,
         });
-        Ok(self.tones.len() - 1)
+        self.tones.len() - 1
     }
 
     pub fn len(&self) -> usize {

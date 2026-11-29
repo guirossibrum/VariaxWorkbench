@@ -782,9 +782,8 @@ fn deferred_variax_open_keeps_the_shell_operation_when_its_picker_is_discarded()
     });
     frame(&mut app, &ctx, vec![]);
     shortcut(&mut app, &ctx, egui::Key::O, egui::Modifiers::COMMAND);
-    assert!(!app.picker.is_open());
-    click_prompt(&ctx, &mut app, "discard");
     assert!(app.picker.is_open());
+    assert!(!app.has_prompt());
     app.tabs.close(tab);
     frame(&mut app, &ctx, vec![]);
     assert!(app.picker.is_open(), "the native picker keeps its slot");

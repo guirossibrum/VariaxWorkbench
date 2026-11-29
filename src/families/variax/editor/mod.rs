@@ -1581,7 +1581,6 @@ impl VariaxEditor {
         #[cfg(feature = "usb")]
         let available = available && !self.live_edit.selecting();
         self.slot_file_actions(services, ui, available);
-        self.current_patch_actions(ui, available);
         let editable = self
             .document
             .as_ref()
@@ -1794,7 +1793,12 @@ impl VariaxEditor {
         ui: &mut egui::Ui,
     ) {
         let closing = matches!(self.pending, Some(GuitarPending::Quit));
-        let save_open = !closing && self.source_path.is_some();
+        let saving_patch = matches!(self.pending, Some(GuitarPending::Open(_)))
+            || self
+                .new_file
+                .as_ref()
+                .is_some_and(|new| matches!(new.command(), Command::NewModel));
+        let save_open = saving_patch && self.source_path.is_some();
         let mut discard = false;
         let mut save = false;
         let mut cancel = false;

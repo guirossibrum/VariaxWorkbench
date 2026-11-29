@@ -547,6 +547,7 @@ fn shortcut_with_text_focus(ctx: &egui::Context, app: &mut Workbench, key: egui:
 #[test]
 fn variax_file_commands_keep_the_active_tab_and_use_save_as_destination_afterward() {
     let ctx = egui::Context::default();
+    ctx.style_mut(|style| style.animation_time = 0.0);
     let mut app = empty_shell(&ctx);
     // The fixture needs to allow in-place Save even if TMPDIR is inside
     // backups or logs, where the editor correctly refuses replacement.
@@ -575,6 +576,7 @@ fn variax_file_commands_keep_the_active_tab_and_use_save_as_destination_afterwar
     assert!(app.has_prompt());
     prompt_frame(&ctx, &mut app, vec![]);
     click_prompt(&ctx, &mut app, "save");
+    click_prompt(&ctx, &mut app, "keep-name");
     assert_eq!(
         EditorDocument::open(&first).unwrap().preset().name(),
         "Saved before open"
@@ -595,6 +597,7 @@ fn variax_file_commands_keep_the_active_tab_and_use_save_as_destination_afterwar
     assert_eq!(fs::read(&other).unwrap(), GUITAR);
     guitar_editor(&mut app, id, "Saved to copy");
     shortcut_with_text_focus(&ctx, &mut app, egui::Key::S, false);
+    click_prompt(&ctx, &mut app, "keep-name");
     assert_eq!(
         EditorDocument::open(&copy).unwrap().preset().name(),
         "Saved to copy"
@@ -691,12 +694,13 @@ fn podxt_visible_open_and_shortcut_share_the_editor_and_new_tab_is_separate() {
 }
 
 #[test]
-fn podxt_save_shortcuts_use_the_existing_copy_workflow() {
+fn podxt_save_shortcuts_keep_a_matching_source_and_adopt_save_as() {
     let ctx = egui::Context::default();
     let mut app = empty_shell(&ctx);
     let directory = tempfile::tempdir().unwrap();
-    let original = directory.path().join("Original.l6t");
     let bytes = sample_pod_tone();
+    let tone = variax_workbench::pod_preset::PodTone::parse(bytes.clone()).unwrap();
+    let original = directory.path().join(format!("{}.l6t", tone.name()));
     fs::write(&original, &bytes).unwrap();
     app.dialogs = Box::new(FakeDialogs {
         open: [Some(original.clone())].into(),
@@ -705,19 +709,19 @@ fn podxt_save_shortcuts_use_the_existing_copy_workflow() {
     app.open_file_dialog();
 
     let copy = directory.path().join("Copy.l6t");
-    let shifted = directory.path().join("Shifted.l6t");
     app.dialogs = Box::new(FakeDialogs {
-        pod_save: [Some(copy.clone()), Some(shifted.clone())].into(),
+        pod_save: [Some(copy.clone())].into(),
         ..Default::default()
     });
     shortcut_with_text_focus(&ctx, &mut app, egui::Key::S, false);
+    assert!(!copy.exists());
     shortcut_with_text_focus(&ctx, &mut app, egui::Key::S, true);
-    for path in [&original, &copy, &shifted] {
+    for path in [&original, &copy] {
         assert_eq!(fs::read(path).unwrap(), bytes);
     }
     assert_eq!(
         app.tabs.entries[0].editor.source_path(),
-        Some(original.as_path())
+        Some(copy.as_path())
     );
 }
 

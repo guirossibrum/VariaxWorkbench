@@ -297,6 +297,7 @@ fn shell_open_keeps_a_dirty_podxt_document_when_the_prompt_is_cancelled() {
 #[test]
 fn named_podxt_ask_save_retains_a_draft_after_collision_and_keeps_the_source_on_rename() {
     let ctx = egui::Context::default();
+    ctx.style_mut(|style| style.animation_time = 0.0);
     let mut app = startup_app(&ctx, None);
     app.new_tab(&super::super::super::FAMILY);
     app.podxt_mut().table_view_in_test = true;
@@ -316,7 +317,9 @@ fn named_podxt_ask_save_retains_a_draft_after_collision_and_keeps_the_source_on_
     app.podxt_mut().pod_name = "Edited File".into();
     assert_eq!(app.podxt_mut().apply_pod_name(), Disposition::Applied);
     click_text(&ctx, &mut app, "Open…");
+    stage_frame(&ctx, &mut app);
     click_text(&ctx, &mut app, "Yes");
+    stage_frame(&ctx, &mut app);
     click_text(&ctx, &mut app, "Rename");
     assert!(app.podxt().stage_has_pending_document());
     assert!(app.podxt().dirty());
@@ -324,7 +327,9 @@ fn named_podxt_ask_save_retains_a_draft_after_collision_and_keeps_the_source_on_
     assert_eq!(std::fs::read(&named).unwrap(), b"existing destination");
 
     std::fs::remove_file(&named).unwrap();
+    stage_frame(&ctx, &mut app);
     click_text(&ctx, &mut app, "Yes");
+    stage_frame(&ctx, &mut app);
     click_text(&ctx, &mut app, "Rename");
     assert!(!app.podxt().stage_has_pending_document());
     assert_eq!(app.podxt().source_path(), Some(next.as_path()));
