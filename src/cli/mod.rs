@@ -105,7 +105,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 W::RecordingSession => recording::print_help(),
                 _ if spec.section == Section::Hd500x => hd500x::print_help(),
                 W::DeviceRecall => variax_workbench::cli_device::print_recall_help(),
-                W::DeviceStatus | W::DeviceReadCurrent => {
+                W::DeviceStatus | W::DeviceReadCurrent | W::DeviceBackup => {
                     variax_workbench::cli_device::print_help_notes();
                 }
                 W::RigCheckRun | W::RigCheckContinue => rig_check::print_real_help(),
@@ -175,9 +175,14 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 | W::PodxtBackupExtract,
                 _,
             ) => podxt::run(command, values),
-            (W::DeviceList | W::DeviceStatus | W::DeviceReadCurrent | W::DeviceRecall, _) => {
-                variax_workbench::cli_device::run(command, values)
-            }
+            (
+                W::DeviceList
+                | W::DeviceStatus
+                | W::DeviceReadCurrent
+                | W::DeviceBackup
+                | W::DeviceRecall,
+                _,
+            ) => variax_workbench::cli_device::run(command, values),
             (W::DeviceCapabilities, []) => print_device_capabilities(None),
             (W::DeviceCapabilities, [family]) => print_device_capabilities(Some(
                 family.to_str().ok_or("family must be valid Unicode")?,

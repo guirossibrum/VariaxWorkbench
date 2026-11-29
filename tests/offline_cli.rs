@@ -382,8 +382,12 @@ fn offline_capability_help_shows_shared_profiles_without_selecting_a_device() {
     assert!(help.contains("device list [--json]"));
     assert!(help.contains("device status [FAMILY] [--unit ID] [--json] [--yes]"));
     let read_help = success(cli(["device", "read-current", "--help"]));
-    assert!(read_help.contains("device read-current variax [--unit ID]"));
+    assert!(read_help.contains("device read-current variax|podxt [--unit ID]"));
     assert!(read_help.contains("declined by default"));
+    let backup_help = success(cli(["device", "backup", "--help"]));
+    assert!(backup_help.contains("device backup variax|podxt --output DIRECTORY"));
+    assert!(backup_help.contains("Variax changes presets while reading"));
+    assert!(backup_help.contains("declined by default"));
 
     let recall_help = success(cli(["device", "recall", "--help"]));
     assert!(recall_help.contains("device recall podxt CHANNEL"));
@@ -451,6 +455,10 @@ fn coverage_lists_gui_controls_and_capabilities() {
         "Rig Check 0.1 Computer and operating system (Practice) | Implemented · `rig-check practice`",
         "Rig Check 0.1 Computer and operating system (Real) | Implemented · `rig-check run`",
         "`VariaxCommand::WriteToDevice` | Pending",
+        "`Device Check · PODxt Live current tone` | Implemented · `device read-current`",
+        "`DeviceCheckAuxAction::VariaxBackup` | Implemented · `device backup`",
+        "`DeviceCheckAuxAction::PodxtBackup` | Implemented · `device backup`",
+        "`DeviceCheckAuxAction::VariaxFullBackup` | Pending",
         "`hd500x/EditPodPreset` · POD HD500X | Implemented · `hd500x edit`",
         "PODxt control/",
     ] {

@@ -423,6 +423,9 @@ variax-workbench device list --json
 variax-workbench device status podxt --unit podxt:8-2.1 --json --yes
 variax-workbench device status variax --json --yes
 variax-workbench device read-current variax --json --yes
+variax-workbench device read-current podxt --json --yes
+variax-workbench device backup variax --output BACKUP_ROOT --json --yes
+variax-workbench device backup podxt --output BACKUP_ROOT --json --yes
 ```
 
 - `list` uses OS metadata. A PODxt Live row reports USB presence. Its Variax
@@ -444,9 +447,29 @@ variax-workbench device read-current variax --json --yes
 - Passive discovery is available on Linux, with active Linux and macOS paths
   in USB builds. The owner runs the first physical check.
 
-The combined Device Check settings step, PODxt current tone, complete Variax
-program and library reads, backups, and editor-specific device reads stay
-pending on #349 until their follow-up children are filed.
+[#355](https://github.com/guirossibrum/VariaxWorkbench/issues/355) adds the
+PODxt Live current tone and the two Device Check library backups.
+
+- `read-current podxt` verifies PODxt Live firmware 3.01 and reads the
+  168-byte current tone. JSON includes the name, Device Check summary and
+  128 raw control values in MIDI controller order.
+- The backup output is a parent directory. Each capture creates a new dated
+  folder with the Device Check files and SHA-256 manifest. An existing capture
+  is preserved. A stopped sweep keeps the data it captured in an
+  `-INCOMPLETE` folder and reports a partial result with a nonzero exit.
+- `backup variax` is available on Linux. It switches through 60 presets,
+  reads their metadata and 12 bank names, and attempts to reselect the
+  original preset. A silent identity request receives one retry on that
+  connection and one fresh connection after checked release if still quiet.
+  The result includes the switch-back outcome.
+- `backup podxt` reads 299 stored tones and setups by address. It also
+  queries installed packs and reads the current tone before and after the
+  sweep. Both backup commands require `--yes` and an explicit output folder.
+  Ctrl+C stops the sweep at a read boundary and allows checked cleanup.
+
+The combined Device Check settings and change-check steps, full-byte Variax
+program backup, and editor-specific device reads remain follow-ups on
+[#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316).
 
 ### Live edits
 

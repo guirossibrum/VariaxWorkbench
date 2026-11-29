@@ -58,7 +58,16 @@ pub(super) fn observe_optional_reply<L: Link, T>(
 pub(super) fn identify_podxt<L: Link>(
     session: &mut Session<L>,
 ) -> Result<(Vec<u8>, Identity), String> {
-    let (reply, identity) = request_identity(session)?;
+    identify_podxt_checked(session, || Ok(()), |_| Ok(()))
+}
+
+pub(super) fn identify_podxt_checked<L: Link>(
+    session: &mut Session<L>,
+    check_stop: impl Fn() -> Result<(), String>,
+    check_identity: impl FnOnce(&Identity) -> Result<(), String>,
+) -> Result<(Vec<u8>, Identity), String> {
+    let (reply, identity) = request_identity_checked(session, check_stop)?;
+    check_identity(&identity)?;
     if !identity.is_line6() || identity.family != IDENTITY_FAMILY {
         return Err("The reply is not a PODxt-family identity. Nothing else was sent.".into());
     }
@@ -101,13 +110,21 @@ pub fn check_live_identity(identity: &Identity) -> Result<(), String> {
 }
 
 fn request_identity<L: Link>(session: &mut Session<L>) -> Result<(Vec<u8>, Identity), String> {
-    let answer = exchange_identity(
-        session,
-        || Ok(()),
-        |session, retry| {
-            session.wait_for(WINDOW, |message| Identity::parse(message).is_some(), retry)
-        },
-    )?;
+    request_identity_checked(session, || Ok(()))
+}
+
+fn request_identity_checked<L: Link>(
+    session: &mut Session<L>,
+    check: impl Fn() -> Result<(), String>,
+) -> Result<(Vec<u8>, Identity), String> {
+    let answer = exchange_identity(session, &check, |session, retry| {
+        session.wait_for_checked(
+            WINDOW,
+            |message| Identity::parse(message).is_some(),
+            retry,
+            &check,
+        )
+    })?;
     let Wait::Found(reply) = answer else {
         return Err("No identity reply from the PODxt. Nothing else was sent.".into());
     };
@@ -509,8 +526,17 @@ fn wait_for_stored<L: Link>(
 }
 
 pub(super) fn read_edit_buffer<L: Link>(session: &mut Session<L>) -> Result<EditBuffer, String> {
-    request_tone(None, |request, window| wait_tone(session, request, window))?
-        .ok_or_else(|| "No 168-byte edit-buffer dump arrived.".into())
+    read_edit_buffer_checked(session, || Ok(()))
+}
+
+pub(super) fn read_edit_buffer_checked<L: Link>(
+    session: &mut Session<L>,
+    check: impl Fn() -> Result<(), String>,
+) -> Result<EditBuffer, String> {
+    request_tone(None, |request, window| {
+        wait_tone_checked(session, request, window, check)
+    })?
+    .ok_or_else(|| "No 168-byte edit-buffer dump arrived.".into())
 }
 
 /// Read the same tone frames through a blocking session or an editor
@@ -527,11 +553,13 @@ pub(super) fn request_tone(
         .transpose()
 }
 
-pub(super) fn wait_tone<L: Link>(
+pub(super) fn wait_tone_checked<L: Link>(
     session: &mut Session<L>,
     request: PodxtRequest,
     window: Duration,
+    check: impl Fn() -> Result<(), String>,
 ) -> Result<Option<Vec<u8>>, String> {
+    check()?;
     let read = if matches!(request, PodxtRequest::Stored(_)) {
         Read::StoredTone
     } else {
@@ -539,7 +567,7 @@ pub(super) fn wait_tone<L: Link>(
     };
     observe_attempt(session, read, 1, 1);
     session.send(request)?;
-    match session.wait_for(window, is_edit_buffer, false)? {
+    match session.wait_for_checked(window, is_edit_buffer, false, check)? {
         Wait::Found(reply) => Ok(Some(reply)),
         _ => Ok(None),
     }

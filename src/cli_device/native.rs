@@ -43,6 +43,10 @@ impl Backend for Native {
         STOP.load(Ordering::Relaxed)
     }
 
+    fn before_variax_reopen(&self) {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+
     #[cfg(target_os = "linux")]
     fn verify_guitar(
         &self,

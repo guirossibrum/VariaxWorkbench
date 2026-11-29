@@ -25,6 +25,7 @@ enum Action {
     Status,
     ReadCurrent,
     Recall(line6_devices::family::podxt::Location),
+    Backup,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -35,6 +36,7 @@ struct Request {
     json: bool,
     yes: bool,
     confirm: bool,
+    output: Option<std::path::PathBuf>,
 }
 
 fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String> {
@@ -54,6 +56,7 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
             W::DeviceList => Action::List,
             W::DeviceStatus => Action::Status,
             W::DeviceReadCurrent => Action::ReadCurrent,
+            W::DeviceBackup => Action::Backup,
             _ => return Err(usage()),
         };
         (action, args)
@@ -65,6 +68,7 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
         json: false,
         yes: false,
         confirm: false,
+        output: None,
     };
     let mut args = args.iter().map(|arg| {
         arg.to_str()
@@ -77,6 +81,14 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
             }
             "--json" if !request.json => request.json = true,
             "--yes" if action != Action::List && !request.yes => request.yes = true,
+            "--output" if action == Action::Backup && request.output.is_none() => {
+                let root = args
+                    .next()
+                    .transpose()?
+                    .filter(|root| !root.is_empty() && !root.starts_with('-'))
+                    .ok_or_else(usage)?;
+                request.output = Some(root.into());
+            }
             "--unit" if action != Action::List && request.unit.is_none() => {
                 let id = args
                     .next()
@@ -98,7 +110,13 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
             _ => return Err(usage()),
         }
     }
-    if action == Action::ReadCurrent && request.family != Some(DeviceFamily::VariaxWorkbench) {
+    if matches!(action, Action::ReadCurrent | Action::Backup)
+        && !matches!(
+            request.family,
+            Some(DeviceFamily::VariaxWorkbench | DeviceFamily::PodXt)
+        )
+        || action == Action::Backup && request.output.is_none()
+    {
         return Err(usage());
     }
     Ok(request)
@@ -156,6 +174,10 @@ struct UnitReport {
     settings: Option<Settings>,
     #[serde(skip_serializing_if = "Option::is_none")]
     recall: Option<Recall>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tone: Option<ToneReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    backup: Option<BackupReport>,
 }
 
 #[derive(Debug, Serialize)]
@@ -170,6 +192,20 @@ struct Settings {
     scope: &'static str,
     name: String,
     parameters: std::collections::BTreeMap<&'static str, serde_json::Value>,
+}
+
+#[derive(Debug, Serialize)]
+struct ToneReport {
+    name: String,
+    summary: Vec<String>,
+    controller_values: Vec<u8>,
+}
+
+#[derive(Debug, Serialize)]
+struct BackupReport {
+    path: std::path::PathBuf,
+    complete: bool,
+    captured_entries: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -222,6 +258,19 @@ impl Report {
                     recall.linked_variax
                 )
                 .unwrap();
+            }
+            if let Some(tone) = &unit.tone {
+                for line in &tone.summary {
+                    writeln!(output, "  {line}").unwrap();
+                }
+            }
+            if let Some(backup) = &unit.backup {
+                let status = if backup.complete {
+                    "Complete"
+                } else {
+                    "Partial"
+                };
+                writeln!(output, "  {status} backup: {}", backup.path.display()).unwrap();
             }
             if let Some(settings) = &unit.settings {
                 writeln!(output, "  {}: {:?}", settings.scope, settings.name).unwrap();
@@ -290,6 +339,8 @@ impl Bridge {
             detail: self.detail.clone(),
             settings: None,
             recall: None,
+            tone: None,
+            backup: None,
         }
     }
 }

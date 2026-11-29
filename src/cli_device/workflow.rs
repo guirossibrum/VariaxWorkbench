@@ -6,8 +6,8 @@ use crate::{
     firmware_notice::FirmwareNotice,
     hardware_gates::{Gate, is_locked, run_if_unlocked},
     session_log::{
-        ConnectionOutcome as Outcome, ConnectionRoute, ConnectionStage, DeviceCheckIntent,
-        Disposition, Endpoint, Operation as Trace,
+        ConnectionOutcome as Outcome, ConnectionRoute, ConnectionStage, DeviceCheckAuxAction,
+        DeviceCheckAuxEvent, DeviceCheckIntent, Disposition, Endpoint, Operation as Trace,
     },
 };
 use line6_devices::{
@@ -16,6 +16,9 @@ use line6_devices::{
     identity::Identity,
     session::{Link, Quiet, Session},
 };
+
+#[cfg(feature = "usb")]
+mod backup;
 
 #[derive(Debug)]
 pub(super) struct Failure {
@@ -70,6 +73,8 @@ pub(super) trait Backend {
     type Lease;
     fn begin(&self) -> Result<Self::Lease, Failure>;
     fn stopping(&self) -> bool;
+    #[cfg(feature = "usb")]
+    fn before_variax_reopen(&self) {}
     fn with_link<T>(
         &self,
         lease: &Self::Lease,
@@ -223,15 +228,25 @@ fn admitted(
     action: Action,
     run: impl FnOnce() -> Result<Report, String>,
 ) -> Result<Report, String> {
-    run_if_unlocked(Gate::OsDiscovery, || {
-        run_if_unlocked(Gate::IdentityRequest, || {
-            run_if_unlocked(Gate::DeviceCheckCurrentSettingsRead, || {
-                if action == Action::ReadCurrent {
-                    run_if_unlocked(Gate::CurrentSettingsRead, run)
-                } else {
-                    run()
-                }
-            })
+    admitted_checked(action, |_| Ok(()), run)
+}
+
+fn admitted_checked(
+    action: Action,
+    check: impl Fn(Gate) -> Result<(), String>,
+    run: impl FnOnce() -> Result<Report, String>,
+) -> Result<Report, String> {
+    let gate = |gate| check(gate).map(|()| gate);
+    run_if_unlocked(gate(Gate::OsDiscovery)?, || {
+        run_if_unlocked(gate(Gate::IdentityRequest)?, || {
+            run_if_unlocked(
+                gate(Gate::DeviceCheckCurrentSettingsRead)?,
+                || match action {
+                    Action::ReadCurrent => run_if_unlocked(gate(Gate::CurrentSettingsRead)?, run),
+                    Action::Backup => run_if_unlocked(gate(Gate::DeviceCheckBackup)?, run),
+                    _ => run(),
+                },
+            )
         })
     })
 }
@@ -245,31 +260,51 @@ pub(super) fn run<B: Backend>(
     if let Action::Recall(target) = request.action {
         return recall::run(request, target, trace, inventory, backend);
     }
-    let stage = if request.action == Action::ReadCurrent {
-        crate::device_probe::Stage::SettingsRead
+    let choice = if request.yes {
+        crate::device_probe::Consent::Yes
     } else {
-        crate::device_probe::Stage::Identification
+        crate::device_probe::DEFAULT_CONSENT
     };
     let disposition = if request.yes {
         Disposition::Accepted
     } else {
         Disposition::Blocked
     };
-    trace.device_check(
-        DeviceCheckIntent::Consent {
-            stage,
-            choice: if request.yes {
-                crate::device_probe::Consent::Yes
-            } else {
-                crate::device_probe::DEFAULT_CONSENT
-            },
-        },
-        disposition,
-    );
+    let aux = (request.action == Action::Backup).then(|| {
+        if request.family == Some(DeviceFamily::PodXt) {
+            DeviceCheckAuxAction::PodxtBackup
+        } else {
+            DeviceCheckAuxAction::VariaxBackup
+        }
+    });
+    let record_backup = |event, disposition| {
+        if let Some(action) = aux {
+            trace.device_check_aux(action, event, disposition);
+        }
+    };
+    if aux.is_some() {
+        record_backup(DeviceCheckAuxEvent::Consent { choice }, disposition);
+    } else {
+        let stage = if request.action == Action::ReadCurrent {
+            crate::device_probe::Stage::SettingsRead
+        } else {
+            crate::device_probe::Stage::Identification
+        };
+        trace.device_check(DeviceCheckIntent::Consent { stage, choice }, disposition);
+    }
     if !request.yes {
         return Report::failed(CONSENT);
     }
-    admitted(request.action, || {
+    let worker_started = std::cell::Cell::new(false);
+    let report = admitted(request.action, || {
+        #[cfg(feature = "usb")]
+        if request.action == Action::Backup && !backup::offered(request.family) {
+            return Err("Device Check does not offer that backup on this platform.".into());
+        }
+        #[cfg(not(feature = "usb"))]
+        if request.action == Action::Backup {
+            return Err("The library backup requires the USB feature.".into());
+        }
         let bridges = discover(trace, inventory)?;
         let candidates = list(&bridges).units;
         let selected = select(request, &candidates)?;
@@ -333,6 +368,77 @@ pub(super) fn run<B: Backend>(
                         });
                     }
                 }
+                #[cfg(feature = "usb")]
+                if let Some(root) = &request.output {
+                    worker_started.set(true);
+                    record_backup(DeviceCheckAuxEvent::WorkerStarted, Disposition::Accepted);
+                    let result = backup::run(
+                        backend, &lease, location, selection, &operation, root, &mut row,
+                    );
+                    if backend.stopping() {
+                        record_backup(DeviceCheckAuxEvent::StopRequested, Disposition::Accepted);
+                    }
+                    record_backup(
+                        DeviceCheckAuxEvent::WorkerCompleted,
+                        match &result {
+                            Ok(()) => Disposition::Applied,
+                            Err(error) if error.state == State::Cancelled => Disposition::Cancelled,
+                            Err(_) => Disposition::Failed,
+                        },
+                    );
+                    return result;
+                }
+                #[cfg(feature = "usb")]
+                if is_pod && request.action == Action::ReadCurrent {
+                    let mut identity_failure = None;
+                    let (identity, tone) =
+                        backend.with_link(&lease, location, selection, &operation, |link| {
+                            let result = crate::live_families::read_podxt_current(
+                                link,
+                                || {
+                                    if stopping() {
+                                        Err(Failure::cancelled().detail)
+                                    } else {
+                                        Ok(())
+                                    }
+                                },
+                                |identity| {
+                                    check_identity(
+                                        identity,
+                                        Family::Podxt,
+                                        &stopping,
+                                        &mut identity_failure,
+                                    )
+                                },
+                            );
+                            if stopping() {
+                                return Err(Failure::cancelled());
+                            }
+                            let tone = result.map_err(|error| {
+                                identity_failure.take().unwrap_or_else(|| incomplete(error))
+                            })?;
+                            Ok((
+                                Evidence::from_identity(&tone.identity, Family::Podxt),
+                                tone.tone,
+                            ))
+                        })?;
+                    if stopping() {
+                        return Err(Failure::cancelled());
+                    }
+                    publish_identity(&mut row, identity, None)?;
+                    row.tone = Some(ToneReport {
+                        name: tone.name(),
+                        summary: tone.describe(),
+                        controller_values: (0..=127).map(|cc| tone.cc(cc)).collect(),
+                    });
+                    return Ok(());
+                }
+                #[cfg(not(feature = "usb"))]
+                if is_pod && request.action == Action::ReadCurrent {
+                    return Err(Failure::refused(
+                        "The current tone read requires the USB feature.",
+                    ));
+                }
                 let (identity, settings) = if request.action == Action::ReadCurrent {
                     let identified = backend.verify_guitar(&lease, location, &operation)?;
                     publish_identity(&mut row, identified, None)?;
@@ -359,17 +465,30 @@ pub(super) fn run<B: Backend>(
                 Ok(()) => {
                     row.state = State::Verified;
                     row.operations.push("device status");
-                    if !is_pod && cfg!(feature = "usb") && !is_locked(Gate::CurrentSettingsRead) {
-                        row.operations.push("device read-current variax");
+                    if cfg!(feature = "usb") && !is_locked(Gate::CurrentSettingsRead) {
+                        row.operations.push(if is_pod {
+                            "device read-current podxt"
+                        } else {
+                            "device read-current variax"
+                        });
                     }
-                    row.detail = None;
+                    #[cfg(feature = "usb")]
+                    if backup::offered(Some(selection_family(is_pod))) {
+                        row.operations.push(if is_pod {
+                            "device backup podxt"
+                        } else {
+                            "device backup variax"
+                        });
+                    }
+                    if row.backup.is_none() {
+                        row.detail = None;
+                    }
                     Outcome::Verified
                 }
                 Err(failure) => {
                     row.state = failure.state;
                     row.detail = Some(failure.detail);
-                    error =
-                        Some("Device verification or read stopped. See the unit result.".into());
+                    error = Some("Device command stopped. See the unit result.".into());
                     match failure.state {
                         State::Unverified => Outcome::Unverified,
                         State::Cancelled => Outcome::Cancelled,
@@ -392,7 +511,41 @@ pub(super) fn run<B: Backend>(
         }
         Ok(Report { units, error })
     })
-    .unwrap_or_else(Report::failed)
+    .unwrap_or_else(Report::failed);
+    if report.error.is_some() && !worker_started.get() {
+        record_backup(DeviceCheckAuxEvent::WorkerAdmission, Disposition::Blocked);
+    }
+    report
+}
+
+#[cfg(feature = "usb")]
+fn selection_family(is_pod: bool) -> DeviceFamily {
+    if is_pod {
+        DeviceFamily::PodXt
+    } else {
+        DeviceFamily::VariaxWorkbench
+    }
+}
+
+#[cfg(feature = "usb")]
+fn check_identity(
+    identity: &Identity,
+    family: Family,
+    stopping: &dyn Fn() -> bool,
+    failure: &mut Option<Failure>,
+) -> Result<(), String> {
+    if stopping() {
+        return Err(Failure::cancelled().detail);
+    }
+    if let Some(notice) = Evidence::from_identity(identity, family).notice {
+        let detail = notice.message();
+        *failure = Some(Failure {
+            state: State::Unverified,
+            detail: detail.clone(),
+        });
+        return Err(detail);
+    }
+    Ok(())
 }
 
 fn publish_identity(

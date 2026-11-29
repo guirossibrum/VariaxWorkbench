@@ -2,38 +2,22 @@
 
 #[cfg(any(
     feature = "gui",
-    all(
-        not(test),
-        feature = "usb",
-        any(target_os = "linux", target_os = "macos")
-    )
+    all(feature = "usb", any(test, target_os = "linux", target_os = "macos"))
 ))]
 use line6_devices::backup::{podxt_entry_name, verified_manifest_entries};
 #[cfg(any(
     feature = "gui",
-    all(
-        not(test),
-        feature = "usb",
-        any(target_os = "linux", target_os = "macos")
-    )
+    all(feature = "usb", any(test, target_os = "linux", target_os = "macos"))
 ))]
 use line6_devices::family::podxt::{BankKind, IDENTITY_FAMILY, Location, PODXT_LIVE_MEMBER};
 #[cfg(any(
     feature = "gui",
-    all(
-        not(test),
-        feature = "usb",
-        any(target_os = "linux", target_os = "macos")
-    )
+    all(feature = "usb", any(test, target_os = "linux", target_os = "macos"))
 ))]
 use line6_devices::identity::Identity;
 #[cfg(any(
     feature = "gui",
-    all(
-        not(test),
-        feature = "usb",
-        any(target_os = "linux", target_os = "macos")
-    )
+    all(feature = "usb", any(test, target_os = "linux", target_os = "macos"))
 ))]
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -70,7 +54,7 @@ impl CompletedPodxtBackup {
             feature = "usb",
             any(target_os = "linux", target_os = "macos")
         ),
-        all(feature = "gui", test)
+        all(test, any(feature = "gui", feature = "usb"))
     ))]
     pub(crate) fn verify(
         folder: PathBuf,
@@ -104,11 +88,7 @@ impl CompletedPodxtBackup {
 
 #[cfg(any(
     feature = "gui",
-    all(
-        not(test),
-        feature = "usb",
-        any(target_os = "linux", target_os = "macos")
-    )
+    all(feature = "usb", any(test, target_os = "linux", target_os = "macos"))
 ))]
 fn verify_complete_manifest(folder: &Path) -> Result<(Vec<String>, Identity), String> {
     if folder
