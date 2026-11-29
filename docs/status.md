@@ -10,6 +10,8 @@ Detailed evidence and limitations: [body interpolation](body-definitions.md),
 
 ## Verified and passing
 
+- [x] [#421](https://github.com/guirossibrum/VariaxWorkbench/issues/421) publishes a complete startup Variax library with zero, one or several starting-name matches. Fake transports cover the last matching preset or program 55, admitted working-buffer and post-refresh playback, and publication with a separate, logged playback warning. Owner verification with an edited buffer is pending.
+
 - [x] [#414](https://github.com/guirossibrum/VariaxWorkbench/issues/414) dims PODxt targeted Get and Save Amp Setup at the menu with their #395 admission reasons, dims Paste Swap Buffer when empty, and labels Send and Save FX Setup as Tone Locker staging. PODxt Practice was removed from the editor and CLI by the owner decision. Synthetic tones and collections remain test fixtures. Two headless editor tests cover the hover reasons, local Tone Locker staging and empty Swap Buffer. Offline CLI checks reject the removed commands.
 - [x] [#418](https://github.com/guirossibrum/VariaxWorkbench/issues/418) holds the Linux and macOS editor connections for ordinary PODxt and Variax live actions. Fake transport tests exercise interleaved changes and selections, one identity exchange per connection, checked release and re-arm. Native device timing and macOS hardware acceptance await the owner. [Transport parity decision](original-parity-audit.md#approved-deviations-from-the-originals).
 

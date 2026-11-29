@@ -469,13 +469,55 @@ pub fn refresh_on<L: Link>(
             )));
         }
     }
+    let identified = identify_for_refresh(session, &cancelled)?;
+    let read = variax::sweep_identified_library(
+        session,
+        identified,
+        cancelled,
+        |stored| progress(stored.preset),
+        None,
+        None,
+    )
+    .map_err(|error| RefreshError::Preparation {
+        message: error.message,
+        cleanup_failed: error.cleanup_failed,
+    })?;
+    if let Some(reason) = read.stopped {
+        return Err(RefreshError::Incomplete {
+            reason,
+            restore: read.restore,
+            release_error: read.release_error,
+        });
+    }
+    Ok(RefreshedLibrary {
+        identified: read.identified,
+        library: LoadedVariax {
+            original: Some(read.original),
+            presets: read
+                .presets
+                .into_iter()
+                .map(|stored| (stored.preset, stored.metadata))
+                .collect(),
+            bank_names: read.bank_names,
+        },
+        restore: read.restore,
+        release_error: read.release_error,
+    })
+}
+
+/// Verify the guitar before an editor download while retaining typed identity
+/// misses for the connection scheduler.
+pub fn identify_for_refresh<L: Link>(
+    session: &mut Session<L>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<variax::Identified, RefreshError> {
     let event = Trace::Preflight.event().reply(Reply::Identity);
     event.record(session, Outcome::Started);
     let identified = match variax::identify_exchange(
         session,
         Some(variax::procedures::IDENTITY_RETRY_DELAY),
         true,
-        Some(&cancelled),
+        Some(cancelled),
     ) {
         Ok(Some(identified)) => identified,
         Ok(None) => {
@@ -512,39 +554,7 @@ pub fn refresh_on<L: Link>(
             Reason::UnsupportedIdentity,
         )
         .map_err(|error| RefreshError::Read(format!("Guitar sync identity: {error}")))?;
-    let read = variax::sweep_identified_library(
-        session,
-        identified,
-        cancelled,
-        |stored| progress(stored.preset),
-        None,
-        None,
-    )
-    .map_err(|error| RefreshError::Preparation {
-        message: error.message,
-        cleanup_failed: error.cleanup_failed,
-    })?;
-    if let Some(reason) = read.stopped {
-        return Err(RefreshError::Incomplete {
-            reason,
-            restore: read.restore,
-            release_error: read.release_error,
-        });
-    }
-    Ok(RefreshedLibrary {
-        identified: read.identified,
-        library: LoadedVariax {
-            original: Some(read.original),
-            presets: read
-                .presets
-                .into_iter()
-                .map(|stored| (stored.preset, stored.metadata))
-                .collect(),
-            bank_names: read.bank_names,
-        },
-        restore: read.restore,
-        release_error: read.release_error,
-    })
+    Ok(identified)
 }
 
 #[cfg(test)]

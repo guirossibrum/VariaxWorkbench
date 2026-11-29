@@ -171,6 +171,8 @@ pub(super) enum DeviceEvent {
         line6_devices::family::variax::FollowIdentityMiss,
         variax_workbench::session_log::Operation,
     ),
+    #[cfg(feature = "usb")]
+    GuitarPlaybackWarning(&'static str),
     #[cfg_attr(not(any(feature = "usb", test)), allow(dead_code))]
     GuitarCleanupWarning {
         attachment: DeviceKey,

@@ -9,7 +9,7 @@ use crate::editor::{
     detection::DeviceKey,
     tabs::{DeviceEvent, DeviceTab, SyncAdmission, SyncRetry, SyncUpdate},
 };
-use line6_devices::family::variax::{self, Restore};
+use line6_devices::family::variax::{self, Restore, editor_library::PlaybackFailure};
 use std::{
     path::PathBuf,
     sync::{
@@ -62,6 +62,12 @@ struct Capture {
 enum CapturePlayback {
     CheckedReturn(Restore),
     EditorRefresh(Option<variax::Preset>),
+    ConnectionRefresh {
+        position: variax::Preset,
+        used_fallback: bool,
+        bank_names: usize,
+        playback_failure: Option<PlaybackFailure>,
+    },
     BackupSaved,
 }
 
@@ -119,6 +125,24 @@ impl From<&str> for ReadFailure {
 
 type ReadResult = Result<Capture, ReadFailure>;
 type ReadLibrary = fn(&Attachment, &AtomicBool, &AtomicUsize) -> ReadResult;
+
+enum ReadKind {
+    Checked,
+    Transfer(
+        #[cfg_attr(
+            any(test, not(any(target_os = "linux", target_os = "macos"))),
+            allow(dead_code)
+        )]
+        Box<Transfer>,
+    ),
+    Connection {
+        #[cfg_attr(
+            not(any(test, target_os = "linux", target_os = "macos")),
+            allow(dead_code)
+        )]
+        preferences: Option<PathBuf>,
+    },
+}
 
 #[derive(Clone)]
 struct Attempt {
@@ -225,7 +249,7 @@ pub(super) struct Refresh {
     confirmation: Option<(ReadLibrary, Operation)>,
     worker: Option<Worker>,
     sync_result: Option<Result<(), ReadFailure>>,
-    cleanup_warning: Option<DeviceEvent>,
+    warning: Option<DeviceEvent>,
 }
 
 impl Refresh {
@@ -323,11 +347,11 @@ impl Refresh {
         &mut self,
         read: ReadLibrary,
         replace: Option<DocumentView>,
-        managed: bool,
         trace: Operation,
-        transfer: Option<Transfer>,
+        kind: ReadKind,
     ) -> Result<(), String> {
-        let transfer = transfer.map(Arc::new);
+        let managed = matches!(kind, ReadKind::Connection { .. });
+        let kind = Arc::new(kind);
         let attachment = self
             .attachment
             .clone()
@@ -366,7 +390,7 @@ impl Refresh {
                     &worker_progress,
                     &worker_acquired,
                     &worker_trace,
-                    transfer.clone(),
+                    kind.clone(),
                 ) {
                     return result;
                 }
@@ -378,26 +402,26 @@ impl Refresh {
                             &worker_stop,
                             &worker_progress,
                             Some(acquired),
-                            transfer.as_deref(),
+                            &kind,
                         )
                     });
                     #[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
                     acquired.store(true, Ordering::Release);
                 }
                 #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
-                if transfer.is_some() {
+                if !matches!(*kind, ReadKind::Checked) {
                     return worker_trace.observe_device(|| {
                         read_library_with_wait(
                             &attachment,
                             &worker_stop,
                             &worker_progress,
                             None,
-                            transfer.as_deref(),
+                            &kind,
                         )
                     });
                 }
                 #[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
-                if transfer.is_some() {
+                if matches!(*kind, ReadKind::Transfer(_)) {
                     return Err("No Variax librarian transfer adapter is available.".into());
                 }
                 worker_trace.observe_device(|| read(&attachment, &worker_stop, &worker_progress))
@@ -610,9 +634,8 @@ impl VariaxEditor {
                                     editor.refresh.start(
                                         read_library,
                                         None,
-                                        false,
                                         diagnostics::begin(),
-                                        Some(transfer),
+                                        ReadKind::Transfer(Box::new(transfer)),
                                     )
                                 });
                         match result {
@@ -654,9 +677,16 @@ impl VariaxEditor {
             && self.author_draft.is_none())
         .then(|| DocumentView::capture(self));
         let transfer = self.prepare_original_refresh();
-        match transfer
-            .and_then(|transfer| self.refresh.start(read, replace, false, trace, transfer))
-        {
+        match transfer.and_then(|transfer| {
+            self.refresh.start(
+                read,
+                replace,
+                trace,
+                transfer.map_or(ReadKind::Checked, |transfer| {
+                    ReadKind::Transfer(Box::new(transfer))
+                }),
+            )
+        }) {
             Ok(()) => {
                 self.error = None;
                 self.status = "Reading guitar library…".into();
@@ -797,7 +827,7 @@ impl VariaxEditor {
         // The shared sweep temporarily selects stored presets on all current routes.
         if !consent {
             return SyncAdmission::Consent(
-                "Download the guitar library? The guitar will temporarily switch presets. Workbench attempts and checks return when it can identify the starting preset. A partial download can leave return unverified.",
+                "Download the guitar library? The guitar will temporarily switch presets. Workbench selects a preset by the starting model's name when it finishes, or uses program 55 if the name is absent.",
             );
         }
         if !self.can_request_download() {
@@ -822,9 +852,14 @@ impl VariaxEditor {
         let replace = self
             .untouched_startup_view()
             .then(|| DocumentView::capture(self));
-        let transfer = self.prepare_original_refresh()?;
-        self.refresh
-            .start(read, replace, true, trace.clone(), transfer)?;
+        self.refresh.start(
+            read,
+            replace,
+            trace.clone(),
+            ReadKind::Connection {
+                preferences: self.preferences_path.clone(),
+            },
+        )?;
         self.error = None;
         self.status = "Reading guitar library…".into();
         Ok(())
@@ -866,7 +901,7 @@ impl VariaxEditor {
     }
 
     pub(super) fn take_refresh_warning(&mut self) -> Option<DeviceEvent> {
-        self.refresh.cleanup_warning.take()
+        self.refresh.warning.take()
     }
 
     pub(super) fn poll_refresh(&mut self, ctx: &egui::Context) {
@@ -928,7 +963,7 @@ impl VariaxEditor {
         if let Some(message) = diagnostic {
             self.refresh.blocked_automatic_route = Some(attempt.attachment.clone());
             if obsolete || disconnected || cancelled {
-                self.refresh.cleanup_warning = Some(DeviceEvent::GuitarCleanupWarning {
+                self.refresh.warning = Some(DeviceEvent::GuitarCleanupWarning {
                     attachment: attempt.attachment.clone(),
                     message,
                 });
@@ -960,6 +995,8 @@ impl VariaxEditor {
             );
             return Err("The guitar disconnected during download.".into());
         }
+        let mut playback_warning = None;
+        let mut bank_name_count = variax::BANKS.len();
         let result = result.and_then(|capture| {
             if let Some(diagnostic) = capture.diagnostic() {
                 return Err(diagnostic.into());
@@ -972,6 +1009,42 @@ impl VariaxEditor {
                     return Err(restore_notice(&restore).into());
                 }
                 CapturePlayback::EditorRefresh(position) => position,
+                CapturePlayback::ConnectionRefresh {
+                    position, used_fallback, bank_names, playback_failure
+                } => {
+                    bank_name_count = bank_names;
+                    if let Some(failure) = playback_failure {
+                        let (reason, message) = match failure {
+                            PlaybackFailure::Select(_) => (
+                                ConnectionReason::PresetSelectionFailed,
+                                "Could not select a guitar preset after the download.",
+                            ),
+                            PlaybackFailure::Recall(_) => (
+                                ConnectionReason::WorkingBufferRestoreFailed,
+                                "Could not restore the guitar's working settings after the download.",
+                            ),
+                            PlaybackFailure::PostTask(_) => (
+                                ConnectionReason::PostRefreshPlaybackFailed,
+                                "Could not play the restored guitar settings after the download.",
+                            ),
+                        };
+                        attempt.trace.connection_reason(
+                            attempt.route,
+                            ConnectionStage::PresetReturn,
+                            ConnectionOutcome::Failed,
+                            reason,
+                        );
+                        playback_warning = Some(message);
+                    } else if used_fallback {
+                        attempt.trace.connection_reason(
+                            attempt.route,
+                            ConnectionStage::PresetReturn,
+                            ConnectionOutcome::Verified,
+                            ConnectionReason::Program55Fallback,
+                        );
+                    }
+                    Some(position)
+                }
                 CapturePlayback::BackupSaved => return Ok(None),
             };
             Ok(Some((capture.bundle, position)))
@@ -1049,12 +1122,18 @@ impl VariaxEditor {
         {
             self.adopt_document(document, None);
             self.library_origin = Some(origin);
-            self.status =
-                "Read 60 guitar presets and 12 bank names. Use Save As to keep this library."
-                    .into();
+            self.status = format!(
+                "Read 60 guitar presets and {bank_name_count} bank names. Use Save As to keep this library."
+            );
         } else {
-            self.status =
-                "Read 60 guitar presets and 12 bank names. The download is ready to open.".into();
+            self.status = format!(
+                "Read 60 guitar presets and {bank_name_count} bank names. The download is ready to open."
+            );
+        }
+        if let Some(warning) = playback_warning {
+            self.status.push(' ');
+            self.status.push_str(warning);
+            self.refresh.warning = Some(DeviceEvent::GuitarPlaybackWarning(warning));
         }
         self.error = None;
         Ok(())
@@ -1187,7 +1266,7 @@ fn read_on_companion(
     progress: &Arc<AtomicUsize>,
     acquired: &Option<Arc<AtomicBool>>,
     trace: &Operation,
-    #[cfg_attr(test, allow(unused_variables))] transfer: Option<Arc<Transfer>>,
+    kind: Arc<ReadKind>,
 ) -> Option<ReadResult> {
     use crate::editor::detection::variax_companion::{Completed, Operation};
     use std::time::Instant;
@@ -1226,20 +1305,26 @@ fn read_on_companion(
                 }
                 #[cfg(not(test))]
                 let (result, cleanup_failed) =
-                    read_library_on(rig, &request, &progress, cancelled, transfer.as_deref());
+                    read_library_on(rig, &request, &progress, cancelled, &kind);
                 #[cfg(test)]
                 let (result, cleanup_failed) = {
-                    read_sweep_exchange(
-                        rig,
-                        paired_sweep_fixture::Input::new(fixture.fixture_take_sweep_miss(), route),
-                        &progress,
-                        cancelled,
-                        |link| {
-                            link.finish(|identities, selects, banks| {
-                                fixture.fixture_finish_sweep(identities, selects, banks);
-                            })
-                        },
-                    )
+                    let link =
+                        paired_sweep_fixture::Input::new(fixture.fixture_take_sweep_miss(), route);
+                    let finish = |link: paired_sweep_fixture::Input| {
+                        link.finish(|identities, selects, banks| {
+                            fixture.fixture_finish_sweep(identities, selects, banks);
+                        })
+                    };
+                    match &*kind {
+                        ReadKind::Connection { preferences } => read_connection_exchange(
+                            link,
+                            &progress,
+                            cancelled,
+                            preferences.as_deref(),
+                            finish,
+                        ),
+                        _ => read_sweep_exchange(rig, link, &progress, cancelled, finish),
+                    }
                 };
                 let retired_diagnostic = match &result {
                     Ok(capture) => capture.diagnostic().is_some(),
@@ -1272,7 +1357,7 @@ fn read_on_companion(
 
 #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
 fn read_library(attachment: &Attachment, stop: &AtomicBool, progress: &AtomicUsize) -> ReadResult {
-    read_library_with_wait(attachment, stop, progress, None, None)
+    read_library_with_wait(attachment, stop, progress, None, &ReadKind::Checked)
 }
 
 #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
@@ -1281,7 +1366,7 @@ fn read_library_with_wait(
     stop: &AtomicBool,
     progress: &AtomicUsize,
     acquired: Option<&AtomicBool>,
-    transfer: Option<&Transfer>,
+    kind: &ReadKind,
 ) -> ReadResult {
     use line6_devices::device_lock::DeviceLock;
     let cancelled = || stop.load(Ordering::Relaxed);
@@ -1289,7 +1374,7 @@ fn read_library_with_wait(
         Some(acquired) => DeviceLock::acquire_for_download(cancelled, acquired),
         None => DeviceLock::acquire().map_err(|error| error.to_string()),
     }?;
-    read_library_on(&rig, attachment, progress, &cancelled, transfer).0
+    read_library_on(&rig, attachment, progress, &cancelled, kind).0
 }
 
 #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
@@ -1298,7 +1383,7 @@ fn read_library_on(
     attachment: &Attachment,
     progress: &AtomicUsize,
     cancelled: &dyn Fn() -> bool,
-    transfer: Option<&Transfer>,
+    kind: &ReadKind,
 ) -> (ReadResult, bool) {
     use variax_workbench::hardware_gates::run_if_unlocked;
     for gate in REFRESH_PREREQUISITES {
@@ -1315,7 +1400,16 @@ fn read_library_on(
     match run_if_unlocked(Gate::FullBackupRead, || {
         Ok(native::open(rig, attachment, cancelled))
     }) {
-        Ok(Ok(link)) if let Some(transfer) = transfer => {
+        Ok(Ok(link)) if let ReadKind::Connection { preferences } = kind => {
+            read_connection_exchange(
+                link,
+                progress,
+                cancelled,
+                preferences.as_deref(),
+                |mut link| link.finish().err(),
+            )
+        }
+        Ok(Ok(link)) if let ReadKind::Transfer(transfer) = kind => {
             use line6_devices::session::{Quiet, Session};
             let mut log = Quiet;
             let policy = transfer.action();
@@ -1373,6 +1467,93 @@ fn read_library_on(
 }
 
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+struct SweepPolicy {
+    allow_edit_buffer: bool,
+}
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+impl line6_devices::gate::GatePolicy for SweepPolicy {
+    fn allows(&self, operation: line6_devices::gate::Operation) -> bool {
+        use line6_devices::gate::Operation;
+        let gate = match operation {
+            Operation::VariaxIdentity => Gate::IdentityRequest,
+            Operation::VariaxRead => Gate::CurrentSettingsRead,
+            Operation::VariaxLibraryBridge | Operation::VariaxPresetSwitch => Gate::FullBackupRead,
+            Operation::VariaxBankNameRead => Gate::StoreRestore,
+            Operation::VariaxEditBufferWrite if self.allow_edit_buffer => Gate::EditBufferWrite,
+            _ => return false,
+        };
+        !is_locked(gate)
+    }
+}
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+fn read_connection_exchange<L: line6_devices::session::Link>(
+    link: L,
+    progress: &AtomicUsize,
+    cancelled: &dyn Fn() -> bool,
+    preferences: Option<&std::path::Path>,
+    finish: impl FnOnce(L) -> Option<String>,
+) -> (ReadResult, bool) {
+    use line6_devices::{
+        family::variax::{backup::identify_for_refresh, editor_library::download_on_connect},
+        session::{Quiet, Session},
+    };
+    use variax_workbench::variax_editor_library::prepare_connection_buffer;
+    let policy = SweepPolicy {
+        allow_edit_buffer: TransferAction::Refresh.refusal().is_none()
+            && !is_locked(Gate::EditBufferWrite),
+    };
+    let mut log = Quiet;
+    let mut session = Session::new(link, &policy, &mut log);
+    session.log_packets = false;
+    if let Err(error) = identify_for_refresh(&mut session, cancelled) {
+        let release_error = finish(session.link);
+        let cleanup_failed = release_error.is_some();
+        return (Err(read_failure(error, release_error)), cleanup_failed);
+    }
+    let prepare = policy
+        .allow_edit_buffer
+        .then_some(|metadata| prepare_connection_buffer(preferences, metadata));
+    let (result, cleanup_failed) = download_on_connect(&mut session, prepare, cancelled, |_| {
+        progress.fetch_add(1, Ordering::Relaxed);
+    });
+    let release_error = finish(session.link);
+    let cleanup_failed = cleanup_failed || release_error.is_some();
+    let result = match result {
+        Ok(Some(completed)) => {
+            BundleFile::from_editor_variax(&completed.library, "").map(|bundle| Capture {
+                bundle,
+                playback: CapturePlayback::ConnectionRefresh {
+                    position: completed.position,
+                    used_fallback: completed.used_fallback,
+                    bank_names: completed.library.bank_names.len(),
+                    playback_failure: completed.playback_failure,
+                },
+                release_error: release_error.clone(),
+            })
+        }
+        Ok(None) if !cleanup_failed => {
+            return (
+                Err(ReadFailure::retry(SyncRetry::VerificationInterrupted)),
+                false,
+            );
+        }
+        Ok(None) => Err("Guitar download cancelled.".into()),
+        Err(error) => Err(error),
+    }
+    .map_err(|message| {
+        let message = with_release_error(message, release_error);
+        ReadFailure {
+            diagnostic: cleanup_failed.then(|| message.clone()),
+            message,
+            retry: None,
+        }
+    });
+    (result, cleanup_failed)
+}
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 fn read_sweep_exchange<L: line6_devices::session::Link>(
     rig: &line6_devices::device_lock::DeviceLock,
     link: L,
@@ -1382,28 +1563,13 @@ fn read_sweep_exchange<L: line6_devices::session::Link>(
 ) -> (ReadResult, bool) {
     use line6_devices::{
         family::variax::backup::refresh_library,
-        gate::{GatePolicy, Operation},
         session::{Quiet, Session},
     };
-
-    struct Policy;
-    impl GatePolicy for Policy {
-        fn allows(&self, operation: Operation) -> bool {
-            let gate = match operation {
-                Operation::VariaxIdentity => Gate::IdentityRequest,
-                Operation::VariaxRead => Gate::CurrentSettingsRead,
-                Operation::VariaxLibraryBridge | Operation::VariaxPresetSwitch => {
-                    Gate::FullBackupRead
-                }
-                Operation::VariaxBankNameRead => Gate::StoreRestore,
-                _ => return false,
-            };
-            !is_locked(gate)
-        }
-    }
-
+    let policy = SweepPolicy {
+        allow_edit_buffer: false,
+    };
     let mut log = Quiet;
-    let mut session = Session::new(link, &Policy, &mut log);
+    let mut session = Session::new(link, &policy, &mut log);
     session.log_packets = false;
     let result = refresh_library(rig, &mut session, cancelled, |_| {
         progress.fetch_add(1, Ordering::Relaxed);
@@ -1541,14 +1707,13 @@ pub(super) mod tests {
         editor.refresh.auto_source = Some(complete_capture);
     }
 
-    pub(in crate::editor::variax_panel) fn use_checked_startup_fixture(editor: &mut VariaxEditor) {
+    pub(in crate::editor::variax_panel) fn use_startup_refresh_fixture(editor: &mut VariaxEditor) {
         editor.refresh.auto_source = Some(|_, stop, progress| {
-            let rig = line6_devices::device_lock::DeviceLock::acquire().expect("isolated test rig");
-            read_sweep_exchange(
-                &rig,
+            read_connection_exchange(
                 paired_sweep_fixture::Input::default(),
                 progress,
                 &|| stop.load(Ordering::Acquire),
+                None,
                 |link| {
                     link.finish(|identities, selects, banks| {
                         assert_eq!((identities, selects, banks), (1, 61, 12));
@@ -1557,6 +1722,108 @@ pub(super) mod tests {
             )
             .0
         });
+    }
+
+    #[test]
+    fn startup_refresh_publishes_with_zero_one_or_several_name_matches() {
+        verify_startup_refresh(
+            |_, stop, progress| edited_startup_capture(&[], 55, false, stop, progress),
+            Some("program55_fallback"),
+        );
+        verify_startup_refresh(
+            |_, stop, progress| edited_startup_capture(&[85], 85, false, stop, progress),
+            None,
+        );
+        verify_startup_refresh(
+            |_, stop, progress| edited_startup_capture(&[85, 58], 58, false, stop, progress),
+            None,
+        );
+    }
+
+    #[test]
+    fn startup_refresh_keeps_the_library_and_logs_failed_preset_selection() {
+        verify_startup_refresh(
+            |_, stop, progress| edited_startup_capture(&[85], 85, true, stop, progress),
+            Some("preset_selection_failed"),
+        );
+    }
+
+    fn edited_startup_capture(
+        matches: &'static [u8],
+        program: u8,
+        fail_return: bool,
+        stop: &AtomicBool,
+        progress: &AtomicUsize,
+    ) -> ReadResult {
+        let (capture, cleanup_failed) = read_connection_exchange(
+            paired_sweep_fixture::Input::edited(matches, program, fail_return),
+            progress,
+            &|| stop.load(Ordering::Acquire),
+            None,
+            |link| {
+                link.finish(|identities, selects, banks| {
+                    assert_eq!((identities, selects, banks), (1, 61, 12));
+                })
+            },
+        );
+        assert!(!cleanup_failed);
+        capture
+    }
+
+    fn verify_startup_refresh(read: ReadLibrary, reason: Option<&str>) {
+        use variax_workbench::session_log::{Endpoint, SessionLog, Severity};
+
+        let (ctx, mut app) = app();
+        let folder = tempfile::tempdir().unwrap();
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(folder.path().to_owned()), Severity::Trace);
+        let editor = app.variax_mut();
+        attach(editor);
+        editor.refresh.auto_source = Some(read);
+        let trace = Operation::with_log(&log, Endpoint::Variax);
+        editor.start_connection_sync(&trace).unwrap();
+        wait_for_completion(editor, &ctx);
+
+        assert!(matches!(
+            editor.connection_sync_update(),
+            Some(SyncUpdate::Finished(Ok(())))
+        ));
+        let library = editor.refresh.latest_download.as_ref().unwrap();
+        assert_eq!(library.bundle.banks().len(), 12);
+        assert_eq!(
+            library
+                .bundle
+                .banks()
+                .iter()
+                .map(|bank| bank.presets().len())
+                .sum::<usize>(),
+            60
+        );
+        assert!(editor.error.is_none());
+        let fail_return = reason == Some("preset_selection_failed");
+        assert_eq!(
+            editor.status.contains("Could not select a guitar preset"),
+            fail_return
+        );
+        assert_eq!(
+            matches!(
+                editor.take_refresh_warning(),
+                Some(DeviceEvent::GuitarPlaybackWarning(_))
+            ),
+            fail_return
+        );
+
+        drop(guard);
+        let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+        if let Some(reason) = reason {
+            assert!(
+                text.lines()
+                    .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+                    .any(|entry| entry["stage"] == "preset_return" && entry["reason"] == reason)
+            );
+        }
+        assert!(!text.contains("Edited model"));
+        assert!(!text.contains("Synthetic preset selection failure"));
     }
 
     fn complete_capture(
