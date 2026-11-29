@@ -401,3 +401,28 @@ Each new file uses its path below `variax/` as the runtime key.
 | `variax/bodies/buttons/tele.png` | Variax Workbench | 1.75 | `modules/variax/editor/images/bodies/buttons/tele.png`, 42×50 | `94a843f12eab19746c62d4cf3d55f7e0424ca751291ec26efc342cc2d8c24363` | `8bedfa9418825f7c14bdc36a7f6d9e5208f67e26d49a72bd8af4b1ee8b7cc101` |
 | `variax/bodies/buttons/thinline.png` | Variax Workbench | 1.75 | `modules/variax/editor/images/bodies/buttons/thinline.png`, 42×50 | `dfc34ca991a99f53860b4ff5f2afa474b19163be1c38f652ecbe0177cb03e4ce` | `d2ea8094555fee416136a2450971d66017c55d53edb9462b79c42acb252d7af8` |
 | `variax/bodies/buttons/tricone.png` | Variax Workbench | 1.75 | `modules/variax/editor/images/bodies/buttons/tricone.png`, 42×50 | `ab7fc7c3b3e508dc7d2da237e22fcf8f45fe481c6edf0de19de49119d61ea417` | `4b30ce92beb2a021a570c87df22b7aa5d27c88e229cb815f227fc271a6ff39ff` |
+
+## Editor Help picture placeholders (#403)
+
+The Windows archive members below supply picture crops only. The original
+Help prose stays in the ignored extractions. Editor Help selects these PNGs
+and their captions from one source. Replace a file in `help/` and update its
+row in `help/captions.tsv` when its Workbench screenshot is ready.
+[Owner decision](https://github.com/guirossibrum/VariaxWorkbench/issues/403#issuecomment-7258399638)
+· [Screenshot replacement #407](https://github.com/guirossibrum/VariaxWorkbench/issues/407)
+
+Line 6 Edit members are from the Windows 3.06.0 installer embedded ZIP.
+Variax Workbench members are from the Windows 1.75 application extraction.
+Crop rectangles use width × height + x + y in source pixels. PNGs retain the
+selected decoded pixels without resampling.
+
+| Packaged file | Product | Version | Archive member | Crop | Source SHA-256 | PNG SHA-256 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `help/podxt-setup.png` | Line 6 Edit | 3.06 | `line6editapp/images/help/setup.gif` | `83x82+17+217` | `f5d302988803c52b9315fd3aeccea21502e5faa69db1a89caa3ca727b8801cb7` | `18f41c6b84967a80419c3911e51bea478c67cd25b9152da6c1e56f05715fa972` |
+| `help/podxt-tonelocker.png` | Line 6 Edit | 3.06 | `line6editapp/images/help/tonelocker.gif` | `151x174+350+234` | `c69b7809dec1c98c9a9fa92a996f800264e4f3821addea5ddc6bfb4a346fe559` | `abf94453838775088df98701406a8d72e573ddaa3145267f2ebab6b5bfaa4e0c` |
+| `help/podxt-editor.png` | Line 6 Edit | 3.06 | `line6editapp/images/help/editor.gif` | `502x108+32+171` | `42a776ac06aa0360318fd4ca01d71479f0ad97dcbf309029c407245add573438` | `88f8b7b627814a256fa98a8314e1b43983e3755e649dddfc3c6dafc235d01175` |
+| `help/podxt-other.png` | Line 6 Edit | 3.06 | `line6editapp/images/help/etc.gif` | `536x97+18+200` | `ef9084e97edee1adfa8803fa7db79586842d8990c25f06e7f8bfbfc750fe8a59` | `e5b01cbe8e49d93423ed5790bc16f1e90c497d42eb27f8c47ec4b31d0e285860` |
+| `help/variax-setup.png` | Variax Workbench | 1.75 | `variaxworkbenchapp/images/help/setup_Pg2_XTLive.gif` | `346x92+181+42` | `1c62ce970d30e05c28a0fdb60b98eec1899646e6af6813ab719aac5a8be40dc8` | `9b5f7b739415c4362574f0c2760697ea87b8707f19b9b5dde99b767f53bfc0e1` |
+| `help/variax-tonelocker.png` | Variax Workbench | 1.75 | `variaxworkbenchapp/images/help/tonelocker.gif` | `126x219+341+210` | `4388a5114458c575a1120e28982dc5820726a5fdac711e47c19fe1ee8d02792b` | `770222f62fcff0248397fa980c00459bb409a350a9c71f4701583b02a82c2f53` |
+| `help/variax-editor.png` | Variax Workbench | 1.75 | `variaxworkbenchapp/images/help/editor1.gif` | `367x244+29+123` | `3bb9b8cbc1630f4edbec0029823c5dc01a6d53b7861d2f6035b21eaa2261d09a` | `623c56ae2d0e280c8dbae5f2ea71bccf3dff5f1ab7d859b0ac6869af3e53c191` |
+| `help/variax-tuning.png` | Variax Workbench | 1.75 | `variaxworkbenchapp/images/help/editor2.gif` | `448x60+96+329` | `0b0b582119a990d557eb06c90782228b8cd866173d466ba078289c410129348b` | `50abd49be06a79965588c58b5903603fab038e207f710a39c144cfe761af591a` |

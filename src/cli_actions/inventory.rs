@@ -45,6 +45,7 @@ const DESKTOP_METADATA: &[(&str, Coverage)] = &[
     ),
     ("Atomic file copy", workbench(W::FileCopy)),
     ("Desktop launcher help", workbench(W::Help)),
+    ("PODxt General preferences", workbench(W::PodxtPreferences)),
     (
         "Desktop launcher compiled log default",
         workbench(W::LogDefaultLevel),
@@ -172,9 +173,20 @@ gui_inventory! {
         HideSyncProgress,
         CloseSyncProgress,
       ];
-      workbench(W::Help) => [
+      workbench(W::EditorHelp) => [
         Help,
+        EditorHelpMenu,
+        EditorHelpTopic,
       ];
+      workbench(W::Version) => [EditorAbout,];
+      workbench(W::VariaxPreferences) => [
+        EditorPreferences,
+        SaveEditorPreferences,
+        CancelEditorPreferences,
+        ChooseLibraryHome,
+        ClearOptionalDialogs,
+      ];
+      workbench(W::Session) => [EditorWindowMenu, ShowEditorWindow, ShowLibrarian, HideLibrarian,];
     }
     DeviceCheckIntent {
       workbench(W::DeviceCheck) => [
@@ -272,6 +284,9 @@ gui_inventory! {
         SelectFileBank,
         SelectFileTone,
         OpenLockerFile,
+        AuditionLockerFile,
+        AuditionBackupCopy,
+        AuditionDeviceCopy,
         SelectLockerFile,
       ];
       workbench(W::PodxtControls) => [
@@ -629,6 +644,8 @@ gui_inventory! {
     }
     VariaxCommand {
       workbench(W::Session) => [
+        CloseLibrarian,
+        SelectLibrarianModel,
         SelectModelForExport,
         SaveSelectedModels,
         OpenCollectionMenu,

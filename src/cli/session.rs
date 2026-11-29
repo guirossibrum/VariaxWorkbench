@@ -32,6 +32,7 @@ Paths are relative to the working directory. Use single quotes around Windows pa
   open FAMILY FILE                      Open a new tab
   new FAMILY KIND FILE [OPTIONS]        Create and open a new file
   tab [ID]                              List tabs or select one
+  window [editor | librarian | hide-librarian]  Inspect or change the active editor and librarian view
   save --confirm                        Save an active Variax tab to its source
   save-as FILE                          Save to a new path
   undo | redo                           Use the active tab's history
@@ -193,6 +194,7 @@ struct Session {
     tabs: BTreeMap<TabId, Box<dyn Document>>,
     active: Option<TabId>,
     last_id: TabId,
+    librarian_visible: std::collections::BTreeSet<TabId>,
     device_locker: Locker,
     downloads: Downloads,
     captures: BTreeMap<u64, Download>,
@@ -397,6 +399,7 @@ impl Session {
                 Ok(self.list_tabs())
             }
             ("tab", [id]) => Ok(self.select_tab(id, operation)?),
+            ("window", _) => Ok(self.editor_window(args, operation)?),
             ("save", [flag]) if flag == "--confirm" => Ok(self.save(None, operation)?),
             ("save", _) => Err("Save requires --confirm.".into()),
             ("save-as", [path]) => Ok(self.save(Some(output_path(path)?), operation)?),
@@ -567,6 +570,47 @@ impl Session {
         })();
         record_shell(&operation, action, outcome(&result));
         result
+    }
+
+    fn editor_window(&mut self, args: &[String], operation: &Operation) -> Result<String, String> {
+        let action = match args {
+            [] => ShellAction::EditorWindowMenu,
+            [view] if view == "editor" => ShellAction::ShowEditorWindow,
+            [view] if view == "librarian" => ShellAction::ShowLibrarian,
+            [view] if view == "hide-librarian" => ShellAction::HideLibrarian,
+            _ => return Err("Use window [editor | librarian | hide-librarian].".into()),
+        };
+        let Some(id) = self
+            .active
+            .filter(|id| self.tabs[id].family() != Family::Hd500x)
+        else {
+            record_shell(operation, action, Disposition::Blocked);
+            return Err("Select a Variax or PODxt editor tab first.".into());
+        };
+        let changed = match action {
+            ShellAction::ShowLibrarian => self.librarian_visible.insert(id),
+            ShellAction::HideLibrarian => self.librarian_visible.remove(&id),
+            ShellAction::ShowEditorWindow => true,
+            _ => false,
+        };
+        let trace = operation.child(self.tabs[&id].family().endpoint());
+        record_shell(
+            &trace,
+            action,
+            if changed {
+                Disposition::Applied
+            } else {
+                Disposition::NoOp
+            },
+        );
+        Ok(format!(
+            "Editor tab {id}. Tone Locker {}.\n",
+            if self.librarian_visible.contains(&id) {
+                "shown"
+            } else {
+                "hidden"
+            }
+        ))
     }
 
     fn list_tabs(&self) -> String {
@@ -748,6 +792,7 @@ impl Session {
         }
         for id in &ids {
             self.tabs.remove(id);
+            self.librarian_visible.remove(id);
         }
         self.active = self.tabs.last_key_value().map(|(&id, _)| id);
         record_shell(operation, action, Disposition::Applied);

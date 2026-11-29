@@ -134,12 +134,14 @@ command_specs! { WorkbenchCommand {
     DeviceFollow => ["device", "follow"], "variax|podxt --yes [--unit ID] [--json]", "Stream Variax or PODxt Live Follow events until stopped", Device;
     DeviceTuner => ["device", "tuner"], "podxt --yes [--unit ID] [--json | --analog]", "Stream the bounded PODxt Live tuner session", Device;
     DeviceCapabilities => ["device", "capabilities"], "[FAMILY]", "List declared models, firmware and capabilities offline", Device;
+    EditorHelp => ["editor-help"], "variax|podxt [--topic TOPIC]", "Print local editor help", Workbench;
+    PodxtPreferences => ["podxt", "preferences"], "[--data-dir DIR] [--author AUTHOR | --startup-help on|off | --double-click-opens on|off | --home DIR | --clear-optional-dialogs | --json | --cancel]", "Read or update the PODxt General preferences", Podxt;
     HelpLinks => ["diagnostics", "help-links"], "", "Print the desktop Help links without opening them", Diagnostics;
     RepositoryStatus => ["diagnostics", "repository"], "[CHECKOUT] [--json]", "Refresh local Git details without fetching", Diagnostics;
     CheckReportCopy => ["diagnostics", "device-check-report"], "REPORT [--output NEW_FILE] | --cancel", "Print a sanitized Device Check report or save an atomic copy", Diagnostics;
     DeviceFirmware => ["device", "firmware"], "variax|podxt|hd500x ARCHIVE", "Inspect a local firmware container without contacting a device", Device;
     HdDescriptor => ["hd500x", "device-descriptor"], "FILE", "Inspect an offline HD500X Windows driver device descriptor", Hd500x;
-    VariaxPreferences => ["variax", "preferences"], "[--data-dir DIR] [--author AUTHOR | --json | --cancel [--json]]", "Show Variax preferences or set the default author", Variax;
+    VariaxPreferences => ["variax", "preferences"], "[--data-dir DIR] [--author AUTHOR | --startup-help on|off | --double-click-opens on|off | --home DIR | --clear-optional-dialogs | [--general] --json | --cancel [--json]]", "Read or update the Variax General preferences", Variax;
     VariaxFolder => ["variax", "folder"], "artwork|body-definitions [--data-dir DIR] [--open | --set FOLDER | --cancel]", "Inspect, open or remember an editor folder", Variax;
     VariaxFactory => ["variax", "factory-reference"], "BANK [--archive FILE | --data-dir DIR] [--json]", "Inspect the Variax 3.10 factory selector positions from a local archive", Variax;
     VariaxFactoryArchive => ["variax", "factory-archive"], "[--data-dir DIR] [--set FILE | --cancel]", "Inspect or remember the factory firmware archive", Variax;

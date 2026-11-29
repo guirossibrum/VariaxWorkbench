@@ -27,7 +27,7 @@ fn click(app: &mut Workbench, ctx: &egui::Context, label: &str) {
     let labels = frame(app, ctx, vec![]);
     let pos = labels
         .iter()
-        .find(|(text, _)| text == label)
+        .rfind(|(text, _)| text == label)
         .unwrap_or_else(|| panic!("missing {label} in {labels:?}"))
         .1
         .center();
@@ -42,6 +42,7 @@ fn click(app: &mut Workbench, ctx: &egui::Context, label: &str) {
 }
 
 fn open_from_help(app: &mut Workbench, ctx: &egui::Context) {
+    click(app, ctx, "Help");
     click(app, ctx, "Help");
     click(app, ctx, "Diagnostics…");
 }
@@ -202,6 +203,8 @@ fn help_diagnostics_handles_cancel_collision_and_destination_failure() {
     drop(guard);
     let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
     let records = shell_records(&text);
+    assert_eq!(records[0]["action"]["id"], "editor_help_menu");
+    let records = &records[1..];
     assert_eq!(records[0]["action"]["id"], "help");
     assert_eq!(records[1]["action"]["id"], "diagnostics");
     assert_eq!(records.len(), 13);
@@ -218,7 +221,7 @@ fn help_diagnostics_handles_cancel_collision_and_destination_failure() {
         }
     }
     // The worker takes the snapshot before the UI observes its result.
-    assert_eq!(shell_records(&snapshot), records[..12]);
+    assert_eq!(shell_records(&snapshot)[1..], records[..12]);
     for private in ["existing.jsonl", "export.jsonl", "That file already exists"] {
         assert!(!text.contains(private));
     }
@@ -251,10 +254,10 @@ fn help_diagnostics_folder_open_failure_is_correlated_without_logging_the_path()
     drop(guard);
     let text = fs::read_to_string(moved.join(filename)).unwrap();
     let records = shell_records(&text);
-    assert_eq!(records.len(), 4);
-    for (event, disposition) in records[2..].iter().zip(["queued", "failed"]) {
+    assert_eq!(records.len(), 5);
+    for (event, disposition) in records[3..].iter().zip(["queued", "failed"]) {
         assert_eq!(event["action"]["id"], "open_log_folder");
-        assert_eq!(event["operation"], records[2]["operation"]);
+        assert_eq!(event["operation"], records[3]["operation"]);
         assert_eq!(event["disposition"], disposition);
     }
     assert!(!text.contains("private-log-folder"));

@@ -17,7 +17,7 @@ use variax_workbench::{
     variax_inspection::{self, FIRST_MODEL_BANK, InspectorView, LAST_MODEL_BANK},
     variax_library::LibraryPreferences,
     variax_models::load_catalog,
-    variax_preferences as preferences,
+    variax_preferences::{self as preferences, EditorFamily, GeneralChanges},
 };
 
 pub(super) fn run(command: W, args: &[OsString]) -> Result<(), CommandError> {
@@ -82,22 +82,102 @@ fn run_shell(command: W, args: &[OsString]) -> Result<(), CommandError> {
             firmware(family.to_str().unwrap_or_default(), Path::new(file))?;
         }
         (W::HdDescriptor, [file]) if is_path(file) => descriptor(Path::new(file))?,
-        (W::VariaxPreferences, _) => {
-            let (root, args) = data_dir_option(args);
+        (W::EditorHelp, [family, args @ ..]) => {
+            let family = match family.to_str() {
+                Some("podxt") => EditorFamily::Podxt,
+                Some("variax") => EditorFamily::Variax,
+                _ => return Err(usage()),
+            };
+            use variax_workbench::editor_help::topics;
             match args {
-                [cancel] if cancel == "--cancel" => return super::files::cancelled(),
-                [flag, author] if flag == "--author" => {
-                    let author = author.to_str().ok_or("Author must be valid Unicode.")?;
-                    preferences::save_author(&preferences_path(root)?, author)?;
-                    outputln!("Default author saved.")?;
+                [flag, title] if flag == "--topic" => {
+                    let topic = topics(family)
+                        .iter()
+                        .find(|topic| {
+                            title
+                                .to_str()
+                                .is_some_and(|title| topic.title.eq_ignore_ascii_case(title))
+                        })
+                        .ok_or_else(usage)?;
+                    outputln!("{}\n{}", topic.title, topic.body)?;
                 }
-                [] => show_preferences(root, false)?,
-                [flag] if flag == "--json" => show_preferences(root, true)?,
-                [cancel, flag] if cancel == "--cancel" && flag == "--json" => {
-                    return super::files::cancelled();
+                [] => {
+                    for topic in topics(family) {
+                        outputln!("{}\n{}\n", topic.title, topic.body)?;
+                    }
                 }
                 _ => return Err(usage()),
             }
+        }
+        (W::VariaxPreferences | W::PodxtPreferences, _) => {
+            let family = if command == W::VariaxPreferences {
+                EditorFamily::Variax
+            } else {
+                EditorFamily::Podxt
+            };
+            let (root, args) = data_dir_option(args);
+            let path = preferences_path(root)?;
+            let toggle = |value: &OsString| match value.to_str() {
+                Some("on") => Ok(true),
+                Some("off") => Ok(false),
+                _ => Err(usage()),
+            };
+            let mut changes = GeneralChanges::default();
+            match args {
+                [cancel] if cancel == "--cancel" => return super::files::cancelled(),
+                [cancel, flag] if cancel == "--cancel" && flag == "--json" => {
+                    return super::files::cancelled();
+                }
+                [] => return show_preferences(&path, family, PreferencesOutput::Text),
+                [flag] if flag == "--json" => {
+                    let output = match family {
+                        EditorFamily::Variax => PreferencesOutput::VariaxJson,
+                        EditorFamily::Podxt => PreferencesOutput::GeneralJson,
+                    };
+                    return show_preferences(&path, family, output);
+                }
+                [general, json]
+                    if family == EditorFamily::Variax
+                        && general == "--general"
+                        && json == "--json" =>
+                {
+                    return show_preferences(&path, family, PreferencesOutput::GeneralJson);
+                }
+                [flag] if flag == "--clear-optional-dialogs" => {
+                    preferences::clear_optional_dialogs(&path, family)?;
+                    outputln!("Optional dialog preferences cleared.")?;
+                    return Ok(());
+                }
+                [flag, author] if flag == "--author" => {
+                    changes.default_author = Some(
+                        author
+                            .to_str()
+                            .ok_or("Author must be valid Unicode.")?
+                            .to_owned(),
+                    );
+                }
+                [flag, value] if flag == "--startup-help" => {
+                    changes.show_help_on_startup = Some(toggle(value)?)
+                }
+                [flag, value] if flag == "--double-click-opens" => {
+                    changes.double_click_opens_editor = Some(toggle(value)?)
+                }
+                [flag, value] if flag == "--home" && is_path(value) => {
+                    changes.library_home =
+                        Some(std::path::absolute(value).map_err(|error| error.to_string())?);
+                }
+                _ => return Err(usage()),
+            };
+            let author = changes.default_author.is_some();
+            preferences::save_general(&path, family, changes)?;
+            outputln!(
+                "{}",
+                if author {
+                    "Default author saved."
+                } else {
+                    "General preferences saved."
+                }
+            )?;
         }
         (W::VariaxFolder, [kind, options @ ..]) => {
             let artwork = match kind.to_str() {
@@ -221,28 +301,67 @@ fn preferences_path(root: Option<&Path>) -> Result<PathBuf, String> {
     Ok(root.join("editor-preferences.txt"))
 }
 
-fn show_preferences(root: Option<&Path>, json: bool) -> Result<(), CommandError> {
-    let settings = preferences::load(&preferences::settings_path(&preferences_path(root)?))?;
-    if json {
-        #[derive(Serialize)]
-        struct Fields {
-            default_author: String,
-            artwork: Option<String>,
-            body_definitions: Option<String>,
+enum PreferencesOutput {
+    Text,
+    VariaxJson,
+    GeneralJson,
+}
+
+fn show_preferences(
+    path: &Path,
+    family: EditorFamily,
+    output: PreferencesOutput,
+) -> Result<(), CommandError> {
+    let settings = preferences::load(&family.settings_path(path))?;
+    let display = |path: OsString| path.to_string_lossy().into_owned();
+    match output {
+        PreferencesOutput::VariaxJson => {
+            #[derive(Serialize)]
+            struct Fields {
+                default_author: String,
+                artwork: Option<String>,
+                body_definitions: Option<String>,
+            }
+            print_json(&Fields {
+                default_author: settings.default_author,
+                artwork: settings.artwork.map(display),
+                body_definitions: settings.body_definitions.map(display),
+            })?;
         }
-        let display = |path: OsString| path.to_string_lossy().into_owned();
-        print_json(&Fields {
-            default_author: settings.default_author,
-            artwork: settings.artwork.map(display),
-            body_definitions: settings.body_definitions.map(display),
-        })?;
-    } else {
-        outputln!("Default author: {}", settings.default_author)?;
-        outputln!("Artwork override: {}", display_folder(settings.artwork))?;
-        outputln!(
-            "Body definitions override: {}",
-            display_folder(settings.body_definitions)
-        )?;
+        PreferencesOutput::GeneralJson => {
+            #[derive(Serialize)]
+            struct Fields {
+                default_author: String,
+                show_help_on_startup: bool,
+                double_click_opens_editor: bool,
+                library_home: Option<String>,
+            }
+            print_json(&Fields {
+                default_author: settings.default_author,
+                show_help_on_startup: settings.show_help_on_startup,
+                double_click_opens_editor: settings.double_click_opens_editor,
+                library_home: settings.library_home.map(display),
+            })?;
+        }
+        PreferencesOutput::Text => {
+            outputln!("Default author: {}", settings.default_author)?;
+            outputln!("Show help on startup: {}", settings.show_help_on_startup)?;
+            outputln!(
+                "Double-click opens editor: {}",
+                settings.double_click_opens_editor
+            )?;
+            outputln!(
+                "Home directory: {}",
+                display_folder(family.library_home(&settings).map(PathBuf::into_os_string))
+            )?;
+            if family == EditorFamily::Variax {
+                outputln!("Artwork override: {}", display_folder(settings.artwork))?;
+                outputln!(
+                    "Body definitions override: {}",
+                    display_folder(settings.body_definitions)
+                )?;
+            }
+        }
     }
     Ok(())
 }

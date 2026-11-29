@@ -25,6 +25,22 @@ pub(super) enum Document {
     Device(Location, PodTone, diagnostics::CommandLog),
 }
 
+impl Document {
+    pub(super) fn raises_editor(&self) -> bool {
+        let log = match self {
+            Self::File(_, _, log) | Self::LibraryTone(_, log) | Self::Backup(_, _, log) => log,
+            #[cfg(feature = "usb")]
+            Self::Device(_, _, log) => log,
+        };
+        !matches!(
+            log.action,
+            PodxtAction::AuditionLockerFile
+                | PodxtAction::AuditionBackupCopy
+                | PodxtAction::AuditionDeviceCopy
+        )
+    }
+}
+
 #[derive(Default)]
 pub(super) struct LockerWindow {
     open: bool,
@@ -37,14 +53,18 @@ pub(super) struct LockerWindow {
 }
 
 impl LockerWindow {
+    pub(super) fn set_visible(&mut self, visible: bool) {
+        self.open = visible;
+        self.focus = visible;
+    }
+
     pub(super) fn toolbar(&mut self, ui: &mut egui::Ui) -> egui::Response {
         let button = ui.button(TITLE).on_hover_text(
             "Browse local files and PODxt Live banks. CustomTone was a separate online service.",
         );
         self.toolbar_id = Some(button.id);
         if button.podxt_clicked(PodxtAction::OpenToneLocker) {
-            self.open = true;
-            self.focus = true;
+            self.set_visible(true);
         }
         button
     }
@@ -81,6 +101,7 @@ impl LockerWindow {
                 let mut close = false;
                 let content = |ui: &mut egui::Ui| {
                     ui.set_style(theme::style());
+                    crate::editor::shell::librarian_window_controls(ui, "podxt");
                     let close_button = ui
                         .horizontal(|ui| {
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -255,6 +276,9 @@ impl LockerWindow {
             "Use File actions → Use library backup… to browse a saved library."
         });
         let mut document = None;
+        let mut activate = false;
+        let mut clicks =
+            crate::editor::shell::LibrarianClicks::new(ui.ctx(), ui.id().with("backup-click"));
         egui::ScrollArea::vertical()
             .id_salt("locker-backup")
             .max_height(list_height(ui))
@@ -273,6 +297,7 @@ impl LockerWindow {
                             );
                             if let Some(input) = diagnostics::click_input(&response) {
                                 let old = self.backup_slot.replace(slot);
+                                activate = clicks.double_click(&response, slot.address());
                                 diagnostics::selection(
                                     ui.ctx(),
                                     PodxtSelection::BackupSlot {
@@ -287,6 +312,7 @@ impl LockerWindow {
                     });
                 }
             });
+        clicks.finish(ui.ctx());
         if let Some(entry) = self
             .backup_slot
             .and_then(|slot| backup?.entries.iter().find(|entry| entry.location == slot))
@@ -295,6 +321,17 @@ impl LockerWindow {
             if let Some(log) = ui
                 .button("Open backup copy in editor")
                 .podxt_command(PodxtAction::OpenBackupCopy)
+                .or_else(|| {
+                    activate.then(|| {
+                        let action = if self.files.keep_editor_in_background {
+                            PodxtAction::AuditionBackupCopy
+                        } else {
+                            PodxtAction::OpenBackupCopy
+                        };
+                        diagnostics::CommandLog::begin(ui.ctx(), action)
+                            .with_input(PodxtCommandInput::Pointer)
+                    })
+                })
             {
                 if let Some(tone) = stage::decode_tone(&entry.tone, entry.location.kind()) {
                     document = Some(Document::Backup(entry.location, tone, log));
@@ -349,6 +386,8 @@ pub(super) fn bank_group(
 
 #[derive(Default)]
 pub(super) struct FileBrowser {
+    configured_home: Option<std::ffi::OsString>,
+    pub(super) keep_editor_in_background: bool,
     pub(super) directory: Option<PathBuf>,
     home: Option<PathBuf>,
     pub(super) browser: Option<browser::Browser>,
@@ -387,6 +426,29 @@ pub(super) fn read_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
 }
 
 impl FileBrowser {
+    pub(super) fn apply_preferences(
+        &mut self,
+        settings: &variax_workbench::variax_preferences::Preferences,
+    ) {
+        use variax_workbench::variax_preferences::EditorFamily;
+        self.keep_editor_in_background = !settings.double_click_opens_editor;
+        if self.home.is_some() && self.configured_home == settings.library_home {
+            return;
+        }
+        self.configured_home.clone_from(&settings.library_home);
+        let Some(home) = EditorFamily::Podxt
+            .library_home(settings)
+            .filter(|home| home.is_dir())
+        else {
+            return;
+        };
+        self.home = Some(home.clone());
+        self.directory = Some(home);
+        self.file = None;
+        let result = self.refresh_files();
+        self.remember(result, "");
+    }
+
     pub(super) fn use_document_directory(&mut self, path: Option<&std::path::Path>) {
         if self.directory.is_none()
             && let Some(directory) = path.and_then(std::path::Path::parent)
@@ -477,6 +539,9 @@ impl FileBrowser {
             ui.weak("Choose a folder to browse local tones and bundles.");
         }
         let mut enter_folder = None;
+        let mut activate_file = false;
+        let mut clicks =
+            crate::editor::shell::LibrarianClicks::new(ui.ctx(), ui.id().with("file-click"));
         let _area = egui::ScrollArea::vertical()
             .id_salt("locker-files")
             .max_height(list_height(ui))
@@ -507,6 +572,7 @@ impl FileBrowser {
                             self.files.iter().position(|path| path == selected)
                         });
                         self.file = Some(path.clone());
+                        activate_file = clicks.double_click(&response, path);
                         diagnostics::selection(
                             ui.ctx(),
                             PodxtSelection::LockerFile {
@@ -523,6 +589,7 @@ impl FileBrowser {
                     ui.weak("Drop a PODxt Live entry here to save a new file.");
                 }
             });
+        clicks.finish(ui.ctx());
         if let Some((path, log)) = enter_folder {
             self.navigate(path, log);
         }
@@ -599,6 +666,15 @@ impl FileBrowser {
                     && let Some(log) = ui
                         .button("Browse library")
                         .podxt_command(PodxtAction::OpenLibraryBrowser)
+                        .or_else(|| {
+                            activate_file.then(|| {
+                                diagnostics::CommandLog::begin(
+                                    ui.ctx(),
+                                    PodxtAction::OpenLibraryBrowser,
+                                )
+                                .with_input(PodxtCommandInput::Pointer)
+                            })
+                        })
                 {
                     let result = read_file(path).and_then(|bytes| {
                         pod_preset::PodBundleLibrary::parse(bytes).map_err(|error| error.detail())
@@ -613,7 +689,18 @@ impl FileBrowser {
                 }
                 let open = ui
                     .button("Open in editor")
-                    .podxt_command(PodxtAction::OpenLockerFile);
+                    .podxt_command(PodxtAction::OpenLockerFile)
+                    .or_else(|| {
+                        (activate_file && !library_file).then(|| {
+                            let action = if self.keep_editor_in_background {
+                                PodxtAction::AuditionLockerFile
+                            } else {
+                                PodxtAction::OpenLockerFile
+                            };
+                            diagnostics::CommandLog::begin(ui.ctx(), action)
+                                .with_input(PodxtCommandInput::Pointer)
+                        })
+                    });
                 let copy = ui
                     .button("Copy file tone")
                     .podxt_command(PodxtAction::CopyLockerFileTone);

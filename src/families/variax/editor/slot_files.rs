@@ -319,7 +319,7 @@ impl VariaxEditor {
         diagnostics::request_picker(
             services,
             ctx,
-            PickRequest::OpenWorkbenchFile,
+            PickRequest::OpenWorkbenchFile(None),
             Command::ReplaceSlot,
             move |editor, path, _| {
                 let Some(path) = path else {

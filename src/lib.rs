@@ -452,3 +452,6 @@ mod tests {
 }
 
 pub mod variax_bridge_record;
+
+#[path = "app/editor_help.rs"]
+pub mod editor_help;

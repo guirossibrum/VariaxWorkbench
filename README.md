@@ -92,7 +92,10 @@ Earlier captures from floating windows using test presets with device discovery 
   connection window.
   Home lists verified devices with actions to open or reopen their editors.
   Offline editing is available from the splash and from Home.
-- **Session diagnostics.** Open Help → Diagnostics to see the current session
+- **Editor Help and preferences.** Open Help → Help for family topics and
+  keyboard shortcuts. Preferences remembers each editor's default author,
+  home folder and double-click behavior. Use Window to show or hide Tone Locker.
+- **Session diagnostics.** Open Help → Help → Diagnostics to see the current session
   log and minimum level, open its folder, or export a copy. [Log locations](docs/session-log.md).
 - **Rig Check.** Rehearse the checks in Practice or run the guided checks on a
   supported rig. Recover eligible skipped checks from the current run's history.

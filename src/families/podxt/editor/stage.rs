@@ -294,6 +294,26 @@ impl PodxtEditor {
             .and_then(linked_variax::load_panel)
             .unwrap_or_default();
         self.stage.preferences = preferences;
+        self.load_general_preferences();
+    }
+
+    pub(super) fn load_general_preferences(&mut self) {
+        use variax_workbench::variax_preferences::{EditorFamily, load};
+        if let Some(path) = &self.stage.preferences {
+            match load(&EditorFamily::Podxt.settings_path(path)) {
+                Ok(settings) => self.locker.files.apply_preferences(&settings),
+                Err(error) => self.pod_message = error,
+            }
+        }
+    }
+
+    pub(super) fn general_author(&self) -> String {
+        use variax_workbench::variax_preferences::{EditorFamily, load};
+        self.stage
+            .preferences
+            .as_deref()
+            .and_then(|path| load(&EditorFamily::Podxt.settings_path(path)).ok())
+            .map_or_else(String::new, |settings| settings.default_author)
     }
 
     fn open_fallback_tone(&mut self) {
@@ -309,7 +329,10 @@ impl PodxtEditor {
             (tone, StageSource::Backup(None))
         } else {
             (
-                PodTone::new_podxt_tone("Default Tone").expect("valid PODxt default"),
+                PodTone::new_podxt_tone_with_author("Default Tone", &self.general_author())
+                    .unwrap_or_else(|_| {
+                        PodTone::new_podxt_tone("Default Tone").expect("valid PODxt default")
+                    }),
                 StageSource::Default,
             )
         };

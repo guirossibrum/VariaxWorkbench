@@ -19,7 +19,7 @@ pub(super) struct FileFilter {
 pub(super) enum PickRequest {
     OpenEditorFile(#[cfg_attr(target_os = "macos", allow(dead_code))] Vec<FileFilter>),
     #[allow(dead_code)] // Editor-lane migration, see docs/non-blocking-pickers.md.
-    OpenWorkbenchFile,
+    OpenWorkbenchFile(Option<PathBuf>),
     SaveWorkbenchFile {
         name: String,
         extension: String,
@@ -58,14 +58,20 @@ impl PickRequest {
                 }
                 file_path(dialog.add_filter("All files", &["*"]).pick_file())
             }
-            Self::OpenWorkbenchFile => file_path(
-                dialog
-                    .add_filter(
-                        "Workbench model, bank or collection",
-                        &["vwm", "vwb", "l6c"],
-                    )
-                    .pick_file(),
-            ),
+            Self::OpenWorkbenchFile(home) => {
+                let dialog = match home {
+                    Some(home) => dialog.set_directory(home),
+                    None => dialog,
+                };
+                file_path(
+                    dialog
+                        .add_filter(
+                            "Workbench model, bank or collection",
+                            &["vwm", "vwb", "l6c"],
+                        )
+                        .pick_file(),
+                )
+            }
             Self::SaveWorkbenchFile { name, extension } => file_path(
                 dialog
                     .add_filter("Workbench document", &[extension])
@@ -119,9 +125,11 @@ impl PickRequest {
                 Dialog::Save(name_with_extension(name, if aiff { "aiff" } else { "wav" }))
             }
             Self::SaveTone { name } => Dialog::Save(name_with_extension(name, "l6t")),
-            Self::OpenEditorFile(_) | Self::OpenWorkbenchFile | Self::OpenWav | Self::OpenTone => {
-                Dialog::Open
-            }
+            Self::OpenWorkbenchFile(Some(home)) => Dialog::OpenIn(home),
+            Self::OpenEditorFile(_)
+            | Self::OpenWorkbenchFile(None)
+            | Self::OpenWav
+            | Self::OpenTone => Dialog::Open,
         };
         let shared = Arc::new(std::sync::Mutex::new((None, None::<Waker>)));
         let worker = Arc::clone(&shared);

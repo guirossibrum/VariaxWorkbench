@@ -70,6 +70,7 @@ fn every_registered_json_command_has_a_golden_result_from_the_binary() {
     )
     .unwrap();
     add(W::VariaxPreferences, &["--json"], 0);
+    add(W::PodxtPreferences, &["--json"], 0);
     add(W::VariaxPanel, &["controls", "model.vwm", "--json"], 0);
     std::fs::write(
         path.join("synthetic.vxf"),

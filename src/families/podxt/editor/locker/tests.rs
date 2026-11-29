@@ -334,3 +334,82 @@ fn tone_locker_browses_imported_amp_and_fx_setups_offline() {
     assert_eq!(tone.name(), "Saved FX");
     assert!(editor.source_path().is_none());
 }
+
+#[test]
+fn double_click_loads_a_file_with_either_editor_focus_preference() {
+    use variax_workbench::variax_preferences::{EditorFamily, GeneralChanges, save_general};
+
+    for raises_editor in [true, false] {
+        let folder = tempfile::tempdir().unwrap();
+        let preferences = folder.path().join("editor-preferences.txt");
+        save_general(
+            &preferences,
+            EditorFamily::Podxt,
+            GeneralChanges {
+                double_click_opens_editor: Some(raises_editor),
+                library_home: Some(folder.path().to_owned()),
+                ..GeneralChanges::default()
+            },
+        )
+        .unwrap();
+        fs::write(
+            folder.path().join("audition.l6t"),
+            PodTone::new_podxt_tone("Audition target")
+                .unwrap()
+                .as_bytes(),
+        )
+        .unwrap();
+
+        let ctx = egui::Context::default();
+        let mut app = Workbench::new(
+            &ctx,
+            EditorDefaults {
+                artwork: PathBuf::new(),
+                preferences: Some(preferences),
+                startup_panel: None,
+            },
+        );
+        app.theme_polled = Instant::now();
+        #[cfg(feature = "usb")]
+        {
+            app.detection = None;
+        }
+        app.new_tab(&super::super::FAMILY);
+        app.podxt_mut().table_view_in_test = true;
+        app.podxt_mut().locker.set_visible(true);
+        let locker = HeadlessLocker::new(&ctx);
+        locker.render(&ctx, &mut app, vec![]);
+        let pos = {
+            let child = locker.child.borrow();
+            let (_, _, output) = child.frame.as_ref().unwrap();
+            label_position(output, "audition.l6t")
+        };
+        for press in [true, false, true] {
+            locker.child.borrow_mut().events = pointer_events(pos, press);
+            locker.render(&ctx, &mut app, vec![]);
+        }
+        assert_ne!(app.podxt().pod_name, "Audition target");
+        locker.child.borrow_mut().events = pointer_events(pos, false);
+        let output = locker.render(&ctx, &mut app, vec![]);
+        assert_eq!(app.podxt().pod_name, "Audition target");
+        let commands = &output.viewport_output[&egui::ViewportId::ROOT].commands;
+        assert_eq!(
+            commands
+                .iter()
+                .any(|command| matches!(command, egui::ViewportCommand::Focus)),
+            raises_editor
+        );
+    }
+}
+
+fn pointer_events(pos: egui::Pos2, pressed: bool) -> Vec<egui::Event> {
+    vec![
+        egui::Event::PointerMoved(pos),
+        egui::Event::PointerButton {
+            pos,
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]
+}

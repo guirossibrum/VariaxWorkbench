@@ -9,10 +9,16 @@ use variax_workbench::{
     cli_actions::WorkbenchCommand,
     pod_preset::{
         PodBundleLibrary, PodMetadata, PodModelChange, PodTone, ToneError, list_podxt_files,
-        load_complete_podxt_backup, new_podxt_bundle, podxt_tone_from_dump, read_podxt_file,
-        save_podxt_html,
+        load_complete_podxt_backup, new_podxt_bundle_with_author, podxt_tone_from_dump,
+        read_podxt_file, save_podxt_html,
     },
 };
+
+pub(super) fn general_author() -> Result<String, String> {
+    use variax_workbench::variax_preferences::{EditorFamily, default_data_root, load};
+    let path = default_data_root().join("editor-preferences.txt");
+    Ok(load(&EditorFamily::Podxt.settings_path(&path))?.default_author)
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Entry {
@@ -202,13 +208,17 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
         ) => presentation::run(command, args),
         (W::PodxtNewTone, [output, name @ ..]) if name.len() <= 1 => {
             let name = name.first().map(utf8).transpose()?.unwrap_or("New Tone");
+            let author = general_author()?;
             write(output, |path| {
-                PodTone::new_podxt_tone(name)?.save_copy(path)
+                PodTone::new_podxt_tone_with_author(name, &author)?.save_copy(path)
             })
         }
-        (W::PodxtNewBank | W::PodxtNewCollection, [output]) => write(output, |path| {
-            new_podxt_bundle(command == W::PodxtNewBank)?.save_copy(path)
-        }),
+        (W::PodxtNewBank | W::PodxtNewCollection, [output]) => {
+            let author = general_author()?;
+            write(output, |path| {
+                new_podxt_bundle_with_author(command == W::PodxtNewBank, &author)?.save_copy(path)
+            })
+        }
         (W::PodxtCopy, [input, output]) => write_document(input, output, Document::save_copy),
         (W::PodxtEdit, [input, output, options @ ..]) => {
             let options = EditOptions::parse(options).map_err(CommandError::usage)?;
