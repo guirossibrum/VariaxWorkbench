@@ -58,6 +58,50 @@ fn one_checked_link_downloads_each_podxt_bank_in_order() {
 }
 
 #[test]
+fn closed_stdout_stops_the_download_and_checks_release() {
+    let first = podxt::Location::all(&[BankKind::Tones]).next().unwrap();
+    for release_failure in [false, true] {
+        let mut backend = CaptureBackend::new(vec![pod(vec![
+            pod_identity(),
+            stored(first, Some(tone_reply())),
+        ])]);
+        if release_failure {
+            backend.state.release_fails = Some(ProductProfile::PodxtLive);
+        }
+        let request = Request::parse(&["podxt", "--yes", "--json"].map(OsString::from)).unwrap();
+        let mut records = Vec::new();
+        let error = crate::cli_device::workflow::downloads::run(
+            &mut Downloads::default(),
+            &request,
+            &Trace::begin(Endpoint::Workbench),
+            || Ok(fixture()),
+            &backend,
+            |event| {
+                if event.read == 1 {
+                    event.write(
+                        DeviceFamily::PodXt,
+                        true,
+                        &mut crate::cli_output::ClosedPipe,
+                    )
+                } else {
+                    event.write(DeviceFamily::PodXt, true, &mut records)
+                }
+            },
+        )
+        .err()
+        .expect("a broken pipe prevents publication");
+        backend.assert_finished(1);
+        assert_eq!(error.is_broken_pipe(), !release_failure, "{error}");
+        if release_failure {
+            assert!(error.contains("Fake release failed"), "{error}");
+        }
+        let records = String::from_utf8(records).unwrap();
+        assert!(records.contains("reading"));
+        assert!(!records.contains("complete"));
+    }
+}
+
+#[test]
 fn podxt_cancel_and_partial_timeout_release_without_publishing() {
     for cancelled in [false, true] {
         let slots = podxt::Location::all(&[BankKind::Tones])

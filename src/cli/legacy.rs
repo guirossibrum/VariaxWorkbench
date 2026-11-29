@@ -3,6 +3,7 @@ use variax_workbench::cli_actions::LegacyCommand;
 use variax_workbench::cli_output::CommandError;
 use variax_workbench::preset::PresetFile;
 use variax_workbench::{PODXT_ROUTING_ENABLE, PresetMetadata, metadata_requests, midi_enable};
+use variax_workbench::{output, outputln};
 
 fn hex(bytes: &[u8]) -> String {
     bytes
@@ -36,10 +37,10 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
             .skip(1)
             .any(|arg| arg == "-h" || arg.as_encoded_bytes().starts_with(b"--"))
         {
-            println!(
+            outputln!(
                 "Usage: variax-workbench {}\n{READ_CURRENT_REDIRECT}",
                 LegacyCommand::ReadCurrent.spec().usage()
-            );
+            )?;
             return Ok(());
         }
         return Err(CommandError::refused(READ_CURRENT_REDIRECT));
@@ -53,29 +54,29 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
         .collect::<Result<_, _>>()?;
     match command {
         Some(LegacyCommand::MathProfile) if args.len() == 1 => {
-            println!("{}", variax_workbench::math::PROFILE);
+            outputln!("{}", variax_workbench::math::PROFILE)?;
         }
         Some(LegacyCommand::AudioCapabilities) if args.len() == 1 => {
             variax_workbench::rig::audio::Registry::frozen()?
                 .write_tsv(std::io::stdout().lock())
-                .map_err(|e| e.to_string())?;
+                .map_err(CommandError::stdout)?;
         }
         Some(LegacyCommand::AudioRouteDeclarations) if args.len() == 1 => {
             variax_workbench::rig::audio::write_declaration_tsv(std::io::stdout().lock())
-                .map_err(|e| e.to_string())?;
+                .map_err(CommandError::stdout)?;
         }
         Some(LegacyCommand::Preview) if args.len() == 1 => {
-            println!("Offline byte preview; no device opened. Live access is locked.");
-            println!("PODxt routing enable: {}", hex(&PODXT_ROUTING_ENABLE));
-            println!("Variax MIDI enable:   {}", hex(&midi_enable()));
+            outputln!("Offline byte preview; no device opened. Live access is locked.")?;
+            outputln!("PODxt routing enable: {}", hex(&PODXT_ROUTING_ENABLE))?;
+            outputln!("Variax MIDI enable:   {}", hex(&midi_enable()))?;
             for (i, request) in metadata_requests().iter().enumerate() {
-                println!("Metadata block {}:    {}", i + 1, hex(request));
+                outputln!("Metadata block {}:    {}", i + 1, hex(request))?;
             }
         }
         Some(LegacyCommand::Decode) if args.len() == 3 => {
             let first = fs::read(&args[1]).map_err(|e| format!("{}: {e}", args[1]))?;
             let second = fs::read(&args[2]).map_err(|e| format!("{}: {e}", args[2]))?;
-            println!("{:#?}", PresetMetadata::from_replies(&first, &second)?);
+            outputln!("{:#?}", PresetMetadata::from_replies(&first, &second)?)?;
         }
         Some(LegacyCommand::RenderPreset) if matches!(args.len(), 4 | 5) => {
             let preset = read_preset(&args[1])?;
@@ -137,7 +138,7 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
             write_new(&args[3], &output.packed())?;
         }
         Some(LegacyCommand::Inspect) if args.len() == 2 => {
-            print!("{}", read_preset(&args[1])?.summary());
+            output!("{}", read_preset(&args[1])?.summary())?;
         }
         Some(LegacyCommand::InspectWorkbenchAsset) if args.len() == 2 => {
             let file = fs::File::open(&args[1]).map_err(|e| format!("{}: {e}", args[1]))?;
@@ -148,7 +149,7 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
             let inspection =
                 variax_workbench::workbench_asset::WorkbenchAssetInspection::parse(&bytes)
                     .map_err(|e| format!("{}: {e}", args[1]))?;
-            print!("{}", inspection.summary());
+            output!("{}", inspection.summary())?;
         }
         Some(
             command @ (LegacyCommand::DspBlock
@@ -172,7 +173,7 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
             } else {
                 variax_workbench::dsp::write_eq_analysis(&mut patch, &args[2], &bytes)?;
             }
-            println!(
+            outputln!(
                 "{}",
                 patch
                     .words
@@ -180,7 +181,7 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
                     .map(|v| format!("{v:08x}"))
                     .collect::<Vec<_>>()
                     .join(" ")
-            );
+            )?;
         }
         Some(LegacyCommand::DspBodyVariant) if args.len() == 4 => {
             let body = variax_workbench::body::BodyDefinition::parse(
@@ -219,13 +220,13 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
                 mix: f32::from_bits(values[4]),
             };
             let c = variax_workbench::dsp::equalizer_coefficients(p, f32::from_bits(values[5]))?;
-            println!(
+            outputln!(
                 "{}",
                 c.iter()
                     .map(|v| format!("{:08x}", v.to_bits()))
                     .collect::<Vec<_>>()
                     .join(" ")
-            );
+            )?;
         }
         Some(LegacyCommand::DspBiquad) if args.len() == 5 => {
             let values = args[1..]
@@ -239,14 +240,14 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
                 f32::from_bits(values[2]),
                 f32::from_bits(values[3]),
             )?;
-            println!(
+            outputln!(
                 "{}",
                 output
                     .iter()
                     .map(|v| format!("{:08x}", v.to_bits()))
                     .collect::<Vec<_>>()
                     .join(" ")
-            );
+            )?;
         }
         Some(LegacyCommand::DspResponse) if args.len() == 3 => {
             let mut seed = u32::from_str_radix(&args[1], 16).map_err(|e| e.to_string())?;
@@ -259,7 +260,7 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
                 *word = seed;
             }
             patch.write_pickup_response(&response, controls)?;
-            println!(
+            outputln!(
                 "{}",
                 patch
                     .words
@@ -267,7 +268,7 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
                     .map(|v| format!("{v:08x}"))
                     .collect::<Vec<_>>()
                     .join(" ")
-            );
+            )?;
         }
         Some(LegacyCommand::DspGeometry) if args.len() == 3 => {
             let mut seed = u32::from_str_radix(&args[1], 16).map_err(|e| e.to_string())?;
@@ -280,7 +281,7 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
                 *word = seed;
             }
             patch.write_pickup_geometry(&input.project()?)?;
-            println!(
+            outputln!(
                 "{}",
                 patch
                     .words
@@ -288,7 +289,7 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
                     .map(|v| format!("{v:08x}"))
                     .collect::<Vec<_>>()
                     .join(" ")
-            );
+            )?;
         }
         Some(command @ (LegacyCommand::DspScalar | LegacyCommand::DspCoefficient))
             if args.len() >= 3 =>
@@ -309,7 +310,7 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
             } else {
                 patch.apply_coefficient(&args[2], &values)?;
             }
-            println!(
+            outputln!(
                 "{}",
                 patch
                     .words
@@ -317,12 +318,12 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
                     .map(|v| format!("{v:08x}"))
                     .collect::<Vec<_>>()
                     .join(" ")
-            );
+            )?;
         }
         Some(LegacyCommand::VxFloat) if args.len() == 2 => {
             let bits = u32::from_str_radix(&args[1], 16).map_err(|e| e.to_string())?;
             let result = variax_workbench::dsp::vx_float_words(f32::from_bits(bits));
-            println!("{:08x} {:08x}", result[0], result[1]);
+            outputln!("{:08x} {:08x}", result[0], result[1])?;
         }
         Some(LegacyCommand::PickupLevels) if args.len() == 9 => {
             use variax_workbench::pickup::{BalancedLevels, PickupLevel};
@@ -357,12 +358,12 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
                 value(7)?,
                 swap,
             )?;
-            println!(
+            outputln!(
                 "{:08x} {:08x} {:08x}",
                 r.pickup_db[0].to_bits(),
                 r.pickup_db[1].to_bits(),
                 r.trim_db.to_bits()
-            );
+            )?;
         }
         Some(LegacyCommand::PickupPlace) if args.len() == 7 => {
             let pickup = variax_workbench::models::PickupDefinition::parse(
@@ -394,21 +395,21 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
                 words.extend(coil.map(f32::to_bits));
                 words.extend([u32::from(placed.reverse_phase); 6]);
             }
-            println!(
+            outputln!(
                 "{}",
                 words
                     .iter()
                     .map(|v| format!("{v:08x}"))
                     .collect::<Vec<_>>()
                     .join(" ")
-            );
+            )?;
         }
         Some(LegacyCommand::PickupProject) if args.len() == 2 => {
             let input = variax_workbench::pickup::GeometryInput::parse(
                 &fs::read(&args[1]).map_err(|e| e.to_string())?,
             )?;
             let projection = input.project()?;
-            println!(
+            outputln!(
                 "{}",
                 projection
                     .words()
@@ -416,7 +417,7 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
                     .map(|v| format!("{v:08x}"))
                     .collect::<Vec<_>>()
                     .join(" ")
-            );
+            )?;
         }
         Some(LegacyCommand::BodyPoleOffsets) if args.len() == 3 => {
             let body = variax_workbench::body::BodyDefinition::parse(
@@ -424,14 +425,14 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
             )?;
             let position =
                 f32::from_bits(u32::from_str_radix(&args[2], 16).map_err(|e| e.to_string())?);
-            println!(
+            outputln!(
                 "{}",
                 body.pole_offsets_at(position)?
                     .iter()
                     .map(|v| format!("{:08x}", v.to_bits()))
                     .collect::<Vec<_>>()
                     .join(" ")
-            );
+            )?;
         }
         Some(command @ (LegacyCommand::PickupTables | LegacyCommand::PickupCalculated))
             if (command == LegacyCommand::PickupTables && (6..=7).contains(&args.len()))
@@ -501,7 +502,7 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
                         taper,
                     },
                 )? {
-                    Some(response) => println!(
+                    Some(response) => outputln!(
                         "{}",
                         response
                             .fields()
@@ -509,8 +510,8 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
                             .map(|(offset, bits)| format!("{offset:x}:{bits:08x}"))
                             .collect::<Vec<_>>()
                             .join(" ")
-                    ),
-                    None => println!("inactive"),
+                    )?,
+                    None => outputln!("inactive")?,
                 }
                 return Ok(());
             }
@@ -523,7 +524,7 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
                     taper,
                 },
             )? {
-                Some(table) => println!(
+                Some(table) => outputln!(
                     "{}",
                     table
                         .0
@@ -531,8 +532,8 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
                         .map(|v| format!("{:016x}", v.to_bits()))
                         .collect::<Vec<_>>()
                         .join(" ")
-                ),
-                None => println!("inactive"),
+                )?,
+                None => outputln!("inactive")?,
             }
         }
         Some(LegacyCommand::PickupFilter2) if args.len() == 9 => {
@@ -566,12 +567,12 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
             };
             let result = variax_workbench::models::PickupCircuit::from(&definition)
                 .fit_secondary_filter(wiring, primary, settings)?;
-            println!(
+            outputln!(
                 "{:016x} {:016x} {:016x}",
                 result.frequency.to_bits(),
                 result.q.to_bits(),
                 result.gain.to_bits()
-            );
+            )?;
         }
         Some(LegacyCommand::PickupBandpass) if args.len() == 5 => {
             let rate =
@@ -589,7 +590,7 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
                     gain: values[2],
                 },
             );
-            println!(
+            outputln!(
                 "{}",
                 result
                     .0
@@ -597,7 +598,7 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
                     .map(|v| format!("{:016x}", v.to_bits()))
                     .collect::<Vec<_>>()
                     .join(" ")
-            );
+            )?;
         }
         Some(LegacyCommand::PickupBiquadResponse) if args.len() == 8 => {
             let rate =
@@ -611,11 +612,11 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
                 .try_into()
                 .map_err(|e: std::array::TryFromSliceError| e.to_string())?;
             let response = variax_workbench::pickup::Biquad(coefficients).response(rate, values[0]);
-            println!(
+            outputln!(
                 "{:016x} {:016x}",
                 response.real.to_bits(),
                 response.imaginary.to_bits()
-            );
+            )?;
         }
         Some(command @ (LegacyCommand::PickupResponse | LegacyCommand::PickupFilter1))
             if (command == LegacyCommand::PickupResponse && args.len() == 5)
@@ -642,19 +643,19 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
             };
             if command == LegacyCommand::PickupFilter1 {
                 let filter = pickup.fit_primary_filter(wiring, value(2)?, value(3)?)?;
-                println!(
+                outputln!(
                     "{:016x} {:016x} {:016x}",
                     filter.frequency.to_bits(),
                     filter.q.to_bits(),
                     filter.gain.to_bits()
-                );
+                )?;
             } else {
                 let response = pickup.response(wiring, value(2)?, value(3)?, value(4)?);
-                println!(
+                outputln!(
                     "{:016x} {:016x}",
                     response.real.to_bits(),
                     response.imaginary.to_bits()
-                );
+                )?;
             }
         }
         Some(LegacyCommand::CombinePickups) if args.len() == 4 => {
@@ -671,14 +672,14 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
             };
             let result = load(&args[1])?.combine(load(&args[2])?, wiring);
             let c = result.circuit;
-            println!(
+            outputln!(
                 "{} {:016x} {:016x} {:016x} {:016x}",
                 u8::from(result.active),
                 c.dc_resistance.to_bits(),
                 c.magnetic_resistance.to_bits(),
                 c.inductance.to_bits(),
                 c.capacitance.to_bits()
-            );
+            )?;
         }
         Some(LegacyCommand::BlendBody) if args.len() == 6 => {
             let body = variax_workbench::body::BodyDefinition::parse(
@@ -723,7 +724,7 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
             )?;
             let normalized =
                 body.normalized_pickup_position(f32::from_bits(parse_id(&args[2])?))?;
-            println!("{:08x}", normalized.to_bits());
+            outputln!("{:08x}", normalized.to_bits())?;
         }
         Some(LegacyCommand::BodyPlan) if args.len() == 4 => {
             let mode = args[1]
@@ -734,13 +735,13 @@ pub(super) fn run(command: Option<LegacyCommand>, args: Vec<OsString>) -> Result
                 f32::from_bits(parse_id(&args[2])?),
                 f32::from_bits(parse_id(&args[3])?),
             )?;
-            println!("{plan}");
+            outputln!("{plan}")?;
         }
         Some(LegacyCommand::InspectBundle) if args.len() == 2 => {
             let bundle = variax_workbench::bundle::BundleFile::parse(
                 fs::read(&args[1]).map_err(|e| e.to_string())?,
             )?;
-            print!("{}", bundle.summary());
+            output!("{}", bundle.summary())?;
         }
         Some(LegacyCommand::ExtractPreset) if args.len() == 5 => {
             let bundle = variax_workbench::bundle::BundleFile::parse(

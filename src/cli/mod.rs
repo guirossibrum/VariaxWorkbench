@@ -1,3 +1,4 @@
+use variax_workbench::{output, outputln};
 mod diagnostics;
 mod files;
 mod hd500x;
@@ -22,15 +23,18 @@ fn section_commands(section: Section) -> impl Iterator<Item = cli_actions::Comma
         .filter(move |spec| spec.section == section)
 }
 
-fn print_commands(commands: impl Iterator<Item = cli_actions::CommandSpec>) {
+fn print_commands(
+    commands: impl Iterator<Item = cli_actions::CommandSpec>,
+) -> Result<(), CommandError> {
     for spec in commands {
         let usage = spec.usage();
         if spec.description.is_empty() {
-            println!("  {usage}");
+            outputln!("  {usage}")?;
         } else {
-            println!("  {usage:<32} {}", spec.description);
+            outputln!("  {usage:<32} {}", spec.description)?;
         }
     }
+    Ok(())
 }
 
 fn command_groups() -> impl Iterator<Item = Section> {
@@ -43,15 +47,15 @@ fn command_groups() -> impl Iterator<Item = Section> {
     sections.into_iter()
 }
 
-fn print_help() {
-    println!("Usage: variax-workbench <COMMAND>\n\nWorkbench commands:");
-    print_commands(WorkbenchCommand::ALL.iter().map(|command| command.spec()));
+fn print_help() -> Result<(), CommandError> {
+    outputln!("Usage: variax-workbench <COMMAND>\n\nWorkbench commands:")?;
+    print_commands(WorkbenchCommand::ALL.iter().map(|command| command.spec()))?;
     for section in command_groups() {
         let group = section_commands(section)
             .next()
             .expect("nonempty command group")
             .path[0];
-        println!("  {group} --help");
+        outputln!("  {group} --help")?;
     }
     for (section, heading) in [
         (Section::LegacyFiles, "Legacy file commands"),
@@ -60,17 +64,19 @@ fn print_help() {
     ] {
         let mut commands = section_commands(section).peekable();
         if commands.peek().is_some() {
-            println!("\n{heading}:");
-            print_commands(commands);
+            outputln!("\n{heading}:")?;
+            print_commands(commands)?;
         }
     }
+    Ok(())
 }
 
-fn print_group_help(section: Section) {
-    println!("Usage:");
+fn print_group_help(section: Section) -> Result<(), CommandError> {
+    outputln!("Usage:")?;
     for spec in section_commands(section) {
-        println!("  variax-workbench {}", spec.usage());
+        outputln!("  variax-workbench {}", spec.usage())?;
     }
+    Ok(())
 }
 
 fn invalid_usage(section: Section) -> CommandError {
@@ -95,44 +101,44 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
         if (spec.path.len() > 1 || command == W::Version)
             && matches!(values, [help] if help == "--help" || help == "-h")
         {
-            println!(
+            outputln!(
                 "Usage: variax-workbench {}\n{}",
                 spec.usage(),
                 spec.description
-            );
+            )?;
             match command {
-                W::RigCheckPractice => rig_check::print_practice_help(),
-                W::VariaxEdit => variax::print_help(),
-                W::RecordingSession => recording::print_help(),
-                _ if spec.section == Section::Hd500x => hd500x::print_help(),
+                W::RigCheckPractice => rig_check::print_practice_help()?,
+                W::VariaxEdit => variax::print_help()?,
+                W::RecordingSession => recording::print_help()?,
+                _ if spec.section == Section::Hd500x => hd500x::print_help()?,
                 W::DeviceVariaxWrite
                 | W::DeviceVariaxReadUnmodified
                 | W::DeviceVariaxRevert
                 | W::DeviceVariaxSync => {
-                    variax_workbench::cli_device::print_variax_sync_help();
+                    variax_workbench::cli_device::print_variax_sync_help()?;
                 }
-                W::DeviceRecall => variax_workbench::cli_device::print_recall_help(),
-                W::DeviceStore => variax_workbench::cli_device::print_store_help(),
+                W::DeviceRecall => variax_workbench::cli_device::print_recall_help()?,
+                W::DeviceStore => variax_workbench::cli_device::print_store_help()?,
                 W::DeviceRecallVariax | W::DeviceRecallLinked => {
-                    variax_workbench::cli_device::print_variax_recall_help(command);
+                    variax_workbench::cli_device::print_variax_recall_help(command)?;
                 }
-                W::DeviceCheck => variax_workbench::cli_device::print_check_help(),
-                W::DeviceDownload => variax_workbench::cli_device::print_download_help(),
-                W::DeviceBackup => variax_workbench::cli_device::print_backup_help(),
-                W::DeviceStringVolume => variax_workbench::cli_device::print_string_volume_help(),
+                W::DeviceCheck => variax_workbench::cli_device::print_check_help()?,
+                W::DeviceDownload => variax_workbench::cli_device::print_download_help()?,
+                W::DeviceBackup => variax_workbench::cli_device::print_backup_help()?,
+                W::DeviceStringVolume => variax_workbench::cli_device::print_string_volume_help()?,
                 W::DeviceStatus | W::DeviceReadCurrent | W::DevicePodxtDiagnostic => {
-                    variax_workbench::cli_device::print_help_notes();
+                    variax_workbench::cli_device::print_help_notes()?;
                 }
                 W::DevicePodxtStage | W::DevicePodxtEdit => {
-                    variax_workbench::cli_device::print_podxt_edit_help();
+                    variax_workbench::cli_device::print_podxt_edit_help()?;
                 }
                 W::DevicePodxtSession => {
-                    println!("{}", variax_workbench::cli_device::PODXT_SESSION_HELP)
+                    outputln!("{}", variax_workbench::cli_device::PODXT_SESSION_HELP)?
                 }
                 W::DeviceFollow | W::DeviceTuner => {
-                    variax_workbench::cli_device::print_stream_help(command);
+                    variax_workbench::cli_device::print_stream_help(command)?;
                 }
-                W::RigCheckRun | W::RigCheckContinue => rig_check::print_real_help(),
+                W::RigCheckRun | W::RigCheckContinue => rig_check::print_real_help()?,
                 _ => (),
             }
             return Ok(());
@@ -147,16 +153,16 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
         return match (command, values) {
             (W::Gui, _) => unreachable!("GUI requests run on the main thread"),
             (W::Help, []) => {
-                print_help();
+                print_help()?;
                 Ok(())
             }
             (W::Help, _) => legacy::run(None, args),
             (W::Session, _) => session::run(values),
             (W::Coverage, []) => {
-                print!("{}", cli_actions::inventory_markdown());
+                output!("{}", cli_actions::inventory_markdown())?;
                 Ok(())
             }
-            (W::PresetInspect, [input]) => Ok(preset::inspect(Path::new(input))?),
+            (W::PresetInspect, [input]) => preset::inspect(Path::new(input)),
             (W::PresetRename, [input, output, name]) => Ok(preset::rename(
                 Path::new(input),
                 Path::new(output),
@@ -245,8 +251,8 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
             (W::RigCheckRun, []) => rig_check::real(None),
             (W::RigCheckContinue, [report]) => rig_check::real(Some(Path::new(report))),
             (W::RigCheckPractice, [out]) => rig_check::practice(Path::new(out)),
-            (W::RigCheckReportShow, [report]) => Ok(rig_check::show(Path::new(report))?),
-            (W::RigCheckReportLast, [dir]) => Ok(rig_check::show_latest(Path::new(dir))?),
+            (W::RigCheckReportShow, [report]) => rig_check::show(Path::new(report)),
+            (W::RigCheckReportLast, [dir]) => rig_check::show_latest(Path::new(dir)),
             (W::RigCheckReportCopy, [report]) => rig_check::copy(Path::new(report), None),
             (W::RigCheckReportCopy, [report, out]) => {
                 rig_check::copy(Path::new(report), Some(Path::new(out)))
@@ -315,19 +321,19 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
         })
     }) {
         if matches!(args.as_slice(), [_, help] if help == "--help" || help == "-h") {
-            print_group_help(section);
+            print_group_help(section)?;
             match section {
-                Section::Preset => preset::print_formats(),
-                Section::Variax => variax::print_help(),
-                Section::Hd500x => hd500x::print_help(),
-                Section::Podxt => podxt::print_help(),
-                Section::Recording => recording::print_help(),
+                Section::Preset => preset::print_formats()?,
+                Section::Variax => variax::print_help()?,
+                Section::Hd500x => hd500x::print_help()?,
+                Section::Podxt => podxt::print_help()?,
+                Section::Recording => recording::print_help()?,
                 Section::Device => {
-                    println!("\nRun 'variax-workbench device capabilities' to list family IDs.")
+                    outputln!("\nRun 'variax-workbench device capabilities' to list family IDs.")?
                 }
                 Section::RigCheck => {
-                    rig_check::print_practice_help();
-                    rig_check::print_real_help();
+                    rig_check::print_practice_help()?;
+                    rig_check::print_real_help()?;
                 }
                 _ => (),
             }
@@ -341,7 +347,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
 fn print_device_capabilities(family: Option<&str>) -> Result<(), CommandError> {
     match cli_actions::device_help(family) {
         Some(help) => {
-            print!("{help}");
+            output!("{help}")?;
             Ok(())
         }
         None => Err(CommandError::usage(

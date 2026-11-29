@@ -1,38 +1,40 @@
-use std::io::{self, BufRead, IsTerminal, Write};
+use std::io::{self, BufRead, IsTerminal};
 use std::path::Path;
 use variax_workbench::cli_output::{CommandError, Status};
+use variax_workbench::{output, outputln};
 
 use variax_workbench::cli_actions::WorkbenchCommand;
 use variax_workbench::pod_audio::{RecordRoute, behavior};
 use variax_workbench::recording::{self, ClockSelection, InputSelection, Panel};
 
-pub(super) fn print_help() {
-    println!(
+pub(super) fn print_help() -> Result<(), CommandError> {
+    outputln!(
         "\n{}\n{}\n\nEnter one command per line in a recording session:",
         recording::OFFLINE_BANNER,
         recording::NO_AUTO_START,
-    );
-    println!("  route MODE (see modes below)");
-    println!("  clock 44100|48000|podxt (podxt selects the exact test clock)");
-    println!("  input synthetic|simulated-callback|static-podxt-synthetic");
-    println!("  load WAV_PATH (selects WAV file input)");
-    println!("  plan | check-external | status");
-    println!("  start | feed | stop");
-    println!("  save wav|aiff NEW_PATH (writes audio and a sidecar)");
-    println!("  cancel --confirm-discard");
-    println!("  close | open (hide or reopen the recorder, retaining the take)");
-    println!("  quit [--confirm-discard] | help");
-    println!("\nRoute modes:");
+    )?;
+    outputln!("  route MODE (see modes below)")?;
+    outputln!("  clock 44100|48000|podxt (podxt selects the exact test clock)")?;
+    outputln!("  input synthetic|simulated-callback|static-podxt-synthetic")?;
+    outputln!("  load WAV_PATH (selects WAV file input)")?;
+    outputln!("  plan | check-external | status")?;
+    outputln!("  start | feed | stop")?;
+    outputln!("  save wav|aiff NEW_PATH (writes audio and a sidecar)")?;
+    outputln!("  cancel --confirm-discard")?;
+    outputln!("  close | open (hide or reopen the recorder, retaining the take)")?;
+    outputln!("  quit [--confirm-discard] | help")?;
+    outputln!("\nRoute modes:")?;
     for (route, label) in recording::ROUTE_CHOICES {
-        println!("  {}  {label}", behavior(route).mode_number);
+        outputln!("  {}  {label}", behavior(route).mode_number)?;
     }
-    println!(
+    outputln!(
         "\nUse WAV with an integer clock or AIFF with the exact PODxt test clock.\n\
          Static PODxt synthetic input is Linux-only. Both callback and static\n\
          PODxt test inputs use generated data. Paths may contain spaces.\n\
          Quit refuses an unsaved take. Save or explicitly discard it before EOF.\n\
          Rejected commands leave the session open and cause a nonzero exit status."
-    );
+    )?;
+    Ok(())
 }
 
 pub(super) fn run(args: &[std::ffi::OsString]) -> Result<(), CommandError> {
@@ -49,15 +51,14 @@ pub(super) fn run(args: &[std::ffi::OsString]) -> Result<(), CommandError> {
     let mut panel = Panel::new();
     let mut open = true;
     let mut had_error = false;
-    println!("{}", recording::OFFLINE_BANNER);
-    println!("{}", recording::DEVICE_CAPTURE_LOCKED);
+    outputln!("{}", recording::OFFLINE_BANNER)?;
+    outputln!("{}", recording::DEVICE_CAPTURE_LOCKED)?;
     if interactive {
-        println!("Enter help for commands.");
+        outputln!("Enter help for commands.")?;
     }
     loop {
         if interactive {
-            print!("recording> ");
-            io::stdout().flush().map_err(|error| error.to_string())?;
+            output!("recording> ")?;
         }
         let Some(line) = lines.next() else {
             if panel.has_unsaved_take() {
@@ -81,7 +82,7 @@ pub(super) fn run(args: &[std::ffi::OsString]) -> Result<(), CommandError> {
         let result = match (command, arguments) {
             ("", _) => continue,
             ("help", "") => {
-                print_help();
+                print_help()?;
                 continue;
             }
             ("quit", "") if panel.has_unsaved_take() => {
@@ -91,10 +92,10 @@ pub(super) fn run(args: &[std::ffi::OsString]) -> Result<(), CommandError> {
             ("quit", "--confirm-discard") if !panel.has_unsaved_take() => break,
             ("quit", "--confirm-discard") => match panel.cancel() {
                 Ok(()) => {
-                    println!("{}", panel.message());
+                    outputln!("{}", panel.message())?;
                     break;
                 }
-                Err(error) => Err(error.to_string()),
+                Err(error) => Err(error.to_string().into()),
             },
             ("open", "") | ("close", "") => {
                 open = command == "open";
@@ -104,6 +105,9 @@ pub(super) fn run(args: &[std::ffi::OsString]) -> Result<(), CommandError> {
             _ => apply(&mut panel, command, arguments),
         };
         if let Err(error) = result {
+            if error.is_stdout_error() {
+                return Err(error);
+            }
             eprintln!("Recording: {error}");
             had_error = true;
         }
@@ -120,7 +124,7 @@ fn split_command(line: &str) -> (&str, &str) {
     (command, arguments.trim_start())
 }
 
-fn apply(panel: &mut Panel, command: &str, arguments: &str) -> Result<(), String> {
+fn apply(panel: &mut Panel, command: &str, arguments: &str) -> Result<(), CommandError> {
     let result = match (command, arguments) {
         ("route", mode) => panel.select_route(parse_route(mode)?),
         ("clock", clock) => panel.select_clock(parse_clock(clock)?),
@@ -143,19 +147,19 @@ fn apply(panel: &mut Panel, command: &str, arguments: &str) -> Result<(), String
             _ => return Err("Use 'save wav NEW_PATH' or 'save aiff NEW_PATH'.".into()),
         },
         ("status", "") => {
-            println!("{}", panel.phase_label());
-            println!("{}", panel.guide_line());
-            println!("{}", panel.meter_line());
-            println!("{}", panel.message());
+            outputln!("{}", panel.phase_label())?;
+            outputln!("{}", panel.guide_line())?;
+            outputln!("{}", panel.meter_line())?;
+            outputln!("{}", panel.message())?;
             return Ok(());
         }
         _ => return Err("Unknown recording command or arguments. Enter 'help' for usage.".into()),
     };
     result.map_err(|error| error.to_string())?;
     match command {
-        "route" => println!("{}", panel.guide_line()),
-        "feed" => println!("{}", panel.meter_line()),
-        "plan" | "start" | "stop" | "cancel" | "save" => println!("{}", panel.message()),
+        "route" => outputln!("{}", panel.guide_line())?,
+        "feed" => outputln!("{}", panel.meter_line())?,
+        "plan" | "start" | "stop" | "cancel" | "save" => outputln!("{}", panel.message())?,
         _ => (),
     }
     Ok(())

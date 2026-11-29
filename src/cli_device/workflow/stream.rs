@@ -99,6 +99,19 @@ impl Event {
         }
     }
 
+    pub(in crate::cli_device) fn write(
+        &self,
+        unit: &str,
+        json: bool,
+        analog: bool,
+        output: &mut impl std::io::Write,
+    ) -> Result<(), CommandError> {
+        crate::cli_output::write_output(
+            output,
+            format_args!("{}\n", self.render(unit, json, analog)?),
+        )
+    }
+
     pub(in crate::cli_device) fn render(
         &self,
         unit: &str,
@@ -346,6 +359,16 @@ impl Stream {
                 );
                 match result {
                     Ok(()) => Ok(if stopping() { "stopped" } else { "completed" }),
+                    Err(detail)
+                        if matches!(command, ReadCommand::Tuner)
+                            && (detail.starts_with("Tuner off failed:")
+                                || detail.contains(" Tuner off also failed:")) =>
+                    {
+                        Err(Failure {
+                            state: State::CleanupFailed,
+                            detail,
+                        })
+                    }
                     Err(detail) if outstanding => {
                         Err(incomplete(format!("{detail} {PODXT_PENDING_REPLY}")))
                     }
@@ -362,8 +385,8 @@ pub(in crate::cli_device) fn run<B: Backend>(
     trace: &Trace,
     inventory: impl FnOnce() -> Result<Vec<Bridge>, String>,
     backend: &B,
-    mut emit: impl FnMut(&str, Event) -> Result<(), String>,
-) -> Result<(), String> {
+    mut emit: impl FnMut(&str, Event) -> Result<(), CommandError>,
+) -> Result<(), CommandError> {
     let stream = match (request.family, &request.action) {
         (Some(DeviceFamily::VariaxWorkbench), Action::Follow) => Stream::Variax,
         (Some(DeviceFamily::PodXt), Action::Follow) => Stream::Podxt(ReadCommand::Follow),
@@ -407,7 +430,7 @@ pub(in crate::cli_device) fn run<B: Backend>(
                 (Stage::Poll, Outcome::Started | Outcome::NoPacket)
             )
         };
-        trace.observe_device_filtered(retain, || {
+        let admitted = trace.observe_device_filtered(retain, || {
             run_if_unlocked(Gate::OsDiscovery, || {
                 let run = || {
                     run_if_unlocked(Gate::CurrentSettingsRead, || {
@@ -446,7 +469,7 @@ pub(in crate::cli_device) fn run<B: Backend>(
                             stream.record(&trace, Disposition::Cancelled, false);
                         }
                         drop(lease);
-                        finish(unit, &trace, result, output_error, &mut emit)
+                        Ok(finish(unit, &trace, result, output_error, &mut emit))
                     })
                 };
                 match stream {
@@ -457,9 +480,13 @@ pub(in crate::cli_device) fn run<B: Backend>(
                     Stream::Podxt(_) => run(),
                 }
             })
-        })
+        });
+        match admitted {
+            Ok(result) => result,
+            Err(detail) => Err(crate::cli_device::admission_error(detail)),
+        }
     } else {
-        Err(STREAM_CONSENT.into())
+        Err(CommandError::refused(STREAM_CONSENT))
     };
     trace.finished(result.is_ok());
     result
@@ -469,9 +496,9 @@ fn finish(
     unit: &str,
     trace: &Trace,
     result: Result<&'static str, Failure>,
-    output_error: Option<String>,
-    emit: &mut impl FnMut(&str, Event) -> Result<(), String>,
-) -> Result<(), String> {
+    output_error: Option<CommandError>,
+    emit: &mut impl FnMut(&str, Event) -> Result<(), CommandError>,
+) -> Result<(), CommandError> {
     use Outcome as O;
     let (event, outcome, error) = match result {
         Ok("disconnected") => (
@@ -505,14 +532,14 @@ fn finish(
         ConnectionStage::Follow,
         outcome,
     );
-    if let Some(output_error) = output_error {
-        return Err(error.map_or_else(
-            || format!("Cannot write device stream: {output_error}"),
-            |error| format!("Cannot write device stream: {output_error}. {error}"),
-        ));
+    match (output_error.map_or_else(|| emit(unit, event), Err), error) {
+        (Err(output_error), Some(detail)) if outcome == O::CleanupFailed => {
+            Err(output_error.with_failed_cleanup(&detail))
+        }
+        (Err(output_error), _) => Err(output_error),
+        (Ok(()), Some(detail)) => Err(detail.into()),
+        (Ok(()), None) => Ok(()),
     }
-    let written = emit(unit, event);
-    error.map_or(written, Err)
 }
 
 #[cfg(test)]

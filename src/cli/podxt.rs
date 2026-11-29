@@ -1,3 +1,4 @@
+use variax_workbench::{output, outputln};
 mod presentation;
 
 use line6_devices::family::podxt::{BankKind, Location};
@@ -126,8 +127,8 @@ impl Document {
     }
 }
 
-pub(super) fn print_help() {
-    println!(
+pub(super) fn print_help() -> Result<(), CommandError> {
+    outputln!(
         "\nBANK:TONE and the final move position TO use one-based positions.\n\
          For writes, use --cancel in place of OUTPUT to cancel before reading any files.\n\
          Edit options may be repeated and run in order. --set accepts the displayed numeric value.\n\
@@ -136,7 +137,8 @@ pub(super) fn print_help() {
          --packs is a bit mask: 1 Metal Shop, 2 Collector Classics, 4 FX Junkie, 8 Bass Expansion.\n\
          Metadata fields: song, guitarist, band, author, pickup-type, pickup-position, style, notes.\n\
          Writes create new files. Removal and EQ reset require --confirm."
-    );
+    )?;
+    Ok(())
 }
 
 pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), CommandError> {
@@ -144,8 +146,8 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
     let spec = command.spec();
     let usage = || CommandError::usage(format!("Usage: variax-workbench {}", spec.usage()));
     if matches!(args, [help] if help == "--help" || help == "-h") {
-        println!("{}\n{}", usage(), spec.description);
-        print_help();
+        outputln!("{}\n{}", usage(), spec.description)?;
+        print_help()?;
         return Ok(());
     }
 
@@ -155,7 +157,7 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
                 .first()
                 .map(|arg| Entry::parse(utf8(arg)?))
                 .transpose()?;
-            inspect(&Document::read(input)?, entry).map_err(|error| error.detail().into())
+            inspect(&Document::read(input)?, entry)
         }
         (W::PodxtControls, [input, options @ ..]) => {
             let (entry, options) = match options {
@@ -183,7 +185,6 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
                 packs.unwrap_or_default(),
                 block,
             )
-            .map_err(|error| error.detail().into())
         }
         (
             W::PodxtPractice
@@ -259,7 +260,7 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
         }),
         (W::PodxtFiles, [directory]) => {
             for path in list_podxt_files(Path::new(directory)).map_err(|error| error.to_string())? {
-                println!("{path:?}");
+                outputln!("{path:?}")?;
             }
             Ok(())
         }
@@ -280,13 +281,13 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
                     .iter()
                     .position(|kind| *kind == slot.kind())
                     .expect("known bank");
-                println!(
+                outputln!(
                     "{}:{}\t{}\t{:?}",
                     bank + 1,
                     usize::from(slot.index()) + 1,
                     slot.slot_name(),
                     entry.tone.name()
-                );
+                )?;
             }
             Ok(())
         }
@@ -346,13 +347,25 @@ fn write_bundle(
     })
 }
 
-fn inspect(document: &Document, entry: Option<Entry>) -> Result<(), ToneError> {
+fn inspect(document: &Document, entry: Option<Entry>) -> Result<(), CommandError> {
     if let Document::Bundle(bundle) = document
         && entry.is_none()
     {
-        print!("{}", describe_bundle(bundle)?);
+        output!(
+            "{}",
+            describe_bundle(bundle).map_err(|error| error.detail())?
+        )?;
     } else {
-        print!("{}", describe_tone(document.tone(entry)?.as_ref())?);
+        output!(
+            "{}",
+            describe_tone(
+                document
+                    .tone(entry)
+                    .map_err(|error| error.detail())?
+                    .as_ref()
+            )
+            .map_err(|error| error.detail())?
+        )?;
     }
     Ok(())
 }
@@ -399,11 +412,19 @@ fn controls(
     entry: Option<Entry>,
     packs: u8,
     block: Option<&str>,
-) -> Result<(), ToneError> {
-    print!(
+) -> Result<(), CommandError> {
+    output!(
         "{}",
-        describe_controls(document.tone(entry)?.as_ref(), packs, block)?
-    );
+        describe_controls(
+            document
+                .tone(entry)
+                .map_err(|error| error.detail())?
+                .as_ref(),
+            packs,
+            block
+        )
+        .map_err(|error| error.detail())?
+    )?;
     Ok(())
 }
 

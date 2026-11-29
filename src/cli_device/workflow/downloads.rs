@@ -124,11 +124,11 @@ impl GatePolicy for Kind {
 struct ReadProgress<F> {
     emit: RefCell<F>,
     count: Cell<usize>,
-    output_error: RefCell<Option<String>>,
+    output_error: RefCell<Option<CommandError>>,
     total: usize,
 }
 
-impl<F: FnMut(Progress<'_>) -> Result<(), String>> ReadProgress<F> {
+impl<F: FnMut(Progress<'_>) -> Result<(), CommandError>> ReadProgress<F> {
     fn show(&self, state: &'static str, detail: Option<&str>) {
         self.show_outcome(state, detail, Status::Ok);
     }
@@ -159,7 +159,7 @@ pub(in crate::cli_device) fn run<B: Backend>(
     trace: &Trace,
     inventory: impl FnOnce() -> Result<Vec<Bridge>, String>,
     backend: &B,
-    emit: impl FnMut(Progress<'_>) -> Result<(), String>,
+    emit: impl FnMut(Progress<'_>) -> Result<(), CommandError>,
 ) -> Result<Completed, CommandError> {
     let kind = request.kind;
     let progress = ReadProgress {
@@ -265,8 +265,14 @@ pub(in crate::cli_device) fn run<B: Backend>(
             };
             progress.show_outcome(state, Some(&failure.detail), status);
             let error = progress.output_error.into_inner().map_or_else(
-                || CommandError::new(status, failure.detail).reported(),
-                CommandError::from,
+                || CommandError::new(status, &failure.detail).reported(),
+                |output_error| {
+                    if failure.state == State::CleanupFailed {
+                        output_error.with_failed_cleanup(&failure.detail)
+                    } else {
+                        output_error
+                    }
+                },
             );
             Err(error)
         }
@@ -281,7 +287,7 @@ struct Selected<'a, B, F> {
     progress: &'a ReadProgress<F>,
 }
 
-impl<B: Backend, F: FnMut(Progress<'_>) -> Result<(), String>> Selected<'_, B, F> {
+impl<B: Backend, F: FnMut(Progress<'_>) -> Result<(), CommandError>> Selected<'_, B, F> {
     fn read(&self, downloads: &mut Downloads) -> Result<Option<Download>, Failure> {
         let kind = self.request.kind;
         let key = (self.location.clone(), self.request.family);

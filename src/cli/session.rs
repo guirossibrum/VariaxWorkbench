@@ -1,4 +1,5 @@
 use variax_workbench::cli_output::{CommandError, Status};
+use variax_workbench::outputln;
 mod hd500x;
 mod podxt;
 mod variax;
@@ -134,11 +135,11 @@ impl Family {
 pub(super) fn run(args: &[OsString]) -> Result<(), CommandError> {
     match args {
         [flag] if flag == "--help" || flag == "-h" => {
-            println!(
+            outputln!(
                 "Usage: variax-workbench {}\n\n{}",
                 WorkbenchCommand::Session.spec().usage(),
                 help()
-            );
+            )?;
             return Ok(());
         }
         [] => {}
@@ -260,6 +261,7 @@ impl Session {
     ) -> Result<(), CommandError> {
         let mut failures = 0;
         let mut input_error = None;
+        let mut broken_pipe = None;
         for (index, line) in input.lines().enumerate() {
             let line = match line {
                 Ok(line) => line,
@@ -285,14 +287,21 @@ impl Session {
             let displayed = match result {
                 Ok(text) => output
                     .write_all(text.as_bytes())
-                    .and_then(|()| output.flush()),
+                    .and_then(|()| output.flush())
+                    .map_err(CommandError::stdout),
+                Err(error) if error.is_stdout_error() => Err(error),
                 Err(error) => {
                     failures += 1;
                     writeln!(errors, "Line {}: {error}", index + 1)
+                        .map_err(|error| CommandError::from(error.to_string()))
                 }
             };
             if let Err(error) = displayed {
-                input_error = Some(format!("Cannot display the session result: {error}"));
+                if error.is_broken_pipe() {
+                    broken_pipe = Some(error);
+                } else {
+                    input_error = Some(format!("Cannot display the session result: {error}"));
+                }
                 break;
             }
             if quit {
@@ -312,7 +321,15 @@ impl Session {
                 Disposition::Blocked
             },
         );
-        final_check.finished(pending.is_empty() && !locker_dirty && input_error.is_none());
+        final_check.finished(
+            pending.is_empty() && !locker_dirty && input_error.is_none() && broken_pipe.is_none(),
+        );
+        if let Some(error) = broken_pipe {
+            if !pending.is_empty() {
+                self.recover(&pending);
+            }
+            return Err(error);
+        }
         if !pending.is_empty() {
             return Err(CommandError::new(
                 Status::Incomplete,
@@ -339,7 +356,7 @@ impl Session {
         operation: &Operation,
         quit: &mut bool,
         output: &mut impl Write,
-    ) -> Result<String, String> {
+    ) -> Result<String, CommandError> {
         let args = &words[1..];
         match (words[0].as_str(), args) {
             ("help", []) => {
@@ -361,40 +378,40 @@ impl Session {
                 }
                 Ok(String::new())
             }
-            ("open-downloaded", [family]) => self.open_downloaded(family, None, operation),
-            ("open-downloaded", [family, id]) => self.open_downloaded(
+            ("open-downloaded", [family]) => Ok(self.open_downloaded(family, None, operation)?),
+            ("open-downloaded", [family, id]) => Ok(self.open_downloaded(
                 family,
                 Some(id.parse().map_err(|_| "Expected a capture number.")?),
                 operation,
-            ),
-            ("open", [family, path]) => self.open(family, Path::new(path), None, operation),
+            )?),
+            ("open", [family, path]) => Ok(self.open(family, Path::new(path), None, operation)?),
             ("new", [family, kind, path, options @ ..]) => {
-                self.open(family, output_path(path)?, Some((kind, options)), operation)
+                Ok(self.open(family, output_path(path)?, Some((kind, options)), operation)?)
             }
             ("tab", []) => {
                 record_shell(operation, ShellAction::SelectTab, Disposition::NoOp);
                 Ok(self.list_tabs())
             }
-            ("tab", [id]) => self.select_tab(id, operation),
-            ("save", [flag]) if flag == "--confirm" => self.save(None, operation),
+            ("tab", [id]) => Ok(self.select_tab(id, operation)?),
+            ("save", [flag]) if flag == "--confirm" => Ok(self.save(None, operation)?),
             ("save", _) => Err("Save requires --confirm.".into()),
-            ("save-as", [path]) => self.save(Some(output_path(path)?), operation),
-            ("undo", []) => self.history(false, operation),
-            ("redo", []) => self.history(true, operation),
-            ("close", _) => self.close(false, args, operation),
+            ("save-as", [path]) => Ok(self.save(Some(output_path(path)?), operation)?),
+            ("undo", []) => Ok(self.history(false, operation)?),
+            ("redo", []) => Ok(self.history(true, operation)?),
+            ("close", _) => Ok(self.close(false, args, operation)?),
             ("quit", _) => {
                 let result = self.close(true, args, operation);
                 *quit = result.is_ok() && self.tabs.is_empty() && args != ["--cancel"];
                 if *quit {
                     self.device_locker.discard();
                 }
-                result
+                Ok(result?)
             }
             ("podxt", [command, args @ ..]) if command == "device-locker" => {
                 let trace = operation.child(Endpoint::Podxt);
                 let result = self.device_locker_command(args, &trace);
                 trace.finished(result.is_ok());
-                result
+                Ok(result?)
             }
             ("variax", [command, rest @ ..])
                 if command == "live-edit"
@@ -414,7 +431,7 @@ impl Session {
                 let operation = operation.child(family.endpoint());
                 let result = document.command(args, &operation);
                 operation.finished(result.is_ok());
-                result
+                Ok(result?)
             }
         }
     }

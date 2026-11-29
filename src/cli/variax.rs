@@ -1,3 +1,4 @@
+use variax_workbench::{output, outputln};
 mod choices;
 mod workflows;
 
@@ -14,8 +15,8 @@ use variax_workbench::{
 use super::{files::cancelled, legacy::parse_id};
 use workflows::WorkflowEdit;
 
-pub(super) fn print_help() {
-    println!(
+pub(super) fn print_help() -> Result<(), CommandError> {
+    outputln!(
         "\nBANK and SLOT are zero-based decimal indices from 'variax inspect'.\n\
          SLOT_HEX, MODEL_HEX and PARAM_HEX use the IDs from a model's inspection.\n\
          edit options (applied in order):\n\
@@ -34,7 +35,8 @@ pub(super) fn print_help() {
          Use --slot before the edits to select the model in a bank or collection.\n\
          --output creates a new file. --save --confirm replaces the opened file if eligible.\n\
          --cancel exits before opening or writing any files."
-    );
+    )?;
+    Ok(())
 }
 
 pub(super) fn run(command: W, args: &[OsString]) -> Result<(), CommandError> {
@@ -100,12 +102,12 @@ pub(super) fn run(command: W, args: &[OsString]) -> Result<(), CommandError> {
     }
 }
 
-fn inspect(path: &Path, selection: Option<(usize, usize)>) -> Result<(), String> {
+fn inspect(path: &Path, selection: Option<(usize, usize)>) -> Result<(), CommandError> {
     let mut document = EditorDocument::open(path)?;
     if let Some((bank, slot)) = selection {
         document.select(bank, slot)?;
     }
-    print!("{}", describe(&document, selection.is_some()));
+    output!("{}", describe(&document, selection.is_some()))?;
     Ok(())
 }
 

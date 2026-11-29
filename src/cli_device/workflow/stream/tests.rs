@@ -2,7 +2,7 @@ use super::*;
 use crate::identity_stage::{bridge_reply, guitar_reply};
 use line6_devices::{
     family::podxt::{Global, Location as Slot, PodxtRequest},
-    session::Path,
+    session::{Path, Request as _},
 };
 use serde_json::{Value, json};
 use std::{cell::RefCell, collections::VecDeque, time::Duration};
@@ -17,6 +17,7 @@ struct Fake {
     stop: Cell<bool>,
     disconnect_after: Option<usize>,
     release_failure: bool,
+    tuner_off_failure: bool,
 }
 
 struct Script<'a> {
@@ -38,6 +39,9 @@ impl Link for Script<'_> {
         assert_eq!(bytes, expected);
         self.packets.extend(packets);
         self.writes += 1;
+        if self.fake.tuner_off_failure && bytes == PodxtRequest::TunerMode(false).bytes() {
+            return Err("Fake tuner off send failed.".into());
+        }
         Ok(())
     }
 
@@ -133,8 +137,8 @@ fn call(
     args: &[&str],
     fake: &Fake,
     inventory: impl FnOnce() -> Result<Vec<Bridge>, String>,
-    emit: impl FnMut(&str, Event) -> Result<(), String>,
-) -> Result<(), String> {
+    emit: impl FnMut(&str, Event) -> Result<(), CommandError>,
+) -> Result<(), CommandError> {
     let request = request(command, args)?;
     run(
         &request,
@@ -498,24 +502,62 @@ fn consent_and_unique_unit_are_required_before_opening() {
 }
 
 #[test]
-fn broken_output_stops_the_session_and_releases_the_link() {
+fn closed_stdout_stops_follow_and_releases_the_link() {
     let fake = Fake {
         steps: variax_steps(vec![vec![0xb0, 7, 91]]),
         ..Fake::default()
     };
     let error = call(
         WorkbenchCommand::DeviceFollow,
-        &["variax", "--yes", "--unit", "variax:8-3"],
+        &["variax", "--yes", "--unit", "variax:8-3", "--json"],
         &fake,
         || Ok(inventory()),
-        |_, event| {
+        |unit, event| {
             assert!(matches!(event, Event::Volume { .. }));
-            Err("pipe closed".into())
+            assert!(!fake.released.get());
+            event.write(unit, true, false, &mut crate::cli_output::ClosedPipe)
         },
     )
     .unwrap_err();
     assert!(fake.released.get());
-    assert!(error.contains("pipe closed"));
+    assert!(error.is_broken_pipe(), "{error}");
+}
+
+#[test]
+fn closed_stdout_switches_the_tuner_off_and_checks_release() {
+    for (release_failure, tuner_off_failure) in [(false, false), (true, false), (false, true)] {
+        let fake = Fake {
+            steps: tuner_steps(true),
+            release_failure,
+            tuner_off_failure,
+            ..Fake::default()
+        };
+        let error = call(
+            WorkbenchCommand::DeviceTuner,
+            &["podxt", "--yes", "--unit", "podxt:8-2.1", "--json"],
+            &fake,
+            || Ok(inventory()),
+            |unit, event| {
+                assert!(matches!(event, Event::Tuner { .. }));
+                assert!(!fake.released.get());
+                event.write(unit, true, false, &mut crate::cli_output::ClosedPipe)
+            },
+        )
+        .unwrap_err();
+        // The checked release callback also verifies the mode-off request was sent.
+        assert!(fake.released.get());
+        assert_eq!(
+            error.is_broken_pipe(),
+            !release_failure && !tuner_off_failure,
+            "{error}"
+        );
+        if release_failure {
+            assert!(error.contains("Fake checked release failed"), "{error}");
+        }
+        if tuner_off_failure {
+            assert!(error.contains("Fake tuner off send failed"), "{error}");
+        }
+    }
 }
 
 #[test]

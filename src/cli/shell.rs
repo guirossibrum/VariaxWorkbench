@@ -3,6 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use variax_workbench::cli_output::{CommandError, Empty, Envelope, Status};
+use variax_workbench::{output, outputln};
 
 use serde::Serialize;
 use variax_workbench::{
@@ -24,6 +25,7 @@ pub(super) fn run(command: W, args: &[OsString]) -> Result<(), CommandError> {
     if command.spec().arguments.contains("--json")
         && args.iter().any(|arg| arg == "--json")
         && let Err(error) = &result
+        && !error.is_stdout_error()
     {
         Envelope::new(error.status, Some(&error.detail), Empty {}).print()?;
         return result.map_err(CommandError::reported);
@@ -42,7 +44,7 @@ fn run_shell(command: W, args: &[OsString]) -> Result<(), CommandError> {
         (W::HelpLinks, []) => {
             for link in HelpLink::ALL {
                 let (label, url) = link.details();
-                println!("{label}\t{url}");
+                outputln!("{label}\t{url}")?;
             }
         }
         (W::RepositoryStatus, _) => {
@@ -57,15 +59,16 @@ fn run_shell(command: W, args: &[OsString]) -> Result<(), CommandError> {
             if json {
                 print_json(&status)?;
             } else {
-                println!(
+                outputln!(
                     "Current branch: {}\nLast local commit: {}",
-                    status.branch, status.commit
-                );
-                println!(
+                    status.branch,
+                    status.commit
+                )?;
+                outputln!(
                     "Configured remote (origin): {}",
                     status.origin.as_deref().unwrap_or("None")
-                );
-                println!("Uncommitted files: {}", status.changed_files);
+                )?;
+                outputln!("Uncommitted files: {}", status.changed_files)?;
             }
         }
         (W::CheckReportCopy, [cancel]) if cancel == "--cancel" => return super::files::cancelled(),
@@ -86,7 +89,7 @@ fn run_shell(command: W, args: &[OsString]) -> Result<(), CommandError> {
                 [flag, author] if flag == "--author" => {
                     let author = author.to_str().ok_or("Author must be valid Unicode.")?;
                     preferences::save_author(&preferences_path(root)?, author)?;
-                    println!("Default author saved.");
+                    outputln!("Default author saved.")?;
                 }
                 [] => show_preferences(root, false)?,
                 [flag] if flag == "--json" => show_preferences(root, true)?,
@@ -115,7 +118,7 @@ fn run_shell(command: W, args: &[OsString]) -> Result<(), CommandError> {
                     } else {
                         preferences::remember_body_definitions(&preferences_path(root)?, &folder)?;
                     }
-                    println!("{}", folder.display());
+                    outputln!("{}", folder.display())?;
                 }
                 [] => show_folder(root, artwork, false)?,
                 [flag] if flag == "--open" => show_folder(root, artwork, true)?,
@@ -129,15 +132,15 @@ fn run_shell(command: W, args: &[OsString]) -> Result<(), CommandError> {
                 [flag, file] if flag == "--set" && is_path(file) => {
                     LibraryPreferences::new(&preferences_path(root)?)
                         .remember_factory_archive(Path::new(file))?;
-                    println!("Remembered the Variax factory archive.");
+                    outputln!("Remembered the Variax factory archive.")?;
                 }
                 [] => {
                     if let Some(archive) =
                         LibraryPreferences::new(&preferences_path(root)?).factory_archive()
                     {
-                        println!("{}", archive.display());
+                        outputln!("{}", archive.display())?;
                     } else {
-                        println!("No available Variax factory archive is configured.");
+                        outputln!("No available Variax factory archive is configured.")?;
                     }
                 }
                 _ => return Err(usage()),
@@ -182,7 +185,7 @@ fn run_shell(command: W, args: &[OsString]) -> Result<(), CommandError> {
         }
         (W::PodxtPacks, []) => {
             for (mask, name, _) in PODXT_MODEL_PACKS {
-                println!("{mask}\t{name}");
+                outputln!("{mask}\t{name}")?;
             }
         }
         _ => return Err(usage()),
@@ -218,7 +221,7 @@ fn preferences_path(root: Option<&Path>) -> Result<PathBuf, String> {
     Ok(root.join("editor-preferences.txt"))
 }
 
-fn show_preferences(root: Option<&Path>, json: bool) -> Result<(), String> {
+fn show_preferences(root: Option<&Path>, json: bool) -> Result<(), CommandError> {
     let settings = preferences::load(&preferences::settings_path(&preferences_path(root)?))?;
     if json {
         #[derive(Serialize)]
@@ -234,12 +237,12 @@ fn show_preferences(root: Option<&Path>, json: bool) -> Result<(), String> {
             body_definitions: settings.body_definitions.map(display),
         })?;
     } else {
-        println!("Default author: {}", settings.default_author);
-        println!("Artwork override: {}", display_folder(settings.artwork));
-        println!(
+        outputln!("Default author: {}", settings.default_author)?;
+        outputln!("Artwork override: {}", display_folder(settings.artwork))?;
+        outputln!(
             "Body definitions override: {}",
             display_folder(settings.body_definitions)
-        );
+        )?;
     }
     Ok(())
 }
@@ -250,7 +253,7 @@ fn display_folder(path: Option<OsString>) -> String {
     })
 }
 
-fn show_folder(root: Option<&Path>, artwork: bool, open: bool) -> Result<(), String> {
+fn show_folder(root: Option<&Path>, artwork: bool, open: bool) -> Result<(), CommandError> {
     let path = preferences_path(root)?;
     let settings = preferences::load(&preferences::settings_path(&path))?;
     let folder = if artwork {
@@ -274,19 +277,17 @@ fn show_folder(root: Option<&Path>, artwork: bool, open: bool) -> Result<(), Str
             session_log::open_folder(&folder)
                 .map_err(|error| format!("Could not open editor folder: {error}"))?;
         }
-        println!("{}", folder.display());
+        outputln!("{}", folder.display())?;
     } else if open {
         return Err("Body definitions are bundled. No override folder is configured.".into());
     } else {
-        println!("Bundled body definitions (no override folder)");
+        outputln!("Bundled body definitions (no override folder)")?;
     }
     Ok(())
 }
 
-fn print_json(value: &impl Serialize) -> Result<(), String> {
-    Envelope::new(Status::Ok, None, value)
-        .print()
-        .map_err(|error| error.detail)
+fn print_json(value: &impl Serialize) -> Result<(), CommandError> {
+    Envelope::new(Status::Ok, None, value).print()
 }
 
 fn inspector(
@@ -294,7 +295,7 @@ fn inspector(
     path: &Path,
     selection: Option<(usize, usize)>,
     json: bool,
-) -> Result<(), String> {
+) -> Result<(), CommandError> {
     let mut document = EditorDocument::open(path)?;
     if let Some((bank, slot)) = selection {
         document.select(bank, slot)?;
@@ -307,18 +308,20 @@ fn inspector(
     if json {
         return print_json(&view);
     }
-    println!("{} · {}", view.preset, view.panel);
+    outputln!("{} · {}", view.preset, view.panel)?;
     if let Some(reason) = view.unavailable {
-        println!("{reason}");
+        outputln!("{reason}")?;
     }
     for model in view.models {
         let enabled = if model.enabled { "enabled" } else { "disabled" };
-        println!(
+        outputln!(
             "{:08x}\t{:08x}\t{}\t{enabled}",
-            model.slot, model.id, model.name
-        );
+            model.slot,
+            model.id,
+            model.name
+        )?;
         for parameter in model.parameters {
-            println!(
+            outputln!(
                 "  {:08x}\t{}\t{}\t{}\t{}\t0x{:08x}",
                 parameter.id,
                 parameter.label.unwrap_or("Stored parameter"),
@@ -326,13 +329,13 @@ fn inspector(
                 parameter.value,
                 parameter.unit.unwrap_or(""),
                 parameter.bits
-            );
+            )?;
         }
     }
     Ok(())
 }
 
-fn factory_reference(bank: usize, path: &Path, json: bool) -> Result<(), String> {
+fn factory_reference(bank: usize, path: &Path, json: bool) -> Result<(), CommandError> {
     let bundle = variax_inspection::factory_bundle(path)?;
     let positions = variax_inspection::position_labels(&bundle, &load_catalog())?;
     let positions = &positions[bank - FIRST_MODEL_BANK];
@@ -344,25 +347,25 @@ fn factory_reference(bank: usize, path: &Path, json: bool) -> Result<(), String>
             positions,
         });
     }
-    println!("Variax 3.10 factory settings · {label} · bridge to neck");
+    outputln!("Variax 3.10 factory settings · {label} · bridge to neck")?;
     for (index, position) in positions.iter().enumerate() {
-        println!("{} · {position}", index + 1);
+        outputln!("{} · {position}", index + 1)?;
     }
     Ok(())
 }
 
-fn report(path: &Path, output: Option<&Path>) -> Result<(), String> {
+fn report(path: &Path, output: Option<&Path>) -> Result<(), CommandError> {
     let text = probe_report::read_sanitized_report(path)?;
     if let Some(output) = output {
         probe_report::save_sanitized_report(output, &text)?;
-        println!("Sanitized Device Check report saved.");
+        outputln!("Sanitized Device Check report saved.")?;
     } else {
-        print!("{text}");
+        output!("{text}")?;
     }
     Ok(())
 }
 
-fn firmware(family: &str, path: &Path) -> Result<(), String> {
+fn firmware(family: &str, path: &Path) -> Result<(), CommandError> {
     let session = Session::initial_rig();
     let role = match family {
         "variax" => Some(RoleKind::Guitar),
@@ -375,18 +378,20 @@ fn firmware(family: &str, path: &Path) -> Result<(), String> {
         let report = session
             .inspect_firmware(role, &bytes)
             .map_err(|error| format!("{error:?}"))?;
-        println!(
+        outputln!(
             "Archived {family} firmware\nProduct: 0x{:08x}\nVersion word: 0x{:08x}\nCatalogue applicability: {}",
-            report.product_id, report.version, report.applicability
-        );
+            report.product_id,
+            report.version,
+            report.applicability
+        )?;
         if let Some(label) = variax_workbench::firmware::observed_version_label(report.version) {
-            println!("Archived version: {label}");
+            outputln!("Archived version: {label}")?;
         }
     } else {
         let report = Session::extension(ProductProfile::PodHd500x)
             .and_then(|session| session.inspect_extension_firmware(&bytes))
             .map_err(|error| format!("{error:?}"))?;
-        println!(
+        outputln!(
             "FORM/L6FF structure selected for {family}\nDeclared product: 0x{:08x}\nDeclared version word: 0x{:08x}\nCatalogue applicability: {}\nImage: {} bytes, {} regions\nPhysical target: {:?}",
             report.declared_product_id,
             report.declared_version,
@@ -394,13 +399,13 @@ fn firmware(family: &str, path: &Path) -> Result<(), String> {
             report.image_bytes,
             report.region_count,
             report.physical_target
-        );
+        )?;
     }
-    println!("{}", variax_workbench::firmware::INTEGRITY_STATEMENT);
+    outputln!("{}", variax_workbench::firmware::INTEGRITY_STATEMENT)?;
     Ok(())
 }
 
-fn descriptor(path: &Path) -> Result<(), String> {
+fn descriptor(path: &Path) -> Result<(), CommandError> {
     use windows_descriptor::{CompletionStatus, Inspection, ReturnedBytes};
     let bytes = open_candidate(path, windows_descriptor::DESCRIPTOR_LENGTH as u64)?;
     let result = Session::extension(ProductProfile::PodHd500x)
@@ -413,9 +418,9 @@ fn descriptor(path: &Path) -> Result<(), String> {
         })
         .map_err(|error| format!("{error:?}"))?;
     let Inspection::Complete(report) = result else {
-        return Err(format!("Offline descriptor rejected: {result:?}"));
+        return Err(format!("Offline descriptor rejected: {result:?}").into());
     };
-    println!(
+    outputln!(
         "Offline POD HD500X Windows descriptor\nDriver source: {}\nVID: 0x{:04x}\nPID: 0x{:04x}\nDriver record lists: {:?}\nPreflight: {:?}\nHardware status: {:?}\nEndpoint knowledge: {:?}",
         report.source_version,
         report.descriptor.vendor_id,
@@ -424,6 +429,6 @@ fn descriptor(path: &Path) -> Result<(), String> {
         report.hd500x_preflight,
         report.hardware_status,
         report.endpoint_knowledge
-    );
+    )?;
     Ok(())
 }

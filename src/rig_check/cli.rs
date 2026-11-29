@@ -21,6 +21,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 pub struct Terminal<R, W> {
     input: R,
     output: W,
+    output_error: Option<io::Error>,
     results: Vec<StepRecord>,
     mode: Mode,
     recovery_offers: Vec<RecoveryOffer>,
@@ -37,6 +38,7 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
         Self {
             input,
             output,
+            output_error: None,
             results: Vec::new(),
             mode: Mode::Practice,
             recovery_offers: Vec::new(),
@@ -50,8 +52,15 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
     }
 
     fn say(&mut self, text: &str) {
-        let _ = writeln!(self.output, "{text}");
-        let _ = self.output.flush();
+        if self.output_error.is_none() {
+            self.output_error = writeln!(self.output, "{text}")
+                .and_then(|()| self.output.flush())
+                .err();
+        }
+    }
+
+    pub fn take_output_error(&mut self) -> Option<io::Error> {
+        self.output_error.take()
     }
 
     fn response(&mut self, prompt: Prompt) -> Option<String> {
@@ -118,6 +127,9 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
     }
 
     fn raw_response(&mut self) -> Result<String, PromptInterruption> {
+        if self.output_error.is_some() {
+            return Err(PromptInterruption::TerminalEof);
+        }
         if let Some(line) = self.pending_lines.borrow_mut().pop_front() {
             return Ok(line);
         }
@@ -715,6 +727,9 @@ impl<R: BufRead, W: Write> Operator for Terminal<R, W> {
     }
 
     fn stop_requested(&self) -> bool {
+        if self.output_error.is_some() {
+            return true;
+        }
         if let Some(keys) = &self.keyboard
             && self.active_stop
             && !self.stop.get()

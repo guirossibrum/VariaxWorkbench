@@ -1,4 +1,5 @@
 use super::{CommandError, Report};
+use crate::outputln;
 use crate::session_log::{Disposition, Endpoint, Operation};
 use line6_devices::family::podxt::{Control, LiveControl, LiveTarget, Setting, Target, Value};
 use std::ffi::OsString;
@@ -78,23 +79,24 @@ pub(super) fn parse_target(key: &str, value: &str) -> Result<LiveTarget, String>
     })
 }
 
-pub fn print_podxt_edit_help() {
+pub fn print_podxt_edit_help() -> Result<(), CommandError> {
     let names = Control::ALL
         .into_iter()
         .map(Control::name)
         .chain(Setting::ALL.into_iter().map(Setting::name))
         .collect::<Vec<_>>();
     for line in names.chunks(7) {
-        println!("  {}", line.join(", "));
+        outputln!("  {}", line.join(", "))?;
     }
-    println!(
+    outputln!(
         "\nKnobs take 0–127, switches take on/off, and routing takes pre/post.
 Gate threshold uses dB (-96 to 0), tempo uses BPM (30–240), and mod speed and delay time use raw 14-bit values.
 Models use zero-based indices or hexadecimal IDs. Mic uses 0–3, NOTE and tweak use 0–13, and pedal assignment uses 0–2.
 Stage previews without sending an edit. Edit changes the playing buffer only. Both require --yes and --confirm.
 Use device edit-session podxt to apply several staged controls together.
 Press Ctrl+C to request cancellation and checked release."
-    );
+    )?;
+    Ok(())
 }
 
 #[derive(Debug, serde::Serialize)]

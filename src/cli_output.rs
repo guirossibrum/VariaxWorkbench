@@ -1,5 +1,37 @@
 //! The versioned envelope and process outcomes shared by CLI front ends.
 use serde::Serialize;
+use std::{
+    fmt,
+    io::{self, Write},
+};
+
+/// Write command output and surface errors before the command returns.
+pub fn write_stdout(args: fmt::Arguments<'_>) -> Result<(), CommandError> {
+    write_output(&mut io::stdout().lock(), args)
+}
+
+pub(crate) fn write_output(
+    output: &mut impl Write,
+    args: fmt::Arguments<'_>,
+) -> Result<(), CommandError> {
+    output
+        .write_fmt(args)
+        .and_then(|()| output.flush())
+        .map_err(CommandError::stdout)
+}
+
+#[macro_export]
+macro_rules! output {
+    ($($arg:tt)*) => {
+        $crate::cli_output::write_stdout(format_args!($($arg)*))
+    };
+}
+
+#[macro_export]
+macro_rules! outputln {
+    () => { $crate::output!("\n") };
+    ($($arg:tt)+) => { $crate::output!("{}\n", format_args!($($arg)+)) };
+}
 
 pub const SCHEMA: u32 = 1;
 
@@ -33,6 +65,7 @@ pub struct CommandError {
     pub status: Status,
     pub detail: String,
     pub reported: bool,
+    stdout_error: Option<io::ErrorKind>,
 }
 
 impl CommandError {
@@ -41,7 +74,34 @@ impl CommandError {
             status,
             detail: detail.into(),
             reported: false,
+            stdout_error: None,
         }
+    }
+
+    pub fn stdout(error: io::Error) -> Self {
+        let mut result = Self::from(error.to_string());
+        result.stdout_error = Some(error.kind());
+        result
+    }
+
+    pub fn is_broken_pipe(&self) -> bool {
+        self.stdout_error == Some(io::ErrorKind::BrokenPipe)
+    }
+
+    pub fn is_stdout_error(&self) -> bool {
+        self.stdout_error.is_some()
+    }
+
+    /// A checked release failure remains reportable even if the output is gone.
+    #[cfg(any(
+        test,
+        all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+    ))]
+    pub(crate) fn with_failed_cleanup(mut self, detail: &str) -> Self {
+        self.detail.push_str(". ");
+        self.detail.push_str(detail);
+        self.stdout_error = Some(io::ErrorKind::Other);
+        self
     }
 
     pub fn usage(detail: impl Into<String>) -> Self {
@@ -113,10 +173,23 @@ impl<'a, T: Serialize> Envelope<'a, T> {
     }
 
     pub fn print(&self) -> Result<(), CommandError> {
-        use std::io::{Write, stdout};
-        writeln!(stdout().lock(), "{}", self.render()?).map_err(|error| error.to_string().into())
+        crate::outputln!("{}", self.render()?)
     }
 }
 
 #[derive(Serialize)]
 pub struct Empty {}
+
+#[cfg(test)]
+pub(crate) struct ClosedPipe;
+
+#[cfg(test)]
+impl Write for ClosedPipe {
+    fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+        Err(io::ErrorKind::BrokenPipe.into())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Err(io::ErrorKind::BrokenPipe.into())
+    }
+}

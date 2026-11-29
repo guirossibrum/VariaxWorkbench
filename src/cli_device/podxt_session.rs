@@ -232,7 +232,9 @@ impl Session {
                 break;
             }
             match self.command(&words, trace, &mut *execute) {
-                Ok(message) => writeln!(output, "{message}").map_err(|e| e.to_string())?,
+                Ok(message) => {
+                    crate::cli_output::write_output(&mut output, format_args!("{message}\n"))?
+                }
                 Err((_, error)) => {
                     writeln!(errors, "Line {}: {error}", index + 1).map_err(|e| e.to_string())?;
                     failed = true;

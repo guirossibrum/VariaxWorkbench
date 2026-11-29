@@ -21,7 +21,7 @@ mod legacy_cli;
 mod legacy_cli_tests;
 #[cfg(all(test, feature = "gui"))]
 // Keep checking the desktop entry point with the test build's adapters.
-const _: fn(std::iter::Empty<String>) -> eframe::Result = launcher::launch;
+const _: fn(std::iter::Empty<String>) -> Result<(), cli_output::CommandError> = launcher::launch;
 
 use std::collections::BTreeMap;
 

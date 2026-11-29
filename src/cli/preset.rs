@@ -1,4 +1,6 @@
 use std::{io::Read, path::Path};
+use variax_workbench::cli_output::CommandError;
+use variax_workbench::outputln;
 use variax_workbench::{
     document::save_new,
     firmware::{VARIAX_300_600_PRODUCT_ID, VARIAX_500_700_PRODUCT_ID},
@@ -52,12 +54,12 @@ impl OfflinePreset {
     }
 }
 
-pub(super) fn print_formats() {
-    println!(
+pub(super) fn print_formats() -> Result<(), CommandError> {
+    outputln!(
         "\nSupported files use FORM/L6PA, FORM/L6FS or FORM/L6AS with a validated preset target.\n\
          Inputs must be regular files, up to 1 MiB. Rename writes to a new path.\n\n\
          Offline preset commands by product:"
-    );
+    )?;
     for profile in ProductProfile::ALL {
         let support = match profile {
             ProductProfile::Variax600 => "inspect, rename (also Variax 300/500/700)",
@@ -66,11 +68,12 @@ pub(super) fn print_formats() {
                 "unavailable for this product"
             }
         };
-        println!("  {:<25} {support}", profile.label());
+        outputln!("  {:<25} {support}", profile.label())?;
     }
+    Ok(())
 }
 
-pub(super) fn inspect(path: &Path) -> Result<(), String> {
+pub(super) fn inspect(path: &Path) -> Result<(), CommandError> {
     let preset = OfflinePreset::read(path)?;
     let (family, name, container, device, version, models) = match &preset {
         OfflinePreset::Variax(preset) => {
@@ -94,9 +97,9 @@ pub(super) fn inspect(path: &Path) -> Result<(), String> {
             tone.models().len(),
         ),
     };
-    println!(
+    outputln!(
         "family\t{family}\nname\t{name:?}\nformat\tFORM/{container}\ndevice\t{device:08x}\nversion\t{version:08x}\nmodels\t{models}"
-    );
+    )?;
     Ok(())
 }
 

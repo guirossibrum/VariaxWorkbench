@@ -1,3 +1,4 @@
+use crate::outputln;
 use crate::{
     cli_output::{CommandError, Status},
     session_log::{
@@ -89,10 +90,11 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
     })
 }
 
-pub fn print_help() {
-    println!(
+pub fn print_help() -> Result<(), CommandError> {
+    outputln!(
         "{CONSENT}\nSet six fractions from 0 to 1, low E to high E. These levels affect every model. String Volume Setup requires the Linux USB build and the editor's approvals. Preview restores the original RAM levels on Enter, EOF, or Ctrl+C. Store sends one request after read-back and saves the evidence locally. Flash persistence is checked separately. Use --cancel to exit before opening the device."
-    );
+    )?;
+    Ok(())
 }
 
 pub(super) fn decision(trace: &Operation, decision: Decision, disposition: Disposition) {
@@ -144,7 +146,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), CommandError> {
         },
     );
     trace.finished(result.is_ok());
-    println!("{}", result?);
+    outputln!("{}", result?)?;
     Ok(())
 }
 
