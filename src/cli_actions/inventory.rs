@@ -37,8 +37,12 @@ macro_rules! gui_inventory {
     };
 }
 
-// Launcher actions without a session-log control ID.
+// Actions without a dedicated session-log control ID.
 const DESKTOP_METADATA: &[(&str, Coverage)] = &[
+    (
+        "PODxt Live channel recall · linked Variax model",
+        workbench(W::DeviceRecallLinked),
+    ),
     ("Atomic file copy", workbench(W::FileCopy)),
     ("Desktop launcher help", workbench(W::Help)),
     (
@@ -537,7 +541,7 @@ gui_inventory! {
         LiveDispatch,
         LiveEditing,
       ];
-      Split::Recall.pending() => [
+      workbench(W::DeviceRecallVariax) => [
         SavedRecallLocal,
       ];
       Split::Shell.pending() => [
@@ -624,7 +628,7 @@ gui_inventory! {
       Split::LiveEdits.pending() => [
         SendEditBuffer,
       ];
-      Split::Recall.pending() => [
+      workbench(W::DeviceRecallVariax) => [
         RecallDeviceModel,
       ];
       workbench(W::VariaxInspectBackup) => [

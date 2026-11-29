@@ -513,3 +513,32 @@ fn coverage_renders_a_markdown_table_with_an_unindented_header() {
 
 #[path = "offline_cli/rig_check.rs"]
 mod rig_check;
+
+#[test]
+fn variax_recall_help_and_coverage_are_available_offline() {
+    for (selector, syntax) in [("variax", "BANK SLOT"), ("variax-linked", "CHANNEL")] {
+        let help = success(cli(["device", "recall", selector, "--help"]));
+        assert!(help.contains(&format!("recall {selector} {syntax}")));
+        assert!(help.contains("--yes") && help.contains("--confirm"));
+    }
+    let coverage = success(cli(["coverage"]));
+    for (row, command) in [
+        ("VariaxCommand::RecallDeviceModel", "device recall variax"),
+        ("EditorAction::SavedRecallLocal", "device recall variax"),
+        (
+            "PODxt Live channel recall · linked Variax model",
+            "device recall variax-linked",
+        ),
+    ] {
+        assert!(
+            coverage
+                .lines()
+                .any(|line| line.contains(row) && line.contains(command))
+        );
+    }
+    failure(
+        cli(["device", "recall", "variax", "Chime", "6"]),
+        "BANK SLOT",
+    );
+    failure(cli(["device", "recall", "variax-linked", "1🎸"]), "channel");
+}

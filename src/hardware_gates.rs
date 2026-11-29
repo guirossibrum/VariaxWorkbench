@@ -58,6 +58,10 @@ pub const G5_DEVICE_CHECK_BACKUP_LOCKED: bool = false;
 pub const G6_EDIT_BUFFER_WRITE_LOCKED: bool = false;
 /// Live editing and stored-model recall share the editor's owner-test switch.
 pub const VARIAX_LIVE_EDIT_SEND_LOCKED: bool = true;
+/// Linked recall through the app awaits its first owner run. The approval
+/// for the worktree probe does not release this app path.
+pub const VARIAX_LINKED_RECALL_LOCKED: bool = true;
+
 /// Open for the Device check tone try only. The try changes a few PODxt Live
 /// controls, reads them back, and puts the original values back. It does not
 /// store the tone. The stomp is not one of those controls. Agents do not run it.
@@ -150,6 +154,17 @@ impl line6_devices::gate::GatePolicy for PodxtStorePolicy {
             PodxtStoreRestore => !is_locked(Gate::StoreRestore),
             _ => false,
         }
+    }
+}
+
+/// Family operations permitted by the editor's stored-guitar recall path.
+pub fn variax_recall_allows(operation: line6_devices::gate::Operation) -> bool {
+    use line6_devices::gate::Operation::*;
+    match operation {
+        VariaxIdentity => !is_locked(Gate::IdentityRequest),
+        VariaxRead => !is_locked(Gate::CurrentSettingsRead),
+        VariaxPresetSwitch => !is_locked(Gate::EditBufferWrite),
+        _ => false,
     }
 }
 

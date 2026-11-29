@@ -65,6 +65,9 @@ pub(super) fn capability_coverage(profile: ProductProfile, op: Operation) -> Cov
         SendControl if profile == ProductProfile::Variax600 => return workbench(W::Session),
         SendControl => Split::LiveEdits,
         SwitchBank if profile == ProductProfile::PodxtLive => return workbench(W::DeviceRecall),
+        SwitchBank if profile == ProductProfile::Variax600 => {
+            return workbench(W::DeviceRecallVariax);
+        }
         SwitchBank => Split::Recall,
         StartAudioCapture | StopAudioCapture | OpenAudioStream | FlashFirmware | ResetDevice
         | InstallModule => Split::CatalogueOnly,

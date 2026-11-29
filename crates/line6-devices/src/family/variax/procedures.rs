@@ -199,6 +199,44 @@ pub fn compare_image(actual: &FullBuffer, expected: &Image, phase: &str) -> Resu
     Ok(())
 }
 
+/// Result of a saved-model selection using independent slot evidence.
+#[derive(Debug)]
+pub enum SavedRecall<E> {
+    Verified(Box<Image>),
+    EvidenceLost(E),
+    ChangedBuffer,
+}
+
+/// The editor recall transaction. The caller supplies same-attachment slot
+/// evidence and exact synchronized images for the starting and target presets.
+pub fn recall_saved<L: Link, E>(
+    session: &mut Session<L>,
+    target: Preset,
+    starting_image: &Image,
+    target_image: &Image,
+    still_observed: impl Fn() -> Result<(), E>,
+    stopping: impl Fn() -> bool,
+) -> Result<SavedRecall<E>, String> {
+    if let Err(reason) = still_observed() {
+        return Ok(SavedRecall::EvidenceLost(reason));
+    }
+    let starting = read_buffer(session, &stopping, |_| Ok(()))?;
+    if let Err(reason) = still_observed() {
+        return Ok(SavedRecall::EvidenceLost(reason));
+    }
+    if compare_image(&starting, starting_image, "Starting guitar buffer").is_err() {
+        return Ok(SavedRecall::ChangedBuffer);
+    }
+    let recalled = read_unmodified(
+        session,
+        target,
+        || stopping() || still_observed().is_err(),
+        |_| Ok(()),
+    )?;
+    compare_image(&recalled, target_image, "Saved model recall")?;
+    Ok(SavedRecall::Verified(Box::new(pack(&recalled))))
+}
+
 /// Reload and verify even when a preceding operation was cancelled. Use
 /// only with a starting snapshot known to match the saved program.
 pub fn return_to_preset<L: Link>(

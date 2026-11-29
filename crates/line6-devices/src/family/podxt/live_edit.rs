@@ -313,7 +313,30 @@ pub fn recall_live_channel_observed<L: Link>(
     confirmation: Option<&RecallConfirmation>,
     retained: Option<OutgoingDraft<'_>>,
     cancelled: impl Fn() -> bool,
+    observe: Option<&mut dyn FnMut(RecallObservation<'_>)>,
+) -> Result<EditorRecall, String> {
+    recall_live_channel_checked(
+        session,
+        target,
+        confirmation,
+        retained,
+        cancelled,
+        observe,
+        |_, _, _| Ok(()),
+    )
+}
+
+/// Run an additional read-only admission check after the last playing-state
+/// check. A caller verifying a linked instrument can record the exact source
+/// and destination before any program change is sent.
+pub fn recall_live_channel_checked<L: Link>(
+    session: &mut Session<L>,
+    target: Location,
+    confirmation: Option<&RecallConfirmation>,
+    retained: Option<OutgoingDraft<'_>>,
+    cancelled: impl Fn() -> bool,
     mut observe: Option<&mut dyn FnMut(RecallObservation<'_>)>,
+    before_select: impl FnOnce(Location, &EditBuffer, &EditBuffer) -> Result<(), String>,
 ) -> Result<EditorRecall, String> {
     if target.kind() != BankKind::Tones || !session.allows(Operation::PodxtChannelSwitch) {
         return Err("PODxt tone-channel recall is unavailable.".into());
@@ -408,6 +431,12 @@ pub fn recall_live_channel_observed<L: Link>(
             }
         }
     }
+    before_select(
+        channel,
+        &playing.tone,
+        target_stored.as_ref().unwrap_or(&playing.tone),
+    )?;
+    check_stop(&cancelled)?;
     let result = if let Some(target_stored) = target_stored {
         select_editor_channel(session, target, &target_stored, packs)
             .map_err(|error| format!("The channel switch could not be verified. {error}"))

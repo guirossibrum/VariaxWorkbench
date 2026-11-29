@@ -595,9 +595,39 @@ stop and checked release. After an incomplete or interrupted switch, check
 the playing channel before trying again.
 
 The first physical run awaits the owner. GUI discard confirmation and
-Tone Locker review, Variax stored recall, and direct linked-model recall
-remain tracked under [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316)
-for separate follow-ups.
+Tone Locker review remain tracked under
+[#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316).
+
+[#358](https://github.com/guirossibrum/VariaxWorkbench/issues/358) adds
+stored-guitar recall and checked PODxt-linked model recall.
+
+```sh
+variax-workbench device recall variax "T-Model" 1 --yes --confirm --json
+variax-workbench device recall variax-linked 1B --yes --confirm --json
+```
+
+- Use the `variax:…` unit ID when multiple guitars are listed. Both commands
+  require `--yes` for access and `--confirm` for selection before discovery.
+- Stored recall uses the editor's Live switch and exact program-image
+  comparisons. It requires a verified backup, continuous same-attachment
+  evidence for the starting slot, and exact synchronized images of both slots.
+  The current native Follow handoff loses selector evidence and the Live
+  switch remains closed. A changed
+  guitar buffer blocks the recall, with no upload fallback from the CLI.
+- Linked recall uses the PODxt Live channel transaction from the editor.
+  It checks the playing tone for unsaved edits, requires an independently
+  identifiable saved link on both channels, and verifies guitar metadata
+  after the same 10-second settling interval as the linked-recall probe.
+  Guitar readback is scoped to the documented F-T-Model 1 and F-Chime 1
+  expectations. Selecting the already playing channel with a matching
+  guitar verifies it without a Program Change.
+- If verification fails or the command is cancelled after a linked selection
+  may have been sent, it makes one checked return attempt when the attachment
+  and tones still match. It verifies the original PODxt tone and guitar
+  metadata and reports a failed return when either verification fails.
+  A failed checked release stops further activity. The linked app switch
+  remains closed pending owner acceptance. Neither workflow stores a preset.
+
 
 ### Stores
 
