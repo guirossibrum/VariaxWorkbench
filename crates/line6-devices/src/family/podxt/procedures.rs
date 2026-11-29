@@ -1,15 +1,15 @@
 //! Shared protocol operations over an already-open PODxt MIDI link.
 //! The caller owns the rig lock and supplies the session's gate policy.
 
-use super::diagnostic::{Observation as Fact, Read, RetryReason, Verification};
+use super::diagnostic::{Observation as Fact, Read, RetryReason, StoredFailure, Verification};
 use super::{
     BankKind, CC_GAP, CurrentTone, EditBuffer, IDENTITY_FAMILY, LiveControl, Location,
     PODXT_LIVE_MEMBER, PODXT_LIVE_VERSION, PodxtRequest, STORED_GAP, STORED_READ_END,
-    STORED_WINDOW, StoredTone, WINDOW, is_edit_buffer, read_current,
+    STORED_WINDOW, StoredTone, WINDOW, is_edit_buffer, is_unsolicited_notification, read_current,
 };
 use crate::{
     identity::Identity,
-    midi::{Event, hex},
+    midi::Event,
     session::{Link, Outcome, POLL, ReplyKind, Session, Stage, Wait},
 };
 use std::time::Duration;
@@ -33,6 +33,10 @@ pub(super) fn observe_attempt<L: Link>(
         },
         Outcome::Started,
     );
+}
+
+pub(super) fn observe_stored_failure<L: Link>(session: &mut Session<L>, reason: StoredFailure) {
+    session.observe_podxt(Fact::StoredReadFailed { reason }, Outcome::Failed);
 }
 
 /// Instrument a family-owned reply window without changing its poll loop.
@@ -323,6 +327,9 @@ fn request_editor_slot<L: Link>(
             for event in session.poll(left.min(POLL))?.into_iter().flatten() {
                 let Event::Sysex(frame) = event else { continue };
                 deadline = session.link.elapsed() + WAIT;
+                if super::live_read::is_unsolicited_sysex(&frame) {
+                    continue;
+                }
                 if frame == STORED_READ_END {
                     marker = true;
                 } else if is_edit_buffer(&frame) && frame[6] == PODXT_LIVE_MEMBER as u8 {
@@ -349,7 +356,7 @@ pub fn read_stored_tone<L: Link>(
         || Ok(()),
         StoredRead::Once(None),
         &mut false,
-        |_, _| false,
+        |_, _| (),
     )
 }
 
@@ -363,7 +370,7 @@ pub fn read_stored_tone_tracking_saves<L: Link>(
     cancelled: impl Fn() -> bool,
     outstanding: &mut bool,
 ) -> Result<Option<super::StoredTone>, String> {
-    read_stored_tone_with_notices(session, location, cancelled, outstanding, false)
+    read_stored_tone_with_notices(session, location, cancelled, outstanding)
 }
 
 /// Read a missing local copy after selection while accepting its Program Change echo.
@@ -373,7 +380,7 @@ pub fn read_selected_channel<L: Link>(
     cancelled: impl Fn() -> bool,
     outstanding: &mut bool,
 ) -> Result<Option<StoredTone>, String> {
-    read_stored_tone_with_notices(session, location, cancelled, outstanding, true)
+    read_stored_tone_with_notices(session, location, cancelled, outstanding)
 }
 
 fn read_stored_tone_with_notices<L: Link>(
@@ -381,7 +388,6 @@ fn read_stored_tone_with_notices<L: Link>(
     location: Location,
     cancelled: impl Fn() -> bool,
     outstanding: &mut bool,
-    mut expect_echo: bool,
 ) -> Result<Option<StoredTone>, String> {
     if !session.allows(crate::gate::Operation::PodxtLibraryRead)
         || session.link.path() != crate::session::Path::PodxtMidi
@@ -404,16 +410,7 @@ fn read_stored_tone_with_notices<L: Link>(
         },
         StoredRead::Once(None),
         outstanding,
-        |event, _| match event {
-            Event::Short(bytes)
-                if expect_echo && bytes.as_slice() == [0xc0, location.index() as u8] =>
-            {
-                expect_echo = false;
-                true
-            }
-            Event::Sysex(frame) => super::save_notification(frame).is_some(),
-            _ => false,
-        },
+        |_, _| (),
     )
     .and_then(|tone| match tone {
         Some(tone) if tone.raw[6] == PODXT_LIVE_MEMBER as u8 => {
@@ -448,7 +445,7 @@ pub(super) fn read_stored_tone_observing<L: Link>(
     check_stop: impl Fn() -> Result<(), String>,
     mode: StoredRead,
     outstanding: &mut bool,
-    mut observe: impl FnMut(&Event, Duration) -> bool,
+    mut observe: impl FnMut(&Event, Duration),
 ) -> Result<Option<EditBuffer>, String> {
     let (max_attempts, deadline) = match mode {
         StoredRead::Once(deadline) => (1, deadline),
@@ -495,19 +492,24 @@ fn read_stored_attempt<L: Link>(
     check_stop: impl Fn() -> Result<(), String>,
     deadline: Option<Duration>,
     outstanding: &mut bool,
-    mut observe: impl FnMut(&Event, Duration) -> bool,
+    mut observe: impl FnMut(&Event, Duration),
     retried: bool,
 ) -> Result<Option<EditBuffer>, String> {
     check_stop()?;
     if session.assembler.partial_sysex().is_some() {
         *outstanding = true;
+        observe_stored_failure(session, StoredFailure::UnfinishedFrame);
         return Err("An earlier SysEx is incomplete before the stored PODxt read.".into());
     }
     if deadline.is_some_and(|end| session.link.elapsed() + STORED_GAP >= end) {
         return Err("The stored PODxt read reached its time limit.".into());
     }
     *outstanding = true;
-    session.send(PodxtRequest::Stored(location))?;
+    session
+        .send(PodxtRequest::Stored(location))
+        .inspect_err(|_| {
+            observe_stored_failure(session, StoredFailure::Transport);
+        })?;
     observe_optional_reply(session, ReplyKind::PodxtTone, |session| {
         wait_for_stored(session, check_stop, deadline, &mut observe, retried)
     })
@@ -517,7 +519,7 @@ fn wait_for_stored<L: Link>(
     session: &mut Session<L>,
     check_stop: impl Fn() -> Result<(), String>,
     deadline: Option<Duration>,
-    mut observe: impl FnMut(&Event, Duration) -> bool,
+    mut observe: impl FnMut(&Event, Duration),
     retried: bool,
 ) -> Result<Option<EditBuffer>, String> {
     let reply_end = (session.link.elapsed() + STORED_WINDOW)
@@ -541,22 +543,25 @@ fn wait_for_stored<L: Link>(
             end
         };
         let mut interrupted = false;
-        let Some(events) = session.poll_with((next_deadline - now).min(POLL), |packet| {
-            // The assembler keeps partial SysEx across packets. Detect a frame
-            // that is abandoned or still unfinished when this read ends.
-            for status in packet.iter().copied().filter(|b| (0x80..0xf8).contains(b)) {
-                interrupted |= in_sysex && status != 0xf7;
-                in_sysex = status == 0xf0;
-            }
-            Ok(())
-        })?
+        let Some(events) = session
+            .poll_with((next_deadline - now).min(POLL), |packet| {
+                // The assembler keeps partial SysEx across packets. Detect a frame
+                // that is abandoned or still unfinished when this read ends.
+                for status in packet.iter().copied().filter(|b| (0x80..0xf8).contains(b)) {
+                    interrupted |= in_sysex && status != 0xf7;
+                    in_sysex = status == 0xf0;
+                }
+                Ok(())
+            })
+            .inspect_err(|_| observe_stored_failure(session, StoredFailure::Transport))?
         else {
             continue;
         };
         check_stop()?;
         let mut issue = Ok(());
         for event in events {
-            if observe(&event, session.link.elapsed()) {
+            if is_unsolicited_notification(&event) {
+                observe(&event, session.link.elapsed());
                 continue;
             }
             match event {
@@ -569,6 +574,7 @@ fn wait_for_stored<L: Link>(
                         Ok(reply) => tone = Some(reply),
                         Err(error) => {
                             session.observe_reply_class(Outcome::Incomplete, ReplyKind::PodxtTone);
+                            observe_stored_failure(session, StoredFailure::MalformedTone);
                             issue = Err(error);
                         }
                     }
@@ -595,25 +601,35 @@ fn wait_for_stored<L: Link>(
                     } else {
                         Outcome::Rejected
                     };
+                    session.observe_podxt(
+                        Fact::UnexpectedMessage {
+                            kind,
+                            length: frame.len(),
+                        },
+                        outcome,
+                    );
+                    observe_stored_failure(session, StoredFailure::UnexpectedReply);
                     session.observe_reply_class(outcome, kind);
-                    issue = Err(format!("Unexpected SysEx reply: {}", hex(&frame)));
-                }
-                Event::Short(message) if message[0] & 0xf0 == 0xc0 => {
-                    session.observe_reply_class(Outcome::Rejected, ReplyKind::ProgramChange);
-                    issue = Err(format!("Unexpected program change: {}", hex(&message)));
+                    issue = Err(format!(
+                        "Unexpected SysEx reply: {kind:?}, {} bytes.",
+                        frame.len()
+                    ));
                 }
                 Event::Short(_) => {}
             }
         }
         if interrupted {
+            observe_stored_failure(session, StoredFailure::InterruptedFrame);
             return Err("Interrupted SysEx during a stored PODxt read.".into());
         }
         if session.assembler.orphans != orphans {
+            observe_stored_failure(session, StoredFailure::OrphanBytes);
             return Err("Unexpected orphan MIDI bytes during a stored PODxt read.".into());
         }
         issue?;
     }
     if in_sysex {
+        observe_stored_failure(session, StoredFailure::UnfinishedFrame);
         return Err("Unfinished SysEx during a stored PODxt read.".into());
     }
     Ok(tone)
@@ -906,7 +922,6 @@ mod tests {
                 vec![[dump.clone(), vec![0xf7]].concat()],
                 "Unexpected orphan",
             ),
-            (vec![dump, vec![0xc0, 2]], "Unexpected program change"),
         ] {
             let mut log = Quiet;
             let mut session = Session::new(

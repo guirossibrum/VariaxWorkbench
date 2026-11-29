@@ -3,10 +3,10 @@
 //! the identity of the open port before sending a domain request.
 
 use super::current_read::TONE_HEADER;
-use super::diagnostic::{Observation, RefreshPhase};
+use super::diagnostic::{Observation, RefreshPhase, StoredFailure};
 use super::procedures::{
     StoredRead, missing_identity_reply, observe_attempt, observe_optional_reply,
-    read_stored_tone_observing, resend_identity,
+    observe_stored_failure, read_stored_tone_observing, resend_identity,
 };
 use super::*;
 use crate::midi::Event;
@@ -67,6 +67,28 @@ pub enum FollowNotice {
     Channel(Location),
 }
 
+// Line 6 Edit's WrapVariaxMessage sends this command and OnSysex routes
+// its incoming controller/value pair to OnCC. It also carries POD controls.
+pub(super) const WRAPPED_CONTROLLER: u8 = 0x10;
+
+pub(crate) fn is_unsolicited_notification(event: &Event) -> bool {
+    match event {
+        Event::Short(_) => true,
+        Event::Sysex(frame) => is_unsolicited_sysex(frame),
+    }
+}
+
+pub(super) fn is_unsolicited_sysex(frame: &[u8]) -> bool {
+    sysex_notification(frame).is_some()
+        || matches!(
+            frame,
+            // Relayed guitar SysEx and the two Workbench presence notices.
+            [0xf0, 0, 1, 0x0c, 0x07, .., 0xf7]
+                | [0xf0, 0, 1, 0x0c, 0x03, 0x11, _, _, _, _, 0xf7]
+                | [0xf0, 0, 1, 0x0c, 0x7f, 0x03, _, _, _, _, _, 0xf7]
+        )
+}
+
 pub fn follow_notification(event: &Event) -> Option<FollowNotice> {
     match event {
         Event::Short(message) => match message.as_slice() {
@@ -78,14 +100,27 @@ pub fn follow_notification(event: &Event) -> Option<FollowNotice> {
             }
             _ => None,
         },
-        Event::Sysex(frame) => match frame.as_slice() {
-            // Line 6 Edit's OnSysex passes the controller and value to OnCC.
-            [0xf0, 0x00, 0x01, 0x0c, 0x03, 0x10, _, number, value, 0xf7] => {
-                Some(FollowNotice::WrappedController(*number, *value))
-            }
-            [0xf0, 0x00, 0x01, 0x0c, 0x03, 0x0f, 0xf7] => Some(FollowNotice::Clip),
-            _ => save_notification(frame).map(FollowNotice::Save),
-        },
+        Event::Sysex(frame) => sysex_notification(frame),
+    }
+}
+
+fn sysex_notification(frame: &[u8]) -> Option<FollowNotice> {
+    match frame {
+        // Line 6 Edit's OnSysex passes the controller and value to OnCC.
+        [
+            0xf0,
+            0,
+            1,
+            0x0c,
+            3,
+            WRAPPED_CONTROLLER,
+            _,
+            number,
+            value,
+            0xf7,
+        ] => Some(FollowNotice::WrappedController(*number, *value)),
+        [0xf0, 0, 1, 0x0c, 3, 0x0f, 0xf7] => Some(FollowNotice::Clip),
+        _ => save_notification(frame).map(FollowNotice::Save),
     }
 }
 
@@ -203,11 +238,12 @@ fn read_follow_on<L: Link>(
                     if let Some(notice) = notice {
                         observe(notice, now);
                     }
-                    let disposition = tone_event(event);
+                    // A channel/control change before the reply can invalidate
+                    // the state this notification-driven merge was sampled for.
                     Ok(if after && notice.is_some() {
                         ToneReadEvent::Ignore
                     } else {
-                        disposition
+                        tone_event(event)
                     })
                 },
             )?;
@@ -223,9 +259,6 @@ fn read_follow_on<L: Link>(
                 |event, now| {
                     if let Some(notice) = follow_notification(event) {
                         observe(notice, now);
-                        true
-                    } else {
-                        false
                     }
                 },
             )?
@@ -270,7 +303,7 @@ pub fn read_live_tracking_reply<L: Link>(
         true,
         cancelled,
         outstanding,
-        &mut publish,
+        Updates::new(&mut publish, command == ReadCommand::Follow),
     )
 }
 
@@ -281,6 +314,7 @@ pub fn read_library_on_verified_session<L: Link>(
     cancelled: impl Fn() -> bool,
     outstanding: &mut bool,
     mut publish: impl FnMut(ReadUpdate),
+    mut notification: impl FnMut(FollowNotice),
 ) -> Result<(), String> {
     if !matches!(
         command,
@@ -295,7 +329,10 @@ pub fn read_library_on_verified_session<L: Link>(
         false,
         cancelled,
         outstanding,
-        &mut publish,
+        Updates {
+            notify: Some(&mut notification),
+            ..Updates::new(&mut publish, false)
+        },
     )
 }
 
@@ -313,7 +350,7 @@ pub fn follow_window<L: Link>(
         true,
         cancelled,
         &mut false,
-        &mut publish,
+        Updates::new(&mut publish, true),
     )
 }
 
@@ -431,7 +468,7 @@ pub fn tuner_window<L: Link>(
         true,
         cancelled,
         &mut false,
-        &mut publish,
+        Updates::new(&mut publish, false),
     )
 }
 
@@ -449,7 +486,7 @@ pub fn tuner_on_verified_session<L: Link>(
         false,
         cancelled,
         &mut false,
-        &mut publish,
+        Updates::new(&mut publish, false),
     )
 }
 
@@ -474,7 +511,7 @@ pub fn follow_action<L: Link>(
         false,
         cancelled,
         &mut false,
-        &mut publish,
+        Updates::new(&mut publish, true),
     )
 }
 
@@ -485,7 +522,7 @@ fn read_live_on<L: Link>(
     verify: bool,
     cancelled: impl Fn() -> bool,
     outstanding: &mut bool,
-    publish: &mut dyn FnMut(ReadUpdate),
+    updates: Updates<'_>,
 ) -> Result<(), String> {
     if *outstanding {
         return Err(
@@ -497,11 +534,7 @@ fn read_live_on<L: Link>(
         cancelled: &cancelled,
         outstanding,
         recover: verify,
-        updates: Updates {
-            publish,
-            follow: command == ReadCommand::Follow,
-            notices: VecDeque::new(),
-        },
+        updates,
     };
     if verify {
         reader.identify(command == ReadCommand::Tuner)?;
@@ -518,21 +551,22 @@ fn read_live_on<L: Link>(
     }
 }
 
-struct Reader<'a, 's, L: Link> {
+struct Reader<'a, 's, 'u, L: Link> {
     session: &'a mut Session<'s, L>,
     cancelled: &'a dyn Fn() -> bool,
     outstanding: &'a mut bool,
     recover: bool,
-    updates: Updates<'a>,
+    updates: Updates<'u>,
 }
 
 struct Updates<'a> {
     publish: &'a mut dyn FnMut(ReadUpdate),
     follow: bool,
     notices: VecDeque<(Duration, FollowNotice)>,
+    notify: Option<&'a mut dyn FnMut(FollowNotice)>,
 }
 
-impl<L: Link> Reader<'_, '_, L> {
+impl<L: Link> Reader<'_, '_, '_, L> {
     fn check_cancel(&self) -> Result<(), String> {
         check_cancel(self.cancelled)
     }
@@ -652,17 +686,18 @@ impl<L: Link> Reader<'_, '_, L> {
             PodxtRequest::QueryGlobal(_) => ReplyKind::PodxtGlobal,
             _ => ReplyKind::PodxtSysEx,
         };
+        let updates = &mut self.updates;
         observe_optional_reply(self.session, kind, |session| {
             let end = session.link.elapsed() + window;
             while let Some(left) = remaining(session, end) {
                 check_cancel(cancelled)?;
                 let mut answer = None;
                 for event in session.poll(left.min(POLL))?.into_iter().flatten() {
-                    if let Event::Sysex(frame) = event
-                        && answer.is_none()
-                        && matches(&frame)
-                    {
-                        answer = Some(frame);
+                    match event {
+                        Event::Sysex(frame) if answer.is_none() && matches(&frame) => {
+                            answer = Some(frame);
+                        }
+                        event => updates.incoming(&event, session.link.elapsed()),
                     }
                 }
                 check_cancel(cancelled)?;
@@ -685,7 +720,11 @@ impl<L: Link> Reader<'_, '_, L> {
                 deadline,
                 self.outstanding,
                 |event, now, after| {
-                    let disposition = tone_event(event);
+                    let disposition = if updates.follow {
+                        tone_event(event)
+                    } else {
+                        read_tone_event(event)
+                    };
                     if after && updates.follow {
                         if matches!(event, Event::Sysex(frame) if frame == &STORED_READ_END) {
                             return Ok(ToneReadEvent::Unexpected);
@@ -751,6 +790,7 @@ impl<L: Link> Reader<'_, '_, L> {
             |event, now| self.updates.incoming(event, now),
         )?
         .ok_or_else(|| {
+            observe_stored_failure(self.session, StoredFailure::MissingTone);
             format!(
                 "{} {}: no stored dump.",
                 location.kind().name(),
@@ -758,6 +798,7 @@ impl<L: Link> Reader<'_, '_, L> {
             )
         })?;
         if tone.raw[6] != PODXT_LIVE_MEMBER as u8 {
+            observe_stored_failure(self.session, StoredFailure::WrongMember);
             return Err("The stored reply is from an unexpected PODxt family member.".into());
         }
         *self.outstanding = false;
@@ -823,7 +864,10 @@ impl<L: Link> Reader<'_, '_, L> {
                 || check_cancel(cancelled),
                 None,
                 self.outstanding,
-                |event, _, _| Ok(tone_event(event)),
+                |event, now, _| {
+                    self.updates.incoming(event, now);
+                    Ok(read_tone_event(event))
+                },
             );
             self.check_cancel()?;
             match result {
@@ -845,6 +889,7 @@ impl<L: Link> Reader<'_, '_, L> {
         self.session.send(PodxtRequest::QueryGlobal(field))?;
         let cancelled = self.cancelled;
         let outstanding = &mut *self.outstanding;
+        let updates = &mut self.updates;
         observe_optional_reply(self.session, ReplyKind::PodxtGlobal, |session| {
             let mut end = session.link.elapsed() + SILENCE;
             let mut reply = None;
@@ -853,6 +898,13 @@ impl<L: Link> Reader<'_, '_, L> {
                 let events = session.poll(left.min(POLL))?;
                 check_cancel(cancelled)?;
                 for event in events.into_iter().flatten() {
+                    if let Event::Sysex(_) = event {
+                        end = session.link.elapsed() + SILENCE;
+                    }
+                    if is_unsolicited_notification(&event) {
+                        updates.incoming(&event, session.link.elapsed());
+                        continue;
+                    }
                     if let Event::Sysex(frame) = event {
                         if frame.starts_with(TONE_HEADER) || frame == STORED_READ_END {
                             *outstanding = true;
@@ -862,7 +914,6 @@ impl<L: Link> Reader<'_, '_, L> {
                             );
                         }
                         reply = reply.or_else(|| strict_global_value(&frame, field));
-                        end = session.link.elapsed() + SILENCE;
                     }
                 }
                 if reply.is_some() && session.assembler.partial_sysex().is_none() {
@@ -1055,12 +1106,24 @@ impl<L: Link> Reader<'_, '_, L> {
 }
 
 impl Updates<'_> {
-    fn incoming(&mut self, event: &Event, now: Duration) -> bool {
-        let Some(notice) = follow_notification(event).filter(|_| self.follow) else {
-            return false;
-        };
-        self.receive(notice, now);
-        true
+    fn new(publish: &mut dyn FnMut(ReadUpdate), follow: bool) -> Updates<'_> {
+        Updates {
+            publish,
+            follow,
+            notices: VecDeque::new(),
+            notify: None,
+        }
+    }
+
+    fn incoming(&mut self, event: &Event, now: Duration) {
+        if let Some(notice) = follow_notification(event) {
+            if let Some(notify) = &mut self.notify {
+                notify(notice);
+            }
+            if self.follow {
+                self.receive(notice, now);
+            }
+        }
     }
 
     fn receive(&mut self, notice: FollowNotice, now: Duration) {
@@ -1116,6 +1179,14 @@ fn tuner_input<L: Link>(
     Ok(TunerInput::Value(None))
 }
 
+pub(super) fn read_tone_event(event: &Event) -> ToneReadEvent {
+    if is_unsolicited_notification(event) {
+        ToneReadEvent::Ignore
+    } else {
+        ToneReadEvent::Unexpected
+    }
+}
+
 /// Tuner mode, clip and save notices carry no edit-buffer change by themselves.
 pub(super) fn tone_event(event: &Event) -> ToneReadEvent {
     match follow_notification(event) {
@@ -1124,11 +1195,10 @@ pub(super) fn tone_event(event: &Event) -> ToneReadEvent {
         }
         Some(FollowNotice::Clip | FollowNotice::Save(_)) => ToneReadEvent::Ignore,
         Some(_) => ToneReadEvent::StateChanged,
-        None => match event {
-            Event::Sysex(_) => ToneReadEvent::Unexpected,
-            Event::Short(message) if message[0] & 0xf0 == 0xc0 => ToneReadEvent::StateChanged,
-            Event::Short(_) => ToneReadEvent::Ignore,
-        },
+        None if matches!(event, Event::Short(message) if message[0] & 0xf0 == 0xc0) => {
+            ToneReadEvent::StateChanged
+        }
+        None => read_tone_event(event),
     }
 }
 
@@ -1139,7 +1209,7 @@ mod tests {
     use crate::identity::tests::PODXT_LIVE;
     use crate::session::{
         Log, Quiet,
-        testing::{Fake, packets},
+        testing::{AllowAll, Fake, packets},
     };
     use std::cell::Cell;
 
@@ -1411,6 +1481,118 @@ mod tests {
         .unwrap();
         assert_eq!(count, 299);
         fake.assert_finished();
+    }
+
+    #[test]
+    fn refresh_delivers_interleaved_device_notifications_through_all_299_stored_reads() {
+        let notes = [
+            (
+                vec![0xf0, 0, 1, 0x0c, 3, WRAPPED_CONTROLLER, 0, 120, 20, 0xf7],
+                FollowNotice::WrappedController(120, 20),
+            ),
+            (
+                vec![0xf0, 0, 1, 0x0c, 3, WRAPPED_CONTROLLER, 0, 121, 127, 0xf7],
+                FollowNotice::WrappedController(121, 127),
+            ),
+            (
+                vec![0xc0, 41],
+                FollowNotice::Channel(Location::new(BankKind::Tones, 41).unwrap()),
+            ),
+            (vec![0xb0, 7, 46], FollowNotice::Controller(7, 46)),
+            (
+                vec![0xf0, 0, 1, 0x0c, 3, 0x24, 1, 41, 0xf7],
+                FollowNotice::Save(Location::new(BankKind::Tones, 41).unwrap()),
+            ),
+        ];
+        let mut script = refresh_script(0x40);
+        script.remove(0); // The ordered receiver has already verified identity.
+        for (index, position) in [(3, 0), (127, 1), (228, 2), (278, 0), (299, 1)] {
+            let reply = &mut script[index].1;
+            let mut interleaved: Vec<_> = notes.iter().map(|(bytes, _)| bytes.clone()).collect();
+            let last = reply.len() - 1;
+            match position {
+                0 => {
+                    reply.splice(..0, interleaved);
+                }
+                1 => {
+                    // Complete notifications share the packet containing the dump's end.
+                    reply[last - 1].extend(interleaved.into_iter().flatten());
+                }
+                _ => reply.append(&mut interleaved),
+            }
+        }
+        let mut log = Quiet;
+        let mut session = Session::new(Fake::new(Path::PodxtMidi, script), &AllowAll, &mut log);
+        let mut outstanding = false;
+        let mut stored = Vec::new();
+        let mut follow = Vec::new();
+        read_library_on_verified_session(
+            &mut session,
+            ReadCommand::Refresh { initial: false },
+            || false,
+            &mut outstanding,
+            |event| {
+                if let ReadUpdate::Stored(tone) = event {
+                    stored.push(tone.location);
+                }
+            },
+            |notice| follow.push(notice),
+        )
+        .unwrap();
+        assert!(!outstanding);
+        assert_eq!(stored.len(), 299);
+        assert!(stored.into_iter().eq(Location::all(&BankKind::ALL)));
+        assert!(
+            follow
+                .into_iter()
+                .eq((0..5).flat_map(|_| notes.iter().map(|(_, note)| *note)))
+        );
+        session.link.assert_finished();
+    }
+
+    #[test]
+    fn refresh_reports_unexpected_reply_kind_and_length_and_leaves_reply_pending() {
+        use crate::session::{self, Stage};
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let mut script = refresh_script(0);
+        script.remove(0);
+        script.truncate(229);
+        // This is a genuine store receipt, not a front-panel save notice.
+        script[228].1 = vec![vec![0xf0, 0, 1, 0x0c, 3, 0x50, 0xf7]];
+        let mut log = Quiet;
+        let mut session = Session::new(Fake::new(Path::PodxtMidi, script), &AllowAll, &mut log);
+        let evidence = Rc::new(RefCell::new(Vec::new()));
+        let capture = Rc::clone(&evidence);
+        let mut outstanding = false;
+        let mut count = 0;
+        let error = session::with_observer(
+            Rc::new(move |event| capture.borrow_mut().push(event)),
+            || {
+                read_library_on_verified_session(
+                    &mut session,
+                    ReadCommand::Refresh { initial: false },
+                    || false,
+                    &mut outstanding,
+                    |event| count += usize::from(matches!(event, ReadUpdate::Stored(_))),
+                    |_| panic!("a store receipt must not go to Follow"),
+                )
+            },
+        )
+        .unwrap_err();
+        assert!(error.contains("Unexpected SysEx reply"));
+        assert!(outstanding);
+        assert_eq!(count, 227);
+        assert!(evidence.borrow().iter().any(|event| matches!(
+            event.stage,
+            Stage::Podxt(Observation::UnexpectedMessage {
+                kind: ReplyKind::PodxtStoreAck,
+                length: 7,
+            })
+        ) && event.outcome == Outcome::Rejected
+            && event.sequence.is_some()));
+        session.link.assert_finished();
     }
 
     #[test]

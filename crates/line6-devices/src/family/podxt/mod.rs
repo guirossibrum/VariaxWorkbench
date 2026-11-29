@@ -25,6 +25,7 @@ pub mod transport;
 
 mod live_edit;
 mod live_read;
+pub(crate) use live_read::is_unsolicited_notification;
 mod live_settings;
 pub use live_edit::{
     CachedRecall, EditorBuffer, EditorEdit, EditorRecall, OutgoingDraft, RecallComparison,

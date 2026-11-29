@@ -125,12 +125,7 @@ pub fn get_editor_buffer_tracking_reply<L: Link>(
             || check_stop(cancelled),
             None,
             outstanding,
-            |event, _, _| match super::live_read::tone_event(event) {
-                ToneReadEvent::StateChanged => {
-                    Err("The PODxt tone changed while refreshing.".into())
-                }
-                disposition => Ok(disposition),
-            },
+            |event, _, _| Ok(super::live_read::read_tone_event(event)),
         )?;
         validate_editor_tone(&tone)?;
         Ok(tone)

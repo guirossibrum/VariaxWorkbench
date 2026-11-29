@@ -441,7 +441,7 @@ fn revoked_observation_discards_a_checked_follow_result_on_the_same_attachment()
 }
 
 #[test]
-fn save_during_a_download_rejects_the_superseded_result() {
+fn save_during_a_download_excludes_only_the_superseded_slot() {
     let ctx = egui::Context::default();
     let (app, _) = connected_fixture(&ctx);
     let mut panel = LivePanel::default();
@@ -480,9 +480,10 @@ fn save_during_a_download_rejects_the_superseded_result() {
     panel.poll(&ctx);
     assert!(matches!(
         panel.connection_sync_update(),
-        Some(SyncUpdate::Finished(Err(_)))
+        Some(SyncUpdate::Finished(Ok(())))
     ));
-    assert_eq!(panel.stored_tone(slot), Some(&original));
+    assert_eq!(panel.stored_tone(slot), None);
+    assert_eq!(panel.snapshot.library.len(), 127);
 }
 
 #[test]

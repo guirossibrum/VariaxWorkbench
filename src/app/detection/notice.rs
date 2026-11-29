@@ -130,15 +130,20 @@ impl PodxtSaveIngress {
         self.state.lock().expect("PODxt save ingress").revision
     }
 
-    /// An observed save can supersede a download even when that download
-    /// closes cleanly. A quiet interval supplies no positive freshness proof.
+    #[cfg(test)]
     pub fn saved_since(&self, revision: u64) -> bool {
+        !self.saved_slots_since(revision).is_empty()
+    }
+
+    /// A physical save can supersede the bytes downloaded for its own slot.
+    pub fn saved_slots_since(&self, revision: u64) -> Vec<u16> {
         self.state
             .lock()
             .expect("PODxt save ingress")
             .slots
-            .values()
-            .any(|&saved| saved > revision)
+            .iter()
+            .filter_map(|(&address, &saved)| (saved > revision).then_some(address))
+            .collect()
     }
 
     /// Accept the result of the exact checked stored-slot request started

@@ -48,7 +48,18 @@ impl ElectricControl {
 
 // Line 6 Edit 3.06 L6SharcToneMIDITranscoder.WrapVariaxMessage.
 pub(super) fn wrapped_electric_control(control: ElectricControl, value: u8) -> Vec<u8> {
-    vec![0xf0, 0, 1, 0x0c, 3, 0x10, 0, control.cc(), value, 0xf7]
+    vec![
+        0xf0,
+        0,
+        1,
+        0x0c,
+        3,
+        super::live_read::WRAPPED_CONTROLLER,
+        0,
+        control.cc(),
+        value,
+        0xf7,
+    ]
 }
 
 #[derive(Clone, Copy, Debug)]

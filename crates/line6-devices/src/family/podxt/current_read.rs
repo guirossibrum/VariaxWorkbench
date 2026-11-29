@@ -131,18 +131,23 @@ pub(super) fn read_current_tone_in_window<L: Link>(
                 );
             }
             issue?;
+            if attempt == 1 && reply.is_some() && session.assembler.partial_sysex().is_some() {
+                // Finish a trailing notification within this attempt's original window.
+                // It could also be the start of a duplicate reply.
+                continue;
+            }
             if changed && (attempt > 1 || reply.is_some()) {
+                if attempt == 1 {
+                    // The sole reply arrived. The data is stale for the
+                    // observed playing state, but no dump is still pending.
+                    *outstanding = false;
+                }
                 session.observe_reply(
                     Outcome::Rejected,
                     None,
                     Some(session.link.elapsed().saturating_sub(started)),
                 );
                 return Err("The PODxt tone changed while waiting. The reply is ambiguous.".into());
-            }
-            if attempt == 1 && reply.is_some() && session.assembler.partial_sysex().is_some() {
-                // Finish a trailing notification within this attempt's original window.
-                // It could also be the start of a duplicate reply.
-                continue;
             }
             if let Some(tone) = reply.take() {
                 if attempt > 1 {
