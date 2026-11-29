@@ -4,6 +4,7 @@ mod hd500x;
 mod legacy;
 mod podxt;
 mod preset;
+mod recording;
 mod rig_check;
 mod session;
 mod variax;
@@ -101,6 +102,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
             match command {
                 W::RigCheckPractice => rig_check::print_practice_help(),
                 W::VariaxEdit => variax::print_help(),
+                W::RecordingSession => recording::print_help(),
                 _ if spec.section == Section::Hd500x => hd500x::print_help(),
                 W::DeviceStatus | W::DeviceReadCurrent => {
                     variax_workbench::cli_device::print_help_notes();
@@ -198,6 +200,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 | W::HdChoice,
                 _,
             ) => hd500x::run(command, values),
+            (W::RecordingSession, _) => recording::run(values),
             (W::Coverage, _) => Err(format!("Usage: variax-workbench {}", spec.usage())),
             (
                 W::PresetInspect
@@ -231,6 +234,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), S
                 Section::Variax => variax::print_help(),
                 Section::Hd500x => hd500x::print_help(),
                 Section::Podxt => podxt::print_help(),
+                Section::Recording => recording::print_help(),
                 Section::Device => {
                     println!("\nRun 'variax-workbench device capabilities' to list family IDs.")
                 }

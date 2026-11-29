@@ -87,8 +87,8 @@ gui_inventory! {
       ];
       Split::Shell.pending() => [
         ShellCommand,
-        Recording,
       ];
+      workbench(W::RecordingSession) => [Recording,];
       Split::DeviceReads.pending() => [
         DeviceCheck,
       ];
@@ -96,9 +96,9 @@ gui_inventory! {
     UiAction {
       Split::Shell.pending() => [
         Button,
-        Recording,
         ShellCommand,
       ];
+      workbench(W::RecordingSession) => [Recording,];
       workbench(W::Session) => [
         ShellCloseTab,
       ];
@@ -146,8 +146,8 @@ gui_inventory! {
         OpenOfflineEditor,
         OfflineMenu,
         ToolsMenu,
-        OpenRecording,
       ];
+      workbench(W::RecordingSession) => [OpenRecording,];
       workbench(W::DiagnosticsStatus) => [
         Diagnostics,
       ];
@@ -755,7 +755,7 @@ gui_inventory! {
       ];
     }
     RecordingAction {
-      Split::Shell.pending() => [
+      workbench(W::RecordingSession) => [
         SelectRoute,
         SelectClock,
         SelectInput,
@@ -773,7 +773,7 @@ gui_inventory! {
       ];
     }
     RecordingFormat {
-      Split::Shell.pending() => [
+      workbench(W::RecordingSession) => [
         Wav,
         Aiff,
       ];

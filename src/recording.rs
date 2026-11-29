@@ -10,6 +10,7 @@ pub mod aiff;
 pub mod capture;
 pub mod clock;
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::document;
@@ -1450,6 +1451,25 @@ impl Panel {
         Err(TakeError::Capture(EXTERNAL_PLAN_UNAVAILABLE.into()))
     }
 
+    pub fn load_wav_file(&mut self, path: &Path) -> Result<(), TakeError> {
+        self.ensure_idle()?;
+        let label = path
+            .file_name()
+            .map(|name| name.to_string_lossy())
+            .unwrap_or_else(|| "audio.wav".into());
+        let bytes = read_regular_bytes(path_facts(path), TAKE_BYTES_CEILING, || {
+            let mut bytes = Vec::new();
+            crate::open_regular_file(path)?
+                .take(TAKE_BYTES_CEILING + 1)
+                .read_to_end(&mut bytes)?;
+            Ok(bytes)
+        })?;
+        if bytes.len() as u64 > TAKE_BYTES_CEILING {
+            return Err(TakeError::CapExceeded);
+        }
+        self.load_wav(&label, &bytes)
+    }
+
     pub fn load_wav(&mut self, label: &str, bytes: &[u8]) -> Result<(), TakeError> {
         self.ensure_idle()?;
         let selected = match self.clock {
@@ -1494,6 +1514,26 @@ impl Panel {
         let route = self
             .route
             .ok_or(TakeError::SelectionMissing("a record route"))?;
+        let gate = crate::rig::Session::initial_rig()
+            .gate_offline_recording(
+                route,
+                OFFLINE_ROUTE_PERIOD_BYTES,
+                OFFLINE_ROUTE_PERIODS,
+                || {
+                    Err(crate::rig::Rejection::format(
+                        "physical capture is unavailable",
+                    ))
+                },
+            )
+            .map_err(|error| {
+                TakeError::Capture(format!("Route gate refused the take: {error:?}"))
+            })?;
+        if gate.stream_opened || gate.outbound_len != 0 || !gate.capture_stays_locked {
+            return Err(TakeError::Capture(
+                "Route plan opened a stream or produced outbound bytes. The take was not started."
+                    .into(),
+            ));
+        }
         let plan = match (self.clock, self.input) {
             (ClockSelection::Integer(hz), InputSelection::Synthetic) => {
                 capture::ValidatedPlan::software_synthetic(

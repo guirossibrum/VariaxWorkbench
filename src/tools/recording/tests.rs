@@ -56,7 +56,6 @@ fn offline_test_recording_window_does_not_start_a_device_or_a_worker() {
     assert!(app.recording_visible.contains("not a live route change"));
     assert!(app.variax().read_worker.is_none());
     assert!(!app.variax().is_reading());
-    assert_eq!(app.recording_capture_attempts, 0);
     assert_eq!(app.recorder.phase(), recording::Phase::Idle);
     assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
     click_recording(&context, &mut app, "start");
@@ -81,14 +80,12 @@ fn offline_test_recording_window_does_not_start_a_device_or_a_worker() {
     );
     assert!(!app.recorder.live_monitor_changed());
     assert!(!app.recorder.live_route_changed());
-    assert_eq!(app.recording_capture_attempts, 0);
     click_recording(&context, &mut app, "check-external-plan");
     assert!(
         app.recording_visible
             .contains("no independently admitted interface record")
     );
     assert_eq!(app.recorder.phase(), recording::Phase::Idle);
-    assert_eq!(app.recording_capture_attempts, 0);
     click_recording(&context, &mut app, "clock-44100");
     click_recording(&context, &mut app, "input-synthetic");
     assert!(app.recording_visible.contains("not a live route change"));
@@ -96,7 +93,6 @@ fn offline_test_recording_window_does_not_start_a_device_or_a_worker() {
     assert!(!app.recorder.live_route_changed());
     click_recording(&context, &mut app, "start");
     assert_eq!(app.recorder.phase(), recording::Phase::Recording);
-    assert_eq!(app.recording_capture_attempts, 0);
     assert!(app.variax().read_worker.is_none());
     assert!(!app.recorder.device_opened());
     click_recording(&context, &mut app, "feed");
@@ -143,7 +139,6 @@ fn rendered_simulated_callback_workflow_is_synthetic_and_offline() {
         app.recording_visible
             .contains("Generated software test data")
     );
-    assert_eq!(app.recording_capture_attempts, 0);
     assert!(app.variax().read_worker.is_none());
     assert!(!app.recorder.device_opened());
     click_recording(&context, &mut app, "feed");
@@ -154,7 +149,6 @@ fn rendered_simulated_callback_workflow_is_synthetic_and_offline() {
     assert_eq!(&wav[0..4], b"RIFF");
     assert_eq!(u32::from_le_bytes(wav[24..28].try_into().unwrap()), 48_000);
     assert_eq!(&wav[44..48], &[0xe8, 0x03, 0x30, 0xf8]);
-    assert_eq!(app.recording_capture_attempts, 0);
     assert!(app.variax().read_worker.is_none());
     assert!(!app.recorder.device_opened());
 }
@@ -234,7 +228,6 @@ fn recording_quit_cancel_and_failed_save_retain_audio_until_success() {
             .iter()
             .all(|frame| *frame == [0xe8, 3, 0x30, 0xf8])
     );
-    assert_eq!(app.recording_capture_attempts, 0);
     assert!(app.variax().read_worker.is_none());
 }
 
@@ -336,7 +329,6 @@ fn native_recording_quit_saves_an_exact_clock_file_and_retains_its_source() {
     assert!(!app.permit_close);
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
     assert!(app.variax().read_worker.is_none());
-    assert_eq!(app.recording_capture_attempts, 0);
 }
 
 #[test]
@@ -411,7 +403,6 @@ fn load_recording_wav_refuses_a_nonregular_path_without_opening_it() {
     assert!(app.recorder.message().contains("not opened"));
     assert!(app.variax().read_worker.is_none());
     assert!(!app.variax().is_reading());
-    assert_eq!(app.recording_capture_attempts, 0);
     assert!(!app.recorder.device_opened());
     const {
         assert!(!hardware_gates::is_locked(Gate::CurrentSettingsRead));
@@ -457,7 +448,6 @@ fn recording_frames_log_choices_and_picker_outcomes_without_paths_or_audio() {
     click_recording(&context, &mut app, "cancel");
     click_recording(&context, &mut app, "load-wav");
     app.poll_picker(&context);
-    assert_eq!(app.recording_capture_attempts, 0);
     assert!(!app.recorder.device_opened());
 
     drop(guard);
@@ -582,7 +572,6 @@ fn closing_recording_discards_a_pending_wav_result_once() {
     recording_frame(&context, &mut app, vec![]);
     assert!(!app.picker.is_open());
     assert_eq!(app.recorder.phase(), recording::Phase::Idle);
-    assert_eq!(app.recording_capture_attempts, 0);
 
     drop(guard);
     let text = fs::read_to_string(log.status().path.unwrap()).unwrap();

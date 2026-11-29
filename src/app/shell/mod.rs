@@ -102,8 +102,6 @@ impl Workbench {
             device_check_button_ids: HashMap::new(),
             #[cfg(test)]
             device_check_visible: String::new(),
-            #[cfg(test)]
-            recording_capture_attempts: 0,
             defaults,
             tabs: Tabs::default(),
             connections: connections::Connections::default(),

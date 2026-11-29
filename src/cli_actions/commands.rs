@@ -11,6 +11,7 @@ pub enum Section {
     File,
     Variax,
     Hd500x,
+    Recording,
     LegacyFiles,
     LegacyAnalysis,
     LegacyHardware,
@@ -101,6 +102,7 @@ command_specs! { WorkbenchCommand {
     RigCheckReportShow => ["rig-check", "report-show"], "REPORT", "Read a saved Practice or Real report", RigCheck;
     RigCheckReportLast => ["rig-check", "report-last"], "DIR", "Read the newest valid .txt report in DIR", RigCheck;
     RigCheckReportCopy => ["rig-check", "report-copy"], "REPORT [NEW_FILE]", "Save an atomic report copy; omit NEW_FILE to choose or cancel", RigCheck;
+    RecordingSession => ["recording", "session"], "", "Run the offline recorder and inspect recording plans through stdin", Recording;
     HdInspect => ["hd500x", "inspect"], "FILE", "Inspect an offline HD Edit preset, setlist or bundle", Hd500x;
     HdControls => ["hd500x", "controls"], "FILE SLOT", "List the selected preset slot's offline controls", Hd500x;
     HdExtract => ["hd500x", "extract"], "INPUT OUTPUT SETLIST PRESET", "Extract an HD Edit child preset to a new file", Hd500x;
