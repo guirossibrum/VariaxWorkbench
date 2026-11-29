@@ -45,6 +45,10 @@ fn default_live_gestures_borrow_the_companion_with_or_without_follow() {
         );
         return;
     };
+    let admitted_profile = matches!(
+        variax_workbench::math::PROFILE,
+        "host-std-v1" | "software-wide-v1/libm-0.2.16"
+    );
     assert_eq!(Some(runtime.clone()), std::env::var_os("XDG_RUNTIME_DIR"));
     let runtime = std::path::PathBuf::from(runtime);
     let preferences = runtime.join("editor.conf");
@@ -145,7 +149,11 @@ fn default_live_gestures_borrow_the_companion_with_or_without_follow() {
                 let initial = editor.document.as_ref().unwrap().selection().unwrap();
                 for edit in [change_model, change_shift, enable_tuning] {
                     edit(editor);
-                    assert!(editor.error.is_none(), "{:?}", editor.error);
+                    assert_eq!(
+                        editor.error.as_deref(),
+                        (!admitted_profile)
+                            .then_some(variax_workbench::variax_live_buffer::LIVE_MATH_REQUIRED)
+                    );
                 }
                 tone(editor, 0.5);
                 let destination = (initial.0, (initial.1 + 1) % 5);
@@ -166,13 +174,17 @@ fn default_live_gestures_borrow_the_companion_with_or_without_follow() {
                     .flat_map(|packet| assembler.feed(packet).unwrap())
                     .collect();
                 let (program, short) = events.split_at(events.len() - 2);
-                assert!(
-                    matches!(program, [
-                            Event::Sysex(full), Event::Sysex(shift),
-                            Event::Sysex(transition), Event::Sysex(tuned),
-                        ] if full[6] == 0x43 && shift[6] == 0x3b && transition[6] == 0x3b && tuned[6] == 0x43),
-                    "expected full model, shift difference and tuning transition"
-                );
+                if admitted_profile {
+                    assert!(
+                        matches!(program, [
+                                Event::Sysex(full), Event::Sysex(shift),
+                                Event::Sysex(transition), Event::Sysex(tuned),
+                            ] if full[6] == 0x43 && shift[6] == 0x3b && transition[6] == 0x3b && tuned[6] == 0x43),
+                        "expected full model, shift difference and tuning transition"
+                    );
+                } else {
+                    assert!(program.is_empty());
+                }
                 assert_eq!(
                     short,
                     [
@@ -204,14 +216,15 @@ fn default_live_gestures_borrow_the_companion_with_or_without_follow() {
             .count()
     };
     assert_eq!(count("backup_required"), 1);
-    assert_eq!(count("coefficient_profile"), 0);
-    assert_eq!(count("submitted"), 20);
-    assert_eq!(count("executing"), 20);
+    let expected_program_sends = if admitted_profile { 12 } else { 0 };
+    assert_eq!(count("coefficient_profile"), 12 - expected_program_sends);
+    assert_eq!(count("submitted"), 8 + expected_program_sends);
+    assert_eq!(count("executing"), 8 + expected_program_sends);
     let rendered: Vec<_> = rows
         .iter()
         .filter(|row| row["action"]["id"] == "rendered_send")
         .collect();
-    assert_eq!(rendered.len(), 12);
+    assert_eq!(rendered.len(), expected_program_sends);
     for row in rendered {
         assert_eq!(
             row["action"]["math_profile"],
