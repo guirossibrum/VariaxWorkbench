@@ -210,6 +210,46 @@ fn exports_only_the_selected_log_and_preserves_original_and_existing_destination
 }
 
 #[test]
+fn selecting_a_continuation_exports_one_complete_session() {
+    let data = tempfile::tempdir().unwrap();
+    let folder = data.path().join("logs");
+    fs::create_dir(&folder).unwrap();
+    let stem = "workbench-session-00000000000000000000-abc123";
+    let first = folder.join(format!("{stem}.jsonl"));
+    let continuation = folder.join(format!("{stem}-part-000002.jsonl"));
+    let head = concat!(
+        "{\"schema\":1,\"session_id\":\"abc123\",\"category\":\"session_started\"}\n",
+        "{\"schema\":1,\"session_id\":\"abc123\",\"category\":\"size_limit\"}\n",
+    );
+    let tail = "{\"schema\":1,\"session_id\":\"abc123\",\"category\":\"session_finished\"}\n";
+    fs::write(&first, head).unwrap();
+    fs::write(&continuation, tail).unwrap();
+    assert_eq!(
+        success(&mut diagnostics(data.path(), "logs")).trim_end(),
+        first.to_str().unwrap(),
+    );
+    let status = success(
+        diagnostics(data.path(), "status")
+            .arg("--log")
+            .arg(&continuation),
+    );
+    assert!(status.contains("The session log is closed."));
+    assert!(status.contains("The session log recorded a size limit."));
+
+    let output = data.path().join("complete-copy.jsonl");
+    success(
+        diagnostics(data.path(), "export-log")
+            .arg("--log")
+            .arg(&continuation)
+            .arg("--output")
+            .arg(&output),
+    );
+    assert_eq!(fs::read_to_string(output).unwrap(), format!("{head}{tail}"));
+    assert_eq!(fs::read_to_string(first).unwrap(), head);
+    assert_eq!(fs::read_to_string(continuation).unwrap(), tail);
+}
+
+#[test]
 fn active_writer_refuses_external_copy_until_shutdown() {
     let data = tempfile::tempdir().unwrap();
     let (log, guard) = writer(&data.path().join("logs"), Severity::Trace);

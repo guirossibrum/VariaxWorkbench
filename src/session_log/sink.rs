@@ -1,25 +1,37 @@
 use super::{DEFAULT_LEVEL, Endpoint, Event, OperationId, Record, Severity, unix_ms};
 use std::fs::{self, File};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+
+mod files;
+use files::{
+    LOG_PREFIX, LOG_SUFFIX, SESSION_ID_LEN, parent_folder, part_path, prune, publish_copy,
+};
+pub use files::{SelectedLogStatus, export_selected, inspect_selected, session_files};
 
 const QUEUE_CAPACITY: usize = 1024;
 const ROUTINE_CAPACITY: usize = QUEUE_CAPACITY * 3 / 4;
 const DROP_REPORT_INTERVAL: usize = 128;
-const FILE_LIMIT: usize = 4 * 1024 * 1024;
+const PUBLIC_FILE_LIMIT: usize = 4 * 1024 * 1024;
+const OWNER_FILE_LIMIT: usize = 16 * 1024 * 1024;
+const FILE_LIMIT: usize = file_limit(DEFAULT_LEVEL, cfg!(test));
+
+const fn file_limit(level: Severity, test_build: bool) -> usize {
+    if test_build || matches!(level, Severity::Trace) {
+        OWNER_FILE_LIMIT
+    } else {
+        PUBLIC_FILE_LIMIT
+    }
+}
 const FAILURE_RESERVE: usize = 64 * 1024;
 // Leave room for the bounded size-limit record even when only errors fill the log.
 const SIZE_LIMIT_RESERVE: usize = 512;
-const RETAINED_SESSIONS: usize = 8;
-const LOG_PREFIX: &str = "workbench-session-";
-const LOG_SUFFIX: &str = ".jsonl";
-const SESSION_ID_LEN: usize = 24;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SinkState {
@@ -366,10 +378,14 @@ impl SessionLog {
     }
 
     fn run(&self, folder: &Path, receiver: Receiver<Message>) {
-        let Ok(mut writer) = Writer::create(folder) else {
+        let Ok(writer) = Writer::create(folder) else {
             self.set_unavailable();
             return;
         };
+        self.run_writer(folder, receiver, writer);
+    }
+
+    fn run_writer(&self, folder: &Path, receiver: Receiver<Message>, mut writer: Writer) {
         {
             let mut status = self.0.status.lock().unwrap();
             status.path = Some(writer.path.clone());
@@ -414,23 +430,17 @@ impl SessionLog {
                         self.set_unavailable();
                         return;
                     }
-                    if writer.limited {
-                        self.0.status.lock().unwrap().state = SinkState::SizeLimit;
-                    }
                 }
                 Message::Export(destination, reply) => {
                     let _ = reply.send(writer.export(&destination));
                 }
                 Message::Shutdown => {
-                    let result = self
-                        .write_milestone(&mut writer, Event::SessionFinished)
-                        .and_then(|()| {
-                            prune(folder, &writer.path);
-                            writer.finish()
-                        });
-                    if result.is_err() {
+                    let first = writer.path.clone();
+                    let result = self.write_milestone(&mut writer, Event::SessionFinished);
+                    if result.and(writer.finish()).is_err() {
                         self.set_unavailable();
                     } else {
+                        prune(folder, &first);
                         self.0.status.lock().unwrap().state = SinkState::Closed;
                     }
                     return;
@@ -459,12 +469,15 @@ fn system_record(severity: Severity, event: Event) -> Record {
 }
 
 struct Writer {
-    file: File,
+    // Keep the first part locked for the lifetime of the whole session.
+    first: File,
     path: PathBuf,
+    part: Option<File>,
+    part_number: u64,
     session_id: String,
     buffer: Vec<u8>,
     bytes: usize,
-    limited: bool,
+    limit: usize,
     #[cfg(test)]
     lossless: bool,
 }
@@ -472,58 +485,83 @@ struct Writer {
 impl Writer {
     fn create(folder: &Path) -> io::Result<Self> {
         fs::create_dir_all(folder)?;
-        let prefix = format!("{LOG_PREFIX}{:020}-", unix_ms());
+        let prefix = format!(".{LOG_PREFIX}{:020}-", unix_ms());
         let file = tempfile::Builder::new()
             .prefix(&prefix)
             .suffix(LOG_SUFFIX)
             .rand_bytes(SESSION_ID_LEN)
             .tempfile_in(folder)?;
-        let session_id = file
+        let name = file
             .path()
             .file_name()
             .and_then(|name| name.to_str())
-            .and_then(|name| name.strip_prefix(&prefix))
+            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
+        let session_id = name
+            .strip_prefix(&prefix)
             .and_then(|name| name.strip_suffix(LOG_SUFFIX))
             .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?
             .to_owned();
+        let path = folder.join(&name[1..]);
         file.as_file().try_lock()?;
-        let (file, path) = file.keep().map_err(|error| error.error)?;
+        let first = file.persist_noclobber(&path).map_err(|error| error.error)?;
         Ok(Self {
-            file,
+            first,
             path,
+            part: None,
+            part_number: 1,
             session_id,
             buffer: Vec::with_capacity(512),
             bytes: 0,
-            limited: false,
+            limit: FILE_LIMIT,
             #[cfg(test)]
             lossless: false,
         })
     }
 
     fn write(&mut self, record: Record) -> io::Result<()> {
+        self.encode(record)?;
         #[cfg(test)]
         if self.lossless {
-            self.encode(record)?;
             return self.append();
         }
-        if self.limited && record.severity < Severity::Warn {
-            return Ok(());
-        }
-        self.encode(record)?;
-        let limit = if record.severity >= Severity::Warn {
-            FILE_LIMIT - if self.limited { 0 } else { SIZE_LIMIT_RESERVE }
+
+        let reserve = if record.severity >= Severity::Warn {
+            SIZE_LIMIT_RESERVE
         } else {
-            FILE_LIMIT - FAILURE_RESERVE
+            FAILURE_RESERVE
         };
-        if self.bytes + self.buffer.len() <= limit {
-            self.append()?;
-        } else if !self.limited {
-            self.limited = true;
+        let limit = self.limit - reserve;
+        if self.bytes + self.buffer.len() > limit {
+            let pending = std::mem::take(&mut self.buffer);
             self.encode(system_record(Severity::Error, Event::SizeLimit))?;
-            if self.bytes + self.buffer.len() <= FILE_LIMIT {
-                self.append()?;
+            if self.buffer.len() > self.limit - self.bytes {
+                return Err(io::Error::other(
+                    "session size marker exceeds the part limit",
+                ));
             }
+            self.append()?;
+            self.rotate()?;
+            self.buffer = pending;
         }
+        // All current events fit in an empty part. Keep recording if a future
+        // event exceeds that budget, with the size marker recording the loss.
+        if self.buffer.len() <= limit {
+            self.append()?;
+        }
+        Ok(())
+    }
+
+    fn rotate(&mut self) -> io::Result<()> {
+        let next = self
+            .part_number
+            .checked_add(1)
+            .ok_or_else(|| io::Error::other("session log part number overflow"))?;
+        let part = tempfile::NamedTempFile::new_in(parent_folder(&self.path))?
+            .persist_noclobber(part_path(&self.path, next))
+            .map_err(|error| error.error)?;
+        self.part = Some(part);
+        self.part_number = next;
+        self.bytes = 0;
         Ok(())
     }
 
@@ -566,8 +604,9 @@ impl Writer {
     }
 
     fn append(&mut self) -> io::Result<()> {
-        if let Err(error) = self.file.write_all(&self.buffer) {
-            let _ = self.file.set_len(self.bytes as u64);
+        let file = self.part.as_mut().unwrap_or(&mut self.first);
+        if let Err(error) = file.write_all(&self.buffer) {
+            let _ = file.set_len(self.bytes as u64);
             return Err(error);
         }
         self.bytes += self.buffer.len();
@@ -575,162 +614,34 @@ impl Writer {
     }
 
     fn finish(self) -> io::Result<()> {
-        // Records are written directly to the file. Unlock explicitly because a
-        // child between fork and exec can still hold an inherited descriptor.
-        self.file.unlock()
+        // Explicit unlock also releases the lock if a forked child still has
+        // a duplicate of the first part's descriptor.
+        self.first.unlock()
     }
 
     fn export(&mut self, destination: &Path) -> io::Result<()> {
         publish_copy(destination, |copy| {
-            self.file.seek(SeekFrom::Start(0))?;
-            let copied = io::copy(&mut (&mut self.file).take(self.bytes as u64), copy);
-            self.file.seek(SeekFrom::Start(self.bytes as u64))?;
-            copied?;
+            copy_open_part(&mut self.first, copy)?;
+            if let Some(part) = self.part.as_mut() {
+                for number in 2..self.part_number {
+                    io::copy(
+                        &mut crate::open_regular_file(&part_path(&self.path, number))?,
+                        copy,
+                    )?;
+                }
+                copy_open_part(part, copy)?;
+            }
             Ok(())
         })
     }
 }
 
-fn publish_copy(
-    destination: &Path,
-    write: impl FnOnce(&mut File) -> io::Result<()>,
-) -> io::Result<()> {
-    let parent = destination
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let mut copy = tempfile::NamedTempFile::new_in(parent)?;
-    write(copy.as_file_mut())?;
-    copy.as_file().sync_all()?;
-    copy.persist_noclobber(destination)
-        .map_err(|error| error.error)?;
+fn copy_open_part(source: &mut File, destination: &mut File) -> io::Result<()> {
+    source.rewind()?;
+    let copied = io::copy(source, destination);
+    source.seek(SeekFrom::End(0))?;
+    copied?;
     Ok(())
-}
-
-fn session_name(name: &std::ffi::OsStr) -> bool {
-    name.to_str()
-        .and_then(|name| name.strip_prefix(LOG_PREFIX))
-        .and_then(|name| name.strip_suffix(LOG_SUFFIX))
-        .and_then(|name| name.split_once('-'))
-        .is_some_and(|(stamp, id)| {
-            stamp.len() == 20
-                && stamp.bytes().all(|byte| byte.is_ascii_digit())
-                && matches!(id.len(), 6 | SESSION_ID_LEN)
-                && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
-        })
-}
-
-/// List retained Workbench session files by name, oldest first.
-pub fn session_files(folder: &Path) -> io::Result<Vec<PathBuf>> {
-    let mut sessions = Vec::new();
-    for entry in fs::read_dir(folder)?.flatten() {
-        if session_name(&entry.file_name()) && entry.file_type().is_ok_and(|kind| kind.is_file()) {
-            sessions.push(entry.path());
-        }
-    }
-    sessions.sort_unstable();
-    Ok(sessions)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SelectedLogStatus {
-    InUse,
-    Snapshot { finished: bool, size_limit: bool },
-}
-
-/// Inspect an explicitly selected file. A writer's lock indicates that the
-/// desktop owns the current log, so only the desktop can obtain its snapshot.
-pub fn inspect_selected(path: &Path) -> io::Result<SelectedLogStatus> {
-    match read_snapshot(path) {
-        Ok((status, _)) => Ok(status),
-        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(SelectedLogStatus::InUse),
-        Err(error) => Err(error),
-    }
-}
-
-/// Copy a previously written session log without changing the original.
-pub fn export_selected(source: &Path, destination: &Path) -> io::Result<()> {
-    let (_, bytes) = read_snapshot(source)?;
-    publish_copy(destination, |copy| copy.write_all(&bytes))
-}
-
-fn read_snapshot(path: &Path) -> io::Result<(SelectedLogStatus, Vec<u8>)> {
-    if !crate::path_facts(path)?.regular_file {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "session log must be a regular file",
-        ));
-    }
-    let file = crate::open_regular_file(path)?;
-    file.try_lock_shared().map_err(io::Error::from)?;
-
-    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid Workbench session log");
-    let mut bytes = Vec::new();
-    file.take(FILE_LIMIT as u64 + 1).read_to_end(&mut bytes)?;
-    if bytes.len() > FILE_LIMIT {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "session log exceeds the 4 MiB limit",
-        ));
-    }
-
-    let mut finished = false;
-    let mut size_limit = false;
-    if bytes.is_empty() {
-        // A public session can legitimately have no records at its ERROR level.
-        if !path.file_name().is_some_and(session_name) {
-            return Err(invalid());
-        }
-    } else {
-        #[derive(Deserialize)]
-        struct Entry<'a> {
-            schema: u8,
-            session_id: &'a str,
-            category: &'a str,
-        }
-
-        let records = bytes.strip_suffix(b"\n").ok_or_else(invalid)?;
-        let mut session_id = None;
-        for line in records.split(|byte| *byte == b'\n') {
-            let entry: Entry<'_> = serde_json::from_slice(line).map_err(|_| invalid())?;
-            if entry.schema != 1
-                || entry.session_id.is_empty()
-                || *session_id.get_or_insert(entry.session_id) != entry.session_id
-            {
-                return Err(invalid());
-            }
-            finished = entry.category == "session_finished";
-            size_limit |= entry.category == "size_limit";
-        }
-    }
-    Ok((
-        SelectedLogStatus::Snapshot {
-            finished,
-            size_limit,
-        },
-        bytes,
-    ))
-}
-
-fn prune(folder: &Path, current: &Path) {
-    let Ok(sessions) = session_files(folder) else {
-        return;
-    };
-    let mut excess = sessions.len().saturating_sub(RETAINED_SESSIONS);
-    // Active writers keep their own files locked. If more than eight
-    // sessions are running, the cap is re-applied as active sessions close.
-    for old in sessions {
-        if excess == 0 {
-            break;
-        }
-        if old != current
-            && let Ok(file) = File::options().read(true).write(true).open(&old)
-            && file.try_lock().is_ok()
-            && fs::remove_file(&old).is_ok()
-        {
-            excess -= 1;
-        }
-    }
 }
 
 #[cfg(test)]
@@ -741,22 +652,32 @@ mod tests {
     #[test]
     fn writer_releases_lock_even_with_a_duplicate_descriptor() {
         let directory = tempfile::tempdir().unwrap();
-        let mut writer = Writer::create(directory.path()).unwrap();
+        let mut writer = small_writer(directory.path());
         let path = writer.path.clone();
         // A fork before exec can retain a reference to the writer's open
         // file description. A duplicate reproduces that lifetime without a race.
-        let duplicate = writer.file.try_clone().unwrap();
+        let duplicate = writer.first.try_clone().unwrap();
         assert_eq!(inspect_selected(&path).unwrap(), SelectedLogStatus::InUse);
 
+        for _ in 0..48 {
+            writer
+                .write(system_record(Severity::Info, Event::SessionStarted))
+                .unwrap();
+        }
+        let continuation = part_path(&path, 2);
+        assert_eq!(
+            inspect_selected(&continuation).unwrap(),
+            SelectedLogStatus::InUse
+        );
         writer
             .write(system_record(Severity::Info, Event::SessionFinished))
             .unwrap();
         writer.finish().unwrap();
         assert_eq!(
-            inspect_selected(&path).unwrap(),
+            inspect_selected(&continuation).unwrap(),
             SelectedLogStatus::Snapshot {
                 finished: true,
-                size_limit: false,
+                size_limit: true,
             }
         );
         drop(duplicate);
@@ -932,7 +853,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let (log, guard) =
             SessionLog::open_lossless_for_test(Some(directory.path().into()), Severity::Trace);
-        let pairs = 16_384;
+        let pairs = 49_152;
         for _ in 0..pairs {
             for severity in [Severity::Trace, Severity::Debug] {
                 log.record(
@@ -954,79 +875,349 @@ mod tests {
         assert!(!text.contains(r#""category":"size_limit""#));
     }
 
+    fn small_writer(folder: &Path) -> Writer {
+        let mut writer = Writer::create(folder).unwrap();
+        writer.limit = FAILURE_RESERVE + 4096;
+        writer
+    }
+
+    fn parts(writer: &Writer) -> Vec<PathBuf> {
+        std::iter::once(writer.path.clone())
+            .chain((2..=writer.part_number).map(|number| part_path(&writer.path, number)))
+            .collect()
+    }
+
+    fn rows(path: &Path) -> Vec<serde_json::Value> {
+        fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
     #[test]
-    fn file_bound_reserves_space_for_severe_events() {
+    fn file_limits_follow_public_owner_and_test_builds() {
+        assert_eq!(file_limit(Severity::Error, false), PUBLIC_FILE_LIMIT);
+        assert_eq!(file_limit(Severity::Trace, false), OWNER_FILE_LIMIT);
+        assert_eq!(file_limit(Severity::Error, true), OWNER_FILE_LIMIT);
+    }
+
+    #[test]
+    fn file_bound_reserves_space_for_severe_events_in_each_part() {
         let directory = tempfile::tempdir().unwrap();
-        let mut writer = Writer::create(directory.path()).unwrap();
+        let mut writer = small_writer(directory.path());
         let info = system_record(Severity::Info, Event::SessionStarted);
-        for _ in 0..50_000 {
+        writer.encode(info).unwrap();
+        let info_len = writer.buffer.len();
+        for part in 1..=2 {
+            assert_eq!(writer.part_number, part);
+            while writer.bytes + info_len <= writer.limit - FAILURE_RESERVE {
+                writer.write(info).unwrap();
+            }
+            for level in [Severity::Warn, Severity::Error, Severity::Critical] {
+                writer
+                    .write(system_record(level, Event::GuiStartupFailed))
+                    .unwrap();
+                assert_eq!(writer.part_number, part);
+            }
+            assert!(writer.bytes > writer.limit - FAILURE_RESERVE);
             writer.write(info).unwrap();
         }
-        assert!(writer.limited);
-        let high = system_record(Severity::Critical, Event::GuiStartupFailed);
-        writer.write(high).unwrap();
-        let first_contents = fs::read_to_string(&writer.path).unwrap();
-        assert_eq!(
-            first_contents
-                .matches("\"category\":\"size_limit\"")
-                .count(),
-            1
-        );
-        assert!(first_contents.ends_with("\"category\":\"gui_startup_failed\"}\n"));
+
+        let parts = parts(&writer);
+        assert_eq!(parts.len(), 3);
+        for path in &parts[..2] {
+            let records = rows(path);
+            let tail = &records[records.len() - 4..];
+            assert_eq!(tail[0]["severity"], "WARN");
+            assert_eq!(tail[1]["severity"], "ERROR");
+            assert_eq!(tail[2]["severity"], "CRITICAL");
+            assert_eq!(tail[3]["category"], "size_limit");
+            assert_eq!(tail[3]["severity"], "ERROR");
+            assert!(fs::metadata(path).unwrap().len() <= writer.limit as u64);
+        }
+        assert_eq!(rows(&parts[2]).len(), 1);
+        assert_eq!(rows(&parts[2])[0]["severity"], "INFO");
+    }
+
+    #[test]
+    fn file_filled_with_errors_rotates_and_still_records_the_size_limit() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut writer = small_writer(directory.path());
+        let event = system_record(Severity::Error, Event::GuiStartupFailed);
         for _ in 0..1000 {
-            writer.write(high).unwrap();
+            writer.write(event).unwrap();
         }
-        let bytes = fs::read(&writer.path).unwrap();
-        assert!(bytes.len() <= FILE_LIMIT);
-        assert_eq!(bytes.last(), Some(&b'\n'));
+        let parts = parts(&writer);
+        assert!(parts.len() > 2);
+        let mut total = 0;
+        for (index, path) in parts.iter().enumerate() {
+            let bytes = fs::read(path).unwrap();
+            assert!(bytes.len() <= writer.limit);
+            assert_eq!(bytes.last(), Some(&b'\n'));
+            let records = rows(path);
+            assert!(
+                records
+                    .iter()
+                    .all(|row| row["session_id"] == writer.session_id)
+            );
+            let closed_part = index + 1 < parts.len();
+            let markers = records.iter().filter(|row| row["category"] == "size_limit");
+            assert_eq!(markers.count(), usize::from(closed_part));
+            if closed_part {
+                assert_eq!(records.last().unwrap()["category"], "size_limit");
+                assert_eq!(records.last().unwrap()["severity"], "ERROR");
+            }
+            total += records.len() - usize::from(closed_part);
+        }
+        assert_eq!(total, 1000);
     }
 
     #[test]
-    fn file_filled_with_errors_still_records_the_size_limit() {
+    fn active_and_closed_exports_copy_all_parts_in_order() {
         let directory = tempfile::tempdir().unwrap();
-        let mut writer = Writer::create(directory.path()).unwrap();
-        let error = system_record(Severity::Error, Event::SessionStarted);
-        for _ in 0..50_000 {
-            writer.write(error).unwrap();
+        let folder = directory.path().join("logs");
+        let mut writer = small_writer(&folder);
+        for _ in 0..100 {
+            writer
+                .write(system_record(Severity::Info, Event::SessionStarted))
+                .unwrap();
         }
-
-        assert!(writer.limited);
-        let text = fs::read_to_string(writer.path).unwrap();
-        assert!(text.len() <= FILE_LIMIT);
-        let markers: Vec<serde_json::Value> = text
-            .lines()
-            .filter(|line| line.contains(r#""category":"size_limit""#))
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
-        assert_eq!(markers.len(), 1);
-        assert_eq!(markers[0]["severity"], "ERROR");
-    }
-
-    #[test]
-    fn retention_preserves_an_active_session_and_unrelated_files() {
-        let directory = tempfile::tempdir().unwrap();
-        let old = directory
-            .path()
-            .join(format!("{LOG_PREFIX}{:020}-abcdef{LOG_SUFFIX}", 1));
-        let active = File::create(&old).unwrap();
-        active.lock().unwrap();
-        for stamp in 2..=16 {
-            let retired = directory
-                .path()
-                .join(format!("{LOG_PREFIX}{stamp:020}-abcdef{LOG_SUFFIX}"));
-            File::create(retired).unwrap();
+        let parts = parts(&writer);
+        assert!(parts.len() > 2);
+        assert_eq!(session_files(&folder).unwrap(), vec![writer.path.clone()]);
+        let continuation = &parts[1];
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for part in &parts {
+                assert_eq!(fs::metadata(part).unwrap().permissions().mode() & 0o077, 0);
+            }
         }
-        let other = directory.path().join("backup.jsonl");
-        fs::write(&other, "retained").unwrap();
-        let (log, guard) = SessionLog::open(Some(directory.path().into()), Severity::Error);
-        drop(guard);
-        let current = log.status().path.unwrap();
-        assert!(old.exists());
-        assert!(current.exists());
-        assert_eq!(fs::read_to_string(other).unwrap(), "retained");
         assert_eq!(
-            fs::read_dir(directory.path()).unwrap().count(),
-            RETAINED_SESSIONS + 1
+            inspect_selected(continuation).unwrap(),
+            SelectedLogStatus::InUse
         );
+        #[cfg(unix)]
+        let alias = {
+            let alias = directory.path().join("continuation-alias.jsonl");
+            std::os::unix::fs::symlink(continuation, &alias).unwrap();
+            assert_eq!(inspect_selected(&alias).unwrap(), SelectedLogStatus::InUse);
+            alias
+        };
+        let live = directory.path().join("live.jsonl");
+        assert_eq!(
+            export_selected(continuation, &live).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        assert!(!live.exists());
+        let read_parts = || {
+            parts
+                .iter()
+                .flat_map(|part| fs::read(part).unwrap())
+                .collect::<Vec<_>>()
+        };
+        writer.export(&live).unwrap();
+        assert_eq!(fs::read(&live).unwrap(), read_parts());
+        assert_eq!(
+            writer.export(&live).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+
+        writer
+            .write(system_record(Severity::Info, Event::SessionFinished))
+            .unwrap();
+        let parts = self::parts(&writer);
+        writer.finish().unwrap();
+        let expected: Vec<u8> = parts
+            .iter()
+            .flat_map(|part| fs::read(part).unwrap())
+            .collect();
+        let closed = directory.path().join("closed.jsonl");
+        export_selected(continuation, &closed).unwrap();
+        assert_eq!(fs::read(&closed).unwrap(), expected);
+        #[cfg(unix)]
+        {
+            let aliased_export = directory.path().join("aliased.jsonl");
+            export_selected(&alias, &aliased_export).unwrap();
+            assert_eq!(fs::read(aliased_export).unwrap(), expected);
+        }
+        for source in [&parts[0], continuation, &closed] {
+            assert_eq!(
+                inspect_selected(source).unwrap(),
+                SelectedLogStatus::Snapshot {
+                    finished: true,
+                    size_limit: true,
+                }
+            );
+        }
+
+        let invalid_copy = directory.path().join("invalid.jsonl");
+        fs::write(continuation, b"broken JSONL").unwrap();
+        assert_eq!(
+            export_selected(&parts[0], &invalid_copy)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert!(!invalid_copy.exists());
+        assert_eq!(fs::read(&closed).unwrap(), expected);
+    }
+
+    #[test]
+    fn queued_export_and_shutdown_keep_recording_through_rotation() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = directory.path().join("logs");
+        let writer = small_writer(&folder);
+        let first = writer.path.clone();
+        let (log, receiver) = SessionLog::channel(Some(folder.clone()), Severity::Trace);
+        let worker_log = log.clone();
+        let guard = SessionGuard {
+            log: log.clone(),
+            worker: Some(thread::spawn(move || {
+                worker_log.run_writer(&folder, receiver, writer)
+            })),
+        };
+        for _ in 0..50 {
+            log.record(
+                Severity::Info,
+                Endpoint::Workbench,
+                None,
+                None,
+                Event::GuiStartupFailed,
+            );
+        }
+        let live = directory.path().join("live.jsonl");
+        log.export_current(live.clone())
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        let status = log.status();
+        assert_eq!(status.state, SinkState::Recording);
+        assert_eq!(status.path.as_deref(), Some(first.as_path()));
+        assert!(part_path(&first, 2).exists());
+        let records = rows(&live);
+        assert_eq!(
+            records
+                .iter()
+                .filter(|row| row["category"] == "gui_startup_failed")
+                .count(),
+            50
+        );
+        assert!(records.iter().any(|row| row["category"] == "size_limit"));
+        assert_eq!(records.last().unwrap()["category"], "gui_startup_failed");
+
+        drop(guard);
+        assert_eq!(log.status().state, SinkState::Closed);
+        assert_eq!(
+            inspect_selected(&first).unwrap(),
+            SelectedLogStatus::Snapshot {
+                finished: true,
+                size_limit: true
+            },
+        );
+    }
+
+    fn empty_session(folder: &Path, stamp: u64) -> [PathBuf; 3] {
+        let first = folder.join(format!("{LOG_PREFIX}{stamp:020}-abcdef{LOG_SUFFIX}"));
+        let parts = [first.clone(), part_path(&first, 2), part_path(&first, 3)];
+        for path in &parts {
+            File::create(path).unwrap();
+        }
+        parts
+    }
+
+    #[test]
+    fn retention_preserves_an_active_session_and_prunes_whole_sessions() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = directory.path();
+        let active_parts = empty_session(folder, 1);
+        let active = File::options()
+            .read(true)
+            .write(true)
+            .open(&active_parts[0])
+            .unwrap();
+        active.lock().unwrap();
+        let retired = (2..=16)
+            .map(|stamp| empty_session(folder, stamp))
+            .collect::<Vec<_>>();
+        let other = folder.join("backup.jsonl");
+        fs::write(&other, "retained").unwrap();
+        let (log, guard) = SessionLog::open(Some(folder.into()), Severity::Error);
+        drop(guard);
+
+        let anchors = session_files(folder).unwrap();
+        assert_eq!(anchors.len(), 8);
+        assert!(anchors.contains(&log.status().path.unwrap()));
+        assert!(active_parts.iter().all(|part| part.exists()));
+        assert_eq!(fs::read_to_string(other).unwrap(), "retained");
+        for (index, session) in retired.iter().enumerate() {
+            let expected = index >= retired.len() - 6;
+            for part in session {
+                assert_eq!(part.exists(), expected, "{part:?}");
+            }
+        }
+        active.unlock().unwrap();
+        drop(SessionLog::open(Some(folder.into()), Severity::Error).1);
+        assert!(active_parts.iter().all(|part| !part.exists()));
+    }
+
+    #[test]
+    fn concurrent_writers_keep_their_rotated_parts_isolated_and_locked() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = directory.path();
+        for stamp in 1..=10 {
+            empty_session(folder, stamp);
+        }
+        let barrier = std::sync::Barrier::new(2);
+        let mut writers = thread::scope(|scope| {
+            let run = || {
+                barrier.wait();
+                let mut writer = small_writer(folder);
+                for _ in 0..90 {
+                    writer
+                        .write(system_record(Severity::Info, Event::SessionStarted))
+                        .unwrap();
+                }
+                prune(folder, &writer.path);
+                writer
+            };
+            let first = scope.spawn(run);
+            [run(), first.join().unwrap()]
+        });
+        assert_eq!(session_files(folder).unwrap().len(), 8);
+        for writer in &mut writers {
+            let parts = parts(writer);
+            assert!(parts.len() > 2);
+            assert_eq!(
+                inspect_selected(&parts[1]).unwrap(),
+                SelectedLogStatus::InUse
+            );
+            writer
+                .write(system_record(Severity::Info, Event::SessionFinished))
+                .unwrap();
+        }
+        let anchors = writers.map(|writer| {
+            let first = writer.path.clone();
+            writer.finish().unwrap();
+            first
+        });
+        assert_ne!(anchors[0], anchors[1]);
+        for (index, anchor) in anchors.iter().enumerate() {
+            let output = folder.join(format!("copy-{index}.jsonl"));
+            export_selected(anchor, &output).unwrap();
+            let records = rows(&output);
+            let id = &records[0]["session_id"];
+            assert!(records.iter().all(|row| row["session_id"] == *id));
+            assert_eq!(
+                records
+                    .iter()
+                    .filter(|row| row["category"] == "session_started")
+                    .count(),
+                90
+            );
+            assert_eq!(records.last().unwrap()["category"], "session_finished");
+        }
     }
 }

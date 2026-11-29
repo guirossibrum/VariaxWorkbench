@@ -487,10 +487,11 @@ fn distinct_processes_get_distinct_session_ids_in_the_same_folder() {
         assert!(child.status.success(), "{:?}", child);
     }
 
-    let sessions: Vec<_> = fs::read_dir(folder.path())
+    let sessions: Vec<_> = session_files(folder.path())
         .unwrap()
-        .map(|entry| {
-            let log = fs::read_to_string(entry.unwrap().path()).unwrap();
+        .into_iter()
+        .map(|path| {
+            let log = fs::read_to_string(path).unwrap();
             let first: Value = serde_json::from_str(log.lines().next().unwrap()).unwrap();
             first["session_id"].as_str().unwrap().to_owned()
         })
