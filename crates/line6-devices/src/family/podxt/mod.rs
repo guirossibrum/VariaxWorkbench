@@ -2050,6 +2050,44 @@ mod tests {
         assert_eq!(read_packs(&mut s).unwrap().1.names().len(), 4);
     }
 
+    #[test]
+    fn pack_query_rejects_malformed_reply_packets() {
+        let reply = [0xf0, 0, 1, 0x0c, 3, 0x0e, 1, 4, 0xf7];
+        let mut malformed = vec![
+            PodxtRequest::InstalledPacks.bytes(),
+            [&reply[..8], &[0, 0xf7]].concat(),
+            reply[..8].to_vec(),
+        ];
+        for offset in (0..6).chain([8]) {
+            let mut wrong = reply;
+            wrong[offset] ^= 1;
+            malformed.push(wrong.to_vec());
+        }
+        for (offset, byte) in [(6, 0xf7), (6, 0xf0), (6, 0xf1), (7, 0x80), (7, 0xff)] {
+            let mut wrong = reply;
+            wrong[offset] = byte;
+            malformed.push(wrong.to_vec());
+        }
+
+        for packet in malformed {
+            let mut log = Quiet;
+            let mut fake = Fake::new(
+                Path::PodxtMidi,
+                vec![
+                    (PodxtRequest::Identity, vec![PODXT_LIVE.to_vec()]),
+                    (PodxtRequest::InstalledPacks, vec![packet.clone()]),
+                ],
+            );
+            let mut session = Session::new(&mut fake, &AllowAll, &mut log);
+            assert_eq!(
+                read_packs(&mut session).unwrap_err(),
+                "No installed-pack reply arrived.",
+                "packet {packet:02x?}"
+            );
+            fake.assert_finished();
+        }
+    }
+
     fn with(values: &[(u8, u8)]) -> Vec<u8> {
         let mut raw = synthetic();
         for &(cc, value) in values {

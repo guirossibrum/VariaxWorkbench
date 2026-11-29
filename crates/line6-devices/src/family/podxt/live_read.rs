@@ -877,6 +877,40 @@ mod tests {
     }
 
     #[test]
+    fn pack_diagnostic_publishes_only_the_complete_reply_mask() {
+        let reply = [0xf0, 0, 1, 0x0c, 3, 0x0e, 1, 0x7f, 0xf7];
+        let mut truncated = reply;
+        truncated[7] = 0xf7;
+        let mut fake = Fake::new(
+            Path::PodxtMidi,
+            vec![
+                (PodxtRequest::Identity, packets(&identity())),
+                (
+                    PodxtRequest::InstalledPacks,
+                    vec![
+                        truncated[..8].to_vec(),
+                        [&reply[..7], &[0xf8]].concat(),
+                        reply[7..].to_vec(),
+                    ],
+                ),
+            ],
+        );
+        let mut updates = Vec::new();
+        run(
+            &mut fake,
+            ReadCommand::Packs,
+            || false,
+            |event| updates.push(event),
+        )
+        .unwrap();
+        assert!(matches!(
+            updates.as_slice(),
+            [ReadUpdate::Packs(Packs(0x7f))]
+        ));
+        fake.assert_finished();
+    }
+
+    #[test]
     fn all_twenty_one_globals_are_polled_and_timeouts_stay_unknown() {
         let mut script = vec![(PodxtRequest::Identity, packets(&identity()))];
         for field in Global::STATUS {
