@@ -966,7 +966,22 @@ fn practice_amp_and_effects_tone_applies_and_reopens_edits() {
     recording_frame(&context, &mut app, vec![]);
     assert!(app.podxt().pod_buttons.contains_key("load-pod"));
 
+    let (_directory, log, guard) = capture_close_log(&context);
     choose_practice_tone(&context, &mut app, PracticeTone::AmpAndEffects);
+    drop(guard);
+    let log = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let rows: Vec<serde_json::Value> = log
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let opened: Vec<_> = rows
+        .iter()
+        .filter(|row| row["podxt_action"] == "open_practice_choices")
+        .collect();
+    assert_eq!(opened.len(), 1, "{log}");
+    assert_eq!(opened[0]["disposition"], "accepted");
+    assert_eq!(opened[0]["action"]["input"], "pointer");
+    assert!(!log.contains("Amp and Effects Tone"));
     assert_eq!(app.podxt().pod_selected, Some(0));
     assert!(app.podxt().pod_bundle.is_none());
     assert_eq!(

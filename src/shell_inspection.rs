@@ -149,3 +149,50 @@ pub const PODXT_MODEL_PACKS: [(u8, &str, PodxtFileControl); 4] = [
     (4, "FX Junkie", PodxtFileControl::FxJunkie),
     (8, "Bass Expansion", PodxtFileControl::BassExpansion),
 ];
+
+/// The passive USB details shown for a macOS PODxt Live and its Variax relay.
+pub fn podxt_usb_details(
+    path: Option<&str>,
+    address: Option<u8>,
+    open_candidate: bool,
+    readiness_reason: Option<&str>,
+    firmware: Option<&str>,
+) -> String {
+    let path = path.unwrap_or("unknown");
+    let address = address.map_or_else(|| "unknown".into(), |value| value.to_string());
+    let readiness = if open_candidate {
+        "macOS published USB interfaces 0 and 1."
+    } else {
+        readiness_reason.unwrap_or("USB readiness unknown.")
+    };
+    let pod = match firmware {
+        Some(version) if open_candidate => format!("PODxt Live firmware {version} verified."),
+        Some(version) => format!("Last verified PODxt Live firmware {version}."),
+        None => "PODxt Live firmware unverified.".into(),
+    };
+    format!(
+        "PODxt Live direct USB, path {path}, address {address}. {readiness} {pod} Variax identity uses the PODxt Live relay on interface 1. USB configuration unknown."
+    )
+}
+
+#[cfg(test)]
+mod usb_details_tests {
+    use super::podxt_usb_details;
+
+    #[test]
+    fn usb_details_distinguish_passive_and_last_verified_observations() {
+        assert_eq!(
+            podxt_usb_details(Some("8-2.1"), Some(7), true, None, None),
+            "PODxt Live direct USB, path 8-2.1, address 7. macOS published USB interfaces 0 and 1. PODxt Live firmware unverified. Variax identity uses the PODxt Live relay on interface 1. USB configuration unknown."
+        );
+        let blocked = podxt_usb_details(
+            None,
+            None,
+            false,
+            Some("Interface 1 is missing."),
+            Some("3.01"),
+        );
+        assert!(blocked.contains("path unknown, address unknown. Interface 1 is missing."));
+        assert!(blocked.contains("Last verified PODxt Live firmware 3.01."));
+    }
+}

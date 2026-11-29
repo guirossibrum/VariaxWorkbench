@@ -1,3 +1,5 @@
+mod presentation;
+
 use line6_devices::family::podxt::{BankKind, Location};
 use std::{borrow::Cow, ffi::OsString, fmt::Write as _, path::Path, str::FromStr};
 use variax_workbench::cli_output::CommandError;
@@ -183,6 +185,16 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
             )
             .map_err(|error| error.detail().into())
         }
+        (
+            W::PodxtPractice
+            | W::PodxtChannelActions
+            | W::PodxtLiveDiagnostics
+            | W::PodxtGlobalSettings
+            | W::PodxtRecallComparison
+            | W::PodxtStoreDestinations
+            | W::PodxtStorePreview,
+            _,
+        ) => presentation::run(command, args),
         (W::PodxtNewTone, [output, name @ ..]) if name.len() <= 1 => {
             let name = name.first().map(utf8).transpose()?.unwrap_or("New Tone");
             write(output, |path| {
@@ -251,17 +263,18 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
             }
             Ok(())
         }
-        (W::PodxtBackupList, [directory, selected @ ..]) if selected.len() <= 1 => {
-            let selected = selected
-                .first()
-                .map(|arg| Entry::parse(utf8(arg)?)?.backup_location())
-                .transpose()?;
+        (W::PodxtBackupList, [directory, selection @ ..]) => {
+            let (bank, selected) = match selection {
+                [] => (None, None),
+                [entry] => (None, Some(presentation::location(entry)?)),
+                [flag, bank] if flag == "--bank" => (Some(presentation::bank(bank)?), None),
+                _ => return Err(usage()),
+            };
             let backup = load_complete_podxt_backup(Path::new(directory))?;
-            for entry in backup
-                .entries
-                .into_iter()
-                .filter(|entry| selected.is_none_or(|location| entry.location == location))
-            {
+            for entry in backup.entries.into_iter().filter(|entry| {
+                bank.is_none_or(|kind| entry.location.kind() == kind)
+                    && selected.is_none_or(|location| entry.location == location)
+            }) {
                 let slot = entry.location;
                 let bank = BankKind::ALL
                     .iter()

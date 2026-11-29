@@ -1108,7 +1108,7 @@ impl PodxtEditor {
                     }
                     response.context_menu(|ui| {
                         if let Some(dump) = dump
-                            && let Some(log) = ui.button("Open as file copy").podxt_command(PodxtAction::OpenChannelCopy)
+                            && let Some(log) = ui.button(variax_workbench::podxt_inspection::CHANNEL_COPY_ACTION).podxt_command(PodxtAction::OpenChannelCopy)
                         {
                             file_copy = Some((*slot, dump, log));
                             ui.close();
@@ -1937,6 +1937,7 @@ impl PodxtEditor {
                         .show_ui(ui, |ui| stage_choice_items(ui, row))
                 })
                 .inner;
+            diagnostics::popup_open(&combo, PodxtAction::OpenStageChoices);
             let response = combo.response.labelled_by(label.id).on_hover_text(current);
             #[cfg(feature = "usb")]
             if index == CURRENT_STAGE && row.live_control().is_none() {
@@ -2089,12 +2090,12 @@ fn linked_model_row<'a>(rows: &'a [PodControl<'static>]) -> Option<&'a PodContro
 }
 
 fn stage_selector(ui: &mut egui::Ui, row: &PodControl<'_>) -> Option<(u32, PodxtInput)> {
-    egui::ComboBox::from_id_salt(ui.id().with(("choice", &row.parameter.key)))
+    let popup = egui::ComboBox::from_id_salt(ui.id().with(("choice", &row.parameter.key)))
         .selected_text(egui::RichText::new(choice(row).unwrap_or("Select…")).size(theme::BODY))
         .width(180.0)
-        .show_ui(ui, |ui| stage_choice_items(ui, row))
-        .inner
-        .flatten()
+        .show_ui(ui, |ui| stage_choice_items(ui, row));
+    diagnostics::popup_open(&popup, PodxtAction::OpenStageChoices);
+    popup.inner.flatten()
 }
 
 fn stage_choice_items(ui: &mut egui::Ui, row: &PodControl<'_>) -> Option<(u32, PodxtInput)> {

@@ -8,7 +8,7 @@ use super::{
 };
 #[cfg(test)]
 use super::{EditorDocument, PICKUP1, PICKUP2, PresetFile, Tab, WIRING};
-use std::{collections::HashSet, path::Path};
+use std::path::Path;
 use variax_workbench::shell_inspection::SourceCheckout;
 #[cfg(test)]
 use variax_workbench::shell_inspection::readable_origin;
@@ -320,12 +320,6 @@ impl VariaxEditor {
                         .show_ui(ui, |ui| {
                             #[cfg(test)]
                             self.bank_options.clear();
-                            let mut names = HashSet::new();
-                            let repeated_names: HashSet<_> = banks
-                                .iter()
-                                .map(|bank| bank.name.as_str())
-                                .filter(|name| !names.insert(*name))
-                                .collect();
                             if self.preferences_path.is_some() {
                                 if let Some(trace) = diagnostics::command_button(
                                     &ui.button("Open library backup…"),
@@ -336,15 +330,10 @@ impl VariaxEditor {
                                 }
                                 ui.separator();
                             }
-                            for (index, entry) in banks.iter().enumerate() {
-                                let count = entry.presets().len();
-                                let title = if entry.name.is_empty() {
-                                    format!("Bank {}", index + 1)
-                                } else if repeated_names.contains(entry.name.as_str()) {
-                                    format!("{} ({})", entry.name, index + 1)
-                                } else {
-                                    entry.name.clone()
-                                };
+                            for (index, title) in
+                                variax_workbench::variax_inspection::bank_titles(banks).enumerate()
+                            {
+                                let count = banks[index].presets().len();
                                 let response = ui.add_enabled(
                                     count != 0,
                                     egui::Button::selectable(
@@ -369,6 +358,7 @@ impl VariaxEditor {
                     {
                         self.bank_dropdown = Some(dropdown.response.rect);
                     }
+                    diagnostics::popup_open(&dropdown, Command::OpenBankChoices);
                     dropdown.response.on_hover_text(if example {
                         "These are built-in examples. Use Open to edit a saved bank file."
                     } else {

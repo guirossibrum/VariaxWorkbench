@@ -376,3 +376,36 @@ fn volume_pedal_edits_the_file_value_and_reserved_p5_rows_are_unavailable() {
         assert!(!rejected.exists());
     }
 }
+
+#[test]
+fn podxt_practice_and_global_popups_have_offline_views() {
+    let practice = success(cli(["practice"]));
+    assert_eq!(
+        practice,
+        "amp-effects\tAmp and Effects Tone\nstompbox-collection\tStompbox Collection\n"
+    );
+    let globals = success(cli(["global-settings"]));
+    assert!(globals.contains("18\tUI mode"));
+    assert_eq!(
+        success(cli(["global-settings", "18=65535", "1=-"])),
+        "clip status · No reply\nUI mode · -1\n"
+    );
+    for (args, expected) in [
+        (&["global-settings", "255=0"][..], "Unknown global ID"),
+        (
+            &["global-settings", "1=0", "1=-"][..],
+            "Duplicate global ID",
+        ),
+        (&["global-settings", "1=65536"][..], "unsigned 16-bit"),
+        (&["live-diagnostics", "--controls"][..], "Usage:"),
+        (&["store-destinations", "4"][..], "Choose tones"),
+        (
+            &["backup-list", "capture", "--bank"][..],
+            "one-based BANK:TONE",
+        ),
+    ] {
+        let output = cli(args);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        refusal(output, expected);
+    }
+}

@@ -1011,15 +1011,16 @@ impl VariaxEditor {
         let mut input = None;
         ui.vertical(|ui| {
             ui.label("Taper");
-            egui::ComboBox::from_id_salt("volume-taper")
+            let popup = egui::ComboBox::from_id_salt("volume-taper")
                 .width(ui.available_width())
-                .selected_text(match value {
-                    0 => "Linear",
-                    1 => "Audio",
-                    _ => "Unknown (stored)",
-                })
+                .selected_text(
+                    variax_workbench::variax_inspection::VOLUME_TAPERS
+                        .iter()
+                        .find_map(|&(id, label)| (id == value).then_some(label))
+                        .unwrap_or("Unknown (stored)"),
+                )
                 .show_ui(ui, |ui| {
-                    for (candidate, label) in [(0, "Linear"), (1, "Audio")] {
+                    for (candidate, label) in variax_workbench::variax_inspection::VOLUME_TAPERS {
                         let response = ui.selectable_value(&mut value, candidate, label);
                         if let Some(selected) =
                             variax_workbench::ui::interaction::button_input(&response)
@@ -1028,6 +1029,7 @@ impl VariaxEditor {
                         }
                     }
                 });
+            diagnostics::popup_open(&popup, Command::OpenTaperChoices);
         });
         if let Some(input) = input {
             let outcome = if value == original {
@@ -1110,7 +1112,7 @@ impl VariaxEditor {
         };
         let previous = id;
         let mut input = None;
-        egui::ComboBox::from_id_salt(("model", slot))
+        let popup = egui::ComboBox::from_id_salt(("model", slot))
             .selected_text(self.model_name(slot))
             .width(ui.available_width())
             .truncate()
@@ -1124,6 +1126,7 @@ impl VariaxEditor {
                     }
                 }
             });
+        diagnostics::popup_open(&popup, Command::OpenModelChoices);
         if let Some(input) = input {
             let outcome = if id == previous {
                 Disposition::NoOp

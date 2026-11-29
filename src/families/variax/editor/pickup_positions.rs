@@ -1,8 +1,7 @@
 use super::diagnostics::{self, Command, Decision, Dialog, Disposition, EditorAction};
 use super::{BODY, EditorServices, PICKUP2, VariaxEditor, egui};
-use variax_workbench::{
-    edit::model_allowed,
-    variax_pickups::{Position, standard_positions},
+use variax_workbench::variax_pickups::{
+    Position, standard_positions, standard_positions_available,
 };
 #[cfg(test)]
 use {super::Path, variax_workbench::body::BODY_DEFINITION_BYTES};
@@ -16,13 +15,10 @@ pub(super) struct PickupPositionDialog {
 
 impl VariaxEditor {
     pub(super) fn standard_pickup_positions(&mut self, ui: &mut egui::Ui, slot: u32) {
-        let available = self.can_edit(slot, Some(0x200000))
-            && self.can_edit(slot, Some(0x200001))
-            && self.float(slot, 0x200000).is_some()
-            && self.float(slot, 0x200001).is_some()
-            && self
-                .model_id(BODY)
-                .is_some_and(|body| model_allowed(BODY, body));
+        let available = self
+            .document
+            .as_ref()
+            .is_some_and(|document| standard_positions_available(document.preset(), slot));
         let response = ui
             .add_enabled(available, egui::Button::new("Standard positions…"))
             .on_hover_text("Load a standard pickup position and angle for this body.");
@@ -67,7 +63,7 @@ impl VariaxEditor {
         };
         let response = egui::Modal::new(egui::Id::new("variax-pickup-positions")).show(ctx, |ui| {
             ui.heading("Move Pickup to Standard Positions");
-            let _choices = egui::ComboBox::from_id_salt("standard-pickup-position")
+            let choices = egui::ComboBox::from_id_salt("standard-pickup-position")
                 .selected_text(dialog.positions[dialog.selected].label)
                 .show_ui(ui, |ui| {
                     for (index, option) in dialog.positions.iter().enumerate() {
@@ -100,7 +96,8 @@ impl VariaxEditor {
             #[cfg(test)]
             _services
                 .prompt_buttons
-                .insert("pickup-position-choices", _choices.response.rect);
+                .insert("pickup-position-choices", choices.response.rect);
+            diagnostics::popup_open(&choices, Command::OpenPickupPositionChoices);
             ui.horizontal(|ui| {
                 let ok = ui.button("OK");
                 let cancel = ui.button("Cancel");

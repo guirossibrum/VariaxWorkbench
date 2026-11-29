@@ -1,10 +1,11 @@
-use variax_workbench::cli_output::CommandError;
+mod choices;
 mod workflows;
 
 use std::{ffi::OsString, fmt::Write as _, path::Path, slice};
 use variax_workbench::{
     bundle::BundleFile,
     cli_actions::WorkbenchCommand as W,
+    cli_output::CommandError,
     document::{EditorDocument, save_new},
     edit::TUNING,
     preset::{PresetFile, PresetText},
@@ -44,6 +45,7 @@ pub(super) fn run(command: W, args: &[OsString]) -> Result<(), CommandError> {
         ))
     };
     match (command, args) {
+        (W::VariaxChoices, _) => choices::run(args),
         (W::VariaxInspect, [input]) => Ok(inspect(Path::new(input), None)?),
         (W::VariaxInspect, [input, flag, bank, slot]) if flag == "--slot" => Ok(inspect(
             Path::new(input),

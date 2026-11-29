@@ -1,25 +1,9 @@
 use super::diagnostics::{self, Disposition, EditorAction, NumericGesture};
 use super::*;
 
-const RESISTANCES: [(f32, &str); 7] = [
-    (25.0, "25k Ω"),
-    (50.0, "50k Ω"),
-    (100.0, "100k Ω"),
-    (250.0, "250k Ω"),
-    (470.0, "470k Ω"),
-    (500.0, "500k Ω"),
-    (1000.0, "1M Ω"),
-];
-const CAPACITANCES: [(f32, &str); 8] = [
-    (-0.047, "Bypass tone (47 nF)"),
-    (0.0011, "1.1 nF"),
-    (0.0022, "2.2 nF"),
-    (0.0047, "4.7 nF"),
-    (0.011, "11 nF"),
-    (0.022, "22 nF"),
-    (0.047, "47 nF"),
-    (0.1, "0.1 µF"),
-];
+use variax_workbench::variax_inspection::{
+    CAPACITANCE_CHOICES as CAPACITANCES, RESISTANCE_CHOICES as RESISTANCES,
+};
 
 // Workbench 1.75's L6AssociationFormat scans its map and takes the last
 // equally near entry. These orders come from the original JAR on OpenJDK 17.
@@ -178,7 +162,7 @@ impl VariaxEditor {
         let text = electrical_choice_label(value, choices, scan_order);
         ui.vertical(|ui| {
             ui.label(label);
-            egui::ComboBox::from_id_salt(("electrical", id))
+            let popup = egui::ComboBox::from_id_salt(("electrical", id))
                 .selected_text(text)
                 .width(ui.available_width())
                 .truncate()
@@ -193,6 +177,7 @@ impl VariaxEditor {
                         }
                     }
                 });
+            diagnostics::popup_open(&popup, Command::OpenElectricalChoices);
         });
         if let Some(input) = input {
             let outcome = if selected == value.to_bits() {

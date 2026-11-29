@@ -117,6 +117,12 @@ pub(super) fn button(response: &egui::Response, command: Command) -> bool {
     command_button(response, command).is_some()
 }
 
+pub(super) fn popup_open<T>(popup: &egui::InnerResponse<Option<T>>, command: Command) {
+    if popup.inner.is_some() {
+        button(&popup.response, command);
+    }
+}
+
 pub(super) fn command_button(response: &egui::Response, command: Command) -> Option<Operation> {
     let input = button_input(response)?;
     Some(action(

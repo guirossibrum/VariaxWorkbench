@@ -445,6 +445,7 @@ impl FileBrowser {
                     let response = response.interact(egui::Sense::click_and_drag());
                     #[cfg(feature = "usb")]
                     if device_tone.is_some() {
+                        diagnostics::drag_start(&response, PodxtAction::StartLockerFileDrag);
                         response.dnd_set_drag_payload(Drag::File(path.clone()));
                     }
                     if let Some(input) = diagnostics::click_input(&response) {

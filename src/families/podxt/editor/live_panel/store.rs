@@ -456,7 +456,7 @@ impl StorePanel {
                     if matches!(view, StoreView::Original) {
                         let old_bank = BankKind::ALL[self.bank];
                         let mut bank_input = None;
-                        egui::ComboBox::from_label("Destination bank")
+                        let popup = egui::ComboBox::from_label("Destination bank")
                             .selected_text(old_bank.name())
                             .show_ui(ui, |ui| {
                                 for (index, bank) in BankKind::ALL.into_iter().enumerate() {
@@ -467,6 +467,7 @@ impl StorePanel {
                                     }
                                 }
                             });
+                        diagnostics::popup_open(&popup, PodxtAction::OpenStoreBankChoices);
                         let kind = BankKind::ALL[self.bank];
                         if let Some(input) = bank_input {
                             diagnostics::selection(
@@ -483,7 +484,7 @@ impl StorePanel {
                             self.index = 0;
                         }
                         let selected = Location::new(kind, self.index).expect("valid selection");
-                        egui::ComboBox::from_label("Destination slot")
+                        let popup = egui::ComboBox::from_label("Destination slot")
                             .selected_text(selected.slot_name())
                             .show_ui(ui, |ui| {
                                 for slot in Location::all(&[kind]) {
@@ -505,6 +506,7 @@ impl StorePanel {
                                     }
                                 }
                             });
+                        diagnostics::popup_open(&popup, PodxtAction::OpenStoreSlotChoices);
                         if self.index != selected.index() || kind != old_bank {
                             self.clear_preparation();
                             self.status = None;
@@ -557,9 +559,11 @@ impl StorePanel {
                     }
                     if let Some((stage, prepared)) = &self.prepared {
                         let phrase = prepared.confirmation();
-                        ui.label(format!("Verified backup · {}", prepared.original_name()));
-                        ui.label(format!("Candidate · {}", prepared.candidate_name()));
-                        ui.label(format!("Type {phrase} to confirm the destination."));
+                        for line in
+                            variax_workbench::podxt_inspection::store_confirmation_lines(prepared)
+                        {
+                            ui.label(line);
+                        }
                         let response = ui.text_edit_singleline(&mut self.typed);
                         #[cfg(test)]
                         {

@@ -2414,7 +2414,10 @@ impl DetectionService {
                         podxt_reply_pending: Arc::clone(&attachment.podxt_reply_pending),
                         #[cfg(feature = "usb")]
                         podxt_saves: Arc::clone(&attachment.podxt_saves),
-                        #[cfg(all(feature = "usb", any(test, target_os = "linux", target_os = "macos")))]
+                        #[cfg(all(
+                            feature = "usb",
+                            any(test, target_os = "linux", target_os = "macos")
+                        ))]
                         variax_companion: bridge
                             .filter(|bridge| !mac || mac_companion_eligible(attachment, bridge))
                             .map(|bridge| Arc::clone(&bridge.companion)),
@@ -2427,22 +2430,13 @@ impl DetectionService {
                         guitar_status: status,
                         mac_identity_details: mac.then(|| {
                             let (path, address) = &attachment.observed_coordinates;
-                            let path = path.as_deref().unwrap_or("unknown");
-                            let address = address.map_or_else(|| "unknown".into(), |value| value.to_string());
-                            let readiness = if attachment.open_candidate {
-                                "macOS published USB interfaces 0 and 1."
-                            } else {
-                                attachment.readiness_reason.as_deref().unwrap_or("USB readiness unknown.")
-                            };
-                            let pod = bridge.and_then(|bridge| bridge.pod).map_or_else(
-                                || "PODxt Live firmware unverified.".into(),
-                                |version| if attachment.open_candidate {
-                                    format!("PODxt Live firmware {version} verified.")
-                                } else {
-                                    format!("Last verified PODxt Live firmware {version}.")
-                                },
-                            );
-                            format!("PODxt Live direct USB, path {path}, address {address}. {readiness} {pod} Variax identity uses the PODxt Live relay on interface 1. USB configuration unknown.")
+                            variax_workbench::shell_inspection::podxt_usb_details(
+                                path.as_deref(),
+                                *address,
+                                attachment.open_candidate,
+                                attachment.readiness_reason.as_deref(),
+                                bridge.and_then(|bridge| bridge.pod),
+                            )
                         }),
                         guitar_warning: warning,
                         pod_warning,

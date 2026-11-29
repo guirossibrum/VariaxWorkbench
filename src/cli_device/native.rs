@@ -388,6 +388,13 @@ pub(super) fn mac_inventory() -> Result<Vec<super::Bridge>, String> {
                 id: record
                     .route()
                     .map_or_else(|| format!("registry-{}", record.registry_id), str::to_owned),
+                passive_usb_details: crate::shell_inspection::podxt_usb_details(
+                    record.route(),
+                    record.address,
+                    location.is_some(),
+                    detail.as_deref(),
+                    None,
+                ),
                 location,
                 detail,
             }

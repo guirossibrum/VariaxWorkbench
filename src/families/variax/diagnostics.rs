@@ -54,6 +54,12 @@ pub enum Command {
     SendEditBuffer,
     GetEditBuffer,
     Download,
+    OpenTaperChoices,
+    OpenModelChoices,
+    OpenElectricalChoices,
+    OpenBankChoices,
+    OpenPlacementChoices,
+    OpenPickupPositionChoices,
     OpenFollowError,
     CopyFollowError,
 }

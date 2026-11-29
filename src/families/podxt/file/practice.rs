@@ -12,6 +12,13 @@ impl PracticeTone {
         PracticeTone::StompboxCollection,
     ];
 
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::AmpAndEffects => "amp-effects",
+            Self::StompboxCollection => "stompbox-collection",
+        }
+    }
+
     pub const fn label(self) -> &'static str {
         match self {
             PracticeTone::AmpAndEffects => "Amp and Effects Tone",

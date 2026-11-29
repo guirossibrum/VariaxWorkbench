@@ -81,6 +81,19 @@ fn positions(body: &BodyDefinition) -> Result<Vec<Position>, String> {
     Ok(positions)
 }
 
+pub fn standard_positions_available(preset: &PresetFile, slot: u32) -> bool {
+    matches!(slot, PICKUP1 | PICKUP2)
+        && preset
+            .model(BODY)
+            .is_some_and(|body| model_allowed(BODY, body.id))
+        && [0x200000, 0x200001].into_iter().all(|id| {
+            preset.edit_availability(slot, Some(id)).is_ok()
+                && preset
+                    .parameter(slot, id)
+                    .is_some_and(|param| param.value_type == 1)
+        })
+}
+
 pub fn standard_positions(body: u32, definitions: Option<&Path>) -> Result<Vec<Position>, String> {
     if !model_allowed(BODY, body) {
         return Err("This body has no standard pickup positions.".into());

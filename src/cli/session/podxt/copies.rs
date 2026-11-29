@@ -1,10 +1,13 @@
 use line6_devices::{
-    backup::{LoadedPodxt, verified_manifest_entries},
+    backup::LoadedPodxt,
     family::podxt::{BankKind, EditBuffer, Location},
 };
 use variax_workbench::{
     document::save_new,
-    pod_preset::{PracticeTone, load_complete_podxt_backup, podxt_tone_from_dump, save_podxt_html},
+    pod_preset::{
+        PracticeTone, captured_playing_tone, load_complete_podxt_backup, podxt_tone_from_dump,
+        save_podxt_html,
+    },
     podxt_live_drafts::changed_payload,
     session_log::PodxtDropDirection,
 };
@@ -17,11 +20,9 @@ pub(super) fn save_practice(path: &Path, name: &str) -> Result<(), String> {
 }
 
 pub(super) fn practice_sample(name: &str) -> Option<PracticeTone> {
-    match name {
-        "amp-effects" => Some(PracticeTone::AmpAndEffects),
-        "stompbox-collection" => Some(PracticeTone::StompboxCollection),
-        _ => None,
-    }
+    PracticeTone::ALL
+        .into_iter()
+        .find(|sample| sample.id() == name)
 }
 
 fn stored_tone(backup: &Path, location: Location) -> Result<PodTone, String> {
@@ -54,18 +55,8 @@ impl Draft {
                 self.replace_with(args, PodxtAction::EditPlayingCopy, operation, || {
                     let path = output_path(backup)?;
                     let backup = load_complete_podxt_backup(path)?;
-                    let captured = backup
-                        .before
-                        .ok_or("Backup has no captured playing tone.")?;
-                    if !verified_manifest_entries(path)?
-                        .iter()
-                        .any(|name| name == "current-before.syx")
-                    {
-                        return Err(
-                            "The playing-tone capture is absent from the verified manifest.".into(),
-                        );
-                    }
-                    let tone = podxt_tone_from_dump(&captured, BankKind::Tones)
+                    let captured = captured_playing_tone(path, &backup)?;
+                    let tone = podxt_tone_from_dump(captured, BankKind::Tones)
                         .map_err(|error| error.detail())?;
                     let mut candidate = Self::from_bytes(path, tone.as_bytes().to_vec())
                         .map_err(|error| error.detail())?;

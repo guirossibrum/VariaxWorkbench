@@ -723,3 +723,59 @@ fn connected_editor_download_requires_consent_and_has_offline_choices() {
         "Use --output FILE",
     );
 }
+
+#[test]
+fn presentation_audit_rows_map_to_cli_commands() {
+    let coverage = success(cli(["coverage"]));
+    for (action, command) in [
+        ("ShellAction::ToggleUsbDetails", "device list"),
+        ("VariaxCommand::OpenFollowError", "device follow"),
+        ("VariaxCommand::OpenTaperChoices", "variax choices"),
+        ("VariaxCommand::OpenModelChoices", "variax models"),
+        ("VariaxCommand::OpenElectricalChoices", "variax choices"),
+        ("VariaxCommand::OpenBankChoices", "variax choices"),
+        ("VariaxCommand::OpenPlacementChoices", "variax choices"),
+        ("VariaxCommand::OpenPickupPositionChoices", "variax choices"),
+        ("PodxtAction::ToggleFileTones", "podxt inspect"),
+        ("PodxtAction::ToggleAirSettings", "podxt controls"),
+        ("PodxtAction::ToggleMoreToneSettings", "podxt controls"),
+        ("PodxtAction::ToggleToneMetadata", "podxt inspect"),
+        ("PodxtAction::OpenChannelMenu", "podxt channel-actions"),
+        (
+            "PodxtAction::ToggleLiveDiagnostics",
+            "podxt live-diagnostics",
+        ),
+        ("PodxtAction::ToggleGlobalSettings", "podxt global-settings"),
+        (
+            "PodxtAction::ToggleToneControlValues",
+            "podxt live-diagnostics",
+        ),
+        (
+            "PodxtAction::ToggleRecallComparison",
+            "podxt recall-comparison",
+        ),
+        (
+            "PodxtAction::ToggleStoreConfirmation",
+            "podxt store-preview",
+        ),
+        ("PodxtAction::ToggleLockerBank", "podxt backup-list"),
+        ("PodxtAction::OpenPracticeChoices", "podxt practice"),
+        ("PodxtAction::OpenStageChoices", "podxt controls"),
+        (
+            "PodxtAction::OpenStoreBankChoices",
+            "podxt store-destinations",
+        ),
+        (
+            "PodxtAction::OpenStoreSlotChoices",
+            "podxt store-destinations",
+        ),
+        ("PodxtAction::StartLockerFileDrag", "session"),
+        ("PodxtAction::StartLockerDeviceDrag", "session"),
+        ("RigCheckControl::TechnicalDetails", "rig-check report-show"),
+    ] {
+        assert!(
+            coverage.contains(&format!("`{action}` | Implemented · `{command}`")),
+            "{action}"
+        );
+    }
+}

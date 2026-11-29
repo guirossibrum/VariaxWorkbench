@@ -580,6 +580,8 @@ impl Report {
 #[derive(Debug)]
 struct Bridge {
     id: String,
+    #[cfg(all(not(test), feature = "usb", target_os = "macos"))]
+    passive_usb_details: String,
     #[cfg(any(
         test,
         all(feature = "usb", any(target_os = "linux", target_os = "macos"))
@@ -642,10 +644,13 @@ fn list(bridges: &[Bridge]) -> Report {
     let units = bridges
         .iter()
         .flat_map(|bridge| {
-            [
-                bridge.report(ProductProfile::PodxtLive),
-                bridge.report(ProductProfile::Variax600),
-            ]
+            let pod = bridge.report(ProductProfile::PodxtLive);
+            #[cfg(all(not(test), feature = "usb", target_os = "macos"))]
+            let pod = UnitReport {
+                detail: Some(bridge.passive_usb_details.clone()),
+                ..pod
+            };
+            [pod, bridge.report(ProductProfile::Variax600)]
         })
         .collect();
     Report { units, error: None }
