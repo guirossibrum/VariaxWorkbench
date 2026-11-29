@@ -40,8 +40,9 @@ Earlier captures from floating windows using test presets with device discovery 
   GUI builds. [CLI coverage](docs/cli-coverage.md).
 - **Device CLI.** List observed units and check connected identity and firmware.
   On supported routes, read Variax settings or the PODxt Live current tone,
-  back up either library, and confirm PODxt Live channel recall. Preview or
-  explicitly edit PODxt Live controls with checked read-back. Use
+  back up either library, and review or confirm PODxt Live channel recall.
+  Review the playing PODxt tone for storage and verify a library backup.
+  Preview or explicitly edit PODxt Live controls with checked read-back. Use
   `device edit-session podxt` to Apply staged controls together, restore the
   playing snapshot or discard local drafts.
   Stream Variax or PODxt Live Follow events and PODxt tuner samples with

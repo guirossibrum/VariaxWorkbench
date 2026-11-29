@@ -345,9 +345,9 @@ gui_inventory! {
       ];
       workbench(W::DeviceRecall) => [
         CancelChannelSwitch,
-      ];
-      Split::Recall.pending() => [
         ConfirmChannelSwitch,
+      ];
+      workbench(W::DeviceReviewLockerChannel) => [
         ReviewLockerChannel,
         DismissLockerChannelReview,
       ];
@@ -357,11 +357,20 @@ gui_inventory! {
         StoreOriginalSlot,
         CancelStore,
       ];
-      Split::Stores.pending() => [
+      workbench(W::DeviceReviewCurrentStore) => [
         ReviewCurrentStore,
         CloseCurrentStore,
+      ];
+      workbench(W::DeviceVerifyCurrentStoreBackup) => [
         VerifyCurrentStoreBackup,
+      ];
+      workbench(W::DeviceStoreCurrent) => [
         StoreCurrentTone,
+      ];
+      workbench(W::DeviceVerifyWholeToneBackup) => [
+        VerifyWholeToneBackup,
+      ];
+      Split::Stores.pending() => [
         StoreSyncSlot,
         SelectDeviceSlot,
         OpenDeviceCopy,
@@ -375,7 +384,6 @@ gui_inventory! {
         PrepareSyncSlot,
         CancelSync,
         SelectStoreBank,
-        VerifyWholeToneBackup,
       ];
     }
     PodxtFileControl {

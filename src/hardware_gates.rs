@@ -132,6 +132,13 @@ pub const STORE_OWNER_APPROVED: bool = false;
 pub const PODXT_STORE_APPROVAL_REQUIRED: &str =
     "PODxt store is not approved. Backup verification is available offline.";
 
+// The Live panel shares this replacement-store approval with Tone Locker Sync.
+pub const PODXT_REPLACEMENT_STORE_OWNER_APPROVED: bool = false;
+
+pub const fn podxt_replacement_store_approved() -> bool {
+    STORE_OWNER_APPROVED && PODXT_REPLACEMENT_STORE_OWNER_APPROVED
+}
+
 /// Gate admission for the existing Workbench PODxt single-slot store.
 pub fn run_podxt_store<T>(run: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     run_if_unlocked(Gate::StoreRestore, || {

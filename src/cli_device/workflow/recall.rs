@@ -79,7 +79,17 @@ pub(super) fn run<B: Backend>(
                     location,
                     ProductProfile::PodxtLive,
                     &trace,
-                    |link| recall_on(link, target, &stopping, &mut row, &trace, &RecallPolicy),
+                    |link| {
+                        recall_on(
+                            link,
+                            target,
+                            request.discard_playing_edits,
+                            &stopping,
+                            &mut row,
+                            &trace,
+                            &RecallPolicy,
+                        )
+                    },
                 )?;
                 if stopping() {
                     return Err(cancelled_recall());
@@ -104,6 +114,8 @@ pub(super) fn run<B: Backend>(
                     row.state = failure.state;
                     row.detail = Some(failure.detail);
                     let reason = if failure.state == State::Cancelled {
+                        trace
+                            .podxt_action(PodxtAction::CancelChannelSwitch, Disposition::Cancelled);
                         Reason::Cancelled
                     } else {
                         Reason::Failed
@@ -129,6 +141,7 @@ pub(super) fn run<B: Backend>(
 pub(super) fn recall_on(
     link: &mut dyn Link,
     target: Channel,
+    discard_playing_edits: bool,
     stopping: &dyn Fn() -> bool,
     row: &mut UnitReport,
     trace: &Trace,
@@ -180,18 +193,50 @@ pub(super) fn recall_on(
             None,
         );
     };
-    let result = podxt::recall_live_channel_observed(
-        &mut session,
-        target,
-        None,
-        None,
-        stopping,
-        Some(&mut observe),
-    );
+    let mut recall = |confirmation: Option<&podxt::RecallConfirmation>| {
+        podxt::recall_live_channel_observed(
+            &mut session,
+            target,
+            confirmation,
+            None,
+            stopping,
+            Some(&mut observe),
+        )
+    };
+    let result = match recall(None) {
+        Ok(EditorRecall::ConfirmationRequired(confirmation))
+            if discard_playing_edits && !stopping() =>
+        {
+            trace.podxt_action(PodxtAction::ConfirmChannelSwitch, Disposition::Accepted);
+            trace.podxt_sync(
+                Some(log_channel(confirmation.playing().channel)),
+                log_channel(target),
+                Reason::Confirmed,
+                SyncEvidence::VerifiedPlaying,
+                None,
+            );
+            // The GUI's confirmation revalidates this exact source, packs and
+            // destination on the same attachment immediately before switching.
+            recall(Some(&confirmation))
+        }
+        result => result,
+    };
     let playing = match result {
         _ if stopping() => return Err(cancelled_recall()),
         Ok(EditorRecall::Playing(playing)) => playing,
-        Ok(EditorRecall::ConfirmationRequired(_) | EditorRecall::ConfirmationExpired(_)) => {
+        Ok(EditorRecall::ConfirmationExpired(playing)) => {
+            trace.podxt_sync(
+                Some(log_channel(playing.channel)),
+                log_channel(target),
+                Reason::Expired,
+                SyncEvidence::VerifiedPlaying,
+                None,
+            );
+            return Err(Failure::refused(
+                "The recall choice expired. Select the channel again.",
+            ));
+        }
+        Ok(EditorRecall::ConfirmationRequired(_)) => {
             return Err(Failure::refused(
                 "The playing tone has unsaved edits. No channel switch was sent.",
             ));

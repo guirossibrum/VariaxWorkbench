@@ -836,9 +836,25 @@ can recall. Physical guitar state requires its own read. Ctrl+C requests a
 stop and checked release. After an incomplete or interrupted switch, check
 the playing channel before trying again.
 
-The first physical run awaits the owner. GUI discard confirmation and
-Tone Locker review remain tracked under
-[#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316).
+The first physical run awaits the owner.
+
+[#371](https://github.com/guirossibrum/VariaxWorkbench/issues/371) adds explicit
+discard confirmation and the Tone Locker's read-only channel review.
+
+```sh
+variax-workbench device review-locker-channel podxt 5B --yes --confirm
+variax-workbench device review-locker-channel --cancel
+variax-workbench device recall podxt 5B --yes --confirm --discard-playing-edits
+variax-workbench device recall --cancel
+```
+
+The review reads the addressed saved tone and reports the same linked-guitar
+warning as the Locker when the destination's link differs. To leave a playing
+draft behind, explicitly add `--discard-playing-edits`. The shared recall
+transaction checks that the playing channel, tone and model packs still match
+the confirmation before switching. If they change, the decision expires. Use
+`--cancel` by itself to dismiss the review or keep the playing tone before
+discovery. Each invocation ends after checked release.
 
 [#358](https://github.com/guirossibrum/VariaxWorkbench/issues/358) adds
 stored-guitar recall and checked PODxt-linked model recall.
@@ -896,9 +912,37 @@ checked release. A missing receipt stops the transaction at seven seconds and
 reports that the slot state is unknown. Leave the rig untouched and report the
 result. The owner runs the first native CLI store after approval.
 
-PODxt setup stores, current-tone stores and Sync remain under
-[#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316) for separate
-children.
+[#371](https://github.com/guirossibrum/VariaxWorkbench/issues/371) covers
+the current-tone store and both backup verification actions.
+
+```sh
+variax-workbench device review-current-store podxt --yes --confirm
+variax-workbench device verify-current-store-backup podxt BACKUP_DIR --yes --confirm
+variax-workbench device verify-whole-tone-backup podxt BACKUP_DIR --yes --confirm
+variax-workbench device store-current podxt 17B BACKUP_DIR --yes --confirm
+variax-workbench device review-current-store --cancel
+```
+
+Review reports the playing tone and its channel. Both verification commands
+validate the complete manifest and select the playing channel's entry. The
+current-store check also prepares the playing tone as the candidate. The
+whole-tone check verifies backup evidence for resend and finishes after
+checked release. Each invocation verifies independently and retains no
+permission for a later invocation. Use `--unit ID` when more than one
+PODxt Live is listed. `--json` is available for each device operation.
+
+Store requires the explicitly named channel to match the playing channel.
+The shared replacement-store switch is closed, and the command reports the
+desktop reason before discovery. The admitted procedure rechecks the playing
+tone after backup verification, compares the addressed saved slot with its
+backup entry, and verifies exact read-back after the receipt. Ctrl+C requests
+a stop before dispatch. The receipt and read-back finish after dispatch.
+Use `--cancel` by itself on `review-current-store` or `store-current` to close
+the review before discovery. The first native checks await the owner.
+
+PODxt setup stores and remaining store actions are tracked under
+[#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316). Tone Locker
+multi-slot Sync has its own issue [#370](https://github.com/guirossibrum/VariaxWorkbench/issues/370).
 
 [#364](https://github.com/guirossibrum/VariaxWorkbench/issues/364) adds
 Variax Write to device, Read unmodified, Revert, and Sync on the supported

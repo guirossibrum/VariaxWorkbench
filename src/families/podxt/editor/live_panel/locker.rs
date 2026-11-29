@@ -8,7 +8,8 @@ use podxt::{StoredTone, TonePayload};
 use std::collections::BTreeMap;
 use std::collections::VecDeque;
 use variax_workbench::pod_preset::{
-    PodBundleLibrary, PodTone, pod_bundle_from_tones, pod_variax_link, save_podxt_html,
+    PodBundleLibrary, PodTone, pod_bundle_from_tones, pod_variax_link, podxt_channel_link_warning,
+    save_podxt_html,
 };
 use variax_workbench::podxt_live_drafts::{LockerDrafts, changed_payload, decode, stage_bundle};
 use variax_workbench::session_log::PodxtDropDirection;
@@ -64,21 +65,15 @@ fn link_warning(snapshot: &Snapshot, slot: Location) -> Option<String> {
         .library
         .get(&slot.address())
         .and_then(|tone| TonePayload::from_dump(tone).ok())?;
-    let link = pod_variax_link(target.as_bytes());
     let active = snapshot
         .tone
         .as_ref()
-        .and_then(|tone| TonePayload::from_dump(tone).ok())
-        .map(|tone| pod_variax_link(tone.as_bytes()));
-    if (link.recalls_model() || (5..127).contains(&link.family)) && active.as_ref() != Some(&link) {
-        Some(format!(
-            "Channel {} can recall {} on the linked guitar. Standalone recall was owner-verified. USB-triggered recall is unverified.",
-            slot.label(),
-            link.label
-        ))
-    } else {
-        None
-    }
+        .and_then(|tone| TonePayload::from_dump(tone).ok());
+    podxt_channel_link_warning(
+        slot,
+        target.as_bytes(),
+        active.as_ref().map(TonePayload::as_bytes),
+    )
 }
 
 impl Locker {

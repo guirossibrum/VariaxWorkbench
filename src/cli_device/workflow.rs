@@ -3,6 +3,7 @@ pub(super) mod podxt_session;
 
 use super::*;
 
+mod podxt_review;
 mod recall;
 mod store;
 pub(super) mod stream;
@@ -312,6 +313,16 @@ pub(super) fn run<B: Backend>(
 ) -> Report {
     match &request.action {
         Action::Recall(target) => return recall::run(request, *target, trace, inventory, backend),
+        Action::PodxtReview(action) => {
+            return podxt_review::run(request, action, trace, inventory, backend);
+        }
+        Action::CancelPodxt(action) => {
+            cancel_podxt(*action, trace);
+            return Report {
+                units: vec![],
+                error: None,
+            };
+        }
         Action::Store(slot, backup) => {
             return store::run(request, *slot, backup, trace, inventory, backend);
         }

@@ -399,7 +399,9 @@ fn offline_capability_help_shows_shared_profiles_without_selecting_a_device() {
     assert!(recall_help.contains("device recall podxt CHANNEL"));
     assert!(recall_help.contains("--yes"));
     assert!(recall_help.contains("--confirm"));
-    assert!(recall_help.contains("Unsaved playing-tone edits block the switch."));
+    assert!(recall_help.contains("Unsaved playing-tone edits block the switch"));
+    assert!(recall_help.contains("--discard-playing-edits"));
+    assert!(recall_help.contains("--cancel"));
 
     for verb in ["stage", "edit"] {
         let edit_help = success(cli(["device", verb, "--help"]));
@@ -419,6 +421,18 @@ fn offline_capability_help_shows_shared_profiles_without_selecting_a_device() {
     let store_help = success(cli(["device", "store", "--help"]));
     assert!(store_help.contains("device store podxt SLOT BACKUP_DIR --yes --confirm"));
     assert!(store_help.contains("that slot's own backup entry"));
+
+    for verb in [
+        "review-locker-channel",
+        "review-current-store",
+        "verify-current-store-backup",
+        "verify-whole-tone-backup",
+        "store-current",
+    ] {
+        let usage = success(cli(["device", verb, "--help"]));
+        assert!(usage.contains(&format!("device {verb} podxt ")));
+        assert!(usage.contains("--yes --confirm"));
+    }
 
     for verb in ["write-to-device", "read-unmodified", "revert", "sync"] {
         assert!(help.contains(&format!("device {verb} variax")));
@@ -481,7 +495,11 @@ fn coverage_lists_gui_controls_and_capabilities() {
         "`PodxtAction::StoreOriginalSlot` | Implemented · `device store`",
         "`PodxtAction::VerifyOriginalStoreBackup` | Implemented · `device store`",
         "`PodxtSelection::StoreSlot` | Implemented · `device store`",
-        "`PodxtAction::StoreCurrentTone` | Pending",
+        "`PodxtAction::StoreCurrentTone` | Implemented · `device store-current`",
+        "`PodxtAction::ReviewCurrentStore` | Implemented · `device review-current-store`",
+        "`PodxtAction::CloseCurrentStore` | Implemented · `device review-current-store`",
+        "`PodxtAction::VerifyCurrentStoreBackup` | Implemented · `device verify-current-store-backup`",
+        "`PodxtAction::VerifyWholeToneBackup` | Implemented · `device verify-whole-tone-backup`",
         "`PodxtAction::StoreSyncSlot` | Pending",
         "`EditorAction::Follow` | Implemented · `device follow`",
         "`PodxtAction::FollowPlayingTone` | Implemented · `device follow`",
@@ -489,7 +507,9 @@ fn coverage_lists_gui_controls_and_capabilities() {
         "`PodxtAction::StopTuner` | Implemented · `device tuner`",
         "`PodxtAction::DismissTuner` | Implemented · `device tuner`",
         "`SharedWidget::TunerView` | Implemented · `device tuner`",
-        "`PodxtAction::ConfirmChannelSwitch` | Pending",
+        "`PodxtAction::ConfirmChannelSwitch` | Implemented · `device recall`",
+        "`PodxtAction::ReviewLockerChannel` | Implemented · `device review-locker-channel`",
+        "`PodxtAction::DismissLockerChannelReview` | Implemented · `device review-locker-channel`",
         "`podxt/SwitchBank` · PODxt Live | Implemented · `device recall`",
         "`RigCheckControl::ChooseReport` | Implemented · `rig-check report-show`",
         "`RigCheckControl::ResumeReport` | Implemented · `rig-check continue`",
