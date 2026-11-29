@@ -243,8 +243,46 @@ CLI export publishes a new copy atomically and refuses existing destinations.
 Canceling leaves the filesystem untouched.
 
 [Offline editor sessions](#offline-editor-sessions) cover tab close and Quit
-decisions. Recording simulation and report tools can follow as separate
-bounded work.
+decisions.
+
+### Recording
+
+[#353](https://github.com/guirossibrum/VariaxWorkbench/issues/353) adds an
+offline recording session. Run `variax-workbench recording --help` for
+the route modes and commands. Type commands interactively or pipe them in
+one per line.
+
+```sh
+variax-workbench recording session <<'EOF'
+route 2
+clock 44100
+input synthetic
+start
+feed
+stop
+save wav offline test take.wav
+quit
+EOF
+```
+
+For file input, choose the matching integer clock and use `load source.wav`
+in place of `input synthetic`. Each `feed` reads at most one chunk from the
+selected input. Use `clock podxt` and `save aiff NEW_PATH` for synthetic
+audio at the exact PODxt source clock of 78125/2 Hz. This clock choice uses
+generated test audio. The shared writer creates audio and a provenance
+sidecar at new paths and refuses to overwrite either.
+
+Select a route for its guide summary. `plan` inspects the static PODxt Live
+declaration for that route on supported platforms. `check-external` reports
+the missing external-interface admission. Native capture and playback
+remain unavailable.
+
+`close` hides the recorder while preserving its take, and `open` resumes it.
+`quit` refuses an unsaved take and keeps accepting commands. Stop and save
+the take, or explicitly discard it with `cancel --confirm-discard` or
+`quit --confirm-discard`. A rejected command leaves the session open and
+causes a nonzero exit status. EOF with an unsaved take also fails and reports
+that the in-memory take was not saved.
 
 ### Rig Check
 

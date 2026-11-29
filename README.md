@@ -86,7 +86,8 @@ Earlier captures from floating windows using test presets with device discovery 
   edited in this app (with alternate tuning), each read back byte for byte.
   Saving from the editor itself is not available yet.
 - **Recording.** Try the recorder with synthetic audio or a WAV file and save
-  a take. This workflow is offline only.
+  a take from the desktop or CLI. This workflow is offline only.
+  [Recording CLI](docs/cli-coverage.md#recording).
 
 ## Coming next
 

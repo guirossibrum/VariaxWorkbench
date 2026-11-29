@@ -255,8 +255,7 @@ impl Workbench {
                 ui.separator();
                 ui.horizontal(|ui| {
                     if self.record_button(ui, "start", "Start") {
-                        let outcome = self.arm_recording();
-                        self.recording_operation().recording(Action::Start, outcome);
+                        self.recording_choice(Action::Start, false, recording::Panel::start);
                     }
                     if self.record_button(ui, "feed", "Feed chunk") {
                         self.recording_command(Action::Feed, recording::Panel::feed);
@@ -334,54 +333,6 @@ impl Workbench {
         response.clicked()
     }
 
-    fn arm_recording(&mut self) -> Disposition {
-        let Some(route) = self.recorder.route() else {
-            self.recorder
-                .note("Select a route, an input, and a clock before starting.");
-            return Disposition::Blocked;
-        };
-        let mut attempts = 0;
-        let gate = variax_workbench::rig::Session::initial_rig().gate_offline_recording(
-            route,
-            recording::OFFLINE_ROUTE_PERIOD_BYTES,
-            recording::OFFLINE_ROUTE_PERIODS,
-            || {
-                attempts += 1;
-                Ok(())
-            },
-        );
-        #[cfg(test)]
-        {
-            self.recording_capture_attempts = attempts;
-        }
-        if attempts != 0 {
-            self.recorder
-                .note("Capture attempt ran. The take was not started.");
-            return Disposition::Blocked;
-        }
-        match gate {
-            Err(error) => {
-                self.recorder
-                    .note(format!("Route gate refused the take: {error:?}"));
-                Disposition::Blocked
-            }
-            Ok(gate)
-                if gate.stream_opened || gate.outbound_len != 0 || !gate.capture_stays_locked =>
-            {
-                self.recorder.note("Route plan opened a stream or produced outbound bytes. The take was not started.");
-                Disposition::Blocked
-            }
-            Ok(_) => {
-                if let Err(error) = self.recorder.start() {
-                    self.recorder.note(error.to_string());
-                    Disposition::Blocked
-                } else {
-                    Disposition::Applied
-                }
-            }
-        }
-    }
-
     fn load_recording_wav(&mut self, ctx: &egui::Context) {
         let operation = self.recording_operation();
         if self.recorder.phase() != recording::Phase::Idle {
@@ -406,23 +357,8 @@ impl Workbench {
             operation.recording(Action::LoadWav, Disposition::Cancelled);
             return;
         };
-        let label = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "audio.wav".into());
-        let result = recording::read_regular_bytes(
-            recording::path_facts(&path),
-            recording::TAKE_BYTES_CEILING,
-            || fs::read(&path),
-        );
-        let outcome = match result {
-            Ok(bytes) => match self.recorder.load_wav(&label, &bytes) {
-                Ok(()) => Disposition::Applied,
-                Err(error) => {
-                    self.recorder.note(error.to_string());
-                    Disposition::Failed
-                }
-            },
+        let outcome = match self.recorder.load_wav_file(&path) {
+            Ok(()) => Disposition::Applied,
             Err(recording::TakeError::CapExceeded) => {
                 self.recorder
                     .note("That file is larger than the offline take ceiling. It was not loaded.");

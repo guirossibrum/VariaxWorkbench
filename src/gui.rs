@@ -448,8 +448,6 @@ struct Workbench {
     device_check_button_ids: HashMap<&'static str, egui::Id>,
     #[cfg(test)]
     device_check_visible: String,
-    #[cfg(test)]
-    recording_capture_attempts: u32,
     tabs: Tabs,
     connections: Connections,
     startup_connection: bool,
