@@ -2349,6 +2349,15 @@ impl FamilyTab for HdEditor {
     fn status(&self) -> (&str, Option<&str>) {
         (&self.hd_message, None)
     }
+    fn actions(
+        &mut self,
+        ui: &mut egui::Ui,
+        _services: &mut EditorServices<'_>,
+    ) -> Option<variax_workbench::session_log::ShellAction> {
+        super::shell::toolbar_command(ui, "Save copy…", true)
+            .clicked()
+            .then_some(variax_workbench::session_log::ShellAction::SaveCopy)
+    }
     fn save_copy(&mut self, _ctx: &egui::Context, services: &mut EditorServices<'_>) {
         // The shell records the provenance and distinguishes Save from Save As.
         // Both dispatch the same offline copy operation here.

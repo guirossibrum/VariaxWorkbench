@@ -321,7 +321,14 @@ pub(super) trait FamilyTab: std::any::Any {
     fn blocking_prompt(&self) -> bool {
         false
     }
-    fn actions(&mut self, _ui: &mut egui::Ui, _services: &mut EditorServices<'_>) {}
+    /// Draw the family commands and return any file save for shell dispatch.
+    fn actions(
+        &mut self,
+        _ui: &mut egui::Ui,
+        _services: &mut EditorServices<'_>,
+    ) -> Option<variax_workbench::session_log::ShellAction> {
+        None
+    }
 }
 
 pub(super) type TabId = u64;

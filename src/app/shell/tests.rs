@@ -73,8 +73,7 @@ fn default_startup_renders_an_empty_shell_with_offline_entry_points() {
     for required in [
         "Open file…",
         "Detect devices",
-        "Test recording…",
-        "Device check…",
+        "Tools",
         "Help",
         "Home",
         "Edit offline",
@@ -1069,12 +1068,21 @@ fn shell_at(
 
 #[test]
 fn shell_menu_buttons_align_and_wrap_at_each_tab_and_width() {
-    let screens = [1280.0, 960.0, 720.0, 400.0];
-    for family in [None, Some("podxt"), Some("variax")] {
-        for width in screens {
-            for (inset, scale, modal) in
-                [(false, 1.0, false), (true, 2.0, false), (true, 2.0, true)]
-            {
+    let labels = [
+        "Open…",
+        "Open in new tab…",
+        "New offline tab",
+        "Detect devices",
+        "Tools",
+        "Preferences…",
+        "Edit",
+        "Window",
+        "Help",
+    ];
+    for width in [1280.0, 1120.0, 960.0, 720.0, 400.0] {
+        for (inset, scale, modal) in [(false, 1.0, false), (true, 2.0, false), (true, 2.0, true)] {
+            let mut home_rects = Vec::new();
+            for family in [None, Some("podxt"), Some("variax"), Some("hd500x")] {
                 let ctx = egui::Context::default();
                 let mut app = empty_shell(&ctx);
                 let data = tempfile::tempdir().unwrap();
@@ -1096,26 +1104,6 @@ fn shell_menu_buttons_align_and_wrap_at_each_tab_and_width() {
                     egui::containers::panel::PanelState::load(&ctx, egui::Id::new("header"))
                         .unwrap()
                         .rect;
-                let mut labels = Vec::new();
-                if family.is_some() {
-                    labels.extend(["Open…", "Open in new tab…"]);
-                }
-                if family == Some("variax") {
-                    labels.splice(1..1, ["Save", "Save As…"]);
-                }
-                labels.extend(["New offline tab", "Detect devices"]);
-                if family == Some("variax") {
-                    labels.extend(["New Variax file", "Tools"]);
-                } else {
-                    labels.extend(["Device check…", "Test recording…"]);
-                }
-                if family.is_some() {
-                    labels.push("Preferences…");
-                    labels.push("Edit");
-                    labels.push("Window");
-                }
-                labels.push("Help");
-
                 let buttons = output
                     .shapes
                     .windows(2)
@@ -1132,6 +1120,13 @@ fn shell_menu_buttons_align_and_wrap_at_each_tab_and_width() {
                     })
                     .collect::<Vec<_>>();
                 let case = format!("{family:?} at {width}, traffic inset={inset}, modal={modal}");
+                let title = painted_text(&output)
+                    .into_iter()
+                    .find(|(label, rect)| {
+                        label == "Variax Workbench" && header.contains_rect(*rect)
+                    })
+                    .expect("header title missing");
+                let mut shared_rects = vec![title.1];
                 let left = if inset { 78.0 } else { 16.0 };
                 let mut row_count = 1;
                 let mut previous: Option<(egui::Rect, f32)> = None;
@@ -1140,6 +1135,7 @@ fn shell_menu_buttons_align_and_wrap_at_each_tab_and_width() {
                         .iter()
                         .find(|(text, _, _)| *text == label)
                         .unwrap_or_else(|| panic!("{case}: missing {label}: {buttons:?}"));
+                    shared_rects.push(rect);
                     assert!(rect.right() <= width - 16.0, "{case}: {label} outside menu");
                     if let Some((last, last_baseline)) = previous {
                         assert_eq!(last.height(), rect.height(), "{case}: {label} height");
@@ -1166,6 +1162,16 @@ fn shell_menu_buttons_align_and_wrap_at_each_tab_and_width() {
                         }
                     }
                     previous = Some((rect, baseline));
+                }
+                if family.is_none() {
+                    home_rects = shared_rects;
+                } else {
+                    for (label, (expected, actual)) in std::iter::once("Variax Workbench")
+                        .chain(labels)
+                        .zip(home_rects.iter().zip(shared_rects))
+                    {
+                        assert_eq!(*expected, actual, "{case}: {label} differs from Home");
+                    }
                 }
                 if width == 1280.0 {
                     assert_eq!(row_count, 1, "{case}");
@@ -1262,8 +1268,7 @@ fn shell_layout_stays_readable_at_laptop_and_narrow_widths() {
                                 "Open file…",
                                 "New offline tab",
                                 "Detect devices",
-                                "Device check…",
-                                "Test recording…",
+                                "Tools",
                                 "Help",
                                 "Home",
                                 "Edit offline",

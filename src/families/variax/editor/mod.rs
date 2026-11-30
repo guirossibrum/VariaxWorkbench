@@ -2478,7 +2478,14 @@ impl FamilyTab for VariaxEditor {
         }
         self.blocking_editor_prompt()
     }
-    fn actions(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>) {
+    fn actions(
+        &mut self,
+        ui: &mut egui::Ui,
+        services: &mut EditorServices<'_>,
+    ) -> Option<variax_workbench::session_log::ShellAction> {
+        use variax_workbench::session_log::ShellAction;
+        let save = super::shell::toolbar_command(ui, "Save", self.has_document()).clicked();
+        let save_as = super::shell::toolbar_command(ui, "Save As…", self.has_document()).clicked();
         self.new_file_menu(ui, services);
         #[cfg(feature = "usb")]
         self.sync_button(ui);
@@ -2498,6 +2505,11 @@ impl FamilyTab for VariaxEditor {
                 });
                 diagnostics::button(&menu.response, Command::OpenGuitarMenu);
             }
+        }
+        if save {
+            Some(ShellAction::Save)
+        } else {
+            save_as.then_some(ShellAction::SaveAs)
         }
     }
 }
