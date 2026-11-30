@@ -145,11 +145,11 @@ impl Workbench {
     }
 
     pub(super) fn editor_preferences_button(&mut self, ui: &mut egui::Ui, id: Option<&str>) {
-        let (Some(family), Some(path)) = (supported(id), self.defaults.preferences.as_deref())
-        else {
-            return;
-        };
-        if button_input(&ui.button("Preferences…")).is_some() {
+        let target = supported(id).zip(self.defaults.preferences.as_deref());
+        let response = super::toolbar_command(ui, "Preferences…", target.is_some());
+        if button_input(&response).is_some()
+            && let Some((family, path)) = target
+        {
             let outcome = match settings::load(&family.settings_path(path)) {
                 Ok(preferences) => {
                     self.editor_chrome.preferences = Some(Draft::new(family, preferences));
@@ -248,85 +248,96 @@ impl Workbench {
         id: Option<&str>,
         editor_allowed: bool,
     ) {
-        let Some(family) = supported(id) else { return };
-        let menu = ui.menu_button("Edit", |ui| {
-            for (label, action, shortcut) in [
-                ("Undo", HistoryAction::Undo, Some(egui::Modifiers::COMMAND)),
-                (
-                    "Redo",
-                    HistoryAction::Redo,
-                    Some(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT),
-                ),
-                ("Revert to original", HistoryAction::RevertToOriginal, None),
-            ] {
-                let mut button = egui::Button::new(label);
-                if let Some(modifiers) = shortcut {
-                    button = button.shortcut_text(
-                        ui.ctx()
-                            .format_shortcut(&egui::KeyboardShortcut::new(modifiers, egui::Key::Z)),
-                    );
+        let family = supported(id);
+        super::toolbar_enabled_ui(ui, family.is_some(), |ui| {
+            let menu = ui.menu_button("Edit", |ui| {
+                if family.is_none() {
+                    return;
                 }
-                let available = self.editor_history_available(action);
-                if button_input(&ui.add_enabled(available, button)).is_some() {
-                    self.request_editor_history(action, ShellInput::Button, editor_allowed);
-                    ui.close();
+                for (label, action, shortcut) in [
+                    ("Undo", HistoryAction::Undo, Some(egui::Modifiers::COMMAND)),
+                    (
+                        "Redo",
+                        HistoryAction::Redo,
+                        Some(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT),
+                    ),
+                    ("Revert to original", HistoryAction::RevertToOriginal, None),
+                ] {
+                    let mut button = egui::Button::new(label);
+                    if let Some(modifiers) = shortcut {
+                        button = button.shortcut_text(ui.ctx().format_shortcut(
+                            &egui::KeyboardShortcut::new(modifiers, egui::Key::Z),
+                        ));
+                    }
+                    let available = self.editor_history_available(action);
+                    if button_input(&ui.add_enabled(available, button)).is_some() {
+                        self.request_editor_history(action, ShellInput::Button, editor_allowed);
+                        ui.close();
+                    }
                 }
+            });
+            if button_input(&menu.response).is_some()
+                && let Some(family) = family
+            {
+                self.shell_button(
+                    ShellAction::EditorEditMenu,
+                    family.id(),
+                    Disposition::Accepted,
+                );
             }
         });
-        if button_input(&menu.response).is_some() {
-            self.shell_button(
-                ShellAction::EditorEditMenu,
-                family.id(),
-                Disposition::Accepted,
-            );
-        }
     }
 
     pub(super) fn editor_window_menu(&mut self, ui: &mut egui::Ui, id: Option<&str>) {
-        let Some(family) = supported(id) else { return };
-        let menu = ui.menu_button("Window", |ui| {
-            for (label, action, window) in [
-                (
-                    "Show Editor",
-                    ShellAction::ShowEditorWindow,
-                    tabs::EditorWindow::Editor,
-                ),
-                (
-                    "Show Tone Locker",
-                    ShellAction::ShowLibrarian,
-                    tabs::EditorWindow::ShowLibrarian,
-                ),
-                (
-                    "Hide Tone Locker",
-                    ShellAction::HideLibrarian,
-                    tabs::EditorWindow::HideLibrarian,
-                ),
-            ] {
-                if button_input(&ui.button(label)).is_some() {
-                    let mut applied = false;
-                    self.with_active(|entry, _| {
-                        applied = entry.editor.editor_window(ui.ctx(), window)
-                    });
-                    self.shell_button(
-                        action,
-                        family.id(),
-                        if applied {
-                            Disposition::Applied
-                        } else {
-                            Disposition::Blocked
-                        },
-                    );
-                    ui.close();
+        let family = supported(id);
+        super::toolbar_enabled_ui(ui, family.is_some(), |ui| {
+            let menu = ui.menu_button("Window", |ui| {
+                let Some(family) = family else { return };
+                for (label, action, window) in [
+                    (
+                        "Show Editor",
+                        ShellAction::ShowEditorWindow,
+                        tabs::EditorWindow::Editor,
+                    ),
+                    (
+                        "Show Tone Locker",
+                        ShellAction::ShowLibrarian,
+                        tabs::EditorWindow::ShowLibrarian,
+                    ),
+                    (
+                        "Hide Tone Locker",
+                        ShellAction::HideLibrarian,
+                        tabs::EditorWindow::HideLibrarian,
+                    ),
+                ] {
+                    if button_input(&ui.button(label)).is_some() {
+                        let mut applied = false;
+                        self.with_active(|entry, _| {
+                            applied = entry.editor.editor_window(ui.ctx(), window)
+                        });
+                        self.shell_button(
+                            action,
+                            family.id(),
+                            if applied {
+                                Disposition::Applied
+                            } else {
+                                Disposition::Blocked
+                            },
+                        );
+                        ui.close();
+                    }
                 }
+            });
+            if button_input(&menu.response).is_some()
+                && let Some(family) = family
+            {
+                self.shell_button(
+                    ShellAction::EditorWindowMenu,
+                    family.id(),
+                    Disposition::Accepted,
+                );
             }
         });
-        if button_input(&menu.response).is_some() {
-            self.shell_button(
-                ShellAction::EditorWindowMenu,
-                family.id(),
-                Disposition::Accepted,
-            );
-        }
     }
 
     pub(super) fn editor_chrome_dialogs(&mut self, ctx: &egui::Context) {

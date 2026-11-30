@@ -893,7 +893,6 @@ impl Workbench {
         }
         self.shell_shortcuts(ctx);
         let active_family = self.active_family();
-        let variax_active = active_family == Some("variax");
         // The first frame needs room for wrapped commands before the panel has a saved height.
         egui::TopBottomPanel::top("header")
             .resizable(false)
@@ -901,9 +900,6 @@ impl Workbench {
             .default_height(220.0)
             .frame(shell_bar(4, self.clears_window_controls()))
             .show(ctx, |ui| {
-                if !variax_active {
-                    ui.horizontal(toolbar_title);
-                }
                 let editor_commands_enabled =
                     !self.close_blocks_active_editor() && !self.has_other_prompt();
                 let editor_actions_enabled = !self.picker.is_open()
@@ -923,42 +919,19 @@ impl Workbench {
                             egui::TextStyle::Button,
                             egui::FontId::proportional(theme::BODY),
                         );
-                        // Match the wrapped row's height to its controls, including the Variax title mark.
                         ui.set_row_height(ui.spacing().interact_size.y);
-                        if variax_active {
-                            ui.horizontal(|ui| {
-                                toolbar_title(ui);
-                                ui.add_space(theme::SPACE_4);
-                            });
-                        }
+                        ui.horizontal(toolbar_title);
                         toolbar_enabled_ui(ui, editor_commands_enabled, |ui| {
-                            self.editor_commands(ui, ctx, active_family);
+                            self.editor_commands(ui, ctx);
                         });
-                        if variax_active {
-                            let tools = ui.menu_button("Tools", |ui| {
-                                if self.tool_commands(ui) {
-                                    ui.close();
-                                }
-                            });
-                            #[cfg(test)]
-                            self.recording_buttons
-                                .insert("tools-menu", tools.response.rect);
-                            if tools.response.clicked() {
-                                self.shell_button(
-                                    ShellAction::ToolsMenu,
-                                    "",
-                                    Disposition::Accepted,
-                                );
-                            }
-                        } else {
-                            self.tool_commands(ui);
-                        }
+                        self.tools_menu(ui);
                         self.editor_preferences_button(ui, active_family);
                         toolbar_enabled_ui(ui, editor_commands_enabled, |ui| {
                             self.editor_edit_menu(ui, active_family, editor_commands_enabled);
                         });
                         self.editor_window_menu(ui, active_family);
                         self.editor_help_menu(ui, active_family);
+                        self.editor_actions(ui, ctx, editor_commands_enabled);
                     });
                 });
             });
@@ -1266,74 +1239,56 @@ impl Workbench {
         }
     }
 
-    fn editor_commands(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, family: Option<&str>) {
-        let variax_active = family == Some("variax");
-        if matches!(family, Some("variax" | "podxt")) {
-            let enabled = !self.picker.is_open()
-                && self
-                    .tabs
-                    .active
-                    .and_then(|id| self.tabs.index(id))
-                    .is_some_and(|index| {
-                        let editor = &self.tabs.entries[index].editor;
-                        !editor.menu_busy() && !editor.blocking_prompt()
-                    });
-            if toolbar_command(ui, "Open…", enabled)
-                .on_hover_text("Open a file in this editor")
-                .clicked()
-            {
-                self.request_editor_open(ctx, ShellInput::Button);
-            }
-        }
-        if variax_active {
-            let can_save = !self.picker.is_open()
-                && self
-                    .tabs
-                    .active
-                    .and_then(|id| self.tabs.index(id))
-                    .is_some_and(|index| {
-                        let editor = &*self.tabs.entries[index].editor;
-                        !editor.menu_busy()
-                            && !editor.blocking_prompt()
-                            && (editor as &dyn std::any::Any)
-                                .downcast_ref::<VariaxEditor>()
-                                .is_some_and(VariaxEditor::has_document)
-                    });
-            if toolbar_command(ui, "Save", can_save).clicked() {
-                self.request_editor_save(ctx, ShellAction::Save, ShellInput::Button, true);
-            }
-            if toolbar_command(ui, "Save As…", can_save).clicked() {
-                self.request_editor_save(ctx, ShellAction::SaveAs, ShellInput::Button, true);
-            }
-        }
-        if family.is_some()
-            && toolbar_command(ui, "Open in new tab…", !self.picker.is_open()).clicked()
-        {
-            self.open_file_command(ctx, ShellInput::Button);
-        }
-        self.open_commands(ui, false);
-        let save_copy_enabled = !self.picker.is_open()
+    fn editor_commands(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let open_enabled = !self.picker.is_open()
             && self
                 .tabs
                 .active
                 .and_then(|id| self.tabs.index(id))
-                .is_some_and(|index| {
-                    let editor = &*self.tabs.entries[index].editor;
+                .is_none_or(|index| {
+                    let editor = &self.tabs.entries[index].editor;
                     !editor.menu_busy() && !editor.blocking_prompt()
                 });
-        if family.is_some()
-            && !variax_active
-            && family != Some("podxt")
-            && toolbar_command(ui, "Save copy…", save_copy_enabled).clicked()
+        if toolbar_command(ui, "Open…", open_enabled)
+            .on_hover_text("Open a file")
+            .clicked()
         {
-            self.request_editor_save(ctx, ShellAction::SaveCopy, ShellInput::Button, true);
+            self.request_editor_open(ctx, ShellInput::Button);
         }
+        if toolbar_command(ui, "Open in new tab…", !self.picker.is_open()).clicked() {
+            self.open_file_command(ctx, ShellInput::Button);
+        }
+        self.open_commands(ui, false);
+    }
+
+    fn editor_actions(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, allowed: bool) {
+        let mut action = None;
         self.with_active(|entry, services| {
-            let enabled = !services.picker.is_open()
+            let enabled = allowed
+                && !services.picker.is_open()
                 && !entry.editor.menu_busy()
                 && !entry.editor.blocking_prompt();
-            toolbar_enabled_ui(ui, enabled, |ui| entry.editor.actions(ui, services));
+            toolbar_enabled_ui(ui, enabled, |ui| {
+                action = entry.editor.actions(ui, services)
+            });
         });
+        if let Some(action) = action {
+            self.request_editor_save(ctx, action, ShellInput::Button, true);
+        }
+    }
+
+    fn tools_menu(&mut self, ui: &mut egui::Ui) {
+        let tools = ui.menu_button("Tools", |ui| {
+            if self.tool_commands(ui) {
+                ui.close();
+            }
+        });
+        #[cfg(test)]
+        self.recording_buttons
+            .insert("tools-menu", tools.response.rect);
+        if tools.response.clicked() {
+            self.shell_button(ShellAction::ToolsMenu, "", Disposition::Accepted);
+        }
     }
 
     fn tool_commands(&mut self, ui: &mut egui::Ui) -> bool {
@@ -1735,7 +1690,7 @@ fn toolbar_title(ui: &mut egui::Ui) {
     );
 }
 
-fn toolbar_command(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
+pub(super) fn toolbar_command(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
     ui.add_enabled(
         enabled,
         egui::Button::new(egui::RichText::new(label).size(theme::BODY))

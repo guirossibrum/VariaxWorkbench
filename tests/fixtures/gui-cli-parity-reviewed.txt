@@ -18,18 +18,19 @@ src/app/shell/editor_chrome.rs Workbench::editor_chrome_dialogs button*4 button_
 src/app/shell/editor_chrome.rs Workbench::editor_edit_menu Button::new button_input*2 menu_button
 src/app/shell/editor_chrome.rs Workbench::editor_help_contents button_input selectable_label
 src/app/shell/editor_chrome.rs Workbench::editor_help_menu button*2 button_input*3 menu_button
-src/app/shell/editor_chrome.rs Workbench::editor_preferences_button button button_input
+src/app/shell/editor_chrome.rs Workbench::editor_preferences_button button_input
 src/app/shell/editor_chrome.rs Workbench::editor_window_menu button button_input*2 menu_button
 src/app/shell/editor_chrome.rs librarian_window_controls button button_input key_pressed
 src/app/shell/events.rs Workbench::shell_quit_input close_requested key_pressed
 src/app/shell/events.rs Workbench::shell_shortcuts key_pressed*6
 src/app/shell/mod.rs Workbench::connected_home clicked*2
-src/app/shell/mod.rs Workbench::editor_commands clicked*5
+src/app/shell/mod.rs Workbench::editor_commands clicked*2
 src/app/shell/mod.rs Workbench::home_page clicked*2
 src/app/shell/mod.rs Workbench::open_commands clicked*2 menu_button
-src/app/shell/mod.rs Workbench::render button clicked*5 menu_button open(&mut)
+src/app/shell/mod.rs Workbench::render button clicked*4 open(&mut)
 src/app/shell/mod.rs Workbench::tab_strip Button::selectable clicked*3
 src/app/shell/mod.rs Workbench::tool_commands clicked*3
+src/app/shell/mod.rs Workbench::tools_menu clicked menu_button
 src/app/shell/mod.rs Workbench::usb_details clicked collapsing
 src/app/shell/mod.rs command_button Button::new
 src/app/shell/mod.rs start_card Sense::click
@@ -38,6 +39,7 @@ src/app/shell/session_log_panel.rs SessionLogPanel::show Button::new*2 clicked*2
 src/families/hd500x/editor/logging.rs HdEditor::record_hd_menu button_input
 src/families/hd500x/editor/logging.rs HdEditor::record_hd_slider dragged
 src/families/hd500x/editor/logging.rs hd_option button_input selectable_value
+src/families/hd500x/editor/mod.rs HdEditor::actions clicked
 src/families/hd500x/editor/mod.rs HdEditor::hd_button button button_input
 src/families/hd500x/editor/mod.rs HdEditor::hd_editor_panel CollapsingHeader::new ComboBox::from_id_salt*10 ComboBox::from_label*3 button_input changed*11 selectable_label
 src/families/hd500x/editor/mod.rs HdEditor::hd_quit_dialog button*24 button_input*24
@@ -168,7 +170,7 @@ src/families/variax/editor/librarian/browsers/ui.rs show_library_window close_re
 src/families/variax/editor/live_edit.rs VariaxEditor::edit_buffer_actions Button::new*2 button_input*2
 src/families/variax/editor/mod.rs VariaxEditor::close_save_choice close_buttons
 src/families/variax/editor/mod.rs VariaxEditor::current_patch_actions button menu_button
-src/families/variax/editor/mod.rs VariaxEditor::actions clicked menu_button
+src/families/variax/editor/mod.rs VariaxEditor::actions clicked*3 menu_button
 src/families/variax/editor/mod.rs VariaxEditor::apply_numeric_control drag_started drag_stopped
 src/families/variax/editor/mod.rs VariaxEditor::boolean_control Checkbox::new changed
 src/families/variax/editor/mod.rs VariaxEditor::controls Button::selectable button_input
