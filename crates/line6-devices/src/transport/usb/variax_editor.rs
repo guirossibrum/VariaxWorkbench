@@ -1,7 +1,17 @@
 //! Open the native Variax editor route with its checked claim boundary.
 
-#[cfg(not(test))]
+use crate::session::RouteClass;
+#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
 use {super::UsbInterfaceLink, crate::device_lock::DeviceLock};
+
+/// Native route offered for a Variax editor attachment. Preflight can read
+/// its capabilities before checking the attachment generation or opening USB.
+#[cfg(target_os = "linux")]
+pub const EDITOR_ROUTE: RouteClass = RouteClass::LinuxVariaxViaPodxtUsb;
+#[cfg(target_os = "macos")]
+pub const EDITOR_ROUTE: RouteClass = RouteClass::MacVariaxViaPodxtUsb;
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub const EDITOR_ROUTE: RouteClass = RouteClass::Unspecified;
 
 #[derive(Debug)]
 pub struct OpenFailure {
@@ -11,7 +21,7 @@ pub struct OpenFailure {
 
 /// Open interface 1 on the caller's rig lease. The editor supplies its
 /// cancellation and linked-generation check at the native claim boundary.
-#[cfg(not(test))]
+#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
 pub fn open_checked<'rig>(
     rig: &'rig DeviceLock,
     path: &str,

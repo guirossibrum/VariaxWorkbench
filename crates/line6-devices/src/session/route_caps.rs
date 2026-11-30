@@ -9,6 +9,13 @@ pub enum LibrarySyncMode {
     Held,
 }
 
+/// The attachment evidence required to start a Variax library refresh.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LibraryRefreshMode {
+    VerifiedAttachment,
+    VerifiedRegistryGeneration,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum VariaxFollowMode {
     Open,
@@ -34,6 +41,7 @@ pub enum PodxtMidi {
 pub struct RouteCaps {
     pub working_buffer_read: bool,
     pub library_sync: Option<LibrarySyncMode>,
+    pub variax_library_refresh: Option<LibraryRefreshMode>,
     pub variax_follow: VariaxFollowMode,
     pub podxt_follow: Option<PodxtFollowMode>,
     pub podxt_midi: Option<PodxtMidi>,
@@ -50,6 +58,7 @@ impl RouteCaps {
     const UNSUPPORTED: Self = Self {
         working_buffer_read: false,
         library_sync: None,
+        variax_library_refresh: None,
         variax_follow: VariaxFollowMode::None,
         podxt_follow: None,
         podxt_midi: None,
@@ -66,6 +75,7 @@ impl RouteClass {
             Self::LinuxVariaxViaPodxtUsb => RouteCaps {
                 working_buffer_read: true,
                 library_sync: Some(LibrarySyncMode::Scoped),
+                variax_library_refresh: Some(LibraryRefreshMode::VerifiedAttachment),
                 variax_follow: VariaxFollowMode::Open,
                 kernel_driver_recovery: true,
                 ..RouteCaps::UNSUPPORTED
@@ -73,6 +83,7 @@ impl RouteClass {
             Self::MacVariaxViaPodxtUsb => RouteCaps {
                 working_buffer_read: true,
                 library_sync: Some(LibrarySyncMode::Held),
+                variax_library_refresh: Some(LibraryRefreshMode::VerifiedRegistryGeneration),
                 variax_follow: VariaxFollowMode::CompanionOnly,
                 variax_identity_silence: Some(Duration::from_secs(2)),
                 ..RouteCaps::UNSUPPORTED
@@ -96,8 +107,15 @@ impl RouteClass {
                 podxt_midi: Some(PodxtMidi::UsbInterface0),
                 ..RouteCaps::UNSUPPORTED
             },
-            Self::LinuxVariaxUsbInterface | Self::MacVariaxUsbInterface => RouteCaps {
+            Self::LinuxVariaxUsbInterface => RouteCaps {
                 working_buffer_read: true,
+                library_sync: Some(LibrarySyncMode::Scoped),
+                variax_follow: VariaxFollowMode::Open,
+                ..RouteCaps::UNSUPPORTED
+            },
+            Self::MacVariaxUsbInterface => RouteCaps {
+                working_buffer_read: true,
+                library_sync: Some(LibrarySyncMode::Held),
                 variax_follow: VariaxFollowMode::Open,
                 ..RouteCaps::UNSUPPORTED
             },
@@ -125,11 +143,19 @@ mod tests {
             assert!(!caps.podxt_identity_orphan_resend);
         }
         assert_eq!(linux.library_sync, Some(LibrarySyncMode::Scoped));
+        assert_eq!(
+            linux.variax_library_refresh,
+            Some(LibraryRefreshMode::VerifiedAttachment)
+        );
         assert_eq!(linux.variax_follow, VariaxFollowMode::Open);
         assert!(linux.kernel_driver_recovery);
         assert_eq!(linux.variax_identity_silence, None);
 
         assert_eq!(macos.library_sync, Some(LibrarySyncMode::Held));
+        assert_eq!(
+            macos.variax_library_refresh,
+            Some(LibraryRefreshMode::VerifiedRegistryGeneration)
+        );
         assert_eq!(macos.variax_follow, VariaxFollowMode::CompanionOnly);
         assert!(!macos.kernel_driver_recovery);
         assert_eq!(macos.variax_identity_silence, Some(Duration::from_secs(2)));
@@ -143,6 +169,7 @@ mod tests {
         for caps in [linux, macos_scoped, macos_ordered] {
             assert!(!caps.working_buffer_read);
             assert_eq!(caps.library_sync, None);
+            assert_eq!(caps.variax_library_refresh, None);
             assert_eq!(caps.variax_follow, VariaxFollowMode::None);
             assert_eq!(caps.variax_identity_silence, None);
             assert!(!caps.kernel_driver_recovery);

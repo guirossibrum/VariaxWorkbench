@@ -10,6 +10,8 @@ use crate::editor::{
     tabs::{DeviceEvent, DeviceTab, SyncAdmission, SyncRetry, SyncUpdate},
 };
 use line6_devices::family::variax::{self, Restore, editor_library::PlaybackFailure};
+#[cfg(test)]
+use line6_devices::session::RouteClass;
 use std::{
     path::PathBuf,
     sync::{
@@ -232,7 +234,7 @@ pub(super) struct Refresh {
     last_verified: Option<DeviceKey>,
     verification_missing: bool,
     #[cfg(test)]
-    capability_source: Option<fn(&Attachment) -> RouteCapability>,
+    route_fixture: Option<RouteClass>,
     #[cfg(test)]
     attempted: Option<DeviceKey>,
     active: Option<Attempt>,
@@ -529,10 +531,10 @@ impl VariaxEditor {
             .as_ref()
             .ok_or("Verify the guitar connection before downloading.")?;
         #[cfg(test)]
-        let capability = self.refresh.capability_source.unwrap_or(native::capability);
+        let editor_route = self.refresh.route_fixture.unwrap_or(native::EDITOR_ROUTE);
         #[cfg(not(test))]
-        let capability = native::capability;
-        let route = capability(attachment)?;
+        let editor_route = native::EDITOR_ROUTE;
+        let route = native::capability(attachment, editor_route)?;
         if is_locked(Gate::FullBackupRead) || REFRESH_PREREQUISITES.into_iter().any(is_locked) {
             return Err(
                 "Guitar download is disabled in this build. Open a saved library for offline editing.",
@@ -1900,7 +1902,7 @@ pub(super) mod tests {
     }
 
     fn attach_macos(editor: &mut VariaxEditor, registry_id: u64) -> DeviceTab {
-        editor.refresh.capability_source = Some(native::macos_capability);
+        editor.refresh.route_fixture = Some(RouteClass::MacVariaxViaPodxtUsb);
         let tab = verified_tab_for(&mut verified_rig_with_registry_id(Some(registry_id)));
         editor.observe_device(Some(&tab));
         tab
@@ -2140,21 +2142,27 @@ pub(super) mod tests {
         let ctx = egui::Context::default();
         let editor = app.variax_mut();
         attach(editor);
-        editor.refresh.capability_source = Some(native::macos_capability);
+        editor.refresh.route_fixture = Some(RouteClass::MacVariaxViaPodxtUsb);
         assert!(editor.connected_library_attachment().is_some());
-        assert!(
-            matches!(editor.download_capability(), Err(reason) if reason.contains("Reconnect the PODxt Live"))
-        );
+        assert!(matches!(
+            editor.download_capability(),
+            Err(
+                "Download needs a verified macOS USB attachment. Reconnect the PODxt Live and check the guitar again."
+            )
+        ));
         assert!(!download_frame(editor, &ctx, complete_capture, vec![]).enabled());
         editor.request_refresh(complete_capture, diagnostics::begin(), false);
         assert!(!editor.refresh.busy());
 
         attach_macos(editor, 984);
-        editor.refresh.capability_source = Some(native::unsupported_capability);
+        editor.refresh.route_fixture = Some(RouteClass::Unspecified);
         assert!(editor.connected_library_attachment().is_some());
-        assert!(
-            matches!(editor.download_capability(), Err(reason) if reason.contains("Open a saved library"))
-        );
+        assert!(matches!(
+            editor.download_capability(),
+            Err(
+                "Guitar download requires a native USB adapter. Open a saved library for offline editing."
+            )
+        ));
         assert!(!download_frame(editor, &ctx, complete_capture, vec![]).enabled());
         editor.request_refresh(complete_capture, diagnostics::begin(), false);
         assert!(!editor.refresh.busy());

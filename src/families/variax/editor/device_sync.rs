@@ -2,7 +2,7 @@ use super::diagnostics::{
     self, Command, Decision, Dialog, Disposition, EditorAction, Operation, WidgetInput,
 };
 use super::{FamilyTab, VariaxEditor, egui, live_attachment::Attachment};
-use line6_devices::{family::variax::Preset, session::RouteClass};
+use line6_devices::{family::variax::Preset, session::LibrarySyncMode};
 use std::{
     sync::{
         Arc,
@@ -130,23 +130,6 @@ impl Drop for DeviceSync {
     }
 }
 
-enum LibrarySyncRoute {
-    Scoped,
-    Held,
-}
-
-fn library_sync(attachment: &Attachment) -> Option<LibrarySyncRoute> {
-    match attachment.route_class() {
-        RouteClass::LinuxVariaxViaPodxtUsb | RouteClass::LinuxVariaxUsbInterface => {
-            Some(LibrarySyncRoute::Scoped)
-        }
-        RouteClass::MacVariaxViaPodxtUsb | RouteClass::MacVariaxUsbInterface => {
-            Some(LibrarySyncRoute::Held)
-        }
-        _ => None,
-    }
-}
-
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 fn sync_held(
     action: Action,
@@ -212,9 +195,9 @@ pub(super) fn execute(
     cancel: &Arc<AtomicBool>,
     status: mpsc::Sender<String>,
 ) -> Report {
-    match library_sync(attachment) {
+    match attachment.route_class().capabilities().library_sync {
         #[cfg(any(test, target_os = "linux", target_os = "macos"))]
-        Some(LibrarySyncRoute::Held) => sync_held(
+        Some(LibrarySyncMode::Held) => sync_held(
             action,
             attachment,
             preferences,
@@ -224,7 +207,7 @@ pub(super) fn execute(
             status,
         ),
         #[cfg(all(target_os = "linux", not(test)))]
-        Some(LibrarySyncRoute::Scoped) => super::procedure_device::sync(
+        Some(LibrarySyncMode::Scoped) => super::procedure_device::sync(
             action,
             attachment,
             preferences,
@@ -290,14 +273,16 @@ impl VariaxEditor {
                 .device_sync
                 .attachment
                 .as_ref()
-                .is_some_and(|attachment| match library_sync(attachment) {
-                    Some(LibrarySyncRoute::Scoped) => true,
-                    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
-                    Some(LibrarySyncRoute::Held) => self
-                        .follow
-                        .held(attachment)
-                        .is_some_and(|held| held.ready()),
-                    _ => false,
+                .is_some_and(|attachment| {
+                    match attachment.route_class().capabilities().library_sync {
+                        Some(LibrarySyncMode::Scoped) => true,
+                        #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+                        Some(LibrarySyncMode::Held) => self
+                            .follow
+                            .held(attachment)
+                            .is_some_and(|held| held.ready()),
+                        _ => false,
+                    }
                 })
             && !self.device_sync.unsafe_store
             && !self.follow.disconnected()

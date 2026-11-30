@@ -16,7 +16,9 @@ pub use diagnostic::{
 pub(crate) use diagnostic::{observe_boundary_result, record_boundary};
 
 mod route_caps;
-pub use route_caps::{LibrarySyncMode, PodxtFollowMode, PodxtMidi, RouteCaps, VariaxFollowMode};
+pub use route_caps::{
+    LibraryRefreshMode, LibrarySyncMode, PodxtFollowMode, PodxtMidi, RouteCaps, VariaxFollowMode,
+};
 
 impl RouteClass {
     /// Whether the route supports the Variax Device Check library sweep.
