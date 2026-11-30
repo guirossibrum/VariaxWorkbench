@@ -352,8 +352,10 @@ fn fixture() -> Vec<Bridge> {
 
 fn bridge(id: &str, address: u8) -> Bridge {
     Bridge {
+        standalone_variax: false,
         id: id.into(),
         location: Some(Location {
+            standalone_variax: false,
             path: id.into(),
             address,
             #[cfg(all(not(test), target_os = "macos"))]

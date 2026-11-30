@@ -4,7 +4,7 @@ use super::transfer::Transfer;
 use super::{Completion, Status};
 use crate::device_lock::DeviceLock;
 use crate::session::{Boundary, Outcome, RouteClass, Stage, observe_boundary, record_boundary};
-use crate::transport::usb::VARIAX_VIA_PODXT_LIVE as SPEC;
+use crate::transport::InterfaceSpec;
 use rusb::{DeviceHandle, GlobalContext, UsbContext, ffi};
 use std::{
     process::Stdio,
@@ -12,12 +12,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-const ROUTE: RouteClass = RouteClass::MacVariaxViaPodxtUsb;
 const EVENT_SLICE: Duration = Duration::from_millis(2);
 const DRAIN_BUDGET: Duration = Duration::from_secs(1);
 
 pub(in crate::transport::usb) struct VariaxInput {
     pending: Option<Transfer>,
+    spec: InterfaceSpec,
+    route: RouteClass,
     handle: Arc<DeviceHandle<GlobalContext>>,
     // Keep the exact locked file description if a callback fails to retire.
     lease: Stdio,
@@ -27,9 +28,13 @@ impl VariaxInput {
     pub(in crate::transport::usb) fn new(
         handle: &Arc<DeviceHandle<GlobalContext>>,
         rig: &DeviceLock,
+        spec: InterfaceSpec,
+        route: RouteClass,
     ) -> Result<Self, String> {
         Ok(Self {
             pending: None,
+            spec,
+            route,
             handle: Arc::clone(handle),
             lease: rig
                 .child_stdin()
@@ -45,9 +50,9 @@ impl VariaxInput {
     }
 
     fn submit(&mut self, boundary: Boundary) -> Result<(), String> {
-        observe_boundary(ROUTE, Stage::Boundary(boundary), || {
-            let mut transfer = Transfer::new(0, SPEC.packet)?;
-            transfer.submit(&self.handle, SPEC.endpoint_in)?;
+        observe_boundary(self.route, Stage::Boundary(boundary), || {
+            let mut transfer = Transfer::new(0, self.spec.packet)?;
+            transfer.submit(&self.handle, self.spec.endpoint_in)?;
             self.pending = Some(transfer);
             Ok(())
         })
@@ -106,23 +111,30 @@ impl VariaxInput {
         if let Some(transfer) = &self.pending {
             // A successful cancel or a completed-transfer race still requires
             // the terminal callback before the interface can be released.
-            let _ = observe_boundary(ROUTE, Stage::Boundary(Boundary::InterruptCancel), || {
-                let result = transfer.cancel();
-                match result {
-                    ffi::constants::LIBUSB_SUCCESS | ffi::constants::LIBUSB_ERROR_NOT_FOUND => {
-                        Ok(())
+            let _ = observe_boundary(
+                self.route,
+                Stage::Boundary(Boundary::InterruptCancel),
+                || {
+                    let result = transfer.cancel();
+                    match result {
+                        ffi::constants::LIBUSB_SUCCESS | ffi::constants::LIBUSB_ERROR_NOT_FOUND => {
+                            Ok(())
+                        }
+                        error => Err(error),
                     }
-                    error => Err(error),
-                }
-            });
-            let drained =
-                observe_boundary(ROUTE, Stage::Boundary(Boundary::InterruptDrain), || {
+                },
+            );
+            let drained = observe_boundary(
+                self.route,
+                Stage::Boundary(Boundary::InterruptDrain),
+                || {
                     self.wait(DRAIN_BUDGET)?
                         .ok_or_else(|| "Variax USB interrupt cancellation timed out.".to_string())
-                });
+                },
+            );
             if drained.is_err() {
                 record_boundary(
-                    ROUTE,
+                    self.route,
                     Stage::Boundary(Boundary::InterruptQuarantine),
                     Outcome::Quarantined,
                     None,

@@ -465,8 +465,10 @@ fn ambiguous_guitars_require_a_logical_unit_and_cancel_releases_selected_route()
         let mut bridges = fixture();
         let second = "8-2.2";
         bridges.push(Bridge {
+            standalone_variax: false,
             id: second.into(),
             location: Some(Location {
+                standalone_variax: false,
                 path: second.into(),
                 address: 8,
             }),

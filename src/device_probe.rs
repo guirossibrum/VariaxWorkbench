@@ -29,6 +29,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 /// USB vendor/product of the PODxt Live (decimal 3649/18000).
+pub const VARIAX_USB_INTERFACE: (u16, u16) = (0x0e41, 0x534d);
+
 pub const PODXT_LIVE_USB: (u16, u16) = (0x0e41, 0x4650);
 /// The setting stage 4 asks the person to change (Workbench's internal string 1).
 pub const WATCHED_SETTING: &str = "string1_tuning";
@@ -271,6 +273,9 @@ impl std::fmt::Display for MetadataError {
 pub trait OsMetadataSource {
     fn usb_devices(&self) -> Result<Vec<UsbDevice>, MetadataError>;
     fn sound_cards(&self) -> Result<Vec<SoundCard>, MetadataError>;
+    fn usb_address(&self, _path: &str) -> Option<u8> {
+        None
+    }
 }
 
 /// In-memory sysfs/procfs map. Keys mirror paths relative to `/sys` (USB)
@@ -559,6 +564,10 @@ fn locked_error(error: String) -> MetadataError {
 }
 
 impl OsMetadataSource for LinuxSysfs {
+    fn usb_address(&self, path: &str) -> Option<u8> {
+        self.usb_device_address(path)
+    }
+
     fn usb_devices(&self) -> Result<Vec<UsbDevice>, MetadataError> {
         let mut inner = None;
         hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
@@ -677,6 +686,12 @@ impl Recognition {
                 device,
                 sound_cards,
             } => {
+                if (device.vendor_id, device.product_id) == VARIAX_USB_INTERFACE {
+                    return format!(
+                        "Variax USB Interface found at {}. Hardware untested.",
+                        device.sysfs_name
+                    );
+                }
                 if crate::macos_usb_available() {
                     return format!(
                         "PODxt Live found at {}. USB recognition only.",
@@ -760,6 +775,22 @@ pub fn recognise(source: &dyn OsMetadataSource) -> Recognition {
     Recognition::Recognised {
         device: matches.pop().expect("one match"),
         sound_cards,
+    }
+}
+
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+fn recognise_standalone(mut devices: impl Iterator<Item = UsbDevice>) -> Recognition {
+    let Some(device) = devices.next() else {
+        return Recognition::Absent;
+    };
+    if devices.next().is_some() {
+        return Recognition::Unreadable(
+            "Several Variax USB Interfaces are present. Connect one for Device Check.".into(),
+        );
+    }
+    Recognition::Recognised {
+        device,
+        sound_cards: Vec::new(),
     }
 }
 
@@ -1057,6 +1088,13 @@ pub struct HostRig<S: OsMetadataSource> {
     /// Plain text from the last live settings read, when one finished.
     settings_note: Option<String>,
     firmware_notice: Option<FirmwareNotice>,
+    #[cfg(all(
+        feature = "usb",
+        any(target_os = "linux", target_os = "macos"),
+        not(test)
+    ))]
+    standalone_variax: Option<line6_devices::transport::usb::variax_interface::Attachment>,
+
     #[cfg(all(target_os = "macos", feature = "usb", not(test)))]
     mac_live: bool,
     #[cfg(all(target_os = "macos", feature = "usb", not(test)))]
@@ -1075,6 +1113,13 @@ impl<S: OsMetadataSource> HostRig<S> {
             calls: BackendCalls::default(),
             settings_note: None,
             firmware_notice: None,
+            #[cfg(all(
+                feature = "usb",
+                any(target_os = "linux", target_os = "macos"),
+                not(test)
+            ))]
+            standalone_variax: None,
+
             #[cfg(all(target_os = "macos", feature = "usb", not(test)))]
             mac_live: false,
             #[cfg(all(target_os = "macos", feature = "usb", not(test)))]
@@ -1144,6 +1189,14 @@ impl<S: OsMetadataSource> ProbeBackend for HostRig<S> {
     }
 
     fn recognise_usb(&mut self) -> Result<Recognition, String> {
+        #[cfg(all(
+            feature = "usb",
+            any(target_os = "linux", target_os = "macos"),
+            not(test)
+        ))]
+        {
+            self.standalone_variax = None;
+        }
         #[cfg(all(target_os = "macos", feature = "usb", not(test)))]
         {
             use line6_devices::{device_lock::DeviceLock, transport::usb::macos_inventory};
@@ -1157,7 +1210,29 @@ impl<S: OsMetadataSource> ProbeBackend for HostRig<S> {
                 let _rig = DeviceLock::acquire().map_err(|error| error.to_string())?;
                 let devices = macos_inventory::inventory()?;
                 match devices.as_slice() {
-                    [] => Ok(Recognition::Absent),
+                    [] => {
+                        let direct =
+                            line6_devices::transport::usb::variax_interface::attachments()?;
+                        if let [only] = direct.as_slice() {
+                            self.standalone_variax = Some(
+                                line6_devices::transport::usb::variax_interface::Attachment {
+                                    path: only.path.clone(),
+                                    address: only.address,
+                                    registry_id: only.registry_id,
+                                },
+                            );
+                        }
+                        Ok(recognise_standalone(direct.into_iter().map(|found| {
+                            UsbDevice {
+                                sysfs_name: found.path,
+                                vendor_id: VARIAX_USB_INTERFACE.0,
+                                product_id: VARIAX_USB_INTERFACE.1,
+                                product: Some("Variax USB Interface".into()),
+                                bcd_device: None,
+                                interfaces: Vec::new(),
+                            }
+                        })))
+                    }
                     [observed] => {
                         let label = observed
                             .route()
@@ -1186,11 +1261,43 @@ impl<S: OsMetadataSource> ProbeBackend for HostRig<S> {
                 .then(line6_devices::device_lock::DeviceLock::acquire)
                 .transpose()
                 .map_err(|error| error.to_string())?;
-            Ok(recognise(self.os_metadata()))
+            let paired = recognise(self.os_metadata());
+            #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
+            if matches!(paired, Recognition::Absent) {
+                let direct = hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
+                    let devices = self
+                        .reader
+                        .usb_devices()
+                        .map_err(|error| error.to_string())?;
+                    Ok(recognise_standalone(devices.into_iter().filter(|device| {
+                        (device.vendor_id, device.product_id) == VARIAX_USB_INTERFACE
+                    })))
+                })?;
+                if let Recognition::Recognised { device, .. } = &direct {
+                    self.standalone_variax =
+                        self.reader.usb_address(&device.sysfs_name).map(|address| {
+                            line6_devices::transport::usb::variax_interface::Attachment {
+                                path: device.sysfs_name.clone(),
+                                address,
+                                registry_id: None,
+                            }
+                        });
+                }
+                return Ok(direct);
+            }
+            Ok(paired)
         }
     }
 
     fn identification_ready(&self, device: &UsbDevice) -> bool {
+        #[cfg(all(
+            feature = "usb",
+            any(target_os = "linux", target_os = "macos"),
+            not(test)
+        ))]
+        if (device.vendor_id, device.product_id) == VARIAX_USB_INTERFACE {
+            return self.standalone_variax.is_some();
+        }
         #[cfg(all(target_os = "macos", feature = "usb", not(test)))]
         {
             let _ = device;
@@ -1207,6 +1314,14 @@ impl<S: OsMetadataSource> ProbeBackend for HostRig<S> {
         let inactive = AtomicBool::new(false);
         #[cfg(feature = "usb")]
         let cancelled = self.cancelled.unwrap_or(&inactive);
+        #[cfg(all(
+            feature = "usb",
+            any(target_os = "linux", target_os = "macos"),
+            not(test)
+        ))]
+        if let Some(direct) = &self.standalone_variax {
+            return identify_standalone_for_check(direct, cancelled);
+        }
         #[cfg(all(target_os = "macos", feature = "usb", not(test)))]
         {
             use line6_devices::device_lock::{DeviceLock, LockError};
@@ -1256,6 +1371,33 @@ impl<S: OsMetadataSource> ProbeBackend for HostRig<S> {
                 self.cancelled
                     .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
             };
+            #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+            if let Some(direct) = &self.standalone_variax {
+                return hardware_gates::run_if_unlocked(Gate::CurrentSettingsRead, || {
+                    hardware_gates::run_if_unlocked(Gate::DeviceCheckCurrentSettingsRead, || {
+                        let rig = line6_devices::device_lock::DeviceLock::acquire()
+                            .map_err(|error| error.to_string())?;
+                        let operation = crate::session_log::Operation::begin(
+                            crate::session_log::Endpoint::Variax,
+                        );
+                        let (metadata, summary) = operation.clone().observe_device(|| {
+                            let mut link = crate::usb::check_variax_interface(
+                                &rig,
+                                (&direct.path, direct.address),
+                                direct.registry_id,
+                                stopping,
+                            )?;
+                            crate::live_families::read_variax_checked(
+                                &mut link,
+                                |link| link.finish(),
+                                operation,
+                            )
+                        })?;
+                        self.settings_note = Some(summary);
+                        Ok(metadata)
+                    })
+                });
+            }
             #[cfg(all(target_os = "macos", not(test)))]
             let both = {
                 let observed = self.mac_observation.as_ref().ok_or_else(host_refusal)?;
@@ -1288,6 +1430,86 @@ impl<S: OsMetadataSource> ProbeBackend for HostRig<S> {
 
     fn settings_note(&self) -> Option<&str> {
         self.settings_note.as_deref()
+    }
+}
+
+#[cfg(all(
+    feature = "usb",
+    any(target_os = "linux", target_os = "macos"),
+    not(test)
+))]
+fn identify_standalone_for_check(
+    attachment: &line6_devices::transport::usb::variax_interface::Attachment,
+    cancelled: &AtomicBool,
+) -> Result<IdentityPair, IdentifyError> {
+    use line6_devices::device_lock::DeviceLock;
+    use std::sync::atomic::Ordering;
+    let stopped = |failure, cleanup_ran, cleanup_failed: bool| {
+        IdentifyError::Failed(IdentifyStop {
+            failure,
+            cleanup: cleanup_failed.then_some(IdentityFailure::CleanupFailed),
+            cleanup_ran,
+            release_failed: cleanup_failed,
+            reattach_failed: false,
+            bridge: None,
+            guitar: None,
+            firmware_notice: None,
+        })
+    };
+    if hardware_gates::is_locked(Gate::OsDiscovery)
+        || hardware_gates::is_locked(Gate::IdentityRequest)
+    {
+        return Err(IdentifyError::Locked);
+    }
+    let stopping = || cancelled.load(Ordering::Acquire);
+    let rig = DeviceLock::acquire().map_err(|_| stopped(IdentityFailure::RigBusy, false, false))?;
+    let mut link = crate::usb::open_variax_interface(
+        &rig,
+        (&attachment.path, attachment.address),
+        attachment.registry_id,
+        stopping,
+    )
+    .map_err(|error| {
+        stopped(
+            IdentityFailure::ClaimFailed,
+            true,
+            error.contains(" Cleanup: "),
+        )
+    })?;
+    let result = (|| {
+        if !link
+            .variax_interface_guitar_present()
+            .map_err(|_| IdentityFailure::ReadFailed)?
+        {
+            return Err(IdentityFailure::TimedOut);
+        }
+        crate::usb::identify_variax_interface_on(&mut link, &stopping)
+            .map_err(|_| {
+                if stopping() {
+                    IdentityFailure::Cancelled
+                } else {
+                    IdentityFailure::ReadFailed
+                }
+            })?
+            .ok_or(IdentityFailure::TimedOut)
+    })();
+    let cleanup = link.finish().is_err();
+    match result {
+        Ok(_) if cleanup => Err(stopped(IdentityFailure::CleanupFailed, true, true)),
+        Ok(reply) => {
+            if let Some(notice) = FirmwareNotice::variax(&reply.identity) {
+                let mut failed = stopped(IdentityFailure::Inconsistent, true, false);
+                if let IdentifyError::Failed(stop) = &mut failed {
+                    stop.firmware_notice = Some(notice);
+                }
+                Err(failed)
+            } else {
+                crate::midi::Identity::parse(&reply.reply)
+                    .map(|guitar| IdentityPair { guitar })
+                    .map_err(|_| stopped(IdentityFailure::ReadFailed, true, false))
+            }
+        }
+        Err(error) => Err(stopped(error, true, cleanup)),
     }
 }
 
@@ -3175,4 +3397,25 @@ mod tests {
         assert!(report.contains("guitar=none"), "{report}");
         assert!(crate::probe_report::allowlisted(&report), "{report}");
     }
+}
+
+#[cfg(all(test, feature = "usb", any(target_os = "linux", target_os = "macos")))]
+#[test]
+fn device_check_recognises_bridge_without_claiming_a_guitar_identity() {
+    let bridge = UsbDevice {
+        sysfs_name: "8-1".into(),
+        vendor_id: VARIAX_USB_INTERFACE.0,
+        product_id: VARIAX_USB_INTERFACE.1,
+        product: Some("Variax USB Interface".into()),
+        bcd_device: None,
+        interfaces: Vec::new(),
+    };
+    assert!(matches!(
+        recognise_standalone(std::iter::empty()),
+        Recognition::Absent
+    ));
+    let result = recognise_standalone(std::iter::once(bridge.clone()));
+    assert!(result.passed());
+    assert!(result.summary().contains("Hardware untested."));
+    assert!(!recognise_standalone([bridge.clone(), bridge].into_iter()).passed());
 }

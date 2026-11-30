@@ -223,7 +223,7 @@ impl Worker {
         let worker_cancel = Arc::clone(&cancel);
         let worker_job = job.clone();
         let worker_trace = trace.clone();
-        let guitar_trace = (job.kind == JobKind::Initial)
+        let guitar_trace = (job.kind == JobKind::Initial && !job.attachment.standalone_variax)
             .then(|| trace.child(variax_workbench::session_log::Endpoint::Variax));
         let worker_guitar = guitar_trace.clone();
         let (publish, early) = mpsc::channel();
@@ -1340,5 +1340,70 @@ fn startup_recovers_an_unbound_driver_once_before_guitar_identity() {
         assert_eq!(row["stage"], "startup");
         assert_eq!(row["outcome"], outcome);
         assert_eq!(row["endpoint"], "variax");
+    }
+}
+
+#[cfg(all(
+    not(test),
+    feature = "usb",
+    any(target_os = "linux", target_os = "macos")
+))]
+pub(super) fn identify_standalone(job: &Job, cancel: &AtomicBool) -> Outcome {
+    use line6_devices::device_lock::{FollowDeviceLock, LockError};
+    use variax_workbench::{identity_stage::GUITAR_VERSION, usb};
+
+    let finished = |guitar| Outcome::Finished {
+        pod_firmware: None,
+        guitar,
+    };
+    let Some(location) = job.attachment.usb_location() else {
+        return finished(Guitar::Unavailable(
+            "Variax USB attachment unavailable.".into(),
+        ));
+    };
+
+    let lease = match FollowDeviceLock::acquire_passive() {
+        Ok(rig) => rig,
+        Err(LockError::Busy | LockError::BusyHere) => return Outcome::Deferred,
+        Err(error) => return finished(Guitar::Unavailable(error.to_string())),
+    };
+    let stopping = || cancel.load(Ordering::Acquire) || lease.yield_requested();
+    if stopping() {
+        return Outcome::Deferred;
+    }
+    let mut link = match usb::open_variax_interface(
+        lease.rig(),
+        location,
+        job.attachment.usb_registry_id(),
+        stopping,
+    ) {
+        Ok(link) => link,
+        Err(error) if error.contains(" Cleanup: ") => {
+            lease.cleanup_failed();
+            return finished(Guitar::CleanupFailed);
+        }
+        Err(_) if stopping() => return Outcome::Deferred,
+        Err(error) => return finished(Guitar::Unavailable(error)),
+    };
+    let outcome = match link.variax_interface_guitar_present() {
+        Ok(false) => finished(Guitar::Silent),
+        Ok(true) if job.kind == JobKind::PollLinuxBinding => Outcome::BindingObserved,
+        Ok(true) => match usb::identify_variax_interface_on(&mut link, &stopping) {
+            Ok(Some(reply)) => finished(
+                UnverifiedGuitarReply::from_identity(&reply.identity)
+                    .map_or(Guitar::Verified(GUITAR_VERSION), Guitar::Unverified),
+            ),
+            Ok(None) => finished(Guitar::Silent),
+            Err(error) => finished(Guitar::Unavailable(error)),
+        },
+        Err(error) => finished(Guitar::Unavailable(error)),
+    };
+    match link.finish() {
+        Ok(()) if stopping() => Outcome::Deferred,
+        Ok(()) => outcome,
+        Err(_) => {
+            lease.cleanup_failed();
+            finished(Guitar::CleanupFailed)
+        }
     }
 }

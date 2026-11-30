@@ -20,7 +20,10 @@ impl RouteClass {
     pub const fn variax_library_backup(self) -> bool {
         matches!(
             self,
-            Self::LinuxVariaxViaPodxtUsb | Self::MacVariaxViaPodxtUsb
+            Self::LinuxVariaxViaPodxtUsb
+                | Self::MacVariaxViaPodxtUsb
+                | Self::LinuxVariaxUsbInterface
+                | Self::MacVariaxUsbInterface
         )
     }
 
@@ -28,7 +31,10 @@ impl RouteClass {
     pub const fn working_buffer_read(self) -> bool {
         matches!(
             self,
-            Self::LinuxVariaxViaPodxtUsb | Self::MacVariaxViaPodxtUsb
+            Self::LinuxVariaxViaPodxtUsb
+                | Self::MacVariaxViaPodxtUsb
+                | Self::LinuxVariaxUsbInterface
+                | Self::MacVariaxUsbInterface
         )
     }
 }
@@ -91,6 +97,11 @@ pub enum Receive {
 /// Raw byte transport used by gated session requests.
 pub trait Link {
     fn path(&self) -> Path;
+    /// Physical VDI sense when this link has a standalone Variax USB Interface.
+    fn physical_variax_presence(&self) -> Result<Option<bool>, String> {
+        Ok(None)
+    }
+
     fn route_class(&self) -> RouteClass {
         RouteClass::Unspecified
     }
@@ -123,6 +134,10 @@ pub trait Link {
 /// Lets a caller lend a link to a session and keep using it afterwards
 /// (for example to release a USB interface).
 impl<L: Link + ?Sized> Link for &mut L {
+    fn physical_variax_presence(&self) -> Result<Option<bool>, String> {
+        (**self).physical_variax_presence()
+    }
+
     fn route_class(&self) -> RouteClass {
         (**self).route_class()
     }
@@ -878,6 +893,7 @@ pub(crate) mod testing {
     /// Scripted device: each expected write releases its reply packets.
     pub struct Fake {
         path: Path,
+        pub route: RouteClass,
         clock: Duration,
         script: VecDeque<(Vec<u8>, Vec<Vec<u8>>)>,
         inbox: VecDeque<Vec<u8>>,
@@ -899,6 +915,7 @@ pub(crate) mod testing {
         pub fn from_bytes(path: Path, script: Vec<(Vec<u8>, Vec<Vec<u8>>)>) -> Self {
             Self {
                 path,
+                route: RouteClass::Unspecified,
                 clock: Duration::ZERO,
                 script: script.into(),
                 inbox: VecDeque::new(),
@@ -914,6 +931,9 @@ pub(crate) mod testing {
     }
 
     impl Link for Fake {
+        fn route_class(&self) -> RouteClass {
+            self.route
+        }
         fn path(&self) -> Path {
             self.path
         }

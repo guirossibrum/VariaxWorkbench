@@ -54,7 +54,7 @@ pub(super) fn run_admitted<B: Backend>(
     let mut candidates = list(&bridges).units;
     let index = select(request, &candidates)?[0];
     let mut row = candidates.swap_remove(index);
-    let bridge = &bridges[index / 2];
+    let bridge = crate::cli_device::bridge_for(&bridges, index);
     let control = StoreControl::default();
     let result = trace.observe_device(|| {
         let location = bridge.location.as_ref().ok_or_else(|| {

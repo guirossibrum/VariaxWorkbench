@@ -893,7 +893,11 @@ impl ConnectionInventory {
                     row.attachment,
                     Device {
                         name: name.into(),
-                        artwork: card_icon(key.family_id),
+                        artwork: if key.attachment.standalone_variax {
+                            None
+                        } else {
+                            card_icon(key.family_id)
+                        },
                         offline_editor: Some(key.family_id),
                         upstream,
                     },
@@ -924,6 +928,9 @@ impl ConnectionInventory {
 }
 
 pub(super) fn device_name(device: &DetectedDevice) -> &'static str {
+    if device.key.attachment.standalone_variax {
+        return "Variax USB Interface";
+    }
     match device.key.family_id {
         "variax" => "Variax 300/600",
         _ => device.model,
@@ -931,7 +938,9 @@ pub(super) fn device_name(device: &DetectedDevice) -> &'static str {
 }
 
 fn linux_relay(key: &DeviceKey) -> bool {
-    key.attachment.usb_location().is_some() && key.attachment.usb_registry_id().is_none()
+    !key.attachment.standalone_variax
+        && key.attachment.usb_location().is_some()
+        && key.attachment.usb_registry_id().is_none()
 }
 
 fn row_key(key: &DeviceKey) -> RowKey {

@@ -4,6 +4,11 @@ The [CLI user guide](cli.md) covers installation, workflows, exit codes
 and the schema for commands offering `--json`. Include schema documentation
 and offline golden fixtures when adding a JSON command.
 
+On Linux and macOS, `device list` shows one Variax unit for each standalone
+Variax USB Interface. Use its ID with `device status --yes --unit ID` or the
+other Variax device commands. Linked PODxt actions require the PODxt Live route.
+The standalone route awaits hardware testing.
+
 ## Generate the action inventory
 
 Run the following command to generate the Markdown action inventory from the

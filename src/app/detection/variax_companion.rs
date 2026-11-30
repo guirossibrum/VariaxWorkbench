@@ -599,6 +599,7 @@ mod tests {
                 path: "fake-port".into(),
                 address: Some(10),
                 generation: 1,
+                standalone_variax: false,
                 registry_id: None,
             },
             family_id: "variax",
@@ -660,6 +661,7 @@ mod tests {
             path: "fake-port".into(),
             address: Some(10),
             generation: 1,
+            standalone_variax: false,
             registry_id: None,
         };
         let guitar = DeviceKey {

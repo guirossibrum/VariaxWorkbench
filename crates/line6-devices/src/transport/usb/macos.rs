@@ -320,6 +320,16 @@ fn check_attachment_profile(spec: InterfaceSpec, locked: bool) -> Result<(), Str
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+pub(super) fn check_variax_interface_driver(
+    handle: &rusb::DeviceHandle<rusb::GlobalContext>,
+) -> Result<(), String> {
+    if handle.kernel_driver_active(0).map_err(open_error)? {
+        return Err("A kernel driver holds Variax USB Interface 0.".into());
+    }
+    Ok(())
+}
+
 pub(super) fn check_interfaces(
     driver_active: impl Fn(u8) -> rusb::Result<bool>,
 ) -> Result<(), String> {

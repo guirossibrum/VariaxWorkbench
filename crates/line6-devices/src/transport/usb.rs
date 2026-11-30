@@ -19,6 +19,7 @@ pub mod macos;
 #[cfg(any(target_os = "macos", test))]
 pub mod macos_inventory;
 mod podxt;
+pub mod variax_interface;
 pub use podxt::PODXT_DIRECT_USB_APPROVED;
 
 const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
@@ -41,6 +42,13 @@ pub struct UsbInterfaceLink<Rig = Option<DeviceLock>> {
 
 impl UsbInterfaceLink {
     pub fn open(spec: InterfaceSpec) -> Result<Self, String> {
+        if (spec.vendor, spec.product) == variax_interface::USB_ID {
+            return Err(
+                "Use the selected attachment opener for the standalone Variax USB Interface."
+                    .into(),
+            );
+        }
+
         #[cfg(target_os = "macos")]
         macos::check_open(spec, false)?;
         podxt::check_open(spec, false)?;
@@ -161,13 +169,21 @@ impl<Rig> UsbInterfaceLink<Rig> {
     ) -> Result<Self, String> {
         let handle = device.open().map_err(|error| {
             #[cfg(target_os = "macos")]
-            return format!("Open PODxt Live USB: {}", macos::open_error(error));
+            return if spec == variax_interface::SPEC {
+                format!("Open Variax USB Interface: {}", macos::open_error(error))
+            } else {
+                format!("Open PODxt Live USB: {}", macos::open_error(error))
+            };
             #[cfg(not(target_os = "macos"))]
             format!("Cannot open the USB device: {error}")
         })?;
         Ok(Self {
             spec,
-            route: RouteClass::usb(spec.path),
+            route: if spec == variax_interface::SPEC {
+                variax_interface::route()
+            } else {
+                RouteClass::usb(spec.path)
+            },
             #[cfg(not(target_os = "macos"))]
             handle,
             #[cfg(target_os = "macos")]
@@ -184,8 +200,13 @@ impl<Rig> UsbInterfaceLink<Rig> {
 
     #[cfg(target_os = "macos")]
     fn prepare_variax_input(&mut self, rig: &DeviceLock) -> Result<(), String> {
-        if self.spec == VARIAX_VIA_PODXT_LIVE {
-            self.variax_input = Some(macos::interrupt::VariaxInput::new(&self.handle, rig)?);
+        if self.spec == VARIAX_VIA_PODXT_LIVE || self.route.is_variax_usb_interface() {
+            self.variax_input = Some(macos::interrupt::VariaxInput::new(
+                &self.handle,
+                rig,
+                self.spec,
+                self.route,
+            )?);
         }
         Ok(())
     }
@@ -206,7 +227,11 @@ impl<Rig> UsbInterfaceLink<Rig> {
     fn prepare(&mut self) -> Result<(), String> {
         #[cfg(target_os = "macos")]
         observe_usb(self.route, Boundary::UsbDriverCheck, || {
-            macos::check_interfaces(|number| self.handle.kernel_driver_active(number))
+            if self.route.is_variax_usb_interface() {
+                macos::check_variax_interface_driver(&self.handle)
+            } else {
+                macos::check_interfaces(|number| self.handle.kernel_driver_active(number))
+            }
         })?;
         #[cfg(not(target_os = "macos"))]
         {
@@ -222,6 +247,10 @@ impl<Rig> UsbInterfaceLink<Rig> {
                         return Err("PODxt Live interface 0 has no active kernel driver.".into());
                     }
                     podxt::require_driver(&self.handle)?;
+                }
+                #[cfg(target_os = "linux")]
+                if self.route.is_variax_usb_interface() {
+                    variax_interface::verify_linux_binding(&self.handle, active)?;
                 }
                 Ok::<_, String>(active)
             })?;
@@ -244,10 +273,17 @@ impl<Rig> UsbInterfaceLink<Rig> {
             || {
                 self.handle.claim_interface(interface).map_err(|error| {
                     #[cfg(target_os = "macos")]
-                    return format!(
-                        "Claim PODxt Live interface {interface}: {}",
-                        macos::open_error(error)
-                    );
+                    return if self.route.is_variax_usb_interface() {
+                        format!(
+                            "Claim Variax USB Interface {interface}: {}",
+                            macos::open_error(error)
+                        )
+                    } else {
+                        format!(
+                            "Claim PODxt Live interface {interface}: {}",
+                            macos::open_error(error)
+                        )
+                    };
                     #[cfg(not(target_os = "macos"))]
                     format!("Claim interface {interface}: {error}")
                 })
@@ -287,7 +323,12 @@ impl<Rig> UsbInterfaceLink<Rig> {
         observe_usb(self.route, Boundary::UsbDriverAttach, || {
             self.handle.attach_kernel_driver(self.spec.interface)
         })
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+        #[cfg(target_os = "linux")]
+        if self.route.is_variax_usb_interface() {
+            variax_interface::verify_linux_binding(&self.handle, true)?;
+        }
+        Ok(())
     }
 
     /// Release the interface and give it back to the kernel driver.
@@ -318,7 +359,9 @@ impl<Rig> UsbInterfaceLink<Rig> {
             }
         }
         if verify_driver {
-            let result = if self.spec.path == Path::VariaxViaPodxt {
+            let result = if self.spec.path == Path::VariaxViaPodxt
+                && !self.route.is_variax_usb_interface()
+            {
                 return_variax_driver(&self.handle, self.detached)
             } else if self.detached {
                 self.return_detached_driver()
@@ -532,6 +575,12 @@ fn with_matching_attachment<T>(
     address: u8,
     open: impl FnOnce(rusb::Device<rusb::GlobalContext>) -> Result<T, String>,
 ) -> Result<T, String> {
+    if (spec.vendor, spec.product) == variax_interface::USB_ID {
+        return Err(
+            "Use the selected attachment opener for the standalone Variax USB Interface.".into(),
+        );
+    }
+
     #[cfg(target_os = "macos")]
     macos::check_open(spec, true)?;
     podxt::check_open(spec, true)?;
@@ -589,6 +638,14 @@ impl<Rig> Drop for UsbInterfaceLink<Rig> {
 }
 
 impl<Rig> Link for UsbInterfaceLink<Rig> {
+    fn physical_variax_presence(&self) -> Result<Option<bool>, String> {
+        if self.route.is_variax_usb_interface() {
+            self.variax_interface_guitar_present().map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
     fn route_class(&self) -> crate::session::RouteClass {
         self.route
     }

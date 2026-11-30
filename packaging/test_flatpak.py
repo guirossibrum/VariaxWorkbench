@@ -43,11 +43,14 @@ class RecipeTests(unittest.TestCase):
         self.assertEqual(build.FEATURES, ["gui", "pinned-math", "usb", "rusb/vendored"])
         self.assertIn('"$libexec/variax-workbench" math-profile > "$libexec/math-profile.txt"', install)
 
-    def test_udev_rule_is_only_for_podxt_live(self):
-        rule = (PACKAGING / "flatpak" / build.RULE).read_text().splitlines()[1]
+    def test_udev_rule_is_only_for_supported_line6_usb_devices(self):
+        rules = (PACKAGING / "flatpak" / build.RULE).read_text().splitlines()[1:]
         self.assertEqual(
-            rule, 'SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", '
-            'ATTR{idVendor}=="0e41", ATTR{idProduct}=="4650", TAG+="uaccess"',
+            rules, [
+                'SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", '
+                f'ATTR{{idVendor}}=="0e41", ATTR{{idProduct}}=="{product}", TAG+="uaccess"'
+                for product in ("4650", "534d")
+            ],
         )
         self.assertIn("0e41", (SOURCE / "docs/linux-transport.md").read_text())
 

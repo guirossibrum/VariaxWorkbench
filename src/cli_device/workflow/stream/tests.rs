@@ -122,8 +122,10 @@ fn inventory() -> Vec<Bridge> {
         .into_iter()
         .enumerate()
         .map(|(index, path)| Bridge {
+            standalone_variax: false,
             id: path.into(),
             location: Some(Location {
+                standalone_variax: false,
                 path: path.into(),
                 address: 7 + index as u8,
             }),

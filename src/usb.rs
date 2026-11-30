@@ -1,6 +1,6 @@
-//! Direct, read-only Variax control through PODxt Live's second USB interface.
-//! Interface 0 (POD MIDI/audio) is never claimed or reset. Interface 1 is released
-//! and its prior kernel driver reattached after every bounded operation.
+//! Native Variax control through PODxt Live or the standalone USB Interface.
+//! For the PODxt Live relay, only interface 1 is claimed and its driver returns
+//! after every bounded operation.
 pub use crate::read_session::CurrentPreset;
 use crate::{
     hardware_gates::{self, Gate},
@@ -850,6 +850,83 @@ pub fn read_current(cancel: &AtomicBool) -> Result<CurrentPreset, String> {
             }
         })
     })
+}
+
+/// Open the standalone bridge at the observed attachment under the existing
+/// discovery and identity gates. A bridge on USB can have an empty VDI port.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn open_variax_interface<'rig>(
+    rig: &'rig DeviceLock,
+    (path, address): (&str, u8),
+    registry_id: Option<u64>,
+    stopping: impl Fn() -> bool,
+) -> Result<UsbInterfaceLink<&'rig DeviceLock>, String> {
+    if cfg!(test) {
+        return Err("test builds do not open a USB device".into());
+    }
+    hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
+        hardware_gates::run_if_unlocked(Gate::IdentityRequest, || {
+            line6_devices::transport::usb::variax_interface::open(
+                rig,
+                path,
+                address,
+                registry_id,
+                || {
+                    if stopping() {
+                        Err("Variax USB connection cancelled.".into())
+                    } else {
+                        Ok(())
+                    }
+                },
+            )
+        })
+    })
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn check_variax_interface<'rig>(
+    rig: &'rig DeviceLock,
+    location: (&str, u8),
+    registry_id: Option<u64>,
+    stopping: impl Fn() -> bool,
+) -> Result<UsbInterfaceLink<&'rig DeviceLock>, String> {
+    let mut link = open_variax_interface(rig, location, registry_id, &stopping)?;
+    let ready = link.variax_interface_guitar_present().and_then(|present| {
+        if stopping() {
+            Err("Variax USB connection cancelled.".into())
+        } else if !present {
+            Err("No guitar is attached to the Variax USB Interface.".into())
+        } else {
+            Ok(())
+        }
+    });
+    if let Err(error) = ready {
+        return Err(match link.finish() {
+            Ok(()) => error,
+            Err(cleanup) => format!("{error} Cleanup: {cleanup}"),
+        });
+    }
+    Ok(link)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn identify_variax_interface_on(
+    link: &mut impl line6_devices::session::Link,
+    stopping: &dyn Fn() -> bool,
+) -> Result<Option<line6_devices::family::variax::Identified>, String> {
+    use line6_devices::gate::{GatePolicy, Operation};
+    use line6_devices::session::{Quiet, Session};
+
+    struct IdentityOnly;
+    impl GatePolicy for IdentityOnly {
+        fn allows(&self, operation: Operation) -> bool {
+            operation == Operation::VariaxIdentity
+                && !hardware_gates::is_locked(Gate::IdentityRequest)
+        }
+    }
+    let mut log = Quiet;
+    let mut session = Session::new(link, &IdentityOnly, &mut log);
+    line6_devices::family::variax::identify_if_present_cancellable(&mut session, None, stopping)
 }
 
 #[cfg(test)]

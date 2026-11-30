@@ -119,9 +119,7 @@ pub(super) fn capability_coverage(profile: ProductProfile, op: Operation) -> Cov
         }
         OpenMidi if profile == ProductProfile::PodxtLive => return workbench(W::DeviceStatus),
         OpenMidi if profile == ProductProfile::Variax600 => {
-            return Coverage::CatalogueOnly(
-                "The guitar uses its own bridged USB route in device status.",
-            );
+            return workbench(W::DeviceStatus);
         }
         BindDriver if profile == ProductProfile::Variax600 => return workbench(W::DeviceCheck),
         BindDriver if profile == ProductProfile::PodxtLive => {

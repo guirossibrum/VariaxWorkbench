@@ -109,6 +109,15 @@ impl Backend for Native {
     }
 
     fn attachment_present(&self, location: &Location) -> Result<bool, String> {
+        if location.standalone_variax {
+            let candidates = line6_devices::transport::usb::variax_interface::attachments()?;
+            return Ok(candidates.iter().any(|found| {
+                found.path == location.path
+                    && found.address == location.address
+                    && found.registry_id == location.registry_id()
+            }));
+        }
+
         #[cfg(target_os = "linux")]
         {
             crate::device_probe::LinuxSysfs::new()
@@ -163,6 +172,14 @@ impl Backend for Native {
         };
         use line6_devices::transport::usb::{VariaxDriverBinding, variax_driver_binding};
 
+        if location.standalone_variax {
+            return self.with_link(lease, location, ProductProfile::Variax600, trace, |link| {
+                super::workflow::verify_on(link, ProductProfile::Variax600, &|| self.stopping())
+                    .map(|identity| {
+                        Evidence::from_identity(&identity, line6_devices::family::Family::Variax)
+                    })
+            });
+        }
         let rig = &lease.rig;
         let (path, address) = (location.path.as_str(), location.address);
         if self.stopping() {
@@ -284,6 +301,20 @@ impl Native {
             return Err(Failure::cancelled());
         }
 
+        if location.standalone_variax {
+            if profile != ProductProfile::Variax600 {
+                return Err(Failure::refused("This action requires a PODxt Live."));
+            }
+            let link = crate::usb::check_variax_interface(
+                rig,
+                (&location.path, location.address),
+                location.registry_id(),
+                &stopping,
+            )
+            .map_err(|error| open_failure(error, stopping()))?;
+            return checked_link(link, trace, read, |mut link| link.finish());
+        }
+
         #[cfg(target_os = "linux")]
         {
             use line6_devices::transport::{
@@ -391,7 +422,7 @@ pub(super) fn mac_inventory() -> Result<Vec<super::Bridge>, String> {
         macos_inventory::{assess_candidate, connection_candidate, inventory},
     };
     let records = inventory()?;
-    Ok(records
+    let mut bridges: Vec<_> = records
         .iter()
         .enumerate()
         .map(|(index, record)| {
@@ -403,11 +434,13 @@ pub(super) fn mac_inventory() -> Result<Vec<super::Bridge>, String> {
             let location = connection_candidate(&records, index)
                 .ok()
                 .map(|attachment| Location {
+                    standalone_variax: false,
                     path: attachment.path,
                     address: attachment.address,
                     registry_id: record.registry_id,
                 });
             super::Bridge {
+                standalone_variax: false,
                 id: record
                     .route()
                     .map_or_else(|| format!("registry-{}", record.registry_id), str::to_owned),
@@ -422,5 +455,23 @@ pub(super) fn mac_inventory() -> Result<Vec<super::Bridge>, String> {
                 detail,
             }
         })
-        .collect())
+        .collect();
+    for attachment in line6_devices::transport::usb::variax_interface::attachments()? {
+        let Some(registry_id) = attachment.registry_id else {
+            continue;
+        };
+        bridges.push(super::Bridge {
+            standalone_variax: true,
+            id: attachment.path.clone(),
+            location: Some(Location {
+                standalone_variax: true,
+                path: attachment.path,
+                address: attachment.address,
+                registry_id,
+            }),
+            passive_usb_details: String::new(),
+            detail: None,
+        });
+    }
+    Ok(bridges)
 }

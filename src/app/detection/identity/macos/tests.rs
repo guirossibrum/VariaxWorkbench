@@ -590,6 +590,7 @@ fn initial_variax_wire_and_publication_share_one_child_without_changing_traffic(
             path: "private-location".into(),
             address: Some(7),
             generation: 1,
+            standalone_variax: false,
             registry_id: Some(42),
         },
     };

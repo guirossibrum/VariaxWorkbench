@@ -108,7 +108,14 @@ fn backup_full_variax(
     }
     let rig = DeviceLock::acquire().map_err(|error| error.to_string())?;
     let mut folder = begin_full_variax_capture(root)?;
-    let mut link = match crate::usb::open_variax_bridge_borrowed(&rig, attachment) {
+    let direct = line6_devices::transport::usb::variax_interface::attachments()?
+        .into_iter()
+        .find(|found| found.path == attachment.0 && found.address == attachment.1);
+    let mut link = match if direct.is_some() {
+        crate::usb::check_variax_interface(&rig, attachment, None, stopping)
+    } else {
+        crate::usb::open_variax_bridge_borrowed(&rig, attachment)
+    } {
         Ok(link) => link,
         Err(error) => {
             folder.line(format!("STOPPED: {error}"));
@@ -118,6 +125,7 @@ fn backup_full_variax(
     let read = read_full_variax_on(&mut link, &mut folder, stopping, progress);
     let cleanup = link.finish();
     folder.line(match &cleanup {
+        Ok(()) if direct.is_some() => "Variax USB Interface released".to_owned(),
         Ok(()) => "interface 1 released and given back to the kernel driver".to_owned(),
         Err(error) => format!("CLEANUP FAILED: {error}"),
     });
@@ -398,6 +406,42 @@ fn backup_variax(
     progress: impl FnMut(&str),
 ) -> Result<BackupResult, String> {
     use line6_devices::transport::usb::{UsbInterfaceLink, VARIAX_VIA_PODXT_LIVE};
+
+    #[cfg(target_os = "linux")]
+    let podxt_present = {
+        use crate::device_probe::{LinuxSysfs, OsMetadataSource, PODXT_LIVE_USB};
+        LinuxSysfs::new()
+            .usb_devices()
+            .map_err(|error| error.to_string())?
+            .iter()
+            .any(|device| (device.vendor_id, device.product_id) == PODXT_LIVE_USB)
+    };
+    #[cfg(target_os = "macos")]
+    let podxt_present = !line6_devices::transport::usb::macos_inventory::inventory()?.is_empty();
+    if !podxt_present {
+        use line6_devices::transport::usb::variax_interface::attachments;
+        let candidates = attachments()?;
+        if let [direct] = candidates.as_slice() {
+            return backup_variax_with(
+                root,
+                |folder| {
+                    let link = crate::usb::check_variax_interface(
+                        rig,
+                        (&direct.path, direct.address),
+                        direct.registry_id,
+                        || false,
+                    )?;
+                    folder.line("Variax USB Interface 0 alternate 1 claimed".to_owned());
+                    Ok((link, Some(direct.path.clone())))
+                },
+                UsbInterfaceLink::finish,
+                progress,
+            );
+        }
+        if !candidates.is_empty() {
+            return Err("Several Variax USB Interfaces are available. Select a unit in the CLI or connect one.".into());
+        }
+    }
 
     #[cfg(target_os = "linux")]
     let open = || {

@@ -1,5 +1,13 @@
 # Linux Variax interface split
 
+The standalone Variax USB Interface (0e41:534d) can carry Variax 300/600
+control on Linux and macOS. It uses interface 0, alternate 1, with interrupt
+OUT 0x01 and IN 0x82. The Linux userspace adapter checks the interface profile
+and returns an existing `snd-usb-variax` binding after use. Guitar presence
+comes from the interface's physical sense register and identity comes from
+the guitar. This route is untested on hardware.
+
+
 This is an offline reading of the modules installed with kernel
 `7.2.15-1-omarchy`, and of `sound/usb/line6/variax.c` from Linux tag
 `v7.2.15` commit `497791a0a96b866d90add64041c47acdff49cae6`. SHA-256 of

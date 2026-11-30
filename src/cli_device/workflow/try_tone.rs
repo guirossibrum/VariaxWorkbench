@@ -21,7 +21,7 @@ pub(in crate::cli_device) fn run<B: Backend>(
     let candidates = list(&bridges).units;
     let index = select_units(Some(DeviceFamily::PodXt), unit, &candidates)
         .map_err(|error| (Disposition::Blocked, error))?[0];
-    let bridge = &bridges[index / 2];
+    let bridge = crate::cli_device::bridge_for(&bridges, index);
     let location = bridge.location.as_ref().ok_or_else(|| {
         (
             Disposition::Blocked,

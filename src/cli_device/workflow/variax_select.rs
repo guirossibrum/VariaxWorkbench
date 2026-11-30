@@ -65,7 +65,7 @@ pub(super) fn select_on<B: Backend>(
     let mut candidates = list(&bridges).units;
     let index = select(request, &candidates)?[0];
     let mut row = candidates.swap_remove(index);
-    let bridge = &bridges[index / 2];
+    let bridge = crate::cli_device::bridge_for(&bridges, index);
     let result = trace.observe_device(|| {
         let location = bridge.location.as_ref().ok_or_else(|| {
             Failure::refused(
@@ -77,21 +77,23 @@ pub(super) fn select_on<B: Backend>(
         })?;
         let lease = backend.begin()?;
         let stopping = || backend.stopping();
-        let bridge_trace = trace.child(Endpoint::Podxt);
-        let identity = bridge_trace.observe_device(|| {
-            backend.with_link(
-                &lease,
-                location,
-                ProductProfile::PodxtLive,
-                &bridge_trace,
-                |link| verify_on(link, ProductProfile::PodxtLive, &stopping),
-            )
-        })?;
-        if let Some(notice) = FirmwareNotice::podxt(&identity) {
-            return Err(Failure {
-                state: State::Unverified,
-                detail: format!("Bridge identity is unverified. {}", notice.message()),
-            });
+        if !location.standalone_variax {
+            let bridge_trace = trace.child(Endpoint::Podxt);
+            let identity = bridge_trace.observe_device(|| {
+                backend.with_link(
+                    &lease,
+                    location,
+                    ProductProfile::PodxtLive,
+                    &bridge_trace,
+                    |link| verify_on(link, ProductProfile::PodxtLive, &stopping),
+                )
+            })?;
+            if let Some(notice) = FirmwareNotice::podxt(&identity) {
+                return Err(Failure {
+                    state: State::Unverified,
+                    detail: format!("Bridge identity is unverified. {}", notice.message()),
+                });
+            }
         }
         backend.with_link(&lease, location, ProductProfile::Variax600, trace, |link| {
             let mut log = Quiet;

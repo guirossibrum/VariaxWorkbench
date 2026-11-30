@@ -652,6 +652,9 @@ impl Request for ReadBridge {
 /// Toggle the PODxt Live's Variax messages on interface 1, under the Variax
 /// read gate. The caller must attempt release after enabling.
 pub fn set_bridge_for_read<L: Link>(session: &mut Session<L>, enabled: bool) -> Result<(), String> {
+    if session.link.route_class().is_variax_usb_interface() {
+        return Ok(());
+    }
     trace_bridge(session, enabled, ReadBridge(enabled))
 }
 
@@ -682,6 +685,9 @@ fn with_bridged_read_session_reporting_cleanup<L: Link, T>(
     body: impl FnOnce(&mut Session<L>) -> Result<T, String>,
     cleanup_failed: impl Fn(),
 ) -> Result<T, String> {
+    if session.link.route_class().is_variax_usb_interface() {
+        return in_session_reporting_cleanup(session, body, cleanup_failed);
+    }
     let result = set_bridge_for_read(session, true).and_then(|()| {
         if !bridge_settle.is_zero() {
             session.link.pause(bridge_settle);
@@ -722,6 +728,9 @@ fn with_library_bridge<L: Link, T>(
     session: &mut Session<L>,
     body: impl FnOnce(&mut Session<L>) -> Result<T, String>,
 ) -> (Result<T, String>, Option<String>) {
+    if session.link.route_class().is_variax_usb_interface() {
+        return (body(session), None);
+    }
     let result = trace_bridge(session, true, LibraryBridge(true)).and_then(|()| body(session));
     // A failed enable can still have reached the bridge.
     let release_error = trace_bridge(session, false, LibraryBridge(false))
@@ -1484,6 +1493,42 @@ pub(crate) mod tests {
     }
 
     use VariaxRequest::*;
+
+    #[test]
+    fn standalone_editor_session_sends_only_the_existing_guitar_messages() {
+        let mut reply = VARIAX_600;
+        reply[12..16].copy_from_slice(b"0310");
+        for route in [
+            crate::session::RouteClass::LinuxVariaxUsbInterface,
+            crate::session::RouteClass::MacVariaxUsbInterface,
+        ] {
+            let mut link = Fake::new(
+                Path::VariaxViaPodxt,
+                vec![
+                    (Identity, packets(&reply)),
+                    (SessionOn, Vec::new()),
+                    (SessionOff, Vec::new()),
+                ],
+            );
+            link.route = route;
+            let mut log = Quiet;
+            let mut session = Session::new(link, &AllowAll, &mut log);
+            with_editor_connection(
+                &mut session,
+                || false,
+                || panic!("cleanup"),
+                |_| panic!("identity"),
+                |_| Ok(()),
+            )
+            .unwrap();
+            session.link.assert_finished();
+            assert_eq!(
+                session.link.writes,
+                [Identity.bytes(), SessionOn.bytes(), SessionOff.bytes()]
+            );
+            assert!(session.link.elapsed() < super::span_read::BRIDGE_SETTLE);
+        }
+    }
 
     #[test]
     fn complete_first_reply_needs_one_request() {

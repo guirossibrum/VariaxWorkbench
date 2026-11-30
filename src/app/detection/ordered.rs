@@ -1173,6 +1173,7 @@ mod tests {
                 path: "fake-1".into(),
                 address: Some(2),
                 generation,
+                standalone_variax: false,
                 registry_id: None,
             };
             assert!(!dispatch.ready(&key));
@@ -1275,6 +1276,7 @@ mod tests {
             path: "fake-1".into(),
             address: Some(2),
             generation: 3,
+            standalone_variax: false,
             registry_id: None,
         };
         let replacement = AttachmentKey {
@@ -1377,6 +1379,7 @@ mod shared_tests {
                 path: "fake-usb".into(),
                 address: Some(3),
                 generation: 1,
+                standalone_variax: false,
                 registry_id: Some(17),
             };
             let ingress = Arc::<super::super::PodxtSaveIngress>::default();
@@ -1448,6 +1451,7 @@ mod shared_tests {
                 path: "fake-8-2.1".into(),
                 address: Some(10),
                 generation: 17,
+                standalone_variax: false,
                 registry_id: None,
             };
             let replacement = AttachmentKey {
@@ -1585,6 +1589,7 @@ mod admission_observation_tests {
             path: "private-alsa-node".into(),
             address: Some(42),
             generation: 1,
+            standalone_variax: false,
             registry_id: None,
         };
         assert!(

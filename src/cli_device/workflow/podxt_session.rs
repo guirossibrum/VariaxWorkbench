@@ -62,7 +62,7 @@ pub(in crate::cli_device) fn send<B: Backend>(
             let bridges = discover(trace, inventory)?;
             let candidates = list(&bridges).units;
             let index = select_units(Some(DeviceFamily::PodXt), unit, &candidates)?[0];
-            let bridge = &bridges[index / 2];
+            let bridge = crate::cli_device::bridge_for(&bridges, index);
             let result = trace.observe_device(|| {
                 let attachment = bridge.location.as_ref().ok_or_else(|| {
                     Failure::refused(

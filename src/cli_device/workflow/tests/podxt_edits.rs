@@ -301,8 +301,10 @@ fn explicit_unit_selects_only_the_intended_podxt_attachment() {
     let inventory = || {
         let mut bridges = fixture();
         bridges.push(Bridge {
+            standalone_variax: false,
             id: "8-3".into(),
             location: Some(Location {
+                standalone_variax: false,
                 path: "8-3".into(),
                 address: 8,
             }),

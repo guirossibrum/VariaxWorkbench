@@ -69,7 +69,7 @@ pub(super) struct Evidence {
 }
 
 impl Evidence {
-    fn from_identity(identity: &Identity, family: Family) -> Self {
+    pub(super) fn from_identity(identity: &Identity, family: Family) -> Self {
         let notice = match family {
             Family::Podxt => FirmwareNotice::podxt(identity),
             Family::Variax => FirmwareNotice::variax(identity),
@@ -206,7 +206,7 @@ impl GatePolicy for IdentityOnly {
     }
 }
 
-fn verify_on(
+pub(super) fn verify_on(
     link: &mut dyn Link,
     profile: ProductProfile,
     stopping: &dyn Fn() -> bool,
@@ -224,7 +224,9 @@ fn verify_in<L: Link>(
     let result = if profile == ProductProfile::PodxtLive {
         verify_podxt(session, stopping)
     } else {
-        let delay = cfg!(target_os = "macos").then_some(std::time::Duration::from_secs(2));
+        let delay = (cfg!(target_os = "macos")
+            && !session.link.route_class().is_variax_usb_interface())
+        .then_some(std::time::Duration::from_secs(2));
         variax::identify_if_present_cancellable(session, delay, stopping)
             .map(|answer| answer.map(|device| device.identity))
     };
@@ -272,14 +274,25 @@ fn select_units(
     let profiles = [ProductProfile::PodxtLive, ProductProfile::Variax600];
     let units: Vec<_> = candidates
         .iter()
-        .zip(profiles.into_iter().cycle())
-        .map(|(row, profile)| Unit {
+        .map(|row| Unit {
             id: &row.id,
-            profile,
+            profile: if row.family == "podxt" {
+                ProductProfile::PodxtLive
+            } else {
+                ProductProfile::Variax600
+            },
         })
         .collect();
 
-    if id.is_none() && family_filter.is_none() && units.len() > profiles.len() {
+    if id.is_none()
+        && family_filter.is_none()
+        && units
+            .iter()
+            .map(|unit| unit.id.split_once(':').map(|(_, path)| path))
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+            > 1
+    {
         return Err(
             "Several USB attachments match. Run 'device list' and specify --unit ID.".into(),
         );
@@ -448,7 +461,7 @@ pub(super) fn run<B: Backend>(
             .enumerate()
             .filter(|(index, _)| selected.contains(index))
         {
-            let bridge = &bridges[index / 2];
+            let bridge = super::bridge_for(&bridges, index);
             let is_pod = row.family == "podxt";
             let operation = backup_trace.clone().unwrap_or_else(|| {
                 trace.child(if is_pod {
@@ -480,7 +493,7 @@ pub(super) fn run<B: Backend>(
                 } else {
                     ProductProfile::Variax600
                 };
-                if !is_pod && !pod_verified {
+                if !is_pod && !pod_verified && !location.standalone_variax {
                     let pod_trace = operation.child(Endpoint::Podxt);
                     let parent = pod_trace.observe_device(|| {
                         backend.with_link(

@@ -22,10 +22,19 @@ pub(crate) mod linux {
     }
 
     pub fn check(root: &Path, port: &str, address: u8) -> Result<Binding, String> {
-        let number = |part: &str| part.parse::<u8>().is_ok_and(|n| n != 0);
+        check_interface(root, port, address, 1)
+    }
+
+    pub(crate) fn check_interface(
+        root: &Path,
+        port: &str,
+        address: u8,
+        number: u8,
+    ) -> Result<Binding, String> {
+        let port_number = |part: &str| part.parse::<u8>().is_ok_and(|n| n != 0);
         if !port
             .split_once('-')
-            .is_some_and(|(bus, ports)| number(bus) && ports.split('.').all(number))
+            .is_some_and(|(bus, ports)| port_number(bus) && ports.split('.').all(port_number))
         {
             return Err("No Linux USB port path for the PODxt Live.".into());
         }
@@ -50,7 +59,7 @@ pub(crate) mod linux {
         check_address()?;
         // PODxt Live uses configuration 1. Check the interface itself exists
         // before treating a missing driver link as an unbound interface.
-        let interface = devices.join(format!("{port}:1.1"));
+        let interface = devices.join(format!("{port}:1.{number}"));
         let binding = match fs::read_link(interface.join("driver")) {
             Ok(target) => {
                 let name = target
