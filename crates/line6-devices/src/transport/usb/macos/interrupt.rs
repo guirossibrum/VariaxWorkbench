@@ -257,5 +257,10 @@ mod transfer;
 #[cfg(target_os = "macos")]
 pub use native::PodxtInterruptLink;
 
+#[cfg(target_os = "macos")]
+mod variax;
+#[cfg(target_os = "macos")]
+pub(in crate::transport::usb) use variax::VariaxInput;
+
 #[cfg(test)]
 mod tests;

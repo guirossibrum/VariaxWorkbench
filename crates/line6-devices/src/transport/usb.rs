@@ -26,7 +26,12 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
 pub struct UsbInterfaceLink<Rig = Option<DeviceLock>> {
     spec: InterfaceSpec,
     route: RouteClass,
+    #[cfg(not(target_os = "macos"))]
     handle: rusb::DeviceHandle<rusb::GlobalContext>,
+    #[cfg(target_os = "macos")]
+    handle: std::sync::Arc<rusb::DeviceHandle<rusb::GlobalContext>>,
+    #[cfg(target_os = "macos")]
+    variax_input: Option<macos::interrupt::VariaxInput>,
     opened: Instant,
     detached: bool,
     claimed: bool,
@@ -163,13 +168,26 @@ impl<Rig> UsbInterfaceLink<Rig> {
         Ok(Self {
             spec,
             route: RouteClass::usb(spec.path),
+            #[cfg(not(target_os = "macos"))]
             handle,
+            #[cfg(target_os = "macos")]
+            handle: std::sync::Arc::new(handle),
+            #[cfg(target_os = "macos")]
+            variax_input: None,
             opened: Instant::now(),
             detached: false,
             claimed: false,
             finished: false,
             _rig: rig,
         })
+    }
+
+    #[cfg(target_os = "macos")]
+    fn prepare_variax_input(&mut self, rig: &DeviceLock) -> Result<(), String> {
+        if self.spec == VARIAX_VIA_PODXT_LIVE {
+            self.variax_input = Some(macos::interrupt::VariaxInput::new(&self.handle, rig)?);
+        }
+        Ok(())
     }
 
     fn prepare_checked(
@@ -282,6 +300,12 @@ impl<Rig> UsbInterfaceLink<Rig> {
 
     fn finish_checked(&mut self) -> Result<(), String> {
         self.finished = true;
+        #[cfg(target_os = "macos")]
+        if let Some(input) = self.variax_input.take() {
+            // If cancellation fails to retire the transfer, the adapter retains
+            // the handle and rig lock. Releasing the interface is unsafe then.
+            input.finish()?;
+        }
         let interface = self.spec.interface;
         let mut errors = Vec::new();
         let verify_driver = self.claimed || self.detached;
@@ -584,10 +608,16 @@ impl<Rig> Link for UsbInterfaceLink<Rig> {
     fn write_live_program(&mut self, bytes: &[u8]) -> Result<(), String> {
         // Synchronous interrupt writes wait for USB completion. Workbench
         // adds no host-side sleep between chunks of a live program.
+        #[cfg(target_os = "macos")]
+        self.arm_variax_input()?;
         self.write_usb_packets_using(native_paced(self.spec), bytes)
     }
 
     fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
+        #[cfg(target_os = "macos")]
+        if let Some(input) = &mut self.variax_input {
+            return input.read(wait);
+        }
         read_packet(self.spec, wait, |endpoint, packet, timeout| {
             self.handle.read_interrupt(endpoint, packet, timeout)
         })
@@ -604,7 +634,17 @@ impl<Rig> Link for UsbInterfaceLink<Rig> {
 
 impl<Rig> UsbInterfaceLink<Rig> {
     fn write_usb_packets(&mut self, bytes: &[u8]) -> Result<(), String> {
+        #[cfg(target_os = "macos")]
+        self.arm_variax_input()?;
         self.write_usb_packets_using(self.spec, bytes)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn arm_variax_input(&mut self) -> Result<(), String> {
+        if let Some(input) = &mut self.variax_input {
+            input.arm()?;
+        }
+        Ok(())
     }
 
     fn write_usb_packets_using(&self, spec: InterfaceSpec, bytes: &[u8]) -> Result<(), String> {

@@ -1081,10 +1081,17 @@ mod editor_library {
 
     #[test]
     fn connection_refresh_reselects_then_plays_the_working_buffer_twice_when_admitted() {
+        use crate::identity::{REQUEST, tests::VARIAX_600};
+
+        let mut identity = VARIAX_600;
+        identity[12..16].copy_from_slice(b"0310");
         let bytes = packed("Edited");
         let working = Program::new("Edited", &bytes).unwrap();
         for fail_post_task in [false, true] {
-            let mut script = start(false);
+            // Successful preflight after reopening the Mac relay. The fake
+            // checks that the two identity packets require only one request.
+            let mut script = vec![(REQUEST.into(), packets(&identity))];
+            script.extend(start(false));
             let mut metadata = [0; 96];
             metadata[..6].copy_from_slice(b"Edited");
             script.push((FIRST_BLOCK.to_vec(), packets(&encode_reply(&metadata))));
@@ -1110,6 +1117,10 @@ mod editor_library {
                 fake.fail_at = vec![post_task];
             }
             let mut session = Session::new(fake, &AllowAll, &mut quiet);
+            let verified =
+                crate::family::variax::backup::identify_for_refresh(&mut session, &|| false)
+                    .unwrap();
+            assert_eq!(verified.requests, 1);
             let (result, cleanup_failed) = download_on_connect(
                 &mut session,
                 Some(|metadata: crate::family::variax::PresetMetadata| {
