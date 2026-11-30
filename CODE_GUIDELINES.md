@@ -83,13 +83,13 @@ Decided and in progress:
    opened, through a temporary file and rename. Save never writes into
    backups, logs, captures, vendor archives or firmware. Report partial
    captures as partial.
-10. **Vendor material is never published raw.** Decompiled code, disassembly,
-    installers, firmware, captures and user data stay local and ignored. What
-    the app needs to run (UI art, model data) is repackaged, with source
+10. **Only what the app uses is committed.** Artwork and model data the app
+    needs to run are in the repository, converted where needed, with source
     product, version and path recorded in a `SOURCES.md`
     ([UI art](assets/ui/SOURCES.md), [Variax models](assets/variax-models/SOURCES.md)).
-    Firmware installation is out of scope. See
-    [How the original apps were studied](#how-the-original-apps-were-studied).
+    Decompiled code, disassembly, installers, firmware, captures and user
+    data stay local and ignored. Firmware installation is out of scope. See
+    [What goes into the repository](#what-goes-into-the-repository-and-what-stays-out).
 
 ## How the original apps were studied
 
@@ -118,15 +118,33 @@ behaviour, a comment or the issue names the original class or method and
 describes the behaviour in your own words. Nothing is copied or translated
 line by line, and no copy protection or licence check is bypassed.
 
-### Reverse-engineered material stays out of the repository
+### What goes into the repository and what stays out
 
-The public repository never accepts reverse-engineered or vendor material:
-decompiled source, disassembly, Ghidra projects or exports, extracted
-installer files, firmware images, USB or MIDI captures, original artwork as
-extracted, or user data. A pull request that adds any of it is closed, and
+**In the repository: what the app needs to build and run.** The artwork,
+model data and reference tables the app uses are committed, so anyone can
+build the full app from GitHub. They are taken from the original apps, kept
+only where the app uses them, converted where needed, and each one is
+recorded with its source product, version, archive path and SHA-256 in a
+`SOURCES.md`:
+
+| Folder | Contents | Sources |
+| --- | --- | --- |
+| `assets/ui/` | UI artwork: amp and effect images, guitar bodies and pickups, fretboard, product icons, help images | [`assets/ui/SOURCES.md`](assets/ui/SOURCES.md) |
+| `assets/variax-models/` | Variax body, pickup and special-model data, converted to the app's own format | [`assets/variax-models/SOURCES.md`](assets/variax-models/SOURCES.md) |
+| `assets/model-ui.json` | Model names and layout data for the editors | |
+
+To add artwork or model data, add only the files the app uses, in the folder
+above, with a `SOURCES.md` line for each, in the same pull request as the
+code that uses them.
+
+**Out of the repository: the material used to study the originals.**
+Decompiled source, disassembly, Ghidra projects or exports, installers and
+complete extractions, firmware images, USB or MIDI captures, and user data
+are never committed or attached to issues. This also covers bulk image dumps
+that the app doesn't use. A pull request that adds any of it is closed, and
 the material is removed from the branch.
 
-If you study the originals yourself, keep everything in folders that
+If you study the originals yourself, keep that material in folders that
 `.gitignore` already excludes:
 
 | Folder | For |
@@ -134,14 +152,12 @@ If you study the originals yourself, keep everything in folders that
 | `analysis/` | Decompiled code, extracted installers, firmware, captures, reports |
 | `vendor/` | Original packages and downloads |
 | `.tools/` | Local tools such as Ghidra and decompilers |
-| `assets/original-ui/` | Original artwork as extracted, before repackaging |
+| `assets/original-ui/` | Your local working copy of extracted artwork, before choosing what the app uses |
 | `backups/` | Local backups, logs and test evidence |
 
 If you need another local folder, add it to `.gitignore` first, in its own
 commit, before anything goes into it. Run `git status` before every commit
-and check that none of this material is staged. What the app needs to run
-(UI art, model data) is converted to the app's own format and recorded in a
-`SOURCES.md` (rule 10).
+and check that none of this material is staged.
 
 ## Where new code goes
 
