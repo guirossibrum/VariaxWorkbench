@@ -514,8 +514,17 @@ impl Bridge {
         self.pod.is_some() && !self.pending() && !self.suspended
     }
 
-    fn can_retry_guitar(&self) -> bool {
+    fn can_queue_guitar_retry(&self, mac: bool) -> bool {
         self.can_refresh()
+            || (mac
+                && self.pod.is_some()
+                && !self.suspended
+                && self.queued.is_none()
+                && self.running == Some(JobKind::PollLinuxGuitar))
+    }
+
+    fn can_retry_guitar(&self, mac: bool) -> bool {
+        self.can_queue_guitar_retry(mac)
             && (self.guitar_verification_uncertain
                 || self.driver_unbound
                 || !matches!(self.guitar, Some((_, GuitarIdentity::Verified(_)))))
@@ -659,6 +668,16 @@ impl Bridge {
                                 "Guitar identity reply incomplete; checking again.".into();
                         }
                     }
+                    Guitar::Silent
+                        if mac
+                            && (kind == JobKind::PollLinuxGuitar
+                                || self.last_notice == Some(Notice::Disconnected)) =>
+                    {
+                        self.guitar = None;
+                        self.guitar_verification_uncertain = false;
+                        self.last_notice = Some(Notice::Disconnected);
+                        self.status = "Guitar disconnected".into();
+                    }
                     Guitar::Silent => {
                         if self.guitar.is_some() {
                             self.mark_guitar_uncertain();
@@ -713,6 +732,7 @@ impl Bridge {
                         self.status = match other {
                             Guitar::Unavailable(reason) | Guitar::DriverUnbound(reason) => reason,
                             Guitar::CleanupFailed => {
+                                self.queued = None;
                                 self.suspended = true;
                                 if mac {
                                     let interface = u8::from(
@@ -1650,10 +1670,10 @@ impl DetectionService {
         {
             return false;
         }
-        let Some(bridge) = self
-            .bridge_mut(key)
-            .filter(|bridge| bridge.can_refresh() && bridge.driver_unbound == reattach)
-        else {
+        let Some(bridge) = self.bridge_mut(key).filter(|bridge| {
+            bridge.can_queue_guitar_retry(key.registry_id.is_some())
+                && bridge.driver_unbound == reattach
+        }) else {
             return false;
         };
         bridge.linux_guitar_watch.invalidate();
@@ -2409,29 +2429,28 @@ impl DetectionService {
                             outcome
                         })
                     });
-                if matches!(
-                    &outcome,
-                    Outcome::Finished {
-                        guitar: Guitar::Silent | Guitar::Incomplete,
-                        ..
-                    }
-                ) && !cancelled()
+                if !cancelled()
+                    && let Outcome::Finished { guitar, .. } = &outcome
                 {
-                    companion.withhold_guitar_verification();
-                } else if matches!(
-                    &outcome,
-                    Outcome::Finished {
-                        guitar: Guitar::Unverified(_)
-                            | Guitar::Unavailable(_)
-                            | Guitar::CleanupFailed
-                            | Guitar::DriverUnbound(_),
-                        ..
+                    match guitar {
+                        Guitar::Silent
+                            if trace_job.attachment.registry_id.is_some()
+                                && kind == JobKind::PollLinuxGuitar =>
+                        {
+                            companion.retire_guitar_after_identity();
+                        }
+                        Guitar::Silent | Guitar::Incomplete => {
+                            companion.withhold_guitar_verification();
+                        }
+                        Guitar::Unverified(_)
+                        | Guitar::Unavailable(_)
+                        | Guitar::CleanupFailed
+                        | Guitar::DriverUnbound(_) => {
+                            // Revoke queued work on the old key before publication.
+                            companion.retire_guitar_after_identity();
+                        }
+                        Guitar::Verified(_) => {}
                     }
-                ) && !cancelled()
-                {
-                    // Stop queued work for an old key before the inventory
-                    // frame publishes the observed loss or change.
-                    companion.retire_guitar_after_identity();
                 }
                 Completed {
                     cleanup_failed: kind != JobKind::PollLinuxBinding
@@ -2762,7 +2781,7 @@ impl DetectionService {
                                 ),
                                 bridge.firmware_warning,
                                 bridge.pod_warning,
-                                bridge.can_retry_guitar(),
+                                bridge.can_retry_guitar(mac),
                             )
                         }
                     }
