@@ -2,7 +2,7 @@ use super::diagnostics::{
     self, Command, Decision, Dialog, Disposition, EditorAction, Operation, WidgetInput,
 };
 use super::{FamilyTab, VariaxEditor, egui, live_attachment::Attachment};
-use line6_devices::family::variax::Preset;
+use line6_devices::{family::variax::Preset, session::RouteClass};
 use std::{
     path::PathBuf,
     sync::{
@@ -14,12 +14,12 @@ use std::{
     time::Duration,
 };
 use variax_workbench::ui::interaction::button_input;
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 use variax_workbench::variax_device_sync::TaskPlayback;
 pub(super) use variax_workbench::variax_device_sync::{Action, Report};
 use variax_workbench::variax_device_sync::{BankTarget, Batch, Target, bank_name_store_refusal};
-#[cfg(not(any(test, target_os = "linux")))]
-struct TaskPlayback;
+#[cfg(not(any(test, target_os = "linux", target_os = "macos")))]
+pub(super) struct TaskPlayback;
 
 type Position = (usize, usize);
 
@@ -132,19 +132,106 @@ impl Drop for DeviceSync {
     }
 }
 
-#[cfg(any(not(target_os = "linux"), test))]
-fn execute(
-    _: Action,
-    _: &Attachment,
-    _: (Option<&std::path::Path>, Option<&std::path::Path>),
-    _: Batch<'_>,
-    _: Option<&TaskPlayback>,
-    _: &AtomicBool,
-    _: &mpsc::Sender<String>,
+enum LibrarySyncRoute {
+    Scoped,
+    Held,
+}
+
+fn library_sync(attachment: &Attachment) -> Option<LibrarySyncRoute> {
+    match attachment.route_class() {
+        RouteClass::LinuxVariaxViaPodxtUsb => Some(LibrarySyncRoute::Scoped),
+        RouteClass::MacVariaxViaPodxtUsb => Some(LibrarySyncRoute::Held),
+        _ => None,
+    }
+}
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+fn sync_held(
+    action: Action,
+    attachment: &Attachment,
+    paths: (Option<&std::path::Path>, Option<&std::path::Path>),
+    batch: Batch<'_>,
+    playback: Option<TaskPlayback>,
+    cancel: &Arc<AtomicBool>,
+    status: mpsc::Sender<String>,
 ) -> Report {
-    Report {
-        error: Some("Variax library device actions are unavailable in this build.".into()),
-        ..Default::default()
+    use variax_workbench::variax_device_sync::{prepare_editor_stores, sync_connected};
+
+    let result = (|| {
+        let stores = prepare_editor_stores(action, paths, &batch, || {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("Variax library operation cancelled.".into());
+            }
+            Ok(())
+        })?;
+        action.check_gates()?;
+        let held = attachment
+            .held
+            .as_deref()
+            .ok_or(super::held::RECONNECTING)?;
+        let models = batch.models.to_vec();
+        let banks = batch.banks.to_vec();
+        held.exchange(
+            action,
+            cancel,
+            attachment.command_trace.clone(),
+            move |session, stopping| {
+                Ok(sync_connected(
+                    session,
+                    Batch {
+                        models: &models,
+                        banks: &banks,
+                        stores: stores.as_deref(),
+                    },
+                    playback.as_ref(),
+                    stopping,
+                    |message| {
+                        let _ = status.send(message);
+                    },
+                ))
+            },
+        )
+    })();
+    match result {
+        Ok(report) => report,
+        Err(error) => Report {
+            error: Some(error),
+            ..Default::default()
+        },
+    }
+}
+
+pub(super) fn execute(
+    action: Action,
+    attachment: &Attachment,
+    paths: (Option<&std::path::Path>, Option<&std::path::Path>),
+    batch: Batch<'_>,
+    playback: Option<TaskPlayback>,
+    cancel: &Arc<AtomicBool>,
+    status: mpsc::Sender<String>,
+) -> Report {
+    match library_sync(attachment) {
+        #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+        Some(LibrarySyncRoute::Held) => {
+            sync_held(action, attachment, paths, batch, playback, cancel, status)
+        }
+        #[cfg(all(target_os = "linux", not(test)))]
+        Some(LibrarySyncRoute::Scoped) => super::procedure_device::sync(
+            action,
+            attachment,
+            paths,
+            batch,
+            playback.as_ref(),
+            cancel,
+            &status,
+        ),
+        _ => {
+            let _ = (action, paths, batch, playback, cancel, status);
+            Report {
+                error: Some("Variax library device actions are unavailable in this build.".into()),
+                ..Default::default()
+            }
+        }
     }
 }
 
@@ -189,10 +276,21 @@ impl VariaxEditor {
     }
 
     pub(super) fn sync_ready(&self, action: Action) -> bool {
-        cfg!(target_os = "linux")
-            && self.has_current_guitar_library()
+        self.has_current_guitar_library()
             && self.sync_permitted(action)
-            && self.device_sync.attachment.is_some()
+            && self
+                .device_sync
+                .attachment
+                .as_ref()
+                .is_some_and(|attachment| match library_sync(attachment) {
+                    Some(LibrarySyncRoute::Scoped) => true,
+                    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+                    Some(LibrarySyncRoute::Held) => self
+                        .follow
+                        .held(attachment)
+                        .is_some_and(|held| held.ready()),
+                    _ => false,
+                })
             && !self.device_sync.unsafe_store
             && !self.follow.disconnected()
             && !self.live_edit.busy()
@@ -534,8 +632,14 @@ impl VariaxEditor {
                 });
             }
         }
+        #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+        let attachment = Attachment {
+            held: self.follow.held(&attachment),
+            command_trace: Some(trace.clone()),
+            ..attachment
+        };
         let preferences = self.preferences_path.clone();
-        #[cfg(any(test, target_os = "linux"))]
+        #[cfg(any(test, target_os = "linux", target_os = "macos"))]
         let playback = if TaskPlayback::enabled() {
             let document = self
                 .document
@@ -559,7 +663,7 @@ impl VariaxEditor {
         } else {
             None
         };
-        #[cfg(not(any(test, target_os = "linux")))]
+        #[cfg(not(any(test, target_os = "linux", target_os = "macos")))]
         let playback: Option<TaskPlayback> = None;
         let imported_backup = self.device_sync.imported_backup.clone();
         let (send, status) = mpsc::channel();
@@ -588,9 +692,9 @@ impl VariaxEditor {
                         &attachment,
                         (preferences.as_deref(), imported_backup.as_deref()),
                         batch,
-                        playback.as_ref(),
+                        playback,
                         &stopping,
-                        &send,
+                        send,
                     )
                 })
             })
@@ -713,9 +817,6 @@ impl VariaxEditor {
         self.error = report.error;
     }
 }
-
-#[cfg(all(target_os = "linux", not(test)))]
-use super::procedure_device::sync as execute;
 
 #[cfg(test)]
 mod tests {

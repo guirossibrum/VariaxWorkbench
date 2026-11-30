@@ -69,7 +69,9 @@ Earlier captures from floating windows using test presets with device discovery 
   include a [model library](assets/variax-models/SOURCES.md) for rendering programs. The
   editor also uses it to offer standard pickup positions offline. Follow
   shows physical tone movement and updates the editor tone position when the
-  preset saves it. Clip and DSP overload have separate notices.
+  preset saves it. Clip and DSP overload have separate notices. Read unmodified
+  reloads saved models and bank names from a verified guitar library on Linux
+  and macOS.
 - **PODxt editor.** Verified connections open on the playing tone, with saved
   channels beside the stage. Verified edits are retained as per-channel session
   drafts. Channel switches play the saved tone. The paired Linux and macOS USB

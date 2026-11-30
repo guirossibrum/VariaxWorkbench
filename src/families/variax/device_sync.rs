@@ -3,7 +3,10 @@
 use crate::preset::PresetFile;
 use line6_devices::family::variax::Preset;
 
-#[cfg(any(test, all(feature = "usb", target_os = "linux")))]
+#[cfg(any(
+    test,
+    all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+))]
 pub(crate) const BACKUP_REQUIRED: &str = "Variax writes require a verified library backup.";
 
 const WRITE_TO_DEVICE_LOCKED: bool = true;
@@ -46,6 +49,7 @@ impl Action {
 
 pub use line6_devices::family::variax::bank_name_store_refusal;
 
+#[derive(Clone)]
 pub struct BankTarget {
     pub bank: u8,
     pub name: String,
@@ -59,6 +63,7 @@ pub struct Batch<'a> {
 
 type ModelUpdate = (usize, usize, PresetFile);
 
+#[derive(Clone)]
 pub struct Target {
     pub position: Preset,
     pub model: PresetFile,
@@ -81,11 +86,17 @@ pub fn model_from_metadata(
     PresetFile::from_metadata(&metadata, 0x0007_0004, 0x0310_0000)
 }
 
-#[cfg(any(test, all(feature = "usb", target_os = "linux")))]
+#[cfg(any(
+    test,
+    all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+))]
 mod procedure;
 
-#[cfg(any(test, all(feature = "usb", target_os = "linux")))]
+#[cfg(any(
+    test,
+    all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+))]
 pub use procedure::{
-    TaskPlayback, decode_model, prepare_candidates, prepare_stores, read_restore_images, sync_on,
-    sync_with_playback,
+    TaskPlayback, decode_model, prepare_candidates, prepare_editor_stores, prepare_stores,
+    read_restore_images, sync_connected, sync_on, sync_with_playback,
 };

@@ -3,7 +3,12 @@ use line6_devices::{
     gate::{GatePolicy, Operation},
     session::{Link, Path, Quiet, RouteClass},
 };
-use std::{collections::VecDeque, time::Duration};
+use std::{
+    collections::VecDeque,
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
 use variax_workbench::variax_live_buffer::{Previous, send_on};
 
 const HEADER: &[u8] = &[0xf0, 0, 1, 0x0c, 7, 0];
@@ -160,12 +165,12 @@ impl Wire {
 }
 
 impl Link for Wire {
-    fn route_class(&self) -> RouteClass {
-        self.route.unwrap_or(RouteClass::Unspecified)
-    }
-
     fn path(&self) -> Path {
         Path::VariaxViaPodxt
+    }
+
+    fn route_class(&self) -> RouteClass {
+        self.route.unwrap_or(RouteClass::Unspecified)
     }
 
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
@@ -618,6 +623,166 @@ fn read_unmodified_selects_and_reads_only_saved_metadata() {
         panic!("expected one model");
     };
     assert_eq!((*bank, *slot, model.name()), (2, 1, "Saved"));
+}
+
+impl Wire {
+    fn with_held<R>(&mut self, run: impl FnOnce(Arc<Held>) -> R) -> R {
+        self.route = Some(RouteClass::MacVariaxViaPodxtUsb);
+        let held = Arc::new(Held::default());
+        let stop = AtomicBool::new(false);
+        let stopped = || stop.load(Ordering::Acquire);
+        struct Stop<'a>(&'a AtomicBool);
+        impl Drop for Stop<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+
+        let result = thread::scope(|scope| {
+            scope.spawn(|| {
+                let mut log = Quiet;
+                let mut session = Session::new(self as &mut dyn Link, &LibraryOnly, &mut log);
+                held.serve(&mut session, &stopped, |_| {}).unwrap();
+            });
+            let _stop = Stop(&stop);
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while !held.ready() {
+                assert!(Instant::now() < deadline, "holder did not start");
+                thread::yield_now();
+            }
+            run(Arc::clone(&held))
+        });
+        assert!(self.expected.is_empty(), "missing requests");
+        assert!(self.inbox.is_empty(), "unconsumed reply bytes");
+        result
+    }
+}
+
+#[test]
+fn mac_library_route_reads_saved_metadata_and_refuses_both_closed_stores() {
+    use super::super::{
+        device_sync::{Action, execute},
+        refresh::tests::{verified_rig_with_registry_id, verified_tab_for},
+    };
+    use variax_workbench::variax_device_sync::{BankTarget, Batch};
+
+    let mut rig = verified_rig_with_registry_id(Some(984));
+    let mut attachment = Attachment::verified(&verified_tab_for(&mut rig)).unwrap();
+    assert_eq!(attachment.route_class(), RouteClass::MacVariaxViaPodxtUsb);
+    let mut wire = Wire::default();
+    let mut bank_reply = [0; 19];
+    bank_reply[0] = 0x6d;
+    bank_reply[1..11].copy_from_slice(b"Saved Bank");
+    for _ in 0..2 {
+        wire.wrapped(&[0x4c, 1]);
+        wire.send(&[0xc0, 69]);
+        wire.send(HEADER);
+        wire.send(&[0x6d]);
+        wire.reply(&[0xf7], &guitar(&bank_reply));
+        wire.send(&[0xc0, 68]);
+        wire.metadata(&image(0));
+        wire.wrapped(&[0x4c, 0]);
+    }
+    wire.with_held(|held| {
+        attachment.held = Some(held);
+        let capture = super::super::diagnostics::TestCapture::open();
+        let _capture_scope = capture.activate();
+        let trace = super::super::diagnostics::begin();
+        attachment.command_trace = Some(trace.clone());
+
+        let models = [target(1)];
+        let banks = [BankTarget {
+            bank: 2,
+            name: "Draft Bank".into(),
+        }];
+        let run = |action| {
+            let (status, notices) = mpsc::channel();
+            let report = execute(
+                action,
+                &attachment,
+                (None, None),
+                Batch {
+                    models: &models,
+                    banks: if action == Action::ReadUnmodified {
+                        &banks
+                    } else {
+                        &[]
+                    },
+                    stores: None,
+                },
+                None,
+                &Arc::new(AtomicBool::new(false)),
+                status,
+            );
+            (report, notices.try_iter().collect::<Vec<_>>())
+        };
+        for action in [Action::WriteSelected, Action::Sync] {
+            let (report, notices) = run(action);
+            assert_eq!(report.error.as_deref(), action.refusal());
+            assert!(report.error.is_some());
+            assert!(report.verified.is_empty() && notices.is_empty());
+        }
+        for _ in 0..2 {
+            let (report, notices) = run(Action::ReadUnmodified);
+            assert!(report.error.is_none(), "{:?}", report.error);
+            let [(bank, slot, model)] = report.verified.as_slice() else {
+                panic!("expected one preset");
+            };
+            assert_eq!((*bank, *slot, model.name()), (2, 1, NAME));
+            assert_eq!(report.bank_names, [(2, "Saved Bank".into())]);
+            assert_eq!(notices.len(), 2);
+        }
+        let (_, records) = capture.finish();
+        assert!(records.iter().any(|r| r["category"] == "transport"));
+    });
+}
+
+#[test]
+fn mac_held_library_writes_match_scoped_ack_only_bytes() {
+    use variax_workbench::variax_device_sync::{Batch, sync_connected};
+
+    for (count, final_reply, verified) in [(1, ACK, 1), (2, ACK, 2), (2, &[][..], 1)] {
+        let mut wire = Wire::default();
+        let targets = [target(0), target(1)];
+        let stores = [1, 2].map(image);
+        wire.wrapped(&[0x4c, 1]);
+        for (slot, candidate) in stores[..count].iter().enumerate() {
+            let reply = if slot + 1 == count { final_reply } else { ACK };
+            wire.store(14 - slot as u8, candidate, reply);
+        }
+        wire.wrapped(&[0x4c, 0]);
+        let report = wire.with_held(|held| {
+            // Exercise the procedure with a fake write policy. The real action
+            // switch is checked separately through the production dispatch.
+            held.exchange(
+                LibraryOnly,
+                &Arc::new(AtomicBool::new(false)),
+                None,
+                move |session, stopping| {
+                    Ok(sync_connected(
+                        session,
+                        Batch {
+                            models: &targets[..count],
+                            banks: &[],
+                            stores: Some(&stores[..count]),
+                        },
+                        None,
+                        stopping,
+                        |_| {},
+                    ))
+                },
+            )
+            .unwrap()
+        });
+        if final_reply.is_empty() {
+            assert!(report.store_unknown);
+            assert!(report.error.unwrap().contains("Slot state is unknown"));
+        } else {
+            assert!(report.error.is_none(), "{:?}", report.error);
+        }
+        assert_eq!(report.verified.len(), verified);
+        assert_eq!(wire.store_delays, vec![Duration::from_millis(100); count]);
+    }
 }
 
 /// Maps the normal editor's model to synthetic images so requests can be
