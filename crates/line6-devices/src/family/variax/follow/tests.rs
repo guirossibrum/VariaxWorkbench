@@ -490,3 +490,37 @@ fn follows_cc84_on_and_off_without_guessing_a_relay_subtype() {
     assert_eq!(session.link.writes, WRITES);
     session.link.assert_finished();
 }
+
+#[test]
+fn continuous_follow_checks_presence_in_band_and_releases_after_silence() {
+    let mut reply_with_input = identity().to_vec();
+    reply_with_input.extend([0xb0, 7, 64]);
+    let mut link = Fake::from_bytes(
+        Path::VariaxViaPodxt,
+        vec![
+            (IDENTITY.into(), packets(&identity())),
+            (BRIDGE_ON.into(), vec![]),
+            (SESSION_ON.into(), vec![]),
+            (IDENTITY.into(), vec![reply_with_input]),
+            (IDENTITY.into(), vec![]),
+            (SESSION_OFF.into(), vec![]),
+            (BRIDGE_OFF.into(), vec![]),
+        ],
+    );
+    let mut quiet = Quiet;
+    let mut session = Session::new(&mut link, &READS, &mut quiet);
+    let mut updates = Vec::new();
+    follow_on_link(
+        &mut session,
+        || false,
+        |update| updates.push(update),
+        || panic!("checked release failed"),
+        |miss| panic!("initial identity missed: {miss:?}"),
+    )
+    .unwrap();
+    assert_eq!(
+        updates,
+        [FollowUpdate::Volume(64), FollowUpdate::Disconnected]
+    );
+    link.assert_finished();
+}

@@ -108,6 +108,8 @@ pub(in crate::editor) struct Dispatch {
     fixture_sweeps: Mutex<Vec<(usize, usize, usize)>>,
     #[cfg(test)]
     fixture_follow_partial: AtomicBool,
+    #[cfg(test)]
+    fixture_follow_silent: AtomicBool,
 }
 
 impl std::fmt::Debug for State {
@@ -251,6 +253,15 @@ impl Dispatch {
         self.state.lock().expect("Variax companion").parent.as_ref() == Some(parent)
     }
 
+    pub(super) fn follow_active(&self) -> bool {
+        self.state
+            .lock()
+            .expect("Variax companion")
+            .active
+            .as_ref()
+            .is_some_and(|job| job.operation == Operation::Follow)
+    }
+
     fn route(parent: &AttachmentKey) -> ConnectionRoute {
         super::diagnostics::route(parent, Endpoint::Variax)
     }
@@ -299,10 +310,15 @@ impl Dispatch {
         {
             return Err("The verified guitar attachment changed.".into());
         }
-        // A routine Linux check must not take interface 1 away from a
-        // listener or a sweep. Leave the existing polling interval after
-        // release so the next Follow admission does not race a due check.
+        // Follow checks presence inside its held session.
         let active = state.active.as_ref();
+        if matches!(operation, Operation::TimedCheck(_))
+            && active.is_some_and(|job| job.operation == Operation::Follow)
+        {
+            return Ok(None);
+        }
+        // Leave the existing polling interval after a sweep releases so
+        // the next Follow admission does not race a due check.
         let holder = active.and_then(|job| job.trace.as_ref());
         let busy = active.is_some() || !state.queue.is_empty();
         let unavailable = matches!(operation, Operation::TimedCheck(_))
@@ -448,6 +464,16 @@ impl Dispatch {
     #[cfg(all(test, target_os = "linux"))]
     pub(in crate::editor) fn fixture_partial_follow(&self) {
         self.fixture_follow_partial.store(true, Ordering::Release);
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub(in crate::editor) fn fixture_set_follow_silent(&self, silent: bool) {
+        self.fixture_follow_silent.store(silent, Ordering::Release);
+    }
+
+    #[cfg(test)]
+    pub(in crate::editor) fn fixture_follow_silent(&self) -> bool {
+        self.fixture_follow_silent.load(Ordering::Acquire)
     }
 
     #[cfg(test)]
@@ -858,7 +884,9 @@ mod tests {
         let operation = |trace: &TraceOperation| serde_json::to_value(trace.id()).unwrap();
         assert!(records.iter().any(|r| r["category"] == "route_use"
             && r["operation"] == operation(&timed_trace)
-            && r["state"] == "not_acquired"
+            && r["state"] == "not_acquired"));
+        assert!(!records.iter().any(|r| r["category"] == "route_use"
+            && r["operation"] == operation(&timed_trace)
             && r["holder_operation"] == operation(&follow_trace)));
         assert!(records.iter().any(|r| r["category"] == "timed_check"
             && r["operation"] == operation(&timed_trace)

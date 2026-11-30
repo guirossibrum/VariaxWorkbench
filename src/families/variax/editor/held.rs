@@ -5,19 +5,22 @@ use line6_devices::{
     gate::GatePolicy,
     session::{Link, Quiet, Session},
 };
+use std::cell::Cell;
 use std::sync::{
     Mutex,
     atomic::{AtomicBool, Ordering},
     mpsc::{self, SyncSender},
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use variax_workbench::session_log::{
-    ConnectionOutcome, ConnectionRoute, ConnectionStage, Disposition, LiveSubmitEvent, Operation,
+    ConnectionOutcome, ConnectionReason, ConnectionRoute, ConnectionStage, Disposition, Endpoint,
+    LiveSubmitEvent, Operation, TimedCheckOutcome, TimedCheckPurpose,
 };
 
 // An idle receive on the shared link must yield promptly to editor sends.
-const EDITOR_RECEIVE_WAIT: Duration = Duration::from_millis(8);
+pub(super) const EDITOR_RECEIVE_WAIT: Duration = Duration::from_millis(8);
+const USB_INTERFACE_PRESENCE_INTERVAL: Duration = Duration::from_millis(500);
 
 pub(super) const RECONNECTING: &str = "Reconnecting…";
 
@@ -133,16 +136,32 @@ impl Held {
         self.record_session(ConnectionOutcome::Verified);
         let _armed = Armed(self);
         let mut reported_connected = false;
-        let mut next_presence = session.link.elapsed() + std::time::Duration::from_millis(500);
+        let standalone = session.link.route_class().is_variax_usb_interface();
+        let interval = if standalone {
+            USB_INTERFACE_PRESENCE_INTERVAL
+        } else {
+            variax::FOLLOW_PRESENCE_INTERVAL
+        };
+        let mut next_presence = session.link.elapsed() + interval;
         while !cancelled() {
-            if session.link.route_class().is_variax_usb_interface()
-                && session.link.elapsed() >= next_presence
-            {
-                if session.link.physical_variax_presence()? == Some(false) {
-                    publish(FollowUpdate::Disconnected);
-                    break;
+            if session.link.elapsed() >= next_presence {
+                if standalone {
+                    if session.link.physical_variax_presence()? == Some(false) {
+                        publish(FollowUpdate::Disconnected);
+                        break;
+                    }
+                    next_presence = session.link.elapsed() + interval;
+                } else {
+                    next_presence = session.link.elapsed() + interval;
+                    if !self.check_presence(
+                        session,
+                        cancelled,
+                        &mut publish,
+                        &mut reported_connected,
+                    )? {
+                        break;
+                    }
                 }
-                next_presence = session.link.elapsed() + std::time::Duration::from_millis(500);
             }
             if let Ok(command) = receive.try_recv() {
                 command(session, cancelled);
@@ -161,6 +180,56 @@ impl Held {
             }
         }
         Ok(())
+    }
+    fn check_presence(
+        &self,
+        session: &mut Session<'_, &mut dyn Link>,
+        cancelled: &dyn Fn() -> bool,
+        publish: &mut impl FnMut(FollowUpdate),
+        reported_connected: &mut bool,
+    ) -> Result<bool, String> {
+        let missing = Cell::new(false);
+        let mut run = || {
+            variax::check_follow_presence(
+                session,
+                cancelled,
+                |update| {
+                    if update == FollowUpdate::Disconnected {
+                        missing.set(true);
+                    } else {
+                        publish(update);
+                    }
+                },
+                reported_connected,
+            )
+        };
+        let result = if let Some((parent, route)) = &self.trace {
+            let trace = parent.child(Endpoint::Variax);
+            let purpose = TimedCheckPurpose::AttachmentPresence;
+            let start = Instant::now();
+            trace.timed_check(*route, purpose, TimedCheckOutcome::Started, None);
+            let result = trace.observe_device(run);
+            let outcome = match &result {
+                Ok(true) => TimedCheckOutcome::Verified,
+                Ok(false) if missing.get() => TimedCheckOutcome::Unverified {
+                    reason: ConnectionReason::VerificationLost,
+                },
+                Ok(false) => TimedCheckOutcome::Cancelled {
+                    reason: ConnectionReason::LeaseLost,
+                },
+                Err(_) => TimedCheckOutcome::Unverified {
+                    reason: ConnectionReason::TransportFailed,
+                },
+            };
+            trace.timed_check(*route, purpose, outcome, Some(start.elapsed()));
+            result
+        } else {
+            run()
+        };
+        if missing.get() {
+            publish(FollowUpdate::Disconnected);
+        }
+        result
     }
 }
 
@@ -289,5 +358,135 @@ mod tests {
         }
         assert_eq!((claims, releases), (2, 2));
         assert_eq!(command(), Err("Reconnecting…".into()));
+    }
+
+    struct PresenceWire {
+        route: line6_devices::session::RouteClass,
+        elapsed: Duration,
+        requests: Vec<Duration>,
+        checks: Cell<Vec<Duration>>,
+        reply: Option<Vec<u8>>,
+    }
+
+    impl Link for PresenceWire {
+        fn path(&self) -> Path {
+            Path::VariaxViaPodxt
+        }
+
+        fn route_class(&self) -> line6_devices::session::RouteClass {
+            self.route
+        }
+
+        fn elapsed(&self) -> Duration {
+            self.elapsed
+        }
+
+        fn pause(&mut self, duration: Duration) {
+            self.elapsed += duration;
+        }
+
+        fn physical_variax_presence(&self) -> Result<Option<bool>, String> {
+            let mut checks = self.checks.take();
+            checks.push(self.elapsed);
+            let present = checks.len() == 1;
+            self.checks.set(checks);
+            Ok(Some(present))
+        }
+
+        fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+            assert_eq!(bytes, line6_devices::identity::REQUEST);
+            self.requests.push(self.elapsed);
+            if self.requests.len() == 1 {
+                let mut input = variax_workbench::identity_stage::guitar_reply();
+                input.extend([0xb0, 7, 64]);
+                self.reply = Some(input);
+            }
+            Ok(())
+        }
+
+        fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
+            self.elapsed += wait;
+            Ok(self.reply.take())
+        }
+    }
+
+    #[test]
+    fn held_podxt_follow_checks_presence_and_withdraws_the_command_offer_after_silence() {
+        use line6_devices::session::RouteClass;
+
+        for route in [
+            RouteClass::LinuxVariaxViaPodxtUsb,
+            RouteClass::MacVariaxViaPodxtUsb,
+        ] {
+            let held = Held::default();
+            let mut wire = PresenceWire {
+                route,
+                elapsed: Duration::ZERO,
+                requests: Vec::new(),
+                checks: Cell::default(),
+                reply: None,
+            };
+            let mut quiet = Quiet;
+            let mut session = Session::new(&mut wire as &mut dyn Link, &AllowAll, &mut quiet);
+            let mut updates = Vec::new();
+            held.serve(&mut session, &|| false, |update| updates.push(update))
+                .unwrap();
+
+            let interval = variax::FOLLOW_PRESENCE_INTERVAL;
+            assert_eq!(wire.requests.len(), 2, "{route:?}");
+            assert_eq!(wire.requests[0], interval);
+            assert!(
+                (interval..interval + EDITOR_RECEIVE_WAIT * 2)
+                    .contains(&(wire.requests[1] - wire.requests[0]))
+            );
+            assert!(wire.elapsed < wire.requests[0] + interval * 2);
+            assert_eq!(wire.elapsed - wire.requests[1], Duration::from_secs(3));
+            assert!(wire.checks.take().is_empty());
+            assert_eq!(
+                updates,
+                [FollowUpdate::Volume(64), FollowUpdate::Disconnected]
+            );
+            assert!(!held.ready());
+            assert_eq!(
+                held.exchange(
+                    AllowAll,
+                    &Arc::default(),
+                    None,
+                    |_, _| -> Result<(), String> { panic!("live send was admitted after loss") }
+                ),
+                Err(RECONNECTING.into())
+            );
+        }
+    }
+
+    #[test]
+    fn held_usb_interface_keeps_the_half_second_physical_poll() {
+        use line6_devices::session::RouteClass;
+
+        for route in [
+            RouteClass::LinuxVariaxUsbInterface,
+            RouteClass::MacVariaxUsbInterface,
+        ] {
+            let mut wire = PresenceWire {
+                route,
+                elapsed: Duration::ZERO,
+                requests: Vec::new(),
+                checks: Cell::default(),
+                reply: None,
+            };
+            let mut quiet = Quiet;
+            let mut session = Session::new(&mut wire as &mut dyn Link, &AllowAll, &mut quiet);
+            let mut updates = Vec::new();
+            Held::default()
+                .serve(&mut session, &|| false, |update| updates.push(update))
+                .unwrap();
+
+            assert_eq!(
+                wire.checks.take(),
+                [Duration::from_millis(504), Duration::from_millis(1008)]
+            );
+            assert!(wire.requests.is_empty());
+            assert_eq!(updates, [FollowUpdate::Disconnected]);
+        }
     }
 }
