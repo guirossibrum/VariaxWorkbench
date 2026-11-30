@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 use crate::session_log::{ConnectionCardState, Endpoint, Operation};
 
 mod view;
-pub use view::{Action, show, show_observing_close, show_startup};
+pub use view::{
+    Action, show, show_home_connections, show_observing_close, show_startup, show_supported,
+};
 
 #[cfg(test)]
 mod tests;
@@ -568,7 +570,7 @@ impl Connections {
         self.diagnostics.clear();
     }
 
-    fn shown_rows(&self) -> impl Iterator<Item = &Row> {
+    fn shown_rows(&self) -> impl Iterator<Item = &Row> + Clone {
         self.rows.iter().filter(|row| row.shown)
     }
 

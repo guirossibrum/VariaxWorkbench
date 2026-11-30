@@ -1004,9 +1004,28 @@ fn shell_at(
     if missing_art {
         super::shell::force_missing_shell_art(&ctx, true);
     }
-    let output = ctx.run(layout_input(width, height, pixels_per_point), |ctx| {
+    let mut output = ctx.run(layout_input(width, height, pixels_per_point), |ctx| {
         app.render(ctx)
     });
+    if !editor
+        && !painted_text(&output)
+            .iter()
+            .any(|(label, _)| label == "POD HD500X")
+    {
+        let mut input = layout_input(width, height, pixels_per_point);
+        input.events = vec![
+            egui::Event::PointerMoved(egui::pos2(width - 40.0, height / 2.0)),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -800.0),
+                modifiers: egui::Modifiers::NONE,
+            },
+        ];
+        let _ = ctx.run(input, |ctx| app.render(ctx));
+        output = ctx.run(layout_input(width, height, pixels_per_point), |ctx| {
+            app.render(ctx)
+        });
+    }
     (ctx, output)
 }
 

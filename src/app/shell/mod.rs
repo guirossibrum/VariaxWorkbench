@@ -19,6 +19,9 @@ pub(super) use session_log_panel::SessionLogPanel;
 mod detection_tests;
 pub(super) use detect::DetectConfirmation;
 
+const SUPPORTED_LIVE_DEVICES: &[(&str, &str)] =
+    &[("podxt", "PODxt Live"), ("variax", "Variax 300/600")];
+
 pub(super) enum CloseRequest {
     Tab(TabId),
     Quit { approved: Vec<TabId> },
@@ -847,6 +850,7 @@ impl Workbench {
                 ctx,
                 &mut self.connections,
                 Instant::now(),
+                SUPPORTED_LIVE_DEVICES,
                 connection_artwork,
             );
             self.apply_connection_action(action, ctx);
@@ -1472,12 +1476,23 @@ impl Workbench {
             .id_salt("home-page")
             .show(ui, |ui| {
                 ui.add_enabled_ui(enabled, |ui| {
-                    ui.add_space(theme::SPACE_16);
+                    let action = connections::show_home_connections(
+                        ui,
+                        &self.connections,
+                        connection_artwork,
+                    );
                     self.connected_home(ui);
+                    connections::show_supported(
+                        ui,
+                        &self.connections,
+                        SUPPORTED_LIVE_DEVICES,
+                        true,
+                    );
+                    self.apply_connection_action(action, ui.ctx());
                     if command_button(ui, "Open file…", true).clicked() {
                         self.open_file_command(ui.ctx(), ShellInput::Button);
                     }
-                    ui.add_space(theme::SPACE_16);
+                    ui.add_space(theme::SPACE_8);
                     ui.label(
                         egui::RichText::new("Edit offline")
                             .size(theme::TITLE)
@@ -1521,12 +1536,6 @@ impl Workbench {
             })
             .collect();
         if !devices.is_empty() {
-            ui.label(
-                egui::RichText::new("Connected devices")
-                    .size(theme::TITLE)
-                    .strong()
-                    .color(theme::TEXT),
-            );
             for (key, name) in &devices {
                 ui.push_id(("connected", key), |ui| {
                     ui.horizontal_wrapped(|ui| {
