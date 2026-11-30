@@ -10,6 +10,8 @@ Detailed evidence and limitations: [body interpolation](body-definitions.md),
 
 ## Verified and passing
 
+- [x] [#428](https://github.com/guirossibrum/VariaxWorkbench/issues/428) sets the Glow swap interval to zero for Workbench and Rig Check on Wayland. The pinned eframe redraw handler calls the EGL buffer swap on the event-loop thread. The Build 746 screenshot confirms the ANR and the session log ends during startup without identifying the blocked call. Fake hidden viewports cover Follow and Rig Check progress while no compositor frame callback is available. Timestamped session records cover focus, viewport minimize and restore, and Hyprland workspace visibility. Offline all-features tests passed 2,064 (12 ignored).
+
 - [x] The shell toolbar shares one button height, baseline and spacing on Home, PODxt Live and Variax Workbench. Whole buttons wrap to the left edge of the menu when space runs out. The offline fixture covers 36 frames at four widths, including the macOS title-bar inset at 2× and the Detect devices confirmation. Native macOS verification is pending. [#427](https://github.com/guirossibrum/VariaxWorkbench/issues/427).
 
 - [x] [#424](https://github.com/guirossibrum/VariaxWorkbench/issues/424) inventories the 13 original coefficient imports and adds an opt-in Rust profile that matches 206,228 recorded scalar tuples, 110 generator cases and 60 original Java/native factory programs on Linux x86-64. Double tangent uses two exact lookups and differs from host glibc on 544 of 262,143 unrecorded grid inputs. [Sources, licences and offline replay](math-profiles.md#pinned-glibc-corpus-candidate-424).

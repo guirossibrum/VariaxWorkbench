@@ -1618,36 +1618,13 @@ pub(crate) fn run(title: &str, arguments: impl IntoIterator<Item = String>) -> e
     if let Some(window) = &window {
         viewport = window.apply(viewport);
     }
-    let options = eframe::NativeOptions {
-        #[cfg(target_os = "macos")]
-        renderer: eframe::Renderer::Glow,
-        viewport,
-        ..Default::default()
-    };
-    #[cfg(target_os = "linux")]
-    let options = {
-        let mut options = options;
-        let backend = arguments.display.clone();
-        options.event_loop_builder = Some(Box::new(move |builder| match backend.as_str() {
-            "x11" => {
-                use winit::platform::x11::EventLoopBuilderExtX11;
-                builder.with_x11();
-            }
-            "wayland" => {
-                use winit::platform::wayland::EventLoopBuilderExtWayland;
-                builder.with_wayland();
-            }
-            _ => {}
-        }));
-        options
-    };
-    #[cfg(not(target_os = "linux"))]
-    let _ = &arguments.display;
-    // Craft Anything saves the launcher's output in its play log.
+    let backend = arguments.display.clone();
     eprintln!("Opening {title}");
-    eframe::run_native(
+    variax_workbench::ui::native::run(
         title,
-        options,
+        viewport,
+        &backend,
+        variax_workbench::session_log::Endpoint::Workbench,
         Box::new(move |cc| {
             let mut app = Workbench::from_options(&cc.egui_ctx, arguments);
             app.window_preferences = window;

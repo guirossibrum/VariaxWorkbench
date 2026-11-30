@@ -4,6 +4,8 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 
 ## Pending implementation or validation
 
+- [ ] [#428](https://github.com/guirossibrum/VariaxWorkbench/issues/428) awaits a native Hyprland Wayland run. Switch workspaces for at least 30 seconds with the guitar connected and verify that Workbench stays responsive and shows current Follow and status on return. Repeat the workspace and minimize checks in Rig Check practice and correlate the window records with worker progress.
+
 - [ ] [#424](https://github.com/guirossibrum/VariaxWorkbench/issues/424) awaits the owner’s native macOS arm64 replay, the Gatekeeper’s acceptance of the reference-corpus limits and the Linux/macOS profile switch. [Offline replay and tangent limits](math-profiles.md#pinned-glibc-corpus-candidate-424).
 
 - [ ] [#421](https://github.com/guirossibrum/VariaxWorkbench/issues/421) awaits owner startup sync with an edited Variax buffer. The existing #399 Refresh playback switch still controls working-buffer sends.

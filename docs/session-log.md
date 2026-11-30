@@ -64,6 +64,22 @@ another action takes the rig and refuses protected-severity drops. Assertion
 diagnostics name the #324 discovery and #327 editor producers responsible for
 the records.
 
+## Window events
+
+Workbench and Rig Check record root-window transitions at INFO. Each `window`
+record carries `unix_ms`, the app endpoint, an `event` and its `source`.
+The viewport source reports `focused` and `unfocused` and records
+`minimized` and `restored` when the viewport reports them.
+
+On native Wayland under Hyprland, a worker uses local compositor events and
+snapshots to report whether the app's own window is on a displayed workspace.
+The `hyprland` source records `hidden` and `shown`, and labels taskbar
+minimize and restore requests `minimize_requested` and `restore_requested`.
+The Wayland viewport exposes focus even when compositor visibility data is
+unavailable. Window records contain no titles, PIDs, native window addresses,
+workspace IDs, monitor names or raw compositor messages.
+[Hyprland IPC](https://wiki.hypr.land/ipc/)
+
 ## Coverage
 
 The [diagnostic coverage matrix and severity policy](session-log-coverage.md)

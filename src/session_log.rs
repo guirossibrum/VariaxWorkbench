@@ -734,9 +734,39 @@ impl ControlDifference {
     }
 }
 
+#[cfg(feature = "gui")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum WindowEvent {
+    Hidden,
+    Shown,
+    Minimized,
+    Restored,
+    Focused,
+    Unfocused,
+    #[cfg(target_os = "linux")]
+    MinimizeRequested,
+    #[cfg(target_os = "linux")]
+    RestoreRequested,
+}
+
+#[cfg(feature = "gui")]
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum WindowSource {
+    Viewport,
+    #[cfg(target_os = "linux")]
+    Hyprland,
+}
+
 #[derive(Clone, Copy, Serialize)]
 #[serde(tag = "category", rename_all = "snake_case")]
 enum Event {
+    #[cfg(feature = "gui")]
+    Window {
+        event: WindowEvent,
+        source: WindowSource,
+    },
     RigCheck {
         phase: rig_check::Phase,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -908,6 +938,11 @@ impl Operation {
         if let Some(sink) = &self.sink {
             sink.record(severity, self.endpoint, Some(self.id), self.parent, event);
         }
+    }
+
+    #[cfg(feature = "gui")]
+    pub(crate) fn window(&self, event: WindowEvent, source: WindowSource) {
+        self.record(Severity::Info, Event::Window { event, source });
     }
 
     pub(crate) fn rig_check(

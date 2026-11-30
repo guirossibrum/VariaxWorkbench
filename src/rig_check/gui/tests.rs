@@ -265,6 +265,28 @@ fn the_start_notice_defaults_to_quit_and_save_needs_the_exact_text() {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn rig_check_worker_reports_progress_while_the_wayland_viewport_is_hidden() {
+    use crate::ui::native::HiddenWaylandViewport;
+
+    let ctx = egui::Context::default();
+    let viewport = HiddenWaylandViewport::new();
+    let mut wizard = Wizard::default();
+    let (finished, done) = channel();
+    viewport.redraw(&ctx, |ctx| {
+        let finished = finished.clone();
+        spawn(&mut wizard, ctx, move |op| {
+            op.send(Prompt::Progress(Progress::action("Fake device finished")));
+            finished.send(()).unwrap();
+        });
+    });
+    done.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(wizard.activity.is_none());
+    viewport.redraw(&ctx, |_| wizard.poll());
+    assert!(wizard.activity.is_some());
+}
+
 #[test]
 fn the_channel_operator_runs_practice_mode_from_another_thread() {
     let (to_ui, from_runner) = channel();
