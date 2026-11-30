@@ -88,7 +88,60 @@ Decided and in progress:
     the app needs to run (UI art, model data) is repackaged, with source
     product, version and path recorded in a `SOURCES.md`
     ([UI art](assets/ui/SOURCES.md), [Variax models](assets/variax-models/SOURCES.md)).
-    Firmware installation is out of scope.
+    Firmware installation is out of scope. See
+    [How the original apps were studied](#how-the-original-apps-were-studied).
+
+## How the original apps were studied
+
+Variax Workbench rebuilds the original Line 6 applications in Rust. To match
+them exactly, the maintainers studied the originals offline, without running
+them against any device:
+
+- **Installers were extracted, never run.** The Windows and macOS installers
+  of Variax Workbench 1.75, Line 6 Edit 3.06 and related Line 6 software were
+  unpacked to read their files. Installer scripts were read, not executed.
+- **Java code was decompiled with CFR.** Workbench 1.75 and Line 6 Edit are
+  mostly Java. Decompiling them shows the workflows, prompts, message formats,
+  operation order and timing, for example the shared `L6PatchManager` and
+  `L6VariaxPatchManager`.
+- **Native code was analysed with Ghidra.** The native libraries, such as the
+  Variax coefficient engine and the USB and MIDI drivers, were disassembled
+  and analysed with Ghidra.
+- **The original sound engine is the reference.** The original coefficient
+  library runs offline under CPU emulation (Unicorn). The Rust renderer is
+  compared with its output byte for byte (see [Sound comes first](#sound-comes-first)).
+- **Firmware was read, not installed.** Firmware images from Line 6's release
+  downloads were read statically to understand device messages.
+
+The Rust code is written for this app. Where it follows an original
+behaviour, a comment or the issue names the original class or method and
+describes the behaviour in your own words. Nothing is copied or translated
+line by line, and no copy protection or licence check is bypassed.
+
+### Reverse-engineered material stays out of the repository
+
+The public repository never accepts reverse-engineered or vendor material:
+decompiled source, disassembly, Ghidra projects or exports, extracted
+installer files, firmware images, USB or MIDI captures, original artwork as
+extracted, or user data. A pull request that adds any of it is closed, and
+the material is removed from the branch.
+
+If you study the originals yourself, keep everything in folders that
+`.gitignore` already excludes:
+
+| Folder | For |
+| --- | --- |
+| `analysis/` | Decompiled code, extracted installers, firmware, captures, reports |
+| `vendor/` | Original packages and downloads |
+| `.tools/` | Local tools such as Ghidra and decompilers |
+| `assets/original-ui/` | Original artwork as extracted, before repackaging |
+| `backups/` | Local backups, logs and test evidence |
+
+If you need another local folder, add it to `.gitignore` first, in its own
+commit, before anything goes into it. Run `git status` before every commit
+and check that none of this material is staged. What the app needs to run
+(UI art, model data) is converted to the app's own format and recorded in a
+`SOURCES.md` (rule 10).
 
 ## Where new code goes
 

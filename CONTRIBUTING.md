@@ -21,8 +21,12 @@ regression test rules that every pull request must follow.
   Variax 300/600. Only the USB connection, drivers and operating-system
   integration may differ. Other changes to behaviour wait for after 1.0
   unless the project owner decides otherwise.
-- **Never post vendor material.** Do not attach or commit decompiled code,
-  disassembly, firmware, installers or USB captures from Line 6 software.
+- **Never post reverse-engineered or vendor material.** Do not attach or
+  commit decompiled code, disassembly, Ghidra projects, firmware, installers
+  or USB captures from Line 6 software. Keep them in the folders `.gitignore`
+  excludes, such as `analysis/`. A pull request that contains any of it is
+  closed. See
+  [How the original apps were studied](CODE_GUIDELINES.md#how-the-original-apps-were-studied).
 
 ## Report a bug or suggest a change
 
