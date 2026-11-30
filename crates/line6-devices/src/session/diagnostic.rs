@@ -55,8 +55,42 @@ pub enum Stage {
     Open,
     Release,
     Boundary(Boundary),
+    IdentityInput {
+        before_request: bool,
+        counts: IdentityInput,
+    },
     Podxt(crate::family::podxt::diagnostic::Observation),
     Variax(crate::family::variax::diagnostic::Observation),
+}
+
+/// Counts only. Identity bytes, manufacturer numbers and revisions stay on the route.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct IdentityInput {
+    pub variax: usize,
+    pub podxt: usize,
+    pub other_identity: usize,
+    pub malformed_identity: usize,
+    pub other_messages: usize,
+    pub duplicates: usize,
+}
+
+impl IdentityInput {
+    pub fn record_sysex(&mut self, frame: &[u8]) {
+        use crate::identity::{LINE6, is_complete_reply};
+
+        if is_complete_reply(frame) {
+            let family = u16::from_le_bytes([frame[8], frame[9]]);
+            match (frame[5..8] == LINE6, family) {
+                (true, crate::family::podxt::IDENTITY_FAMILY) => self.podxt += 1,
+                (true, crate::family::variax::IDENTITY_FAMILY) => self.variax += 1,
+                _ => self.other_identity += 1,
+            }
+        } else if matches!(frame, [0xf0, 0x7e, _, 6, 2, ..]) {
+            self.malformed_identity += 1;
+        } else {
+            self.other_messages += 1;
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 mod diagnostic;
 pub(crate) use diagnostic::emit;
 pub use diagnostic::{
-    Boundary, Observation, Outcome, ReplyKind, RequestKind, RouteClass, Stage, observe_boundary,
-    with_observer,
+    Boundary, IdentityInput, Observation, Outcome, ReplyKind, RequestKind, RouteClass, Stage,
+    observe_boundary, with_observer,
 };
 
 pub(crate) use diagnostic::{observe_boundary_result, record_boundary};
@@ -496,6 +496,15 @@ impl<'a, L: Link> Session<'a, L> {
     /// Whether a split SysEx message is still awaiting its terminal byte.
     pub fn has_partial_sysex(&self) -> bool {
         self.assembler.partial_sysex().is_some()
+    }
+
+    /// Discard the receive assembler at the start of a new identity exchange.
+    /// Account for a partial frame without carrying its bytes into the reply.
+    pub fn discard_identity_input(&mut self, counts: &mut IdentityInput) {
+        if let Some(partial) = self.assembler.partial_sysex() {
+            counts.record_sysex(partial);
+        }
+        self.assembler = Assembler::default();
     }
 
     /// Reads at most one packet, logs it, and returns the events it completed.

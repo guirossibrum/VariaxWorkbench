@@ -3328,7 +3328,7 @@ mod tests {
         let RigBackend::Simulated(rig) = app.device_check().backend() else {
             panic!("simulation");
         };
-        assert_eq!(rig.identity_calls(), 8);
+        assert_eq!(rig.identity_calls(), 9);
         click_device_check(&context, &mut app, "restart");
         assert_eq!(
             app.device_check().status(Stage::Identification),
@@ -3343,7 +3343,7 @@ mod tests {
         let RigBackend::Simulated(rig) = app.device_check().backend() else {
             panic!("simulation");
         };
-        assert_eq!(rig.identity_calls(), 8);
+        assert_eq!(rig.identity_calls(), 9);
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("step2-report.txt");
         app.dialogs = Box::new(FakeDialogs {

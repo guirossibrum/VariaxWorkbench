@@ -1,17 +1,8 @@
 #![forbid(unsafe_code)]
-//! Offline Stage 2 identity exchange for the Variax 600 through the PODxt Live.
-//!
-//! This is a proposed procedure rehearsed with a fake USB connection. The
-//! success script returns one Variax 600 reply after one universal request,
-//! then keeps listening until the three-second window ends. A second reply
-//! that shows up after the first one does not pass. A pass shows that the
-//! simulation accepted that input and then put the pretend connection back.
-//! The 2026-11-14 captures show that one request and that guitar reply, then
-//! a settings read. The settings read is not part of this exchange. A PODxt
-//! Live identity reply has no recorded request here, so it does not pass.
-//! This module does not open a device, detach a driver, or send USB or MIDI.
-//! Its tests use a fake connection. The normal app can send the request when
-//! a user runs the card in `docs/hardware-gates/g2.md`. Agents do not.
+//! Bounded Variax identity exchange through PODxt Live interface 1.
+//! The route discards input before the inquiry. During the reply window,
+//! identical responses count as one identity and distinct identities stop
+//! the exchange. The transport always performs checked cleanup.
 
 #[cfg(any(test, all(feature = "usb", target_os = "linux")))]
 pub mod podxt;
@@ -20,7 +11,9 @@ use crate::firmware_notice::FirmwareNotice;
 use crate::midi::Identity;
 use crate::read_session::IDENTITY_REQUEST;
 use crate::session_log::{Endpoint, Operation};
-use line6_devices::session::{Observation, Outcome, ReplyKind, RequestKind, RouteClass, Stage};
+use line6_devices::session::{
+    IdentityInput, Observation, Outcome, ReplyKind, RequestKind, RouteClass, Stage,
+};
 use std::collections::VecDeque;
 use std::sync::{
     Arc, Mutex,
@@ -240,6 +233,7 @@ pub struct ScriptedIdentity {
     queue: VecDeque<Vec<u8>>,
     /// Not visible until the first reply is taken.
     late: Option<Vec<u8>>,
+    stale: Vec<Vec<u8>>,
     retry_reply: Option<Vec<u8>>,
     orphan_end: bool,
     queued_at_start: usize,
@@ -273,6 +267,7 @@ impl ScriptedIdentity {
         Self {
             queue,
             late: None,
+            stale: Vec::new(),
             retry_reply: None,
             orphan_end: false,
             queued_at_start,
@@ -306,10 +301,15 @@ impl ScriptedIdentity {
         script
     }
 
-    /// Queue every reply before the exchange starts. The exchange still sees
-    /// them one poll at a time and is not told how many there are.
+    /// Script several responses to the first request.
     pub fn several(frames: Vec<Vec<u8>>) -> Self {
         Self::new(frames)
+    }
+
+    /// Input already present at claim, before the first request.
+    pub fn with_stale_input(mut self, frames: Vec<Vec<u8>>) -> Self {
+        self.stale = frames;
+        self
     }
 
     /// Hand the next reply to the exchange only after it has taken the first.
@@ -411,6 +411,11 @@ pub(crate) trait IdentityTransport {
     fn set_alternate(&mut self) -> Result<(), IdentityFailure>;
     fn detach_succeeded(&self) -> bool;
     fn claim_succeeded(&self) -> bool;
+    fn drain_identity_input(
+        &mut self,
+        cancel: &AtomicBool,
+        counts: &mut IdentityInput,
+    ) -> Result<(), IdentityFailure>;
     fn send_identity_request(&mut self) -> Result<(), IdentityFailure>;
     /// One complete reply, or `None` when the three-second window has ended.
     /// The fake returns `None` as soon as its queue is empty. It does not
@@ -467,6 +472,18 @@ impl IdentityTransport for ScriptedIdentity {
 
     fn claim_succeeded(&self) -> bool {
         self.claim_succeeded
+    }
+
+    fn drain_identity_input(
+        &mut self,
+        _: &AtomicBool,
+        counts: &mut IdentityInput,
+    ) -> Result<(), IdentityFailure> {
+        self.bump();
+        for frame in self.stale.drain(..) {
+            counts.record_sysex(&frame);
+        }
+        Ok(())
     }
 
     fn send_identity_request(&mut self) -> Result<(), IdentityFailure> {
@@ -609,10 +626,18 @@ fn cancelled(transport: &mut impl IdentityTransport, cancel: &AtomicBool) -> boo
 struct IdentityTrace {
     operation: Operation,
     route: RouteClass,
+    device_check_child: bool,
 }
 
 impl IdentityTrace {
-    fn record(&self, stage: Stage, outcome: Outcome, start: Instant, reply: Option<ReplyKind>) {
+    fn record(
+        &self,
+        stage: Stage,
+        outcome: Outcome,
+        start: Instant,
+        reply: Option<ReplyKind>,
+        sequence: u64,
+    ) {
         self.operation.transport(Observation {
             stage,
             request: Some(line6_devices::gate::Operation::VariaxIdentity),
@@ -621,15 +646,13 @@ impl IdentityTrace {
             route: self.route,
             request_kind: Some(RequestKind::Identity),
             reply_kind: reply,
-            sequence: Some(1),
+            sequence: Some(sequence),
         });
     }
 }
 
 /// Keep polling until the window ends. `None` from the transport means the
-/// three seconds are over, not "no bytes on this 100 ms poll". A second
-/// complete reply before that end is ambiguous, even when the first reply
-/// was the Variax 600.
+/// reply window ended. A distinct complete identity before that end is ambiguous.
 fn read_window(
     transport: &mut impl IdentityTransport,
     cancel: &AtomicBool,
@@ -637,15 +660,28 @@ fn read_window(
     trace: Option<&IdentityTrace>,
 ) -> Result<(), IdentityFailure> {
     let wait_start = trace.map(|_| Instant::now());
-    let result = read_window_inner(transport, cancel, exchange, trace);
+    let mut counts = IdentityInput::default();
+    let result = read_window_inner(transport, cancel, exchange, &mut counts);
+    let sequence = exchange.requests_sent as u64;
     if let Some((trace, start)) = trace.zip(wait_start) {
         let (outcome, reply) = match &result {
             Ok(()) => (Outcome::Reply, Some(ReplyKind::Identity)),
             Err(IdentityFailure::TimedOut) => (Outcome::Timeout, None),
             Err(IdentityFailure::ReadFailed) => (Outcome::Failed, None),
+            Err(IdentityFailure::Cancelled) => (Outcome::Cancelled, None),
             Err(_) => (Outcome::Rejected, None),
         };
-        trace.record(Stage::WaitForReply, outcome, start, reply);
+        trace.record(
+            Stage::IdentityInput {
+                before_request: false,
+                counts,
+            },
+            outcome,
+            start,
+            None,
+            sequence,
+        );
+        trace.record(Stage::WaitForReply, outcome, start, reply, sequence);
     }
     result
 }
@@ -654,39 +690,37 @@ fn read_window_inner(
     transport: &mut impl IdentityTransport,
     cancel: &AtomicBool,
     exchange: &mut IdentityExchange,
-    trace: Option<&IdentityTrace>,
+    counts: &mut IdentityInput,
 ) -> Result<(), IdentityFailure> {
-    let mut first = None;
+    let mut first = None::<Vec<u8>>;
     loop {
         if cancel.load(Ordering::Relaxed) {
             return Err(IdentityFailure::Cancelled);
         }
-        let start = trace.map(|_| Instant::now());
-        let reply = transport.poll_reply(cancel);
-        if let Some((trace, start)) = trace.zip(start)
-            && let Ok(Some(frame)) = &reply
-        {
-            let kind = match frame.as_slice() {
-                [0xf0, 0x7e, _, 6, 2, ..] => ReplyKind::Identity,
-                _ => ReplyKind::OtherSysEx,
-            };
-            trace.record(Stage::Poll, Outcome::Packet, start, Some(kind));
+        let Some(frame) = transport.poll_reply(cancel)? else {
+            break;
+        };
+        counts.record_sysex(&frame);
+        if !line6_devices::identity::is_complete_reply(&frame) {
+            continue;
         }
-        match reply? {
-            Some(frame) if first.is_none() => first = Some(frame),
-            Some(_) => {
-                if let Some(frame) = first.as_deref()
-                    && let Ok((identity, _)) = classify(frame)
-                {
+        match &first {
+            None => first = Some(frame),
+            Some(previous) if *previous == frame => counts.duplicates += 1,
+            Some(previous) => {
+                if let Ok((identity, _)) = classify(previous) {
                     remember(exchange, identity);
                 }
                 return Err(IdentityFailure::Ambiguous);
             }
-            None => break,
         }
     }
     let Some(frame) = first else {
-        return Err(IdentityFailure::TimedOut);
+        return Err(if counts.malformed_identity > 0 {
+            IdentityFailure::Unknown
+        } else {
+            IdentityFailure::TimedOut
+        });
     };
     exchange.unverified_reply = line6_devices::identity::Identity::parse(&frame)
         .as_ref()
@@ -726,6 +760,47 @@ fn open_and_exchange(
     if cancelled(transport, cancel) {
         return Err(IdentityFailure::Cancelled);
     }
+    send_and_read(transport, cancel, exchange, trace).or_else(|failure| {
+        if failure == IdentityFailure::TimedOut && retry_lost_packet && transport.take_orphan_end()
+        {
+            send_and_read(transport, cancel, exchange, trace)
+        } else {
+            Err(failure)
+        }
+    })
+}
+
+fn send_and_read(
+    transport: &mut impl IdentityTransport,
+    cancel: &AtomicBool,
+    exchange: &mut IdentityExchange,
+    trace: Option<&IdentityTrace>,
+) -> Result<(), IdentityFailure> {
+    let sequence = exchange.requests_sent as u64 + 1;
+    let start = trace.map(|_| Instant::now());
+    let mut counts = IdentityInput::default();
+    let drained = transport.drain_identity_input(cancel, &mut counts);
+    if let Some((trace, start)) = trace.zip(start) {
+        let outcome = match drained {
+            Ok(_) => Outcome::Succeeded,
+            Err(IdentityFailure::Cancelled) => Outcome::Cancelled,
+            Err(_) => Outcome::Failed,
+        };
+        trace.record(
+            Stage::IdentityInput {
+                before_request: true,
+                counts,
+            },
+            outcome,
+            start,
+            None,
+            sequence,
+        );
+    }
+    drained?;
+    if cancelled(transport, cancel) {
+        return Err(IdentityFailure::Cancelled);
+    }
     let start = trace.map(|_| Instant::now());
     let sent = transport.send_identity_request();
     if let Some((trace, start)) = trace.zip(start) {
@@ -734,21 +809,11 @@ fn open_and_exchange(
         } else {
             Outcome::Failed
         };
-        trace.record(Stage::Send, outcome, start, None);
+        trace.record(Stage::Send, outcome, start, None, sequence);
     }
     sent?;
-    exchange.requests_sent = 1;
-    match read_window(transport, cancel, exchange, trace) {
-        Err(IdentityFailure::TimedOut) if retry_lost_packet && transport.take_orphan_end() => {
-            if cancelled(transport, cancel) {
-                return Err(IdentityFailure::Cancelled);
-            }
-            transport.send_identity_request()?;
-            exchange.requests_sent += 1;
-            read_window(transport, cancel, exchange, None)
-        }
-        result => result,
-    }
+    exchange.requests_sent += 1;
+    read_window(transport, cancel, exchange, trace)
 }
 
 fn finish_cleanup(transport: &mut impl IdentityTransport, exchange: &mut IdentityExchange) {
@@ -811,10 +876,15 @@ fn run_exchange(
         failure: None,
         cleanup_failure: None,
     };
-    let trace = Operation::device_check_child(Endpoint::Variax).map(|operation| IdentityTrace {
-        operation,
-        route: transport.route_class(),
-    });
+    let device_check = Operation::device_check_child(Endpoint::Variax);
+    let device_check_child = device_check.is_some();
+    let trace = device_check
+        .or_else(Operation::current_device_observer)
+        .map(|operation| IdentityTrace {
+            operation,
+            route: transport.route_class(),
+            device_check_child,
+        });
     if let Err(failure) = open_and_exchange(
         transport,
         cancel,
@@ -840,9 +910,12 @@ fn run_exchange(
                 },
                 start,
                 None,
+                exchange.requests_sent as u64,
             );
         }
-        trace.operation.finished(exchange.failure.is_none());
+        if trace.device_check_child {
+            trace.operation.finished(exchange.failure.is_none());
+        }
     }
     exchange
 }
@@ -1027,8 +1100,8 @@ mod tests {
         assert_ne!(script.sent()[0], crate::midi_enable());
         assert_ne!(script.sent()[0], crate::read_session::MIDI_DISABLE.to_vec());
         assert_full_cleanup(&exchange, &script);
-        // Detach, claim, alternate, send, first reply, window end, release, reattach.
-        assert_eq!(script.calls(), 8);
+        // Detach, claim, alternate, drain, send, first reply, window end, release, reattach.
+        assert_eq!(script.calls(), 9);
         assert_eq!(script.delivered(), 1);
         assert_eq!(WRITE_TIMEOUT, Duration::from_secs(1));
         assert_eq!(WRITE_CHUNK, 16);
@@ -1036,6 +1109,57 @@ mod tests {
         assert_eq!(REPLY_TIMEOUT, Duration::from_secs(3));
         assert_eq!(READ_POLL, Duration::from_millis(100));
         assert_eq!(LISTEN_BYTES, WRITE_CHUNK);
+    }
+
+    #[test]
+    fn startup_drains_queued_identity_and_logs_only_counts_on_the_worker_operation() {
+        use crate::session_log::{SessionLog, Severity};
+        use serde_json::{Value, json};
+
+        let directory = tempfile::tempdir().unwrap();
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(directory.path().into()), Severity::Trace);
+        let operation = Operation::with_log(&log, Endpoint::Variax);
+        let mut script = happy_script()
+            .with_stale_input(vec![bridge_reply(), guitar_reply()[..16].to_vec()])
+            .arrive_after_first(guitar_reply());
+        let exchange = operation
+            .observe_device(|| run_discovery_exchange(&mut script, &AtomicBool::new(false)));
+        assert!(matches!(
+            discovery_result(exchange),
+            Ok(DiscoveryIdentity::Verified)
+        ));
+        assert_eq!(script.sent(), &[IDENTITY_REQUEST]);
+        assert_eq!(script.delivered(), 2);
+
+        drop(guard);
+        let records: Vec<Value> = std::fs::read_to_string(log.status().path.unwrap())
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .filter(|record: &Value| record["observation"]["request_kind"] == "Identity")
+            .collect();
+        assert_eq!(
+            records[0]["observation"]["identity_input"],
+            json!({
+                "before_request": true, "podxt": 1, "variax": 0, "other_identity": 0,
+                "malformed_identity": 1, "other_messages": 0, "duplicates": 0,
+            })
+        );
+        assert_eq!(records[1]["observation"]["stage"], "Send");
+        assert_eq!(
+            records[2]["observation"]["identity_input"],
+            json!({
+                "before_request": false, "podxt": 0, "variax": 2, "other_identity": 0,
+                "malformed_identity": 0, "other_messages": 0, "duplicates": 1,
+            })
+        );
+        assert_eq!(records[3]["observation"]["stage"], "WaitForReply");
+        assert!(
+            records
+                .iter()
+                .all(|row| row["operation"] == records[0]["operation"])
+        );
     }
 
     #[test]
@@ -1054,7 +1178,7 @@ mod tests {
     fn ambiguous_identity_stops() {
         let (exchange, script) = run(ScriptedIdentity::several(vec![
             bridge_reply(),
-            bridge_reply(),
+            guitar_reply(),
         ]));
         assert_eq!(exchange.failure, Some(IdentityFailure::Ambiguous));
         assert!(exchange.pair.is_none());
@@ -1064,8 +1188,8 @@ mod tests {
     }
 
     #[test]
-    fn a_second_reply_after_the_first_valid_one_is_ambiguous() {
-        let script = ScriptedIdentity::new([guitar_reply()]).arrive_after_first(guitar_reply());
+    fn a_distinct_reply_after_the_first_valid_one_is_ambiguous() {
+        let script = ScriptedIdentity::new([guitar_reply()]).arrive_after_first(bridge_reply());
         assert_eq!(script.queued_at_start(), 1);
         let (exchange, script) = run(script);
         assert_eq!(script.queued_at_start(), 1);
@@ -1133,12 +1257,12 @@ mod tests {
     }
 
     #[test]
-    fn extra_reply_is_ambiguous_and_cleanup_failure_stops_a_match() {
+    fn identical_replies_count_as_one_and_cleanup_failure_stops_a_match() {
         let (duplicate, script) = run(ScriptedIdentity::several(vec![
             guitar_reply(),
             guitar_reply(),
         ]));
-        assert_eq!(duplicate.failure, Some(IdentityFailure::Ambiguous));
+        assert_eq!(duplicate.failure, None);
         assert_eq!(duplicate.requests_sent, 1);
         assert_eq!(script.sent().len(), 1);
         assert_eq!(script.delivered(), 2);
