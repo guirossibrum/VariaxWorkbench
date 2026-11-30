@@ -69,8 +69,6 @@ pub(super) struct LivePanel {
     linux_follow_due: Option<(Instant, Location, CommandLog)>,
     follow_notices: VecDeque<(Instant, podxt::FollowNotice)>,
     #[cfg(any(test, target_os = "linux", target_os = "macos"))]
-    follow_read_due: Option<Instant>,
-    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
     follow_read: Option<follow::NotificationRead>,
     store: store::StorePanel,
     locker: locker::Locker,
@@ -964,7 +962,14 @@ impl LivePanel {
                                                 outstanding,
                                                 publish,
                                                 |notice| {
-                                                    listener.observe_follow(notice, Instant::now())
+                                                    // The ordered observer queues save notices.
+                                                    if !matches!(
+                                                        notice,
+                                                        podxt::FollowNotice::Save(_)
+                                                    ) {
+                                                        listener
+                                                            .observe_follow(notice, Instant::now());
+                                                    }
                                                 },
                                             )
                                         })?;
@@ -1166,10 +1171,7 @@ impl LivePanel {
         self.follow_notices.clear();
         self.tuner.device_notice(false);
         #[cfg(any(test, target_os = "linux", target_os = "macos"))]
-        {
-            self.follow_read_due = None;
-            drop(self.follow_read.take());
-        }
+        drop(self.follow_read.take());
     }
 
     fn select_physical_channel(&mut self, target: Location, ctx: &egui::Context, log: CommandLog) {
@@ -1312,6 +1314,10 @@ impl LivePanel {
     }
 
     fn poll_follow(&mut self, ctx: &egui::Context) {
+        self.poll_follow_at(ctx, Instant::now(), follow::notification_reads_approved());
+    }
+
+    fn poll_follow_at(&mut self, ctx: &egui::Context, _now: Instant, _reads_approved: bool) {
         let eligible = self.live_editing
             && self.recall_queue.is_empty()
             && !self.editor.has_pending()
@@ -1339,10 +1345,16 @@ impl LivePanel {
             self.follow_read = None;
             if eligible {
                 match result {
-                    Ok(update) => self.apply_follow_update(update, Instant::now()),
+                    Ok(update) => {
+                        if let Some(update) = update.into_read(&self.save_ingress) {
+                            self.apply_follow_update(update, Instant::now());
+                        }
+                    }
                     Err(error) => self.message = Some(error),
                 }
                 self.follow_notices.append(&mut notices);
+                self.follow_notices
+                    .append(&mut self.save_ingress.take_follow());
                 self.follow_notices
                     .make_contiguous()
                     .sort_by_key(|item| item.0);
@@ -1355,18 +1367,13 @@ impl LivePanel {
         } else {
             while let Some(&(at, notice)) = self.follow_notices.front() {
                 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
-                if follow::notification_reads_approved()
-                    && let Some((delay, request)) = notice.read()
-                {
-                    let now = Instant::now();
-                    let due = *self.follow_read_due.get_or_insert(now + delay);
-                    let remaining = due.saturating_duration_since(now);
+                if _reads_approved && let Some((delay, request)) = notice.read() {
+                    let remaining = (at + delay).saturating_duration_since(_now);
                     if !remaining.is_zero() {
                         ctx.request_repaint_after(remaining);
                         return;
                     }
-                    if self.try_start_follow_read(request, ctx) {
-                        self.follow_read_due = None;
+                    if self.try_start_follow_read(request, _reads_approved, ctx) {
                         self.follow_notices.pop_front();
                         if let Some(update) = notice.update() {
                             self.apply_follow_update(update, at);
@@ -1449,7 +1456,12 @@ impl LivePanel {
     }
 
     #[cfg(any(test, target_os = "linux", target_os = "macos"))]
-    fn try_start_follow_read(&mut self, request: podxt::FollowRead, ctx: &egui::Context) -> bool {
+    fn try_start_follow_read(
+        &mut self,
+        request: podxt::FollowRead,
+        approved: bool,
+        ctx: &egui::Context,
+    ) -> bool {
         let Some(device) = self.device.clone() else {
             return false;
         };
@@ -1470,6 +1482,7 @@ impl LivePanel {
             ordered,
             Arc::clone(&self.editor.reply_pending),
             request,
+            approved,
             log,
             ctx,
         ) {

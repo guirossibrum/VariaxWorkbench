@@ -224,6 +224,11 @@ impl Link for FakeLink<'_> {
         Ok(self.reply.take())
     }
 
+    fn check_receive_continuity(&mut self) -> Result<(), String> {
+        assert!(self.held.get(), "continuity check without the rig lock");
+        Ok(())
+    }
+
     fn elapsed(&self) -> Duration {
         self.time.get()
     }

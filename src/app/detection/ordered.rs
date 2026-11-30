@@ -6,7 +6,7 @@ use line6_devices::{
     family::podxt::{
         FollowNotice, LIVE_STATE_CCS, controller_notification,
         diagnostic::{Observation as PodxtFact, RecallPhase},
-        follow_notification,
+        follow_notification, unsolicited_tone,
     },
     gate::{GatePolicy, Operation},
     midi::{Event, ReceiveObserver},
@@ -585,8 +585,8 @@ impl Observe<'_> {
 impl ReceiveObserver for Observe<'_> {
     fn event(&self, event: &Event) {
         self.saves.event(event);
-        if self.passive.get()
-            && let Some(notice) = follow_notification(event)
+        if let Some(notice) = follow_notification(event)
+            && (self.passive.get() || matches!(notice, FollowNotice::Save(_)))
         {
             let now = Instant::now();
             match notice {
@@ -993,11 +993,6 @@ impl Receiver<'_> {
         }
         if released { notices } else { Vec::new() }
     }
-}
-
-fn unsolicited_tone(event: &Event) -> bool {
-    matches!(event, Event::Sysex(frame) if frame.starts_with(&[0xf0, 0, 1, 0x0c, 3, 0x74])
-        || frame == &[0xf0, 0, 1, 0x0c, 3, 0x72, 0xf7])
 }
 
 #[cfg(test)]

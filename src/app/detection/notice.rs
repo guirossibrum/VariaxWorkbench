@@ -77,6 +77,15 @@ pub(in crate::editor) struct FreshSavedSlot {
     stored: StoredTone,
 }
 
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+impl FreshSavedSlot {
+    pub fn into_current(self, ingress: &PodxtSaveIngress) -> Option<StoredTone> {
+        self.refresh
+            .matches(ingress, self.stored.location)
+            .then_some(self.stored)
+    }
+}
+
 #[cfg(feature = "usb")]
 #[allow(dead_code)]
 impl SavedSlotRefresh {
@@ -164,7 +173,7 @@ impl PodxtSaveIngress {
 
     /// Revalidate at consumption time. Keep the proof with these exact bytes.
     /// This check does not reserve the link or exclude subsequent saves.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn fresh_saved_slot<'a>(
         &self,
         slot: Location,
@@ -275,6 +284,7 @@ impl SaveListener {
 impl ReceiveObserver for SaveListener {
     fn event(&self, event: &Event) {
         if let Event::Sysex(frame) = event
+            && frame.len() == 9
             && frame.starts_with(&[0xf0, 0x00, 0x01, 0x0c, 0x03, 0x24])
         {
             match save_notification(frame) {
@@ -323,6 +333,7 @@ pub(super) fn decode(frame: &[u8]) -> Option<Result<Notice, &'static str>> {
         })),
         Some([0x7f, 0x03]) if frame.len() == 12 => Some(Ok(Notice::Disconnected)),
         Some([0x03, 0x11] | [0x7f, 0x03]) => Some(Err("malformed notice length")),
+        Some([0x03, 0x24]) => None,
         Some([0x03, _]) if frame.len() == 11 => Some(Err("unknown 03 notice opcode")),
         Some([0x7f, _]) if frame.len() == 12 => Some(Err("unknown 7F notice opcode")),
         _ => None,
