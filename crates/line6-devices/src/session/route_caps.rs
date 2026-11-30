@@ -98,6 +98,7 @@ impl RouteClass {
             },
             Self::LinuxVariaxUsbInterface | Self::MacVariaxUsbInterface => RouteCaps {
                 working_buffer_read: true,
+                variax_follow: VariaxFollowMode::Open,
                 ..RouteCaps::UNSUPPORTED
             },
             Self::Unspecified

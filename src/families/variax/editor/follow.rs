@@ -418,10 +418,6 @@ impl Follow {
     }
 
     fn source(&self) -> Option<Source> {
-        #[cfg(all(target_os = "linux", not(test)))]
-        {
-            Some(read_updates)
-        }
         #[cfg(test)]
         {
             self.test_source.or_else(|| {
@@ -432,16 +428,18 @@ impl Follow {
                     .then_some(paired_follow_fixture::unavailable)
             })
         }
-        #[cfg(all(target_os = "macos", not(test)))]
+        #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
         {
+            use line6_devices::session::VariaxFollowMode;
+
             let attachment = self.attachment.as_ref()?;
-            if attachment.key.attachment.standalone_variax {
-                Some(read_updates)
-            } else {
-                attachment
+            match attachment.route_class().capabilities().variax_follow {
+                VariaxFollowMode::Open => Some(read_updates),
+                VariaxFollowMode::CompanionOnly => attachment
                     .companion
                     .as_ref()
-                    .map(|_| wait_for_mac_companion as Source)
+                    .map(|_| wait_for_companion as Source),
+                VariaxFollowMode::None => None,
             }
         }
         #[cfg(all(not(any(target_os = "linux", target_os = "macos")), not(test)))]
@@ -1422,8 +1420,8 @@ fn read_on_companion(
     }
 }
 
-#[cfg(all(target_os = "macos", not(test)))]
-fn wait_for_mac_companion(
+#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+fn wait_for_companion(
     _: &Attachment,
     _: &AtomicBool,
     _: &AtomicBool,
@@ -1434,7 +1432,7 @@ fn wait_for_mac_companion(
     Ok(ListenEnd::Busy)
 }
 
-#[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
+#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
 fn read_updates(
     attachment: &Attachment,
     stop: &AtomicBool,

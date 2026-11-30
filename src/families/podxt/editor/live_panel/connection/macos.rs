@@ -1,8 +1,10 @@
 use super::super::TraceOperation;
 use super::{RunOnLink, verified_usb_location};
 use crate::editor::detection;
-use line6_devices::device_lock::DeviceLock;
+use line6_devices::{device_lock::DeviceLock, session::RouteClass};
 use std::sync::atomic::AtomicBool;
+
+pub(in super::super) const SCOPED_ROUTE: RouteClass = RouteClass::MacUsbInterrupt;
 
 pub(in super::super) fn with_verified_platform_link<T>(
     device: &detection::DeviceKey,

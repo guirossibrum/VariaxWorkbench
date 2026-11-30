@@ -2,10 +2,15 @@ use super::super::TraceOperation;
 use super::{Link, RunOnLink};
 #[cfg(not(test))]
 use crate::editor::detection;
+#[cfg(not(test))]
+use line6_devices::session::RouteClass;
 use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::Instant,
 };
+
+#[cfg(not(test))]
+pub(in super::super) const SCOPED_ROUTE: RouteClass = RouteClass::LinuxPodxtRawMidi;
 
 #[cfg(not(test))]
 pub(in super::super) fn open_platform(

@@ -11,16 +11,18 @@ use variax_workbench::hardware_gates::{self, Gate};
 
 #[cfg(any(test, target_os = "linux"))]
 mod linux;
+#[cfg(all(not(test), target_os = "linux"))]
+pub(super) use linux::{
+    SCOPED_ROUTE, open_platform, with_platform_link, with_verified_platform_link,
+};
 #[cfg(any(test, target_os = "linux"))]
 pub(super) use linux::{checked_release, run_owned_linux_link, with_owned_linux_link};
-#[cfg(all(not(test), target_os = "linux"))]
-pub(super) use linux::{open_platform, with_platform_link, with_verified_platform_link};
 
 #[cfg(all(not(test), target_os = "macos"))]
 mod macos;
 #[cfg(all(not(test), target_os = "macos"))]
 pub(super) use macos::{
-    with_verified_platform_link, with_verified_platform_link as with_platform_link,
+    SCOPED_ROUTE, with_verified_platform_link, with_verified_platform_link as with_platform_link,
 };
 
 #[cfg(not(test))]

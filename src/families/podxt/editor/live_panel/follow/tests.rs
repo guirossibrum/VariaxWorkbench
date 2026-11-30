@@ -12,6 +12,19 @@ fn buffer(name: &str, slot: u16) -> EditorBuffer {
 }
 
 #[test]
+fn only_the_scoped_usb_route_can_start_a_passive_follow_worker() {
+    assert!(uses_scoped_usb_follow(RouteClass::MacUsbInterrupt));
+    for route in [
+        RouteClass::LinuxPodxtRawMidi,
+        RouteClass::LinuxUsbInterrupt,
+        RouteClass::MacPodxtInterrupt,
+        RouteClass::Unspecified,
+    ] {
+        assert!(!uses_scoped_usb_follow(route));
+    }
+}
+
+#[test]
 fn mac_follow_delivers_rapid_programs_and_saves_in_order_without_sending() {
     for checked_release_fails in [false, true] {
         let held = Cell::new(true);
