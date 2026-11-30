@@ -112,7 +112,7 @@ fn missing_local_copy_is_read_after_program_and_used_on_the_next_click() {
 }
 
 #[test]
-fn reselecting_with_an_app_draft_shows_saved_bytes_and_keeps_the_draft() {
+fn recall_keeps_a_draft_until_an_addressed_read_matches_it() {
     let ctx = egui::Context::default();
     let (a, _) = recall_pair();
     let saved_a = valid_dump("Saved 2A");
@@ -129,10 +129,10 @@ fn reselecting_with_an_app_draft_shows_saved_bytes_and_keeps_the_draft() {
     panel
         .editor
         .publish_test_edit(panel.device.as_ref().unwrap(), saved, edited.clone());
-    panel.update_playing(edited);
+    panel.update_playing(edited.clone());
 
     expect_action(&steps, Some(a), fast_requests(a), || Ok(()));
-    click_text(&ctx, &mut app, "2A · Draft  Saved 2A");
+    click_text(&ctx, &mut app, "2A !  Saved 2A");
     finish_action(&ctx, &mut app, &steps);
     let panel = &app.podxt().live;
     assert_eq!(panel.snapshot.tone.as_ref(), Some(&saved_a));
@@ -141,6 +141,24 @@ fn reselecting_with_an_app_draft_shows_saved_bytes_and_keeps_the_draft() {
         panel.playing_draft_status(),
         Some(crate::editor::podxt_panel::live_panel::PlayingDraftStatus::Differs)
     );
+    rendered(&ctx, &mut app, &["2A · Draft  Saved 2A"]);
+
+    app.podxt_mut().live.snapshot.library.remove(&a.address());
+    expect_action(
+        &steps,
+        Some(a),
+        vec![
+            (PodxtRequest::Program(a), vec![]),
+            (PodxtRequest::Stored(a), edited.tone.raw.clone()),
+        ],
+        || Ok(()),
+    );
+    click_text(&ctx, &mut app, "2A · Draft  Saved 2A");
+    finish_action(&ctx, &mut app, &steps);
+    let panel = &app.podxt().live;
+    assert_eq!(panel.stored_tone(a), Some(&edited.tone));
+    assert!(panel.channel_draft(a).is_none());
+    rendered(&ctx, &mut app, &[ROW_A]);
 }
 
 #[test]

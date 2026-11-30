@@ -1603,7 +1603,7 @@ impl PodxtEditor {
                     #[cfg(not(feature = "usb"))]
                     let unsynchronized = false;
                     let unsaved = browsing && self.pod_selected.is_some_and(|index| self.pod_library.is_dirty(index));
-                    let suffix = if *draft { " · Draft" } else if unsaved || unsynchronized { " !" } else { "" };
+                    let suffix = if *draft && !unsynchronized { " · Draft" } else if unsaved || unsynchronized { " !" } else { "" };
                     #[cfg(feature = "usb")]
                     let imported = self.live.channel_draft_is_imported(*slot);
                     #[cfg(not(feature = "usb"))]

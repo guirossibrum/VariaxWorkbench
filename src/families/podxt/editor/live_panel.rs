@@ -1530,6 +1530,7 @@ impl LivePanel {
         ) {
             let buffer = buffer.clone();
             if let Some(stored) = self.editor.take_selected_tone_read() {
+                self.editor.reconcile_stored(&stored);
                 self.snapshot
                     .library
                     .insert(stored.location.address(), stored.tone);
@@ -1803,10 +1804,17 @@ impl LivePanel {
     pub(super) fn channel_modified(&self, slot: Location) -> bool {
         self.snapshot.channel == Some(slot)
             && (self.editor.has_pending()
-                || self.editor.draft(slot).is_some()
                 || self
                     .cached_channel_comparison(slot)
-                    .is_some_and(|comparison| comparison.has_name_or_control_difference()))
+                    .is_some_and(|comparison| comparison.has_name_or_control_difference())
+                || matches!(
+                    self.editor.playing_draft_status(slot),
+                    Some(PlayingDraftStatus::Playing | PlayingDraftStatus::Imported)
+                ) && self
+                    .stored_tone(slot)
+                    .and_then(|tone| podxt::TonePayload::from_dump(tone).ok())
+                    .as_ref()
+                    != self.editor.draft(slot))
     }
 
     fn cached_channel_comparison(&self, slot: Location) -> Option<podxt::RecallComparison> {
