@@ -419,7 +419,9 @@ pub(super) fn run<B: Backend>(
     let worker_started = std::cell::Cell::new(false);
     let report = admitted(&request.action, || {
         #[cfg(feature = "usb")]
-        if request.action.is_backup() && !backup::offered(request.family) {
+        if request.action.is_backup()
+            && !backup::offered(request.family, request.action == Action::FullBackup)
+        {
             return Err("Device Check does not offer that backup on this platform.".into());
         }
         #[cfg(not(feature = "usb"))]
@@ -636,7 +638,7 @@ pub(super) fn run<B: Backend>(
                         }
                     }
                     #[cfg(feature = "usb")]
-                    if backup::offered(Some(selection_family(is_pod))) {
+                    if backup::offered(Some(selection_family(is_pod)), false) {
                         row.operations.push(if is_pod {
                             "device backup podxt"
                         } else {
@@ -645,7 +647,7 @@ pub(super) fn run<B: Backend>(
                     }
                     #[cfg(feature = "usb")]
                     if !is_pod
-                        && backup::offered(Some(DeviceFamily::VariaxWorkbench))
+                        && backup::offered(Some(DeviceFamily::VariaxWorkbench), true)
                         && !is_locked(Gate::CurrentSettingsRead)
                     {
                         row.operations.push("device backup variax --full");

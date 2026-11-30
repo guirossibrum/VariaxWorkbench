@@ -798,11 +798,11 @@ PODxt Live current tone and the two Device Check library backups.
   folder with the Device Check files and SHA-256 manifest. An existing capture
   is preserved. A stopped sweep keeps the data it captured in an
   `-INCOMPLETE` folder and reports a partial result with a nonzero exit.
-- `backup variax` is available on Linux. It switches through 60 presets,
-  reads their metadata and 12 bank names, and attempts to reselect the
-  original preset. A silent identity request receives one retry on that
-  connection and one fresh connection after checked release if still quiet.
-  The result includes the switch-back outcome.
+- `backup variax` is available on Linux and macOS USB builds. It switches
+  through 60 presets, reads their metadata and 12 bank names, and attempts to
+  reselect the original preset. A silent identity request receives one retry
+  on that connection and one fresh connection after checked release if still
+  quiet. The result includes the switch-back outcome. [#437](https://github.com/guirossibrum/VariaxWorkbench/issues/437)
 - `backup podxt` reads 299 stored tones and setups by address. It also
   queries installed packs and reads the current tone before and after the
   sweep. Both backup commands require `--yes` and an explicit output folder.
@@ -828,7 +828,7 @@ variax-workbench device backup variax --full --output BACKUP_ROOT --json --yes
   check after step 2, save the report and start a fresh Device Check.
   Ctrl+C stops the ladder. An in-flight settings read finishes its checked
   release before the command returns.
-- On Linux, `backup variax --full` verifies the attached rig, then reads all
+- The Linux Device Check extension `backup variax --full` verifies the attached rig, then reads all
   60 stored programs, bank names and metadata. It changes presets and
   attempts to reselect the original. Verified program files contain 3,276
   bytes each, including the firmware checksum. A stopped sweep preserves
