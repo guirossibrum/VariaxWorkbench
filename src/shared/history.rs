@@ -29,6 +29,22 @@ impl<T: Clone> History<T> {
         *self = Self::new(original);
     }
 
+    pub fn has_undo_step(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn has_redo_step(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    pub fn original(&self) -> &T {
+        &self.original
+    }
+
+    pub fn clear_redo(&mut self) {
+        self.redo.clear();
+    }
+
     pub fn clear_steps(&mut self) {
         self.undo.clear();
         self.redo.clear();

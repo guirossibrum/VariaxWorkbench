@@ -248,9 +248,7 @@ impl Workbench {
         id: Option<&str>,
         editor_allowed: bool,
     ) {
-        if id != Some("variax") {
-            return;
-        }
+        let Some(family) = supported(id) else { return };
         let menu = ui.menu_button("Edit", |ui| {
             for (label, action, shortcut) in [
                 ("Undo", HistoryAction::Undo, Some(egui::Modifiers::COMMAND)),
@@ -276,7 +274,11 @@ impl Workbench {
             }
         });
         if button_input(&menu.response).is_some() {
-            self.shell_button(ShellAction::EditorEditMenu, "variax", Disposition::Accepted);
+            self.shell_button(
+                ShellAction::EditorEditMenu,
+                family.id(),
+                Disposition::Accepted,
+            );
         }
     }
 

@@ -1,5 +1,6 @@
 use super::*;
 use std::collections::BTreeMap;
+use variax_workbench::HistoryAction;
 use variax_workbench::pod_preset::{
     PodMetadata, PodModelChange, PodTone, PodxtSwap, PodxtToneHistory, ToneError,
     replace_podxt_draft_tone,
@@ -31,10 +32,6 @@ impl ParameterPanel {
         self.metadata
             .take()
             .is_some_and(|draft| draft.original != draft.values)
-    }
-
-    pub(super) fn can_history(&self, index: Option<usize>, redo: bool) -> bool {
-        self.history.can_history(index, redo)
     }
 }
 
@@ -138,6 +135,81 @@ impl PodxtEditor {
     }
 
     pub(super) fn table_history(&mut self, redo: bool) -> Disposition {
+        self.restore_file_history(if redo {
+            HistoryAction::Redo
+        } else {
+            HistoryAction::Undo
+        })
+    }
+
+    pub(super) fn file_history_available(&self, action: HistoryAction) -> bool {
+        self.pod_bundle.as_ref().is_some_and(|bundle| {
+            self.parameter_panel
+                .history
+                .can_restore_bundle(bundle, action)
+        }) || ((self.pod_bundle.is_none() || action != HistoryAction::RevertToOriginal)
+            && self.file_history_available_at(self.pod_selected, action))
+    }
+
+    pub(super) fn file_history_available_at(
+        &self,
+        index: Option<usize>,
+        action: HistoryAction,
+    ) -> bool {
+        index.is_some_and(|index| {
+            self.pod_library
+                .tone(index)
+                .is_some_and(|tone| self.parameter_panel.history.can_step(index, tone, action))
+        })
+    }
+
+    pub(super) fn begin_file_history_gesture(&mut self, index: usize) {
+        if let Some(tone) = self.pod_library.tone(index) {
+            self.parameter_panel.history.begin_gesture(index, tone);
+        }
+    }
+
+    pub(super) fn finish_file_history_gesture(&mut self) {
+        self.parameter_panel
+            .history
+            .end_gesture(|index| self.pod_library.tone(index).cloned());
+    }
+
+    pub(super) fn restore_file_history(&mut self, action: HistoryAction) -> Disposition {
+        let tone_step = action != HistoryAction::RevertToOriginal
+            && self.file_history_available_at(self.pod_selected, action);
+        if !tone_step && let Some(bundle) = &mut self.pod_bundle {
+            return match self.parameter_panel.history.restore_bundle(
+                &mut self.pod_library,
+                bundle,
+                action,
+            ) {
+                Ok(true) => {
+                    self.pod_document_generation = self.pod_document_generation.wrapping_add(1);
+                    self.clear_pod_stages();
+                    self.parameter_panel.metadata = None;
+                    self.parameter_panel.slider = None;
+                    let selected = self
+                        .pod_selected
+                        .filter(|&index| index < self.pod_library.len())
+                        .or_else(|| (!self.pod_library.is_empty()).then_some(0));
+                    if let Some(index) = selected {
+                        self.select_pod_index(index);
+                    } else {
+                        self.pod_selected = None;
+                        self.pod_bank = 0;
+                        self.refresh_selected_pod_name();
+                    }
+                    self.pod_message = "Restored the library snapshot.".into();
+                    Disposition::Applied
+                }
+                Ok(false) => Disposition::NoOp,
+                Err(error) => {
+                    self.pod_message = error.detail();
+                    Disposition::Failed
+                }
+            };
+        }
         let Some(index) = self
             .pod_selected
             .filter(|&index| self.pod_library.tone(index).is_some())
@@ -145,15 +217,17 @@ impl PodxtEditor {
             return Disposition::Blocked;
         };
         match self.with_tone_history(index, |history, tone, replace| {
-            history.step(index, tone, redo, replace)
+            history.step(index, tone, action, replace)
         }) {
-            Ok(false) => Disposition::Blocked,
+            Ok(false) => Disposition::NoOp,
             Ok(true) => {
                 self.refresh_selected_pod_name();
-                self.pod_message = if redo {
-                    "Tone edit redone."
-                } else {
-                    "Tone edit undone."
+                self.parameter_panel.metadata = None;
+                self.parameter_panel.slider = None;
+                self.pod_message = match action {
+                    HistoryAction::Undo => "Tone edit undone.",
+                    HistoryAction::Redo => "Tone edit redone.",
+                    HistoryAction::RevertToOriginal => "Original tone restored.",
                 }
                 .into();
                 Disposition::Applied

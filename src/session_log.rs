@@ -464,6 +464,17 @@ pub enum PodxtAction {
     SwapToneSettings,
     UndoFileEdit,
     RedoFileEdit,
+    RevertFileToOriginal,
+    UndoStageEdit,
+    RedoStageEdit,
+    RevertStageToOriginal,
+    UndoLockerEdit,
+    RedoLockerEdit,
+    RevertLockerToOriginal,
+    UndoLibraryBrowserEdit,
+    RedoLibraryBrowserEdit,
+    RevertLibraryBrowserToOriginal,
+
     SaveCopyAndOpen,
     DiscardAndOpen,
     CancelOpen,
@@ -619,6 +630,40 @@ pub enum PodxtAction {
     StoreOriginalSlot,
     VerifyOriginalStoreBackup,
     VerifyWholeToneBackup,
+}
+
+impl PodxtAction {
+    pub fn file_history(action: crate::HistoryAction) -> Self {
+        match action {
+            crate::HistoryAction::Undo => Self::UndoFileEdit,
+            crate::HistoryAction::Redo => Self::RedoFileEdit,
+            crate::HistoryAction::RevertToOriginal => Self::RevertFileToOriginal,
+        }
+    }
+
+    pub fn stage_history(action: crate::HistoryAction) -> Self {
+        match action {
+            crate::HistoryAction::Undo => Self::UndoStageEdit,
+            crate::HistoryAction::Redo => Self::RedoStageEdit,
+            crate::HistoryAction::RevertToOriginal => Self::RevertStageToOriginal,
+        }
+    }
+
+    pub fn browser_history(action: crate::HistoryAction) -> Self {
+        match action {
+            crate::HistoryAction::Undo => Self::UndoLibraryBrowserEdit,
+            crate::HistoryAction::Redo => Self::RedoLibraryBrowserEdit,
+            crate::HistoryAction::RevertToOriginal => Self::RevertLibraryBrowserToOriginal,
+        }
+    }
+
+    pub fn locker_history(action: crate::HistoryAction) -> Self {
+        match action {
+            crate::HistoryAction::Undo => Self::UndoLockerEdit,
+            crate::HistoryAction::Redo => Self::RedoLockerEdit,
+            crate::HistoryAction::RevertToOriginal => Self::RevertLockerToOriginal,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Serialize)]

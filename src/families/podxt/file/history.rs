@@ -5,26 +5,34 @@ use std::{
     sync::Arc,
 };
 
-use super::{PodControl, PodModelChange, PodTone, PodToneSettings, ToneError};
+use crate::{History, HistoryAction};
+
+use super::{
+    Library, PodBundleLibrary, PodControl, PodModelChange, PodTone, PodToneSettings, ToneError,
+    podxt_bundle_tones,
+};
 
 #[derive(Default)]
 pub struct PodxtToneHistory {
-    histories: BTreeMap<usize, ToneHistory>,
+    histories: BTreeMap<usize, History<Revision>>,
+    bundle: Option<PodxtBundleHistory>,
     clipboard: Option<SwapSettings>,
+    gesture: Option<usize>,
     pub swap_buffer: Option<Arc<SwapSettings>>,
     pub unknown: BTreeMap<usize, BTreeSet<u32>>,
 }
 
-#[derive(Default)]
-struct ToneHistory {
-    undo: Vec<Revision>,
-    redo: Vec<Revision>,
-}
-
+#[derive(Clone)]
 struct Revision {
     bytes: Vec<u8>,
     unknown: BTreeSet<u32>,
     swap: Option<SwapTransition>,
+}
+
+impl Revision {
+    fn same_tone(&self, other: &Self) -> bool {
+        self.bytes == other.bytes && self.unknown == other.unknown
+    }
 }
 
 #[derive(Clone)]
@@ -63,20 +71,6 @@ pub enum PodxtSwap {
     NoChange,
 }
 
-impl ToneHistory {
-    fn stack(&mut self, redo: bool) -> &mut Vec<Revision> {
-        if redo { &mut self.redo } else { &mut self.undo }
-    }
-
-    fn push(&mut self, redo: bool, revision: Revision) {
-        let stack = self.stack(redo);
-        stack.push(revision);
-        if stack.len() > 32 {
-            stack.remove(0);
-        }
-    }
-}
-
 #[derive(Clone, Copy)]
 pub enum PodxtSettingsBuffer {
     Clipboard,
@@ -84,20 +78,100 @@ pub enum PodxtSettingsBuffer {
 }
 
 impl PodxtToneHistory {
-    pub fn clear_history(&mut self) {
+    pub fn open_bundle(&mut self, bundle: Option<&PodBundleLibrary>) {
+        self.clear_tones();
+        self.bundle = bundle.map(PodxtBundleHistory::new);
+    }
+
+    fn clear_tones(&mut self) {
         self.histories.clear();
+        self.gesture = None;
         self.unknown.clear();
     }
 
+    pub fn clear_history(&mut self) {
+        self.clear_tones();
+        if let Some(bundle) = &mut self.bundle {
+            bundle.0.clear_steps();
+        }
+    }
+
+    pub fn can_restore_bundle(&self, bundle: &PodBundleLibrary, action: HistoryAction) -> bool {
+        self.bundle
+            .as_ref()
+            .is_some_and(|history| history.can_restore(bundle, action))
+    }
+
+    pub fn restore_bundle(
+        &mut self,
+        library: &mut Library,
+        bundle: &mut PodBundleLibrary,
+        action: HistoryAction,
+    ) -> Result<bool, ToneError> {
+        let Some(mut history) = self.bundle.clone() else {
+            return Ok(false);
+        };
+        if !history.can_restore(bundle, action) {
+            return Ok(false);
+        }
+        let mut restored = bundle.clone();
+        if !history.restore(&mut restored, action)? {
+            return Ok(false);
+        }
+        let mut restored_tones = podxt_bundle_tones(&restored)?;
+        let saved_bundle = PodBundleLibrary::parse(restored.saved.clone())?;
+        for (index, entry) in restored_tones.tones.iter_mut().enumerate() {
+            if let Some((bank, slot)) = restored.entry_location(index)
+                && let Ok(saved) = saved_bundle.tone(bank, slot)
+            {
+                entry.saved = saved.into_bytes();
+            }
+        }
+        self.clear_tones();
+        self.bundle = Some(history);
+        *library = restored_tones;
+        *bundle = restored;
+        Ok(true)
+    }
+
     pub fn clear_tone_history(&mut self, index: usize) {
+        if self.gesture == Some(index) {
+            self.gesture = None;
+        }
         self.histories.remove(&index);
         self.unknown.remove(&index);
     }
 
-    pub fn can_history(&self, index: Option<usize>, redo: bool) -> bool {
-        index
-            .and_then(|index| self.histories.get(&index))
-            .is_some_and(|history| !if redo { &history.redo } else { &history.undo }.is_empty())
+    pub fn begin_gesture(&mut self, index: usize, tone: &PodTone) {
+        let current = self.revision(index, tone, None);
+        self.gesture = Some(index);
+        self.histories
+            .entry(index)
+            .or_insert_with(|| History::new(current.clone()))
+            .begin_gesture(&current);
+    }
+
+    pub fn end_gesture(&mut self, tone: impl FnOnce(usize) -> Option<PodTone>) {
+        if let Some(index) = self.gesture.take()
+            && let Some(tone) = tone(index)
+        {
+            let current = self.revision(index, &tone, None);
+            if let Some(history) = self.histories.get_mut(&index) {
+                history.end_gesture(&current, Revision::same_tone);
+            }
+        }
+    }
+
+    pub fn can_step(&self, index: usize, tone: &PodTone, action: HistoryAction) -> bool {
+        self.histories.get(&index).is_some_and(|history| {
+            history
+                .target(
+                    action,
+                    &self.revision(index, tone, None),
+                    Revision::same_tone,
+                )
+                .is_some()
+        })
     }
 
     pub fn edit(
@@ -139,6 +213,10 @@ impl PodxtToneHistory {
         Ok(true)
     }
 
+    pub fn record_replacement(&mut self, index: usize, before: &PodTone) {
+        self.record_edit(index, before, BTreeSet::new(), None);
+    }
+
     fn record_edit(
         &mut self,
         index: usize,
@@ -146,11 +224,20 @@ impl PodxtToneHistory {
         unknown: BTreeSet<u32>,
         swap: Option<SwapTransition>,
     ) {
+        if let Some(bundle) = &mut self.bundle {
+            bundle.0.clear_redo();
+        }
         let revision = self.revision(index, prior, swap);
         self.unknown.insert(index, unknown);
-        let history = self.histories.entry(index).or_default();
-        history.push(false, revision);
-        history.redo.clear();
+        self.histories
+            .entry(index)
+            .or_insert_with(|| {
+                History::new(Revision {
+                    swap: None,
+                    ..revision.clone()
+                })
+            })
+            .record(revision);
     }
 
     fn revision(&self, index: usize, tone: &PodTone, swap: Option<SwapTransition>) -> Revision {
@@ -235,33 +322,63 @@ impl PodxtToneHistory {
         &mut self,
         index: usize,
         current: &PodTone,
-        redo: bool,
+        action: HistoryAction,
         replace: impl FnOnce(Vec<u8>) -> Result<(), ToneError>,
     ) -> Result<bool, ToneError> {
-        let Some(revision) = self
-            .histories
-            .get_mut(&index)
-            .and_then(|history| history.stack(redo).last())
-        else {
+        let mut current = self.revision(index, current, None);
+        let Some(history) = self.histories.get_mut(&index) else {
             return Ok(false);
         };
-        replace(revision.bytes.clone())?;
-        let revision = self
-            .histories
-            .entry(index)
-            .or_default()
-            .stack(redo)
-            .pop()
-            .unwrap();
-        let inverse = self.revision(index, current, revision.swap.clone());
-        if let Some(swap) = revision.swap {
-            swap.restore(&mut self.swap_buffer, redo);
+        let Some(target) = history.target(action, &current, Revision::same_tone) else {
+            return Ok(false);
+        };
+        replace(target.bytes.clone())?;
+        current.swap = target.swap.clone();
+        history.apply(action, &mut current, Revision::same_tone);
+        if let Some(swap) = current.swap {
+            swap.restore(&mut self.swap_buffer, action == HistoryAction::Redo);
         }
-        self.unknown.insert(index, revision.unknown);
-        self.histories
-            .entry(index)
-            .or_default()
-            .push(!redo, inverse);
+        self.unknown.insert(index, current.unknown);
+        Ok(true)
+    }
+}
+
+/// Snapshots for the whole collection in a Tone Locker library browser.
+#[derive(Clone)]
+pub struct PodxtBundleHistory(History<Arc<[u8]>>);
+
+impl PodxtBundleHistory {
+    pub fn new(library: &PodBundleLibrary) -> Self {
+        Self(History::new(Arc::from(library.as_bytes())))
+    }
+
+    pub fn record(&mut self, before: Arc<[u8]>, library: &PodBundleLibrary) {
+        if before.as_ref() != library.as_bytes() {
+            self.0.record(before);
+        }
+    }
+
+    pub fn can_restore(&self, library: &PodBundleLibrary, action: HistoryAction) -> bool {
+        match action {
+            HistoryAction::Undo => self.0.has_undo_step(),
+            HistoryAction::Redo => self.0.has_redo_step(),
+            HistoryAction::RevertToOriginal => self.0.original().as_ref() != library.as_bytes(),
+        }
+    }
+
+    pub fn restore(
+        &mut self,
+        library: &mut PodBundleLibrary,
+        action: HistoryAction,
+    ) -> Result<bool, ToneError> {
+        let mut current = Arc::from(library.as_bytes());
+        let Some(target) = self.0.target(action, &current, PartialEq::eq) else {
+            return Ok(false);
+        };
+        let mut restored = PodBundleLibrary::parse(target.to_vec())?;
+        restored.saved.clone_from(&library.saved);
+        self.0.apply(action, &mut current, PartialEq::eq);
+        *library = restored;
         Ok(true)
     }
 }

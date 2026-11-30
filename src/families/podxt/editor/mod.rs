@@ -1,4 +1,5 @@
 use super::*;
+use variax_workbench::HistoryAction;
 use variax_workbench::{pod_preset::Library, session_log::Disposition, ui::chrome};
 
 mod diagnostics;
@@ -3042,6 +3043,16 @@ impl PodxtEditor {
             index,
             bytes,
         )?;
+        if let Some(before) = &prior
+            && self
+                .pod_library
+                .tone(index)
+                .is_some_and(|tone| tone != before)
+        {
+            self.parameter_panel
+                .history
+                .record_replacement(index, before);
+        }
         self.pod_tone_replaced(index, prior.as_ref());
         Ok(())
     }
@@ -3208,6 +3219,9 @@ impl PodxtEditor {
         self.pod_library = library;
         self.pod_bundle = Some(bundle);
         self.parameter_panel.clear_history();
+        self.parameter_panel
+            .history
+            .open_bundle(self.pod_bundle.as_ref());
         self.pod_document_generation = self.pod_document_generation.wrapping_add(1);
         self.pod_selected = Some(0);
         self.pod_eq_reset_pending = None;
@@ -3969,14 +3983,34 @@ impl FamilyTab for PodxtEditor {
             }
         }
     }
-    fn undo(&mut self) {
-        if !self.stage_is_current() {
-            self.table_history(false);
+    fn history_available(&self, action: HistoryAction) -> bool {
+        if self.stage_is_current() {
+            #[cfg(feature = "usb")]
+            return self.live.history_available(action);
+            #[cfg(not(feature = "usb"))]
+            return false;
         }
+        self.file_history_available(action)
     }
-    fn redo(&mut self) {
-        if !self.stage_is_current() {
-            self.table_history(true);
+
+    fn run_history(
+        &mut self,
+        action: HistoryAction,
+        trace: &variax_workbench::session_log::Operation,
+    ) {
+        if self.stage_is_current() {
+            #[cfg(feature = "usb")]
+            self.live.restore_history(
+                action,
+                &diagnostics::CommandLog {
+                    operation: trace.clone(),
+                    action: PodxtAction::stage_history(action),
+                    input: None,
+                },
+            );
+        } else {
+            let disposition = self.restore_file_history(action);
+            trace.podxt_action(PodxtAction::file_history(action), disposition);
         }
     }
     fn pending_changes(&self) -> tabs::PendingChanges {
@@ -4129,11 +4163,18 @@ impl FamilyTab for PodxtEditor {
         self.live.cancel_connection_sync();
     }
     fn poll(&mut self, _ctx: &egui::Context) {
+        let pointer_released = !_ctx.input(|input| input.pointer.any_down());
+        if pointer_released {
+            self.finish_file_history_gesture();
+        }
         #[cfg(feature = "usb")]
         {
             let was_live = self.live.live_editing;
             let before = self.live.playing_channel();
             self.live.poll(_ctx);
+            if pointer_released {
+                self.live.finish_history_gesture();
+            }
             self.poll_patch_transfer();
             self.poll_edit_buffer(_ctx);
             let reveal = self.live.take_playing_reveal();

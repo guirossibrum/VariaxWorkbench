@@ -618,6 +618,9 @@ impl PodxtEditor {
         self.pod_document_generation = self.pod_document_generation.wrapping_add(1);
         self.clear_pod_stages();
         self.parameter_panel.clear_history();
+        self.parameter_panel
+            .history
+            .open_bundle(self.pod_bundle.as_ref());
         self.pod_bank = 0;
         self.pod_selected = (!self.pod_library.is_empty()).then_some(0);
         self.refresh_selected_pod_name();
@@ -1199,7 +1202,8 @@ impl PodxtEditor {
                     ui,
                     "pod-undo",
                     "Undo",
-                    file_actions && self.parameter_panel.can_history(self.pod_selected, false),
+                    file_actions
+                        && self.file_history_available(variax_workbench::HistoryAction::Undo),
                 )
                 .podxt_command(PodxtAction::UndoFileEdit)
             {
@@ -1210,7 +1214,8 @@ impl PodxtEditor {
                     ui,
                     "pod-redo",
                     "Redo",
-                    file_actions && self.parameter_panel.can_history(self.pod_selected, true),
+                    file_actions
+                        && self.file_history_available(variax_workbench::HistoryAction::Redo),
                 )
                 .podxt_command(PodxtAction::RedoFileEdit)
             {
@@ -2219,6 +2224,7 @@ impl PodxtEditor {
                 self.live.direct_edit(
                     variax_workbench::podxt_live_actions::direct::Edit::reset_eq,
                     !self.parameter_panel.keep_amp_settings,
+                    false,
                     &log,
                 );
                 return;
@@ -2243,6 +2249,7 @@ impl PodxtEditor {
         gain: &PodControl<'_>,
         db_bits: u32,
     ) {
+        self.begin_file_history_gesture(index);
         let result = self.table_edit(index, |tone| {
             tone.set_table_parameter(&frequency.parameter.key, hz_bits)?;
             tone.set_table_parameter(&gain.parameter.key, db_bits)?;
@@ -2297,6 +2304,7 @@ impl PodxtEditor {
                 variax_workbench::podxt_live_actions::direct::Edit::parameters(before, &changes)
             },
             !self.parameter_panel.keep_amp_settings,
+            ui.ctx().dragged_id().is_some(),
             &log,
         );
         for (row, bits) in controls {
@@ -2321,7 +2329,12 @@ impl PodxtEditor {
                         _ => PodxtCommandInput::Other,
                     });
                 log.record(Disposition::Accepted);
-                let disposition = self.live.linked_variax_edit(control, bits, &log);
+                let disposition = self.live.linked_variax_edit(
+                    control,
+                    bits,
+                    ui.ctx().dragged_id().is_some(),
+                    &log,
+                );
                 diagnostics::direct_value(&log.operation, row, bits, gesture, disposition);
                 return;
             }

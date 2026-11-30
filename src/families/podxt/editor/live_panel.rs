@@ -11,6 +11,7 @@ use variax_workbench::podxt_inspection::{
 };
 use variax_workbench::session_log::Disposition;
 use variax_workbench::session_log::Operation as TraceOperation;
+use variax_workbench::{HistoryAction, podxt_live_actions::direct::Transaction};
 
 mod edit;
 pub(super) use edit::PlayingDraftStatus;
@@ -2034,15 +2035,23 @@ impl LivePanel {
         )
             -> Result<variax_workbench::podxt_live_actions::direct::Edit, String>,
         amp_defaults: bool,
+        grouped: bool,
         log: &CommandLog,
     ) -> Disposition {
-        self.submit_direct_edit(self.can_edit_directly(), prepare, amp_defaults, log)
+        self.submit_direct_edit(
+            self.can_edit_directly(),
+            prepare,
+            amp_defaults,
+            grouped,
+            log,
+        )
     }
 
     pub(super) fn linked_variax_edit(
         &mut self,
         control: podxt::linked_variax::ElectricControl,
         bits: u32,
+        grouped: bool,
         log: &CommandLog,
     ) -> Disposition {
         self.submit_direct_edit(
@@ -2053,6 +2062,7 @@ impl LivePanel {
                 )
             },
             false,
+            grouped,
             log,
         )
     }
@@ -2065,6 +2075,7 @@ impl LivePanel {
         )
             -> Result<variax_workbench::podxt_live_actions::direct::Edit, String>,
         amp_defaults: bool,
+        grouped: bool,
         log: &CommandLog,
     ) -> Disposition {
         if !ready {
@@ -2084,35 +2095,78 @@ impl LivePanel {
             }
         };
         let affects_sync = edit.affects_sync();
-        #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
-        let result = {
-            let device = self.device.as_ref().expect("direct edit has an attachment");
-            self.editor
-                .send_direct_edit(device, edit, amp_defaults, &log.operation)
-        };
-        #[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
-        let result: Result<podxt::EditorBuffer, String> = {
-            let _ = (edit, amp_defaults);
-            Err("Direct editing is unavailable on this route.".into())
-        };
-        match result {
+        match self.send_direct(Transaction::Gesture(edit), amp_defaults, log) {
             Ok(buffer) => {
+                self.editor.record_direct_history(&buffer, grouped);
                 self.editor.accept_follow_edit(buffer.clone(), affects_sync);
                 self.update_playing(buffer);
                 self.message = None;
                 log.result(true);
                 Disposition::Applied
             }
-            Err(error) => {
-                #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
-                if error == RECONNECTING {
-                    log.record(Disposition::Blocked);
-                    return Disposition::Blocked;
-                }
-                self.editor.direct_failed(error);
-                log.result(false);
-                Disposition::Failed
+            Err(disposition) => disposition,
+        }
+    }
+
+    fn send_direct(
+        &mut self,
+        transaction: Transaction,
+        amp_defaults: bool,
+        log: &CommandLog,
+    ) -> Result<podxt::EditorBuffer, Disposition> {
+        #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+        let result = {
+            let device = self.device.as_ref().expect("direct edit has an attachment");
+            self.editor
+                .send_direct_edit(device, transaction, amp_defaults, &log.operation)
+        };
+        #[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
+        let result = {
+            let _ = (transaction, amp_defaults);
+            Err("Direct editing is unavailable on this route.".to_owned())
+        };
+        result.map_err(|error| {
+            #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+            if error == RECONNECTING {
+                log.record(Disposition::Blocked);
+                return Disposition::Blocked;
             }
+            self.editor.direct_failed(error);
+            log.result(false);
+            Disposition::Failed
+        })
+    }
+
+    pub(super) fn finish_history_gesture(&mut self) {
+        self.editor.finish_history_gesture();
+    }
+
+    pub(super) fn history_available(&self, action: HistoryAction) -> bool {
+        self.can_edit_directly() && self.editor.history_available(action)
+    }
+
+    pub(super) fn restore_history(&mut self, action: HistoryAction, log: &CommandLog) {
+        if !self.can_edit_directly() {
+            log.record(Disposition::Blocked);
+            return;
+        }
+        let restore = match self.editor.prepare_history(action) {
+            Ok(Some(restore)) => restore,
+            Ok(None) => {
+                log.record(Disposition::NoOp);
+                return;
+            }
+            Err(error) => {
+                self.message = Some(error);
+                log.result(false);
+                return;
+            }
+        };
+        if let Ok(buffer) = self.send_direct(Transaction::Restore(restore), false, log) {
+            self.editor.accept_history(buffer.clone(), action);
+            self.update_playing(buffer);
+            self.message = None;
+            log.result(true);
         }
     }
 

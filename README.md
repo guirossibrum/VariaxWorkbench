@@ -75,7 +75,8 @@ Earlier captures from floating windows using test presets with device discovery 
   reloads saved models and bank names from a verified guitar library on Linux
   and macOS.
 - **PODxt editor.** Verified connections open on the playing tone, with saved
-  channels beside the stage. Verified edits are retained as per-channel session
+  channels beside the stage. The stage, file editor and Tone Locker offer
+  Undo, Redo and Revert to original. Verified edits are retained as per-channel session
   drafts. Channel switches play the saved tone. The paired Linux and macOS USB
   routes can reuse downloaded settings while the same receiver covers the
   library, with an addressed check when that evidence expires. A tone or FX

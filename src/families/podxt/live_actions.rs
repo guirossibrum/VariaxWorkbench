@@ -4,6 +4,7 @@ use line6_devices::gate::{GatePolicy, Operation};
 use std::time::Duration;
 
 pub mod linked_variax;
+pub mod restore;
 
 const WHOLE_TONE_SEND_APPROVED: bool = false;
 // #452 and the #450 owner decision. Dirty-slot selection and hardware PC
@@ -84,6 +85,25 @@ pub mod direct {
         projected: EditorBuffer,
         reset_payload: Option<TonePayload>,
         linked_control: Option<(linked_variax::ElectricControl, u8)>,
+    }
+
+    pub enum Transaction {
+        Gesture(Edit),
+        Restore(super::restore::Restore),
+    }
+
+    impl Transaction {
+        pub fn send<L: Link>(
+            &self,
+            session: &mut Session<L>,
+            amp_defaults: bool,
+            outstanding: &mut bool,
+        ) -> Result<EditorBuffer, String> {
+            match self {
+                Self::Gesture(edit) => edit.send(session, amp_defaults, outstanding),
+                Self::Restore(restore) => restore.send(session, outstanding),
+            }
+        }
     }
 
     struct DirectSend<'a> {
@@ -237,6 +257,14 @@ pub mod direct {
                 reset_payload: Some(reset_payload),
                 linked_control: None,
             })
+        }
+
+        pub(super) fn projection(&self) -> &EditorBuffer {
+            &self.projected
+        }
+
+        pub(super) fn into_projection(self) -> EditorBuffer {
+            self.projected
         }
 
         pub fn send<L: Link>(

@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     ffi::OsString,
     fmt::Write as _,
     path::{Path, PathBuf},
@@ -6,10 +7,11 @@ use std::{
 use variax_workbench::{
     document::{ask_save_write_error, continue_after_failed_named_ask_save},
     pod_preset::{
-        Library, PodBundleLibrary, PodTone, PodxtSettingsBuffer, PodxtSwap, PodxtToneHistory,
-        ToneError, list_podxt_files, new_podxt_bundle_with_author, parse_podxt_draft,
-        parse_podxt_editor_draft, podxt_bundle_tones, podxt_pending_file_changes, read_podxt_file,
-        replace_podxt_draft_tone, revert_podxt_draft, save_open_podxt_tone, save_podxt_draft_copy,
+        Library, PodBundleLibrary, PodTone, PodxtBundleHistory, PodxtSettingsBuffer, PodxtSwap,
+        PodxtToneHistory, ToneError, list_podxt_files, new_podxt_bundle_with_author,
+        parse_podxt_draft, parse_podxt_editor_draft, podxt_bundle_tones,
+        podxt_pending_file_changes, read_podxt_file, replace_podxt_draft_tone, revert_podxt_draft,
+        save_open_podxt_tone, save_podxt_draft_copy,
     },
     podxt_live_actions::linked_variax::Panel,
     session_log::{
@@ -55,7 +57,10 @@ pub(super) const HELP: &str = "PODxt commands for the active tab (positions are 
   podxt library-browser open FILE       Open attached, or in a new detached browser
   podxt library-browser list            List open browsers by ID
   podxt library-browser detach ID       Move the attached browser to its own window
-  podxt library-browser close ID        Close an individual browser
+  podxt library-browser close ID [--discard --confirm]
+  podxt library-browser rename-tone ID BANK:TONE NAME
+  podxt library-browser history ID undo|redo|revert-to-original
+  podxt library-browser save-copy ID FILE
   podxt playing-copy BACKUP [--cancel | --discard --confirm | --save-as FILE]
                                         Edit the captured playing tone in a file draft
   podxt playing                         Inspect the captured playing tone, retaining the draft
@@ -85,8 +90,15 @@ struct Draft {
     variax_panel: Panel,
     locker: Option<Locker>,
     playing_snapshot: Option<PodTone>,
-    browsers: std::collections::BTreeMap<usize, (PathBuf, bool)>,
+    browsers: std::collections::BTreeMap<usize, LibraryBrowser>,
     next_browser: usize,
+}
+
+struct LibraryBrowser {
+    source: PathBuf,
+    detached: bool,
+    library: PodBundleLibrary,
+    history: PodxtBundleHistory,
 }
 
 struct Locker {
@@ -118,13 +130,15 @@ impl Draft {
         bundle: Option<PodBundleLibrary>,
         named_file: bool,
     ) -> Self {
+        let mut history = PodxtToneHistory::default();
+        history.open_bundle(bundle.as_ref());
         Self {
             source: path.to_owned(),
             named_file,
             selected: (!library.is_empty()).then_some(0),
             library,
             bundle,
-            history: PodxtToneHistory::default(),
+            history,
             block: None,
             variax_panel: Panel::default(),
             locker: None,
@@ -457,7 +471,7 @@ impl Draft {
         self.library = candidate.library;
         self.bundle = candidate.bundle;
         self.selected = candidate.selected;
-        self.history.clear_history();
+        self.history.open_bundle(self.bundle.as_ref());
         if let Some(snapshot) = candidate.playing_snapshot {
             self.playing_snapshot = Some(snapshot);
         }
@@ -478,7 +492,7 @@ impl Draft {
                 if let Some((&id, _)) = self
                     .browsers
                     .iter()
-                    .find(|(_, (source, _))| *source == path)
+                    .find(|(_, browser)| browser.source == path)
                 {
                     record(
                         operation,
@@ -491,52 +505,130 @@ impl Draft {
                     .and_then(PodBundleLibrary::parse)
                     .map_err(|error| error.detail());
                 record(operation, PodxtAction::OpenLibraryBrowser, outcome(&result));
-                result?;
+                let library = result?;
                 let id = self.next_browser;
                 self.next_browser += 1;
-                let detached = self.browsers.values().any(|(_, detached)| !detached);
-                self.browsers.insert(id, (path, detached));
+                let detached = self.browsers.values().any(|browser| !browser.detached);
+                let history = PodxtBundleHistory::new(&library);
+                self.browsers.insert(
+                    id,
+                    LibraryBrowser {
+                        source: path,
+                        detached,
+                        library,
+                        history,
+                    },
+                );
                 let mode = if detached { "detached" } else { "attached" };
                 Ok(format!("Library browser {id} opened {mode}.\n"))
             }
             [command] if command == "list" => {
                 let mut output = String::new();
-                for (id, (path, detached)) in &self.browsers {
-                    let mode = if *detached { "detached" } else { "attached" };
-                    writeln!(output, "{id}  {mode}  {}", path.display()).unwrap();
+                for (id, browser) in &self.browsers {
+                    let mode = if browser.detached {
+                        "detached"
+                    } else {
+                        "attached"
+                    };
+                    writeln!(output, "{id}  {mode}  {}", browser.source.display()).unwrap();
                 }
                 Ok(output)
             }
-            [command, id] if matches!(command.as_str(), "detach" | "close") => {
-                let id = id.parse().map_err(|_| "Use a library browser ID.")?;
-                let action = if command == "detach" {
-                    PodxtAction::DetachLibraryBrowser
+            [command, id] if command == "detach" => {
+                let browser = self.browser_mut(id)?;
+                let disposition = if browser.detached {
+                    Disposition::NoOp
                 } else {
-                    PodxtAction::CloseLibraryBrowser
+                    Disposition::Applied
                 };
+                browser.detached = true;
+                record(operation, PodxtAction::DetachLibraryBrowser, disposition);
+                Ok(format!("Library browser {id} is detached.\n"))
+            }
+            [command, id, flags @ ..] if command == "close" => {
+                let id = id.parse().map_err(|_| "Use a library browser ID.")?;
                 let result = self
                     .browsers
-                    .get_mut(&id)
-                    .ok_or_else(|| "That library browser is closed.".to_owned());
+                    .get(&id)
+                    .ok_or("That library browser is closed.")
+                    .and_then(|browser| match flags {
+                        [] if !browser.library.is_dirty() => Ok(()),
+                        [discard, confirm] if discard == "--discard" && confirm == "--confirm" => {
+                            Ok(())
+                        }
+                        _ => Err("Save the library browser or use close ID --discard --confirm."),
+                    });
                 record(
                     operation,
-                    action,
-                    match &result {
-                        Ok((_, true)) if command == "detach" => Disposition::NoOp,
+                    PodxtAction::CloseLibraryBrowser,
+                    if result.is_ok() {
+                        Disposition::Applied
+                    } else {
+                        Disposition::Blocked
+                    },
+                );
+                result?;
+                self.browsers.remove(&id);
+                Ok(format!("Library browser {id} closed.\n"))
+            }
+            [command, id, action] if command == "history" => {
+                let action = super::parse_history_action(action)?;
+                let browser = self.browser_mut(id)?;
+                let result = browser
+                    .history
+                    .restore(&mut browser.library, action)
+                    .map_err(|error| error.detail());
+                record(
+                    operation,
+                    PodxtAction::browser_history(action),
+                    match result {
+                        Ok(false) => Disposition::NoOp,
                         _ => outcome(&result),
                     },
                 );
-                let (_, detached) = result?;
-                if command == "detach" {
-                    *detached = true;
-                    Ok(format!("Library browser {id} is detached.\n"))
+                Ok(if result? {
+                    "Library browser history restored.\n"
                 } else {
-                    self.browsers.remove(&id);
-                    Ok(format!("Library browser {id} closed.\n"))
+                    "No library browser history step.\n"
                 }
+                .into())
             }
-            _ => Err("Use podxt library-browser open FILE | list | detach ID | close ID.".into()),
+            [command, id, slot, name] if command == "rename-tone" => {
+                let (bank, tone) = slot.split_once(':').ok_or("Use BANK:TONE.")?;
+                let (bank, tone) = (position(bank)?, position(tone)?);
+                let browser = self.browser_mut(id)?;
+                let before = browser.library.as_bytes().into();
+                let result = browser
+                    .library
+                    .rename_library_tone(bank, tone, name)
+                    .map_err(|error| error.detail());
+                record(operation, PodxtAction::RenameLibraryItem, outcome(&result));
+                result?;
+                browser.history.record(before, &browser.library);
+                Ok("Renamed the tone in the library browser.\n".into())
+            }
+            [command, id, path] if command == "save-copy" => {
+                let path = output_path(path)?;
+                let browser = self.browser_mut(id)?;
+                let result = browser
+                    .library
+                    .save_copy(path)
+                    .map_err(|error| error.detail());
+                record(operation, PodxtAction::SaveLibraryCopy, outcome(&result));
+                result?;
+                browser.source = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+                browser.library.note_saved();
+                Ok("Saved a library browser copy.\n".into())
+            }
+            _ => Err("Use help for podxt library-browser commands.".into()),
         }
+    }
+
+    fn browser_mut(&mut self, id: &str) -> Result<&mut LibraryBrowser, String> {
+        let id = id.parse().map_err(|_| "Use a library browser ID.")?;
+        self.browsers
+            .get_mut(&id)
+            .ok_or_else(|| "That library browser is closed.".into())
     }
 
     fn entry_command(
@@ -670,7 +762,14 @@ impl Document for Draft {
     }
 
     fn pending_changes(&self) -> Vec<String> {
-        podxt_pending_file_changes(&self.library, self.bundle.as_ref())
+        let mut changes = podxt_pending_file_changes(&self.library, self.bundle.as_ref());
+        changes.extend(
+            self.browsers
+                .iter()
+                .filter(|(_, browser)| browser.library.is_dirty())
+                .map(|(id, _)| format!("Tone Locker library browser {id}")),
+        );
+        changes
     }
 
     fn save(&mut self, destination: Option<&Path>) -> Result<(), String> {
@@ -724,9 +823,46 @@ impl Document for Draft {
     }
 
     fn history(&mut self, redo: bool, operation: &Operation) -> Result<Disposition, String> {
-        let result = if let Some(index) = self.selected {
+        self.restore_history(
+            if redo {
+                super::HistoryAction::Redo
+            } else {
+                super::HistoryAction::Undo
+            },
+            None,
+            operation,
+        )
+    }
+
+    fn restore_history(
+        &mut self,
+        action: super::HistoryAction,
+        live: Option<&[String]>,
+        operation: &Operation,
+    ) -> Result<Disposition, String> {
+        if live.is_some() {
+            return Err("Use the PODxt device edit session for live history.".into());
+        }
+        let tone_step = action != super::HistoryAction::RevertToOriginal
+            && self.selected.is_some_and(|index| {
+                self.library
+                    .tone(index)
+                    .is_some_and(|tone| self.history.can_step(index, tone, action))
+            });
+        let result = if !tone_step && let Some(bundle) = &mut self.bundle {
+            let result = self
+                .history
+                .restore_bundle(&mut self.library, bundle, action);
+            if matches!(result, Ok(true)) {
+                self.selected = self
+                    .selected
+                    .filter(|&index| index < self.library.len())
+                    .or_else(|| (!self.library.is_empty()).then_some(0));
+            }
+            result
+        } else if let Some(index) = self.selected {
             let tone = self.tone()?.clone();
-            self.history.step(index, &tone, redo, |bytes| {
+            self.history.step(index, &tone, action, |bytes| {
                 replace_podxt_draft_tone(&mut self.library, &mut self.bundle, index, bytes)
             })
         } else {
@@ -737,12 +873,7 @@ impl Document for Draft {
             Ok(false) => Disposition::NoOp,
             Err(_) => Disposition::Failed,
         };
-        let action = if redo {
-            PodxtAction::RedoFileEdit
-        } else {
-            PodxtAction::UndoFileEdit
-        };
-        record(operation, action, disposition);
+        record(operation, PodxtAction::file_history(action), disposition);
         result.map(|_| disposition).map_err(|error| error.detail())
     }
 
@@ -752,6 +883,25 @@ impl Document for Draft {
             PodBundleLibrary::as_bytes,
         );
         (self.extension(), bytes)
+    }
+
+    fn recovery_files(&self, tab: super::TabId) -> Vec<(String, Cow<'_, [u8]>)> {
+        let (extension, bytes) = self.recovery();
+        let mut files = vec![(format!("tab-{tab}.{extension}"), Cow::Borrowed(bytes))];
+        for (id, browser) in &self.browsers {
+            if browser.library.is_dirty() {
+                let extension = if browser.library.is_collection() {
+                    "l6c"
+                } else {
+                    "l6b"
+                };
+                files.push((
+                    format!("tab-{tab}-browser-{id}.{extension}"),
+                    Cow::Borrowed(browser.library.as_bytes()),
+                ));
+            }
+        }
+        files
     }
 
     fn command(&mut self, words: &[String], operation: &Operation) -> Result<String, String> {

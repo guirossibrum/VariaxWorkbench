@@ -1111,9 +1111,7 @@ fn shell_menu_buttons_align_and_wrap_at_each_tab_and_width() {
                 }
                 if family.is_some() {
                     labels.push("Preferences…");
-                    if family == Some("variax") {
-                        labels.push("Edit");
-                    }
+                    labels.push("Edit");
                     labels.push("Window");
                 }
                 labels.push("Help");

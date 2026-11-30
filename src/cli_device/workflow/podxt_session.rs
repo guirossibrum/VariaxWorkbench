@@ -42,6 +42,24 @@ pub(in crate::cli_device) fn send<B: Backend>(
     if let Send::Patch(command, decision) = send {
         return patch::run(editor, command, decision, unit, trace, inventory, backend);
     }
+    if let Send::History(action) = send {
+        let before = editor.playing.as_ref().ok_or_else(|| {
+            (
+                Disposition::Blocked,
+                "Enter Live to read the playing tone first.".into(),
+            )
+        })?;
+        if editor
+            .drafts
+            .history_target(&before.current, action)
+            .is_none()
+        {
+            return Err((
+                Disposition::NoOp,
+                "There is no PODxt history step for this action.".into(),
+            ));
+        }
+    }
     let mut queued = Vec::new();
     let work = || {
         run_if_unlocked(Gate::CurrentSettingsRead, || {
@@ -123,6 +141,9 @@ pub(in crate::cli_device) fn send<B: Backend>(
                 State::Cancelled => Disposition::Cancelled,
                 _ => Disposition::Failed,
             };
+            if matches!(send, Send::History(_)) && disposition == Disposition::Failed {
+                editor.playing = None;
+            }
             for (control, old, requested) in queued {
                 trace.podxt_control(
                     control,
@@ -145,6 +166,7 @@ pub(in crate::cli_device) fn send<B: Backend>(
         if playing.original.channel != after.channel {
             playing.original = after.clone();
         }
+        editor.drafts.set_history_baseline(&after);
         playing.current = after;
         playing.patch_models = None;
         if matches!(send, Send::EnterLive) && !editor.manual_dirty {
@@ -179,10 +201,21 @@ pub(in crate::cli_device) fn send<B: Backend>(
         current: before.clone(),
         patch_models: None,
     });
-    if !matches!(send, Send::Direct(DirectInput::Set("VOL_PEDAL_LEVEL", _))) {
+    if let Send::History(action) = send {
         editor
             .drafts
-            .record_edit(&playing.original, &before, &after);
+            .accept_history(&playing.original, &before, &after, action);
+    } else {
+        if matches!(send, Send::Direct(_)) {
+            editor
+                .drafts
+                .record_direct(&playing.original, &before, &after, false);
+        }
+        if !matches!(send, Send::Direct(DirectInput::Set("VOL_PEDAL_LEVEL", _))) {
+            editor
+                .drafts
+                .record_edit(&playing.original, &before, &after);
+        }
     }
     let channel = after.channel.label();
     playing.current = after;
@@ -206,6 +239,7 @@ pub(in crate::cli_device) fn send<B: Backend>(
             format!("{channel}: live control verified by read-back.")
         }
         Send::Direct(_) => format!("{channel}: direct edit sent."),
+        Send::History(_) => format!("{channel}: playing history restored."),
         Send::WholeTone { replay: true, .. } => {
             format!("{channel}: session draft restored and read back.")
         }
@@ -278,7 +312,7 @@ fn on_link(
     } else {
         &PodxtEditorWrite
     };
-    if let Send::Direct(input) = send {
+    if matches!(send, Send::Direct(_) | Send::History(_)) {
         let before = &editor
             .playing
             .as_ref()
@@ -286,15 +320,27 @@ fn on_link(
                 Failure::refused("Enter Live to read the playing buffer before editing.")
             })?
             .current;
-        let edit = match input {
-            DirectInput::Set(key, value) => direct::Edit::displayed(before, key, value),
-            DirectInput::LinkedVariax(control, bits) => {
-                direct::Edit::linked_variax(before, control, bits)
+        let transaction = match send {
+            Send::History(action) => {
+                let target = editor
+                    .drafts
+                    .history_target(before, action)
+                    .ok_or_else(|| Failure::refused("The history step is no longer available."))?;
+                crate::podxt_live_actions::restore::Restore::prepare(before, target)
+                    .map(direct::Transaction::Restore)
             }
-            DirectInput::Choice(key, bits) => direct::Edit::choice(before, key, bits),
-            DirectInput::Tap(bpm) => direct::Edit::displayed(before, "TEMPO", bpm),
-            DirectInput::EqBand(band, hz, db) => direct::Edit::eq_band(before, band, hz, db),
-            DirectInput::ResetEq => direct::Edit::reset_eq(before),
+            Send::Direct(input) => match input {
+                DirectInput::Set(key, value) => direct::Edit::displayed(before, key, value),
+                DirectInput::LinkedVariax(control, bits) => {
+                    direct::Edit::linked_variax(before, control, bits)
+                }
+                DirectInput::Choice(key, bits) => direct::Edit::choice(before, key, bits),
+                DirectInput::Tap(bpm) => direct::Edit::displayed(before, "TEMPO", bpm),
+                DirectInput::EqBand(band, hz, db) => direct::Edit::eq_band(before, band, hz, db),
+                DirectInput::ResetEq => direct::Edit::reset_eq(before),
+            }
+            .map(direct::Transaction::Gesture),
+            _ => unreachable!("checked direct operation"),
         }
         .map_err(Failure::refused)?;
         let mut log = trace.clone();
@@ -304,7 +350,7 @@ fn on_link(
         if stopping() {
             return Err(Failure::cancelled());
         }
-        let after = edit
+        let after = transaction
             .send(&mut session, !editor.keep_amp_settings, &mut false)
             .map_err(incomplete)?;
         return Ok((before.clone(), after));
@@ -374,7 +420,7 @@ fn on_link(
                 .map_err(incomplete)
         }
         Send::EnterLive | Send::Recover => unreachable!("read handled above"),
-        Send::Direct(_) => unreachable!("direct gesture handled above"),
+        Send::Direct(_) | Send::History(_) => unreachable!("direct operation handled above"),
         Send::Undo => {
             let snapshot = &editor.playing.as_ref().expect("Undo has snapshot").original;
             podxt::edit_editor_buffer(&mut session, &before, EditorEdit::Undo(snapshot), stopping)

@@ -388,6 +388,26 @@ impl Locker {
         browser_bundle: Option<&PodBundleLibrary>,
     ) {
         ui.horizontal_wrapped(|ui| {
+            for (label, action) in [
+                ("Undo", HistoryAction::Undo),
+                ("Redo", HistoryAction::Redo),
+                ("Revert to original", HistoryAction::RevertToOriginal),
+            ] {
+                if let Some(log) = ui
+                    .add_enabled(
+                        !self.busy() && self.staging.can_restore(action),
+                        egui::Button::new(label),
+                    )
+                    .podxt_command(PodxtAction::locker_history(action))
+                {
+                    log.record(if self.staging.restore(action) {
+                        self.status.clear();
+                        Disposition::Applied
+                    } else {
+                        Disposition::NoOp
+                    });
+                }
+            }
             let complete = snapshot.library.len() == 299;
             if let Some(log) = ui
                 .add_enabled(attachment.is_some(), egui::Button::new("Backup Device…"))
@@ -932,7 +952,7 @@ impl Locker {
             log.result(result.is_ok());
             match result {
                 Ok(staged) => {
-                    self.staging.slots = staged;
+                    self.staging.replace_staged(staged);
                     if let Some(slot) = snapshot.channel
                         && let Some(tone) = self.staging.slots.get(&slot.address())
                     {

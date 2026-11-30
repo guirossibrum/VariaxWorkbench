@@ -49,6 +49,15 @@ PODxt and HD500X use Save Copy. Quit with --save-as FILE requires one dirty tab.
 Dirty EOF is an error and reports the location of private recovery copies.
 ";
 
+fn parse_history_action(command: &str) -> Result<HistoryAction, String> {
+    match command {
+        "undo" => Ok(HistoryAction::Undo),
+        "redo" => Ok(HistoryAction::Redo),
+        "revert-to-original" => Ok(HistoryAction::RevertToOriginal),
+        _ => Err("Use undo, redo or revert-to-original.".into()),
+    }
+}
+
 trait Document {
     fn family(&self) -> Family;
     fn podxt_tone(&self) -> Result<PodTone, String> {
@@ -423,11 +432,7 @@ impl Session {
             ("save", _) => Err("Save requires --confirm.".into()),
             ("save-as", [path]) => Ok(self.save(Some(output_path(path)?), operation)?),
             (command @ ("undo" | "redo" | "revert-to-original"), args) => {
-                let action = match command {
-                    "undo" => HistoryAction::Undo,
-                    "redo" => HistoryAction::Redo,
-                    _ => HistoryAction::RevertToOriginal,
-                };
+                let action = parse_history_action(command)?;
                 let live = match args {
                     [] => None,
                     [flag, options @ ..] if flag == "--live" => Some(options),
