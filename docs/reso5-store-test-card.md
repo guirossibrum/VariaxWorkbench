@@ -1,9 +1,9 @@
 # Reso-5 slot 50 store ladder test card
 
-Owner run only. Each step needs its own owner approval after the reviewer
-explains the procedure. Complete and review each step before asking for the next.
+Each step uses its own confirmation. Verify the result of each step before
+starting the next.
 
-| Step | Mode | Program to send | Approval |
+| Step | Mode | Program to send | Recorded result |
 | --- | --- | --- | --- |
 | 1a | `rename` | The captured Reso-5 program with name `Reso-5 T`, space padding and a recomputed checksum | **One owner run completed 2026-11-24** |
 | 1b | `restore` | The original captured Reso-5 program | **One owner run completed and verified 2026-11-24** |
@@ -47,9 +47,9 @@ the low 24 bits of the sum of words 0–1,090 in word 1,091.
 | Restore | `3d8bae813991fa5996fb649ad80d116de8ef358c03724770183b89cdef5ad249` |
 | Factory | `90d79131f7909639aa2d0793cb3f617fbd95a95a1ada7a54f90ec84de4e28164` |
 
-## Run after separate approval
+## Run on hardware
 
-1. Use the reviewed owner build. Remove `--check` from the command. The tool
+1. Use the test build. Remove `--check` from the command. The tool
    checks both identities and compares all 192 live settings bytes with the
    backup's slot 50 settings. It then reads the active buffer in 35 chunks.
    Factory preflight requires the current buffer to match the captured

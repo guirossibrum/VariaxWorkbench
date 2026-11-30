@@ -16,7 +16,7 @@ connection, transfer protocol, drivers and OS integration may differ, including
 identity and checked release for safe ownership of the link. For preset/channel
 selection, send before the new selection is painted, as in both originals.
 Any functional departure needs an explicit owner decision. All hardware
-gates and owner-run approvals apply. [Owner requirement][parity-decision] ·
+gate structure applies. [Owner requirement][parity-decision] ·
 [Selection flow decision][selection-decision]
 
 Use the [original parity audit](original-parity-audit.md) to review release

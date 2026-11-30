@@ -1,29 +1,13 @@
 # Rig 1 hardware gates
 
-> **2026-11-23: all gates released.** The owner released every gate (G1–G8)
-> by direct permission after all earlier owner-run tests passed, so that the
-> next owner-run test can write to the stored banks of the Variax 600 and the
-> PODxt Live. Every compile-time lock in `src/hardware_gates.rs` is open; each
-> device path still goes through its gate, and a gate closes again by setting
-> its constant back to `true`. Firmware installation stays out of product scope.
-> Agents still do not run the devices; the owner runs every device step. The
-> gate descriptions below remain the record of what each gate covers.
+The G1–G8 gates describe operation boundaries for the PODxt Live and Variax
+600. Each device path goes through its gate, and a gate closes again by
+setting its constant to `true`. Build configuration determines which
+paths are available.
 
-This page describes the G1–G8 operation boundaries for the PODxt Live and
-Variax 600. **G1 is authorized by the owner's direct permission (2026-11-22)**,
-for the procedure recorded in [the G1 ledger](hardware-gates/g1.md) only. That
-permission is open in this build. **G2 is authorized by the owner's direct
-permission (2026-11-22)** for the bounded Variax 600 identification through
-the PODxt Live, for any user of the same supported rig, recorded in
-[the G2 ledger](hardware-gates/g2.md) only. The build opens `G2_IDENTITY_REQUEST_LOCKED`.
-[#114](https://github.com/guirossibrum/VariaxWorkbench/issues/114) stays open.
-**Device-check step 3 of G3 is authorized** for a read of the Variax current
-settings and the PODxt Live current tone, controlled by
-`G3_DEVICE_CHECK_READ_LOCKED`. Step 4 stays locked. The editor
-fetch stays off because `G3_CURRENT_SETTINGS_READ_LOCKED` stays true.
-**G4–G8 are not authorized.** Each later gate needs its own direct permission.
-Permission for one gate does not authorize another. The owner does not
-authorize a gate by signing a GitHub issue. Agents do not run the live check.
+Community members with supported gear can use the linked test cards under
+the [existing disclaimer](../README.md#safety). Agents never open USB, MIDI
+or audio devices. Their tests use captured data and fake transports.
 
 ## Gate matrix
 
@@ -36,7 +20,6 @@ authorize a gate by signing a GitHub issue. Agents do not run the live check.
   Linux v7.2.15 source. It was not observed live.
 - **System changes:** None by the app. The stock kernel drivers remain as
   installed; no bind, unbind, detach, module patch, or install is part of G1.
-  The G1 lock stays true until the #158 build.
 - **Prerequisites and tracking:** Authorization record:
   [G1 ledger](hardware-gates/g1.md) ([issue #131](https://github.com/guirossibrum/VariaxWorkbench/issues/131)).
   Gate issue: [#125](https://github.com/guirossibrum/VariaxWorkbench/issues/125).
@@ -71,7 +54,7 @@ authorize a gate by signing a GitHub issue. Agents do not run the live check.
   cannot cancel it. After the driver is given back, Linux's own
   `snd-usb-variax` startup traffic is not a second request from the app.
   The step 2 report is saved before Device check starts over for the
-  follow-up step 1. The owner test card is section 10 of the G2 ledger.
+  follow-up step 1. The test card is section 10 of the G2 ledger.
   The app opened from a normal build includes the identity check. The corner
   shows build 16. If Device check still says only gate G1 is open, that copy
   is older. The app does not ask for a password. Yes on a step accepts the
@@ -82,7 +65,7 @@ authorize a gate by signing a GitHub issue. Agents do not run the live check.
   while it reads, then tries to switch back. Nothing is written back.
   #114 stays open under the one-rig exception in section 7.
 - **Prerequisites and tracking:** G1, the one-rig exception to #114, and the
-  owner-approved procedure in the G2 ledger. #112 stays open. Outstanding
+  procedure in the G2 ledger. #112 stays open. Outstanding
   G2-specific items are listed in section 9 of that ledger.
 
 ### G3 — Current-preset metadata read
@@ -98,7 +81,7 @@ authorize a gate by signing a GitHub issue. Agents do not run the live check.
   interface-1 detach/claim/release/reattach boundary as G2. It does not include
   preset switching or persistent writes.
 - **Prerequisites and tracking:** G2, issue #115's reviewed read path, and the
-  owner-approved procedure in issues #112 and #127.
+  procedure in issues #112 and #127.
 
 ### G4 — Audio capture
 
@@ -111,8 +94,7 @@ authorize a gate by signing a GitHub issue. Agents do not run the live check.
   monitoring, or device settings. The host's actual stream negotiation and
   physical behavior remain unverified; see [PODxt Live USB audio](pod-usb-audio.md)
   and [issue #118](https://github.com/guirossibrum/VariaxWorkbench/issues/118).
-- **Prerequisites and tracking:** G1 plus issues #117, #118, and #128, followed
-  by its own owner-approved procedure.
+- **Prerequisites and tracking:** G1 plus issues #117, #118, and #128, plus the [Linux audio test card](hardware-gates/g4.md).
 
 ### G5 — Full backup read
 
@@ -144,7 +126,7 @@ authorize a gate by signing a GitHub issue. Agents do not run the live check.
   and the G3 procedure in [issue #127](https://github.com/guirossibrum/VariaxWorkbench/issues/127).
   [Issue #16](https://github.com/guirossibrum/VariaxWorkbench/issues/16) is the
   completed offline source review. Issue #23 tracks backup planning and any
-  future capture under its own exact-procedure authorization. Issue #22 remains
+  future captures using its specified procedure. Issue #22 remains
   a later G6/G7 write-readiness prerequisite, not a G5 prerequisite.
 - **Static evidence for #119:** The 3.10 `0x3C` handler reads the current preset
   buffer. Its address calculation includes DSP words 0–850 and has no explicit
@@ -153,48 +135,36 @@ authorize a gate by signing a GitHub issue. Agents do not run the live check.
 
 ### G6 — Edit-buffer write
 
-- **Operation:** A future write to device edit-buffer state. This page does not
-  specify or authorize a write protocol or implementation.
-- **Application traffic:** A device write would be involved; its exact procedure
-  must be reviewed and approved separately.
-- **System changes:** Device state could change. A verified G5 backup, the
-  coefficient-parity decision recorded in [issue #6](https://github.com/guirossibrum/VariaxWorkbench/issues/6)
-  and [issue #22](https://github.com/guirossibrum/VariaxWorkbench/issues/22),
-  and a separately approved restore procedure are prerequisites.
-- **Prerequisites and tracking:** Issues #6, #18, #22, #23, and
-  [issue #25](https://github.com/guirossibrum/VariaxWorkbench/issues/25), plus
-  separate explicit G6 procedure authorization.
+- **Operation:** Change the settings in the playing buffer without storing
+  a preset. The [PODxt edit-buffer](podxt-live-edit-test-card.md) and
+  [Variax audition](variax-diff-listen-test-card.md) test cards describe
+  the operations and restoration checks.
+- **Prerequisites and tracking:** The coefficient-parity decisions in
+  #6/#22 and the applicable restore procedure. #426 exempts Variax live
+  and working-buffer sends from the library-backup prerequisite.
 
 ### G7 — Store or restore
 
-- **Operation:** A future persistent preset store or restore. Restore is itself
-  a device write; it is not a read-only recovery step.
-- **Application traffic:** A device write would be involved. No message or
-  procedure is specified or authorized here.
-- **System changes:** Persistent device state could change. G7 requires a
-  verified G5 backup, the coefficient-parity decision in issues #6/#22, and
-  a separately approved restore procedure.
-- **Prerequisites and tracking:** Issues #6, #18, #22, #23, and #25, plus
-  separate explicit authorization of the exact store/restore procedure.
+- **Operation:** Store or restore persistent preset data. Restoration is
+  itself a device write.
+- **Prerequisites and tracking:** A verified G5 backup, the coefficient-parity
+  decisions in #6/#22 and the applicable restore procedure. The
+  [Variax](reso5-store-test-card.md) and [PODxt Live](podxt-store-test-card.md)
+  test cards detail the procedure and evidence.
 
 ### G8 — Firmware maintenance
 
 - **Operation:** Future device-specific firmware inspection, update, or
   maintenance planning under [issue #30](https://github.com/guirossibrum/VariaxWorkbench/issues/30).
   G8 is Phase 8 and outside the current phase.
-- **Application traffic:** Any live firmware query or transfer would require
-  its own exact procedure and authorization. None is approved here.
+- **Application traffic:** Firmware installation and reset are outside the product scope.
 - **System changes:** Firmware installation would alter persistent device
   software. This page authorizes no download, install, reset, or update.
 - **Prerequisites and tracking:** Device-specific validation and backup/recovery
-  work in issues #16, #17, #18, #22, and #30, then separate explicit G8
-  authorization. No cross-family firmware compatibility is assumed.
+  work in issues #16, #17, #18, #22, and #30, for future research. No cross-family firmware compatibility is assumed.
 
-## Authorization boundary
+## Verification limits
 
-These rows do not establish physical safety, recovery capability, or audio
-equivalence. G1's permission is the record in the G1 ledger. G2's permission
-is the record in the G2 ledger, for any user of the same supported rig.
-Step 4 and G4–G8 are not authorized. The G3 source constant stays engaged
-so the editor fetch stays off. Device-check step 3 is the open read of both
-families. Section 11 of the G2 ledger remains the identity-check rule.
+The gate descriptions record operation scope. Physical results, recovery
+evidence and audio verification are tracked in the [status ledger](status.md)
+and [roadmap](roadmap.md).

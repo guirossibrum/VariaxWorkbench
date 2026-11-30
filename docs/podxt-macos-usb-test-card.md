@@ -1,4 +1,4 @@
-# Owner-run PODxt Live USB parity on macOS (#274)
+# PODxt Live USB parity on macOS (#274)
 
 The regular offline DMG still uses `gui,portable-math`. The private owner DMG
 builds Workbench, its CLI, and Rig Check with `gui,pinned-math,usb`
@@ -23,7 +23,7 @@ Apple silicon, Apple system-only dynamic dependencies, ad-hoc signatures
 and bundle contents. The packaged startup checks report build metadata.
 This local build mode is independent of the public offline artifact workflow.
 
-## Owner verification
+## Hardware verification
 
 Record the revision, Mac model and OS, and the results before sharing a build.
 Keep Rig Check reports and backup evidence locally. Follow the existing
@@ -47,5 +47,5 @@ consent prompts and gate sequence.
   re-enumerates during the run, the stored port/address selection must refuse
   the reopen and a new check must select the attachment.
 
-Record these as owner observations separately from the native build report
+Record these as hardware observations separately from the native build report
 and simulated tests. [Attachment contract](podxt-macos-usb-integration.md)

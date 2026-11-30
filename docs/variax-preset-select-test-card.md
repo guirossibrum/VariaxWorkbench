@@ -1,4 +1,4 @@
-# Variax preset selection owner test
+# Variax preset selection test
 
 [#388](https://github.com/guirossibrum/VariaxWorkbench/issues/388) uses the
 saved-preset branch of Variax Workbench 1.75. The reference path is
@@ -6,7 +6,7 @@ saved-preset branch of Variax Workbench 1.75. The reference path is
 `L6PatchManager.SendEditBufferOrPC` → `ChangeDeviceProgram`.
 The owner chose to update the screen after the send.
 
-Use a reviewed owner-test build with `VARIAX_PRESET_SELECT_LOCKED`
+Use a build with `VARIAX_PRESET_SELECT_LOCKED`
 opened under #410 decision 1. Use the verified Variax 600 and PODxt Live,
 and complete ordinary Device Check and guitar-library loading before
 starting. Choose two or three synchronized stored presets with distinct
@@ -26,7 +26,7 @@ presets.
    after its usual settling period and that this action sends no Program
    Change. Check the editor's unsynchronized preset locally with the
    **Live editing** checkbox off.
-4. Close the editor to release the rig. From the matching owner-test CLI
+4. Close the editor to release the rig. From the matching CLI
    build, run `device select variax "T-Model" 1 --unit ID --yes --confirm --json`
    with the Variax unit ID. Confirm the CLI verifies the PODxt Live and Variax
    identities before its one Program Change. Check USB release, the `sent`
@@ -35,4 +35,4 @@ presets.
 
 The fake-transport tests cover a failed send and verify that the editor keeps
 the previous preset. If a failure occurs on the rig, stop and retain its
-session log for review. Physical acceptance requires the owner's run.
+session log for review.

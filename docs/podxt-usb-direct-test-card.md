@@ -1,8 +1,6 @@
 # First PODxt Live direct USB identity on Linux
 
-**Status: awaiting the owner's approval.** The direct interface-0 switch in
-`crates/line6-devices/src/transport/usb/podxt.rs` is closed in the reviewed
-build. This procedure is for the owner after a separate decision to run it.
+Use a test build with direct interface-0 access available.
 It covers the PODxt identity and return of `snd-usb-pod`. The [protocol
 note](podxt-usb-direct.md) describes what the offline work established.
 
@@ -25,9 +23,8 @@ note](podxt-usb-direct.md) describes what the offline work established.
 
 ## Run once
 
-In an owner test worktree, change only `PODXT_DIRECT_USB_APPROVED` to
-`true` to build this test. Create a scratch Cargo binary whose
-`Cargo.toml` depends on that worktree's device crate. Use the same user
+Use a build with `PODXT_DIRECT_USB_APPROVED` enabled. Create a scratch Cargo binary whose
+`Cargo.toml` depends on the test checkout's device crate. Use the same user
 and runtime directory as Workbench so the rig lock is shared.
 
 ```toml
@@ -37,7 +34,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-line6-devices = { path = "/absolute/path/to/owner/worktree/crates/line6-devices", features = ["usb"] }
+line6-devices = { path = "/absolute/path/to/test/worktree/crates/line6-devices", features = ["usb"] }
 ```
 
 Put this identity-only client in the scratch project's `src/main.rs`.

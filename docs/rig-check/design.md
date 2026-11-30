@@ -97,14 +97,12 @@ Both screens label the synthetic attempt path as **Working report**.
 **Start fresh** is available only after verified USB release. Owner reports
 and screenshots stay private.
 
-## Owner release
+## Real mode
 
-The 2026-11-25 decision (#267) releases device and guided steps for the
-owner's first real run. The start and save notices remain, with the extra
-notice before unverified Variax evidence. A failed step makes the remaining
-run read-only. Every applicable earlier step must pass before a save card
-appears. Audio streams remain unavailable. A passing owner run approves
-testing the app's matching writes.
+The start and save notices and the extra notice before unverified Variax
+evidence apply in Real mode. A failed step makes the remaining run read-only.
+Every applicable earlier step must pass before a save card appears. Audio
+streams remain unavailable.
 
 ## Rules the design follows
 

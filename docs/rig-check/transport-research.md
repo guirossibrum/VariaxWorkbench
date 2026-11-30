@@ -137,7 +137,7 @@ used by `IsGuitarConnectedToUSBInterface` is
    Windows/macOS branches returning these links; nothing above changes.
    Steps 1.1/1.2 become "MIDI port present / opened and closed" on these
    systems.
-5. **First owner tests, in order** (each needs the owner's approval, #267):
+5. **Hardware tests, in order:**
    identity of the PODxt on the MIDI port (G2); identity of the guitar through
    the relay; one 32-word `0x3C` read; the 35-chunk read; only then any live
    or save step. Stop if the relay path drops replies differently from Linux.
@@ -277,7 +277,7 @@ polling deadlines cannot interrupt a stalled call. The pinned x64 driver
 still needs native evidence for both port mappings, notification ordering
 through removal and same-ID reappearance, fresh reply ingress, and release
 and timing behavior on success, partial open, busy port and unplug.
-Any live identity or teardown exercise requires separate owner approval.
+Use a supported build and the specific identity or teardown test procedure.
 PODxt tone operations, guitar relay/private interface routing and audio need
 separate evidence and approval.
 [Microsoft system-intercepted device messages](https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/system-intercepted-device-messages)

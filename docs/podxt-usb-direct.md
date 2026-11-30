@@ -125,25 +125,25 @@ guitar opcodes, the internal meaning or persistence of the relay state, or
 an inbound reply-size limit. One silent guitar request leaves those
 questions open. [Relay study](podxt-variax-relay.md)
 
-## Boundary for the link and the owner run
+## Boundary for the link and the hardware test
 
 **Inference.** The initial Linux run should check the target attachment and
 endpoint descriptors, hold the rig lock through driver return, detach only
 `snd-usb-pod` for interface 0, and give it back after the bounded identity
 exchange. Verify the driver name on the same attachment on success and
 failure. Detaching interface 0 disconnects the associated ALSA card and PCM state.
-The owner run assumes no client is using that card.
+The hardware test assumes no client is using that card.
 The reported outcome is identity plus driver return. [Linux disconnect path](https://codebrowser.dev/linux/linux/sound/usb/line6/driver.c.html#829)
 [Existing driver-return card](variax-driver-rebind-test-card.md)
 
 **Inference.** The macOS stage can look for the same endpoints on arm64 and
 x86_64 and use normal libusb claims on the matched device. If a Line 6 kext
 owns an interface, report the conflict and stop. The macOS distribution
-decision calls for vendored, statically linked libusb. The owner runs both
+decision calls for vendored, statically linked libusb. Run both
 OS checks under the separate compile-time switches.
 
 **Unknown.** The direct interface-0 path and driver return have not been
-run against the owner rig. A Mac test will also need to establish ownership
+run against the supported rig. A Mac test will also need to establish ownership
 and cold startup with no Line 6 kext.
 
 The public kernel source above is protocol documentation. The reviewed

@@ -53,6 +53,6 @@ The version word is `0x02050030`. The product word is `0x00220000`, which indepe
 1. Trace platform discovery through the actual Parker device factory, message-port selection and first exchange. Locate discovery, matching and reconnect branches in each build and split normal editor mode from update mode.
 2. Reconcile the shared Parker seed and catalogue with call sites. Identify preset formats and metadata, range and unit handling, current-buffer versus store branches, synchronization and failures. Use synthetic fixtures for schema, frame and error contracts.
 3. Trace driver, Updater, Central and SVU dependencies to the depth needed to distinguish editing, audio, accessory and maintenance paths. Resolve model and revision scope only where static evidence allows.
-4. Complete the feature-to-evidence/reuse/gap/test matrix and independently reviewable Workbench integration slices. Keep unresolved evidence open and propose a separately authorized first read-only owner test.
+4. Complete the feature-to-evidence/reuse/gap/test matrix and independently reviewable Workbench integration slices. Keep unresolved evidence open and propose a bounded read-only hardware test.
 
 The [protocol and asset report](spider-v30-static-trace.md) records the follow-up results, including the first exchange. The [feature matrix and integration plan](spider-v30-tab-plan.md) tracks the remaining evidence by workflow. No vendor payload or installer hook was run.

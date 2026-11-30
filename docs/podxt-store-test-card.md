@@ -1,7 +1,6 @@
-# PODxt Live whole-tone and store owner test card
+# PODxt Live whole-tone and store test card
 
-**Not approved.** Both #222 hardware stages await separate owner decisions.
-The offline build keeps their hardware entry points closed. The Line 6 Edit
+The two #222 hardware stages have separate procedures. The Line 6 Edit
 transcript establishes host behaviour. The PODxt Live 3.01 host-facing
 controller and its flash routing remain unlocated in #211.
 

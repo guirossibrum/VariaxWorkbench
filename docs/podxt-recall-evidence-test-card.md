@@ -1,4 +1,4 @@
-# PODxt Live cached recall evidence, owner card
+# PODxt Live cached recall evidence, card
 
 Use PODxt Live firmware **3.01**. Run on **Linux ALSA first**, then on
 **macOS direct USB**. Keep each platform's results separate. The probe
@@ -15,7 +15,7 @@ recorded by the probe are incoming observations.
 2. On Linux use the existing PODxt Live ALSA route. Obtain the USB topology
    path from Device Check or the known attachment, and the current device
    address from `lsusb -d 0e41:4650`. Confirm the two describe the same
-   attachment. The owner command takes both without guessing. On macOS the
+   attachment. The command takes both without guessing. On macOS the
    probe selects the single published PODxt Live and validates its USB path,
    address and registry generation. If the Mac still lacks published
    interfaces or the claim is busy or refused, keep the error as a blocked
@@ -41,11 +41,11 @@ recorded by the probe are incoming observations.
 
 ## Evidence order on each platform
 
-| Run | Owner action and independent reference | Evidence to compare |
+| Run | Tester action and independent reference | Evidence to compare |
 | --- | --- | --- |
 | 1. Clean control | Start with an already-known clean playing channel. Record the POD display channel immediately before and after. Leave the controls untouched. | Both global 17 samples agree with the displayed channel. Use the zero-based index, e.g. 2A = 4. Both global 28 samples are expected to be 0. |
 | 2. Existing edit | If a known unsaved physical edit is already present, record the channel and how the edit was established. Leave it in place and keep the controls untouched. Otherwise mark this row pending. | Both 17 samples agree with the display. Record both raw 28 values and compare with the clean control. A missing reply is distinct from a 0. |
-| 3. Controlled transitions | Pending exact owner approval. Define the approved channels or control, starting state, single action, and restoration before testing. A separate capture for each transition can use the cue to bound that action. | Compare global 17 with the independent display before and after an approved physical recall. Compare global 28 and notice order for approved physical edit or return to the original value. Evaluate app-initiated edits separately under their own procedure. |
+| 3. Controlled transitions | Define the test channels or control, starting state, single action, and restoration before testing. A separate capture for each transition can use the cue to bound that action. | Compare global 17 with the independent display before and after an approved physical recall. Compare global 28 and notice order for approved physical edit or return to the original value. Evaluate app-initiated edits separately under their own procedure. |
 
 Record the conditions and independent display readings with each local
 log. Compare the two routes only after each route has its own clean

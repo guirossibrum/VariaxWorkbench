@@ -1,6 +1,6 @@
-# Rig Check owner test card for #277
+# Rig Check test card for #277
 
-Use an owner-approved macOS USB build that contains the #277 comparison fix
+Use a macOS USB build that contains the #277 comparison fix
 (`0dc1597`). Connect the Variax 600 (3.10) to the PODxt Live (3.01) by VDI.
 Start each test in **Real rig** mode and accept the start notice. Close
 other editors and keep the PODxt controls and channel fixed. [Issue #277](https://github.com/guirossibrum/VariaxWorkbench/issues/277)

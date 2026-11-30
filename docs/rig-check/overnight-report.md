@@ -58,7 +58,7 @@ Passed 26 · Failed 0 · Skipped by you 2 · ... · Not available 5
 
 ## Stubbed or locked, and why
 
-- Every real device step: owner approval per step (#267).
+- Every real device step uses its gate and per-step Run confirmation (#267).
 - Audio 8.2-8.5: owner audio approval (AGENTS.md). 5.3: excluded (#243).
 - Windows/macOS device links: need the #262 adapter; collectors unverified
   on those systems. Windows `cargo check --target x86_64-pc-windows-gnu

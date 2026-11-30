@@ -140,7 +140,7 @@ project clock. PipeWire documents resampling between device and graph
 rates. Support for opening this PCM and preserving its channel order on
 the installed ALSA node/profile remains unverified. The chosen server/DAW,
 actual exposed source, and source and graph rates belong in a separate
-owner-run DAW procedure.
+DAW test procedure.
 [PipeWire format and resampler properties](https://docs.pipewire.org/page_man_pipewire-props_7.html)
 
 The planned Workbench capture workflow uses a direct hardware PCM and

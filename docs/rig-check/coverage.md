@@ -99,7 +99,7 @@ Real runs save raw evidence by default in the report's companion folder.
   and live-position changes that did not prevent otherwise eligible
   steps. Cross-platform diagnosis needs reports from the platforms under
   comparison. The STOP regression uses a seeded mismatch in practice.
-  If a mismatch occurs during an approved owner run, retain the original
+  If a mismatch occurs during a hardware test, retain the original
   failure, the raw evidence already captured, and the later refusal
   reasons.
 

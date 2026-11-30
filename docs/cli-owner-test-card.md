@@ -1,7 +1,7 @@
-# CLI owner test card for Linux and macOS
+# CLI test card for Linux and macOS
 
-For the owner-run checks in [#378](https://github.com/guirossibrum/VariaxWorkbench/issues/378),
-part of [CLI parity](cli-coverage.md). Use one PODxt Live 3.01 with the Variax
+This card covers [#378](https://github.com/guirossibrum/VariaxWorkbench/issues/378),
+from the [CLI parity work](cli-coverage.md). Use one PODxt Live 3.01 with the Variax
 600 3.10 connected over VDI. Close Workbench, Rig Check and other device
 clients. Start with known saved settings and no unsaved PODxt edits. Note the
 starting guitar bank and slot, PODxt channel, displayed tone and linked
@@ -10,12 +10,12 @@ available before the reversible checks. Run one command at a time and
 check its result before proceeding.
 
 Set `WB` to the absolute path of the **variax-workbench** CLI from the same
-revision, build number and USB profile as the owner package. The current
-[owner release workers](release-build.md) include the CLI alongside
+revision, build number and USB profile as the test package. The current
+[release workers](release-build.md) include the CLI alongside
 Workbench and Rig Check. On Linux, use the sibling `variax-workbench`. On
 macOS, use `Variax Workbench.app/Contents/MacOS/variax-workbench`. Both
 build the CLI with `--bin variax-workbench --no-default-features` and the
-owner package's pinned toolchain, revision, build number, target and TRACE
+test package's pinned toolchain, revision, build number, target and TRACE
 log profile. Linux and macOS use `--features gui,pinned-math,usb`
 (`pinned-glibc-corpus-v1`).
 
@@ -369,7 +369,7 @@ capture folders. Run each separately.
   follow its reconnect instruction before retrying.
 
 Use the Linux recovery command only when the guitar interface is already
-observed unbound and the owner chooses to recover it. Leave this step
+observed unbound and you choose to recover it. Leave this step
 skipped on a healthy rig. Do not detach a working driver to set up the test.
 
 ```sh
@@ -551,8 +551,9 @@ Program Change and playing read-back, followed by checked release.
 On an interrupted switch, inspect the playing channel and guitar before
 trying to return. Do not confirm discard to clear an unexpected draft.
 
-## 6. Confirm the closed switches refuse
+## 6. Confirm closed-switch refusal in builds with those switches closed
 
+Use this section only with a build that closes the relevant switches.
 Disconnect the rig USB after completing checked release in step 5. The
 refusals below occur before discovery, so you can verify the messages
 with the rig disconnected. Keep the controls and backups as they were.
@@ -571,9 +572,9 @@ being absent instead of the stated switch reason is a build mismatch.
 | Command | Switch evidence | Expected `error` |
 | --- | --- | --- |
 | PODxt `store`, `store-current` | `STORE_OWNER_APPROVED` and `PODXT_REPLACEMENT_STORE_OWNER_APPROVED` are false. | PODxt store is not approved. Backup verification is available offline. |
-| Variax Write and Sync | The separate `WRITE_TO_DEVICE_LOCKED` and `SYNC_TO_DEVICE_LOCKED` are true. [Variax shared admission](../src/families/variax/device_sync.rs) | This Variax store path is closed pending its first owner test. |
-| Variax stored recall | `VARIAX_CHECKED_RECALL_LOCKED` is true. | Checked Variax recall awaits its first owner test. |
-| Linked recall | `VARIAX_LINKED_RECALL_LOCKED` is true. | Linked Variax recall is closed pending its first owner test. |
+| Variax Write and Sync | The separate `WRITE_TO_DEVICE_LOCKED` and `SYNC_TO_DEVICE_LOCKED` are true. [Variax shared admission](../src/families/variax/device_sync.rs) | The Variax store path reports that its switch is closed. |
+| Variax stored recall | `VARIAX_CHECKED_RECALL_LOCKED` is true. | Checked Variax recall reports that its switch is closed. |
+| Linked recall | `VARIAX_LINKED_RECALL_LOCKED` is true. | Linked Variax recall reports that its switch is closed. |
 
 Expect `units: []` and nonzero exit. Check typed blocked store, Sync or
 recall decisions (and the failed completion where emitted) and no
@@ -590,9 +591,8 @@ variax send-edit-buffer --yes --confirm
 quit
 ```
 
-Expect `Live editing awaits its first owner test.` and
-`Send Edit Buffer awaits its first owner test.` respectively. The
-manual send uses its own closed `MANUAL_EDIT_BUFFER_SEND_LOCKED`.
+Expect a closed-switch error for each action when its switch is closed. The
+manual send uses `MANUAL_EDIT_BUFFER_SEND_LOCKED`.
 Check the blocked typed Variax editor commands and absence of any
 device request. These are text errors. [Variax Live switches](../src/families/variax/live_buffer.rs)
 
@@ -606,9 +606,8 @@ replay-draft "PODXT_BACKUP" --yes --confirm
 quit
 ```
 
-Both report `The separate #222 owner run is awaiting approval.` because
-the shared whole-tone decision is checked first. Draft replay also has a
-separate closed `AUTOMATIC_DRAFT_REPLAY_APPROVED` switch and would
+With the whole-tone switch closed, both report a refusal before discovery.
+Draft replay also has a separate `AUTOMATIC_DRAFT_REPLAY_APPROVED` switch and would
 require Live mode after admission. Check blocked Resend/Replay and no
 read, send, or release. These are text errors. [PODxt whole-tone admission](../src/families/podxt/live_actions.rs)
 

@@ -40,15 +40,15 @@ If review, cleanup, issue eligibility, or direct delivery
 blocks the next step, record the concrete blocker and next action in the
 Gatekeeper handoff and report them before ending the cycle. Incomplete or
 unmerged work remains assigned unless the owner explicitly approves parking.
-GitHub issue closure follows verified acceptance. Keep pending owner tests,
+GitHub issue closure follows verified acceptance. Keep pending hardware tests,
 package acceptance, and later feedback on the issue while the completed lane
-moves on. All offline checks, hardware permissions, and publication rules
+moves on. All offline checks, hardware boundaries and publication rules
 below apply.
 
 ## Release builds
 
 Use [the unified release command](docs/release-build.md). Build routine
-owner test sets locally with `--owner-delivery` for Linux, macOS and Windows.
+hardware test sets locally with `--owner-delivery` for Linux, macOS and Windows.
 Linux and macOS use the USB profile. The Windows GNU package supports offline
 testing and requires a separate native Windows smoke check.
 GitHub Actions dispatch requires explicit owner authorization. Use the
@@ -57,114 +57,37 @@ An authorized three-platform release set includes Linux, macOS and Windows.
 Resolve the Git source once to a full commit SHA. Every package records the
 same SHA and build number, its actual target and profile, and its checksums.
 Deliver packages after verification and state which tests each profile can
-run. Publication and hardware approvals follow their existing rules.
+run. Publication follows the existing release rules.
 
 ## Hardware boundary — user requirement
 
-PODxt Live and Variax 600 are irreplaceable. Live device operations are divided
-into gates G1–G8 (see docs/hardware-gates.md). **G1 is authorized by the owner's
-direct permission (2026-11-22)**, for the procedure in
-[docs/hardware-gates/g1.md](docs/hardware-gates/g1.md) only. **G2 is authorized
-by the owner's direct permission (2026-11-22)** for the bounded Variax 600
-identification through the PODxt Live, for any user of the same supported rig,
-following [docs/hardware-gates/g2.md](docs/hardware-gates/g2.md) only. #114 stays
-open. The build opens `G2_IDENTITY_REQUEST_LOCKED`. A normal build of
-`variax-workbench-gui` includes `usb`, so the app offers steps 2 and 3. `gui`
-alone still does not. Device check names the steps available in the running build. The
-app does not ask for a password. Accepting the risk is the Device check Yes
-for that step, and No stays the default. If step 1 passes, step 2 is offered.
-If step 2 passes, step 3 is offered. If Linux refuses the open, the question
-is not sent and the guitar driver is not detached. G1 stays open as it is.
-**On 2026-11-22 the owner released device-check step 3 of G3** after an
-external read named the Variax 600, the PODxt Live, and the current settings,
-and a later read saw the changed settings. Step 3 reads the Variax current
-settings and the PODxt Live current tone. Each family stays in its own module
-under `crates/line6-devices`. The owner then ran build 12. Steps 1–3 passed
-on USB 8-2.1: Variax 600 firmware 3.10, PODxt Live firmware 3.01, the current
-guitar preset, and the current PODxt Live tone. Nothing was written. That
-pass does not open step 4. Step 4 stays locked. The owner then instructed
-the app to include the Variax and PODxt Live library backups from
-`tools/device-controls`. Build 16 offers both in Device check on This
-computer. The Variax backup sends program changes so it can read each stored
-preset, then tries to switch back. If the guitar does not answer the first
-identity question, the backup asks once more on that connection, and if it is
-still quiet it gives the driver back and tries the connection once more. It
-does not store anything. Backup files stay ordinary writable files. The PODxt Live
-backup reads stored tones and setups and does not change the current tone.
-Nothing is written back by the backups.
+PODxt Live and Variax 600 are irreplaceable.
 
-**On 2026-11-23 the owner released every gate (G1–G8) by direct permission:**
-all previous owner-run tests passed, and the next test writes to the stored
-banks of the Variax 600 and the PODxt Live. Every compile-time lock in
-`src/hardware_gates.rs` is open, and the app may use all operations of
-`crates/line6-devices`, each behind the gate for its kind of action. The owner
-approved the tests and implementations at that head. Firmware installation
-stays outside the product scope (below) even with G8 released, until the owner
-says otherwise. The owner decides which of these rules change. Do not drop a
-requested device option because an older gate note did not list it; ask the
-owner. General permission to work on this project is not gate permission, and
-the owner does not authorize anything by signing a GitHub issue.
+Under the 2026-11-30 decision (#449), community members with supported
+hardware can run the test cards and report results under the [existing disclaimer](README.md#safety). Record what
+was tested and identify any paths still untested on hardware.
 
-The gate structure stays even though every gate is released: each device path
-names its gate and goes through `run_if_unlocked`, and a gate is closed again
-by setting its constant back to `true`. There is no environment, command-line,
-GUI, or test override. An open gate does not let an agent run the device. `usb::read_identity` and
-the family reads return before enumeration in every test build. Use captured
-data, fake transports and CPU emulation. Agents do not run the real G1 step,
-the real G2 step, or the real step 3 read; the user runs those checks. Do not
-read real `/proc` or `/sys`.
+Agents never run device tools against real hardware or open USB, MIDI or
+audio devices. Use captured data, fake transports and CPU emulation. Tests
+must not enumerate real devices or read real `/proc` or `/sys`.
 
-Write gates (G6, G7) additionally require the coefficient-parity decision
-recorded in #6/#22 and a separately approved restore procedure. A verified
-backup (G5) is required for stored writes, including Variax Write to device,
-Sync, Store and bank writes. **On 2026-11-29 the owner exempted Variax live
-and working-buffer sends from G5** (#426, Workbench 1.75 and #405 parity).
-Verified library backups of both devices exist. The restore procedure is
-part of the bank-write test. Firmware (G8) is out of scope.
+Live operations use [hardware gates G1–G8](docs/hardware-gates.md). Each
+device path names its gate and goes through `run_if_unlocked`. Per-path
+switches control build availability. A gate can be closed again by setting
+its constant to `true`. There is no environment,
+command-line, GUI or test override.
 
-The owner directly authorized the item 2 G6 procedure on 2026-11-23 for the
-owner-run `tools/device-controls` worktree probe. It extends `podxt live-test`
-to the seven pack-checked model selectors, gate threshold, mic, Mod/Delay
-NOTE, tweak parameter, pedal assignment, Mod speed, Delay time and tempo.
-The probe snapshots the current tone, reads back the edits, attempts undo
-including changed companion values in the affected blocks, and verifies the
-full tone dump. Amp model selection uses CC 12 with amp defaults disabled.
-This authorization applies only to the probe on this branch; the owner
-runs it. It does not authorize preset storage, an automatic program change,
-GUI writes, or Variax writes. The prior PODxt G6 test's verified backup and
-owner-approved edit-buffer undo are recorded in the README ledger.
+Only the owner changes gate or per-path switch constants. General permission
+to work on this project does not grant gate permission. The owner does not
+authorize anything by signing a GitHub issue. If an older gate note omits a
+requested device option, ask the owner before dropping it.
 
-The owner directly authorized the owner-run linked recall test on 2026-11-23.
-`tools/variax-probe/run-linked-recall` selects existing saved PODxt channels
-5B → 1B → 5B. The PODxt recalls the linked Variax 600 models. The procedure
-uses the existing PODxt channel-switch and Variax metadata-read permissions,
-with no direct guitar program changes or preset storage. It attempts a
-return to 5B if the target stage fails. This permission is for this worktree
-probe and this test only.
-
-The owner separately authorized one owner-run PODxt Live Variax-control
-release display check. The worktree-only probe may verify the PODxt Live
-identity and send the original Workbench 1.75 XT Live release once
-(`L6VariaxDevice.SetXTLiveVariaxMessagesEnable(false)`). Check the last EDIT
-page manually. This standalone check sends no guitar command, channel change,
-or preset store. This permission does not add the release to linked recall.
-
-The owner separately authorized the owner-run linked model edit test on
-2026-11-23. In the active PODxt tone, verify F-T-Model 1 and Telecaster on
-the Variax 600, temporarily select F-Spank 1 via Line 6 Edit's wrapped
-model command, wait 10 seconds and check both devices. Attempt to restore
-F-T-Model 1, wait 10 seconds and verify the original guitar metadata and
-PODxt tone. This approval is limited to that worktree probe procedure and
-those two models. It includes no PODxt channel change or save.
-
-The owner directly authorized an owner-run read-only Variax slot read on
-2026-11-24 (#225). The tool sends `0x44` (stored-slot read, reply `0x45`) for
-the current buffer (`0x7F`), Reso-5's slot (flash index 50) and its spare
-sector (62), and compares the replies offline. Workbench 1.75 never sends
-`0x44`. The #181 trace finds no program or erase call in its handler. It
-sends no `0x45`, `0x61`, `0x6C` or other write, no program change, and no
-PODxt write. The read results are a prerequisite for the #177 store test.
-This approval covers that read only.
+Stored writes, including Variax Write to device, Sync, Store and bank writes,
+require a verified backup (G5), the coefficient-parity decision recorded in
+#6/#22 and the applicable restore procedure. Variax live and working-buffer
+sends are exempt from G5 (#426). Use the required backup for PODxt
+edit-buffer test procedures. The test cards describe starting state, backups
+and restoration.
 
 **Editor sends and stores (owner decision 2026-11-25, after the #238 ladder and
 listen-list passed).** The Variax editor may send programs to the guitar's
@@ -176,18 +99,11 @@ Workbench 1.75 `L6VariaxPatchManager.SendDevicePatch` calls
 `SendDeviceEditBuffer` (0x43), sleeps 100 ms, sends 0x61 and calls
 `WaitForAck` once for 0x71 with a 15 s timeout. On timeout it throws and
 stops the task without resending. The editor performs no store read-back.
-Each send path stays behind its own compile-time switch, closed until its
-first owner-run test on the rig passes with the owner's approval.
 
-**Rig Check real runs (owner decision 2026-11-25, #267).** Every Rig Check
-device and guided step may be enabled for real runs, including the live and
-save steps, once it has been reviewed and merged. The audio steps stay closed
-because audio is not implemented. Rig Check must cover every kind of device
-message the app sends. Its save steps run only when every earlier step in the
-same run passed; after any failure, the rest of the run is read-only. A passing
-run on the owner's rig is the owner's approval to test the app's matching
-writes. The owner runs each released build first, and it is shared with
-others only when the owner says so.
+**Rig Check real runs (#267).** Rig Check covers each kind of device message
+the app sends. Its save steps run only when every earlier step in the same
+run passed. After any failure, the rest of the run is read-only. Audio steps
+remain unavailable because audio is not implemented.
 
 **Distribution (owner decision 2026-11-25, #273).** Builds are not signed or
 notarized; there is no Apple developer account and none is planned. The
@@ -196,10 +112,9 @@ run. The disk image tells users how to authorize the app. Untested builds may
 be published as GitHub alpha pre-releases, labelled untested. On macOS the
 app must not depend on Line 6 or other third-party drivers (the Line 6 driver
 is Intel-only, and none exists for Apple silicon). A direct USB connection,
-built into the app, is allowed, with owner-run tests as for any device path.
+built into the app, is allowed.
 
-Stored-bank writes (G7) are released for the owner-run bank-write tests. No
-firmware install or reset is planned.
+Firmware installation and reset are outside the product scope.
 Firmware downloads, version comparison, static extraction and offline
 reverse engineering are authorized. Latest firmware availability must not cause
 an automatic update. GitHub issues and the linked project contain the work plan.
@@ -250,8 +165,7 @@ coverage checks together. Existing gaps must name their tracking issue.
 Only the owner may accept an exemption and its reason. CLI device paths
 reuse the GUI's family operations, gates, per-path switches, consent,
 confirmation, Rig Check prerequisites and session logging. Destructive CLI
-actions require explicit confirmation flags. CLI parity grants no hardware
-permission.
+actions require explicit confirmation flags. The agent hardware boundary also applies to the CLI.
 
 Use typed action helpers when wiring egui input. The offline
 [GUI source guard](docs/cli-coverage.md#gui-source-guard) flags changes to raw
@@ -278,11 +192,11 @@ truth. Do not recreate or use TODO.md. The README summarizes user-visible
 capabilities. The linked documentation records verification and pending work.
 Respect native dependencies and keep at most one active implementation assignment
 per lane. Aim for one disposable checkout per active lane, about five for this
-project. Add a checkout only while there is a specific task or an owner-run
-procedure that needs it. Once reviewed and tested, integrate durable source
+project. Add a checkout only while there is a specific task or a hardware
+test procedure that needs it. Once reviewed and tested, integrate durable source
 changes into `origin/master`. Once that assigned implementation has been
 reviewed, merged and verified, remove its disposable worktree and free the lane
-immediately. Track pending owner acceptance on the issue while freeing the
+immediately. Track pending acceptance on the issue while freeing the
 checkout and lane. Incomplete or
 unmerged implementation still reserves its lane.
 Read `docs/parallel-work.md` for current issue ownership, the delivery and
@@ -309,10 +223,10 @@ Review the [original parity audit](docs/original-parity-audit.md) before releasi
 **Editor backups and read-backs (owner decision 2026-11-29, #405).**
 Perform exactly the backups, global and pack queries, and read-backs each
 original performs for the same editor action. Keep extended checks in the
-owner-run Rig Check, Device Check, probes and CLI test commands whose test
+Rig Check, Device Check, probes and CLI test commands whose test
 cards call for them. Identity, checked release and the rig lease still apply.
 
-Existing hardware gates and owner-run approvals apply. Releases after 1.0 may
+The hardware gate structure applies. Releases after 1.0 may
 add features and improvements.
 
 The final objective is one Rust app for guitar editing, POD editing, USB audio
@@ -390,8 +304,8 @@ directory. Move an older borrowed cache only after its users have stopped and
 can switch to the new path.
 
 Keep a worktree whose implementation is incomplete or unmerged. Also keep
-active, genuinely unfinished, and protected owner-test worktrees. A protected
-owner-test checkout is the separate checkout for that owner-run procedure.
+active, genuinely unfinished, and protected hardware-test worktrees. A protected
+hardware-test checkout is the separate checkout for that hardware test procedure.
 Removing the disposable worktree of a reviewed, merged and verified
 implementation leaves that procedure checkout in place and frees the lane.
 Sort private evidence out of a dirty completed worktree before removing it,
@@ -401,5 +315,4 @@ unique changes, and conflicts with current work. A clean, obsolete experiment
 may be retired after confirming it has no remaining purpose and retaining its
 branch. Follow the checks in `docs/parallel-work.md`.
 
-Do not merge from, reset or switch the main checkout. Gatekeepers make no device
-runs; the owner runs every hardware check.
+Do not merge from, reset or switch the main checkout. Gatekeepers perform offline verification.

@@ -7,7 +7,7 @@ affect every preset. This implementation has been tested with fake links.
 | Command | Wire shape | Evidence |
 | --- | --- | --- |
 | `0x57` | 8-byte request. The 44-byte reply contains six low-nibble-first 24-bit words. | The reply shows the six words in RAM at the time of the read. |
-| `0x54` | 44-byte set with all six words. | #181 traces a RAM write. The owner test reads the six words back with `0x57` after editing or restoration. |
+| `0x54` | 44-byte set with all six words. | #181 traces a RAM write. The test reads the six words back with `0x57` after editing or restoration. |
 | `0x56` | 8-byte store request. | #181 traces erase and programming from RAM through the PE4-clear window at numeric index 4, with no spare. The API reports transport delivery only. |
 
 See [#181's String levels trace](firmware-variax-dispatch.md#string-levels-0x54-0x56-and-0x57)
@@ -39,14 +39,14 @@ bypass attempt, corresponding to `L6VariaxDevice.OnClose`.
 The GUI and ordinary CLI use `with_editor_dialog`. It verifies identity
 and holds one rig lease through session and relay release. It retains the
 starting levels in memory. File backups and additional RAM reads are part
-of the owner-test command below.
+of the test command below.
 
-## Owner-test API contract
+## Test API contract
 
 Use `line6_devices::family::variax::string_levels` on a worker that holds
 the rig lock and owns the open Variax session through cleanup. The worker
 can wait for dialog commands inside the edit callback. Keep the session
-exclusive, for the duration of the owner test. The API verifies the guitar
+exclusive, for the duration of the test. The API verifies the guitar
 identity, enables the PODxt relay and Variax session, and attempts to release
 both on return. The worker owns USB release and driver reattachment.
 
@@ -76,7 +76,7 @@ The read, edit, store and Piezo switches are closed. The app's per-path gate and
 must also be in place before it exposes device actions. Piezo listening
 belongs to a separate procedure.
 
-## Owner verification draft
+## Hardware verification procedure
 
 **Not approved.**
 

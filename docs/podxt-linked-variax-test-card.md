@@ -40,13 +40,11 @@ the normal attachment identity, rig lease and checked release. The displayed
 playing tone is updated from the sent value. A separate observation is
 needed to establish the effect on the physical rig.
 
-## Owner acceptance
+## Hardware test
 
-This card is for a separately approved owner run on the PODxt Live and
-Variax 600. The #392 switch stays closed in ordinary builds. Prepare a
-reviewed owner-test build for this procedure only after direct approval.
-Use the verified library backups and separately approved edit-buffer restore
-procedure. The owner runs the device steps.
+Run this card on the PODxt Live and Variax 600 with a build that enables
+the linked controls. Use verified library backups and the edit-buffer
+restore procedure.
 
 1. Start on the known playing PODxt tone linked to electric F-T-Model 1
    (ordinal 10) and confirm the Variax 600 shows the expected Telecaster.

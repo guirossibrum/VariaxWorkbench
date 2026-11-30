@@ -3,7 +3,7 @@
 [#145](https://github.com/guirossibrum/VariaxWorkbench/issues/145) covers the
 driver evidence. [#146](https://github.com/guirossibrum/VariaxWorkbench/issues/146)
 uses this contract at the prepared PCM boundary. In-app hardware acceptance
-requires the separate owner-approved procedure in
+requires the separate test procedure in
 [#128](https://github.com/guirossibrum/VariaxWorkbench/issues/128).
 
 ## Evidence and route
@@ -134,7 +134,7 @@ start or read. It must establish how discovery ties the verified USB
 attachment and driver to the acquired handle. An ALSA card number or
 display name alone is insufficient because both can survive or recur
 across attachments. The Variax signal, active Record Send and physical
-left/right order require separate owner-run signal evidence. In-app
+left/right order require separate hardware signal evidence. In-app
 acceptance stays with [#128]. [DAW and app capture](../audio-capture-session.md#daw-route-and-in-app-recording)
 has the separate server and project-rate constraints.
 

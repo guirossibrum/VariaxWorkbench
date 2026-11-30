@@ -4,11 +4,11 @@ Rig Check walks you through tests of a PODxt Live and Variax rig one
 explained, confirmed step at a time and writes a text report. Catalogue:
 [catalogue](catalogue.md) (version 1.5) and [device-message coverage](coverage.md).
 
-## Owner release (0.9.0, catalogue 1.5)
+## Release (0.9.0, catalogue 1.5)
 
 - Practice exercises the steps on simulated devices.
-- Real rig mode is released for the owner's first PODxt Live and Variax
-  run. Every device and guided step has its own Run confirmation. The
+- Real mode supports the PODxt Live and Variax. Every device and guided
+  step has its own Run confirmation. The
   start notice, save notice, and unverified Variax firmware notice remain.
 - Reads and guided checks precede live edits and stores. All applicable
   earlier steps must pass before a save is offered, and every save requires
@@ -19,7 +19,7 @@ explained, confirmed step at a time and writes a text report. Catalogue:
   playing tone, and supplies the backup required by the PODxt save.
 - Audio streams (8.2–8.5) remain closed. PODxt step 2.7 compares the
   identity captured in 2.1 offline. The device crate's separate addressed
-  evidence sweep remains closed pending owner approval. A physical action
+  evidence sweep uses a separate switch. A physical action
   for Variax CC 84 is pending.
 - Real runs capture evidence automatically. In practice, use `--evidence`
   to save the verified backups used by the write checks.
@@ -38,9 +38,7 @@ explained, confirmed step at a time and writes a text report. Catalogue:
   manifest and reference models. If the selected model data is missing,
   0.3, 4.3–4.5 and 5.3 skip as not applicable. Other checks and saves
   remain available when their own requirements are met.
-- The report is local and redacted. A passing run is the owner's approval
-  to test the corresponding writes in the app. Shared releases need a
-  separate owner decision.
+- The report is local and redacted. It records which steps passed on the rig.
 
 ## Building
 

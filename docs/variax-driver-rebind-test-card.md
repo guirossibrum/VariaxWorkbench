@@ -1,6 +1,6 @@
 # PODxt Live guitar driver return
 
-Owner-run check for [#239](https://github.com/guirossibrum/VariaxWorkbench/issues/239).
+Hardware check for [#239](https://github.com/guirossibrum/VariaxWorkbench/issues/239).
 Review this card before running it. Synthetic sysfs and fake transports cover
 bind results and USB address changes offline. Physical recovery awaits this run.
 
@@ -8,7 +8,7 @@ bind results and USB address changes offline. Physical recovery awaits this run.
 
 - Use the supported Linux rig with PODxt Live firmware 3.01 and Variax 600
   firmware 3.10. Record the review commit and the kernel version.
-- Build the app and, if you are running an already approved owner procedure
+- Build the app and, if you are running a separate device procedure
   separately, rebuild its tool from the same commit. Close other editors and
   old copies of the tools. Capture terminal stderr from this run in a new log.
 - Use the existing Device check step 1 to inspect the binding. Leave Device

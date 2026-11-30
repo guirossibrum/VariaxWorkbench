@@ -23,7 +23,7 @@ the missing count is larger than the product backlog.
 | --- | --- | --- | --- | --- | --- |
 | Model knob and five-way selector, 50 model-bank positions | VH pp. 5–6, 10–20 | Guitar / computer | **Done** for representing and addressing all slots, `crates/line6-devices/src/family/variax.rs:91` | Owner-run backup captured all 50 via program changes | #203 for editor refresh |
 | Ten writable positions in the two Custom banks | VH pp. 5–8 | Guitar / computer | **Partial**. Slot representation and backup work. Editor Sync is pending, `crates/line6-devices/src/family/variax.rs:99`, `src/families/variax/editor/guitar.rs:423` | Owner backup covers ten positions. Guitar-side save gesture unverified here | #178, #205 |
-| Select target Custom slot during the hold-and-release save without auditioning target | VH p. 7 | Guitar | Physical only. Computer store is a separate transaction, `crates/line6-devices/src/family/variax/write.rs:322` | Handbook, no owner verification | #178 covers computer store |
+| Select target Custom slot during the hold-and-release save without auditioning target | VH p. 7 | Guitar | Physical only. Computer store is a separate transaction, `crates/line6-devices/src/family/variax/write.rs:322` | Handbook, hardware verification pending | #178 covers computer store |
 | Pickup selector numbering and bank addressing | VH p. 10, WB `LocationToProgramNumber` | Guitar / computer | **Done** for program and position mapping, `crates/line6-devices/src/family/variax.rs:128`, `crates/line6-devices/src/backup.rs:241` | Backup index has Custom 1 position 1 = program 4 | #203 |
 | Recall the saved tone position until first knob movement | VH p. 8, WB `L6VariaxEditor` | Guitar / computer | **Partial**. Saved flag and position are editable offline, `src/families/variax/editor/mod.rs:976`, `src/families/variax/file/preset.rs:514` | Both flag states occur in owner captures. Recall transition unverified | #202, #204 |
 | Move the tone knob during Custom save to opt into physical tone on recall | VH p. 8, WB `L6VariaxEditor` | Guitar / computer | **Partial**. File supports the opt-out flag. Its off state disables editing the stored position, `src/families/variax/file/preset.rs:514` | Gesture and recall response unverified | #178, #202, #204 |
@@ -68,7 +68,7 @@ the missing count is larger than the product backlog.
 | Monitor live volume position | FW CC 7 | Computer | **Partial**. Family probe recognizes CC 7, editor has no live indication, `crates/line6-devices/src/family/variax.rs:557` | Owner full 0–127 sweep | #202 |
 | Monitor live tone position and send from editor | WB `EncodeParamChange`, FW CC 79 | Computer | **Partial**. Probe recognizes CC 79, GUI control is offline, `crates/line6-devices/src/family/variax.rs:557`, `src/families/variax/editor/mod.rs:976` | Owner full 0–127 sweep. App sends unverified | #202, #204 |
 | Show clip, DSP overload and MIDI queue overflow | WB `OnSysex`, FW notices `0x28/0x4D/0x74` | Computer | **Partial**. Write path accounts for asynchronous replies. Editor indicators missing, `crates/line6-devices/src/family/variax/write.rs:354` | Static/Workbench evidence, owner UI behavior unverified | #202, #205 |
-| Track modified slots, Sync, revert and warn on exit | WB `L6VariaxPatchManager.Synchronize` | Computer | **Missing** as device Sync. File dirty state and disconnected controls exist, `src/families/variax/file/document.rs:175`, `src/families/variax/editor/guitar.rs:423` | #176 was edit-buffer only. Owner G7 tests pending | #205, #177, #178 |
+| Track modified slots, Sync, revert and warn on exit | WB `L6VariaxPatchManager.Synchronize` | Computer | **Missing** as device Sync. File dirty state and disconnected controls exist, `src/families/variax/file/document.rs:175`, `src/families/variax/editor/guitar.rs:423` | #176 was edit-buffer only. G7 hardware coverage pending | #205, #177, #178 |
 | Inspect archived firmware offline | FW FORM/L6FF, updater research | Computer | **Done** for bounded offline inspection and exact archive extraction, `src/factory_reference.rs:82` | Original Java and Rust decoded 60/60 archive slots in prior validation | #30, #181 |
 | Resolve each fixed model-bank position to its source instrument and pickup setup | VH pp. 11–20, FW templates | Guitar / computer | **Missing** as a position reference in the app. The app displays the saved preset name and independent body/pickup labels, `src/families/variax/editor/guitar.rs:459`, `assets/model-ui.json:1` | Archive body IDs checked against all 50 handbook positions below | #203, #224 |
 
@@ -135,7 +135,7 @@ evidence with no device verification.
 | Replace the preset/DSP flag word | FW `0x40`, `P:0x14545` | Computer | **Missing**. Absent from request surface, `crates/line6-devices/src/family/variax.rs:38`, `crates/line6-devices/src/family/variax/write.rs:131` | Static | #181, #226 |
 | Read a DSP state word from Y:0xD1 | FW `0x41`, `P:0x14554` | Computer | **Missing**. Absent from request surface, `crates/line6-devices/src/family/variax.rs:38`, `crates/line6-devices/src/family/variax/write.rs:131` | Static | #181, #226 |
 | Replace the full edit buffer and reload DSP | FW `0x43`, `P:0x14668` | Computer | **Partial**. Full writer and owner probe. Editor send pending, `crates/line6-devices/src/family/variax/write.rs:241` | Owner #176: same program and −6 dB trim, with settings readback and listening | #176, #204 |
-| Read a complete stored slot or the current buffer without program change | FW `0x44`, `P:0x147F2` | Computer | **Missing**. Absent on audited base, `crates/line6-devices/src/family/variax.rs:38`. Bounded owner probe on lane 5 at `8cdfcdc` | Static; #225 owner run pending in available record | #225 |
+| Read a complete stored slot or the current buffer without program change | FW `0x44`, `P:0x147F2` | Computer | **Missing**. Absent on audited base, `crates/line6-devices/src/family/variax.rs:38`. Bounded owner probe on lane 5 at `8cdfcdc` | Static; #225 hardware result absent from the audited record | #225 |
 | Receive a full program and conditionally store it | FW `0x45`, `P:0x1480A` | Computer | **Missing**. Absent from request surface, `crates/line6-devices/src/family/variax.rs:38`, `crates/line6-devices/src/family/variax/write.rs:131` | Static | #181, #226 |
 | Drain a fixed raw-byte stream and send a status reply | FW `0x47`, `P:0x147FE` | Computer | **Missing**. Absent from request surface, `crates/line6-devices/src/family/variax.rs:38`, `crates/line6-devices/src/family/variax/write.rs:131` | Static | #181, #226 |
 | Update the preset/DSP flag word while clearing bit 20 | FW `0x49`, `P:0x1452A` | Computer | **Missing**. Absent from request surface, `crates/line6-devices/src/family/variax.rs:38`, `crates/line6-devices/src/family/variax/write.rs:131` | Static | #181, #226 |
@@ -288,8 +288,8 @@ auto-values can replace the factory bypass marker.
 - [ ] Keep bypass intact in unrelated edits and provide a deliberate edit path.
 - [ ] Use synthetic file cases or the existing offline reference oracle.
 
-Hardware boundary: offline UI and coefficient tests. Owner-only audio and
-knob comparison if separately approved.
+Agents use offline UI and coefficient tests. Audio and knob comparisons
+need separate hardware evidence.
 
 ### C. Gap: compare Variax Custom assignments against the handbook offline
 
@@ -308,7 +308,7 @@ The #227 reference data maps shipping positions to source models.
 - [ ] Export any derived reference only as a new file. Cover all ten positions.
 
 Hardware boundary: no reset, firmware install or device store. #177/#178
-continue to cover owner-run writes.
+continue to cover hardware write tests.
 
 ### D. Gap: verify PODxt Live USB Variax control ownership and linked audition
 
@@ -340,12 +340,12 @@ owner procedures. Existing approvals cover their original limited tests.
 | #202 | Owner CC sweeps confirmed CC 7 and CC 79. Include current vs saved tone display and show that a live update does not alter the stored mode flag. The session gates unsolicited program and control reports. |
 | #203, #224 | Use bridge-to-neck one-based slot positions. The #227 source table maps all 50 documented factory choices to physical positions. Preserve current preset names and present the instrument mapping as a factory reference. The three owner backups lack bank-name replies, so test name reads separately. |
 | #204 | #176 demonstrated a full `0x43` send and a trim change on Reso 5. Incremental sends and CC 79 transmission are distinct. Wide buffer reads are static findings, with no owner evidence from the existing two metadata blocks. |
-| #205, #178 | Use archive and shipping defaults as separate concepts. Verify stored/live tone mode during comparisons. #181 reports that bank rename persistence differs from preset-slot storage. Retain the owner-test boundary. |
+| #205, #178 | Use archive and shipping defaults as separate concepts. Verify stored/live tone mode during comparisons. #181 reports that bank rename persistence differs from preset-slot storage. Follow the relevant store and restore procedure. |
 | #206 | `0x54`, `0x56` and `0x57` are separate set, persist and read paths for six global values. A 60-position metadata backup does not cover these values. |
 | #218, #221, #222 | Preserve family-specific channel fields and keep-current/F-/U-/Custom model choices. Owner evidence supports standalone USB-disconnected F- recall. The wrapped live setter needs independent verification before enabling it. |
 | #181, #226 | #227 accounts for all 46 non-return ordinary handlers and the separate universal replies. Continue attribution and product-scope review for unknown commands. #225 covers bounded stored-slot readback. |
 
-## Owner test coverage
+## Hardware test coverage
 
 The new handbook table test exercises all ten assignments through the existing
 Rust slot-to-program mapping. The archive was extracted again from the verified
@@ -355,7 +355,7 @@ Java and Rust agree on the preset name and represented model settings for all
 60 archived slots. Java and Rust serialize those settings into different file
 bytes.
 
-The [owner test card](owner-tests/variax-capabilities.md) describes the
+The [test card](owner-tests/variax-capabilities.md) describes the
 remaining physical comparisons. It references the existing dedicated cards
 for current-settings reads, stored-slot reads and stored-bank writes. There
 were no live runs for #227.
