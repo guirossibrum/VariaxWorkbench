@@ -1010,6 +1010,114 @@ fn shell_at(
 }
 
 #[test]
+fn shell_menu_buttons_align_and_wrap_at_each_tab_and_width() {
+    let screens = [1280.0, 960.0, 720.0, 400.0];
+    for family in [None, Some("podxt"), Some("variax")] {
+        for width in screens {
+            for (inset, scale, modal) in
+                [(false, 1.0, false), (true, 2.0, false), (true, 2.0, true)]
+            {
+                let ctx = egui::Context::default();
+                let mut app = empty_shell(&ctx);
+                let data = tempfile::tempdir().unwrap();
+                app.defaults.preferences = Some(data.path().join("preferences.json"));
+                if let Some(id) = family {
+                    app.new_tab(
+                        *registry::FAMILIES
+                            .iter()
+                            .find(|f| f.info().id == id)
+                            .unwrap(),
+                    );
+                }
+                app.clear_window_controls = inset;
+                if modal {
+                    app.detect_confirmation = Some(super::shell::DetectConfirmation::Start);
+                }
+                let output = ctx.run(layout_input(width, 760.0, scale), |ctx| app.render(ctx));
+                let header =
+                    egui::containers::panel::PanelState::load(&ctx, egui::Id::new("header"))
+                        .unwrap()
+                        .rect;
+                let mut labels = Vec::new();
+                if family.is_some() {
+                    labels.extend(["Open…", "Open in new tab…"]);
+                }
+                if family == Some("variax") {
+                    labels.splice(1..1, ["Save", "Save As…"]);
+                }
+                labels.extend(["New offline tab", "Detect devices"]);
+                if family == Some("variax") {
+                    labels.extend(["New Variax file", "Tools"]);
+                } else {
+                    labels.extend(["Device check…", "Test recording…"]);
+                }
+                if family.is_some() {
+                    labels.extend(["Preferences…", "Window"]);
+                }
+                labels.push("Help");
+
+                let buttons = output
+                    .shapes
+                    .windows(2)
+                    .filter_map(|pair| {
+                        let [frame, caption] = pair else { return None };
+                        let (egui::Shape::Rect(frame), egui::Shape::Text(caption)) =
+                            (&frame.shape, &caption.shape)
+                        else {
+                            return None;
+                        };
+                        let rect = frame.rect;
+                        (header.contains_rect(rect) && rect.contains(glyph_rect(caption).center()))
+                            .then_some((caption.galley.text(), rect, caption.pos.y))
+                    })
+                    .collect::<Vec<_>>();
+                let case = format!("{family:?} at {width}, traffic inset={inset}, modal={modal}");
+                let left = if inset { 78.0 } else { 16.0 };
+                let mut row_count = 1;
+                let mut previous: Option<(egui::Rect, f32)> = None;
+                for label in labels {
+                    let &(_, rect, baseline) = buttons
+                        .iter()
+                        .find(|(text, _, _)| *text == label)
+                        .unwrap_or_else(|| panic!("{case}: missing {label}: {buttons:?}"));
+                    assert!(rect.right() <= width - 16.0, "{case}: {label} outside menu");
+                    if let Some((last, last_baseline)) = previous {
+                        assert_eq!(last.height(), rect.height(), "{case}: {label} height");
+                        if rect.left() > last.left() {
+                            assert_eq!(rect.top(), last.top(), "{case}: {label} row");
+                            assert_eq!(baseline, last_baseline, "{case}: {label} baseline");
+                            assert_eq!(
+                                rect.left() - last.right(),
+                                theme::SPACE_4,
+                                "{case}: {label} gap"
+                            );
+                        } else {
+                            assert_eq!(rect.left(), left, "{case}: {label} wrap start");
+                            assert_eq!(
+                                rect.top() - last.bottom(),
+                                theme::SPACE_4,
+                                "{case}: {label} wrap gap"
+                            );
+                            assert!(
+                                last.right() + theme::SPACE_4 + rect.width() > width - 16.0,
+                                "{case}: {label} wrapped while there was room",
+                            );
+                            row_count += 1;
+                        }
+                    }
+                    previous = Some((rect, baseline));
+                }
+                if width == 1280.0 {
+                    assert_eq!(row_count, 1, "{case}");
+                } else if width == 400.0 {
+                    assert!(row_count > 1, "{case}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn shell_layout_stays_readable_at_laptop_and_narrow_widths() {
     let screens = [(1120.0_f32, 760.0_f32), (960.0, 680.0), (720.0, 640.0)];
     for editor in [false, true] {

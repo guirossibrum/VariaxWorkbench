@@ -4432,6 +4432,8 @@ fn narrow_home_connected_actions_accept_tab_shift_tab_enter_and_space() {
             );
         }
     };
+    // Let egui advance its interaction rectangles after the toolbar wraps on resize.
+    draw(&mut app, vec![], egui::Modifiers::NONE);
     let narrow = draw(&mut app, vec![], egui::Modifiers::NONE);
     let action_id = |key: &super::super::detection::DeviceKey, label| {
         let id = ctx

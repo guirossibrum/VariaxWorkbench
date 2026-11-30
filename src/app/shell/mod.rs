@@ -869,41 +869,59 @@ impl Workbench {
                 if !variax_active {
                     ui.horizontal(toolbar_title);
                 }
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(theme::SPACE_4, theme::SPACE_4);
-                    ui.spacing_mut().button_padding = egui::vec2(6.0, 2.0);
-                    ui.spacing_mut().interact_size = egui::vec2(24.0, 24.0);
-                    if variax_active {
-                        ui.horizontal(|ui| {
-                            toolbar_title(ui);
-                            ui.add_space(theme::SPACE_4);
-                        });
-                    }
-                    if self.close_blocks_active_editor() || self.has_other_prompt() {
-                        ui.add_enabled_ui(false, |ui| {
+                let editor_commands_enabled =
+                    !self.close_blocks_active_editor() && !self.has_other_prompt();
+                let editor_actions_enabled = !self.picker.is_open()
+                    && self
+                        .tabs
+                        .active
+                        .and_then(|id| self.tabs.index(id))
+                        .is_some_and(|index| !self.tabs.entries[index].editor.busy());
+                // When controls are disabled, discard any popup they already opened.
+                ui.push_id((editor_commands_enabled, editor_actions_enabled), |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(theme::SPACE_4, theme::SPACE_4);
+                        ui.spacing_mut().button_padding = egui::vec2(6.0, 2.0);
+                        ui.spacing_mut().interact_size = egui::vec2(24.0, 28.0);
+                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                        ui.style_mut().text_styles.insert(
+                            egui::TextStyle::Button,
+                            egui::FontId::proportional(theme::BODY),
+                        );
+                        // Match the wrapped row's height to its controls, including the Variax title mark.
+                        ui.set_row_height(ui.spacing().interact_size.y);
+                        if variax_active {
+                            ui.horizontal(|ui| {
+                                toolbar_title(ui);
+                                ui.add_space(theme::SPACE_4);
+                            });
+                        }
+                        toolbar_enabled_ui(ui, editor_commands_enabled, |ui| {
                             self.editor_commands(ui, ctx, active_family);
                         });
-                    } else {
-                        self.editor_commands(ui, ctx, active_family);
-                    }
-                    if variax_active {
-                        let tools = ui.menu_button("Tools", |ui| {
-                            if self.tool_commands(ui) {
-                                ui.close();
+                        if variax_active {
+                            let tools = ui.menu_button("Tools", |ui| {
+                                if self.tool_commands(ui) {
+                                    ui.close();
+                                }
+                            });
+                            #[cfg(test)]
+                            self.recording_buttons
+                                .insert("tools-menu", tools.response.rect);
+                            if tools.response.clicked() {
+                                self.shell_button(
+                                    ShellAction::ToolsMenu,
+                                    "",
+                                    Disposition::Accepted,
+                                );
                             }
-                        });
-                        #[cfg(test)]
-                        self.recording_buttons
-                            .insert("tools-menu", tools.response.rect);
-                        if tools.response.clicked() {
-                            self.shell_button(ShellAction::ToolsMenu, "", Disposition::Accepted);
+                        } else {
+                            self.tool_commands(ui);
                         }
-                    } else {
-                        self.tool_commands(ui);
-                    }
-                    self.editor_preferences_button(ui, active_family);
-                    self.editor_window_menu(ui, active_family);
-                    self.editor_help_menu(ui, active_family);
+                        self.editor_preferences_button(ui, active_family);
+                        self.editor_window_menu(ui, active_family);
+                        self.editor_help_menu(ui, active_family);
+                    });
                 });
             });
         egui::TopBottomPanel::top("tabs")
@@ -1276,14 +1294,7 @@ impl Workbench {
             let enabled = !services.picker.is_open()
                 && !entry.editor.busy()
                 && !entry.editor.blocking_prompt();
-            if variax_active && enabled {
-                entry.editor.actions(ui, services);
-                return;
-            }
-            if !variax_active && ui.available_size_before_wrap().x < 340.0 {
-                ui.end_row();
-            }
-            ui.add_enabled_ui(enabled, |ui| entry.editor.actions(ui, services));
+            toolbar_enabled_ui(ui, enabled, |ui| entry.editor.actions(ui, services));
         });
     }
 
@@ -1658,6 +1669,14 @@ impl Workbench {
             cfg!(target_os = "macos")
         }
     }
+}
+
+fn toolbar_enabled_ui(ui: &mut egui::Ui, enabled: bool, contents: impl FnOnce(&mut egui::Ui)) {
+    // Keeping the controls in the parent Ui lets wrapping continue from the last control.
+    ui.add_enabled(enabled, |ui: &mut egui::Ui| {
+        contents(ui);
+        ui.response()
+    });
 }
 
 fn toolbar_title(ui: &mut egui::Ui) {
