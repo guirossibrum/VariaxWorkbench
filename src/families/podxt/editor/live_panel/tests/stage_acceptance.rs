@@ -447,6 +447,66 @@ fn modified_playing_channel_hover_keeps_the_click_hint() {
 }
 
 #[test]
+fn direct_drive_edit_marks_playing_channel_until_save_readback() {
+    use variax_workbench::podxt_live_actions::direct::Edit;
+
+    let ctx = egui::Context::default();
+    let (mut app, _) = current_fixture(&ctx);
+    let slot = Location::tone_from_label("1A").unwrap();
+    let panel = &mut app.podxt_mut().live;
+    let before = podxt::EditorBuffer {
+        channel: slot,
+        tone: panel.stored_tone(slot).unwrap().clone(),
+        packs: Packs(4),
+    };
+    panel.editor.accept_follow(before.clone());
+    panel.update_playing(before.clone());
+    rendered(&ctx, &mut app, &["1A  Saved Channel"]);
+
+    let edit = Edit::parameters(&before, &[("DRIVE", 1.0_f32.to_bits())]).unwrap();
+    let affects_sync = edit.affects_sync();
+    let held = Cell::new(true);
+    let writes = Cell::new(0);
+    let time = Cell::new(Duration::ZERO);
+    let mut quiet = Quiet;
+    let mut session = MidiSession::new(
+        FakeLink {
+            held: &held,
+            writes: &writes,
+            script: VecDeque::from([(
+                PodxtRequest::Set(Control::Drive, podxt::Value::new(127).unwrap()),
+                vec![],
+            )]),
+            reply: None,
+            time: &time,
+        },
+        &hardware_gates::PodxtEditorWrite,
+        &mut quiet,
+    );
+    let edited = edit.send(&mut session, false, &mut false).unwrap();
+    assert_eq!(writes.get(), 1);
+    let panel = &mut app.podxt_mut().live;
+    panel
+        .editor
+        .accept_follow_edit(edited.clone(), affects_sync);
+    panel.update_playing(edited.clone());
+    assert!(panel.channel_draft(slot).is_some());
+    rendered(&ctx, &mut app, &["1A !  Saved Channel"]);
+
+    let panel = &mut app.podxt_mut().live;
+    panel.apply_follow_update(
+        ReadUpdate::Stored(StoredTone {
+            location: slot,
+            tone: edited.tone,
+        }),
+        Instant::now(),
+    );
+    assert!(panel.channel_draft(slot).is_none());
+    let visible = rendered(&ctx, &mut app, &["1A  Saved Channel"]);
+    assert!(!visible.contains("1A !"), "{visible}");
+}
+
+#[test]
 fn retained_draft_status_survives_file_preview_and_warns_before_close() {
     let ctx = egui::Context::default();
     let (mut app, presence) = current_fixture(&ctx);
@@ -472,11 +532,7 @@ fn retained_draft_status_survives_file_preview_and_warns_before_close() {
     rendered(
         &ctx,
         &mut app,
-        &[
-            "Modified · not stored on device",
-            "1A · Draft",
-            "Saved Channel",
-        ],
+        &["Modified · not stored on device", "1A !", "Saved Channel"],
     );
     assert_eq!(app.podxt().live.stored_tone(slot), Some(&saved));
     assert!(app.podxt().dirty());
@@ -485,7 +541,7 @@ fn retained_draft_status_survives_file_preview_and_warns_before_close() {
     let path = local_tone(directory.path());
     app.podxt_mut()
         .open_stage_document(std::fs::read(path).unwrap());
-    rendered(&ctx, &mut app, &["Local Document", "1A · Draft"]);
+    rendered(&ctx, &mut app, &["Local Document", "1A !"]);
     assert_eq!(app.podxt().live.snapshot.tone, Some(draft.tone));
     assert_eq!(app.podxt().live.draft_counts(), (1, 0));
     click_text(&ctx, &mut app, "Back to playing tone");
@@ -495,7 +551,7 @@ fn retained_draft_status_survives_file_preview_and_warns_before_close() {
     presence.attached.set(false);
     app.next_detection = Instant::now();
     let visible = rendered(&ctx, &mut app, &["Drafts from a previous PODxt connection"]);
-    assert!(!visible.contains("1A · Draft"));
+    assert!(!visible.contains("1A !"));
     assert_eq!(app.podxt().live.draft_counts(), (0, 1));
 
     app.request_close(&ctx);
