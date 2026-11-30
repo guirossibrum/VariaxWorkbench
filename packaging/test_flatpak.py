@@ -39,7 +39,9 @@ class RecipeTests(unittest.TestCase):
         ])
         install = (PACKAGING / "flatpak/install.sh").read_text()
         self.assertIn("cargo\" build --offline --locked", install)
-        self.assertIn("--features gui,portable-math,usb,rusb/vendored", install)
+        self.assertIn(f"--features {','.join(build.FEATURES)}", install)
+        self.assertEqual(build.FEATURES, ["gui", "pinned-math", "usb", "rusb/vendored"])
+        self.assertIn('"$libexec/variax-workbench" math-profile > "$libexec/math-profile.txt"', install)
 
     def test_udev_rule_is_only_for_podxt_live(self):
         rule = (PACKAGING / "flatpak" / build.RULE).read_text().splitlines()[1]
@@ -72,7 +74,8 @@ class RecipeTests(unittest.TestCase):
             root = Path(tmp)
             tree = root / "tree"
             build_tree(tree)
-            build.verify_build(tree, "ERROR", SHA)
+            math_profile = build.verify_build(tree, "ERROR", SHA)
+            self.assertEqual(math_profile, "pinned-glibc-corpus-v1")
             with self.assertRaisesRegex(ValueError, "compiled Workbench log default"):
                 build.verify_build(tree, "TRACE", SHA)
             metadata = tree / "metadata"
@@ -84,15 +87,33 @@ class RecipeTests(unittest.TestCase):
             delivery.mkdir()
             (delivery / "package.flatpak").write_bytes(b"synthetic bundle")
             commits = {build.SDK: "b" * 64, build.RUNTIME: "c" * 64}
-            build.save_metadata(delivery, SHA, 91, "public", commits, COMPILER, 17, "ERROR")
+            build.save_metadata(delivery, SHA, 91, "public", commits, COMPILER, 17, "ERROR", math_profile)
             report = json.loads((delivery / "release-manifest.json").read_text())
             self.assertEqual(report["revision"], SHA)
             self.assertEqual(report["build_number"], 91)
             self.assertEqual(report["runtime_commits"], commits)
             self.assertEqual(report["targets"], [build.TARGET])
+            self.assertEqual(report["math_profile"], "pinned-glibc-corpus-v1")
+            self.assertEqual(report["features"], build.FEATURES)
             for line in (delivery / "SHA256SUMS").read_text().splitlines():
                 digest, name = line.split("  ")
                 self.assertEqual(digest, build.sha256(delivery / name))
+
+    def test_payload_requires_pinned_math_for_both_profiles(self):
+        with TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            for profile, (_, level) in build.PROFILES.items():
+                with self.subTest(profile=profile):
+                    build_tree(tree, level=level)
+                    self.assertEqual(build.verify_build(tree, level, SHA), "pinned-glibc-corpus-v1")
+                    receipt = tree / "files" / build.MATH_RECEIPT
+                    for wrong in ("software-wide-v1/libm-0.2.16", "host-std-v1", ""):
+                        receipt.write_text(wrong + "\n", encoding="ascii")
+                        with self.assertRaisesRegex(ValueError, "Unexpected compiled Flatpak math profile"):
+                            build.verify_build(tree, level, SHA)
+                    receipt.unlink()
+                    with self.assertRaises(FileNotFoundError):
+                        build.verify_build(tree, level, SHA)
 
     @unittest.skipUnless(shutil.which("flatpak"), "Flatpak CLI unavailable")
     def test_flatpak_accepts_finish_args_and_exports_local_bundle(self):
@@ -120,17 +141,18 @@ class RecipeTests(unittest.TestCase):
             self.assertGreater(bundle.stat().st_size, 0)
 
 
-def build_tree(tree, write_context=True):
+def build_tree(tree, write_context=True, level="ERROR"):
     files = tree / "files"
     for name in build.BINARIES:
         binary = files / "libexec/variax-workbench" / name
         binary.parent.mkdir(parents=True, exist_ok=True)
-        binary.write_bytes(ELF + SHA.encode("ascii") + b"Variax Workbench log default v1: ERROR\n")
+        binary.write_bytes(ELF + SHA.encode("ascii") + f"Variax Workbench log default v1: {level}\n".encode("ascii"))
         binary.chmod(0o755)
         launcher = files / "bin" / name
         launcher.parent.mkdir(parents=True, exist_ok=True)
         launcher.write_bytes(b"synthetic launcher")
         launcher.chmod(0o755)
+    (files / build.MATH_RECEIPT).write_text("pinned-glibc-corpus-v1\n", encoding="ascii")
     for path in (
         f"share/applications/{build.APP_ID}.desktop",
         f"share/icons/hicolor/scalable/apps/{build.APP_ID}.svg",

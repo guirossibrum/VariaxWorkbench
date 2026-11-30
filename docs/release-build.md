@@ -40,8 +40,10 @@ it prints and download the
 `release-set-<full SHA>` artifact after success. It contains the Linux
 x64 tarball, universal macOS DMG and Windows x64 ZIP, verification reports
 and a set manifest. Each package includes Workbench and Rig Check. The
-Mac disk image carries both universal app bundles. All three packages use
-the offline portable-math profile.
+Mac disk image carries both universal app bundles. The Linux archive omits
+USB and uses pinned coefficient math because its Rig Check retains the PODxt
+ALSA raw-MIDI route. The macOS and Windows offline packages use software-wide
+math. [Packaged device routes](#packaged-device-routes)
 An artifact-only run creates no GitHub release. For an authorized untested
 alpha, append `--alpha-number N` with an unused positive number. All
 three packages and the manifest are published under a single prerelease
@@ -110,25 +112,45 @@ Run this from Linux when only the private USB pair is needed.
 bash packaging/build-release.sh --owner-usb
 ```
 
-The Linux USB worker builds with `gui,usb` and reports `host-std-v1`. The
-macOS USB worker builds with `gui,portable-math,usb` and reports
-`software-wide-v1/libm-0.2.16`. Each records the compiled CLI's math profile
-in `verification.txt`. The Windows offline package uses `gui,portable-math`
-and the owner delivery manifest records its `software-wide-v1/libm-0.2.16`
-profile from the verified Windows feature set.
+The Linux and macOS owner USB workers build with `gui,pinned-math,usb`.
+Each verifies and records the compiled CLI's `pinned-glibc-corpus-v1`
+math profile in `verification.txt`. The owner delivery manifest records
+the same profile for both packages. The Windows offline package uses
+`gui,portable-math` and the manifest records
+`software-wide-v1/libm-0.2.16` from the verified Windows feature set.
+[Coefficient math profiles and evidence](math-profiles.md#owner-package-and-editor-profile-policy)
 
 The private pair command checks each package's revision and hashes, puts the Linux executables and
 local DMG under `backups/packages`, and copies the verified DMG to the Mac's
 Downloads folder. Both packages record one source SHA and build number and
 use the local Linux and Mac build hosts. Windows USB is pending. `--revision COMMIT`,
 `--mac-host HOST`, and `--output DIR` select the revision, SSH host and
-local evidence directory. Older owner revisions remain buildable.
+local evidence directory. For a revision predating the pinned-math package
+switch, use the release tooling from that revision. Saved deliveries can
+still use the current DMG retry command.
 
 The Linux host needs Rust 1.99.1, cached locked Cargo dependencies, OpenSSH
 and `flock`. The Mac needs working SSH access and Xcode command-line tools.
 The private build uses the established temporary Mac toolchain and DMG
 build dependencies. The command prepares packages for a separate owner run.
 
+
+## Packaged device routes
+
+| Build | Shipped entry points | Coefficient profile and device routes |
+| --- | --- | --- |
+| Linux owner USB | Workbench GUI, Workbench CLI, Rig Check | `pinned-glibc-corpus-v1`. Native Variax USB relay and PODxt routes are compiled. |
+| macOS owner USB (arm64 and x86-64) | Workbench GUI, Workbench CLI, Rig Check | `pinned-glibc-corpus-v1`. Native direct USB routes for both roles are compiled. |
+| Linux Flatpak (`public` and `owner`) | Workbench GUI, Workbench CLI, Rig Check | `pinned-glibc-corpus-v1`. USB is compiled. Runtime device access depends on the sandbox and host permissions below. |
+| Hosted Linux archive (`offline` worker) | Workbench GUI, Workbench CLI, Rig Check | `pinned-glibc-corpus-v1`. USB is omitted. Rig Check can open PODxt ALSA raw MIDI. |
+| Standalone Linux Rig Check folder | Rig Check | `host-std-v1` from the Cargo defaults. Native Linux device routes are compiled. |
+| macOS offline DMG (arm64 and x86-64) | Workbench GUI, Workbench CLI, Rig Check | `software-wide-v1/libm-0.2.16`. No native device route is compiled. |
+| Windows offline ZIP (GNU and MSVC) | Workbench GUI, Rig Check | `software-wide-v1/libm-0.2.16`. No native device route is compiled and the Workbench CLI is absent. |
+
+Ordinary Linux and macOS Cargo defaults build the GUI, CLI and Rig Check with
+`gui,usb` and `host-std-v1`. The unified command supersedes the historical
+`scripts/package_linux.py` archive recipe, whose original hardware-lock
+preflight prevents it from building on current source.
 
 ## Local Linux Flatpak
 
@@ -157,8 +179,11 @@ cache, and builds in the SDK with Cargo offline and Flatpak Builder downloads
 and updates disabled. The bundle export uses the source commit time. For
 reproduction, use the same Git revision, recorded SDK and platform commits,
 Rust compiler, and packaging tools. The public profile compiles ERROR
-logging and the owner profile compiles TRACE. Both use `gui,portable-math,usb,rusb/vendored`.
-The output directory contains the bundle, generated build manifest, effective
+logging and the owner profile compiles TRACE. Both use
+`gui,pinned-math,usb,rusb/vendored` for Workbench, its CLI, and Rig Check.
+During staging, the compiled CLI reports `pinned-glibc-corpus-v1`. The
+builder verifies that result and records it in `verification.txt` and
+`release-manifest.json`. The output directory contains the bundle, generated build manifest, effective
 Flatpak metadata, udev rule, revision and build-number files, verification
 report, release manifest, and detached SHA-256 list.
 

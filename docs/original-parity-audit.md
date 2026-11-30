@@ -64,9 +64,14 @@ wire inventory behind the grouped editor rows.
 
 ## Approved deviations from the originals
 
+[#424](https://github.com/guirossibrum/VariaxWorkbench/issues/424) retired the
+[#422](https://github.com/guirossibrum/VariaxWorkbench/issues/422) macOS
+software-wide rounding deviation for owner USB packages. Both owner USB
+packages use the [pinned profile](math-profiles.md#owner-package-and-editor-profile-policy).
+The existing first-test switches still control stored writes.
+
 | Date | Issue | Original behaviour | Workbench behaviour | Reason | When to revisit |
 | --- | --- | --- | --- | --- | --- |
-| 2026-11-29 | [#422](https://github.com/guirossibrum/VariaxWorkbench/issues/422) | Workbench 1.75 renders coefficients with its native engine before sending model and tuning edits. | Linux owner USB uses `host-std-v1`, matching 60/60 factory programs on the owner's glibc 2.44. macOS owner USB uses `software-wide-v1/libm-0.2.16`, which matches 57/60 factory programs. The other three differ by one rounding step across eight bytes in total. Both profiles can send rendered live edits, and each send records its profile. | The owner approved the [measured rounding difference](factory-program-parity.md) for portable builds. | Recheck with the pinned reference math in [#424](https://github.com/guirossibrum/VariaxWorkbench/issues/424). |
 | 2026-11-29 | [#426](https://github.com/guirossibrum/VariaxWorkbench/issues/426) · [#405](https://github.com/guirossibrum/VariaxWorkbench/issues/405) | Workbench 1.75 sends live working-buffer edits without making a library backup. | Live and working-buffer sends follow the original backup behavior. Stored writes, including Write to device, Sync, Store and bank writes, require verified G5 backup evidence. | The owner removed the live-edit backup prerequisite and retained G5 admission for stored writes. | Changes to stored-write admission or the approved restore procedure. |
 | 2026-11-29 | [#410 decision 5](https://github.com/guirossibrum/VariaxWorkbench/issues/410) · [#412](https://github.com/guirossibrum/VariaxWorkbench/issues/412) | Both originals call `L6EditorApp.MaybeShowHelpOnStartup` and default to opening Help. First runs and version changes force the popup. | Help opens only on request. Help and General preferences drop the startup checkbox. CLI schema 1 keeps a read-only legacy value for existing readers. | The owner chose manual Help across the bundled editors. | Changes to startup, Help, or preferences. See [original editor preferences](original-editor-preferences.md). |
 | 2026-11-29 | [#410](https://github.com/guirossibrum/VariaxWorkbench/issues/410) · [#412](https://github.com/guirossibrum/VariaxWorkbench/issues/412) | Line 6 Edit's `L6Librarian.GetPatchTreeItemRenderInfo` marks modified channels with an icon. | A PODxt channel retains its draft marker, status and brief action hint. The detailed saved-slot comparison is available through the CLI. | Keep the channel help focused on available actions. | Changes to channel rows or saved-slot comparison. |

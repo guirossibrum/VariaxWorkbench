@@ -1,9 +1,10 @@
 # Coefficient math profiles
 
-Normal builds retain the `host-std-v1` coefficient profile. An explicit
-`portable-math` build selects the experimental
-`software-wide-v1/libm-0.2.16` profile. This is not a hardware-access switch.
-Both profiles keep all USB/MIDI/audio access locked.
+Linux and macOS owner USB packages, the Linux Flatpak, and the hosted Linux
+archive select `pinned-glibc-corpus-v1` with `pinned-math`. Development builds without a math feature select `host-std-v1`.
+An explicit `portable-math` build selects the experimental
+`software-wide-v1/libm-0.2.16` profile. Device availability also depends on
+the build's transport features, operation gates and per-path switches.
 
 ```sh
 # Identify the profile in the current binary.
@@ -151,8 +152,8 @@ it does not change the default or establish full historical-runtime parity.
 An explicit `pinned-math` build selects `pinned-glibc-corpus-v1`. It uses Rust
 arithmetic and selects its functions at build time. Ordinary multiplication
 and addition retain their original grouping and rounding points. The candidate
-uses the existing software profile's computed NaN normalization. It is for
-offline compatibility work. A build with just `portable-math` selects
+uses the existing software profile's computed NaN normalization.
+A build with just `portable-math` selects
 `software-wide-v1/libm-0.2.16`, and a build with neither math feature selects
 `host-std-v1`.
 
@@ -193,11 +194,72 @@ Linux x86-64 grid comparison against the local glibc
 `2.44+r50+g1848099f063e-1` found **544 of 262,143 unrecorded inputs differ**,
 all by one ULP, over 0 through 0.8042477965354919 radians, the span of the
 recorded double-tangent arguments. This grid characterizes scalar differences
-only. Their effect on packed programs outside the recorded set is unverified.
+only. The packed-program comparison below samples their possible effects
+alongside the other coefficient functions.
 
-Linux x86-64 replay matched **206,228 scalar tuples**, **110 whole-generator
-programs** and **60 original Java/native factory programs**. The native Apple
-silicon replay is pending.
+Linux x86-64 and native Apple silicon each matched **206,228 scalar tuples**,
+**110 whole-generator programs** and **60 original Java/native factory
+programs** in debug and release. The owner's macOS 27.2 arm64 replay ran at
+`50f98b0e` with Rust 1.99.1. [Issue #424](https://github.com/guirossibrum/VariaxWorkbench/issues/424)
+
+### Randomized packed-program comparison (#424 step 2b)
+
+The opt-in test generates 100,000 legacy Variax presets with SplitMix64 seed
+`0x4242b75c60000001`. It selects from all 28 bundled body models and 32
+selectable pickup models, and uses the editor setters and their recovered
+domains. Pickup positions sample the full editable range and the span between
+the selected body's bridge and neck anchors. The test varies pickup enables,
+angles, levels, phase and wiring, volume trim, wiring resistance and taper,
+tone capacitance and saved tone position, and alternate-tuning enable and
+shifts. It varies detune, mix and stored spread on twelve-string bodies.
+The generator respects the original acoustic, sitar and twelve-string control
+availability.
+
+Both builds use the ordinary editor renderer with the bundled models and
+compare all 3,276 bytes per program, including the name, settings metadata
+and final checksum. The pinned run verifies that the SHA-256 of the generated
+preset stream matches the host run. The test reports the number of programs
+with any differing byte and counts differences by zero-based 24-bit packed
+word index and original DSP writer category from the [observed DSP word
+map](dsp-word-map.md).
+
+On Linux x86-64 with glibc 2.44 and Rust 1.99.1 release builds, **0 of 100,000
+programs differed**. The differing word indices and categories were both
+empty, including the checksum. The generated preset stream SHA-256 was
+`190db91cf33ed1ec5468f0e3c776174998da4d2d35964a3dd6275eb84c2645ff`.
+The sample included 28,558 acoustic, 10,632 twelve-string and 3,468 sitar
+programs. Of the 48,321 presets with alternate tuning enabled, 5,307 used
+twelve-string bodies. These categories overlap. The result applies to the
+sampled settings. General tangent equivalence remains unverified.
+
+Run on Linux x86-64 GNU with the reference host libm. The temporary reference
+file requires about 328 MB.
+
+```sh
+comparison_dir=$(mktemp -d)
+export VARIAX_RANDOM_MATH_REFERENCE="$comparison_dir/host-programs.bin"
+cargo test --offline --locked --release --no-default-features \
+  --test randomized_math_profiles -- --ignored --nocapture
+cargo test --offline --locked --release --no-default-features --features pinned-math \
+  --test randomized_math_profiles -- --ignored --nocapture
+rm -f "$VARIAX_RANDOM_MATH_REFERENCE"
+rmdir "$comparison_dir"
+```
+
+### Owner package and editor profile policy
+
+The owner approved switching both Linux and macOS owner USB packages to
+`pinned-math` after the zero-difference result. Each package verifies and
+records `pinned-glibc-corpus-v1`. Rendered live sends and stored-write
+candidate preparation admit `pinned-glibc-corpus-v1` and the `host-std-v1`
+reference. Both Linux Flatpak profiles use pinned math for their USB builds,
+and the hosted Linux archive uses it because Rig Check retains PODxt ALSA
+raw MIDI. `software-wide-v1/libm-0.2.16` remains available for offline
+comparison and for the macOS and Windows offline packages.
+[Packaged device routes](release-build.md#packaged-device-routes)
+
+Store, Write to device and Sync remain switch-closed.
+[Release build](release-build.md#private-owner-usb-build) · [Owner decision](https://github.com/guirossibrum/VariaxWorkbench/issues/424)
 
 ### Offline replay on Linux and Apple silicon
 

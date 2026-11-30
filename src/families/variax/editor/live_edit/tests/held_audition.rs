@@ -45,7 +45,7 @@ fn default_live_gestures_borrow_the_companion_with_or_without_follow() {
     };
     let admitted_profile = matches!(
         variax_workbench::math::PROFILE,
-        "host-std-v1" | "software-wide-v1/libm-0.2.16"
+        "pinned-glibc-corpus-v1" | "host-std-v1"
     );
     assert_eq!(Some(runtime.clone()), std::env::var_os("XDG_RUNTIME_DIR"));
     let runtime = std::path::PathBuf::from(runtime);
@@ -131,7 +131,7 @@ fn default_live_gestures_borrow_the_companion_with_or_without_follow() {
                 ]
             );
 
-            for following in [follow_at_open, !follow_at_open] {
+            for (visit, following) in [follow_at_open, !follow_at_open].into_iter().enumerate() {
                 editor.follow.use_held_fixture(following);
                 assert_eq!(editor.follow.active(), following);
                 let start = companion.fixture_writes().len();
@@ -172,12 +172,19 @@ fn default_live_gestures_borrow_the_companion_with_or_without_follow() {
                     .collect();
                 let (program, rest) = events.split_at(if admitted_profile { 4 } else { 0 });
                 if admitted_profile {
-                    assert!(
-                        matches!(program, [
-                                Event::Sysex(full), Event::Sysex(shift),
-                                Event::Sysex(transition), Event::Sysex(tuned),
-                            ] if full[6] == 0x43 && shift[6] == 0x3b && transition[6] == 0x3b && tuned[6] == 0x43),
-                        "expected full model, shift difference and tuning transition"
+                    // The first visit starts without a rendered baseline. The
+                    // previous visit recalls and edits the slot used on the second.
+                    let model_opcode = if visit == 0 { 0x43 } else { 0x3b };
+                    let opcodes: Vec<_> = program
+                        .iter()
+                        .map(|event| match event {
+                            Event::Sysex(bytes) => bytes.get(6).copied(),
+                            _ => None,
+                        })
+                        .collect();
+                    assert_eq!(
+                        opcodes,
+                        [Some(model_opcode), Some(0x3b), Some(0x3b), Some(0x43)]
                     );
                 }
                 let (short, recalled_edit) = rest.split_at(2);

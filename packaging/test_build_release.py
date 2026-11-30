@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from log_default import REPORT_PREFIX
-from release_manifest import OWNER_DMG, PROFILES, TARGET_MARKERS, record, sha256, verify
+from release_manifest import OWNER_DMG, PINNED_MATH_PROFILE, PROFILES, TARGET_MARKERS, record, sha256, verify
 from windows.package import APPS, GNU_BUILD_ORIGIN, GNU_TARGET, GNU_VERIFICATION, build_zip
 from windows.pe_fixture import executable
 
@@ -17,8 +17,8 @@ RUN_ID = "12345"
 RUSTC_COMMIT = "a" * 40
 DMG = OWNER_DMG
 OWNER_BUILD_PROFILES = {
-    "linux": (["gui", "usb"], "host-std-v1"),
-    "macos": (["gui", "portable-math", "usb"], "software-wide-v1/libm-0.2.16"),
+    "linux": (["gui", "pinned-math", "usb"], "pinned-glibc-corpus-v1"),
+    "macos": (["gui", "pinned-math", "usb"], "pinned-glibc-corpus-v1"),
     "windows": (["gui", "portable-math"], "software-wide-v1/libm-0.2.16"),
 }
 SCRIPTS = Path(__file__).resolve().parent
@@ -211,6 +211,7 @@ printf '%s\n' "$checksum"
             (directory / f"{platform}-verification.txt").write_text("\n".join((
                 f"Commit {self.revision}", "Build number 1", PROFILES[platform],
                 *TARGET_MARKERS[platform], checksum, REPORT_PREFIX + "ERROR",
+                *((f"Math profile {PINNED_MATH_PROFILE}",) if platform == "linux" else ()),
             )), encoding="utf-8")
             (directory / "manifest.json").write_text(
                 json.dumps(record(directory, platform, self.revision, "1")), encoding="utf-8",
@@ -528,15 +529,15 @@ printf '%s\n' "$checksum"
         manifest_path = delivery / "release-manifest.json"
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         del manifest["platforms"]["linux"]["files"]["variax-workbench"]
-        manifest["platforms"]["linux"]["features"] = ["gui", "portable-math", "usb"]
         for platform, entry in manifest["platforms"].items():
             del entry["math_profile"]
             if platform == "windows":
                 continue
+            entry["features"] = ["gui", "portable-math", "usb"]
             report = delivery / platform / "verification.txt"
             old_digest = sha256(report)
             report.write_text("\n".join(
-                line.replace("Profile owner-usb (gui,usb)", "Profile owner-usb (gui,portable-math,usb)")
+                line.replace("Profile owner-usb (gui,pinned-math,usb)", "Profile owner-usb (gui,portable-math,usb)")
                 for line in report.read_text(encoding="utf-8").splitlines()
                 if not line.startswith("Math profile ")
             ), encoding="utf-8")

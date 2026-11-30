@@ -1,5 +1,9 @@
 # Linux offline package
 
+The installer recipe on this page is historical. Its original hardware-lock
+check prevents builds on current source. For current builds and their device
+routes, use the [unified release command](release-build.md#packaged-device-routes).
+
 The package contains the Rust editor, three companion command-line tools, an
 original SVG icon, desktop/MIME definitions, documentation, dependency notices
 and a digest manifest. It contains no Line 6 installers, images, presets, model
