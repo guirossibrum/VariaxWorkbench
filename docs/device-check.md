@@ -21,12 +21,15 @@ also needs a fresh step 1 pass. A Linux build without `usb` offers step 1.
 Each step asks first, with **No** as the default. The two backup actions
 also ask before running. If the guitar does not answer the first Variax
 backup question, that backup asks again on the same connection. If it is
-still quiet, it gives the driver back and tries the connection once more.
+still quiet, it tries one fresh connection after checked release.
 
 ## Variax library backup
 
-The sweep follows Workbench 1.75 Save Backup Bundle
-([#207](https://github.com/guirossibrum/VariaxWorkbench/issues/207)).
+The Device Check library backup is available on Linux and macOS USB builds.
+On macOS the foreground rig lease holds the generation-checked PODxt Live
+interface through the sweep and checked release. The sweep follows Workbench
+1.75 Save Backup Bundle via `L6EditorApp.BackupDeviceTask.DoTask` and
+`L6PatchManager.RequestBundle`. [#207](https://github.com/guirossibrum/VariaxWorkbench/issues/207) · [#437](https://github.com/guirossibrum/VariaxWorkbench/issues/437)
 After identifying the guitar, the app enables PODxt Live Variax messages
 and starts the guitar MIDI session. It reads the current preset, then visits
 positions 1–5 in each of the 12 banks. Each program change is followed

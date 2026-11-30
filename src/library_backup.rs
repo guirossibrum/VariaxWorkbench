@@ -12,10 +12,11 @@ use std::path::Path;
 
 use crate::hardware_gates::{self, Gate};
 use crate::variax_library::BackupResult;
+use line6_devices::session::RouteClass;
 
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 use crate::variax_library::BackupIdentity;
-#[cfg(all(not(test), target_os = "linux"))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::variax_library::{BackupSource, CompletedVariaxBackup};
 
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
@@ -40,9 +41,24 @@ pub fn offered() -> bool {
 pub fn offered_for(which: Which) -> bool {
     !hardware_gates::is_locked(Gate::DeviceCheckBackup)
         && match which {
-            Which::Variax => cfg!(target_os = "linux"),
+            Which::Variax => variax_backup_route().variax_library_backup(),
             Which::Podxt => crate::podxt_live::workbench_link_available(),
         }
+}
+
+fn variax_backup_route() -> RouteClass {
+    if cfg!(target_os = "linux") {
+        RouteClass::LinuxVariaxViaPodxtUsb
+    } else if cfg!(target_os = "macos") {
+        RouteClass::MacVariaxViaPodxtUsb
+    } else {
+        RouteClass::Unspecified
+    }
+}
+
+/// The separate full-program Device Check extension uses the Linux route.
+pub fn full_variax_offered() -> bool {
+    cfg!(target_os = "linux") && offered_for(Which::Variax)
 }
 
 pub fn run(which: Which, root: &Path, progress: impl FnMut(&str)) -> Result<BackupResult, String> {
@@ -195,10 +211,7 @@ fn run_if_supported(
         let rig =
             line6_devices::device_lock::DeviceLock::acquire().map_err(|error| error.to_string())?;
         match which {
-            #[cfg(target_os = "linux")]
-            Which::Variax => backup_variax(root, progress),
-            #[cfg(target_os = "macos")]
-            Which::Variax => Err("Variax backup is unavailable in this build.".into()),
+            Which::Variax => backup_variax(&rig, root, progress),
             Which::Podxt => backup_podxt(&rig, root, progress),
         }
     }
@@ -286,7 +299,7 @@ pub(crate) fn begin_capture(which: Which, root: &Path) -> Result<BackupFolder, S
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 pub(crate) fn retry_variax_connection(folder: &mut BackupFolder, why: &str) {
     folder.line(format!(
-        "The guitar did not answer ({why}). Giving the driver back and trying the connection once more."
+        "The guitar did not answer ({why}). Trying one fresh connection after checked release."
     ));
 }
 
@@ -322,7 +335,7 @@ fn close_folder(
     close_folder_path(folder, complete, summary).map(|(_, notice)| notice)
 }
 
-#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn close_folder_path(
     folder: line6_devices::backup::BackupFolder,
     complete: bool,
@@ -342,7 +355,7 @@ fn close_folder_path(
     }
 }
 
-#[cfg(all(not(test), target_os = "linux"))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn close_variax_folder(
     folder: line6_devices::backup::BackupFolder,
     complete: bool,
@@ -378,49 +391,111 @@ pub(crate) fn backup_identity(
     }
 }
 
-#[cfg(all(not(test), target_os = "linux"))]
-fn backup_variax(root: &Path, mut progress: impl FnMut(&str)) -> Result<BackupResult, String> {
+#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+fn backup_variax(
+    rig: &line6_devices::device_lock::DeviceLock,
+    root: &Path,
+    progress: impl FnMut(&str),
+) -> Result<BackupResult, String> {
+    use line6_devices::transport::usb::{UsbInterfaceLink, VARIAX_VIA_PODXT_LIVE};
+
+    #[cfg(target_os = "linux")]
+    let open = || {
+        let _ = rig;
+        UsbInterfaceLink::open(VARIAX_VIA_PODXT_LIVE)
+    };
+    #[cfg(target_os = "macos")]
+    let open = {
+        use line6_devices::transport::usb::{macos, macos_inventory};
+
+        let inventory = macos_inventory::inventory()?;
+        let observed = macos::single_podxt(&inventory)?;
+        let expected = macos::ready_attachment(observed, &inventory)?;
+        let registry_id = observed.registry_id;
+        // Keep the same ready generation even if the identity miss warrants a
+        // fresh connection. The foreground lease outlives both link attempts.
+        move || {
+            macos::open_ready_attachment(rig, VARIAX_VIA_PODXT_LIVE, registry_id, &expected, || {
+                Ok(())
+            })
+        }
+    };
+
+    backup_variax_with(
+        root,
+        |folder| {
+            let link = open()?;
+            let (detached, claimed) = link.state();
+            folder.line(format!(
+                "interface 1: kernel driver detached={detached}, claimed={claimed}, altsetting 1"
+            ));
+            let path = link.usb_port_path().ok();
+            Ok((link, path))
+        },
+        UsbInterfaceLink::finish,
+        progress,
+    )
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn backup_variax_with<L: Link>(
+    root: &Path,
+    mut open: impl FnMut(&mut BackupFolder) -> Result<(L, Option<String>), String>,
+    finish: impl Fn(&mut L) -> Result<(), String>,
+    mut progress: impl FnMut(&str),
+) -> Result<BackupResult, String> {
     use line6_devices::backup;
-    use line6_devices::family::variax::transport::VARIAX_VIA_PODXT_LIVE;
-    use line6_devices::transport::usb::UsbInterfaceLink;
 
     let mut folder = begin_capture(Which::Variax, root)?;
     progress("Starting the Variax backup. The guitar will change preset.");
-    let mut link = match UsbInterfaceLink::open(VARIAX_VIA_PODXT_LIVE) {
-        Ok(link) => link,
-        Err(error) => {
-            folder.line(format!("STOPPED: {error}"));
-            return Err(close_folder(folder, false, Err(error)).unwrap_err());
-        }
-    };
-    let mut usb_path = link.usb_port_path().ok();
+    let cleanup_failed = std::cell::Cell::new(false);
     let checks = CaptureChecks {
         stopping: &|| false,
         identity: &|_| Ok(()),
-        cleanup_failed: &std::cell::Cell::new(false),
+        cleanup_failed: &cleanup_failed,
     };
-    let (mut library, mut cleanup) =
-        read_native_variax(&mut link, &mut folder, &checks, &mut progress);
-    // Release this USB handle before any second open. finish() already gave
-    // interface 1 back; drop closes the handle itself.
-    drop(link);
-    // A later fresh open is what completed this read when the first question
-    // got silence. One more connection only, after the driver has been given back.
+    let mut read = |folder: &mut BackupFolder, progress: &mut _| {
+        let (mut link, usb_path) = open(folder)?;
+        let route = link.route_class();
+        let library = if route.variax_library_backup() {
+            read_variax_on(&mut link, folder, &checks, progress)
+        } else {
+            Err("The active route does not support a Variax library backup.".into())
+        };
+        let cleanup = finish(&mut link);
+        folder.line(match &cleanup {
+            Ok(()) if route == RouteClass::LinuxVariaxViaPodxtUsb => {
+                "interface 1 released and given back to the kernel driver".to_owned()
+            }
+            Ok(()) => "interface 1 released".to_owned(),
+            Err(error) => format!("CLEANUP FAILED: {error}"),
+        });
+        let cleanup = cleanup.map_err(|error| {
+            if route == RouteClass::LinuxVariaxViaPodxtUsb {
+                format!("The guitar driver was not given back: {error}")
+            } else {
+                format!("The guitar interface was not released: {error}")
+            }
+        });
+        Ok::<_, String>((library, cleanup, usb_path))
+    };
+    let (mut library, mut cleanup, mut usb_path) = match read(&mut folder, &mut progress) {
+        Ok(capture) => capture,
+        Err(error) => {
+            folder.line(format!("STOPPED: {error}"));
+            return Err(close_folder_path(folder, false, Err(error)).unwrap_err());
+        }
+    };
     if cleanup.is_ok()
+        && !cleanup_failed.get()
         && let Err(why) = &library
         && identity_miss(why)
     {
         retry_variax_connection(&mut folder, why);
         progress("The guitar did not answer. Trying the backup once more.");
         std::thread::sleep(std::time::Duration::from_secs(1));
-        match UsbInterfaceLink::open(VARIAX_VIA_PODXT_LIVE) {
-            Ok(mut again) => {
-                usb_path = again.usb_port_path().ok();
-                let (library_again, cleanup_again) =
-                    read_native_variax(&mut again, &mut folder, &checks, &mut progress);
-                library = library_again;
-                cleanup = cleanup_again;
-            }
+        match read(&mut folder, &mut progress) {
+            Ok(capture) => (library, cleanup, usb_path) = capture,
             Err(error) => {
                 folder.line(format!("STOPPED: {error}"));
                 library = Err(error);
@@ -454,7 +529,7 @@ fn backup_variax(root: &Path, mut progress: impl FnMut(&str)) -> Result<BackupRe
     let summary = match cleanup {
         Ok(()) => summary,
         Err(error) => Err(match summary {
-            Ok(text) | Err(text) => format!("{text} The guitar driver was not given back: {error}"),
+            Ok(text) | Err(text) => format!("{text} {error}"),
         }),
     };
     close_variax_folder(
@@ -519,29 +594,6 @@ fn remember_preset(
     );
     lines.push(line.clone());
     progress(&line);
-}
-
-#[cfg(all(not(test), target_os = "linux"))]
-fn read_native_variax(
-    link: &mut line6_devices::transport::usb::UsbInterfaceLink,
-    folder: &mut BackupFolder,
-    checks: &CaptureChecks<'_>,
-    progress: impl FnMut(&str),
-) -> (
-    Result<line6_devices::family::variax::Library, String>,
-    Result<(), String>,
-) {
-    let (detached, claimed) = link.state();
-    folder.line(format!(
-        "interface 1: kernel driver detached={detached}, claimed={claimed}, altsetting 1"
-    ));
-    let library = read_variax_on(link, folder, checks, progress);
-    let cleanup = link.finish();
-    folder.line(match &cleanup {
-        Ok(()) => "interface 1 released and given back to the kernel driver".to_owned(),
-        Err(error) => format!("CLEANUP FAILED: {error}"),
-    });
-    (library, cleanup)
 }
 
 /// Ask again on the same link only after complete silence.

@@ -308,11 +308,12 @@ enum DeviceOperationEvent<T> {
 fn backup_offered(choice: BackupChoice) -> bool {
     #[cfg(feature = "usb")]
     {
-        use variax_workbench::library_backup::{Which, offered_for};
-        offered_for(match choice {
-            BackupChoice::Podxt => Which::Podxt,
-            BackupChoice::Variax | BackupChoice::VariaxFull => Which::Variax,
-        })
+        use variax_workbench::library_backup::{Which, full_variax_offered, offered_for};
+        match choice {
+            BackupChoice::Podxt => offered_for(Which::Podxt),
+            BackupChoice::Variax => offered_for(Which::Variax),
+            BackupChoice::VariaxFull => full_variax_offered(),
+        }
     }
     #[cfg(not(feature = "usb"))]
     {

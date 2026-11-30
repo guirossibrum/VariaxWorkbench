@@ -16,6 +16,14 @@ pub use diagnostic::{
 pub(crate) use diagnostic::{observe_boundary_result, record_boundary};
 
 impl RouteClass {
+    /// Whether the route supports the Variax Device Check library sweep.
+    pub const fn variax_library_backup(self) -> bool {
+        matches!(
+            self,
+            Self::LinuxVariaxViaPodxtUsb | Self::MacVariaxViaPodxtUsb
+        )
+    }
+
     /// Whether the route supports Workbench's Variax working-buffer read.
     pub const fn working_buffer_read(self) -> bool {
         matches!(

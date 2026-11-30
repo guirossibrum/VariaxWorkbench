@@ -10,8 +10,12 @@ use std::{
     path::Path,
 };
 
-pub(super) fn offered(family: Option<DeviceFamily>) -> bool {
-    library_backup::offered_for(which(family))
+pub(super) fn offered(family: Option<DeviceFamily>, full: bool) -> bool {
+    if full {
+        library_backup::full_variax_offered()
+    } else {
+        library_backup::offered_for(which(family))
+    }
 }
 
 fn which(family: Option<DeviceFamily>) -> Which {

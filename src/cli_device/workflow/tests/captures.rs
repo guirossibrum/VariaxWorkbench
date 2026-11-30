@@ -399,6 +399,101 @@ fn incomplete_and_cancelled_podxt_backups_keep_partial_entries() {
 }
 
 #[test]
+fn device_check_variax_backup_matches_linux_and_macos_capture_files() {
+    use crate::{
+        library_backup,
+        variax_library::{BackupResult, BackupSource},
+    };
+
+    let linux = tempfile::tempdir().unwrap();
+    let mac = tempfile::tempdir().unwrap();
+    let capture = |route, root: &FilePath, release: Result<(), String>| {
+        let fake = Fake::default();
+        let mut script = Some(guitar_sweep(false));
+        let finished = Cell::new(false);
+        let result = library_backup::backup_variax_with(
+            root,
+            |_| {
+                Ok((
+                    Script {
+                        fake: &fake,
+                        path: Path::VariaxViaPodxt,
+                        route,
+                        steps: script.take().expect("one open on a complete sweep").into(),
+                        queued: None,
+                        elapsed: Duration::ZERO,
+                    },
+                    Some("8-2.1".into()),
+                ))
+            },
+            |link| {
+                assert!(link.steps.is_empty(), "missing requests: {:?}", link.steps);
+                assert!(link.queued.is_none());
+                assert!(!finished.replace(true));
+                release.clone()
+            },
+            |_| {},
+        );
+        assert!(finished.get());
+        result
+    };
+    let [linux_backup, mac_backup] = [
+        (RouteClass::LinuxVariaxViaPodxtUsb, linux.path()),
+        (RouteClass::MacVariaxViaPodxtUsb, mac.path()),
+    ]
+    .map(|(route, root)| {
+        let BackupResult::Variax { backup, notice } = capture(route, root, Ok(())).unwrap() else {
+            panic!("expected a verified Variax backup");
+        };
+        assert_eq!(backup.source, BackupSource::DeviceCheck);
+        assert!(notice.contains("Presets read: 60 of 60. Bank names read: 12 of 12."));
+        assert!(notice.contains("A read afterwards matched the original."));
+        backup
+    });
+    assert_eq!(linux_backup.identity, mac_backup.identity);
+    let entries = linux_backup.verified_entries().unwrap();
+    assert_eq!(entries, mac_backup.verified_entries().unwrap());
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|name| name.starts_with("presets/"))
+            .count(),
+        120
+    );
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|name| name.starts_with("bank-names/"))
+            .count(),
+        12
+    );
+    for name in entries.iter().filter(|name| name.as_str() != "log.txt") {
+        assert_eq!(
+            std::fs::read(linux_backup.folder().join(name)).unwrap(),
+            std::fs::read(mac_backup.folder().join(name)).unwrap(),
+            "{name}"
+        );
+    }
+
+    let failed = tempfile::tempdir().unwrap();
+    let error = capture(
+        RouteClass::MacVariaxViaPodxtUsb,
+        failed.path(),
+        Err("simulated release failure".into()),
+    )
+    .unwrap_err();
+    assert!(error.contains("The guitar interface was not released: simulated release failure"));
+    let folder = std::fs::read_dir(failed.path())
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert!(folder.to_string_lossy().ends_with("-INCOMPLETE"));
+    assert_eq!(entries, verified_manifest_entries(&folder).unwrap());
+}
+
+#[test]
 fn variax_silence_retries_on_the_same_handle_then_reopens_after_release() {
     let root = tempfile::tempdir().unwrap();
     let no_answer = (VariaxRequest::Identity.bytes(), None);
