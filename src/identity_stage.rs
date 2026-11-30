@@ -4,7 +4,10 @@
 //! identical responses count as one identity and distinct identities stop
 //! the exchange. The transport always performs checked cleanup.
 
-#[cfg(any(test, all(feature = "usb", target_os = "linux")))]
+#[cfg(any(
+    test,
+    all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+))]
 pub mod podxt;
 
 use crate::firmware_notice::FirmwareNotice;
