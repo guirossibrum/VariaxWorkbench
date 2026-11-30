@@ -189,9 +189,7 @@ mod linux {
     use std::{path::Path, sync::mpsc::Sender};
     use variax_workbench::{
         hardware_gates::{Gate, run_if_unlocked},
-        variax_device_sync::{
-            Batch, TaskPlayback, bank_name_store_refusal, prepare_stores, sync_with_playback,
-        },
+        variax_device_sync::{Batch, TaskPlayback, prepare_editor_stores, sync_with_playback},
     };
 
     fn lock(cancel: &AtomicBool, policy: Action) -> Result<DeviceLock, String> {
@@ -248,7 +246,7 @@ mod linux {
     pub(in crate::editor::variax_panel) fn sync(
         action: Action,
         attachment: &Attachment,
-        (preferences, imported_backup): (Option<&Path>, Option<&Path>),
+        paths: (Option<&Path>, Option<&Path>),
         batch: Batch<'_>,
         playback: Option<&TaskPlayback>,
         cancel: &AtomicBool,
@@ -256,19 +254,7 @@ mod linux {
     ) -> Report {
         let mut report = Report::default();
         let result = (|| {
-            if action.writes()
-                && !batch.banks.is_empty()
-                && let Some(reason) = bank_name_store_refusal()
-            {
-                return Err(reason.into());
-            }
-            if let Some(reason) = action.refusal() {
-                return Err(reason.into());
-            }
-            let images =
-                prepare_stores(action, preferences, imported_backup, batch.models, || {
-                    check_cancel(cancel)
-                })?;
+            let images = prepare_editor_stores(action, paths, &batch, || check_cancel(cancel))?;
             session(attachment, cancel, action, |session| {
                 report = sync_with_playback(
                     session,

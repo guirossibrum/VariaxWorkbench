@@ -143,6 +143,28 @@ pub fn sync_with_playback<L: Link>(
     batch: Batch<'_>,
     playback: Option<&TaskPlayback>,
     stopping: impl Fn() -> bool,
+    notice: impl FnMut(String),
+) -> Report {
+    sync_batch(session, batch, playback, false, stopping, notice)
+}
+
+/// Process a library batch on the editor's already enabled connection.
+pub fn sync_connected<L: Link>(
+    session: &mut Session<L>,
+    batch: Batch<'_>,
+    playback: Option<&TaskPlayback>,
+    stopping: impl Fn() -> bool,
+    notice: impl FnMut(String),
+) -> Report {
+    sync_batch(session, batch, playback, true, stopping, notice)
+}
+
+fn sync_batch<L: Link>(
+    session: &mut Session<L>,
+    batch: Batch<'_>,
+    playback: Option<&TaskPlayback>,
+    connected: bool,
+    stopping: impl Fn() -> bool,
     mut notice: impl FnMut(String),
 ) -> Report {
     let mut report = Report::default();
@@ -162,9 +184,12 @@ pub fn sync_with_playback<L: Link>(
         if let Some(playback) = playback
             && !stopping()
         {
-            report.error = write::editor_playback_session(session, |session| {
-                playback.send(session, stores.is_some())
-            })
+            let play = |session: &mut Session<L>| playback.send(session, stores.is_some());
+            report.error = if connected {
+                play(session)
+            } else {
+                write::editor_playback_session(session, play)
+            }
             .err();
         }
         return report;
@@ -177,10 +202,15 @@ pub fn sync_with_playback<L: Link>(
         report.error = Some("Incomplete Variax store preparation.".into());
         return report;
     }
-    let result = write::editor_patch_block(
+    let patch_block = if connected {
+        write::editor_patch_block_connected
+    } else {
+        write::editor_patch_block
+    };
+    let result = patch_block(
         session,
         stores.is_some(),
-        |session| {
+        |session: &mut Session<L>| {
             let mut models: Vec<_> = targets.iter().enumerate().collect();
             models.sort_by_key(|(_, target)| target.position.slot());
             for bank in 0..line6_devices::family::variax::BANKS.len() as u8 {
@@ -249,7 +279,7 @@ pub fn sync_with_playback<L: Link>(
             }
             Ok(())
         },
-        |session| {
+        |session: &mut Session<L>| {
             if let Some(playback) = playback
                 && !stopping()
             {
@@ -260,6 +290,30 @@ pub fn sync_with_playback<L: Link>(
     );
     report.error = result.err();
     report
+}
+
+pub fn prepare_editor_stores(
+    action: Action,
+    (preferences, imported_backup): (Option<&Path>, Option<&Path>),
+    batch: &Batch<'_>,
+    check_cancel: impl Fn() -> Result<(), String>,
+) -> Result<Option<Vec<Image>>, String> {
+    if action.writes()
+        && !batch.banks.is_empty()
+        && let Some(reason) = bank_name_store_refusal()
+    {
+        return Err(reason.into());
+    }
+    if let Some(reason) = action.refusal() {
+        return Err(reason.into());
+    }
+    prepare_stores(
+        action,
+        preferences,
+        imported_backup,
+        batch.models,
+        check_cancel,
+    )
 }
 
 pub fn prepare_stores(

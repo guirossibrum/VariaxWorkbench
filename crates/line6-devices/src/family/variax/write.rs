@@ -250,12 +250,13 @@ fn transaction<L: Link, T, E: From<String> + std::fmt::Display>(
     bypass_dsp: bool,
     body: impl FnOnce(&mut Session<L>) -> Result<T, E>,
 ) -> Result<T, E> {
-    transaction_with_post(session, operation, bypass_dsp, body, |_| Ok(()))
+    transaction_with_post(session, operation, true, bypass_dsp, body, |_| Ok(()))
 }
 
 fn transaction_with_post<L: Link, T, E: From<String> + std::fmt::Display>(
     session: &mut Session<L>,
     operation: Operation,
+    owns_connection: bool,
     bypass_dsp: bool,
     body: impl FnOnce(&mut Session<L>) -> Result<T, E>,
     post: impl FnOnce(&mut Session<L>) -> Result<(), E>,
@@ -268,9 +269,11 @@ fn transaction_with_post<L: Link, T, E: From<String> + std::fmt::Display>(
     }
     let send = |session: &mut Session<L>, message| WriteRequest(operation, message).send(session);
     let result = (|| {
-        send(session, Message::Bridge(true))?;
-        send(session, Message::Session(true))?;
-        session.link.pause(SESSION_SETTLE);
+        if owns_connection {
+            send(session, Message::Bridge(true))?;
+            send(session, Message::Session(true))?;
+            session.link.pause(SESSION_SETTLE);
+        }
         if bypass_dsp {
             send(session, Message::DspEnabled(false))?;
         }
@@ -290,9 +293,11 @@ fn transaction_with_post<L: Link, T, E: From<String> + std::fmt::Display>(
         }
         Ok(value)
     });
-    for message in [Message::Session(false), Message::Bridge(false)] {
-        if let Err(error) = send(session, message) {
-            cleanup.push(format!("{message:?}: {error}"));
+    if owns_connection {
+        for message in [Message::Session(false), Message::Bridge(false)] {
+            if let Err(error) = send(session, message) {
+                cleanup.push(format!("{message:?}: {error}"));
+            }
         }
     }
     if cleanup.is_empty() {
@@ -612,12 +617,39 @@ pub fn editor_patch_block<L: Link, T>(
     body: impl FnOnce(&mut Session<L>) -> Result<T, String>,
     post: impl FnOnce(&mut Session<L>) -> Result<(), String>,
 ) -> Result<T, String> {
-    let operation = if writing {
+    transaction_with_post(
+        session,
+        editor_patch_operation(writing),
+        true,
+        true,
+        body,
+        post,
+    )
+}
+
+/// Run the same DSP block on an already enabled, identity-checked editor session.
+pub fn editor_patch_block_connected<L: Link, T>(
+    session: &mut Session<L>,
+    writing: bool,
+    body: impl FnOnce(&mut Session<L>) -> Result<T, String>,
+    post: impl FnOnce(&mut Session<L>) -> Result<(), String>,
+) -> Result<T, String> {
+    transaction_with_post(
+        session,
+        editor_patch_operation(writing),
+        false,
+        true,
+        body,
+        post,
+    )
+}
+
+fn editor_patch_operation(writing: bool) -> Operation {
+    if writing {
         G7
     } else {
         Operation::VariaxPresetSwitch
-    };
-    transaction_with_post(session, operation, true, body, post)
+    }
 }
 
 /// Open a bridged session for standalone post-task playback.
