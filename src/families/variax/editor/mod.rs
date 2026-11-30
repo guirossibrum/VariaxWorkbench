@@ -435,6 +435,7 @@ impl VariaxEditor {
             self.refresh.keep_open_document();
             self.live_edit.new_document();
             self.device_sync.imported_backup = None;
+            self.device_sync.dismiss_queued_sync();
         }
         self.document = Some(document);
         self.source_path = path.map(Path::to_owned);
@@ -2285,6 +2286,10 @@ impl FamilyTab for VariaxEditor {
         self.follow.poll_close()
     }
     fn status(&self) -> (&str, Option<&str>) {
+        #[cfg(feature = "usb")]
+        if self.live_edit.waiting && self.live_edit.background_send() {
+            return ("Waiting for the guitar…", self.error.as_deref());
+        }
         (&self.status, self.error.as_deref())
     }
     fn source_path(&self) -> Option<&Path> {
@@ -2334,6 +2339,7 @@ impl FamilyTab for VariaxEditor {
             self.poll_refresh(ctx);
             self.advance_follow(ctx);
             self.poll_edit_buffer(ctx);
+            self.open_queued_sync();
         }
         #[cfg(all(feature = "usb", any(target_os = "linux", test)))]
         self.poll_string_volume(ctx);
@@ -2404,6 +2410,18 @@ impl FamilyTab for VariaxEditor {
         }
         self.is_reading()
     }
+    fn menu_busy(&self) -> bool {
+        self.shows_operation_progress()
+    }
+    #[cfg(feature = "usb")]
+    fn wait_for_live_send(&mut self) -> bool {
+        if self.live_edit.background_send() {
+            self.live_edit.waiting = true;
+            true
+        } else {
+            false
+        }
+    }
     fn shows_operation_progress(&self) -> bool {
         #[cfg(feature = "usb")]
         if self.live_edit.shows_operation_progress() {
@@ -2414,7 +2432,10 @@ impl FamilyTab for VariaxEditor {
     fn cancel_operation(&mut self) {
         self.cancel_read();
         #[cfg(feature = "usb")]
-        self.live_edit.stop();
+        {
+            self.live_edit.stop();
+            self.device_sync.dismiss_queued_sync();
+        }
         #[cfg(all(feature = "usb", any(target_os = "linux", test)))]
         self.string_volume.cancel();
     }

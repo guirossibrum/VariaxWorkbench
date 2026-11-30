@@ -1609,6 +1609,54 @@ fn fresh_startup_can_show_a_hardware_buffer_difference_without_any_app_edit() {
 }
 
 #[test]
+fn podxt_live_send_keeps_device_menu_available_and_defers_tuner_io() {
+    let ctx = egui::Context::default();
+    let (slot, _) = recall_pair();
+    let before = valid_dump("Playing Tone");
+    let (mut app, _, steps, _) = recall_fixture(&ctx, &before, &before);
+    let value = podxt::Value::new(45).unwrap();
+    let mut after = before.clone();
+    after.raw[39 + usize::from(Control::Drive.cc())] = value.get();
+    let mut requests = recall_source(slot, &before);
+    requests.extend([
+        recall_channel(slot),
+        (PodxtRequest::Set(Control::Drive, value), vec![]),
+        (PodxtRequest::EditBuffer, after.raw.clone()),
+        recall_channel(slot),
+    ]);
+    let (release, held) = std::sync::mpsc::channel();
+    steps.lock().unwrap().push_back(ScriptedAction {
+        kind: ScriptedKind::Controls,
+        requests: requests.into(),
+        release: Box::new(move || held.recv().map_err(|error| error.to_string())),
+    });
+    let live = &mut app.podxt_mut().live;
+    live.test_tuner = Some(TunerScript(VecDeque::new()));
+    assert!(live.can_open_tuner());
+    live.queue_stage_target(
+        podxt::LiveTarget::Basic(Control::Drive, podxt::Target::Value(value)),
+        &ctx,
+        PodxtGesture::Dial(diagnostics::PodxtInput::Other),
+    );
+    render_stage(&ctx, &mut app, vec![]);
+    let live = &app.podxt().live;
+    assert!(live.busy() && !live.menu_busy());
+    assert!(live.can_open_tuner());
+
+    click_text(&ctx, &mut app, "Tuner");
+    assert_eq!(
+        app.podxt().live.waiting_status(),
+        Some("Waiting for the PODxt Live…")
+    );
+    assert!(!app.podxt().live.tuner.is_open());
+    assert!(app.podxt().live.worker.is_none());
+    release.send(()).unwrap();
+    finish_action(&ctx, &mut app, &steps);
+    assert_eq!(app.podxt().live.waiting_status(), None);
+    assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&after));
+}
+
+#[test]
 fn normal_live_drive_drag_and_amp_switch_log_one_coalesced_checked_batch() {
     let ctx = egui::Context::default();
     let (slot, _) = recall_pair();

@@ -487,7 +487,7 @@ impl VariaxEditor {
     fn draw_download_button(&mut self, ui: &mut egui::Ui, read: ReadLibrary) -> egui::Response {
         let capability = self.download_capability();
         let button = ui.add_enabled(
-            capability.is_ok() && self.can_request_download(),
+            capability.is_ok() && self.download_menu_available(),
             egui::Button::new("Download from guitar…")
                 .min_size(egui::vec2(0.0, super::theme::TARGET)),
         );
@@ -507,7 +507,17 @@ impl VariaxEditor {
                 },
                 Disposition::Accepted,
             );
-            self.request_refresh(read, trace);
+            if self.wait_for_live_send() {
+                trace.variax_editor(
+                    EditorAction::Command {
+                        command: Command::Download,
+                        input,
+                    },
+                    Disposition::Blocked,
+                );
+            } else {
+                self.request_refresh(read, trace);
+            }
         }
         button
     }
@@ -532,10 +542,14 @@ impl VariaxEditor {
     }
 
     fn can_request_download(&self) -> bool {
+        self.download_menu_available() && !self.live_edit.busy()
+    }
+
+    fn download_menu_available(&self) -> bool {
         self.download_target_ready()
             && !self.is_reading()
             && !self.opening_file
-            && !self.live_edit.busy()
+            && !self.live_edit.shows_operation_progress()
             && !self.blocking_prompt()
     }
 
@@ -602,13 +616,25 @@ impl VariaxEditor {
     ) {
         let refusal = TransferAction::SaveBackupBundle.refusal();
         let button = ui.add_enabled(
-            refusal.is_none() && self.can_request_download() && self.download_capability().is_ok(),
+            refusal.is_none()
+                && self.download_menu_available()
+                && self.download_capability().is_ok(),
             egui::Button::new("Save Backup Bundle…"),
         );
         if let Some(reason) = refusal {
             button.on_disabled_hover_text(reason);
         } else if let Some(trace) = diagnostics::command_button(&button, Command::SaveBackupBundle)
         {
+            if self.wait_for_live_send() {
+                trace.variax_editor(
+                    EditorAction::Command {
+                        command: Command::SaveBackupBundle,
+                        input: WidgetInput::Other,
+                    },
+                    Disposition::Blocked,
+                );
+                return;
+            }
             use variax_workbench::rig_check::record::{unix_now, utc_stamp};
             let request = super::PickRequest::SaveWorkbenchFile {
                 name: format!("Variax backup {}.vwb", utc_stamp(unix_now())),
@@ -1162,6 +1188,16 @@ impl VariaxEditor {
         self.slot_file_buttons
             .insert("open-downloaded-library", open.rect);
         if let Some(trace) = diagnostics::command_button(&open, Command::OpenDownloadedLibrary) {
+            if self.wait_for_live_send() {
+                trace.variax_editor(
+                    EditorAction::Command {
+                        command: Command::OpenDownloadedLibrary,
+                        input: WidgetInput::Other,
+                    },
+                    Disposition::Blocked,
+                );
+                return;
+            }
             Self::with_operation(&trace, || {
                 if FamilyTab::dirty(self) {
                     self.pend(GuitarPending::Open(OpenDestination::Download));

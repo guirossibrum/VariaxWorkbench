@@ -4018,6 +4018,10 @@ impl FamilyTab for PodxtEditor {
 
     fn status(&self) -> (&str, Option<&str>) {
         #[cfg(feature = "usb")]
+        if let Some(status) = self.live.waiting_status() {
+            return (status, None);
+        }
+        #[cfg(feature = "usb")]
         if self.stage_is_current() {
             return (self.live.stage_footer(), None);
         }
@@ -4058,6 +4062,14 @@ impl FamilyTab for PodxtEditor {
     #[cfg(feature = "usb")]
     fn busy(&self) -> bool {
         self.live.busy()
+    }
+    #[cfg(feature = "usb")]
+    fn menu_busy(&self) -> bool {
+        self.live.menu_busy()
+    }
+    #[cfg(feature = "usb")]
+    fn wait_for_live_send(&mut self) -> bool {
+        self.live.wait_for_live_send()
     }
     #[cfg(feature = "usb")]
     fn shows_operation_progress(&self) -> bool {

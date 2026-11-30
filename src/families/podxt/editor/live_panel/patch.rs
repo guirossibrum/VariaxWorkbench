@@ -84,7 +84,11 @@ impl LivePanel {
     }
 
     pub(in super::super) fn can_exchange_patch(&self) -> bool {
-        self.device_ready() && !self.busy() && platform_available()
+        self.patch_menu_available() && !self.busy()
+    }
+
+    pub(in super::super) fn patch_menu_available(&self) -> bool {
+        self.menu_device_ready() && !self.menu_busy() && platform_available()
     }
 
     pub(in super::super) fn start_patch(

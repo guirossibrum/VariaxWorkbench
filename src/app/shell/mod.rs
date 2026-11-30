@@ -876,7 +876,7 @@ impl Workbench {
                         .tabs
                         .active
                         .and_then(|id| self.tabs.index(id))
-                        .is_some_and(|index| !self.tabs.entries[index].editor.busy());
+                        .is_some_and(|index| !self.tabs.entries[index].editor.menu_busy());
                 // When controls are disabled, discard any popup they already opened.
                 ui.push_id((editor_commands_enabled, editor_actions_enabled), |ui| {
                     ui.horizontal_wrapped(|ui| {
@@ -1238,7 +1238,7 @@ impl Workbench {
                     .and_then(|id| self.tabs.index(id))
                     .is_some_and(|index| {
                         let editor = &self.tabs.entries[index].editor;
-                        !editor.busy() && !editor.blocking_prompt()
+                        !editor.menu_busy() && !editor.blocking_prompt()
                     });
             if toolbar_command(ui, "Open…", enabled)
                 .on_hover_text("Open a file in this editor")
@@ -1255,7 +1255,7 @@ impl Workbench {
                     .and_then(|id| self.tabs.index(id))
                     .is_some_and(|index| {
                         let editor = &*self.tabs.entries[index].editor;
-                        !editor.busy()
+                        !editor.menu_busy()
                             && !editor.blocking_prompt()
                             && (editor as &dyn std::any::Any)
                                 .downcast_ref::<VariaxEditor>()
@@ -1281,7 +1281,7 @@ impl Workbench {
                 .and_then(|id| self.tabs.index(id))
                 .is_some_and(|index| {
                     let editor = &*self.tabs.entries[index].editor;
-                    !editor.busy() && !editor.blocking_prompt()
+                    !editor.menu_busy() && !editor.blocking_prompt()
                 });
         if family.is_some()
             && !variax_active
@@ -1292,7 +1292,7 @@ impl Workbench {
         }
         self.with_active(|entry, services| {
             let enabled = !services.picker.is_open()
-                && !entry.editor.busy()
+                && !entry.editor.menu_busy()
                 && !entry.editor.blocking_prompt();
             toolbar_enabled_ui(ui, enabled, |ui| entry.editor.actions(ui, services));
         });

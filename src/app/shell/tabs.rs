@@ -308,6 +308,13 @@ pub(super) trait FamilyTab: std::any::Any {
     fn busy(&self) -> bool {
         false
     }
+    /// Foreground work that blocks editor commands. Live sends still hold the device busy.
+    fn menu_busy(&self) -> bool {
+        self.busy()
+    }
+    fn wait_for_live_send(&mut self) -> bool {
+        false
+    }
     fn shows_operation_progress(&self) -> bool {
         self.busy()
     }

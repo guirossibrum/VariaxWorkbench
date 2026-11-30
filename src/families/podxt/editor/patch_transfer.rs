@@ -85,14 +85,12 @@ impl PodxtEditor {
         }
     }
 
-    fn can_start_targeted_transfer(&self, action: Action) -> bool {
+    fn targeted_transfer_menu_available(&self, action: Action) -> bool {
         match action {
             Action::Send | Action::SaveFx => {
-                self.live.connected()
-                    && self.live.pending_reply_message().is_none()
-                    && !self.live.busy()
+                self.live.menu_device_ready() && !self.live.menu_busy()
             }
-            Action::Get | Action::SaveAmp => self.live.can_exchange_patch(),
+            Action::Get | Action::SaveAmp => self.live.patch_menu_available(),
         }
     }
 
@@ -108,7 +106,7 @@ impl PodxtEditor {
             };
             let status = if let Err(reason) = &admission {
                 MenuCommand::Unavailable(reason)
-            } else if !self.can_start_targeted_transfer(action)
+            } else if !self.targeted_transfer_menu_available(action)
                 || !self.live.has_library_bank(action.bank())
                 || self.edit_buffer.pending()
                 || self.targeted_transfers.pending()
@@ -127,7 +125,9 @@ impl PodxtEditor {
                 .show(ui, action.label())
                 .podxt_command(action.command())
             {
-                if let Err(error) = self.open_patch_transfer(action, log.clone()) {
+                if self.live.wait_for_live_send() {
+                    log.finish(Disposition::Blocked);
+                } else if let Err(error) = self.open_patch_transfer(action, log.clone()) {
                     self.live.patch_error(error);
                     log.result(false);
                 }
@@ -338,7 +338,7 @@ impl PodxtEditor {
         dialog: &Dialog,
         write: bool,
     ) -> Result<(), String> {
-        if !self.can_start_targeted_transfer(dialog.action) {
+        if self.live.busy() || !self.targeted_transfer_menu_available(dialog.action) {
             return Err("The PODxt Live is busy or unavailable.".into());
         }
         if dialog.device_tone && dialog.current_slot != self.live.playing_channel() {

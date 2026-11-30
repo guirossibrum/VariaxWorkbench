@@ -235,6 +235,110 @@ fn compact_toolbar_keeps_route_in_footer_and_device_actions_keyboard_reachable()
     }
 }
 
+#[cfg(feature = "usb")]
+#[test]
+fn variax_live_send_keeps_toolbar_stable_and_local_saves_available() {
+    use super::{FamilyTab, LibraryOrigin, refresh::tests::verified_tab};
+    use crate::editor::FakeDialogs;
+    use std::time::SystemTime;
+    use variax_workbench::bundle::BundleFile;
+
+    let (ctx, mut app) = chime_editor(true);
+    let tab = verified_tab();
+    let editor = app.variax_mut();
+    editor.observe_device(Some(&tab));
+    editor
+        .adopt_startup_library(
+            BundleFile::new_default_bundle().unwrap(),
+            LibraryOrigin::AttachedDownload(SystemTime::UNIX_EPOCH, tab.device.key),
+        )
+        .unwrap();
+    editor.change(|preset| preset.rename("First menu edit"));
+    let folder = tempfile::tempdir_in(".").unwrap();
+    let saved = folder.path().join("Live edits.vwb");
+    app.dialogs = Box::new(FakeDialogs {
+        save: [Some(saved.clone())].into(),
+        ..Default::default()
+    });
+
+    let frame = |app: &mut Workbench, events| {
+        render(
+            app,
+            &ctx,
+            OWNER_PROPORTION,
+            1.0,
+            events,
+            egui::Modifiers::NONE,
+        )
+    };
+    let click = |app: &mut Workbench, target: egui::Rect| {
+        let pos = target.center();
+        frame(
+            app,
+            vec![egui::Event::PointerMoved(pos), pointer(pos, true)],
+        );
+        frame(app, vec![pointer(pos, false)])
+    };
+    let menus = |output: &egui::FullOutput| {
+        ["Open…", "Save", "Save As…", "Sync", "Guitar actions"].map(|label| {
+            fn text_style(shape: &egui::Shape, label: &str) -> Option<egui::Color32> {
+                match shape {
+                    egui::Shape::Text(text) if text.galley.text() == label => {
+                        Some(text.override_text_color.unwrap_or(text.fallback_color))
+                    }
+                    egui::Shape::Vec(shapes) => {
+                        shapes.iter().find_map(|shape| text_style(shape, label))
+                    }
+                    _ => None,
+                }
+            }
+            (
+                text_rect(output, label).unwrap_or_else(|| panic!("Missing {label}")),
+                output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| text_style(&shape.shape, label))
+                    .unwrap(),
+            )
+        })
+    };
+    frame(&mut app, vec![]);
+    let before = menus(&frame(&mut app, vec![]));
+    let release = app.variax_mut().hold_fake_live_send();
+    assert!(app.variax().busy());
+    assert_eq!(menus(&frame(&mut app, vec![])), before);
+
+    click(&mut app, before[4].0);
+    let guitar = frame(&mut app, vec![]);
+    assert!(text_rect(&guitar, "Download from guitar…").is_some());
+    // Escape the menu before exercising the local file actions.
+    frame(
+        &mut app,
+        vec![tuning_key(egui::Key::Escape, true, egui::Modifiers::NONE)],
+    );
+    frame(
+        &mut app,
+        vec![tuning_key(egui::Key::Escape, false, egui::Modifiers::NONE)],
+    );
+
+    click(&mut app, before[2].0);
+    frame(&mut app, vec![]);
+    assert_eq!(
+        std::fs::read(&saved).unwrap(),
+        app.variax().document.as_ref().unwrap().as_bytes()
+    );
+    app.variax_mut()
+        .change(|preset| preset.rename("Second menu edit"));
+    click(&mut app, before[1].0);
+    frame(&mut app, vec![]);
+    assert_eq!(
+        std::fs::read(&saved).unwrap(),
+        app.variax().document.as_ref().unwrap().as_bytes()
+    );
+    assert!(app.variax().busy());
+    release.send(()).unwrap();
+}
+
 #[test]
 fn inspector_exposes_initial_and_final_controls_at_both_densities() {
     const PHASE: &str = "Reverse pickup 2 phase";
