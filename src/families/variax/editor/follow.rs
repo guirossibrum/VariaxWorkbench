@@ -1109,11 +1109,8 @@ impl Follow {
 impl Drop for Follow {
     fn drop(&mut self) {
         self.stop();
-        if let Some(worker) = self.worker.take()
-            && (worker.attachment.key.attachment.usb_registry_id().is_none()
-                || worker.thread.is_finished())
-        {
-            let _ = worker.thread.join();
+        if let Some(worker) = self.worker.take() {
+            crate::editor::worker_release::defer(worker.thread);
         }
     }
 }

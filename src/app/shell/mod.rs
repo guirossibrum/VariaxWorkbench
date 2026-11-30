@@ -677,16 +677,17 @@ impl Workbench {
         }
     }
 
-    #[cfg(all(feature = "usb", target_os = "linux"))]
-    pub(super) fn release_variax_on_exit(&mut self) {
-        // The OS can end the event loop without going through the window close
-        // command. Keep the session log alive while both owners are joined.
-        for entry in &mut self.tabs.entries {
-            if entry.family.info().id == "variax" {
+    pub(super) fn release_devices_on_exit(&mut self) {
+        // An OS exit can bypass the checked window-close flow. Ask the editors
+        // to release before the paired detector stops, as in a normal quit.
+        if !self.permit_close {
+            for entry in &mut self.tabs.entries {
                 entry.editor.begin_quit();
             }
         }
-        drop(self.detection.take());
+        if let Some(mut detection) = self.detection.take() {
+            detection.defer_release_on_exit();
+        }
         drop(std::mem::take(&mut self.tabs));
     }
 
@@ -763,6 +764,7 @@ impl Workbench {
     }
 
     pub(super) fn render(&mut self, ctx: &egui::Context) {
+        super::worker_release::collect_finished();
         self.refresh_theme(ctx);
         self.poll_detection(ctx);
         if self.waiting_for_hardware {

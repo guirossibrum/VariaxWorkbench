@@ -141,7 +141,7 @@ impl Drop for Worker {
     fn drop(&mut self) {
         self.disconnect();
         if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+            crate::editor::worker_release::defer(thread);
         }
     }
 }

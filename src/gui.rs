@@ -48,6 +48,8 @@ mod registry;
 mod shell;
 #[path = "app/shell/tabs.rs"]
 mod tabs;
+#[path = "app/shell/worker_release.rs"]
+mod worker_release;
 
 use tabs::{
     CloseResult, EditorDefaults, EditorServices, FamilyInfo, FamilyTab, ProductFamily, TabEntry,
@@ -536,10 +538,7 @@ impl eframe::App for Workbench {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        #[cfg(all(feature = "usb", target_os = "linux"))]
-        if !self.permit_close {
-            self.release_variax_on_exit();
-        }
+        self.release_devices_on_exit();
         if self.permit_close
             && let Some(window) = &self.window_preferences
             && let Err(error) = window.save()
@@ -1620,7 +1619,7 @@ pub(crate) fn run(title: &str, arguments: impl IntoIterator<Item = String>) -> e
     }
     let backend = arguments.display.clone();
     eprintln!("Opening {title}");
-    variax_workbench::ui::native::run(
+    let result = variax_workbench::ui::native::run(
         title,
         viewport,
         &backend,
@@ -1630,7 +1629,9 @@ pub(crate) fn run(title: &str, arguments: impl IntoIterator<Item = String>) -> e
             app.window_preferences = window;
             Ok(Box::new(app))
         }),
-    )
+    );
+    worker_release::wait_after_event_loop();
+    result
 }
 
 #[cfg(test)]

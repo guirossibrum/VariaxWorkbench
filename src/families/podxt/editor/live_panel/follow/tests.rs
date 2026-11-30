@@ -761,15 +761,17 @@ fn linux_program_reuses_detection_and_waits_for_the_managed_startup_download() {
 }
 
 #[test]
-fn closing_follow_waits_for_the_worker_to_release_the_link() {
+fn dropping_follow_signals_stop_and_defers_the_join_until_release() {
     let stop = Arc::new(AtomicBool::new(false));
     let released = Arc::new(AtomicBool::new(false));
     let worker_stop = Arc::clone(&stop);
     let worker_released = Arc::clone(&released);
+    let (release, wait_for_release) = std::sync::mpsc::channel();
     let thread = std::thread::spawn(move || {
-        while !worker_stop.load(Ordering::Acquire) {
-            std::thread::yield_now();
-        }
+        wait_for_release
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+        assert!(worker_stop.load(Ordering::Acquire));
         worker_released.store(true, Ordering::Release);
         Ok(Outcome::Stopped)
     });
@@ -780,8 +782,12 @@ fn closing_follow_waits_for_the_worker_to_release_the_link() {
         log: None,
         device: panel.device.clone().expect("connected fixture"),
         saves: Arc::new(panel.save_ingress.begin()),
-        stop,
+        stop: Arc::clone(&stop),
         thread: Some(thread),
     });
+    assert!(stop.load(Ordering::Acquire));
+    assert!(!released.load(Ordering::Acquire));
+    release.send(()).unwrap();
+    crate::editor::worker_release::wait_after_event_loop();
     assert!(released.load(Ordering::Acquire));
 }

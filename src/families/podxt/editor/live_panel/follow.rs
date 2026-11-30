@@ -34,9 +34,7 @@ impl Drop for Worker {
         self.stop.store(true, Ordering::Release);
         self.saves.gap();
         if let Some(thread) = self.thread.take() {
-            // A tab can close with passive Follow still running. Return its
-            // interface before the application exits.
-            let _ = thread.join();
+            crate::editor::worker_release::defer(thread);
         }
     }
 }
