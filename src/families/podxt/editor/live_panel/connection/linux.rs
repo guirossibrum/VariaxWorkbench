@@ -1,0 +1,81 @@
+use super::super::TraceOperation;
+use super::{Link, RunOnLink};
+#[cfg(not(test))]
+use crate::editor::detection;
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::Instant,
+};
+
+#[cfg(not(test))]
+pub(in super::super) fn open_platform(
+    device: &detection::DeviceKey,
+) -> Result<line6_devices::transport::rawmidi::RawMidiLink, String> {
+    use line6_devices::{
+        family::podxt::transport::PODXT_LIVE_MIDI, transport::rawmidi::RawMidiLink,
+    };
+    use variax_workbench::device_probe::{LinuxSysfs, Recognition, recognise};
+
+    let Recognition::Recognised {
+        device: detected,
+        sound_cards,
+    } = recognise(&LinuxSysfs::new())
+    else {
+        return Err("The verified PODxt Live attachment is no longer available.".into());
+    };
+    if detected.sysfs_name != device.attachment.path {
+        return Err("The PODxt Live attachment changed. Wait for automatic identity.".into());
+    }
+    let mut cards = sound_cards
+        .iter()
+        .filter(|card| card.id == PODXT_LIVE_MIDI.card_id);
+    let (Some(card), None) = (cards.next(), cards.next()) else {
+        return Err("The verified PODxt Live has no unique ALSA MIDI card.".into());
+    };
+    RawMidiLink::open_device(
+        PODXT_LIVE_MIDI.device_node(card.index),
+        PODXT_LIVE_MIDI.path,
+    )
+}
+
+pub(in super::super) fn with_owned_linux_link<L: Link, T, E: std::fmt::Display>(
+    link: L,
+    reply_pending: &AtomicBool,
+    run: RunOnLink<'_, T>,
+    finish: impl FnOnce(L) -> Result<(), E>,
+) -> Result<T, String> {
+    let (result, release) = run_owned_linux_link(link, reply_pending, run, finish);
+    if let Err(release) = release {
+        return Err(match result {
+            Ok(_) => format!("Device release failed: {release}"),
+            Err(error) => format!("{error} Cleanup also failed: {release}"),
+        });
+    }
+    result
+}
+
+pub(in super::super) fn run_owned_linux_link<L: Link, T, E>(
+    mut link: L,
+    reply_pending: &AtomicBool,
+    run: RunOnLink<'_, T>,
+    finish: impl FnOnce(L) -> Result<(), E>,
+) -> (Result<T, String>, Result<(), E>) {
+    let result = run(&mut link);
+    let release = finish(link);
+    if release.is_err() {
+        reply_pending.store(true, Ordering::Release);
+    }
+    (result, release)
+}
+
+pub(in super::super) fn checked_release<T>(
+    log: Option<&TraceOperation>,
+    finish: impl FnOnce() -> Result<(), T>,
+) -> Result<(), T> {
+    let started = Instant::now();
+    let result = finish();
+    if let Some(log) = log {
+        log.checked_release(result.is_ok(), started.elapsed());
+    }
+    result
+}

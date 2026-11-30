@@ -1,4 +1,5 @@
 use super::*;
+use line6_devices::session::RouteClass;
 
 const END: &[u8] = &[0xf0, 0, 1, 0x0c, 3, 0x72, 0xf7];
 type Packets = Vec<(u64, Vec<u8>)>;
@@ -17,6 +18,7 @@ pub(in super::super) fn identity_reply() -> (PodxtRequest, Packets) {
 /// Replies are scheduled relative to each request. Late input from an older
 /// request remains queued when a new request is sent.
 pub(in super::super) struct TimedLink<'a> {
+    pub route: RouteClass,
     pub held: &'a Cell<bool>,
     pub writes: &'a Cell<usize>,
     pub script: VecDeque<(PodxtRequest, Packets)>,
@@ -27,6 +29,10 @@ pub(in super::super) struct TimedLink<'a> {
 }
 
 impl Link for TimedLink<'_> {
+    fn route_class(&self) -> RouteClass {
+        self.route
+    }
+
     fn path(&self) -> MidiPath {
         MidiPath::PodxtMidi
     }
@@ -116,6 +122,7 @@ fn read_with_log(
         },
         |_, run| {
             run(&mut TimedLink {
+                route: RouteClass::Unspecified,
                 held: &held,
                 writes: &writes,
                 script: script.into(),
@@ -689,14 +696,18 @@ fn a_reply_quarantined_while_acquiring_the_rig_lock_prevents_open() {
 }
 
 #[test]
-fn owned_linux_current_read_checks_close_once_and_quarantines_failure() {
-    use line6_devices::session::{RouteClass, Stage, observe_boundary};
+fn scoped_current_reads_pin_the_linux_and_macos_wire_and_release() {
+    use line6_devices::session::{Stage, observe_boundary};
     use variax_workbench::session_log::{Endpoint, Operation, SessionLog, Severity};
 
     let folder = tempfile::tempdir().unwrap();
     let (sink, guard) =
         SessionLog::open_lossless_for_test(Some(folder.path().join("logs")), Severity::Trace);
-    for release_fails in [false, true] {
+    for (route, release_fails) in [
+        (RouteClass::LinuxPodxtRawMidi, false),
+        (RouteClass::LinuxPodxtRawMidi, true),
+        (RouteClass::MacUsbInterrupt, false),
+    ] {
         let operation = Operation::with_log(&sink, Endpoint::Podxt);
         let pending = AtomicBool::new(false);
         let held = Cell::new(false);
@@ -715,34 +726,38 @@ fn owned_linux_current_read_checks_close_once_and_quarantines_failure() {
                     Ok(FakeLock(&held))
                 },
                 |_, run| {
-                    with_owned_linux_link(
-                        TimedLink {
-                            held: &held,
-                            writes: &writes,
-                            script: VecDeque::from([
-                                identity_reply(),
-                                (PodxtRequest::EditBuffer, vec![(10, wanted.raw.clone())]),
-                            ]),
-                            queue: vec![],
-                            now: Duration::ZERO,
-                            stop: &stop,
-                            stop_at: Duration::MAX,
-                        },
-                        &pending,
-                        run,
-                        |link| {
-                            assert!(held.get());
-                            closes.set(closes.get() + 1);
-                            observe_boundary(RouteClass::LinuxPodxtRawMidi, Stage::Release, || {
-                                drop(link);
-                                if release_fails {
-                                    Err("private close detail")
-                                } else {
-                                    Ok(())
-                                }
-                            })
-                        },
-                    )
+                    let mut link = TimedLink {
+                        route,
+                        held: &held,
+                        writes: &writes,
+                        script: VecDeque::from([
+                            identity_reply(),
+                            (PodxtRequest::EditBuffer, vec![(10, wanted.raw.clone())]),
+                        ]),
+                        queue: vec![],
+                        now: Duration::ZERO,
+                        stop: &stop,
+                        stop_at: Duration::MAX,
+                    };
+                    let finish = |link: TimedLink<'_>| {
+                        assert!(held.get());
+                        closes.set(closes.get() + 1);
+                        observe_boundary(route, Stage::Release, || {
+                            drop(link);
+                            if release_fails {
+                                Err("private close detail")
+                            } else {
+                                Ok(())
+                            }
+                        })
+                    };
+                    if route == RouteClass::LinuxPodxtRawMidi {
+                        with_owned_linux_link(link, &pending, run, finish)
+                    } else {
+                        let result = run(&mut link);
+                        assert_eq!(finish(link), Ok(()));
+                        result
+                    }
                 },
                 |update| {
                     let ReadUpdate::Current(tone) = update else {
@@ -786,11 +801,14 @@ fn owned_linux_current_read_checks_close_once_and_quarantines_failure() {
             row["observation"]["stage"] == "Release" && row["observation"]["outcome"] != "Started"
         })
         .collect();
-    assert_eq!(terminal.len(), 2);
-    assert_eq!(terminal[0]["observation"]["outcome"], "Succeeded");
-    assert_eq!(terminal[1]["observation"]["outcome"], "Failed");
-    for row in terminal {
-        assert_eq!(row["observation"]["route"], "linux_podxt_raw_midi");
+    assert_eq!(terminal.len(), 3);
+    for (row, route, outcome) in [
+        (terminal[0], "linux_podxt_raw_midi", "Succeeded"),
+        (terminal[1], "linux_podxt_raw_midi", "Failed"),
+        (terminal[2], "mac_usb_interrupt", "Succeeded"),
+    ] {
+        assert_eq!(row["observation"]["outcome"], outcome);
+        assert_eq!(row["observation"]["route"], route);
         assert_eq!(
             rows.iter()
                 .filter(|other| other["operation"] == row["operation"]

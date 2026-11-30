@@ -387,6 +387,7 @@ fn stage_get_recovers_and_selection_reads_only_the_missing_copy() {
             },
             |_, run| {
                 run(&mut TimedLink {
+                    route: line6_devices::session::RouteClass::Unspecified,
                     held: &held,
                     writes: &writes,
                     script: script.into(),
