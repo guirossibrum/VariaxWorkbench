@@ -133,7 +133,8 @@ pub fn open_ready_attachment<'rig>(
         expected,
         super::RouteClass::usb(spec.path),
         before_open,
-    )
+    )?
+    .prepare_checked(|link| link.prepare_variax_input(rig))
 }
 
 #[cfg(target_os = "macos")]
@@ -171,8 +172,9 @@ pub fn open_ready_variax_before_claim<'rig>(
         check_open(spec, true)?;
         with_ready_device(registry_id, expected, |device| {
             podxt::verify_descriptor(device, spec)?;
-            let link = UsbInterfaceLink::open_handle(spec, device, rig)?;
+            let mut link = UsbInterfaceLink::open_handle(spec, device, rig)?;
             before_claim()?;
+            link.prepare_variax_input(rig)?;
             link.prepare_checked(UsbInterfaceLink::prepare)
         })
     })
