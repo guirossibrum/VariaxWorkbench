@@ -4,8 +4,7 @@ Design for [#274](https://github.com/guirossibrum/VariaxWorkbench/issues/274),
 reviewed against production commit `a420df4`. Direct macOS PODxt Live USB
 support for Workbench and Rig Check was merged in
 [d2a2229](https://github.com/guirossibrum/VariaxWorkbench/commit/d2a22293fa11be764aa4b0bab52abbc46a9d8ec4).
-The recovery proposed here requires separate implementation and device
-review. The scope includes the
+Automatic recovery follows the [owner decision in #445](https://github.com/guirossibrum/VariaxWorkbench/issues/445). Native power-cycle acceptance remains with the owner. The scope includes the
 [design checkpoint](https://github.com/guirossibrum/VariaxWorkbench/issues/274#issuecomment-7193813576),
 [non-conflicting clients](https://github.com/guirossibrum/VariaxWorkbench/issues/274#issuecomment-7193850150),
 and [populated hubs](https://github.com/guirossibrum/VariaxWorkbench/issues/274#issuecomment-7193877940).
@@ -138,76 +137,53 @@ Current source: [Workbench identity workers](../src/app/detection/identity.rs),
 
 ## Recovery when unconfigured
 
-Recommend an explicit in-app action such as **Configure PODxt Live on this
-Mac…**. Offer it in both apps when the exact device is detected and the
-interfaces or active descriptor are unavailable. Explain that macOS will
-attempt to activate the USB configuration and leave the outcome in place.
-Default to No. No separate Terminal setup or instruction to quit Chrome.
-Generic Detect, Refresh guitar, Run, reconnect and wake do not give this
-consent.
+Workbench attempts recovery automatically in its initial identity worker at
+startup and hot-plug. Device Check, Rig Check and CLI live connections use the
+same locked preparation. Passive scans only read registry metadata.
 
-- After a separately approved operation policy and consent, hold the existing
-  rig lock and match the exact attachment. Validate advertised configuration
-  1 and the expected interface profile using the indexed descriptor. Check
-  the matched device and relevant interface services for conflicting
-  ownership. A visible user client alone cannot refuse this path. Require
-  the ordinary non-seizing device open; stop for conflict, refused access,
-  changed attachment, or an inconsistent interface view.
-- On that handle make one bounded device-recipient GET_CONFIGURATION and
-  require an exact one-byte result. Fresh 0 and absence of the expected
-  interface services permit the next check. On fresh 1, close the
-  maintenance handle and proceed to normal active validation with no write.
-  An unsupported value, contradictory evidence,
-  or read failure stops without a configuration attempt.
-- Recheck the attachment before the write. Use the host-mediated
-  `IOUSBDeviceInterface650::SetConfigurationV2(1, true, false)` once, with
-  interface matching enabled and remote wakeup disabled. If unsupported,
-  refused, or busy, stop. No retry loop, raw fallback, reset, driver detach,
-  seize, interface claim, MIDI or automatic restoration in this action.
-- Close the device handle, then observe same-service interface publication
-  with the rig lock held. Proposal: six registry-only observations spaced
-  200 ms apart, stopping sooner on mismatch, failure or both interfaces.
-  Report configuration acceptance and interface publication separately.
-  Leave the result in place even if publication is inconclusive.
-- Validate active configuration and the expected services again on the same
-  attachment before the regular opener claims anything. Darwin libusb
-  caches the active configuration and the separate host activation does
-  not update that cache. Design a same-service cache refresh or a verified
-  native active-metadata path before enabling reopen. Simply reopening a
-  libusb handle may reuse stale state. Fail closed if it cannot be refreshed.
-  Once validated, run normal identity through the existing gates. Rig Check
-  starts a fresh connection attempt; a failed or interrupted run does not
-  silently resume previously consented steps.
+1. Hold the existing rig lock and correlate the exact PODxt Live service by
+   registry ID, location and address, and the existing libusb port route.
+   Verify the indexed configuration-1 descriptor and both MIDI interface
+   profiles. When both interfaces are absent and the active registry value is
+   absent or 0, check for conflicting services and use ordinary USBDeviceOpen.
+   IOKit user-client entries alone are advisory.
+2. Send one bounded device-recipient GET_CONFIGURATION. Require exactly one
+   byte. Fresh 0 requires a second matching registry observation and absent
+   interfaces. Fresh 1 closes the maintenance handle and advances to active
+   validation without a configuration write. Other results stop the attempt.
+3. Reserve the write attempt under the rig lock using the Mac boot session
+   and registry generation. Workbench, Rig Check and the CLI share the
+   reservation across processes, including when the native outcome is
+   uncertain. Recheck the exact service and call
+   `IOUSBDeviceInterface650::SetConfigurationV2(1, true, false)` once, with
+   interface matching enabled and remote wakeup disabled. The maintenance
+   operation uses only a non-seizing device handle and the two configuration
+   requests. A replug provides a new attachment for another attempt.
+4. Check the maintenance handle close. Observe the registry at most six
+   times, 200 ms apart, for configuration 1 and both interfaces on the same
+   service. The session log records the device read, configuration acceptance
+   and interface publication as separate events. The host's accepted
+   configuration remains in place.
+5. Refresh the pinned Darwin libusb active-config cache on that service by
+   confirming the registry configuration and the two interfaces in IOKit's
+   native device view. Verify configuration 1 before handing off to the
+   ordinary descriptor checks, claims and gated identity exchange.
 
-Apple SDK reference: `IOKit/usb/IOUSBLib.h`, `IOUSBDeviceInterface650`
-(`USBDeviceOpen` and `SetConfigurationV2`). Repository references:
-[sanitized activation evidence](https://github.com/guirossibrum/VariaxWorkbench/issues/274#issuecomment-7193758024),
-[vendored active descriptor lookup](../third_party/usb/libusb1-sys-0.7.0/libusb/libusb/os/darwin_usb.c#L965),
-[cached configuration and legacy setter](../third_party/usb/libusb1-sys-0.7.0/libusb/libusb/os/darwin_usb.c#L1497).
-The prior diagnostic's client-presence preflight was specific to that
-approved test.
-
-A conditional recovery inside a foreground Connect action would save a
-second interaction after reconnect, if the user had explicitly consented
-to configuration as part of that action. An automatic background variant
-would also change USB state during polling or wake. Either variant would
-need separate authorization and an attempt bound shared across both apps
-and keyed to the verified attachment generation. Without that bound the apps
-can alternate attempts or repeat on each wake. The explicit in-app action
-keeps detection and reconnect predictable while providing a recovery
-available on each supported Mac.
+Apple SDK reference is `IOKit/usb/IOUSBLib.h` for
+`IOUSBDeviceInterface650`. The historical owner run provides
+[sanitized activation evidence](https://github.com/guirossibrum/VariaxWorkbench/issues/274#issuecomment-7193758024).
 
 ## Diagnostics
 
 | Observed outcome | Proposed presentation |
 | --- | --- |
-| Device service found, active configuration or interfaces unavailable | “PODxt Live detected. Its USB interfaces are unavailable.” Offer the explicit action where eligible. |
+| Device service found, active configuration or interfaces unavailable | “PODxt Live detected. Preparing its USB connection.” for an eligible attachment. |
 | Visible non-conflicting client with successful open and required claims | Continue normally. Client presence is optional local diagnostic detail. |
 | Cooperative rig lock busy | “Another rig operation is in progress.” Defer or allow retry when it finishes. |
 | Actual exclusive-access refusal during device open or interface claim | “macOS reports the PODxt Live is already in use” with the affected stage or interface. Ask the user to release the conflicting access if known. |
 | Verified conflicting binding or other access denial | Name the verified binding where available or report the specific denied stage. |
 | Attachment lost or changed | “The USB connection changed. Check again.” Keep the offline tab and inventory refresh available. |
-| Activation refused or accepted with missing interfaces | Report the exact outcome. Refusal gives no conclusion about whether activation would publish the interfaces. |
+| Activation refused or accepted with missing interfaces | The Workbench card says “Couldn’t activate the PODxt Live’s USB connection on this Mac. Replug it and try again.” The log distinguishes the native outcome from publication. |
 | Identity is unverified | Give reported and tested versions, with offline editing available. |
 
 Record the failed phase, whether configuration evidence was cached or
@@ -218,8 +194,7 @@ Exported summaries need no other peripheral or process details.
 
 ## Verification before release
 
-The fake tests below are proposed. Native runs need separate owner
-authorization. Run the eventually approved acceptance cases in both apps
+Offline recovery tests use fake registry and device adapters. The owner runs the physical checks. Run the eventually approved acceptance cases in both apps
 on Apple silicon and on the supported Intel/Catalina target. Verify actual
 Mach-O slices and deployment before runtime verification.
 
@@ -228,11 +203,11 @@ Mach-O slices and deployment before runtime verification.
 | Direct port and populated hub, including an unconfigured or busy PODxt | Both apps list the OS-enumerated PODxt. Inventory performs no interface claim. Access is reported separately. |
 | Neighbor disconnect or address change on the hub, with another client active | The selected PODxt stays selected if unchanged. The neighbor is never opened or reported as PODxt contention. |
 | Configured PODxt with Chrome running normally or a visible non-conflicting client on the PODxt | Non-seizing open and required interface claims succeed, with normal identity and zero configuration writes. No per-Mac Terminal step. |
-| Foreground recovery with Chrome running normally or a visible non-conflicting client on the PODxt | Fresh 0 allows one activation, then verified publication and normal reopen. |
+| Automatic recovery with Chrome running normally or a visible non-conflicting client on the PODxt | Fresh 0 allows one activation, then verified publication and normal reopen. |
 | Actual PODxt device-open refusal, interface-claim refusal, or verified binding | Report the exact phase and keep detection. Stop without seizing, detaching or attempting recovery on a known conflict. |
 | Cooperative lock, synthetic timeout and failed cleanup | No overlap between apps or interface handles. Timeout/refusal closes the attempt; cleanup failure stops reopening. |
 | Fresh 0, fresh 1, invalid or contradictory evidence, unsupported API | Only the fully verified fresh-0 case calls the host API, once. Refusal, partial publication and stale libusb cache cannot advance to a claim. |
-| Unplug/replug, address reuse, or sleep/wake with configuration retained or lost | Invalidate stale results and revalidate the exact attachment. Retained config uses direct connect; lost config offers the in-app action. No automatic configuration attempt. |
+| Unplug/replug, address reuse, or sleep/wake with configuration retained or lost | Invalidate stale results and revalidate the exact attachment. Retained configuration uses direct connect. A newly enumerated unconfigured attachment enters automatic recovery. |
 | PODxt 3.01 and Variax 3.10, differing reported firmware, or a silent guitar | Existing identity gates and version notices hold. A quiet relay never yields a connected guitar tab. |
 
 In fake coverage assert exact selection, call order, operation gate and

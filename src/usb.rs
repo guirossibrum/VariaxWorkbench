@@ -522,18 +522,31 @@ pub(crate) fn read_macos_identity(
     open_error: &mut Option<String>,
     cancel: &AtomicBool,
 ) -> Result<identity_stage::IdentityPair, identity_stage::IdentifyError> {
-    use line6_devices::transport::usb::macos_inventory;
+    use line6_devices::transport::usb::{macos, macos_inventory};
+    let check_cancel = || {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(line6_devices::family::variax::IDENTITY_CANCELLED.into());
+        }
+        Ok(())
+    };
 
     hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
         hardware_gates::run_if_unlocked(Gate::IdentityRequest, || {
             Ok(identity_on(
                 || {
                     macos_inventory::with_observed_attachment(rig, observed, |attachment| {
-                        UsbInterfaceLink::open_attachment_borrowed(
-                            USB,
-                            &attachment.path,
-                            attachment.address,
+                        macos::activate_for_identity(
                             rig,
+                            observed.registry_id,
+                            &attachment,
+                            check_cancel,
+                        )?;
+                        macos::open_ready_attachment(
+                            rig,
+                            USB,
+                            observed.registry_id,
+                            &attachment,
+                            check_cancel,
                         )
                     })
                     .map(|link| MacIdentity::new(link, UsbInterfaceLink::finish))

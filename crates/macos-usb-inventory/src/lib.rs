@@ -46,6 +46,8 @@ pub struct Record {
     pub registry_id: u64,
     pub location_id: Option<u32>,
     pub address: Option<u8>,
+    /// Absent registry property is distinct from an unsupported or malformed value.
+    pub configuration: Option<u8>,
     pub ports: Vec<u8>,
     pub interfaces: PublishedInterfaces,
 }
@@ -154,15 +156,16 @@ impl IoObject {
     }
 
     fn number(&self, key: &CStr) -> Option<i64> {
-        let property = self.property(key)?;
-        let mut result = 0;
-        const SINT64: isize = 4;
-        // Type check before using the number API, with a writable i64 result.
-        (unsafe {
-            CFGetTypeID(property.0) == CFNumberGetTypeID()
-                && CFNumberGetValue(property.0, SINT64, &mut result) != 0
+        self.property(key)?.number()
+    }
+
+    fn configuration(&self) -> Option<u8> {
+        self.property(c"kUSBCurrentConfiguration").map(|property| {
+            property
+                .number()
+                .and_then(|value| value.try_into().ok())
+                .unwrap_or(u8::MAX)
         })
-        .then_some(result)
     }
 
     fn port(&self) -> Option<u8> {
@@ -228,6 +231,20 @@ impl IoObject {
             });
         // A zero from IOIteratorNext can also mean the iterator became invalid.
         read_interfaces(numbers, || unsafe { IOIteratorIsValid(children.0) != 0 })
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl CfObject {
+    fn number(&self) -> Option<i64> {
+        let mut result = 0;
+        const SINT64: isize = 4;
+        // Type check before using the number API, with a writable i64 result.
+        (unsafe {
+            CFGetTypeID(self.0) == CFNumberGetTypeID()
+                && CFNumberGetValue(self.0, SINT64, &mut result) != 0
+        })
+        .then_some(result)
     }
 }
 
@@ -300,6 +317,7 @@ fn read_records(vendor: u16, product: u16) -> Result<Vec<Record>, String> {
                 .number(c"USB Address")
                 .and_then(|value| u8::try_from(value).ok())
                 .filter(|address| *address != 0),
+            configuration: device.configuration(),
             ports: device.port_chain().unwrap_or_default(),
             interfaces: device.published_interfaces(),
         })

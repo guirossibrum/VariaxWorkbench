@@ -431,8 +431,19 @@ impl<'rig> RealPort<'rig> {
                     return Err("The PODxt Live USB attachment changed. Start a new run.".into());
                 }
             }
-            let attachment = macos::ready_attachment(observed, &devices)?;
-            macos::verify_usb_route(&attachment)?;
+            let attachment = macos_inventory::connection_candidate(&devices, 0)
+                .map_err(|reason| macos::passive_readiness_message(Some(reason)))?;
+            use crate::hardware_gates::{Gate, run_if_unlocked};
+            run_if_unlocked(Gate::OsDiscovery, || {
+                run_if_unlocked(Gate::IdentityRequest, || {
+                    macos::activate_for_identity(
+                        &lock,
+                        observed.registry_id,
+                        &attachment,
+                        || Ok(()),
+                    )
+                })
+            })?;
             let _ = scope.matched.set(LockedAttachment {
                 lock,
                 attachment,

@@ -53,6 +53,27 @@ pub(super) fn verify_descriptor(
     let config = device
         .active_config_descriptor()
         .map_err(|error| format!("PODxt Live USB configuration descriptor: {error}"))?;
+    verify_midi_profile(&config, spec)
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn verify_indexed_profiles(
+    device: &rusb::Device<rusb::GlobalContext>,
+) -> Result<(), String> {
+    let descriptor = device
+        .device_descriptor()
+        .map_err(super::macos::open_error)?;
+    if descriptor.num_configurations() != 1 {
+        return Err("Expected one advertised PODxt Live USB configuration.".into());
+    }
+    let config = device
+        .config_descriptor(0)
+        .map_err(super::macos::open_error)?;
+    verify_midi_profile(&config, SPEC)?;
+    verify_midi_profile(&config, super::VARIAX_VIA_PODXT_LIVE)
+}
+
+fn verify_midi_profile(config: &rusb::ConfigDescriptor, spec: InterfaceSpec) -> Result<(), String> {
     if config.number() == 1
         && config
             .interfaces()

@@ -1583,6 +1583,206 @@ static IOReturn darwin_get_interface (usb_device_t darwin_device, uint8_t ifc, i
   return kIOReturnSuccess;
 }
 
+/* Workbench PODxt recovery. The caller holds the rig lease and has checked the
+ * indexed descriptors. Resolve the exact service again at each native boundary. */
+static io_service_t line6_podxt_service(struct libusb_device *dev, uint64_t id,
+                                      uint32_t location, uint8_t address) {
+  uint64_t cached_id = 0;
+  if (libusb_line6_darwin_registry_entry_id(dev, &cached_id) != LIBUSB_SUCCESS || cached_id != id)
+    return IO_OBJECT_NULL;
+
+  CFMutableDictionaryRef match = IORegistryEntryIDMatching(id);
+  if (!match)
+    return IO_OBJECT_NULL;
+  io_service_t service = IOServiceGetMatchingService(darwin_default_master_port, match);
+  if (!service)
+    return IO_OBJECT_NULL;
+
+  uint16_t vendor = 0, product = 0;
+  int64_t current_location = 0;
+  int32_t current_address = 0;
+  if (get_ioregistry_value_number(service, CFSTR("idVendor"), kCFNumberSInt16Type, &vendor) &&
+      get_ioregistry_value_number(service, CFSTR("idProduct"), kCFNumberSInt16Type, &product) &&
+      get_ioregistry_value_number(service, CFSTR("locationID"), kCFNumberSInt64Type, &current_location) &&
+      get_ioregistry_value_number(service, CFSTR("USB Address"), kCFNumberSInt32Type, &current_address) &&
+      current_location >= INT32_MIN && current_location <= UINT32_MAX &&
+      vendor == 0x0e41 && product == 0x4650 &&
+      location == (uint32_t)current_location && address == current_address)
+    return service;
+
+  IOObjectRelease(service);
+  return IO_OBJECT_NULL;
+}
+
+/* A visible user client is advisory. A driver or any other attached service
+ * makes activation unsafe. While activating, no interface may be published. */
+static IOReturn line6_only_user_clients(io_service_t service) {
+  io_iterator_t children = IO_OBJECT_NULL;
+  IOReturn result = IORegistryEntryGetChildIterator(service, kIOServicePlane, &children);
+  if (result != kIOReturnSuccess || !children)
+    return result != kIOReturnSuccess ? result : kIOReturnNotReady;
+
+  io_service_t child;
+  while ((child = IOIteratorNext(children))) {
+    bool client = IOObjectConformsTo(child, "IOUserClient");
+    IOObjectRelease(child);
+    if (!client) {
+      result = kIOReturnExclusiveAccess;
+      break;
+    }
+  }
+  if (!IOIteratorIsValid(children) && result == kIOReturnSuccess)
+    result = kIOReturnNotReady;
+  IOObjectRelease(children);
+  return result;
+}
+
+#if defined(kIOUSBDeviceInterfaceID650)
+static IOReturn line6_podxt_preflight(io_service_t service) {
+  CFTypeRef property = IORegistryEntryCreateCFProperty(service, CFSTR("kUSBCurrentConfiguration"),
+                                                      kCFAllocatorDefault, 0);
+  if (property) {
+    int32_t config = -1;
+    bool unconfigured = CFGetTypeID(property) == CFNumberGetTypeID() &&
+        CFNumberGetValue(property, kCFNumberSInt32Type, &config) && config == 0;
+    CFRelease(property);
+    if (!unconfigured)
+      return kIOReturnNotReady;
+  }
+  return line6_only_user_clients(service);
+}
+#endif
+
+int32_t API_EXPORTED libusb_line6_darwin_podxt_open_activation(struct libusb_device *dev,
+    uint64_t id, uint32_t location, uint8_t address, void **out) {
+  *out = NULL;
+#if defined(kIOUSBDeviceInterfaceID650)
+  io_service_t service = line6_podxt_service(dev, id, location, address);
+  if (!service)
+    return kIOReturnNoDevice;
+  IOReturn result = line6_podxt_preflight(service);
+  IOCFPlugInInterface **plugin = NULL;
+  SInt32 score = 0;
+  if (result == kIOReturnSuccess)
+    result = IOCreatePlugInInterfaceForService(service, kIOUSBDeviceUserClientTypeID,
+                                             kIOCFPlugInInterfaceID, &plugin, &score);
+  IOObjectRelease(service);
+  IOUSBDeviceInterface650 **device = NULL;
+  if (result == kIOReturnSuccess && plugin) {
+    HRESULT query = (*plugin)->QueryInterface(
+        plugin, CFUUIDGetUUIDBytes(kIOUSBDeviceInterfaceID650), (LPVOID)&device);
+    if (query != 0 || !device || !(*device)->SetConfigurationV2)
+      result = kIOReturnUnsupported;
+  } else if (result == kIOReturnSuccess) {
+    result = kIOReturnNotFound;
+  }
+  if (plugin)
+    (*plugin)->Release(plugin);
+  if (result == kIOReturnSuccess)
+    result = (*device)->USBDeviceOpen(device);
+  if (result == kIOReturnSuccess)
+    *out = device;
+  else if (device)
+    (*device)->Release(device);
+  return result;
+#else
+  UNUSED(dev); UNUSED(id); UNUSED(location); UNUSED(address);
+  return kIOReturnUnsupported;
+#endif
+}
+
+int32_t API_EXPORTED libusb_line6_darwin_podxt_get_configuration(void *handle, uint8_t *value) {
+#if defined(kIOUSBDeviceInterfaceID650)
+  IOUSBDeviceInterface650 **device = handle;
+  IOUSBDevRequestTO request = {
+    .bmRequestType = USBmakebmRequestType(kUSBIn, kUSBStandard, kUSBDevice),
+    .bRequest = LIBUSB_REQUEST_GET_CONFIGURATION,
+    .wLength = 1,
+    .pData = value,
+    .noDataTimeout = 1000,
+    .completionTimeout = 1000,
+  };
+  IOReturn result = (*device)->DeviceRequestTO(device, &request);
+  if (result == kIOReturnSuccess && request.wLenDone != 1)
+    return kIOReturnUnderrun;
+  return result;
+#else
+  UNUSED(handle); UNUSED(value);
+  return kIOReturnUnsupported;
+#endif
+}
+
+int32_t API_EXPORTED libusb_line6_darwin_podxt_activate(void *handle, struct libusb_device *dev,
+    uint64_t id, uint32_t location, uint8_t address, uint8_t *called) {
+  *called = 0;
+#if defined(kIOUSBDeviceInterfaceID650)
+  io_service_t service = line6_podxt_service(dev, id, location, address);
+  if (!service)
+    return kIOReturnNoDevice;
+  IOReturn result = line6_podxt_preflight(service);
+  IOObjectRelease(service);
+  if (result != kIOReturnSuccess)
+    return result;
+
+  IOUSBDeviceInterface650 **device = handle;
+  *called = 1;
+  return (*device)->SetConfigurationV2(device, 1, true, false);
+#else
+  UNUSED(handle); UNUSED(dev); UNUSED(id); UNUSED(location); UNUSED(address);
+  return kIOReturnUnsupported;
+#endif
+}
+
+int32_t API_EXPORTED libusb_line6_darwin_podxt_close_activation(void *handle) {
+#if defined(kIOUSBDeviceInterfaceID650)
+  IOUSBDeviceInterface650 **device = handle;
+  IOReturn result = (*device)->USBDeviceClose(device);
+  (*device)->Release(device);
+  return result;
+#else
+  UNUSED(handle);
+  return kIOReturnUnsupported;
+#endif
+}
+
+/* Refresh only the selected PODxt's active cache from host metadata, with
+ * no request on the bus. Require both interfaces in the native view too. */
+int32_t API_EXPORTED libusb_line6_darwin_podxt_refresh(struct libusb_device *dev,
+    uint64_t id, uint32_t location, uint8_t address) {
+  io_service_t service = line6_podxt_service(dev, id, location, address);
+  if (!service)
+    return kIOReturnNoDevice;
+
+  int32_t config = 0;
+  bool configured = get_ioregistry_value_number(service, CFSTR("kUSBCurrentConfiguration"),
+                                               kCFNumberSInt32Type, &config) && config == 1;
+  IOObjectRelease(service);
+  if (!configured)
+    return kIOReturnNotReady;
+
+  IOReturn result = kIOReturnNoDevice;
+  usbi_mutex_lock(&darwin_cached_devices_mutex);
+  struct darwin_cached_device *cached = DARWIN_CACHED_DEVICE(dev);
+  if (usbi_atomic_load(&dev->attached) && cached && cached->device && !cached->in_reenumerate &&
+      cached->dev_descriptor.bNumConfigurations == 1 && cached->first_config == 1) {
+    for (uint8_t number = 0; number < 2; number++) {
+      io_service_t interface = IO_OBJECT_NULL;
+      result = darwin_get_interface(cached->device, number, &interface);
+      if (result != kIOReturnSuccess)
+        break;
+      if (!interface) {
+        result = kIOReturnNotReady;
+        break;
+      }
+      IOObjectRelease(interface);
+    }
+    if (result == kIOReturnSuccess)
+      cached->active_config = 1;
+  }
+  usbi_mutex_unlock(&darwin_cached_devices_mutex);
+  return result;
+}
+
 static const struct libusb_interface_descriptor *get_interface_descriptor_by_number(struct libusb_device_handle *dev_handle, struct libusb_config_descriptor *conf_desc, int iface, uint8_t altsetting)
 {
   int i;
@@ -2060,7 +2260,7 @@ static io_service_t usb_find_interface_matching_location (const io_name_t class_
 
 static int darwin_kernel_driver_active(struct libusb_device_handle *dev_handle, uint8_t interface) {
   struct darwin_cached_device *dpriv = DARWIN_CACHED_DEVICE(dev_handle->dev);
-  io_service_t usb_interface, child = IO_OBJECT_NULL;
+  io_service_t usb_interface;
 
   /* locate the IO registry entry for this interface */
   usb_interface = usb_find_interface_matching_location (kIOUSBHostInterfaceClassName, interface, dpriv->location);
@@ -2072,16 +2272,11 @@ static int darwin_kernel_driver_active(struct libusb_device_handle *dev_handle, 
     }
   }
 
-  /* if the IO object has a child entry in the IO Registry it has a kernel driver attached */
-  (void) IORegistryEntryGetChildEntry (usb_interface, kIOServicePlane, &child);
-  IOObjectRelease (usb_interface);
-  if (IO_OBJECT_NULL != child) {
-    IOObjectRelease (child);
+  IOReturn status = line6_only_user_clients(usb_interface);
+  IOObjectRelease(usb_interface);
+  if (status == kIOReturnExclusiveAccess)
     return 1;
-  }
-
-  /* no driver */
-  return 0;
+  return darwin_to_libusb(status);
 }
 
 static void darwin_destroy_device(struct libusb_device *dev) {
