@@ -171,25 +171,45 @@ impl Workbench {
 
     pub(super) fn poll_connection_sync(&mut self, ctx: &egui::Context) {
         let allow_start = !self.has_prompt() && !self.permit_close;
-        // Linux starts the PODxt bank first so its initial foreground tone
-        // read cannot retire the companion during the guitar download.
-        // Keep the existing ordering for paired macOS startup.
-        let relays_syncing: BTreeSet<_> = self
-            .connection_inventory
-            .rows
-            .values()
-            .filter(|row| matches!(row.sync, Sync::Pending | Sync::Approved | Sync::Running(_)))
-            .filter_map(|row| row.current.as_ref())
-            .filter(|key| {
-                key.family_id == "podxt"
-                    && (linux_relay(key) || self.verified_connection_tab(key).is_some())
-            })
-            .chain(self.tabs.entries.iter().filter_map(|entry| {
-                let key = &entry.device.as_ref()?.device.key;
-                (key.family_id == "podxt" && linux_relay(key) && entry.editor.busy()).then_some(key)
-            }))
-            .cloned()
-            .collect();
+        // A linked guitar waits for its own PODxt, even if the guitar
+        // verifies first. Independent routes can download concurrently.
+        let pending_podxts: BTreeSet<_> =
+            self.connection_inventory
+                .rows
+                .values()
+                .filter_map(|row| {
+                    let key = row
+                        .current
+                        .as_ref()
+                        .filter(|key| key.family_id == "podxt")?;
+                    let pending = match row.sync {
+                        Sync::Running(_) => true,
+                        Sync::Pending | Sync::Approved => {
+                            self.verified_connection_tab(key).is_some()
+                                || self.connection_inventory.devices.get(key).is_some_and(
+                                    |device| {
+                                        matches!(
+                                            device.support,
+                                            DeviceSupport::IdentityPending
+                                                | DeviceSupport::PresenceUncertain
+                                                | DeviceSupport::Refreshing(_)
+                                        ) || device.podxt_identity_busy
+                                    },
+                                )
+                        }
+                        _ => false,
+                    };
+                    pending.then_some(key)
+                })
+                .chain(self.tabs.entries.iter().filter_map(|entry| {
+                    let device = entry.device.as_ref()?;
+                    (device.device.key.family_id == "podxt"
+                        && device.connection == Connection::Present
+                        && entry.editor.busy())
+                    .then_some(&device.device.key)
+                }))
+                .cloned()
+                .collect();
         let podxt_holders: BTreeMap<_, _> = self
             .connection_inventory
             .rows
@@ -201,33 +221,6 @@ impl Workbench {
                 } else {
                     None
                 }
-            })
-            .collect();
-        let paired_relay = self
-            .detection
-            .as_ref()
-            .and_then(super::super::detection::DetectionService::paired_relay);
-        let sweep_first: BTreeSet<_> = self
-            .connection_inventory
-            .rows
-            .values()
-            .filter(|row| {
-                row.startup
-                    && row.auto_variax
-                    && matches!(row.sync, Sync::Pending | Sync::Running(_))
-            })
-            .filter_map(|row| row.current.as_ref())
-            .filter(|key| self.verified_connection_tab(key).is_some())
-            .filter_map(DeviceKey::podxt_upstream)
-            .filter(|parent| {
-                !linux_relay(parent)
-                    && paired_relay == Some(&parent.attachment)
-                    && relays_syncing.contains(parent)
-                    && self
-                        .connection_inventory
-                        .rows
-                        .get(&row_key(parent))
-                        .is_some_and(|row| matches!(row.sync, Sync::Pending))
             })
             .collect();
         let log = self.session_log_panel.log();
@@ -328,24 +321,14 @@ impl Workbench {
             if !allow_start {
                 continue;
             }
-            let waiting_for = if sweep_first.contains(key) {
-                Some("the Variax library download")
-            } else if key.podxt_upstream().is_some_and(|parent| {
-                (linux_relay(&parent) || row.startup || row.auto_variax)
-                    && relays_syncing.contains(&parent)
-                    && !sweep_first.contains(&parent)
-            }) {
-                Some(PODXT_SYNC_RESOURCE)
-            } else {
-                None
-            };
-            if let Some(resource) = waiting_for {
-                if resource == PODXT_SYNC_RESOURCE && linux_relay(key) && row.podxt_wait.is_none() {
+            if let Some(parent) = key
+                .podxt_upstream()
+                .filter(|parent| pending_podxts.contains(parent))
+            {
+                if linux_relay(key) && row.podxt_wait.is_none() {
                     let trace = trace_root.child(endpoint(key.family_id));
                     let route = diagnostics::route(&key.attachment, endpoint(key.family_id));
-                    let holder = key
-                        .podxt_upstream()
-                        .and_then(|parent| podxt_holders.get(&parent));
+                    let holder = podxt_holders.get(&parent);
                     trace.route_use(
                         route,
                         RouteResource::LibraryDownload,
@@ -364,7 +347,7 @@ impl Workbench {
                     row.podxt_wait = Some(PodxtWait::Waiting(Instant::now()));
                 }
                 self.connections
-                    .waiting_for_resource(row.attachment, resource);
+                    .waiting_for_resource(row.attachment, PODXT_SYNC_RESOURCE);
                 ctx.request_repaint_after(std::time::Duration::from_millis(60));
                 continue;
             }

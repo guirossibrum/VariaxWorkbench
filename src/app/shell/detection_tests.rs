@@ -2536,6 +2536,95 @@ fn paired_startup_defers_the_variax_sweep_and_follow_until_pod_checked_release()
 }
 
 #[test]
+fn guitar_first_verification_waits_for_podxt_on_mac_and_linux_routes() {
+    use tabs::SyncUpdate::{Finished, Reading};
+
+    for (registry_id, startup) in [
+        (Some(30), true),
+        (Some(30), false),
+        (None, true),
+        (None, false),
+    ] {
+        let (ctx, mut app, source) = fixture();
+        app.startup_connection = startup;
+        source.0.borrow_mut().registry_id = registry_id;
+        source.usb(true, false);
+        app.poll_detection(&ctx);
+        let relay = app.detection.as_ref().unwrap().attachment_key("8-2.1");
+        source.guitar(relay);
+        app.next_detection = Instant::now();
+        app.poll_detection(&ctx);
+
+        let mut devices: Vec<_> = entries(&app)
+            .into_iter()
+            .map(|(_, _, tab)| tab.device.clone())
+            .collect();
+        assert_eq!(devices.len(), 2);
+        let pod_index = devices
+            .iter()
+            .position(|device| device.key.family_id == "podxt")
+            .unwrap();
+        let pod_verified = devices[pod_index].support.clone();
+        assert_eq!(pod_verified, DeviceSupport::Verified("3.01"));
+        devices[pod_index].support = DeviceSupport::IdentityPending;
+        let publish = |app: &mut Workbench, devices: Vec<_>| {
+            app.reconcile_connection_inventory(&devices);
+            app.tabs
+                .reconcile_devices(devices, registry::FAMILIES, &app.defaults)
+                .unwrap();
+        };
+
+        let pod = Rc::new(RefCell::new(FakeSync::default()));
+        let guitar = Rc::new(RefCell::new(FakeSync::default()));
+        for entry in &mut app.tabs.entries {
+            let (state, total) = match entry.family.info().id {
+                "podxt" => (&pod, 128),
+                "variax" => (&guitar, 60),
+                _ => unreachable!(),
+            };
+            entry.editor = Box::new(SyncEditor {
+                state: state.clone(),
+                total: total.try_into().unwrap(),
+                consent: false,
+            });
+        }
+        // Feed the scheduler the guitar's verified report while the PODxt
+        // report is still pending. Keep the fake detector between scans.
+        publish(&mut app, devices.clone());
+        app.next_detection = Instant::now() + Duration::from_secs(60);
+        app.tabs.active = None;
+        let waiting = frame(&ctx, &mut app, vec![]);
+        assert!(has_label(
+            &waiting.shapes,
+            "Waiting to sync · the PODxt Live connection"
+        ));
+        assert_eq!(pod.borrow().starts, 0);
+        assert_eq!(guitar.borrow().starts, 0);
+
+        devices[pod_index].support = pod_verified;
+        publish(&mut app, devices);
+        frame(&ctx, &mut app, vec![]);
+        assert_eq!(pod.borrow().starts, 1);
+        assert_eq!(guitar.borrow().starts, 0);
+
+        pod.borrow_mut().update = Some(Reading(128));
+        let reading = frame(&ctx, &mut app, vec![]);
+        assert!(has_label(&reading.shapes, "Model Sync 128 of 128"));
+        assert!(has_label(
+            &reading.shapes,
+            "Waiting to sync · the PODxt Live connection"
+        ));
+        assert_eq!(guitar.borrow().starts, 0);
+
+        pod.borrow_mut().update = Some(Finished(Ok(())));
+        frame(&ctx, &mut app, vec![]);
+        frame(&ctx, &mut app, vec![]);
+        assert_eq!(pod.borrow().starts, 1);
+        assert_eq!(guitar.borrow().starts, 1);
+    }
+}
+
+#[test]
 fn startup_sync_queues_the_guitar_until_checked_release_while_independent_work_continues() {
     use tabs::SyncUpdate::{Finished, Reading, WaitingForRig};
 
