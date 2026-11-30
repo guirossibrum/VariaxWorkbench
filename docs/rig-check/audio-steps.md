@@ -61,4 +61,4 @@ Step 8.1 (device and formats, no stream) is implemented (#264).
 1. Owner approval for audio streams, recorded in AGENTS.md.
 2. `AUDIO_STREAMS_APPROVED` and each `APPROVED_STEP_8_x` set to `true` by the
    owner's decision.
-3. An owner-run card like the other test cards, with the level warning.
+3. A hardware test card like the other test cards, with the level warning.

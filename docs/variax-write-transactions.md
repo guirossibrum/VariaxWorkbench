@@ -7,7 +7,7 @@ and [#25](https://github.com/guirossibrum/VariaxWorkbench/issues/25). The
 reference is Workbench 1.75 build 121 on the PODxt Live path. The Rust
 implementation is in [the Variax family](../crates/line6-devices/src/family/variax/write.rs).
 It accepts a caller-provided link and gate policy. The separate
-[Reso-5 owner test](reso5-test-card.md) uses only the full edit-buffer
+[Reso-5 test card](reso5-test-card.md) uses only the full edit-buffer
 transaction, with its own identity checks, backup verification and G6 policy.
 
 The [Reso-5 slot 50 ladder](reso5-store-test-card.md) uses the same G7
@@ -142,5 +142,5 @@ to record actual native chunk boundaries at the hardware-output call.
 Explicit wait events are recorded on a virtual clock. No USB, MIDI or
 audio interface opens. Linux USB endpoint framing and device-side timing,
 application, storage and recovery remain unverified. Real device
-confirmation belongs to the separate owner-run steps beginning with
+confirmation belongs to the separate hardware steps beginning with
 [#176](https://github.com/guirossibrum/VariaxWorkbench/issues/176).

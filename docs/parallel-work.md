@@ -13,11 +13,11 @@ directly.
 
 | Lane | Owns | Queue, in order |
 | --- | --- | --- |
-| **1. Shell and devices** | `src/app/` (shell, registry, detection), `src/tools/device_check/` and Device check code, `crates/line6-devices` session, gate, transport, identity and backup code, the device lock in `tools/reso5-test` and `tools/variax-probe` (lock only) | Done: #212–#214, #228, #201 work, #235, #233 (shell part), opener-borrow, #236, #199 (window/quit), #239 (driver return, merged 71aeffb; owner run pending). Next: owner runs (#201 notice probe, #239 card); #209 packaging when the owner calls the final phase |
+| **1. Shell and devices** | `src/app/` (shell, registry, detection), `src/tools/device_check/` and Device check code, `crates/line6-devices` session, gate, transport, identity and backup code, the device lock in `tools/reso5-test` and `tools/variax-probe` (lock only) | Done: #212–#214, #228, #201 work, #235, #233 (shell part), opener-borrow, #236, #199 (window/quit), #239 (driver return, merged 71aeffb; hardware verification pending). Next: hardware checks (#201 notice probe, #239 card); #209 packaging when the owner calls the final phase |
 | **2. Design and layout** | `docs/design/`, `src/shared/ui/` (theme and components), `assets/ui/` (committed art); after #213, the visuals of `src/app/shell/` | Done: #215, #216, #217, Variax components and tuning panel. Queue empty: new design work only on owner request |
-| **3. Variax editor** | `src/families/variax/` (editor and file) | Done: #192–#200, #203, #224, #237, #240, #241, #188. Now: #204 (live editing) → #205 (Write to device, Read unmodified, Copy/Paste, Sync, copied from Workbench 1.75), against lane 5's shared API (#245), each send path behind a closed switch until its owner test (AGENTS.md, 2026-11-25). Then #189–#191, #206, #230. |
-| **4. PODxt editor** | `src/families/podxt/`, `crates/line6-devices/src/family/podxt/` | Done offline: #210, #218, #219, #220, #221, #222, #223. Now: #242 (open on the POD's current tone, librarian beside the stage, device actions in context). Owner runs pending: #220 reads, #221 live edit, #222 stages a and b, each approved separately |
-| **5. Variax device tests** | `crates/line6-devices/src/family/variax/` (read and write messages), `tools/reso5-test/` except its device lock (lane 1) | Done: #225, #177, #229, #234, #238 (ladder 4a–4c, listen-list A–D). Now: #245 (shared Variax procedures for the editor and Rig Check) with a first owner test of difference messages (0x3B). Then Rig Check #252, #255, #257, #258; #178 later. |
+| **3. Variax editor** | `src/families/variax/` (editor and file) | Done: #192–#200, #203, #224, #237, #240, #241, #188. Now: #204 (live editing) → #205 (Write to device, Read unmodified, Copy/Paste, Sync, copied from Workbench 1.75), against lane 5's shared API (#245). Then #189–#191, #206, #230. |
+| **4. PODxt editor** | `src/families/podxt/`, `crates/line6-devices/src/family/podxt/` | Done offline: #210, #218, #219, #220, #221, #222, #223. Now: #242 (open on the POD's current tone, librarian beside the stage, device actions in context). Hardware coverage pending: #220 reads, #221 live edit, #222 stages a and b |
+| **5. Variax device tests** | `crates/line6-devices/src/family/variax/` (read and write messages), `tools/reso5-test/` except its device lock (lane 1) | Done: #225, #177, #229, #234, #238 (ladder 4a–4c, listen-list A–D). Now: #245 (shared Variax procedures for the editor and Rig Check) with a hardware test card for difference messages (0x3B). Then Rig Check #252, #255, #257, #258; #178 later. |
 | Research | `docs/firmware-*.md`, `research/`, `scripts/` (own files only) | Grok: #231 (handbook Custom comparator, scripts/research only). PODxt research agent: #232 remainder (bounded owner-check design for Variax control ownership and linked audition) |
 
 Cross-lane exception (owner, 2026-11-25, #241): lane 3 may make the minimal shell command routing for Open/Ctrl+O/Save/Save As to the active Variax editor (`src/app/shell/`, lane 1) and the `DocumentTab` title/marker fix (`src/shared/ui/`, lane 2), as separate small commits.
@@ -44,7 +44,7 @@ Component changes are requested from lane 2. Lane 2 never edits family editors.
   Gatekeeper records the merged revision, verification evidence, and any
   outstanding deliverables on the issue. Close it only after every
   applicable deliverable is complete and verified. Keep it open after a
-  partial merge or while owner testing, package acceptance, or later
+  partial merge or while hardware testing, package acceptance, or later
   feedback is pending. An issue left open for that acceptance does not
   reserve the lane once the assigned implementation has been reviewed,
   merged and verified. See [Free lanes](#free-lanes).
@@ -86,7 +86,7 @@ Component changes are requested from lane 2. Lane 2 never edits family editors.
 - For review changes, return to the same worktree named by the Gatekeeper,
   then repeat the delivery check and report.
 - Keep one active implementation assignment per lane. An issue left open for
-  owner acceptance is not that assignment once its implementation has been
+  acceptance is not that assignment once its implementation has been
   reviewed, merged and verified. Target 30–60 minutes of agent time per
   issue; after two review rounds, propose a split.
 
@@ -119,10 +119,10 @@ in the same coordination cycle.
   Gatekeeper handoff. If a step is blocked, record the concrete blocker and
   next action in the handoff and report them before ending the cycle.
 
-When the owner must decide, approve, review, or run something, pause that
+When the owner must decide, approve, or review something, pause that
 dependent action and continue unrelated authorized reviews. Use the current
 chat when the owner is available here and Owner Inbox when the owner is
-traveling. Track owner acceptance and runtime decisions on the issue.
+traveling. Track acceptance and runtime decisions on the issue.
 Keep GitHub open until its applicable acceptance criteria are verified.
 Keep one active Gatekeeper. When replacing the Gatekeeper, carry over pending
 work and open owner conversations, including any Owner Inbox threads. See the
@@ -133,7 +133,7 @@ work and open owner conversations, including any Owner Inbox threads. See the
 Check the lane when a delivery is reviewed. The lane is free, and its
 disposable worktree is removed, as soon as the assigned implementation has
 been reviewed, merged and verified on `origin/master`. Free the lane
-immediately. Track owner acceptance, package acceptance, and later feedback
+immediately. Track acceptance, package acceptance, and later feedback
 on the issue while the original lane takes another job. A Herdr idle or
 completion badge is a signal to verify the delivery. The badge alone does
 not free the lane or assign the next issue.
@@ -193,13 +193,13 @@ when they help. Put recommendations under Remaining work.
 ## Worktree cleanup after merge
 
 Aim for about five implementation worktrees, one per active lane. A temporary
-owner test or review can require an additional checkout. Review existing
+hardware test or review can require an additional checkout. Review existing
 checkouts against their GitHub issues and current assignments. For each, check
 whether the delivered commit is on verified `origin/master`. For a branch that
 has not merged, compare its unique changes and source conflicts with current
 work. Keep meaningful work for review. Retire a clean, superseded experiment
 only after confirming it has no remaining purpose and preserving its branch.
-An open issue awaiting feedback, package acceptance, or an owner test does
+An open issue awaiting feedback, package acceptance, or a hardware test does
 not by itself need an implementation checkout. Once the assigned
 implementation is on verified `origin/master`, remove that disposable
 worktree and free its lane immediately. Track pending acceptance on the
@@ -209,7 +209,7 @@ implementation still reserves its lane and worktree.
 Confirm the lane has left and no shell, build, watcher or other process is
 using the worktree or its build path. Review tracked, untracked, and ignored
 files. Keep a checkout whose implementation is incomplete or unmerged. Also
-keep active, genuinely unfinished and protected owner-test checkouts. Before
+keep active, genuinely unfinished and protected hardware-test checkouts. Before
 removing any other checkout, including the disposable worktree of a reviewed,
 merged and verified implementation, sort a dirty tree. Move required private
 evidence and owner-requested outputs to a stable, ignored directory under
@@ -231,8 +231,8 @@ worktree is gone from `git worktree list`.
 
 AGENTS.md governs hardware, gates and private data. In short: agents never run
 the device tools or open USB, MIDI or audio devices; tests use fake transports
-and injected sources and never read real `/proc` or `/sys`; the owner runs every
-hardware check. Vendor packages, binaries, decompiled code, firmware, captures
+and injected sources and never read real `/proc` or `/sys`. Community members with supported
+hardware can run the test cards under the existing disclaimer. Vendor packages, binaries, decompiled code, firmware, captures
 and user data stay local and ignored. The UI art exception in AGENTS.md applies
 to lane 2's `assets/ui/` only.
 
@@ -250,7 +250,7 @@ source locations in backtraces. Use `cargo build --profile debugging` or
 `cargo test --profile debugging` for a debugger that needs full symbols.
 Gatekeeper merge checks use `target/shared-builds/gatekeeper` with
 `CARGO_INCREMENTAL=0`. Lane builds may keep incremental compilation for
-repeated local work. Keep owner-run executables and required reports in an
+repeated local work. Keep hardware-test executables and required reports in an
 ignored release or evidence folder under `backups/`. Check for active Cargo
 jobs before clearing any cache.
 

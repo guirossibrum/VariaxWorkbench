@@ -1,7 +1,7 @@
 # Variax diff-listen audition (#245)
 
 **Not approved.** The live switch is closed. Difference sends have only been
-checked offline. Use the offline check until the owner approves the reviewed run.
+checked offline. Run the offline check before auditioning.
 
 ## Offline check
 
@@ -18,7 +18,7 @@ the starting and expected working images. The tool changes only output trim
 by −6 dB. It refuses if a word needed for the edit differs between the saved
 program and the host's render before the edit.
 
-## Owner procedure after approval
+## Audition procedure
 
 1. On a Variax 600 firmware 3.10 through a PODxt Live 3.01, close any other
    editor or Rig Check. Select the named preset by hand and leave its knobs

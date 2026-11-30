@@ -1,7 +1,6 @@
 # Linux paired Follow input and handoff
 
-**Gatekeeper review complete in `6bec9c1`. Direct owner authorization is pending.**
-Only the owner runs the hardware portion. This is the isolated
+This is the isolated
 [#275](https://github.com/guirossibrum/VariaxWorkbench/issues/275#issuecomment-7231520627)
 probe for the two existing Linux input routes.
 
@@ -25,7 +24,7 @@ cargo build --offline --locked --manifest-path tools/variax-probe/Cargo.toml \
   --bin passive-ingress-probe --target-dir target/passive-ingress-probe
 ```
 
-## Owner run after authorization
+## Hardware run
 
 Use the observed USB port and decimal address in place of the examples.
 

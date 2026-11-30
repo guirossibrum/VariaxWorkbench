@@ -1,4 +1,4 @@
-# Owner test card — Phase 2, Stage 1: USB recognition (G1)
+# Test card — Phase 2, Stage 1: USB recognition (G1)
 
 > The mode selector below describes the historical builds in this record.
 > Current [Device check](../device-check.md) opens directly on **This computer**.

@@ -1,6 +1,6 @@
 # Automatic identity first-run card
 
-Owner-run check for Step 3c ([#213] and [#201]). The offline suite checks the
+Hardware check for Step 3c ([#213] and [#201]). The offline suite checks the
 control flow with fakes. This card records what happens on the physical rig.
 
 ## Setup
@@ -9,7 +9,7 @@ control flow with fakes. This card records what happens on the physical rig.
   3.10. Start with the guitar disconnected from the PODxt.
 - From the review worktree, record `git rev-parse HEAD` and build the app with
   `cargo build --offline --locked --bin variax-workbench-gui`. Close other
-  editors, old app builds and older copies of the owner tools before starting.
+  editors, old app builds and older copies of the diagnostic tools before starting.
 - This run covers identity only. Leave Device check live actions, Test
   recording, and the store and edit procedures out of this run.
 
@@ -82,7 +82,7 @@ The Variax tab should appear only after the queued check runs and verifies
 the guitar. When the command exits, the label returns to ordinary checking
 while the app runs identity. An OS preflight delay or an operation inside the
 same app uses ordinary checking. This uses an idle lock
-holder. The owner probes can be exercised separately under their own
+holder. The diagnostic probes can be exercised separately under their own
 approved procedures and confirmations using binaries rebuilt at the review
 commit.
 

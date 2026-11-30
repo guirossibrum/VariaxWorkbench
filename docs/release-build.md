@@ -1,6 +1,6 @@
 # Build Workbench and Rig Check
 
-For routine owner testing, use the [local three-platform build](#owner-comparison-across-operating-systems).
+For routine hardware testing, use the [local three-platform build](#owner-comparison-across-operating-systems).
 GitHub Actions dispatch requires explicit owner authorization.
 
 The Linux package includes the `variax-workbench` CLI next to the GUI and
@@ -132,7 +132,7 @@ still use the current DMG retry command.
 The Linux host needs Rust 1.99.1, cached locked Cargo dependencies, OpenSSH
 and `flock`. The Mac needs working SSH access and Xcode command-line tools.
 The private build uses the established temporary Mac toolchain and DMG
-build dependencies. The command prepares packages for a separate owner run.
+build dependencies. The command prepares packages for hardware testing.
 
 
 ## Packaged device routes
@@ -235,7 +235,7 @@ under its `variax-workbench` subdirectory. Rig Check uses
 `variax-workbench/rig-check`. Use the desktop file chooser to grant access
 to external files and backup destinations as needed.
 
-### Sandbox access and owner test
+### Sandbox access and hardware testing
 
 `--device=usb` exposes the USB bus nodes to direct libusb calls. Host udev
 permissions still apply. Flatpak 1.16 supports this narrower grant.
@@ -250,10 +250,10 @@ the device file descriptor. The vendored libusb backend uses usbfs ioctls on
 that descriptor for kernel driver detach and reattach. Initial libusb discovery also needs visibility into the sandbox's USB and sysfs
 views. The route relies on the host driver, node permissions, and kernel and
 sandbox ioctl behavior.
-The owner rig test must confirm claim and checked release with
+The hardware test must confirm claim and checked release with
 `snd-usb-variax` bound on the host.
 
 The Linux PODxt ALSA raw-MIDI path also needs `/dev/snd`. The USB grant covers
 the direct USB route. Raw MIDI requires the wider `--device=all` override
-for a separately approved owner test, or the native Linux package. Host
-inventory and other sandboxed routes still require owner verification.
+for a separate hardware test, or the native Linux package. Host
+inventory and other sandboxed routes remain untested on hardware.

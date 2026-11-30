@@ -1,4 +1,4 @@
-# PODxt Live owner test card for #220
+# PODxt Live test card for #220
 
 Use the Linux USB-enabled Workbench build and the supported PODxt Live on
 firmware 3.01. Close other PODxt tools. On the PODxt, note the playing
@@ -38,7 +38,7 @@ and any changes observed on the unit.
 
 ## #397 initial and manual Refresh
 
-Use the USB-enabled owner build, PODxt Live 3.01 and the linked Variax.
+Use the USB-enabled build, PODxt Live 3.01 and the linked Variax.
 Record the build, commit, firmware and redacted session log. Use TRACE to
 check the request sequence. Keep the hardware on the chosen channel during
 each refresh so the responses describe one playing tone.
@@ -84,10 +84,10 @@ checks still govern retries and ambiguous replies.
 ## #390 physical PODxt notifications
 
 Use the verified PODxt Live 3.01 attachment with the tone bank downloaded
-and the app in Live mode. Use an owner build containing #438, which enables
-GUI notification reads. Keep the separate automatic draft replay switch
-closed. The owner runs this card. Save checks require a verified
-backup, an approved restore procedure and permission for the named test slots.
+and the app in Live mode. Use a build containing #438, which enables
+GUI notification reads. The notification test can run with automatic draft
+replay disabled. Save checks require a verified backup, a restore
+procedure and the selected test slots.
 
 1. Select two saved channels rapidly on the PODxt. Check that the sidebar
    and playing tone follow the hardware. The app should send neither a
@@ -108,7 +108,7 @@ backup, an approved restore procedure and permission for the named test slots.
    settings after the dump. Change a model that redraws dependent controls
    and check one current-buffer request. A Cab change updates the controls
    from incoming values without a read.
-4. With the applicable store approval, save to an approved tone and FX
+4. With store available, save to the selected test tone and FX
    test slot from the PODxt. Check the single addressed read after 2.5
    seconds, the refreshed slot and the cleared unsynchronized state.
    A tone save selects the saved destination. An FX setup save leaves

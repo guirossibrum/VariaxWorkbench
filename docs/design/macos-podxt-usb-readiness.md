@@ -127,7 +127,7 @@ runtime cause of either symptom remains unknown.
 ## Decision for Owner Inbox
 
 If fresh configuration evidence is required, request approval for one
-owner-run diagnostic on a still-reproducible failure. Record whether the rig
+hardware diagnostic on a still-reproducible failure. Record whether the rig
 is direct or on a populated hub and correlate registry generation, route,
 address, published interfaces and cached descriptor result on the same
 attachment. A fresh GET_CONFIGURATION would require its own explicit

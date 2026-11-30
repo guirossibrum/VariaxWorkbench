@@ -82,5 +82,5 @@ temporary verification loss to recover automatically while preserving the
 open editor, library and Follow intent. Supported detach evidence and unsafe
 cleanup retain separate handling. Verify a fresh download in a new process
 and RAM reuse after a verified reconnect within that process. The packaged
-Linux and macOS checks remain owner-run. Correlate the state and retry
+Linux and macOS hardware checks are pending. Correlate the state and retry
 evidence through [#320](https://github.com/guirossibrum/VariaxWorkbench/issues/320).

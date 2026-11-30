@@ -4,9 +4,8 @@ Issues [#134](https://github.com/guirossibrum/VariaxWorkbench/issues/134),
 [#137](https://github.com/guirossibrum/VariaxWorkbench/issues/137) and
 [#157](https://github.com/guirossibrum/VariaxWorkbench/issues/157); parent
 [#113](https://github.com/guirossibrum/VariaxWorkbench/issues/113).
-**G1 is authorized by the owner's direct permission (2026-11-22) and is open in this build.**
-**G2 is authorized for any user of the same supported rig** as one Variax 600
-identity request through the PODxt Live, recorded in [the G2 ledger](hardware-gates/g2.md).
+G1 covers Linux discovery. G2 sends one Variax 600 identity request through
+the PODxt Live, as recorded in [the G2 ledger](hardware-gates/g2.md).
 Device-check step 3 reads the Variax current settings and the PODxt Live
 current tone. Step 4 is unavailable in Device check. Device check on This computer also offers a
 Variax library backup and a PODxt Live library backup. The Variax backup
@@ -68,7 +67,7 @@ VARIAX_BACKUP_REFERENCE="$oracle_dir/transcript.txt" \
 ```
 
 Here `jdk` is the local JDK directory and `original` is the directory of
-extracted original classes. The [owner test card](variax-backup-test-card.md)
+extracted original classes. The [test card](variax-backup-test-card.md)
 covers the physical rig.
 
 ## Stages

@@ -29,7 +29,7 @@ separate tests cover rejection of stale guitar work and failures in either
 checked finalizer.
 
 The production path is Linux-specific. Native paired operation remains open
-for owner verification, including actual VDI delivery, firmware response
+for hardware verification, including actual VDI delivery, firmware response
 ordering, checked release and driver return. macOS adapter and owner
 acceptance are tracked separately under #322. The Windows device route is
 tracked under #262.
@@ -128,13 +128,13 @@ its ALSA link while claiming the guitar interface, but its Linux opens select
 a card alias and a matching VID/PID independently and its ALSA link is cached
 without checked finalization. The #201 notice probe also polls both input
 sources under one lock and checks Variax release. It uses the read/write ALSA
-link and its owner card records the combined native run as pending. Those
+link and its test card records the combined native run as pending. Those
 paths establish useful precedent for polling and separate endpoint
 ownership. The exact editor pair and checked two-input handoff still need
 evidence. [Linux driver split](linux-transport.md#usb-matching) ·
 [Rig Check transport audit](rig-check/linux-macos-audit.md#selection-transfer-retry-and-release) ·
 [Probe ownership and pump](../tools/variax-probe/src/notice_probe.rs#L135) ·
-[#201 owner card](variax-notice-owner-test-card.md)
+[#201 test card](variax-notice-owner-test-card.md)
 
 ## Offline evidence and implementation boundary
 
@@ -165,7 +165,7 @@ one fails, and report that outcome before releasing the lease. Establish
 the failure behavior beyond the current concurrent in-process handoff
 before claiming that every foreground caller is covered.
 
-## Smallest owner-run prerequisite
+## Bounded native test
 
 Review one bounded read-only probe on the verified Linux PODxt Live 3.01
 and Variax 600 3.10. Use the #201 pump as a reference and bind the actual
@@ -180,8 +180,8 @@ return before a foreground lock-only waiter reports acquisition. A failed
 or missing cleanup result leaves this prerequisite open. Keep raw captures
 local and report only event and cleanup summaries.
 
-The isolated `passive-ingress-probe` implements the bounded owner
+The isolated `passive-ingress-probe` implements the bounded test
 procedure with the existing routes and the shared #201 poll step. See the
-[owner test card](linux-passive-ingress-owner-test-card.md). Native
-acceptance remains pending Gatekeeper review and direct owner authorization.
+[test card](linux-passive-ingress-owner-test-card.md). Native
+verification is pending.
 Production listeners retain their existing transport ownership.

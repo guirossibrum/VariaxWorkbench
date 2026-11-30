@@ -256,7 +256,7 @@ after that attachment disappears or changes.
 | --- | --- |
 | OS USB presence | Use `device_probe::OsMetadataSource` and its G1 `LinuxSysfs` reader for cached Linux metadata. No app-originated traffic. The shell uses the USB list, and the identity adapter rechecks the existing Device check prerequisites. An unreadable snapshot leaves prior presence uncertain. A successful snapshot with a missing path is removal. Keep an adapter seam for other platforms. |
 | Automatic identity | Run for PODxt Live and Variax 600 on startup or an eligible attachment event. Require a fresh G1 match for the supported PODxt Live rig, including the existing unique bridge and correct interface bindings for the Variax exchange. Cached USB presence can open the PODxt tab with identity pending or unavailable. A validated identity enables the corresponding live capabilities. Confirming the bridged guitar requires its own validated reply. Feature or OS refusal yields an unavailable status and offline work continues. |
-| Manual detection | **Detect devices** opens a default-No confirmation showing “Tested on Linux: PODxt Live 3.01 and Variax 600 3.10.” It names the scan and asks before any requests can be sent. Confirming gives the other registered families a fresh OS snapshot. HD500X matches cached `0e41:4159` only. It receives zero traffic and its firmware stays unknown. Future family requests require their own approved procedure and gate as well as this consent. Cancel adds no devices and sends nothing. |
+| Manual detection | **Detect devices** opens a default-No confirmation showing “Tested on Linux: PODxt Live 3.01 and Variax 600 3.10.” It names the scan and asks before any requests can be sent. Confirming gives the other registered families a fresh OS snapshot. HD500X matches cached `0e41:4159` only. It receives zero traffic and its firmware stays unknown. Future family requests use their own procedure and gate as well as this consent. Cancel adds no devices and sends nothing. |
 | Simulated sources | Inject a scripted USB snapshot stream, identity outcomes, and an operation owner into the same service. Headless GUI fixtures construct the shell with these sources. Existing G1 tests continue using fake metadata trees. |
 
 The runtime may retain raw USB metadata for presence monitoring. Manual-only
@@ -293,7 +293,7 @@ Step 3c replaces the provisional Variax device tab. The PODxt tab shows
 **Guitar: checking…** while identity is pending and **Guitar: no guitar
 answered** after a silent exchange. Only a valid Variax 600 identity with
 successful interface cleanup admits a connected Variax tab. The
-[first-run owner test card](automatic-identity-owner-test-card.md) tracks
+[identity test card](automatic-identity-owner-test-card.md) tracks
 physical verification for #213 and #201.
 
 - PODxt Live uses an identity-only session on its own ALSA raw MIDI port,
@@ -365,8 +365,8 @@ code-derived `03 11` and `7F 03` notices on the verified PODxt Live's raw
 MIDI input while the rig is idle. A changed notice queues the same bounded
 identity check. An identity result still determines guitar availability.
 The passive listener holds the rig lock only while it has the input open
-and yields to active work. Real delivery of these notices still needs an
-owner run. Identity from Variax 300/600 firmware below 3.07 produces an
+and yields to active work. Real delivery of these notices remains unverified.
+Identity from Variax 300/600 firmware below 3.07 produces an
 informational warning on the PODxt tab and stays outside live admission.
 
 ## Delivery and verification

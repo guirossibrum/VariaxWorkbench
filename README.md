@@ -51,13 +51,13 @@ Earlier captures from floating windows using test presets with device discovery 
   explicit consent. On Linux, reload saved Variax models and bank names
   independently into a new library copy. Use `podxt device-locker` in a session to stage, preview and queue
   saved PODxt slots. PODxt stores and Locker Sync, Variax session live editing,
-  and Variax Write and Sync share the desktop's switches and await owner tests.
+  and Variax Write and Sync share the desktop's switches. Hardware verification is pending.
   [Device reads](docs/cli-coverage.md#device-reads) ·
   [Live edits](docs/cli-coverage.md#live-edits) ·
   [Device stores and Variax library actions](docs/cli-coverage.md#stores) ·
   [Follow and tuner](docs/cli-coverage.md#follow-and-tuner).
   See the [Variax recall commands](docs/cli-coverage.md#recall) for their
-  current prerequisites and owner-test status.
+  current prerequisites and hardware test status.
 
 - **Variax editor.** Edit models, pickups, wiring, and tuning. The Tone Locker
   browses local files, opens multiple bundle and collection windows, and moves
@@ -94,7 +94,7 @@ Earlier captures from floating windows using test presets with device discovery 
   automatically. A verified paired relay can find a guitar connected later,
   download its library, and reuse that library after a verified return in the
   same session. The guitar temporarily switches presets during its first
-  download. The paired macOS workflow awaits owner-run verification. Open a
+  download. The paired macOS workflow is untested on hardware. Open a
   completed device’s editor while the other download continues in the movable
   connection window.
   Home lists verified devices with actions to open or reopen their editors.
@@ -121,12 +121,11 @@ Earlier captures from floating windows using test presets with device discovery 
   The desktop and CLI can read Variax working-buffer settings through the
   PODxt Live USB route on Linux and macOS.
   The desktop can audition working-buffer edits on supported connections and
-  select saved Variax presets. These editor paths await their first owner rig
-  run. [Verification status](docs/status.md)
+  select saved Variax presets. These editor paths are untested on hardware. [Verification status](docs/status.md)
 - **Saving to the guitar.** Variax preset stores have been tested on hardware
   with an owner-run tool: a rename, a restore, a factory preset, and a preset
   edited in this app (with alternate tuning), each read back byte for byte.
-  Saving from the editor itself is not available yet.
+  Editor store workflows are untested on hardware.
 - **Recording.** Try the recorder with synthetic audio or a WAV file and save
   a take from the desktop or CLI. This workflow is offline only.
   [Recording CLI](docs/cli-coverage.md#recording).
@@ -159,10 +158,9 @@ Tests and backups cannot guarantee safe operation or recovery. The project
 promises no recovery service or continued maintenance. To the extent allowed
 by law, the authors and contributors disclaim liability.
 
-Keep equipment unplugged during development and testing. Live access, including
-identification and read-only operations, requires explicit authorization for
-that procedure. Hardware controls are set at build time. Passing tests and
-project issues do not grant permission for a live run.
+Community members with supported equipment can run the
+[test cards](docs/hardware-gates.md) and report their results. Development and
+automated tests use offline fixtures. Hardware access is disabled for agents.
 [Hardware rules](AGENTS.md#hardware-boundary--user-requirement)
 
 ## Build and run

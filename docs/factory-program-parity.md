@@ -296,7 +296,6 @@ After reviewing these measurements, the owner decided:
    - Reverb changes are one count, with a tank margin of 45.7 %.
    - The clearance holds only if a same-day backup shows identical settings and
      the generated program equals the Mac reference byte for byte.
-   - The owner's explicit go for stage 1 is still required separately.
 5. **Slot 52 is excluded** from this decision. Besides the 5.80 dB peak at tone
    point 7 near Nyquist (−51.73 vs −45.93 dB), the secondary pickup bandpass at
    tone point 4 is **2.113 dB lower at 18,730.52 Hz**: Rust/Mac 0.57172

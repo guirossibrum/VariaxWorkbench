@@ -1,12 +1,12 @@
 # PODxt Live connection test batch
 
-The owner runs this [#201](https://github.com/guirossibrum/VariaxWorkbench/issues/201)
-test on their own rig. The script timestamps connection changes and can
+Use this [#201](https://github.com/guirossibrum/VariaxWorkbench/issues/201)
+test on your rig. The script timestamps connection changes and can
 record USB traffic through an existing TShark USB capture interface. It does
 not open MIDI ports or send device commands. The OS drivers and any editor
 you open can send their usual commands. Original Workbench 1.75 can resend
 its current model on reconnect. Run the original-editor scenario only under
-the approved owner procedure.
+the original-editor procedure below.
 
 Use Python 3.9 or later. On macOS, run from the repository in Terminal:
 
@@ -42,7 +42,7 @@ and observations. The script changes no drivers or OS security settings.
 
 Each packet capture defaults to 120 seconds. Use `--seconds 180` to allow
 more time. Start the capture before attaching or powering up the PODxt
-if the approved test calls for recording its startup. In the original
+if the test calls for recording its startup. In the original
 editor batch, wait for the script to tell you when to open the editor.
 Use the same cable and timing for both batches.
 

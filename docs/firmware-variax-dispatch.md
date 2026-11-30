@@ -89,8 +89,7 @@ its cause remains unknown.
 | A session command is interrupted after its argument, or cleanup fails. | `P:0x144E0` changes the flag before `P:0x14565` reads the trailing byte. Session state may persist, affecting outgoing MIDI reports. | The Rust session wrapper attempts session off even when the body or initial send fails and reports an off-send failure after a successful initial send. |
 
 `0x2A` and `0x3C` identify no direct persistent write. The store path below
-is the first flash trace in this series. A wider `0x3C` probe needs the
-owner's separate procedure approval.
+is the first flash trace in this series. A wider `0x3C` read has its own [test card](reso5-full-read-test-card.md).
 
 ## Preset-buffer read limits (`0x3C`)
 
@@ -169,7 +168,7 @@ source.
 
 ## Full-buffer 0x3C read
 
-This section is the firmware side of an in-bounds `0x3C` that starts at word 0 and counts up to 1,092, sent after a preset has been selected. It is the same handler as the two metadata reads. It does not add a host sender. A run on the guitar stays with the device-test lane and needs owner approval. Opcode `0x44` is a different command.
+This section is the firmware side of an in-bounds `0x3C` that starts at word 0 and counts up to 1,092, sent after a preset has been selected. It is the same handler as the two metadata reads. It does not add a host sender. The [hardware test card](reso5-full-read-test-card.md) covers the chunked read. Opcode `0x44` is a different command.
 
 ### What the load leaves in the buffer
 

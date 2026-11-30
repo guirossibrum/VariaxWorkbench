@@ -1,4 +1,4 @@
-# Variax library backup owner test
+# Variax library backup test
 
 [#207](https://github.com/guirossibrum/VariaxWorkbench/issues/207) · Variax 600
 through PODxt Live · Device check G5
@@ -25,8 +25,7 @@ through PODxt Live · Device check G5
 
 ## Full program backup (#236)
 
-The first library-wide run is pending owner and reviewer confirmation. The
-single-slot #234 run verified the 35-chunk read on this rig. Only the owner
+The first library-wide run is unverified. The single-slot #234 run verified the 35-chunk read on this rig. The tester
 runs this card. Keep both existing settings backups and any XP-era copies.
 
 1. Use the PODxt Live 3.01 and Variax 600 3.10. Wait for the Variax tab to

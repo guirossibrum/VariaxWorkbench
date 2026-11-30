@@ -1,6 +1,6 @@
 # Variax Custom 1 position 1 edit and restore (#178)
 
-**Offline preparation approved. Live run not approved.** Owner Inbox
+**Offline preparation complete. Untested on hardware.** Owner Inbox
 `variax-custom-restore-178` revision 1 selected captured-DSP recovery for
 offline preparation. The proposed target is **Custom 1, selector position 1
 (bridge end)**, `Preset::new(0, 0)`, MIDI program **4**, flash index **4**.
@@ -34,7 +34,7 @@ is shared by flash **0–19**. Custom 2 is outside this card.
   An unknown or interrupted store in flash 0–19 after the last confirmed
   group store blocks this card until the spare is known blank. If relying
   on a clean incident history and the last confirmed store, state that
-  inference and have the owner review it explicitly.
+  inference and record it for review.
 
 ## Recovery and comparison data
 
@@ -52,7 +52,7 @@ is shared by flash **0–19**. Custom 2 is outside this card.
    or ambiguous identity. Keep the original tree immutable and retain a
    separate verified non-overwriting copy. An ordinary settings backup,
    a handbook assignment, and a firmware archive cannot provide the
-   owner's exact restore image. The historical #236 capture is file evidence
+   exact restore image. The historical #236 capture is file evidence
    only. For example, its slot 50 predates the final #177 store.
 3. Pin the target recovery file `programs/04-Custom_1-1.bin` to the fresh
    manifest. Its packed metadata (words 851–914) must agree with both
@@ -87,9 +87,9 @@ is shared by flash **0–19**. Custom 2 is outside this card.
    no independently verified baseline and byte-level change provenance
    is a blocker.
 
-## Proposed owner sequence after separate approval
+## Hardware test procedure
 
-Obtain separate owner approval for the edit and the exact-image restore
+Use separate confirmations for the edit and exact-image restore
 before starting any write. Each store also has its own typed confirmation.
 The displayed phrase, mode, target, settings diff and expected hashes must
 agree with the reviewed plan. Each
@@ -111,7 +111,7 @@ A generic backup-folder comparison covers stored `.syx` entries and does not
 prove full-program or bank-name equality. Compare each validated program and
 bank-name reply explicitly. Original/current metadata outside the slot pairs
 is provenance, not a stored entry. Record only reviewable summaries in #22
-and the status ledger after an owner run.
+and the status ledger after a hardware test.
 
 ## Refuse, stop and report
 
@@ -128,7 +128,7 @@ and the status ledger after an owner run.
 - If `0x71` is silent, keep the rig powered and untouched for two more
   minutes after the 15-second wait. End the workflow after the shared
   transaction cleanup, with no further preset changes, reads or writes
-  from the store path. Never resend. Then the owner checks whether the
+  from the store path. Never resend. Then check whether the
   guitar responds, takes a read-only Device check backup if it does, and
   reports. A responsive guitar or a readable target does not establish
   that the spare is clear. **Do not store any slot in flash 0–19 until
@@ -152,7 +152,7 @@ and the status ledger after an owner run.
   rendered model. A second editor Write using the original backup would
   refuse the intentionally edited target. Rig Check 5.3 uses a rendered
   trim change and then the captured image; that general catalogue step is
-  outside this one-slot approval. [The #238 owner route](variax-any-selection-test-card.md)
+  outside this one-slot procedure. [The #238 owner route](variax-any-selection-test-card.md)
   models the two expected target states and exact restore rule. Its
   historical input assumptions and closed approval switches remain.
   There is no approved end-to-end Custom runner in this checkpoint.
@@ -187,7 +187,7 @@ baseline as a synthetic capture. Changing only trim lowers the DSP
 gain and changes only words 555, 872, 873 and 1,091. It compares all 192
 settings bytes against the exact trim substitution and verifies that
 restamping preserves the baseline. Neither synthetic test supplies the
-provenance or gain coefficient for the owner's current slot.
+provenance or gain coefficient for the current slot.
 
 | Phase | Required result |
 | --- | --- |
@@ -198,5 +198,5 @@ provenance or gain coefficient for the owner's current slot.
 
 A rehearsal verifies the workflow on fake links. A fresh full-program
 backup, verified one-setting edit for that capture, resolved spare 60
-state, Gatekeeper review, and separate owner approvals and confirmations
+state and separate confirmations
 remain pending for the real test.

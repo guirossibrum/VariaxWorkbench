@@ -1,9 +1,7 @@
-# PODxt Live Tone Locker and Sync owner test card
+# PODxt Live Tone Locker and Sync test card
 
-**Not approved.** Sync, setup stores and channel switching each await a
-separate owner decision. The #222 whole-tone and store test stages remain
-unapproved. Approving the #222 tone store alone leaves the separate setup
-and Sync locks closed. This card is a proposed procedure for a later owner run.
+Use a build that supports the operation under test. Sync, setup stores,
+channel switching and the two #222 stages have separate procedures.
 
 ## Offline rehearsal
 
@@ -19,7 +17,7 @@ and Sync locks closed. This card is a proposed procedure for a later owner run.
    does not reproduce Java's generated timestamps. Use the verified raw
    Device Check backup for store authorization and byte comparisons.
 
-## First owner Sync run after approval
+## Sync test
 
 1. Close other software using the rig. Wait for automatic PODxt Live 3.01
    identity. Keep the Variax link off for the store trials. Make two
@@ -40,11 +38,11 @@ and Sync locks closed. This card is a proposed procedure for a later owner run.
    the exact prompt, for example **STORE PODXT AMP 1** or **STORE PODXT FX
    1**. Wait for acknowledgement, then verify the slot bytes with a separate
    complete Device Check backup and compare it with the baseline.
-5. On a separately approved Sync trial, stage edits on the approved slots
+5. On a separate Sync trial, stage edits on the selected test slots
    and choose the verified library backup. Use **Sync** to include only the
    intended slots, choose **Write selected to PODxt Live**, then confirm the
    block once. Check that the acknowledged slots leave staging. On separate
-   approved trials, verify a PC when the current patch is synchronized and
+   trials, verify a PC when the current patch is synchronized and
    the edit-buffer send when the current patch stays staged. Run a separate
    complete Device Check backup and compare all 299 slots against
    the baseline, including unchanged slots and writable setup entries.
@@ -55,8 +53,7 @@ and Sync locks closed. This card is a proposed procedure for a later owner run.
 
 The channel-change review shows the linked model in the destination and
 warns about a different recall. Owner evidence covers standalone recall
-with USB disconnected. The Tone Locker's channel control stays at review
-only until an editor channel-switch gate is available and approved.
+with USB disconnected. Use a build with channel switching enabled to test the switch itself.
 
 ## Compatibility check
 

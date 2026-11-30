@@ -1,20 +1,18 @@
 # PODxt Live Variax control ownership and linked audition
 
-**Not approved.** This is a design for a later owner check. It authorizes no
-live run, no new message, and no tool. #232 stays open for its own items.
+This hardware test design covers the existing messages. #232 tracks the remaining evidence.
 Nothing in this note is sent to the rig.
 
 The check records who holds Variax control, and whether a linked model
 auditions, on the owner's PODxt Live 3.01 and Variax 600 3.10. Every host
-message it names was already approved and already observed. A later run, if
-the owner approves one, repeats those occasions and fills in the EDIT-page
+message it names was already approved and already observed. A later run repeats those occasions and fills in the EDIT-page
 note or the dump that an earlier run left unrecorded.
 
 Host bytes and the #227 observations are in
 [the relay notes](podxt-variax-relay.md). Mismatch 6 in
 [the capabilities audit](variax-300-600-capabilities.md) keeps standalone F-
 recall separate from the USB release and the wrapped edit. The
-[owner card](owner-tests/variax-capabilities.md) already asks for the last
+[test card](owner-tests/variax-capabilities.md) already asks for the last
 Edit page, the USB state, the stored linked choice, and the guitar readback
 as separate records.
 
@@ -215,9 +213,8 @@ request a new stored-slot dump.
 
 ## Recording occasions
 
-**Not approved.** The three occasions stay separate. Each one starts from
-the baseline above and stops when the baseline does not match. The owner
-runs a live pass only after approving that pass.
+Run the three occasions separately. Each starts from the baseline above
+and stops if it does not match.
 
 ### Occasion A — `03 23 01`
 

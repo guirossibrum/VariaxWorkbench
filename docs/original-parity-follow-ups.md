@@ -5,7 +5,7 @@ issue body. **Existing issues** contains draft additions for the owner to
 use on canonical issues. The [audit](original-parity-audit.md) defines the
 row IDs, source baseline and owner exceptions. These drafts request
 review under #389. Device work requires the project gates, CLI parity,
-fake-transport tests and separate owner-run acceptance for new sends.
+and fake-transport tests. Record hardware evidence separately.
 
 ## New issues
 
@@ -27,7 +27,7 @@ Acceptance
   clean PC read and post-save delay while preserving ordered receive,
   coverage invalidation and late-reply isolation.
 - Match dirty-channel reapplication with `SendEditBufferOrPC` in fake
-  tests. Keep live replay disabled until its existing owner test passes.
+  tests. Track hardware verification for live replay separately.
 
 ### Match PODxt direct editing, tempo and model-dependent control behavior
 
@@ -65,17 +65,17 @@ Acceptance
   linked model updates the playing tone and linked guitar path without
   a saved-channel write or an extra PC.
 - Cover attachment changes and closed-switch refusal. Establish a separate
-  owner-run procedure for any new live path.
+  test procedure for any new live path.
 
 ### Match PODxt edit-buffer Get, Send, Merge and Swap
 
-[#393](https://github.com/guirossibrum/VariaxWorkbench/issues/393) tracks owner acceptance. [Behavior comparison](podxt-edit-buffer-parity.md).
+[#393](https://github.com/guirossibrum/VariaxWorkbench/issues/393) tracks hardware verification. [Behavior comparison](podxt-edit-buffer-parity.md).
 
 Parity audit P06 and the connected swap portion of S04. Match
 `L6Editor.SendEditBuffer`, `L6PatchManager.RequestEditBuffer` and
 `L6Editor.MergeEditBuffer`, `CopyCurrentPatchToSwapPatch`,
 `CopySwapPatchToCurrentPatch` and `SwapCurrentPatch`. Our whole send
-is a backup-bound owner test, our Get verifies channel and packs, and
+is a backup-bound hardware test, our Get verifies channel and packs, and
 Swap currently exchanges file data.
 
 Acceptance
@@ -87,7 +87,7 @@ Acceptance
   probes and backup checks. Obtain owner disposition on which checks
   belong to the approved test and which belong to the 1.0 action.
 - Distinguish edit buffer from saved memory in every test. Preserve the
-  whole-tone and automatic replay switches pending owner verification.
+  whole-tone and automatic replay switches in a closed build.
 
 ### Align PODxt Write, Sync and device revert with Line 6 Edit's transactions
 
@@ -163,7 +163,7 @@ Parity audit V02/V03 and V04 Send. Match
 `L6VariaxPatchManager.SendDeviceEditBuffer` / `SendDeviceParamChange`,
 `L6VariaxMIDITranscoder.EncodeParamChange` / `EncodeEBDifference` and
 `L6VariaxEditor.OnParamChange`. Existing #204/#245 verification is an
-approved design with dedicated closed first-test switches. This issue
+approved design with dedicated build switches. This issue
 covers remaining control mapping and cadence, not initial single-PC
 switching (#388).
 
@@ -303,8 +303,8 @@ Acceptance
 Audit P01/V01. In both originals `L6Editor.SetCurrentPatch` sends
 synchronously before Swing can paint the selected preset. Keep the approved
 one-shot/failure/FIFO cases and mark this ordering as a match. #386 is
-integrated in `724595fa`, pending owner verification. Keep #388's original
-knob filters and owner-test switch. Track remaining clean physical-PC and
+integrated in `724595fa`, pending hardware verification. Keep #388's original
+knob filters and build switch. Track remaining clean physical-PC and
 dirty replay gaps with the PODxt Follow and Variax audition drafts.
 [Corrected #386 trace](https://github.com/guirossibrum/VariaxWorkbench/issues/386#issuecomment-7257244277)
 
@@ -316,8 +316,8 @@ ordering, `RequestDevicePatch` metadata-only revert, DSP block and
 `OnPostDeviceTask`. Include selected/all/revert/save-to-file/close cases.
 Add separate bank-name pending state and prove it cannot be silently
 included in a model write. Preserve the approved preset verification and
-silence stop. Resolve the bank-name backup, independently approved
-restore and owner first run before enabling its path.
+silence stop. Verify the bank-name backup and independent restore procedure.
+Record hardware storage and recovery evidence separately.
 
 ### #206 — match the String Volume Setup dialog and Piezo branch
 

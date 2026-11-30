@@ -283,6 +283,5 @@ cross-reference. That note was not edited from this pass.
 
 ## Out of scope
 
-Using any of these commands on the rig is a separate trace, a separate
-owner approval, and a read-only test first. This pass did not open USB,
+Separate traces and read-only tests precede any write test. This pass did not open USB,
 MIDI, or audio, and it did not load an image into an emulator.

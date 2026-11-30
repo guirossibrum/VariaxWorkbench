@@ -5,7 +5,7 @@ This is a static comparison of Line 6 Edit 3.06 with Workbench at
 and the connected Swap Buffer actions in S04. The original request and
 send shapes can be compared against the existing synthetic transfer
 transcript. Local tone behavior and device traffic below are separate
-from owner-run verification.
+from hardware verification.
 
 ## Original behavior
 

@@ -19,7 +19,7 @@ The check renders every input before an audition can start. It prints the
 file order and the SHA-256 of each upload and expected working image.
 Review the oracle comparison for the files you intend to audition.
 
-## Owner procedure after separate approval
+## Audition procedure
 
 1. Use the Variax 600 firmware 3.10 and PODxt Live firmware 3.01 rig. Start
    on **Spank 1**, unedited, with its restored #236 program. The full

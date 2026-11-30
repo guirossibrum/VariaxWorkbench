@@ -1,11 +1,11 @@
 # Variax store from another selection (#238)
 
-Each rung needs separate owner approval after review.
+Use the separate confirmation for each rung.
 Use a Variax 600 on firmware 3.10 and a PODxt Live on firmware 3.01.
 Keep power stable and leave the preset selector and the PODxt channel alone
 while the tool is running.
 
-| Rung | Mode | Flash slot and MIDI program | Source | Approval |
+| Rung | Mode | Flash slot and MIDI program | Source | Recorded result |
 | --- | --- | --- | --- | --- |
 | 4a | `listen` | 14, Spank 1, MIDI 69 | `Stratocaster - edited.vwm` with Alternate Tuning enabled | **Owner run passed 2026-11-25 (tuning enabled)** |
 | 4b | `store` | 14, Spank 1, MIDI 69 | The same tuning-enabled `.vwm` | **Owner run passed 2026-11-25** |
@@ -34,7 +34,7 @@ listen and store modes, use `archive` for the target's factory program,
 `archive:NN` for a different factory program, or a checksummed backup
 `.bin` as SOURCE. Flash indices run from 0 through 59.
 
-## Run after separate approval
+## Run on hardware
 
 Start on a different unedited preset for a store. The following example
 uses **Reso 4** as the starting preset and **Spank 1** as the target.

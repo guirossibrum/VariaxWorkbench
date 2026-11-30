@@ -80,7 +80,7 @@ device remains listed and the passive record supplies no candidate. A
 candidate must still pass the existing exact libusb selection and open checks.
 The fixtures cover route formatting and candidate selection from observed
 metadata. They leave real registry-to-libusb parity on both Mac architectures
-for native owner verification.
+for native hardware verification.
 [Vendored bus and parent assignment](https://github.com/guirossibrum/VariaxWorkbench/blob/f0d255e0111191bb499c6635644653e76703de14/third_party/usb/libusb1-sys-0.7.0/libusb/libusb/os/darwin_usb.c#L1327-L1350) ·
 [Vendored port-chain construction](https://github.com/guirossibrum/VariaxWorkbench/blob/f0d255e0111191bb499c6635644653e76703de14/third_party/usb/libusb1-sys-0.7.0/libusb/libusb/core.c#L948-L968)
 
@@ -194,7 +194,7 @@ Exported summaries need no other peripheral or process details.
 
 ## Verification before release
 
-Offline recovery tests use fake registry and device adapters. The owner runs the physical checks. Run the eventually approved acceptance cases in both apps
+Offline recovery tests use fake registry and device adapters. Run the physical acceptance cases in both apps
 on Apple silicon and on the supported Intel/Catalina target. Verify actual
 Mach-O slices and deployment before runtime verification.
 

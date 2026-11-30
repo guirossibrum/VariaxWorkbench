@@ -4,7 +4,7 @@ Use `line6_devices::family::variax::procedures` from the editor (#204/#205)
 and Rig Check. The owner tool uses the same exchanges. The procedures
 support a Variax 300/600 firmware 3.10 reached through the PODxt Live USB
 guitar interface. Their tests use simulated links. Difference messages
-still await the [first owner run](variax-diff-listen-test-card.md).
+have pending [hardware verification](variax-diff-listen-test-card.md).
 
 ## Open the session
 
@@ -15,7 +15,7 @@ procedure returns early. Keep PODxt Live 3.01 identity verification
 and the path-specific compile-time approval switches in the caller. Use the caller's
 `run_if_unlocked` gates and a narrow `GatePolicy`; each request still
 checks its operation. Before writes, establish the required verified backup
-and separately approved restore procedure.
+and applicable restore procedure.
 
 | Procedure | Operation and result |
 | --- | --- |
@@ -37,7 +37,7 @@ The editor and its matching CLI actions use `read_editor_buffer`,
 `read_editor_patch`, `write::edit_editor` and the ACK-only
 `write::store_editor_patch`. These follow the
 [original message sequences](original-parity-audit.md#editor-backups-and-read-backs-405).
-The checked procedures below apply to owner test tools.
+The checked procedures below apply to hardware test tools.
 
 ## Verify working-buffer edits
 
@@ -84,7 +84,7 @@ A successful write to the starting slot replaces that snapshot.
 | `Ok(())` | Report the verified target. Return and verify a different starting preset when needed. |
 | `BeforeCommit` | The slot request was never attempted. A verified reload can discard a partial working-buffer upload. |
 | `Verification` | Acknowledged with an unverified image. Stop the batch and report the verification error. |
-| `SilentTimeout` | The procedure already notified the caller and paused for two minutes after normal session cleanup. Stop the batch and send no further commands. Ask the owner to check the guitar, take a Rig Check backup if it responds, and report. |
+| `SilentTimeout` | The procedure already notified the caller and paused for two minutes after normal session cleanup. Stop the batch and send no further commands. Ask the tester to check the guitar, take a Rig Check backup if it responds, and report. |
 | `Unknown` | A slot request may have reached the guitar. Stop the batch and send no further commands. Report the unknown outcome. |
 
 The wait checks cancellation on each poll. Cancellation before the slot request
@@ -104,7 +104,7 @@ or `Unverified`. This status describes the firmware identity. Data from
 another version is diagnostic and does not establish compatibility.
 
 The caller needs the rig lock and the identity and read gates. The separate
-`APPROVED_FIRMWARE_READ` switch is open for the first owner-run Rig Check build. The procedure keeps the current
+`APPROVED_FIRMWARE_READ` switch controls availability in Rig Check builds. The procedure keeps the current
 preset selected. Rig Check uses a separate approval for its evidence step
 and practice replays in-memory replies through the same decoder. The
 firmware 3.10 checks still apply to sends and stores.

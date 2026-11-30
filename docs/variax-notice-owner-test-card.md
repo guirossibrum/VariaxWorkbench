@@ -1,7 +1,6 @@
 # PODxt Live VDI notice capture
 
-**Not approved.** The reviewer explains this card to the owner before any
-run. Only the owner runs it on hardware.
+Use this card on the supported rig.
 
 [#201](https://github.com/guirossibrum/VariaxWorkbench/issues/201) asks
 whether a PODxt Live 3.01 forwards connect and disconnect notices from a
@@ -13,7 +12,7 @@ The probe uses the requested 1,000 ms settle between those enable
 commands. The one-second delay is documented in Monkey's firmware writer.
 [Workbench and Monkey evidence](podxt-variax-control-check.md)
 
-## Procedure for the owner after review
+## Procedure
 
 1. Close Workbench and other rig tools. Start with the PODxt Live connected
    to Linux over USB and the Variax connected over VDI.
@@ -39,7 +38,7 @@ cargo run --offline --manifest-path tools/variax-probe/Cargo.toml -- \
 Supply a duration after `variax-notices` to choose 1–120 seconds. The
 capture logs both input sources as timestamped hex, including MIDI
 realtime bytes. The elapsed time records when a chunk was read. Match the
-owner's stopwatch times to the timestamp on the **Listening** line. The
+stopwatch times to the timestamp on the **Listening** line. The
 probe saves a new capture directory under `--out` and labels interrupted
 or failed runs `-INCOMPLETE`.
 

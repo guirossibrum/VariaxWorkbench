@@ -1,4 +1,4 @@
-# PODxt Live edit-buffer owner test card
+# PODxt Live edit-buffer test card
 
 Use a USB-enabled Linux Workbench build, a PODxt Live on firmware 3.01, and
 the verified library backup. Close other tools using the rig. Choose a tone
@@ -45,4 +45,4 @@ Keep the hardware controls steady while Workbench sends and reads back edits.
 
 Keep saved tones untouched throughout the card. Report firmware, model packs,
 the completed rows, any readback errors, the explicit transfer result and the
-undo result. The GUI path and whole-buffer send still await this owner run.
+undo result. The GUI path and whole-buffer send are untested on hardware.

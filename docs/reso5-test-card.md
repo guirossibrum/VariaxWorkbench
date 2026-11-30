@@ -26,7 +26,7 @@ cargo run --locked --no-default-features --features owner-reso5-test \
   --bin variax-reso5-test -- stage-1 BACKUP_DIR ARCHIVE.vxf MODELS.tsv LOG_ROOT
 ```
 
-1. **Stage 1.** Enter the stage 1 confirmation only after the owner's go.
+1. **Stage 1.** Enter the stage 1 confirmation when ready to start the test.
    Expect identical settings, no audible change and uninterrupted playing
    after the full program has applied. Select another model, then return to
    **Reso 5** to reload the stored preset.
@@ -54,7 +54,7 @@ Press Ctrl+C to request cancellation and wait for session and driver cleanup.
 Keep the log folder and never repeat a send after an error before reviewing it.
 
 The probe sends an edit-buffer program and demonstrates settings read-back.
-Listening and the two library backups are separate owner checks. The probe
+Listening and the two library backups are separate test procedures. The probe
 uses the two known metadata reads for words 851–914.
 
 

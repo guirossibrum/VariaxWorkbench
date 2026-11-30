@@ -1,7 +1,7 @@
-# PODxt Live automatic draft replay owner test card
+# PODxt Live automatic draft replay test card
 
 Use this card only after the Gatekeeper identifies the exact USB build and
-its approved route, the owner authorizes this run, and the build admits
+a supported route and the build admits
 native automatic replay. The offline integration keeps that admission
 closed. Before the run, confirm the G6 prerequisites, including the #6/#22
 coefficient-parity decision and the separately approved restore procedure.

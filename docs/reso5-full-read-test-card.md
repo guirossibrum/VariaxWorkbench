@@ -1,7 +1,6 @@
 # Reso-5 chunked buffer read test card
 
-**Approved 2026-11-24 for one owner run of the chunked read.** The reviewer
-checks the owner build before the run.
+Use a build containing the chunked read before running this card.
 
 In two owner runs, the PODxt Live delivered no reply to the 64-word request
 whose expected reply was 392 bytes. The established 32-word metadata requests return
@@ -22,7 +21,7 @@ cargo run --offline --locked --no-default-features --features owner-reso5-test \
 
 Pass `--full-read-card` to print this card.
 
-## Owner procedure
+## Procedure
 
 1. Select **Reso, position 5** by hand on the Variax before running the test.
    The tool sends no program change. Close any other editor or device check.
@@ -77,8 +76,8 @@ The firmware trace shows that this path touches no flash. Cleanup attempts
 may leave messages queued while the parser is stalled. [Stall trace](firmware-variax-dispatch.md#a-reply-that-stops-partway).
 
 After the tool exits and releases USB, unplug the **guitar's VDI cable** for
-**10 seconds**, then reconnect it. The owner must check that the guitar
+**10 seconds**, then reconnect it. Check that the guitar
 responds to its knobs and selector and that sound is normal. Report the failed
-chunk and the outcome. Starting another run needs a new owner approval.
+chunk and the outcome.
 This recovery is based on resetting the guitar's RAM state and has yet to be
 observed for this stall.

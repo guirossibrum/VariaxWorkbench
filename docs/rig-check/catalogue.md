@@ -4,13 +4,10 @@
 Epic [#243](https://github.com/guirossibrum/VariaxWorkbench/issues/243) ·
 catalogue [#244](https://github.com/guirossibrum/VariaxWorkbench/issues/244).
 
-**Status: released for the owner's first real run (2026-11-25, #267).**
-The device and guided steps, including the Variax firmware evidence branch,
-have separate open approval switches and still require their hardware
-gates and Run confirmations. Audio streams and steps 8.2–8.5 remain closed.
-Practice runs against simulated devices. A passing owner run authorizes
-testing the app's matching writes. Distribution to others needs a separate
-owner decision.
+Real mode uses the build's hardware gates and each step's Run confirmation.
+Audio streams and steps 8.2–8.5 remain unavailable. Practice uses simulated
+devices. Community members can test Real mode on supported hardware under
+the [existing disclaimer](../../README.md#safety).
 
 The code keeps the same list in `src/rig_check/catalogue.rs`. A test checks
 that every step ID and the version here match the code.
@@ -132,7 +129,7 @@ run.
 
 Columns: **Needs** = steps that must have passed first. **Gate** = project
 hardware gate ([hardware-gates.md](../hardware-gates.md)). **Proof** = the
-owner-rig issue or card that proved the procedure.
+hardware issue or card that proved the procedure.
 
 | ID | Step | Needs | Gate | Risk | Proof |
 | --- | --- | --- | --- | --- | --- |
@@ -156,7 +153,7 @@ owner-rig issue or card that proved the procedure.
 | 4.2 | Variax: send the current preset's own bytes to the working buffer | 3.3 | G6 | Live (no audible change) | #176, [Reso-5 card](../reso5-test-card.md) |
 | 4.3 | Variax: listen to a test model, then return | 4.2, 3.4 | G6 | Live | #238 listen-list, [listen card](../variax-listen-list-test-card.md) |
 | 5.1 | Variax: save a preset's own bytes back to its slot | 3.4, 4.2 | G7 | Save | #177, #238 4c, [store card](../reso5-store-test-card.md) |
-| 5.2 | PODxt Live: save a channel's own bytes back to it | 2.5, 4.1 | G7 | Save | #222 stage B (owner run pending), [store card](../podxt-store-test-card.md) |
+| 5.2 | PODxt Live: save a channel's own bytes back to it | 2.5, 4.1 | G7 | Save | #222 stage B (hardware test pending), [store card](../podxt-store-test-card.md) |
 | 5.3 | Variax: save a temporary output trim and restore it | 5.1 | G7 | Save | #238 4b/4c |
 | 6.1 | VDI cable unplug and replug noticed | 3.1 | G2 | Read | #235 |
 | 6.2 | Rig back to its starting state, driver given back | – | G1–G3, G6 | Read (switches back if needed) | #239, #238 |
@@ -374,7 +371,7 @@ report includes raw replies and available comparisons to the 3.10
 message sizes, version bytes and checksum word. The guitar remains on
 the current preset. An unverified Variax skips the other Variax steps. A tested PODxt Live
 continues through its regular checks.
-The Rig Check and device-crate Variax evidence approvals are open for the owner.
+Variax evidence collection uses the Rig Check and device-crate gates.
 
 ### 4.1 PODxt Live: change one control, read back, undo
 - **What it does:** Changes one control of the tone you are playing (the
@@ -495,10 +492,10 @@ return to your starting preset.
 
 ## Evidence mapping
 
-| Step | Owner-rig evidence |
+| Step | Hardware evidence |
 | --- | --- |
 | 0.2, 1.1, 1.2, 6.2 | #239 driver return (card: variax-driver-rebind), #213 automatic identity |
-| 2.1–2.5, 7.3, 7.4 | #220 PODxt live reads (owner runs pending per card) |
+| 2.1–2.5, 7.3, 7.4 | #220 PODxt live reads (hardware coverage pending per card) |
 | 3.1 | #213 identity, G2 owner run (build 12) |
 | 3.2 | #176 / #225 current-buffer reads |
 | 3.3 | #234 35-chunk full read |
@@ -507,7 +504,7 @@ return to your starting preset.
 | 4.2 | #176 Reso-5 own program to the edit buffer |
 | 4.3 | #238 listen-list A–D (passed 2026-11-25) |
 | 5.1 | #177 Reso-5 store, #238 rung 4c restore |
-| 5.2 | #222 stage B (approval pending) |
+| 5.2 | #222 stage B (hardware test pending) |
 | 6.1 | #235 reconnect re-attaches |
 
 ## Changes
