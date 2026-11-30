@@ -309,6 +309,80 @@ fn in_flight_with_registry(
     (service, state, job, start)
 }
 
+#[cfg(feature = "usb")]
+#[test]
+fn mac_companion_polls_keep_retry_and_disconnected_status_steady_until_a_reply() {
+    let (mut service, _, job, now) = in_flight(JobKind::PollLinuxGuitar);
+    let profiles = super::super::registry::DEVICE_PROFILES;
+    let complete = |service: &mut DetectionService, guitar| {
+        let (send, receive) = mpsc::channel();
+        send.send(Outcome::Finished {
+            pod_firmware: None,
+            guitar,
+        })
+        .unwrap();
+        let trace = service.trace_identity(&job);
+        let bridge = service.bridge_mut(&job.attachment).unwrap();
+        bridge.running = Some(job.kind);
+        bridge.companion_identity = Some((job.clone(), trace, receive));
+        service.collect_companion_identity(now);
+        service.rebuild_devices(Scan::Automatic, profiles);
+    };
+    let relay = |service: &DetectionService| {
+        let bridge = service
+            .known
+            .values()
+            .find(|device| device.key.linked_generation.is_none())
+            .unwrap();
+        (bridge.guitar_status.clone(), bridge.refresh_guitar)
+    };
+
+    complete(&mut service, Guitar::Verified("3.10"));
+    let old_key = service
+        .known
+        .keys()
+        .find(|key| key.linked_generation.is_some())
+        .unwrap()
+        .clone();
+    assert!(!relay(&service).1);
+    complete(&mut service, Guitar::Verified("3.10"));
+    assert!(service.known.contains_key(&old_key));
+    assert!(!relay(&service).1);
+
+    complete(&mut service, Guitar::Silent);
+    assert!(!service.known.contains_key(&old_key));
+    let disconnected = (
+        Some("Guitar disconnected · last verified Variax 600 3.10".into()),
+        true,
+    );
+    assert_eq!(relay(&service), disconnected);
+    for _ in 0..2 {
+        let bridge = service.bridge_mut(&job.attachment).unwrap();
+        assert_eq!(
+            bridge.linux_guitar_watch.deadline(),
+            Some(now + LINUX_GUITAR_ABSENT_INTERVAL)
+        );
+        bridge.running = Some(job.kind);
+        service.rebuild_devices(Scan::Automatic, profiles);
+        assert_eq!(relay(&service), disconnected);
+        complete(&mut service, Guitar::Silent);
+        assert_eq!(relay(&service), disconnected);
+    }
+    let bridge = service.bridge_mut(&job.attachment).unwrap();
+    bridge.running = Some(job.kind);
+    assert!(service.queue_guitar_refresh(&job.attachment, false));
+    complete(&mut service, Guitar::Silent);
+    let bridge = service.bridge_mut(&job.attachment).unwrap();
+    assert_eq!(bridge.queued.take(), Some(JobKind::RefreshGuitar));
+
+    complete(&mut service, Guitar::Verified("3.10"));
+    assert!(!relay(&service).1);
+    assert!(!service.known.contains_key(&old_key));
+    assert!(service.known.values().any(|device| {
+        device.key.linked_generation.is_some() && device.support == DeviceSupport::Verified("3.10")
+    }));
+}
+
 fn await_worker(service: &DetectionService) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !service.worker.as_ref().unwrap().finished() {

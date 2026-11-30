@@ -13,8 +13,8 @@ enum Interface {
     Variax,
 }
 
-// Automatic connection follows the silent first attempt in Rig Check 3.1.
-const STARTUP_SILENCE_DELAY: Duration = Duration::from_secs(2);
+// Automatic checks reuse the quiet interval from Rig Check 3.1.
+const AUTOMATIC_SILENCE_DELAY: Duration = Duration::from_secs(2);
 
 struct GuitarIdentityOnly;
 impl GatePolicy for GuitarIdentityOnly {
@@ -150,11 +150,11 @@ fn identify_on<L: Link>(
                 Err(error) => return failed(None, error),
             }
         }
-        JobKind::DiscoverGuitar | JobKind::RefreshGuitar | JobKind::VerifyGuitarOnReturn => None,
-        JobKind::ReattachGuitarDriver
-        | JobKind::Listen
-        | JobKind::PollLinuxGuitar
-        | JobKind::PollLinuxBinding => {
+        JobKind::DiscoverGuitar
+        | JobKind::RefreshGuitar
+        | JobKind::VerifyGuitarOnReturn
+        | JobKind::PollLinuxGuitar => None,
+        JobKind::ReattachGuitarDriver | JobKind::Listen | JobKind::PollLinuxBinding => {
             return finished(
                 None,
                 Guitar::Unavailable("Unsupported macOS identity action.".into()),
@@ -196,8 +196,14 @@ fn identify_guitar<L: Link>(
         })?;
         let mut quiet = Quiet;
         let mut session = Session::new(&mut link, &GuitarIdentityOnly, &mut quiet);
-        let silence_delay = matches!(kind, JobKind::Initial | JobKind::DiscoverGuitar)
-            .then_some(STARTUP_SILENCE_DELAY);
+        // Mac startup and sweep traces can miss the first identity after a
+        // fresh claim and answer the next on the same armed input. Keep the
+        // claim through the existing bounded silence exchange for idle checks.
+        let silence_delay = matches!(
+            kind,
+            JobKind::Initial | JobKind::DiscoverGuitar | JobKind::PollLinuxGuitar
+        )
+        .then_some(AUTOMATIC_SILENCE_DELAY);
         let reply = variax::identify_if_present_cancellable_classified(
             &mut session,
             silence_delay,
