@@ -78,8 +78,18 @@ pub(crate) fn is_unsolicited_notification(event: &Event) -> bool {
     }
 }
 
+/// Tone data or a stored-read terminator outside an expected reply.
+pub fn unsolicited_tone(event: &Event) -> bool {
+    matches!(event, Event::Sysex(frame)
+        if frame.starts_with(TONE_HEADER) || frame == &STORED_READ_END)
+}
+
+const SAVE_NOTICE_HEADER: [u8; 6] = [0xf0, 0x00, 0x01, 0x0c, 0x03, 0x24];
+
 pub(super) fn is_unsolicited_sysex(frame: &[u8]) -> bool {
     sysex_notification(frame).is_some()
+        // L6SharcTonePatchManager.OnSysex dispatches saves only at nine bytes.
+        || frame.starts_with(&SAVE_NOTICE_HEADER) && frame.len() != 9
         || matches!(
             frame,
             // Relayed guitar SysEx and the two Workbench presence notices.
@@ -126,9 +136,12 @@ fn sysex_notification(frame: &[u8]) -> Option<FollowNotice> {
 
 /// Decode the addressed PODxt save notification for any supported bank.
 pub fn save_notification(frame: &[u8]) -> Option<Location> {
-    let [0xf0, 0x00, 0x01, 0x0c, 0x03, 0x24, bank, slot, 0xf7] = frame else {
+    let [header @ .., bank, slot, 0xf7] = frame else {
         return None;
     };
+    if header != SAVE_NOTICE_HEADER {
+        return None;
+    }
     let bank = BankKind::ALL.get(usize::from(bank.checked_sub(1)?))?;
     Location::new(*bank, u16::from(*slot))
 }
@@ -183,6 +196,8 @@ impl FollowNotice {
             (Some((2 | 3 | 11 | 12 | 19 | 37 | 58 | 64 | 75 | 88 | 91, _)), _) => {
                 Some((Duration::ZERO, FollowRead::MergeCurrent))
             }
+            // L6SharcTonePatchManager.OnSysex subtracts one from the wire bank.
+            // Decoded bank 1 (Amp Setups) is notified without RequestDevicePatch.
             (_, Self::Save(location)) if location.kind() != BankKind::AmpSetups => {
                 Some((DEVICE_SAVE_SETTLE, FollowRead::Saved(location)))
             }
@@ -618,8 +633,8 @@ impl<L: Link> Reader<'_, '_, '_, L> {
             };
             last_packet = self.session.link.elapsed();
             for event in events {
+                stale_tone |= unsolicited_tone(&event);
                 if let Event::Sysex(frame) = event {
-                    stale_tone |= frame.starts_with(TONE_HEADER) || frame == STORED_READ_END;
                     match Identity::parse(&frame) {
                         Some(reply) => {
                             if identity.replace(reply).is_some() {
@@ -905,14 +920,14 @@ impl<L: Link> Reader<'_, '_, '_, L> {
                         updates.incoming(&event, session.link.elapsed());
                         continue;
                     }
+                    if unsolicited_tone(&event) {
+                        *outstanding = true;
+                        return Err(
+                            "An unsolicited PODxt tone reply arrived after the library sweep."
+                                .into(),
+                        );
+                    }
                     if let Event::Sysex(frame) = event {
-                        if frame.starts_with(TONE_HEADER) || frame == STORED_READ_END {
-                            *outstanding = true;
-                            return Err(
-                                "An unsolicited PODxt tone reply arrived after the library sweep."
-                                    .into(),
-                            );
-                        }
                         reply = reply.or_else(|| strict_global_value(&frame, field));
                     }
                 }
@@ -1088,9 +1103,7 @@ impl<L: Link> Reader<'_, '_, '_, L> {
                 .map_or(POLL, |due| due.saturating_sub(now).min(POLL));
             if !wait.is_zero() {
                 for event in self.session.poll(wait)?.into_iter().flatten() {
-                    if matches!(&event, Event::Sysex(frame)
-                        if frame.starts_with(TONE_HEADER) || frame == &STORED_READ_END)
-                    {
+                    if unsolicited_tone(&event) {
                         *self.outstanding = true;
                     } else {
                         self.updates.incoming(&event, self.session.link.elapsed());
@@ -1509,6 +1522,7 @@ mod tests {
         for (index, position) in [(3, 0), (127, 1), (228, 2), (278, 0), (299, 1)] {
             let reply = &mut script[index].1;
             let mut interleaved: Vec<_> = notes.iter().map(|(bytes, _)| bytes.clone()).collect();
+            interleaved.push(vec![0xf0, 0, 1, 0x0c, 3, 0x24, 1, 0xf7]);
             let last = reply.len() - 1;
             match position {
                 0 => {

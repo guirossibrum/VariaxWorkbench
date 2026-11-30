@@ -236,7 +236,7 @@ fn listen(
     reconcile: bool,
     saves: &SaveListener,
 ) -> Result<Outcome, String> {
-    use line6_devices::{midi::Event, session::POLL};
+    use line6_devices::session::POLL;
     if reconcile && !stop() {
         // A new receiver after a coverage gap may still need the existing
         // checked reconciliation. A physical PC never triggers this read.
@@ -263,11 +263,7 @@ fn listen(
                 saves.observe_follow(notice, now);
             }
         }
-        if events.iter().any(|event| {
-            matches!(event, Event::Sysex(frame)
-            if frame.starts_with(&[0xf0, 0, 1, 0x0c, 3, 0x74])
-                || frame == &[0xf0, 0, 1, 0x0c, 3, 0x72, 0xf7])
-        }) {
+        if events.iter().any(podxt::unsolicited_tone) {
             reply_pending.store(true, Ordering::Release);
             return Err("An unsolicited PODxt tone reply arrived while following.".into());
         }
@@ -377,9 +373,10 @@ fn platform_follow(
     Ok(Outcome::Stopped)
 }
 
-// The first GUI notification-read run is reserved for the owner.
+// Owner decision 2026-11-29 (#438): enable Line 6 Edit notification reads on
+// the checked receiver, including the post-save re-read.
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
-const NOTIFICATION_READS_APPROVED: bool = false;
+const NOTIFICATION_READS_APPROVED: bool = true;
 
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 pub(super) fn notification_reads_approved() -> bool {
@@ -387,8 +384,28 @@ pub(super) fn notification_reads_approved() -> bool {
 }
 
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+pub(super) enum NotificationUpdate {
+    #[cfg(any(not(test), target_os = "linux", target_os = "macos"))]
+    Read(ReadUpdate),
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    OrderedSave(Option<detection::FreshSavedSlot>),
+}
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+impl NotificationUpdate {
+    pub(super) fn into_read(self, _ingress: &detection::PodxtSaveIngress) -> Option<ReadUpdate> {
+        match self {
+            #[cfg(any(not(test), target_os = "linux", target_os = "macos"))]
+            Self::Read(update) => Some(update),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            Self::OrderedSave(saved) => Some(ReadUpdate::Stored(saved?.into_current(_ingress)?)),
+        }
+    }
+}
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 type ReadResult = (
-    Result<ReadUpdate, String>,
+    Result<NotificationUpdate, String>,
     VecDeque<(Instant, podxt::FollowNotice)>,
 );
 
@@ -498,6 +515,70 @@ fn notification_request<L: Link>(
     })
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn ordered_notification_read(
+    attachment: &detection::AttachmentKey,
+    ingress: Arc<detection::PodxtSaveIngress>,
+    reply_pending: &Arc<AtomicBool>,
+    request: podxt::FollowRead,
+    stop: &Arc<AtomicBool>,
+    operation: Option<TraceOperation>,
+) -> ReadResult {
+    use detection::ordered::AfterExchange;
+    use variax_workbench::device_stream::PodxtEditorReadPolicy;
+
+    let notices = Arc::new(Mutex::new(VecDeque::new()));
+    let captured = Arc::clone(&notices);
+    let pending = Arc::clone(reply_pending);
+    let cancelled = Arc::clone(stop);
+    let observed = Arc::clone(&ingress);
+    let result = ingress
+        .ordered
+        .submit_retained(
+            attachment,
+            PodxtEditorReadPolicy(ReadCommand::Follow),
+            operation,
+            Duration::from_secs(2),
+            || stop.load(Ordering::Acquire),
+            move |session, saves| {
+                let refresh = match request {
+                    podxt::FollowRead::Saved(slot) => Some(
+                        saves
+                            .begin_saved_slot_refresh(slot)
+                            .ok_or("The PODxt save receiver lost coverage before the slot read.")?,
+                    ),
+                    podxt::FollowRead::MergeCurrent => None,
+                };
+                let update = notification_request(
+                    NOTIFICATION_READS_APPROVED,
+                    session,
+                    request,
+                    &cancelled,
+                    &pending,
+                    |notice| {
+                        // The ordered observer already queues saves during every exchange.
+                        if !matches!(notice, podxt::FollowNotice::Save(_)) {
+                            captured
+                                .lock()
+                                .expect("Follow notices")
+                                .push_back((Instant::now(), notice));
+                        }
+                    },
+                )?;
+                Ok(match (refresh, update) {
+                    (Some(refresh), ReadUpdate::Stored(stored)) => {
+                        let saved = observed.reconcile_saved_slot(refresh, stored);
+                        AfterExchange::RetainLibrary(NotificationUpdate::OrderedSave(saved))
+                    }
+                    (_, update) => AfterExchange::Retain(NotificationUpdate::Read(update)),
+                })
+            },
+        )
+        .unwrap_or_else(|| Err("The PODxt Follow receiver became unavailable.".into()));
+    let notices = std::mem::take(&mut *notices.lock().expect("Follow notices"));
+    (result, notices)
+}
+
 #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
 fn notification_read_on_route(
     device: &detection::DeviceKey,
@@ -507,71 +588,42 @@ fn notification_read_on_route(
     stop: &Arc<AtomicBool>,
     log: &CommandLog,
 ) -> ReadResult {
-    use detection::ordered::AfterExchange;
     use line6_devices::device_lock::DeviceLock;
-    use std::time::Duration;
     use variax_workbench::device_stream::PodxtEditorReadPolicy;
 
-    let notices = Arc::new(Mutex::new(VecDeque::new()));
-    let captured = Arc::clone(&notices);
-    let pending = Arc::clone(reply_pending);
-    let cancelled = Arc::clone(stop);
-    let operation = log.operation.clone();
-    let policy = PodxtEditorReadPolicy(ReadCommand::Follow);
-    let result = if let Some(ordered) = ordered {
-        ordered
-            .ordered
-            .submit_retained(
-                &device.attachment,
-                policy,
-                Some(operation),
-                Duration::from_secs(2),
-                || stop.load(Ordering::Acquire),
-                move |session, _| {
-                    notification_request(
-                        NOTIFICATION_READS_APPROVED,
-                        session,
-                        request,
-                        &cancelled,
-                        &pending,
-                        |notice| {
-                            captured
-                                .lock()
-                                .expect("Follow notices")
-                                .push_back((Instant::now(), notice));
-                        },
-                    )
-                    .map(AfterExchange::Retain)
-                },
-            )
-            .unwrap_or_else(|| Err("The PODxt Follow receiver became unavailable.".into()))
-    } else {
-        with_session(
-            || stop.load(Ordering::Acquire),
+    if let Some(ingress) = ordered {
+        return ordered_notification_read(
+            &device.attachment,
+            ingress,
             reply_pending,
-            || DeviceLock::acquire().map_err(|error| error.to_string()),
-            |rig, run| with_platform_link(device, rig, reply_pending, Some(&log.operation), run),
-            policy,
-            Some(operation),
-            |session| {
-                notification_request(
-                    NOTIFICATION_READS_APPROVED,
-                    session,
-                    request,
-                    stop,
-                    reply_pending,
-                    |notice| {
-                        captured
-                            .lock()
-                            .expect("Follow notices")
-                            .push_back((Instant::now(), notice));
-                    },
-                )
-            },
-        )
-    };
-    let notices = std::mem::take(&mut *notices.lock().expect("Follow notices"));
-    (result, notices)
+            request,
+            stop,
+            Some(log.operation.clone()),
+        );
+    }
+
+    let mut notices = VecDeque::new();
+    let result = with_session(
+        || stop.load(Ordering::Acquire),
+        reply_pending,
+        || DeviceLock::acquire().map_err(|error| error.to_string()),
+        |rig, run| {
+            with_verified_platform_link(device, rig, reply_pending, Some(&log.operation), run)
+        },
+        PodxtEditorReadPolicy(ReadCommand::Follow),
+        Some(log.operation.clone()),
+        |session| {
+            notification_request(
+                NOTIFICATION_READS_APPROVED,
+                session,
+                request,
+                stop,
+                reply_pending,
+                |notice| notices.push_back((Instant::now(), notice)),
+            )
+        },
+    );
+    (result.map(NotificationUpdate::Read), notices)
 }
 
 #[cfg(test)]
@@ -583,6 +635,17 @@ fn notification_read_on_route(
     _stop: &Arc<AtomicBool>,
     _log: &CommandLog,
 ) -> ReadResult {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if let Some(ingress) = _ordered {
+        return ordered_notification_read(
+            &_device.attachment,
+            ingress,
+            _reply_pending,
+            _request,
+            _stop,
+            Some(_log.operation.clone()),
+        );
+    }
     (
         Err("PODxt notification reads are unavailable in test builds.".into()),
         VecDeque::new(),

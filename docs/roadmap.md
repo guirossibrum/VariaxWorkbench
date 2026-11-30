@@ -18,7 +18,7 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 
 - [ ] [#407](https://github.com/guirossibrum/VariaxWorkbench/issues/407) replaces the approved Help picture placeholders with Workbench screenshots once the design is complete. [#404](https://github.com/guirossibrum/VariaxWorkbench/issues/404) tracks the legacy online account and maintenance actions.
 
-- [ ] [#390](https://github.com/guirossibrum/VariaxWorkbench/issues/390) awaits the first owner-run PODxt Live notification-read check. GUI automatic notification reads and physical draft replay have separate closed switches. [Owner test card](podxt-live-reads-test-card.md#390-physical-podxt-notifications).
+- [ ] [#390](https://github.com/guirossibrum/VariaxWorkbench/issues/390) awaits the first owner-run PODxt Live notification-read check. The owner enabled GUI notification reads in #438. The separate physical draft replay switch awaits its first owner test. [Owner test card](podxt-live-reads-test-card.md#390-physical-podxt-notifications).
 - [ ] [#392](https://github.com/guirossibrum/VariaxWorkbench/issues/392) awaits the owner-run electric linked-control test. The playing-buffer send switch stays closed while the effect on the PODxt Live and Variax 600 is unverified. [Owner card](podxt-linked-variax-test-card.md).
 - [ ] [#391](https://github.com/guirossibrum/VariaxWorkbench/issues/391) awaits the owner-run rig test for the ordinary PODxt direct editor. Its send switch is open for that run under #410 decision 1. Firmware companion defaults across the model catalogue remain unverified. [Original editor audit](original-parity-audit.md#podxt-live-actions).
 

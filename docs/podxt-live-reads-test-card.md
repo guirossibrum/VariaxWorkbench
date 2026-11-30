@@ -84,9 +84,9 @@ checks still govern retries and ambiguous replies.
 ## #390 physical PODxt notifications
 
 Use the verified PODxt Live 3.01 attachment with the tone bank downloaded
-and the app in Live mode. Use an owner build with the GUI notification-read
-switch enabled for the read checks. Keep the separate automatic draft replay
-switch closed. The owner runs this card. Save checks require a verified
+and the app in Live mode. Use an owner build containing #438, which enables
+GUI notification reads. Keep the separate automatic draft replay switch
+closed. The owner runs this card. Save checks require a verified
 backup, an approved restore procedure and permission for the named test slots.
 
 1. Select two saved channels rapidly on the PODxt. Check that the sidebar
@@ -115,10 +115,9 @@ backup, an approved restore procedure and permission for the named test slots.
    the active tone selected. For an approved amp setup save, the app
    updates an existing local setup without reading the stored address.
    Restore the test slots using the approved procedure.
-5. Repeat the passive notifications with a normal build. Confirm that
-   Tap, model, FX and save notifications issue no requests while the
-   GUI notification-read switch is closed. A retained draft must remain
-   available locally and a physical selection must never echo the PC.
+5. With a retained local draft, select its channel on the PODxt. Confirm
+   that the draft remains available locally and the editor sends no Program
+   Change or draft replay.
 
 This trace follows `L6SharcTonePatchManager.OnPC`, `OnCC` and `OnSysex`,
 `L6Editor.OnMIDIPatchChange`, `OnMIDIParamChange` and `OnMIDISave`, and

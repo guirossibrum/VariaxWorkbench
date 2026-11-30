@@ -405,8 +405,7 @@ fn malformed_save_revokes_cached_recall_before_passive_or_reply_filtering() {
     use line6_devices::session::Wait;
 
     for (waiting, invalid_selector) in [
-        (false, &[1, 0xf7][..]),     // truncated address
-        (true, &[0, 6, 0xf7][..]),   // unknown bank
+        (false, &[0, 6, 0xf7][..]),  // unknown bank
         (true, &[2, 127, 0xf7][..]), // out-of-range amp slot
     ] {
         let ingress = Arc::new(PodxtSaveIngress::default());

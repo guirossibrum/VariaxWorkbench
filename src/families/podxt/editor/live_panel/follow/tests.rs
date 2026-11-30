@@ -175,6 +175,124 @@ fn notification_reads_send_only_the_original_requests_through_the_gui_gate() {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn ordered_physical_save_waits_and_refreshes_the_addressed_name() {
+    let ctx = egui::Context::default();
+    let (app, _) = connected_fixture(&ctx);
+    let mut panel = LivePanel::default();
+    assert!(panel.set_device(app.tabs.entries[0].device.as_ref()));
+    let playing = buffer("Playing", 0);
+    panel.editor.accept_follow(playing.clone());
+    panel.accept_editor_read(playing, &ctx);
+    panel.initial_refresh = false;
+
+    // The wire bank is one more than the index used by OnSysex.
+    let amp = Location::new(BankKind::AmpSetups, 2).unwrap();
+    let fx = Location::new(BankKind::FxSetups, 3).unwrap();
+    for (slot, name) in [(amp, "Old amp"), (fx, "Old FX")] {
+        panel
+            .snapshot
+            .library
+            .insert(slot.address(), valid_dump(name));
+    }
+
+    let endpoint = panel.device.clone().unwrap();
+    let ingress = Arc::clone(&panel.save_ingress);
+    panel.editor.ordered_ingress = Some(Arc::clone(&ingress));
+    let pending = Arc::clone(&panel.editor.reply_pending);
+    let stop = AtomicBool::new(false);
+    let writes = std::sync::atomic::AtomicUsize::new(0);
+    let (ready, received) = std::sync::mpsc::channel();
+
+    std::thread::scope(|scope| {
+        let receiver = scope.spawn(|| {
+            let held = Cell::new(true);
+            let clock = Cell::new(Duration::ZERO);
+            let sent = Cell::new(0);
+            let mut input = Vec::new();
+            for body in [&[2, 2][..], &[3], &[3, 3, 1, 2], &[3, 3]] {
+                input.extend([0xf0, 0, 1, 0x0c, 3, 0x24]);
+                input.extend(body);
+                input.push(0xf7);
+            }
+            let mut ready = Some(ready);
+            detection::ordered::run_fixture_with_idle(
+                &endpoint.attachment,
+                &ingress,
+                &pending,
+                FakeLink {
+                    held: &held,
+                    time: &clock,
+                    writes: &sent,
+                    script: [(PodxtRequest::Stored(fx), valid_dump("Saved FX").raw)].into(),
+                    reply: Some(input),
+                },
+                || stop.load(Ordering::Acquire),
+                |link| {
+                    writes.store(link.writes.get(), Ordering::Release);
+                    Ok(())
+                },
+                || {
+                    if let Some(ready) = ready.take() {
+                        ready.send(()).unwrap();
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                    Ok(false)
+                },
+            );
+        });
+        // Always stop the fixture before the scoped thread is joined.
+        struct Stop<'a>(&'a AtomicBool);
+        impl Drop for Stop<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+        let stop = Stop(&stop);
+        received.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(
+            ingress.revision(),
+            3,
+            "only the two valid saves advance the window"
+        );
+        panel.follow_notices = ingress.take_follow();
+        assert!(matches!(
+            panel.follow_notices.make_contiguous(),
+            [(_, podxt::FollowNotice::Save(a)), (_, podxt::FollowNotice::Save(b))] if *a == amp && *b == fx
+        ));
+        let at = panel.follow_notices.back().unwrap().0;
+        let due = at + Duration::from_millis(2500);
+        panel.poll_follow_at(&ctx, due - Duration::from_millis(1));
+        assert!(panel.follow_read.is_none());
+        assert_eq!(
+            panel.follow_notices.len(),
+            1,
+            "Amp Setups does not request a read"
+        );
+        assert_eq!(panel.snapshot.library[&amp.address()].name(), "Old amp");
+        assert_eq!(panel.snapshot.library[&fx.address()].name(), "Old FX");
+
+        panel.poll_follow_at(&ctx, due);
+        assert!(panel.follow_read.is_some());
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while panel.follow_read.is_some() && Instant::now() < deadline {
+            panel.poll_follow_at(&ctx, due);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(
+            panel.snapshot.library[&fx.address()].name(),
+            "Saved FX",
+            "Follow status: {:?}",
+            panel.message
+        );
+        assert!(!pending.load(Ordering::Acquire));
+        drop(stop);
+        receiver.join().unwrap();
+        assert_eq!(writes.load(Ordering::Acquire), 1);
+    });
+}
+
 #[test]
 fn physical_controls_mark_local_drafts_and_a_tone_save_synchronizes_the_destination() {
     let ctx = egui::Context::default();
@@ -205,7 +323,6 @@ fn physical_controls_mark_local_drafts_and_a_tone_save_synchronizes_the_destinat
     for notice in [
         podxt::FollowNotice::Controller(13, 50),
         podxt::FollowNotice::Controller(69, 64),
-        podxt::FollowNotice::Controller(64, 127),
         podxt::FollowNotice::Clip,
         podxt::FollowNotice::Save(amp),
         podxt::FollowNotice::Channel(saved.channel),
@@ -214,9 +331,7 @@ fn physical_controls_mark_local_drafts_and_a_tone_save_synchronizes_the_destinat
     }
     panel.poll_follow(&ctx);
     assert_eq!(panel.playing_channel(), Some(saved.channel));
-    assert!(
-        panel.snapshot.tuner_mode && panel.snapshot.tap.is_some() && panel.snapshot.clip.is_some()
-    );
+    assert!(panel.snapshot.tuner_mode && panel.snapshot.clip.is_some());
     let amp_setup = panel.stored_tone(amp).unwrap();
     assert_eq!(amp_setup.name(), "Amp name");
     assert_eq!(amp_setup.cc(13), 50);
