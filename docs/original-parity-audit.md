@@ -176,7 +176,7 @@ display follows the send. Sound first, screen second is the reference behavior.
 | ID and action | Variax Workbench 1.75 and messages | Workbench at reviewed master and messages | Finding |
 | --- | --- | --- | --- |
 | V02. Follow preset and physical knobs, show clip and overload notices | `L6VariaxPatchManager.OnPC`, `_OnCC` and `OnSysex` filter selector and controller input. `L6VariaxMIDITranscoder.DecodeCCParamChange` maps CC 79 to tone and CC 84 to `L6VariaxDevice.HandleTuningOverride`. `L6VariaxEditor.OnParamChange` and `IsSyncClearedByParamChange` apply MIDI tone only when the preset saves it. `OnClipIndicator` gives a 200 ms pulse and `OnDSPOverload` opens an alert. `L6VariaxDevice.HandleMIDIQueueOverflow` logs to diagnostics. | `Snapshot::receive` and `follow_tone_position` show observed values and apply saved tone without echoing CC 79. Clip has its own 200 ms indicator, DSP overload is acknowledged once, and overflow is diagnostic. The observed CC 7 volume and read-only CC 84 label follow the #275 scope. | **Match** for the ordinary status and saved-tone behavior offline (#400). #398 covers dirty-slot replay and preserves the V01 settle windows. Native acceptance and physical notice coverage remain under [#275](https://github.com/guirossibrum/VariaxWorkbench/issues/275). |
-| V03. Body and pickup selectors, pickup position/angle/level/wiring, pot/cap/taper, tone position, tuning enable and offsets, twelve-string shift/detune/mix/link/reset | `L6VariaxEditor.OnParamChange`, `ShiftTuning`, `SetAllStringShift` / `SetAllStringDetune` / `SetAllStringMix` → `L6Editor.HandleParamChange` → `L6VariaxPatchManager.SendDeviceParamChange` → `L6VariaxMIDITranscoder.EncodeParamChange`. Tone knob position uses CC 79. Other model edits generate `0x3B` differences or `0x43` full loads. Alternate-tuning transitions can send a muted difference then an unmuted full program. The original does not wait for the diff acknowledgement or read the program back. | The typed controls submit each changed sample in order. Tone position emits CC 79. Program edits use `0x3B`, tuning transitions use the muted difference followed by `0x43`, and whole-model auditions use `0x43`. The editor uses the same send-only family procedures as the CLI. | **Match** for the offline program-message sequences and Follow filters (#398). (a) The editor serializes sends on the held connection. Bridge setup and checked release occur at connection boundaries. The ordinary live switch is open for the first owner test under #410 decision 1. Physical draft replay stays closed. [Control inventory](#variax-live-control-dispatch-398) |
+| V03. Body and pickup selectors, pickup position/angle/level/wiring, pot/cap/taper, tone position, tuning enable and offsets, twelve-string shift/detune/mix/link/reset | `L6VariaxEditor.OnParamChange`, `ShiftTuning`, `SetAllStringShift` / `SetAllStringDetune` / `SetAllStringMix` → `L6Editor.HandleParamChange` → `L6VariaxPatchManager.SendDeviceParamChange` → `L6VariaxMIDITranscoder.EncodeParamChange`. Tone knob position uses CC 79. Other model edits generate `0x3B` differences or `0x43` full loads. Alternate-tuning transitions can send a muted difference then an unmuted full program. The original does not wait for the diff acknowledgement or read the program back. | The typed controls submit immediately and coalesce adjacent pending samples from the same drag (#430). Tone position emits CC 79. Program edits use `0x3B`, tuning transitions use the muted difference followed by `0x43`, and whole-model auditions use `0x43`. The editor uses the same send-only family procedures as the CLI. | **Match** for the offline program-message sequences and Follow filters (#398). (a) The editor serializes sends on the held connection. Bridge setup and checked release occur at connection boundaries. The ordinary live switch is open for the first owner test under #410 decision 1. Physical draft replay stays closed. [Control inventory](#variax-live-control-dispatch-398) |
 | V04. Send / Get edit buffer | `L6EditorApp.OnAction` → `L6Editor.SendEditBuffer` → `L6VariaxPatchManager.SendDeviceEditBuffer` → `EncodePatch`: one `0x43`. Get calls `L6PatchManager.RequestEditBuffer` → `RequestDeviceEditBuffer` → `RequestDevicePatch` with no destination: two 32-word `0x3C` requests at 851 and 883 (2.5 s per wait) and loads returned settings. | Manual Send uses `EditorDevice::send` and one 0x43. Get uses `EditorDevice::get` and two metadata requests. The #399 adoption path reads before the prompt, then auditions the adopted or retained buffer when admitted. CLI separates capturing the read from adopting it. | **Match** for the offline exchange and post-read adoption. Send and adoption remain subject to their first-test switches and [#398](https://github.com/guirossibrum/VariaxWorkbench/issues/398)/[#399](https://github.com/guirossibrum/VariaxWorkbench/issues/399). File lifecycle prompts are tracked in S08. |
 | V05. Write selected, Sync modified, Read unmodified selected and Revert | `L6Librarian.actionPerformed` → `L6EditorApp.SyncDevice` → `L6PatchManager.Synchronize_Write`/ `Synchronize_Read`. Single/flagged or modified targets follow the same iterator. The family block uses `0x4C 01/00`; write uses `SendDevicePatch`: `0x43`, 100 ms, `0x61` at flash index, one wait for `0x71`. Revert uses `RequestDevicePatch`: PC then two metadata `0x3C` requests. `OnPostDeviceTask` can send PC or the unsynchronized buffer on completion. | `VariaxEditor::sync_dialog` lists modified rows independently. The shared `sync_with_playback` uses one DSP block, PC plus two metadata requests for a model read, and the ACK-only model store. A completed write can reselect the current positioned model, then run post-task playback. An error skips playback; checked release restores DSP if End was skipped. | **Match** for normal Sync, Read unmodified and Write sequences offline. Native store and playback remain in [#205](https://github.com/guirossibrum/VariaxWorkbench/issues/205). Exceptional DSP cleanup is recorded with V07 and [#399](https://github.com/guirossibrum/VariaxWorkbench/issues/399). |
 | V06. Rename bank, write bank name, revert bank name | `L6PatchTree.RenameSelected` → `ValidateRename` flags the name independently. `L6PatchManager.Synchronize` processes bank attributes before models. `L6VariaxPatchManager.SendBankName`: PC to first position, 200 ms, `0x6C` + 18 ASCII bytes, 700 ms, no ACK. `RequestBankName`: PC, 200 ms, `0x6D` request/reply. | A bank rename has its own pending marker and Sync row. Selected or batch revert addresses the bank with PC, waits 200 ms and requests `0x6D` before processing that bank’s selected models. File save and close use document persistence. The original `0x6C` sequence has a separate closed switch. | **Match** for independent selection, ordering, read sequence and close/save behavior offline. Bank-name storage remains closed pending backup, recovery and native acceptance in [#205](https://github.com/guirossibrum/VariaxWorkbench/issues/205). [Device acceptance requirements](../src/families/variax/editor/bank-name-sync-design.md#device-acceptance-boundary) |
@@ -242,16 +242,57 @@ Workbench 1.75 links `L6VariaxEditor.OnParamChange` to
 | Open or select a whole local model, manual Send, and physical selection of a dirty destination | `L6VariaxPatchManager.SendDeviceEditBuffer` uses `EncodePatch` for one `0x43`. A physical selection of a synchronized destination has no outgoing program message. |
 | Model name, author, front pickup and unchanged controls | Local only at the time of the action. `EncodeEBDifference` also suppresses empty changes when file values produce identical program words. |
 
-The original calls the parameter sender in the action handler. The Linux
-USB editor submits each changed sample immediately to its worker, keeping
-the samples in order under the rig lease. The attachment-scoped link still
-performs its identity check, bridge/session setup and checked release.
+The original calls the parameter sender synchronously from the Swing action
+handler, so AWT can coalesce pending mouse-movement and drag events while the
+handler is busy. The Rust worker starts the first edit immediately and replaces
+adjacent pending samples for the same continuous control with the newest
+sample. Discrete actions keep their order. The original MIDI manager's
+SysEx coalescing is separate: it assembles pieces of a single message before
+native submission when enabled. The attachment-scoped link performs identity,
+bridge/session setup and checked release.
 **Match** for the scoped offline live sends.
 The original and the ordinary Rust editor send without a difference ACK
 wait or program read-back. Explicit verification remains in its owner
 procedures. A synchronized recalled slot supplies the rendered difference
 baseline, and a whole-model audition establishes the first baseline when
 the working buffer has no known program.
+
+#### Live send pacing (#430)
+
+The macOS i386 Workbench 1.75 MIDI library's JNI send entry (`0x2626`)
+passes wait mode 0 for attached Line 6 hardware. `MIDIEngineBase::SendSysex`
+(`0x3a0a`) passes consecutive slices of up to 256 bytes to
+`SendSysexNoChunking` (`0x38b4`). Wait mode 0 skips that function's
+byte-count-based sleep. There is no guitar ACK wait in the Java live-send
+path. A full frame has 6,566 bytes in 26 such slices. A `0x3B` frame carries
+only the changed 24-bit words and their run headers. A difference that
+changes no program words sends nothing. When the working buffer is unknown,
+Rust needs an initial full upload to establish the baseline.
+
+On Build 746 the Linux direct relay took about 3.29 s to submit one full
+program and about 55 ms for a typical shift. The relay endpoint is full-speed
+USB with a 16-byte maximum packet and descriptor interval 5. One full
+program needs 411 interrupt transactions. Build 746 slept 5 ms after every
+transaction, so the sleep calls alone requested 2,055 ms. A 4 ms effective
+USB scheduling interval is consistent with the observed ~8 ms packet cycle
+because the sleep misses one poll. That timing model gives 3.289 s before and
+1.644 s after for a full upload. With 5 ms polls and no host sleeps the full
+upload would take about 2.06 s. The USB adapter uses synchronous completion
+for each packet. This model estimates host submission, and the original
+native sender has zero explicit pacing delay on the Line 6 hardware path.
+The physical PODxt-to-Variax link throughput and guitar DSP reload time are
+unmeasured. For comparison, standard serial MIDI at 31.25 kbit/s with ten
+bits per byte would carry the full frame in 2.10 s.
+
+Body and pickup selectors now transmit the variable-length difference
+instead of a full program when a baseline is available. A whole-model
+audition and the final unmuted half of a tuning toggle still require the
+full transfer. The predicted USB submission for a difference scales with
+its packet count, including the separately framed header and terminator.
+The held editor checks for pending commands between receives of up to 8 ms
+instead of up to 100 ms. Fake timing and framing cover the native-paced
+path. Acoustic timing and owner acceptance on the physical rig remain
+pending.
 
 `PCFilterThread.OnPC` and `DoPC` keep the last physical program and
 settle for 300 ms on a synchronized destination or 1 s on an unsynchronized

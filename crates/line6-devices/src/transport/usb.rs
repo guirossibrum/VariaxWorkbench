@@ -577,6 +577,12 @@ impl<Rig> Link for UsbInterfaceLink<Rig> {
         self.write_usb_packets(bytes)
     }
 
+    fn write_live_program(&mut self, bytes: &[u8]) -> Result<(), String> {
+        // Synchronous interrupt writes wait for USB completion. Workbench
+        // adds no host-side sleep between chunks of a live program.
+        self.write_usb_packets_using(native_paced(self.spec), bytes)
+    }
+
     fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
         read_packet(self.spec, wait, |endpoint, packet, timeout| {
             self.handle.read_interrupt(endpoint, packet, timeout)
@@ -594,12 +600,23 @@ impl<Rig> Link for UsbInterfaceLink<Rig> {
 
 impl<Rig> UsbInterfaceLink<Rig> {
     fn write_usb_packets(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.write_usb_packets_using(self.spec, bytes)
+    }
+
+    fn write_usb_packets_using(&self, spec: InterfaceSpec, bytes: &[u8]) -> Result<(), String> {
         write_packets(
-            self.spec,
+            spec,
             bytes,
             |endpoint, chunk, timeout| self.handle.write_interrupt(endpoint, chunk, timeout),
             std::thread::sleep,
         )
+    }
+}
+
+fn native_paced(spec: InterfaceSpec) -> InterfaceSpec {
+    InterfaceSpec {
+        chunk_gap: Duration::ZERO,
+        ..spec
     }
 }
 
@@ -615,7 +632,9 @@ fn write_packets(
         if sent != chunk.len() {
             return Err("Short USB write.".into());
         }
-        pause(spec.chunk_gap);
+        if !spec.chunk_gap.is_zero() {
+            pause(spec.chunk_gap);
+        }
     }
     Ok(())
 }
@@ -647,6 +666,39 @@ fn read_packet(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn variax_live_upload_uses_the_same_packets_without_adding_host_sleep() {
+        use std::cell::Cell;
+
+        let spec = VARIAX_VIA_PODXT_LIVE;
+        let mut frame = vec![0; 6566];
+        frame[..7].copy_from_slice(&[0xf0, 0, 1, 0x0c, 7, 0, 0x43]);
+        *frame.last_mut().unwrap() = 0xf7;
+        let send = |spec| {
+            let mut packets = Vec::new();
+            let elapsed = Cell::new(Duration::ZERO);
+            write_packets(
+                spec,
+                &frame,
+                |endpoint, packet, _| {
+                    assert_eq!(endpoint, 0x05);
+                    let next_poll_ms = (elapsed.get().as_millis() as u64 / 4 + 1) * 4;
+                    elapsed.set(Duration::from_millis(next_poll_ms));
+                    packets.push(packet.to_vec());
+                    Ok(packet.len())
+                },
+                |gap| elapsed.set(elapsed.get() + gap),
+            )
+            .unwrap();
+            assert_eq!(packets.len(), 411);
+            assert_eq!(packets.last().unwrap().len(), 6);
+            assert_eq!(packets.concat(), frame);
+            elapsed.get()
+        };
+        assert_eq!(send(spec), Duration::from_millis(3289));
+        assert_eq!(send(native_paced(spec)), Duration::from_millis(1644));
+    }
 
     #[cfg(target_os = "linux")]
     mod recovery {

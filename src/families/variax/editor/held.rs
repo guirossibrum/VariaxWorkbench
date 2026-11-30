@@ -10,10 +10,14 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc::{self, SyncSender},
 };
+use std::time::Duration;
 
 use variax_workbench::session_log::{
     ConnectionOutcome, ConnectionRoute, ConnectionStage, Disposition, LiveSubmitEvent, Operation,
 };
+
+// An idle receive on the shared link must yield promptly to editor sends.
+const EDITOR_RECEIVE_WAIT: Duration = Duration::from_millis(8);
 
 pub(super) const RECONNECTING: &str = "Reconnecting…";
 
@@ -137,6 +141,7 @@ impl Held {
             if !cancelled()
                 && !variax::poll_follow_updates(
                     session,
+                    EDITOR_RECEIVE_WAIT,
                     cancelled,
                     &mut publish,
                     &mut reported_connected,

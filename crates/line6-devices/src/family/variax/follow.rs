@@ -305,8 +305,13 @@ fn listen_updates<L: Link>(
             while !cancelled()
                 && window.is_none_or(|window| session.link.elapsed().saturating_sub(start) < window)
             {
-                if !poll_follow_updates(session, &cancelled, &mut publish, &mut reported_connected)?
-                {
+                if !poll_follow_updates(
+                    session,
+                    POLL,
+                    &cancelled,
+                    &mut publish,
+                    &mut reported_connected,
+                )? {
                     break;
                 }
             }
@@ -319,12 +324,13 @@ fn listen_updates<L: Link>(
 /// Read one interval of live input between editor commands.
 pub fn poll_follow_updates<L: Link>(
     session: &mut Session<L>,
+    wait: Duration,
     cancelled: impl Fn() -> bool,
     mut publish: impl FnMut(FollowUpdate),
     reported_connected: &mut bool,
 ) -> Result<bool, String> {
     let receive = Trace::FollowReceive.event();
-    let events = session.poll(POLL).inspect_err(|_| {
+    let events = session.poll(wait).inspect_err(|_| {
         receive
             .reason(Reason::TransportOrFraming)
             .record(session, Outcome::Failed);
