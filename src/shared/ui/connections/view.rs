@@ -26,6 +26,7 @@ pub fn show_startup(
     ctx: &egui::Context,
     connections: &mut Connections,
     now: Instant,
+    supported: &[(&str, &str)],
     mut paint_artwork: impl FnMut(&egui::Ui, &'static str, Rect) -> bool,
 ) -> Option<Action> {
     let was_visible = connections.visible;
@@ -46,7 +47,17 @@ pub fn show_startup(
                     vec2(width, height + theme::TARGET + theme::SPACE_16),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
-                        let action = show_rows(ui, connections, height, &mut paint_artwork, true);
+                        let action = egui::ScrollArea::vertical()
+                            .id_salt("connection-rows")
+                            .max_height(height)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                let action =
+                                    show_connecting(ui, connections, &mut paint_artwork, true);
+                                show_supported(ui, connections, supported, false);
+                                action
+                            })
+                            .inner;
                         ui.add_space(theme::SPACE_8);
                         let offline = ui.add(action_button("Edit offline")).clicked();
                         if offline {
@@ -120,7 +131,7 @@ pub fn show_observing_close(
     let rendered = window.show(ctx, |ui| {
         ui.set_width(width);
         ui.spacing_mut().item_spacing.y = theme::SPACE_8;
-        let action = show_rows(ui, connections, max_rows_height, &mut paint_artwork, false);
+        let action = show_progress_rows(ui, connections, max_rows_height, &mut paint_artwork);
         ui.separator();
         ui.allocate_ui_with_layout(
             vec2(ui.available_width(), theme::TARGET),
@@ -167,33 +178,98 @@ pub fn show_observing_close(
     action
 }
 
-fn show_rows(
+/// Show the Connecting section on Home using the current connection cards.
+pub fn show_home_connections(
+    ui: &mut egui::Ui,
+    connections: &Connections,
+    mut paint_artwork: impl FnMut(&egui::Ui, &'static str, Rect) -> bool,
+) -> Option<Action> {
+    show_connecting(ui, connections, &mut paint_artwork, false)
+}
+
+fn show_connecting(
+    ui: &mut egui::Ui,
+    connections: &Connections,
+    paint_artwork: &mut impl FnMut(&egui::Ui, &'static str, Rect) -> bool,
+    startup: bool,
+) -> Option<Action> {
+    ui.label(RichText::new("Connecting").size(theme::SECTION).strong());
+    show_rows(ui, connections, paint_artwork, true, startup)
+}
+
+/// Show each supported live family that has no current attachment.
+pub fn show_supported(
+    ui: &mut egui::Ui,
+    connections: &Connections,
+    supported: &[(&str, &str)],
+    compact: bool,
+) {
+    ui.add_space(theme::SPACE_8);
+    ui.label(RichText::new("Supported").size(theme::SECTION).strong());
+    let models = |ui: &mut egui::Ui| {
+        for &(family, name) in supported {
+            let mut rows = connections
+                .shown_rows()
+                .filter(|row| row.device.offline_editor == Some(family));
+            if rows.clone().any(row_is_connecting) {
+                continue;
+            }
+            ui.label(name);
+            if let Some(row) = rows.find(|row| row.status == Status::Disconnected) {
+                status_label(ui, row, Card::Disconnected, "Disconnected");
+            }
+        }
+    };
+    if compact {
+        ui.horizontal_wrapped(models);
+    } else {
+        models(ui);
+    }
+}
+
+fn row_is_connecting(row: &Row) -> bool {
+    !matches!(row.status, Status::Unsupported | Status::Disconnected)
+}
+
+fn show_progress_rows(
     ui: &mut egui::Ui,
     connections: &Connections,
     height: f32,
     paint_artwork: &mut impl FnMut(&egui::Ui, &'static str, Rect) -> bool,
-    startup: bool,
 ) -> Option<Action> {
     egui::ScrollArea::vertical()
         .id_salt("connection-rows")
         .max_height(height)
         .auto_shrink([false, true])
         .show(ui, |ui| {
-            let mut action = detection_summary(ui, connections, !startup);
-            for diagnostic in &connections.diagnostics {
-                ui.label(RichText::new(diagnostic).color(theme::DANGER));
-            }
-            for row in connections.shown_rows() {
-                let row_action = ui
-                    .push_id(row.attachment.device, |ui| {
-                        device_row(ui, row, paint_artwork, startup)
-                    })
-                    .inner;
-                action = action.or(row_action);
-            }
-            action
+            show_rows(ui, connections, paint_artwork, false, false)
         })
         .inner
+}
+
+fn show_rows(
+    ui: &mut egui::Ui,
+    connections: &Connections,
+    paint_artwork: &mut impl FnMut(&egui::Ui, &'static str, Rect) -> bool,
+    grouped: bool,
+    startup: bool,
+) -> Option<Action> {
+    let mut action = detection_summary(ui, connections, !grouped);
+    for diagnostic in &connections.diagnostics {
+        ui.label(RichText::new(diagnostic).color(theme::DANGER));
+    }
+    for row in connections
+        .shown_rows()
+        .filter(|row| !grouped || row_is_connecting(row))
+    {
+        let row_action = ui
+            .push_id(row.attachment.device, |ui| {
+                device_row(ui, row, paint_artwork, startup)
+            })
+            .inner;
+        action = action.or(row_action);
+    }
+    action
 }
 
 fn detection_summary(
@@ -205,16 +281,10 @@ fn detection_summary(
         Detection::Idle | Detection::Checking => ("Checking for devices…", None),
         Detection::Unavailable(reason) => ("Device detection unavailable", Some(reason.as_str())),
         Detection::Failed(reason) => ("Device check failed", Some(reason.as_str())),
-        Detection::Complete
-            if connections
-                .shown_rows()
-                .all(|row| row.status == Status::Unsupported) =>
-        {
-            (
-                "No device connected",
-                Some("No supported device is connected"),
-            )
-        }
+        Detection::Complete if !connections.shown_rows().any(row_is_connecting) => (
+            "No device connected",
+            offline_action.then_some("No supported device is connected"),
+        ),
         _ => return None,
     };
     ui.label(RichText::new(title).size(theme::SECTION).strong());

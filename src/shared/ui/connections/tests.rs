@@ -625,7 +625,7 @@ fn startup_advances_only_after_all_supported_reads_finish_and_completion_is_visi
     let mut action = None;
     let mut draw = |connections: &mut Connections, at| {
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            action = show_startup(ctx, connections, at, |_, _, _| false);
+            action = show_startup(ctx, connections, at, &[], |_, _, _| false);
         });
         action
     };

@@ -2296,21 +2296,49 @@ fn connection_window_scopes_disconnect_and_reconnect_to_the_current_generation()
 }
 
 #[test]
-fn unsupported_only_startup_keeps_no_supported_device_summary() {
+fn startup_groups_live_families_as_they_arrive_verify_and_disconnect() {
     let (ctx, mut app, source) = fixture();
+    app.startup_connection = true;
     source.usb(false, true);
     tick(&ctx, &mut app);
-    let started = frame(&ctx, &mut app, vec![]);
-    assert!(has_label(&started.shapes, "POD HD500X Connected"));
-    assert!(has_label(&started.shapes, "Live connection not supported"));
-    assert!(has_label(&started.shapes, "Open offline editor"));
+
+    let y = |view: &egui::FullOutput, label| visible_label_position(view, label).unwrap().y;
+    let empty = frame(&ctx, &mut app, vec![]);
+    assert!(y(&empty, "Connecting") < y(&empty, "No device connected"));
+    assert!(y(&empty, "No device connected") < y(&empty, "Supported"));
+    assert!(y(&empty, "Supported") < y(&empty, "PODxt Live"));
+    assert!(y(&empty, "PODxt Live") < y(&empty, "Variax 300/600"));
+    assert!(!has_label(&empty.shapes, "POD HD500X Connected"));
+    assert!(!has_label(&empty.shapes, "Device check failed"));
+    assert!(has_label(&empty.shapes, "Edit offline"));
     assert!(entries(&app).is_empty());
     assert!(source.0.borrow().completed.is_empty());
-    assert!(
-        has_label(&started.shapes, "No supported device is connected"),
-        "the startup summary disappeared when only an offline-only device was present"
-    );
-    assert!(has_label(&started.shapes, "Edit offline"));
+
+    source.usb(true, true);
+    tick(&ctx, &mut app);
+    let relay = app.detection.as_ref().unwrap().attachment_key("8-2.1");
+    let pending = frame(&ctx, &mut app, vec![]);
+    assert!(y(&pending, "Connecting") < y(&pending, "PODxt Live"));
+    assert!(y(&pending, "Checking connection…") < y(&pending, "Supported"));
+    assert!(y(&pending, "Supported") < y(&pending, "Variax 300/600"));
+
+    source.finish(relay, SimulatedGuitar::Verified("3.10"));
+    tick(&ctx, &mut app);
+    let paired = frame(&ctx, &mut app, vec![]);
+    assert!(y(&paired, "Connecting") < y(&paired, "PODxt Live Connected"));
+    assert!(y(&paired, "PODxt Live Connected") < y(&paired, "Variax 300/600 Connected"));
+    assert!(y(&paired, "Variax 300/600 Connected") < y(&paired, "Supported"));
+    assert!(!has_label(&paired.shapes, "PODxt Live"));
+    assert!(!has_label(&paired.shapes, "Variax 300/600"));
+
+    source.usb(false, true);
+    tick(&ctx, &mut app);
+    let detached = frame(&ctx, &mut app, vec![]);
+    assert!(y(&detached, "No device connected") < y(&detached, "Supported"));
+    assert!(y(&detached, "Supported") < y(&detached, "PODxt Live"));
+    assert!(y(&detached, "Supported") < y(&detached, "Variax 300/600"));
+    assert!(has_label(&detached.shapes, "Disconnected"));
+    assert!(app.startup_connection);
 }
 
 #[derive(Default)]
@@ -4229,7 +4257,9 @@ fn home_opens_exact_live_editors_and_keeps_offline_editors_separate() {
     let y = |label| visible_label_position(&home, label).unwrap().y;
     assert!(y("Open PODxt Live") < y(open_guitar));
     assert!(y(open_guitar) < y("Open connected editors"));
-    assert!(y("Open connected editors") < y("Edit offline"));
+    assert!(y("Connecting") < y("Open PODxt Live"));
+    assert!(y("Open connected editors") < y("Supported"));
+    assert!(y("Supported") < y("Edit offline"));
     assert!(!visible("Refresh guitar"));
     assert!(!visible("Retry guitar connection"));
 
@@ -4492,20 +4522,20 @@ fn a_different_route_keeps_the_previous_library_offline_and_downloads_fresh() {
 }
 
 #[test]
-fn home_excludes_unsupported_pending_and_temporarily_uncertain_devices() {
+fn home_only_offers_live_editors_for_verified_devices() {
     let (ctx, mut app, source) = fixture();
     source.usb(false, true);
     tick(&ctx, &mut app);
     assert!(!has_label(
         &frame(&ctx, &mut app, vec![]).shapes,
-        "Connected devices"
+        "Open connected editors"
     ));
     source.usb(true, true);
     tick(&ctx, &mut app);
     click_sync_label(&ctx, &mut app, "Home");
     assert!(!has_label(
         &frame(&ctx, &mut app, vec![]).shapes,
-        "Connected devices"
+        "Open connected editors"
     ));
 
     let attachment = entries(&app)[0].2.device.key.attachment.clone();
@@ -4515,6 +4545,10 @@ fn home_excludes_unsupported_pending_and_temporarily_uncertain_devices() {
     let healthy_pod = frame(&ctx, &mut app, vec![]);
     assert!(has_label(&healthy_pod.shapes, "Open PODxt Live"));
     assert!(has_label(&healthy_pod.shapes, "Retry guitar connection"));
+    let y = |label| visible_label_position(&healthy_pod, label).unwrap().y;
+    assert!(y("Connecting") < y("Open PODxt Live"));
+    assert!(y("Open PODxt Live") < y("Supported"));
+    assert!(y("Supported") < y("Variax 300/600"));
 
     source.0.borrow_mut().fail = true;
     tick(&ctx, &mut app);

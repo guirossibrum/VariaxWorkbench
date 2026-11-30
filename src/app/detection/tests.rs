@@ -6,7 +6,7 @@ use variax_workbench::device_probe::{OsMetadataSource, SyntheticSysfs};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum InventoryState {
     Ready,
-    MissingIterator,
+    RegistryFailure,
     InterfacesUnavailable,
 }
 
@@ -18,9 +18,9 @@ impl PresenceSource for UsbFixture {
     }
 
     fn usb_devices(&self) -> Result<Vec<UsbDevice>, MetadataError> {
-        if self.1.get() == InventoryState::MissingIterator {
+        if self.1.get() == InventoryState::RegistryFailure {
             return Err(MetadataError::Unreadable(
-                "missing registry iterator".into(),
+                "the USB device list from macOS".into(),
             ));
         }
         self.0.usb_devices()
@@ -194,7 +194,7 @@ fn refused_mac_pair_keeps_diagnostic_and_runs_standalone_identity() {
 fn revoked_mac_discovery_resumes_at_the_interrupted_stage_after_release() {
     let mut recovered = Vec::new();
     for interrupted in [
-        InventoryState::MissingIterator,
+        InventoryState::RegistryFailure,
         InventoryState::InterfacesUnavailable,
     ] {
         for kind in [JobKind::Initial, JobKind::DiscoverGuitar] {
@@ -240,7 +240,7 @@ fn check_revoked(
     let result = service.refresh_at(Scan::Automatic, profiles, later);
     assert_eq!(
         result.is_err(),
-        interrupted == InventoryState::MissingIterator
+        interrupted == InventoryState::RegistryFailure
     );
     observe_cancelled
         .recv_timeout(Duration::from_secs(5))
@@ -320,7 +320,7 @@ fn await_worker(service: &DetectionService) {
 #[test]
 fn completed_mac_discovery_revoked_before_collection_rearms_without_publishing_proof() {
     for interrupted in [
-        InventoryState::MissingIterator,
+        InventoryState::RegistryFailure,
         InventoryState::InterfacesUnavailable,
     ] {
         for (kind, outcome) in [
@@ -419,7 +419,7 @@ fn revoked_mac_discovery_preserves_terminal_outcomes_and_quit() {
     }
     assert_eq!(
         check_revoked(
-            InventoryState::MissingIterator,
+            InventoryState::RegistryFailure,
             JobKind::Initial,
             Outcome::MacCancelled { pod_firmware: None },
             true,
@@ -441,7 +441,7 @@ fn revoked_mac_discovery_preserves_terminal_outcomes_and_quit() {
         Outcome::OtherProcessBusy,
     ] {
         let (service, _, _) = completed_then_revoked(
-            InventoryState::MissingIterator,
+            InventoryState::RegistryFailure,
             JobKind::Initial,
             outcome,
             true,
@@ -715,7 +715,7 @@ fn linux_listener_drops_decoded_loss_after_presence_is_revoked() {
     );
 
     let profiles = super::super::registry::DEVICE_PROFILES;
-    state.set(InventoryState::MissingIterator);
+    state.set(InventoryState::RegistryFailure);
     assert!(service.refresh_at(Scan::Automatic, profiles, now).is_err());
     state.set(InventoryState::Ready);
     await_worker(&service);
