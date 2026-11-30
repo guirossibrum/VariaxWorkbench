@@ -27,6 +27,7 @@ impl From<RouteClass> for ConnectionRoute {
 }
 
 thread_local! {
+    static DEVICE_OBSERVER: RefCell<Option<Operation>> = const { RefCell::new(None) };
     static DEVICE_CHECK_STAGE: RefCell<Option<Operation>> = const { RefCell::new(None) };
 }
 
@@ -49,6 +50,10 @@ impl Operation {
 }
 
 impl Operation {
+    pub(crate) fn current_device_observer() -> Option<Self> {
+        DEVICE_OBSERVER.with_borrow(Clone::clone)
+    }
+
     /// Observe calls made by this closure on the current worker thread.
     pub fn observe_device<T>(&self, run: impl FnOnce() -> T) -> T {
         self.observe_device_filtered(|_| true, run)
@@ -62,6 +67,13 @@ impl Operation {
         if !self.sink.as_ref().is_some_and(super::SessionLog::accepting) {
             return run();
         }
+        struct Restore(Option<Operation>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                DEVICE_OBSERVER.replace(self.0.take());
+            }
+        }
+        let _restore = Restore(DEVICE_OBSERVER.replace(Some(self.clone())));
         let operation = self.clone();
         session::with_observer(
             Rc::new(move |observation| {
@@ -121,6 +133,7 @@ fn stage_name(stage: Stage) -> &'static str {
         Stage::Open => "Open",
         Stage::Release => "Release",
         Stage::Boundary(_) => "Boundary",
+        Stage::IdentityInput { .. } => "IdentityInput",
         Stage::Podxt(_) => "Podxt",
         Stage::Variax(_) => "Variax",
     }
@@ -239,12 +252,28 @@ pub(super) fn serialize_observation<S: Serializer>(
         Stage::Boundary(boundary) => Some(boundary_name(boundary)),
         _ => None,
     };
+    let identity_input = match observation.stage {
+        Stage::IdentityInput {
+            before_request,
+            counts,
+        } => Some(IdentityInputFacts {
+            before_request,
+            variax: counts.variax,
+            podxt: counts.podxt,
+            other_identity: counts.other_identity,
+            malformed_identity: counts.malformed_identity,
+            other_messages: counts.other_messages,
+            duplicates: counts.duplicates,
+        }),
+        _ => None,
+    };
     let orphan_quiet = observation.outcome == Outcome::OrphanQuiet;
     let fields = 8
         + usize::from(orphan_quiet)
         + usize::from(variax.is_some())
         + usize::from(podxt.is_some())
-        + usize::from(boundary.is_some());
+        + usize::from(boundary.is_some())
+        + usize::from(identity_input.is_some());
     let mut record = serializer.serialize_struct("TransportObservation", fields)?;
     record.serialize_field("stage", stage_name(observation.stage))?;
     // The legacy gate operation ID is a closed, fieldless enum.
@@ -272,7 +301,21 @@ pub(super) fn serialize_observation<S: Serializer>(
     if let Some(facts) = podxt {
         record.serialize_field("podxt", &facts)?;
     }
+    if let Some(facts) = identity_input {
+        record.serialize_field("identity_input", &facts)?;
+    }
     record.end()
+}
+
+#[derive(serde::Serialize)]
+struct IdentityInputFacts {
+    before_request: bool,
+    variax: usize,
+    podxt: usize,
+    other_identity: usize,
+    malformed_identity: usize,
+    other_messages: usize,
+    duplicates: usize,
 }
 
 #[cfg(test)]

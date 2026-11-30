@@ -3,6 +3,16 @@
 pub const REQUEST: [u8; 6] = [0xf0, 0x7e, 0x7f, 0x06, 0x01, 0xf7];
 pub const LINE6: [u8; 3] = [0x00, 0x01, 0x0c];
 
+/// Complete universal identity reply framing, including other manufacturers.
+pub fn is_complete_reply(message: &[u8]) -> bool {
+    matches!(message, [0xf0, 0x7e, _, 6, 2, .., 0xf7])
+        && match message.get(5) {
+            Some(0) => message.len() == 17,
+            Some(_) => message.len() == 15,
+            None => false,
+        }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Identity {
     pub manufacturer: [u8; 3],

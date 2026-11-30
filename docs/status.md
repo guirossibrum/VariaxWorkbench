@@ -10,6 +10,8 @@ Detailed evidence and limitations: [body interpolation](body-definitions.md),
 
 ## Verified and passing
 
+- [x] Linux startup discards queued input before the guitar inquiry, accepts identical replies within the existing Variax reply window and stops on distinct identities. The PODxt wait ends when the selected port answers as a PODxt Live. Fake routes cover stale input, split replies, duplicates, conflicting identities and checked cleanup. Session logs record only identity input categories and counts. Owner verification after a workspace switch is pending. [#429](https://github.com/guirossibrum/VariaxWorkbench/issues/429).
+
 - [x] The shell toolbar shares one button height, baseline and spacing on Home, PODxt Live and Variax Workbench. Whole buttons wrap to the left edge of the menu when space runs out. The offline fixture covers 36 frames at four widths, including the macOS title-bar inset at 2× and the Detect devices confirmation. Native macOS verification is pending. [#427](https://github.com/guirossibrum/VariaxWorkbench/issues/427).
 
 - [x] [#424](https://github.com/guirossibrum/VariaxWorkbench/issues/424) inventories the 13 original coefficient imports and adds an opt-in Rust profile that matches 206,228 recorded scalar tuples, 110 generator cases and 60 original Java/native factory programs on Linux x86-64. Double tangent uses two exact lookups and differs from host glibc on 544 of 262,143 unrecorded grid inputs. [Sources, licences and offline replay](math-profiles.md#pinned-glibc-corpus-candidate-424).

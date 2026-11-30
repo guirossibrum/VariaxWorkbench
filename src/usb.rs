@@ -11,7 +11,7 @@ use crate::{
 };
 use line6_devices::device_lock::DeviceLock;
 use line6_devices::family::variax::transport::VARIAX_VIA_PODXT_LIVE as USB;
-use line6_devices::session::{Boundary, Stage, observe_boundary};
+use line6_devices::session::{Boundary, IdentityInput, Stage, observe_boundary};
 use line6_devices::transport::usb::UsbInterfaceLink;
 use std::{
     collections::VecDeque,
@@ -311,10 +311,29 @@ impl IdentityTransport for Session {
         self.claimed
     }
 
+    fn drain_identity_input(
+        &mut self,
+        cancel: &AtomicBool,
+        counts: &mut IdentityInput,
+    ) -> Result<(), IdentityFailure> {
+        self.queue.clear();
+        self.decoder = SysexDecoder::default();
+        self.orphan_end = false;
+        drain_identity_input(cancel, counts, |wait| {
+            let mut packet = [0; identity_stage::LISTEN_BYTES];
+            match self
+                .handle
+                .read_interrupt(USB.endpoint_in, &mut packet, wait)
+            {
+                Ok(length) => Ok(Some(packet[..length].to_vec())),
+                Err(rusb::Error::Timeout) => Ok(None),
+                Err(_) => Err(IdentityFailure::ReadFailed),
+            }
+        })
+    }
+
     fn send_identity_request(&mut self) -> Result<(), IdentityFailure> {
-        // One question, sent as soon as interface 1 is ready. The read that
-        // already recognized this guitar did not wait first and did not ask
-        // again. The three-second window starts after this write.
+        // The three-second reply window starts after the write.
         self.send_read_command(&read_session::IDENTITY_REQUEST)
             .map_err(|_| IdentityFailure::SendFailed)?;
         self.reply_deadline = Some(Instant::now() + identity_stage::REPLY_TIMEOUT);
@@ -388,6 +407,40 @@ impl IdentityTransport for Session {
 
     fn reattach_failed(&self) -> bool {
         self.reattach_did_fail
+    }
+}
+
+/// Retire the queued input on this route before sending the inquiry. Use a
+/// separate decoder so a pre-request fragment cannot join a new reply.
+fn drain_identity_input(
+    cancel: &AtomicBool,
+    counts: &mut IdentityInput,
+    mut read: impl FnMut(Duration) -> Result<Option<Vec<u8>>, IdentityFailure>,
+) -> Result<(), IdentityFailure> {
+    const QUIET: Duration = Duration::from_millis(20);
+    const LIMIT: Duration = Duration::from_millis(100);
+    let deadline = Instant::now() + LIMIT;
+    let mut decoder = SysexDecoder::default();
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(IdentityFailure::Cancelled);
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        // A zero libusb timeout would make the read unbounded.
+        if remaining < Duration::from_millis(1) {
+            return Err(IdentityFailure::ReadFailed);
+        }
+        let Some(packet) = read(remaining.min(QUIET))? else {
+            if !decoder.unfinished().is_empty() {
+                counts.record_sysex(decoder.unfinished());
+            }
+            return Ok(());
+        };
+        for frame in decode_interrupt_packet(&mut decoder, &packet)
+            .map_err(|_| IdentityFailure::ReadFailed)?
+        {
+            counts.record_sysex(&frame);
+        }
     }
 }
 
@@ -540,6 +593,20 @@ impl<L: line6_devices::session::Link> IdentityTransport for MacIdentity<L> {
     }
     fn claim_succeeded(&self) -> bool {
         true
+    }
+
+    fn drain_identity_input(
+        &mut self,
+        cancel: &AtomicBool,
+        counts: &mut IdentityInput,
+    ) -> Result<(), IdentityFailure> {
+        self.queued.clear();
+        self.decoder = SysexDecoder::default();
+        drain_identity_input(cancel, counts, |wait| {
+            self.link
+                .read(wait)
+                .map_err(|_| IdentityFailure::ReadFailed)
+        })
     }
 
     fn send_identity_request(&mut self) -> Result<(), IdentityFailure> {
@@ -763,6 +830,7 @@ mod tests {
     #[derive(Default)]
     struct MacFake {
         packets: std::collections::VecDeque<Vec<u8>>,
+        stale: std::collections::VecDeque<Vec<u8>>,
         written: Vec<Vec<u8>>,
         elapsed: super::Duration,
         released: usize,
@@ -778,7 +846,11 @@ mod tests {
             Ok(())
         }
         fn read(&mut self, wait: super::Duration) -> Result<Option<Vec<u8>>, String> {
-            let packet = self.packets.pop_front();
+            let packet = if self.written.is_empty() {
+                self.stale.pop_front()
+            } else {
+                self.packets.pop_front()
+            };
             if packet.is_none() {
                 self.elapsed += wait;
             }
@@ -804,8 +876,9 @@ mod tests {
                 None,
             ),
             (vec![vec![0xf7]], false, Some(IdentityFailure::TimedOut)),
+            (vec![reply.clone(), reply.clone()], false, None),
             (
-                vec![reply.clone(), reply.clone()],
+                vec![reply.clone(), identity_stage::bridge_reply()],
                 false,
                 Some(IdentityFailure::Ambiguous),
             ),
@@ -817,6 +890,7 @@ mod tests {
         ] {
             let fake = MacFake {
                 packets: packets.into(),
+                stale: [identity_stage::bridge_reply(), reply[..16].to_vec()].into(),
                 fail_release,
                 ..Default::default()
             };

@@ -2989,7 +2989,7 @@ mod tests {
         assert_eq!(probe.backend().calls(), calls);
         // Detach, claim, alternate setting, one identity request, the reply,
         // the rest of the window, release, then reattach. No settings bytes.
-        assert_eq!(probe.backend().identity_calls(), 8);
+        assert_eq!(probe.backend().identity_calls(), 9);
         assert_eq!(probe.backend().calls().settings_reads, 0);
     }
 
@@ -3049,7 +3049,7 @@ mod tests {
             (
                 identity_stage::ScriptedIdentity::several(vec![
                     identity_stage::bridge_reply(),
-                    identity_stage::bridge_reply(),
+                    identity_stage::guitar_reply(),
                 ]),
                 IdentityFailure::Ambiguous,
             ),
@@ -3088,7 +3088,7 @@ mod tests {
         assert_eq!(probe.status(Stage::Identification), StageStatus::Stopped);
         assert_eq!(probe.status(Stage::SettingsRead), StageStatus::NotRun);
         assert_eq!(probe.backend().calls().settings_reads, 0);
-        assert_eq!(probe.backend().identity_calls(), 8);
+        assert_eq!(probe.backend().identity_calls(), 9);
         let report = probe.sanitized_report();
         assert!(report.contains("stop=inconsistent"), "{report}");
         assert!(report.contains("bridge=podxt-live-3.01"), "{report}");
@@ -3136,10 +3136,10 @@ mod tests {
     }
 
     #[test]
-    fn a_reply_that_arrives_after_the_first_valid_one_does_not_pass() {
+    fn a_distinct_reply_that_arrives_after_the_first_valid_one_does_not_pass() {
         let mut probe = scripted(
             identity_stage::ScriptedIdentity::new([identity_stage::guitar_reply()])
-                .arrive_after_first(identity_stage::guitar_reply()),
+                .arrive_after_first(identity_stage::bridge_reply()),
         );
         probe.answer(Consent::Yes);
         probe.answer(Consent::Yes);

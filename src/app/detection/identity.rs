@@ -767,7 +767,7 @@ mod pod {
     ) -> Result<Option<FirmwareNotice>, String> {
         let mut log = Quiet;
         let mut session = Session::new(link, policy, &mut log);
-        variax_workbench::identity_stage::podxt::identify_linux(&mut session, || {
+        variax_workbench::identity_stage::podxt::identify_linux_startup(&mut session, || {
             check_cancel(cancel)
         })
         .map(|reply| FirmwareNotice::podxt(&reply))
@@ -786,6 +786,7 @@ mod pod {
             now: Duration,
             writes: Vec<Vec<u8>>,
             replies: Vec<Vec<u8>>,
+            queued: Vec<Vec<u8>>,
         }
 
         impl Link for FakeMidi {
@@ -799,7 +800,7 @@ mod pod {
             fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
                 self.now += wait;
                 Ok(if self.writes.is_empty() {
-                    None
+                    self.queued.pop()
                 } else {
                     self.replies.pop()
                 })
@@ -825,7 +826,8 @@ mod pod {
                     },
                     false,
                 ),
-                (vec![bridge_reply(), bridge_reply()], false),
+                (vec![[bridge_reply(), bridge_reply()].concat()], true),
+                (vec![[bridge_reply(), guitar_reply()].concat()], false),
                 (vec![], false),
             ] {
                 let mut link = FakeMidi {
@@ -895,7 +897,7 @@ mod pod {
                     Some(ReplyKind::Identity),
                 ),
                 (
-                    vec![bridge_reply(), bridge_reply()],
+                    vec![[bridge_reply(), guitar_reply()].concat()],
                     TransportOutcome::Rejected,
                     Some(ReplyKind::Identity),
                 ),
@@ -935,6 +937,31 @@ mod pod {
                 );
                 assert_eq!(link.writes, [REQUEST]);
             }
+        }
+
+        #[test]
+        fn startup_ignores_queued_identity_and_partial_input_and_finishes_on_the_pod_reply() {
+            let pod = bridge_reply();
+            let mut link = FakeMidi {
+                queued: vec![pod[..16].to_vec(), guitar_reply()],
+                // The queued partial's tail arrives before two identical complete replies.
+                replies: vec![[pod[16..].to_vec(), pod.clone(), pod].concat()],
+                ..Default::default()
+            };
+            assert!(matches!(
+                identify(&mut link, &AtomicBool::new(false)),
+                Ok(None)
+            ));
+            assert_eq!(link.writes, [REQUEST]);
+            assert_eq!(link.elapsed(), Duration::from_millis(300));
+
+            let mut stale_and_tail_only = FakeMidi {
+                queued: vec![bridge_reply()[..16].to_vec(), bridge_reply()],
+                replies: vec![vec![0xf7]],
+                ..Default::default()
+            };
+            assert!(identify(&mut stale_and_tail_only, &AtomicBool::new(false)).is_err());
+            assert_eq!(stale_and_tail_only.elapsed(), Duration::from_millis(3200));
         }
 
         #[test]
