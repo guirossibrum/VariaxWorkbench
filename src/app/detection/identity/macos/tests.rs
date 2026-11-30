@@ -256,6 +256,13 @@ fn pod_startup_reports_unaccepted_receive_data() {
     }
 }
 
+struct PodIdentityOnly;
+impl GatePolicy for PodIdentityOnly {
+    fn allows(&self, operation: Operation) -> bool {
+        operation == Operation::PodxtIdentity
+    }
+}
+
 #[test]
 fn pod_startup_retries_orphan_tail_on_the_open_link_then_verifies_split_reply() {
     let pod_replies = vec![vec![vec![0xf7]], split_reply(bridge_reply())];
@@ -291,16 +298,15 @@ fn pod_startup_retries_orphan_tail_on_the_open_link_then_verifies_split_reply() 
         pod_replies: Some(pod_replies),
         ..Default::default()
     };
-    let link = linux.open(Interface::Podxt).unwrap();
-    let result = super::super::pod::identify_and_finish(link, &linux.cancel, |link| {
-        assert_eq!(link.elapsed(), Duration::from_millis(3200));
-        linux.finish(&link)
-    });
-    assert!(matches!(
-        result,
-        Err(super::super::pod::CheckedIdentityError::Exchange(reason))
-            if reason == "No PODxt identity answered."
-    ));
+    let mut link = linux.open(Interface::Podxt).unwrap();
+    let mut quiet = Quiet;
+    let mut session = Session::new(&mut link, &PodIdentityOnly, &mut quiet);
+    let result =
+        variax_workbench::identity_stage::podxt::identify_linux_startup(&mut session, || Ok(()));
+    assert_eq!(result.unwrap_err(), "No PODxt identity answered.");
+    assert_eq!(link.elapsed(), Duration::from_millis(3200));
+    linux.finish(&link).unwrap();
+    drop(link);
     linux.assert_pod_only(&[200]);
 }
 
