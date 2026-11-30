@@ -682,7 +682,6 @@ mod tests {
     };
     use super::super::{LibraryOrigin, refresh::tests::verified_tab};
     use super::*;
-    #[cfg(target_os = "linux")]
     use crate::editor::tests::app;
     use std::time::SystemTime;
     use variax_workbench::{bundle::BundleFile, document::SlotBuffer};
@@ -906,7 +905,11 @@ mod tests {
             editor.sync_row_label(rows[1])
         );
 
-        editor.device_sync.fixture = Some(super::super::procedure_device::tests::checked_sync_wire);
+        #[cfg(target_os = "linux")]
+        {
+            editor.device_sync.fixture =
+                Some(super::super::procedure_device::tests::checked_sync_wire);
+        }
         assert!(!editor.sync_rows_ready(Action::Sync, &rows));
         assert!(!editor.sync_rows_ready(Action::WriteSelected, &rows[..1]));
         assert_eq!(
