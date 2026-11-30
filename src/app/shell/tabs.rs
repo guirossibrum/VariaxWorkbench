@@ -78,17 +78,6 @@ pub(super) struct EditorServices<'a> {
 }
 
 impl EditorServices<'_> {
-    /// Complete on the originating tab, even if the user has switched tabs.
-    #[allow(dead_code)] // Editor-lane migration, see docs/non-blocking-pickers.md.
-    pub fn request_picker<E: FamilyTab>(
-        &mut self,
-        ctx: &egui::Context,
-        request: PickRequest,
-        complete: impl FnOnce(&mut E, Option<PathBuf>, &mut EditorServices<'_>) + 'static,
-    ) -> bool {
-        self.request_picker_with_discard::<E>(ctx, request, complete, || {})
-    }
-
     /// Supply a completion for a discarded result whose editor is unavailable.
     pub fn request_picker_with_discard<E: FamilyTab>(
         &mut self,

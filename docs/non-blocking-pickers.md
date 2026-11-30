@@ -10,10 +10,9 @@ Closing Device check or recording discards that window's pending result.
 
 ## Editor lane handoff
 
-Use `EditorServices::request_picker::<Self>(ctx, request, complete)` for
-family-editor actions. Choose a `PickRequest` for the file filters and
-suggested name. The method returns whether the request was accepted. A
-duplicate request returns `false` and never runs its completion.
+Choose a `PickRequest` for the file filters and suggested name.
+`request_picker_with_discard` returns whether the request was accepted.
+A duplicate request returns `false` and never runs its completion.
 
 The completion is a one-shot callback with the originating editor, the
 selected `Option<PathBuf>`, and fresh `EditorServices`. `None` means the

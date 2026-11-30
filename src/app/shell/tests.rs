@@ -170,7 +170,7 @@ fn pending_picker_keeps_rendering_and_routes_an_editor_result_to_its_origin() {
     let routed = std::rc::Rc::new(std::cell::Cell::new(false));
     let completed = routed.clone();
     app.with_tab(origin, |_, services| {
-        assert!(services.request_picker::<VariaxEditor>(
+        assert!(services.request_picker_with_discard::<VariaxEditor>(
             &ctx,
             PickRequest::SaveWorkbenchFile {
                 name: "suggested.vwm".into(),
@@ -180,7 +180,8 @@ fn pending_picker_keeps_rendering_and_routes_an_editor_result_to_its_origin() {
                 assert_eq!(path, Some(PathBuf::from("selected.vwm")));
                 editor.change(|preset| preset.rename("Picker result"));
                 completed.set(true);
-            }
+            },
+            || panic!("the originating editor is still available")
         ));
     });
     app.new_tab(registry::LEGACY_STARTUP);

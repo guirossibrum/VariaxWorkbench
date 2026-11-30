@@ -1824,7 +1824,7 @@ impl LivePanel {
     }
 
     /// Change-only staging, as in the original BundleStructureValidator.ValidateRename.
-    #[allow(dead_code, reason = "#395 adds the setup transfer caller")]
+    #[cfg(test)]
     pub(super) fn stage_locker_patch(
         &mut self,
         slot: Location,

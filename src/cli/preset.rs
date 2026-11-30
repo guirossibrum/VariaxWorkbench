@@ -1,10 +1,10 @@
-use std::{io::Read, path::Path};
+use std::path::Path;
 use variax_workbench::cli_output::CommandError;
 use variax_workbench::outputln;
 use variax_workbench::{
     document::save_new,
     firmware::{VARIAX_300_600_PRODUCT_ID, VARIAX_500_700_PRODUCT_ID},
-    open_regular_file, path_facts,
+    open_candidate,
     pod_preset::{PodTone, TONE_BYTES_CEILING, ToneError},
     preset::PresetFile,
     rig::ProductProfile,
@@ -18,23 +18,18 @@ enum OfflinePreset {
 impl OfflinePreset {
     fn read(path: &Path) -> Result<Self, String> {
         let with_path = |detail: &str| format!("{}: {detail}", path.display());
-        let facts = path_facts(path).map_err(|error| with_path(&error.to_string()))?;
-        if !facts.regular_file {
-            return Err(with_path("input must be a regular file"));
-        }
-        let too_large = || with_path("preset exceeds the 1 MiB offline file limit");
-        if facts.len > TONE_BYTES_CEILING {
-            return Err(too_large());
-        }
-        let mut bytes = Vec::new();
-        open_regular_file(path)
-            .map_err(|error| with_path(&error.to_string()))?
-            .take(TONE_BYTES_CEILING + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|error| with_path(&error.to_string()))?;
-        if bytes.len() as u64 > TONE_BYTES_CEILING {
-            return Err(too_large());
-        }
+        let bytes = open_candidate(path, TONE_BYTES_CEILING).map_err(|error| {
+            // Keep the CLI diagnostics for the shared picker's validation failures.
+            match error.as_str() {
+                "Choose a regular preset, bank, or collection file." => {
+                    with_path("input must be a regular file")
+                }
+                "File exceeds the offline open size limit." => {
+                    with_path("preset exceeds the 1 MiB offline file limit")
+                }
+                _ => error,
+            }
+        })?;
         Self::parse(bytes).map_err(|detail| with_path(&detail))
     }
 
