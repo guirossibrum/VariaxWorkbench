@@ -209,12 +209,23 @@ impl VariaxEditor {
             && !self.follow.disconnected()
             && !self.device_sync.stopped_after_store()
             && !self.is_reading()
-            && !self.live_edit.busy()
+            && !self.live_edit.shows_operation_progress()
             && !self.blocking_prompt();
         let setup = ui
             .add_enabled(ready, egui::Button::new("String Volume Setup…"))
             .on_disabled_hover_text(EDIT_UNAVAILABLE);
         if let Some(input) = button_input(&setup) {
+            if self.wait_for_live_send() {
+                diagnostics::action(
+                    EditorAction::Command {
+                        command: UiCommand::StringVolume,
+                        input,
+                    },
+                    Disposition::Blocked,
+                );
+                ui.close();
+                return;
+            }
             self.string_volume.trace = Some(diagnostics::action(
                 EditorAction::Command {
                     command: UiCommand::StringVolume,

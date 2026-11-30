@@ -216,6 +216,7 @@ pub(super) struct LiveEdit {
     selections: VecDeque<Selection>,
     queued: VecDeque<QueuedEdit>,
     worker: Option<Work>,
+    pub(super) waiting: bool,
     fetched: Option<(PresetFile, Operation)>,
     #[cfg(test)]
     fake_manual_send_unlocked: bool,
@@ -241,6 +242,10 @@ impl LiveEdit {
 
     pub(super) fn busy(&self) -> bool {
         self.worker.is_some()
+    }
+
+    pub(super) fn background_send(&self) -> bool {
+        self.busy() && !self.shows_operation_progress()
     }
 
     pub(super) fn shows_operation_progress(&self) -> bool {
@@ -838,10 +843,10 @@ impl VariaxEditor {
     }
 
     pub(super) fn edit_buffer_actions(&mut self, ui: &mut egui::Ui) {
-        let idle = self.edit_buffer_available() && !self.live_edit.busy();
+        let available = self.edit_buffer_available() && !self.live_edit.shows_operation_progress();
         let send = ui
             .add_enabled(
-                idle && self.has_edit_buffer_model() && self.live_edit.ready(Action::Send),
+                available && self.has_edit_buffer_model() && self.live_edit.ready(Action::Send),
                 egui::Button::new("Send Edit Buffer"),
             )
             .on_disabled_hover_text(if MANUAL_EDIT_BUFFER_SEND_LOCKED {
@@ -859,12 +864,16 @@ impl VariaxEditor {
                 },
                 Disposition::Accepted,
             );
-            self.start_edit_buffer_with(Action::Send, self.live_model(), trace);
+            if self.wait_for_live_send() {
+                record(&trace, Action::Send, Disposition::Blocked);
+            } else {
+                self.start_edit_buffer_with(Action::Send, self.live_model(), trace);
+            }
             ui.close();
         }
         let read = ui
             .add_enabled(
-                idle && self.live_edit.ready(Action::Get),
+                available && self.live_edit.ready(Action::Get),
                 egui::Button::new("Read current model from guitar…"),
             )
             .on_hover_text("Read the guitar’s working buffer (Get Edit Buffer in Workbench 1.75). Opens an editable model. Use Save As to write a file.");
@@ -878,7 +887,11 @@ impl VariaxEditor {
                 },
                 Disposition::Accepted,
             );
-            self.read_edit_buffer(trace);
+            if self.wait_for_live_send() {
+                record(&trace, Action::Get, Disposition::Blocked);
+            } else {
+                self.read_edit_buffer(trace);
+            }
             ui.close();
         }
     }
@@ -1007,10 +1020,20 @@ impl VariaxEditor {
 
     #[cfg(test)]
     pub(super) fn hold_fake_edit(&mut self) -> std::sync::mpsc::Sender<()> {
+        self.hold_fake_send(Action::Send)
+    }
+
+    #[cfg(test)]
+    pub(super) fn hold_fake_live_send(&mut self) -> std::sync::mpsc::Sender<()> {
+        self.hold_fake_send(Action::Automatic)
+    }
+
+    #[cfg(test)]
+    fn hold_fake_send(&mut self, action: Action) -> std::sync::mpsc::Sender<()> {
         let (finish, wait) = std::sync::mpsc::channel();
         self.live_edit.worker = Some(Work {
             trace: diagnostics::begin(),
-            action: Action::Send,
+            action,
             model: self.live_model(),
             selection: None,
             generation: self.live_edit.generation,
@@ -1027,6 +1050,9 @@ impl VariaxEditor {
 
     pub(super) fn poll_edit_buffer(&mut self, ctx: &egui::Context) {
         self.advance_edit_buffer();
+        if !self.live_edit.background_send() {
+            self.live_edit.waiting = false;
+        }
         if self.live_edit.busy() || self.live_edit.selecting() {
             ctx.request_repaint_after(Duration::from_millis(10));
         }

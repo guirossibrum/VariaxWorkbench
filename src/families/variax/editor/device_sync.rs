@@ -60,6 +60,7 @@ pub(super) struct DeviceSync {
     attachment: Option<Attachment>,
     prompt: Option<Prompt>,
     prompt_trace: Option<Operation>,
+    queued_sync: Option<Operation>,
     pub(super) imported_backup: Option<PathBuf>,
     worker: Option<Worker>,
     unsafe_store: bool,
@@ -72,6 +73,7 @@ impl DeviceSync {
         if self.attachment != attachment {
             self.cancel();
             self.dismiss_prompt();
+            self.dismiss_queued_sync();
             self.attachment = attachment;
         }
     }
@@ -95,6 +97,18 @@ impl DeviceSync {
                 EditorAction::Decision {
                     dialog: Dialog::Sync,
                     decision: Decision::Cancel,
+                    input: WidgetInput::Other,
+                },
+                Disposition::Cancelled,
+            );
+        }
+    }
+
+    pub(super) fn dismiss_queued_sync(&mut self) {
+        if let Some(trace) = self.queued_sync.take() {
+            trace.variax_editor(
+                EditorAction::Command {
+                    command: Command::Sync,
                     input: WidgetInput::Other,
                 },
                 Disposition::Cancelled,
@@ -203,23 +217,52 @@ impl VariaxEditor {
             #[cfg(test)]
             self.slot_file_buttons.insert("sync-button", sync.rect);
             if let Some(input) = button_input(&sync) {
-                let rows = self.modified_guitar_rows();
-                self.device_sync.prompt_trace = Some(diagnostics::action(
+                let waiting = self.wait_for_live_send();
+                let rows = if waiting {
+                    Vec::new()
+                } else {
+                    self.modified_guitar_rows()
+                };
+                let trace = diagnostics::action(
                     EditorAction::Command {
                         command: Command::Sync,
                         input,
                     },
-                    if rows.is_empty() {
+                    if waiting {
+                        Disposition::Queued
+                    } else if rows.is_empty() {
                         Disposition::NoOp
                     } else {
                         Disposition::Accepted
                     },
-                ));
-                self.device_sync.prompt = Some(Prompt::Choose(
-                    rows.into_iter().map(|row| (row, true)).collect(),
-                ));
+                );
+                if waiting {
+                    self.device_sync.dismiss_queued_sync();
+                    self.device_sync.queued_sync = Some(trace);
+                } else {
+                    self.show_sync_choices(rows, trace);
+                }
             }
         }
+    }
+
+    pub(super) fn open_queued_sync(&mut self) {
+        if !self.live_edit.busy()
+            && !self.is_reading()
+            && !self.opening_file
+            && !self.blocking_prompt()
+            && self.has_current_guitar_library()
+            && let Some(trace) = self.device_sync.queued_sync.take()
+        {
+            self.show_sync_choices(self.modified_guitar_rows(), trace);
+        }
+    }
+
+    fn show_sync_choices(&mut self, rows: Vec<Row>, trace: Operation) {
+        self.device_sync.prompt_trace = Some(trace);
+        self.device_sync.prompt = Some(Prompt::Choose(
+            rows.into_iter().map(|row| (row, true)).collect(),
+        ));
     }
 
     pub(super) fn confirm_position_action(
@@ -688,7 +731,7 @@ mod tests {
 
     #[test]
     #[cfg(target_os = "linux")]
-    fn sync_and_read_unmodified_keep_the_confirmation_and_exact_traffic_on_one_operation() {
+    fn sync_clicked_during_live_send_waits_then_runs_the_confirmed_traffic() {
         use super::super::{diagnostics::TestCapture, procedure_device::tests::checked_sync_wire};
         use egui::{Event, PointerButton, Pos2, Rect};
 
@@ -740,6 +783,7 @@ mod tests {
                     );
                 });
             };
+            let release = editor.hold_fake_live_send();
             for button in [
                 "sync-button",
                 "sync-bank-2",
@@ -757,6 +801,21 @@ mod tests {
                 };
                 frame(editor, vec![Event::PointerMoved(pos), pointer(true)]);
                 frame(editor, vec![pointer(false)]);
+                if button == "sync-button" {
+                    assert!(editor.live_edit.busy());
+                    assert!(!editor.device_sync.prompting());
+                    assert!(!editor.device_sync.busy());
+                    assert_eq!(FamilyTab::status(editor).0, "Waiting for the guitar…");
+                    release.send(()).unwrap();
+                    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+                    while editor.live_edit.busy() {
+                        assert!(std::time::Instant::now() < deadline);
+                        FamilyTab::poll(editor, &ctx);
+                        std::thread::yield_now();
+                    }
+                    assert!(editor.device_sync.prompting());
+                    assert!(!editor.device_sync.busy());
+                }
             }
             let deadline = std::time::Instant::now() + Duration::from_secs(2);
             while editor.device_sync.busy() {
@@ -770,7 +829,7 @@ mod tests {
             let (_, records) = capture.finish();
             let intent = records
                 .iter()
-                .find(|r| r["action"]["command"] == "sync" && r["disposition"] == "accepted")
+                .find(|r| r["action"]["command"] == "sync" && r["disposition"] == "queued")
                 .unwrap();
             let operation = &intent["operation"];
             assert_eq!(intent["action"]["input"], "pointer");

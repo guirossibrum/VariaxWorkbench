@@ -87,6 +87,7 @@ pub(super) struct LivePanel {
     advanced_edits: bool,
     panel: Option<StagePanel>,
     scroll_to_panel: bool,
+    waiting_for_live_send: bool,
     message: Option<String>,
     // Count intent before admission so the test transport cannot mask it.
     #[cfg(test)]
@@ -709,16 +710,34 @@ impl LivePanel {
     }
 
     pub(super) fn busy(&self) -> bool {
+        self.menu_busy() || self.editor.background_send()
+    }
+
+    pub(super) fn menu_busy(&self) -> bool {
         #[cfg(any(test, target_os = "linux", target_os = "macos"))]
         if self.follow_read.is_some() {
             return true;
         }
         self.worker.is_some()
-            || self.editor.busy()
+            || self.editor.menu_busy()
             || self.store.busy()
             || self.patch_job.is_some()
             || self.patch_prompt
             || self.locker.busy()
+    }
+
+    pub(super) fn wait_for_live_send(&mut self) -> bool {
+        if self.editor.background_send() {
+            self.waiting_for_live_send = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn waiting_status(&self) -> Option<&'static str> {
+        (self.waiting_for_live_send && self.editor.background_send())
+            .then_some("Waiting for the PODxt Live…")
     }
 
     pub(super) fn shows_operation_progress(&self) -> bool {
@@ -1461,6 +1480,9 @@ impl LivePanel {
     }
 
     pub(super) fn poll(&mut self, ctx: &egui::Context) {
+        if !self.editor.background_send() {
+            self.waiting_for_live_send = false;
+        }
         self.poll_locker(ctx);
         if self.locker.busy() {
             return;
@@ -1690,6 +1712,11 @@ impl LivePanel {
 
     fn device_ready(&self) -> bool {
         self.connected() && self.pending_reply_message().is_none()
+    }
+
+    pub(super) fn menu_device_ready(&self) -> bool {
+        self.connected()
+            && (self.editor.background_send() || self.pending_reply_message().is_none())
     }
 
     pub(super) fn pending_reply_message(&self) -> Option<&'static str> {
@@ -2154,13 +2181,14 @@ impl LivePanel {
     }
 
     pub(super) fn toolbar(&mut self, ui: &mut egui::Ui, current: &mut bool) {
-        let idle = !self.busy();
-        let connected = self.device_ready();
+        let idle = !self.menu_busy();
+        let connected = self.menu_device_ready();
         if self.connected() {
             if self.advanced_editing()
                 && ui
                     .add_enabled(idle && self.live_editing, egui::Button::new("Edit"))
                     .podxt_clicked(PodxtAction::EnterEdit)
+                && !self.wait_for_live_send()
             {
                 self.enter_edit();
             }
@@ -2224,7 +2252,10 @@ impl LivePanel {
             self.editor.toolbar(
                 ui,
                 self.device.as_ref(),
-                connected && self.worker.is_none() && !self.store.busy() && !self.locker.busy(),
+                self.device_ready()
+                    && self.worker.is_none()
+                    && !self.store.busy()
+                    && !self.locker.busy(),
             );
         }
         if self.visible() && *current {
@@ -2233,7 +2264,7 @@ impl LivePanel {
             let enabled = connected
                 && idle
                 && !self.locker.syncing()
-                && !self.editor.has_pending()
+                && !self.has_staged_edits()
                 && self.snapshot.channel.is_some();
             if ui
                 .add_enabled(
@@ -2247,6 +2278,7 @@ impl LivePanel {
                 } else {
                     PodxtAction::ReviewCurrentStore
                 })
+                && (selected || !self.wait_for_live_send())
             {
                 self.store.clear_preparation();
                 self.panel = (!selected).then_some(StagePanel::Store);
@@ -2260,7 +2292,10 @@ impl LivePanel {
     }
 
     fn can_open_tuner(&self) -> bool {
-        self.visible() && self.device_ready() && !self.busy() && self.admitted(ReadCommand::Tuner)
+        self.visible()
+            && self.menu_device_ready()
+            && !self.menu_busy()
+            && self.admitted(ReadCommand::Tuner)
     }
 
     pub(super) fn tuner_shortcut(&mut self, ctx: &egui::Context) {
@@ -2294,7 +2329,7 @@ impl LivePanel {
             return;
         }
         let log = CommandLog::begin(ctx, PodxtAction::OpenTuner).with_input(input);
-        if !self.can_open_tuner() {
+        if !self.can_open_tuner() || self.wait_for_live_send() {
             log.record(Disposition::Blocked);
             return;
         }

@@ -596,7 +596,20 @@ impl LiveEditor {
     }
 
     pub(super) fn busy(&self) -> bool {
-        self.worker.is_some() || !self.stage_only && !self.pending.targets.is_empty()
+        self.menu_busy() || self.background_send()
+    }
+
+    pub(super) fn menu_busy(&self) -> bool {
+        self.worker
+            .as_ref()
+            .is_some_and(|worker| worker.action != Action::Controls)
+    }
+
+    pub(super) fn background_send(&self) -> bool {
+        self.worker
+            .as_ref()
+            .is_some_and(|worker| worker.action == Action::Controls)
+            || !self.stage_only && self.has_pending()
     }
 
     pub(super) fn cancel(&mut self) {

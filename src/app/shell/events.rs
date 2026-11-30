@@ -112,6 +112,9 @@ impl Workbench {
             let enabled = !services.picker.is_open()
                 && !entry.editor.busy()
                 && !entry.editor.blocking_prompt();
+            if !enabled && !services.picker.is_open() && !entry.editor.blocking_prompt() {
+                entry.editor.wait_for_live_send();
+            }
             let editor = &mut *entry.editor as &mut dyn std::any::Any;
             if enabled {
                 services.operation = operation;
@@ -165,7 +168,7 @@ impl Workbench {
         if enabled {
             self.with_active(|entry, services| {
                 if services.picker.is_open()
-                    || entry.editor.busy()
+                    || entry.editor.menu_busy()
                     || entry.editor.blocking_prompt()
                 {
                     return;

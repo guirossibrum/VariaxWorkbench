@@ -60,14 +60,16 @@ impl PodxtEditor {
                     MenuCommand::Unavailable(EMPTY_SWAP_BUFFER)
                 } else if sends && let Err(reason) = patch::send_admission() {
                     MenuCommand::Unavailable(reason)
-                } else if !self.live.can_exchange_patch() || self.edit_buffer.pending() {
+                } else if !self.live.patch_menu_available() || self.edit_buffer.pending() {
                     MenuCommand::Unavailable("Wait for the PODxt Live to be ready.")
                 } else {
                     MenuCommand::Available
                 };
                 let response = status.show(ui, command.label());
                 if let Some(log) = response.podxt_command(command.action()) {
-                    if let Err(error) = self.begin_edit_buffer(command, ui.ctx(), &log) {
+                    if self.live.wait_for_live_send() {
+                        log.finish(Disposition::Blocked);
+                    } else if let Err(error) = self.begin_edit_buffer(command, ui.ctx(), &log) {
                         self.edit_buffer_error(error);
                         log.finish(Disposition::Failed);
                     }
