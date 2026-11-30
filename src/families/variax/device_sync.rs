@@ -74,11 +74,18 @@ pub struct Report {
     pub store_unknown: bool,
 }
 
+pub fn model_from_metadata(
+    metadata: line6_devices::family::variax::PresetMetadata,
+) -> Result<PresetFile, String> {
+    let metadata = crate::PresetMetadata::from_bytes(metadata.raw)?;
+    PresetFile::from_metadata(&metadata, 0x0007_0004, 0x0310_0000)
+}
+
 #[cfg(any(test, all(feature = "usb", target_os = "linux")))]
 mod procedure;
 
 #[cfg(any(test, all(feature = "usb", target_os = "linux")))]
 pub use procedure::{
-    TaskPlayback, decode_model, model_from_metadata, prepare_candidates, prepare_stores,
-    read_restore_images, sync_on, sync_with_playback,
+    TaskPlayback, decode_model, prepare_candidates, prepare_stores, read_restore_images, sync_on,
+    sync_with_playback,
 };

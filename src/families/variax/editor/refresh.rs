@@ -1688,7 +1688,9 @@ pub(super) mod tests {
         verified_rig_with_registry_id(None)
     }
 
-    fn verified_rig_with_registry_id(registry_id: Option<u64>) -> detection::DetectionService {
+    pub(in crate::editor::variax_panel) fn verified_rig_with_registry_id(
+        registry_id: Option<u64>,
+    ) -> detection::DetectionService {
         let mut metadata = SyntheticSysfs::new();
         metadata.add_device(
             "8-2.1",

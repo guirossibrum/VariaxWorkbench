@@ -1,20 +1,24 @@
 const DOWNLOADS: &str = include_str!("../src/cli_device/workflow/downloads.rs");
-const DEVICE_SYNC: &str = include_str!("../src/families/variax/device_sync.rs");
+
+// The decoder is available even when the native editor operations are compiled out.
+const _: fn(
+    line6_devices::family::variax::PresetMetadata,
+) -> Result<variax_workbench::preset::PresetFile, String> =
+    variax_workbench::variax_device_sync::model_from_metadata;
 
 #[test]
-fn variax_edit_buffer_download_matches_the_decoder_cfg() {
-    let (before_export, exports) = DEVICE_SYNC.split_once("pub use procedure::{").unwrap();
-    assert!(exports.contains("model_from_metadata"));
-    let decoder_cfg = before_export.trim_end().lines().last().unwrap();
-    assert_eq!(
-        decoder_cfg,
-        "#[cfg(any(test, all(feature = \"usb\", target_os = \"linux\")))]"
+fn variax_edit_buffer_download_uses_the_route_capability_and_shared_decoder() {
+    let (before_reader, reader) = DOWNLOADS.split_once("\nfn read_edit_buffer<").unwrap();
+    assert!(
+        !before_reader
+            .trim_end()
+            .lines()
+            .last()
+            .unwrap()
+            .starts_with("#[cfg")
     );
-
-    let (_, function) = DOWNLOADS
-        .split_once(&format!("{decoder_cfg}\nfn read_edit_buffer<"))
-        .expect("the edit-buffer reader needs the decoder's cfg");
-    let (body, _) = function.split_once("\n}").unwrap();
+    let (body, _) = reader.split_once("\n}").unwrap();
+    assert!(body.contains("session.link.route_class().working_buffer_read()"));
     let decoder = "variax_device_sync::model_from_metadata";
     assert!(body.contains(decoder));
     assert_eq!(DOWNLOADS.matches(decoder).count(), 1);
@@ -24,12 +28,15 @@ fn variax_edit_buffer_download_matches_the_decoder_cfg() {
         .map(str::trim)
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(dispatch.contains(&format!(
-        "{decoder_cfg}\nKind::EditBuffer | Kind::AdoptEditBuffer => {{\nread_edit_buffer("
-    )));
-    assert!(dispatch.contains(concat!(
-        "#[cfg(not(any(test, all(feature = \"usb\", target_os = \"linux\"))))]\n",
-        "Kind::EditBuffer | Kind::AdoptEditBuffer => {\n",
-        "Err(Failure::refused(VARIAX_EDITOR_REQUIRES_LINUX))"
-    )));
+    let (before_dispatch, _) = dispatch
+        .split_once("Kind::EditBuffer | Kind::AdoptEditBuffer => {\nread_edit_buffer(")
+        .unwrap();
+    assert!(
+        !before_dispatch
+            .trim_end()
+            .lines()
+            .last()
+            .unwrap()
+            .starts_with("#[cfg")
+    );
 }

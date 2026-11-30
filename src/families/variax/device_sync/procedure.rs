@@ -1,4 +1,6 @@
-use super::{Action, BACKUP_REQUIRED, Batch, Report, Target, bank_name_store_refusal};
+use super::{
+    Action, BACKUP_REQUIRED, Batch, Report, Target, bank_name_store_refusal, model_from_metadata,
+};
 use crate::{
     hardware_gates::{Gate, is_locked, run_if_unlocked},
     preset::PresetFile,
@@ -54,13 +56,6 @@ pub fn decode_model(image: &Image) -> Result<PresetFile, String> {
             .try_into()
             .expect("bounded metadata"),
     )?;
-    PresetFile::from_metadata(&metadata, 0x0007_0004, 0x0310_0000)
-}
-
-pub fn model_from_metadata(
-    metadata: line6_devices::family::variax::PresetMetadata,
-) -> Result<PresetFile, String> {
-    let metadata = crate::PresetMetadata::from_bytes(metadata.raw)?;
     PresetFile::from_metadata(&metadata, 0x0007_0004, 0x0310_0000)
 }
 

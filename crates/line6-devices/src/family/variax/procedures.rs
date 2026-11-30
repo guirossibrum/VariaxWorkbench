@@ -116,6 +116,9 @@ pub fn read_settings_checked<L: Link>(
     read_current_checked_retrying_silence(session, IDENTITY_RETRY_DELAY, check)
 }
 
+pub const WORKING_BUFFER_READ_UNAVAILABLE: &str =
+    "The connected route does not support Variax working-buffer reads.";
+
 /// Workbench's RequestDeviceEditBuffer uses only the settings metadata.
 pub fn read_editor_buffer<L: Link>(
     session: &mut Session<L>,
