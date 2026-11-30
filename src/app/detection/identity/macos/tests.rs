@@ -1,5 +1,8 @@
 use super::*;
-use line6_devices::{identity::REQUEST, session::Path};
+use line6_devices::{
+    identity::REQUEST,
+    session::{Path, RouteClass},
+};
 use std::{cell::RefCell, collections::VecDeque};
 use variax_workbench::identity_stage::{bridge_reply, guitar_reply};
 
@@ -13,6 +16,7 @@ enum Event {
 
 #[derive(Default)]
 struct Rig {
+    pod_route: Option<RouteClass>,
     pod_pre_drain: Vec<Vec<u8>>,
     pod_replies: Option<Vec<Vec<Vec<u8>>>>,
     guitar_replies: Vec<Vec<Vec<u8>>>,
@@ -43,40 +47,44 @@ impl Rig {
             kind,
             &self.cancel,
             guitar,
-            |side| {
-                self.events.borrow_mut().push(Event::Open(side));
-                if let Some((expected, error)) = self.open_failure
-                    && side == expected
-                {
-                    return Err(error.into());
-                }
-                let script = match side {
-                    Interface::Podxt => self
-                        .pod_replies
-                        .clone()
-                        .unwrap_or_else(|| vec![split_reply(bridge_reply())]),
-                    Interface::Variax => self.guitar_replies.clone(),
-                };
-                let inbox = match side {
-                    Interface::Podxt => self.pod_pre_drain.clone().into(),
-                    Interface::Variax => VecDeque::new(),
-                };
-                Ok(FakeLink {
-                    rig: self,
-                    side,
-                    now: Duration::ZERO,
-                    script: script.into(),
-                    inbox,
-                })
-            },
-            |link| {
-                self.events.borrow_mut().push(Event::Finish(link.side));
-                if self.fail_finish == Some(link.side) {
-                    return Err("release failed".into());
-                }
-                Ok(())
-            },
+            |side| self.open(side),
+            |link| self.finish(link),
         )
+    }
+
+    fn open(&self, side: Interface) -> Result<FakeLink<'_>, String> {
+        self.events.borrow_mut().push(Event::Open(side));
+        if let Some((expected, error)) = self.open_failure
+            && side == expected
+        {
+            return Err(error.into());
+        }
+        let script = match side {
+            Interface::Podxt => self
+                .pod_replies
+                .clone()
+                .unwrap_or_else(|| vec![split_reply(bridge_reply())]),
+            Interface::Variax => self.guitar_replies.clone(),
+        };
+        let inbox = match side {
+            Interface::Podxt => self.pod_pre_drain.clone().into(),
+            Interface::Variax => VecDeque::new(),
+        };
+        Ok(FakeLink {
+            rig: self,
+            side,
+            now: Duration::ZERO,
+            script: script.into(),
+            inbox,
+        })
+    }
+
+    fn finish(&self, link: &FakeLink<'_>) -> Result<(), String> {
+        self.events.borrow_mut().push(Event::Finish(link.side));
+        if self.fail_finish == Some(link.side) {
+            return Err("release failed".into());
+        }
+        Ok(())
     }
 
     fn assert_pod_only(&self, requests_ms: &[u64]) {
@@ -106,6 +114,13 @@ impl Rig {
 }
 
 impl Link for FakeLink<'_> {
+    fn route_class(&self) -> RouteClass {
+        match self.side {
+            Interface::Podxt => self.rig.pod_route.unwrap_or(RouteClass::MacUsbInterrupt),
+            Interface::Variax => RouteClass::MacVariaxViaPodxtUsb,
+        }
+    }
+
     fn path(&self) -> Path {
         match self.side {
             Interface::Podxt => Path::PodxtMidi,
@@ -243,8 +258,9 @@ fn pod_startup_reports_unaccepted_receive_data() {
 
 #[test]
 fn pod_startup_retries_orphan_tail_on_the_open_link_then_verifies_split_reply() {
+    let pod_replies = vec![vec![vec![0xf7]], split_reply(bridge_reply())];
     let rig = Rig {
-        pod_replies: Some(vec![vec![vec![0xf7]], split_reply(bridge_reply())]),
+        pod_replies: Some(pod_replies.clone()),
         guitar_replies: vec![split_reply(guitar_reply())],
         ..Default::default()
     };
@@ -269,6 +285,23 @@ fn pod_startup_retries_orphan_tail_on_the_open_link_then_verifies_split_reply() 
             Event::Drop(Interface::Variax),
         ],
     );
+
+    let linux = Rig {
+        pod_route: Some(RouteClass::LinuxPodxtRawMidi),
+        pod_replies: Some(pod_replies),
+        ..Default::default()
+    };
+    let link = linux.open(Interface::Podxt).unwrap();
+    let result = super::super::pod::identify_and_finish(link, &linux.cancel, |link| {
+        assert_eq!(link.elapsed(), Duration::from_millis(3200));
+        linux.finish(&link)
+    });
+    assert!(matches!(
+        result,
+        Err(super::super::pod::CheckedIdentityError::Exchange(reason))
+            if reason == "No PODxt identity answered."
+    ));
+    linux.assert_pod_only(&[200]);
 }
 
 #[test]

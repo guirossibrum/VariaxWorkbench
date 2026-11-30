@@ -15,6 +15,9 @@ pub use diagnostic::{
 
 pub(crate) use diagnostic::{observe_boundary_result, record_boundary};
 
+mod route_caps;
+pub use route_caps::{LibrarySyncMode, PodxtFollowMode, PodxtMidi, RouteCaps, VariaxFollowMode};
+
 impl RouteClass {
     /// Whether the route supports the Variax Device Check library sweep.
     pub const fn variax_library_backup(self) -> bool {
@@ -29,13 +32,7 @@ impl RouteClass {
 
     /// Whether the route supports Workbench's Variax working-buffer read.
     pub const fn working_buffer_read(self) -> bool {
-        matches!(
-            self,
-            Self::LinuxVariaxViaPodxtUsb
-                | Self::MacVariaxViaPodxtUsb
-                | Self::LinuxVariaxUsbInterface
-                | Self::MacVariaxUsbInterface
-        )
+        self.capabilities().working_buffer_read
     }
 }
 
@@ -105,6 +102,10 @@ pub trait Link {
     fn route_class(&self) -> RouteClass {
         RouteClass::Unspecified
     }
+    /// Capabilities of the route reported by the open link.
+    fn route_caps(&self) -> RouteCaps {
+        self.route_class().capabilities()
+    }
     /// Interrupt packet size when this link packetizes each write directly.
     fn usb_packet_size(&self) -> Option<usize> {
         None
@@ -140,6 +141,10 @@ impl<L: Link + ?Sized> Link for &mut L {
 
     fn route_class(&self) -> RouteClass {
         (**self).route_class()
+    }
+
+    fn route_caps(&self) -> RouteCaps {
+        (**self).route_caps()
     }
 
     fn usb_packet_size(&self) -> Option<usize> {
