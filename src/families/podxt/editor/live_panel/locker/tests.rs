@@ -16,6 +16,27 @@ fn fixture(name: &str, link: u8) -> EditBuffer {
 }
 
 #[test]
+fn sync_prepares_the_latest_session_copy_against_the_saved_backup() {
+    use super::super::tests::{complete_backup, valid_dump};
+
+    let folder = tempfile::tempdir().unwrap();
+    let backup = complete_backup(folder.path(), "Playing", "Saved");
+    let slot = Location::tone_from_label("1B").unwrap();
+    let stored = valid_dump("Saved");
+    let draft = TonePayload::from_dump(&valid_dump("Edited")).unwrap();
+    let library = BTreeMap::from([(slot.address(), stored.clone())]);
+    let prepared = LockerDrafts::default()
+        .prepare_selected(&backup, &library, &[slot], |target| {
+            (target == slot).then_some(&draft)
+        })
+        .unwrap();
+    assert_eq!(prepared.len(), 1);
+    assert_eq!(prepared[0].confirmation(), "STORE PODXT 1B");
+    assert!(prepared[0].original_matches(&TonePayload::from_dump(&stored).unwrap()));
+    assert_eq!(prepared[0].candidate_name(), "Edited");
+}
+
+#[test]
 fn grouped_device_drop_uses_successive_positions_and_leaves_the_baseline_untouched() {
     let bank = BankKind::Tones;
     let slot = |index| Location::new(bank, index).unwrap();

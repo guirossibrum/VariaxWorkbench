@@ -10,6 +10,8 @@ Detailed evidence and limitations: [body interpolation](body-definitions.md),
 
 ## Verified and passing
 
+- [x] [#452](https://github.com/guirossibrum/VariaxWorkbench/issues/452) retains the latest PODxt Live edits per channel. Fake transports reproduce the 1B Stomp Drive edit and 1C round trip via the app and a hardware PC. The synchronized branch sends Program Change and the edited branch sends one `03 74` working-buffer frame. Headless checks verify that three unsaved slots show `!` and appear by slot and tone name at quit. Store and addressed revert clear the affected draft after the device transaction succeeds. The #450 owner decision opens automatic draft replay for the single-frame editor and hardware-PC path. Diagnostic whole-tone resend retains its separate closed switch. Hardware verification is pending.
+
 - [x] [#447](https://github.com/guirossibrum/VariaxWorkbench/issues/447) restores the ` !` marker on the edited PODxt channel. A fake Drive gesture checks the original single CC write and the rendered marker before and after the save notification's stored-slot re-read. A recall fixture keeps the local draft when playing a different saved version and clears the draft when an addressed slot read matches it. Linux hardware verification is pending.
 
 - [x] [#444](https://github.com/guirossibrum/VariaxWorkbench/issues/444) groups startup and Home connections under Connecting and lists unattached live families under Supported. Headless fixtures cover an empty inventory, a PODxt alone, a linked Variax, and detachment while the splash stays open. A successful macOS registry query without an iterator yields an empty inventory. A failed query retries once before showing a plain-language error. Native macOS verification is pending.

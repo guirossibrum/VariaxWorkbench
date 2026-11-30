@@ -122,6 +122,7 @@ struct RetainedWire<'a> {
     wire_writes: Arc<std::sync::atomic::AtomicUsize>,
     acknowledge: Option<HeldSend>,
     mac_interrupt_ingress: bool,
+    draft_frames: VecDeque<Vec<u8>>,
 }
 
 impl Link for RetainedWire<'_> {
@@ -148,7 +149,15 @@ impl Link for RetainedWire<'_> {
         } else {
             Ok(())
         };
-        self.link.write(bytes)?;
+        if bytes.starts_with(&[0xf0, 0, 1, 0x0c, 3, 0x74]) {
+            let expected = self
+                .draft_frames
+                .pop_front()
+                .expect("unexpected draft frame");
+            assert_eq!(bytes, expected);
+        } else {
+            self.link.write(bytes)?;
+        }
         self.wire_writes.fetch_add(1, Ordering::Release);
         outcome
     }
@@ -226,6 +235,7 @@ impl RetainedReceiver {
             script,
             acknowledge,
             ReceiverFixture::Idle(Box::new(idle)),
+            VecDeque::new(),
         )
     }
 
@@ -234,6 +244,7 @@ impl RetainedReceiver {
         script: Requests,
         acknowledge: Option<HeldSend>,
         fixture: ReceiverFixture,
+        draft_frames: VecDeque<Vec<u8>>,
     ) -> Self {
         let endpoint = panel.device.clone().unwrap();
         let mac_interrupt_ingress = endpoint.attachment.usb_registry_id().is_some();
@@ -267,9 +278,11 @@ impl RetainedReceiver {
                 wire_writes: worker_writes,
                 acknowledge,
                 mac_interrupt_ingress,
+                draft_frames,
             };
-            let finish = |wire| {
+            let finish = |wire: RetainedWire<'_>| {
                 assert_eq!(writes.get(), expected);
+                assert!(wire.draft_frames.is_empty());
                 drop(wire);
                 held.set(false);
                 did_close.send(()).unwrap();
@@ -534,6 +547,76 @@ fn initial_refresh_imports_edited_controls_as_an_unsynchronized_copy() {
             "edit_buffer"
         ]
     );
+}
+
+#[test]
+fn held_receiver_replays_the_edited_copy_for_app_and_wire_program_selection() {
+    let ctx = egui::Context::default();
+    let (a, b) = recall_pair();
+    let saved_a = valid_dump("Saved 2A");
+    let saved_b = valid_dump("Saved 2B");
+    let (mut app, _, steps) = recall_startup(&ctx, &saved_a);
+    let mut edited = saved_a.clone();
+    edited.raw[39 + usize::from(Control::Drive.cc())] ^= 1;
+    let mut script = startup_library(&saved_a, &saved_b);
+    script.push((
+        PodxtRequest::Program(b),
+        vec![0xc0, b.index() as u8, 0xb0, 7, 100],
+    ));
+    let receiver = RetainedReceiver::start_worker(
+        &app.podxt().live,
+        script,
+        None,
+        ReceiverFixture::Idle(Box::new(|| Ok(false))),
+        [edited.raw.clone(), edited.raw.clone()].into(),
+    );
+    download_startup_bank(&ctx, &mut app, &steps);
+    let baseline = receiver.wire_writes.load(Ordering::Acquire);
+    let panel = &mut app.podxt_mut().live;
+    let saved = podxt::EditorBuffer {
+        channel: a,
+        tone: saved_a.clone(),
+        packs: Packs(4),
+    };
+    let draft = podxt::EditorBuffer {
+        tone: edited.clone(),
+        ..saved.clone()
+    };
+    panel
+        .editor
+        .publish_test_edit(panel.device.as_ref().unwrap(), saved, draft.clone());
+    panel.update_playing(draft);
+
+    click_text(&ctx, &mut app, "2B  Saved 2B");
+    finish_action(&ctx, &mut app, &steps);
+    assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&saved_b));
+    click_text(&ctx, &mut app, "2A !  Saved 2A");
+    finish_action(&ctx, &mut app, &steps);
+    assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&edited));
+
+    for (slot, expected) in [(b, &saved_b), (a, &edited)] {
+        receiver
+            .incoming
+            .send(vec![0xc0, slot.index() as u8])
+            .unwrap();
+        let deadline = Instant::now() + WAIT;
+        loop {
+            render_stage(&ctx, &mut app, vec![]);
+            let panel = &app.podxt().live;
+            if panel.playing_channel() == Some(slot) && !panel.busy() {
+                assert_eq!(panel.snapshot.tone.as_ref(), Some(expected));
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "observed PC did not select the slot"
+            );
+            std::thread::yield_now();
+        }
+    }
+    assert_eq!(receiver.wire_writes.load(Ordering::Acquire), baseline + 3);
+    assert_eq!(app.podxt().live.stored_tone(a), Some(&saved_a));
+    receiver.finish();
 }
 
 #[test]
@@ -1075,6 +1158,7 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
             script,
             None,
             ReceiverFixture::Shared(Arc::clone(&companion)),
+            VecDeque::new(),
         );
         let deadline = Instant::now() + WAIT;
         while app.podxt().live.snapshot.complete_tone_bank().is_none() || app.podxt().live.busy() {

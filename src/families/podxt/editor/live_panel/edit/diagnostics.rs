@@ -47,6 +47,20 @@ impl RecallLog {
         );
     }
 
+    pub(super) fn draft_finished(&self, source: Option<Location>, applied: bool, stopped: bool) {
+        let (reason, evidence, disposition) = if applied {
+            (Reason::Sent, Evidence::CachedSlot, Disposition::Applied)
+        } else if stopped {
+            (Reason::Cancelled, Evidence::None, Disposition::Cancelled)
+        } else {
+            (Reason::Failed, Evidence::None, Disposition::Failed)
+        };
+        self.sync(source, reason, evidence);
+        self.operation
+            .ui(LogControl::PodxtChannel, UiAction::Button, disposition);
+        self.operation.finished(applied);
+    }
+
     pub(in crate::editor::podxt_panel::live_panel) fn queued(&self) {
         self.button(Disposition::Queued);
     }

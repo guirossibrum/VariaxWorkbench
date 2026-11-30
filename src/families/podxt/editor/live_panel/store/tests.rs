@@ -251,10 +251,7 @@ fn pending_live_tone_clears_only_after_a_checked_store() {
         };
         live.editor
             .publish_test_edit(&device, buffer(before), buffer(tone.clone()));
-        assert_eq!(
-            app.podxt().pending_changes(),
-            ["1 unsaved PODxt channel drafts (working-buffer edits)"]
-        );
+        assert_eq!(app.podxt().pending_changes(), ["17A Test"]);
 
         let live = &mut app.podxt_mut().live;
         let requests = live.device_requests;

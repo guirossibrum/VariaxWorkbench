@@ -443,6 +443,20 @@ impl PodxtEditor {
             || self.close_tone(services).is_some()
     }
 
+    #[cfg(feature = "usb")]
+    fn unsaved_channel_items(&self) -> Vec<String> {
+        self.live
+            .draft_items(false)
+            .into_iter()
+            .map(|(slot, name)| format!("{} {name}", slot.slot_name()))
+            .chain(
+                self.live.draft_items(true).into_iter().map(|(slot, name)| {
+                    format!("{} {name} (previous connection)", slot.slot_name())
+                }),
+            )
+            .collect()
+    }
+
     pub(super) fn pod_quit_dialog(&mut self, services: &mut EditorServices<'_>, ui: &mut egui::Ui) {
         if self.has_close_filename_prompt() {
             self.stage_filename_controls(ui, services);
@@ -458,11 +472,14 @@ impl PodxtEditor {
         #[cfg(feature = "usb")]
         if self.live.locker_dirty() && !services.discard_approved(egui::Id::new("pod-close-locker"))
         {
-            ui.label(variax_workbench::document::unsynced_quit_message(
-                "Line 6 Edit",
-                "Tone",
-                self.live.locker_modified_count(),
-            ));
+            ui.label("Closing discards these staged Tone Locker edits.");
+            egui::ScrollArea::vertical()
+                .max_height(180.0)
+                .show(ui, |ui| {
+                    for (slot, name) in self.live.locker_modified_items() {
+                        ui.label(format!("{} {name}", slot.slot_name()));
+                    }
+                });
             let buttons = chrome::close_buttons(
                 ui,
                 Some("Save is unavailable for staged Tone Locker device changes."),
@@ -570,14 +587,16 @@ impl PodxtEditor {
         }
         #[cfg(feature = "usb")]
         {
-            let (attached, previous) = self.live.draft_counts();
-            let count = attached + previous;
-            if count > 0 && !services.discard_approved(egui::Id::new("pod-close-drafts")) {
-                ui.label(if count == 1 {
-                    "Closing discards one retained PODxt channel draft.".into()
-                } else {
-                    format!("Closing discards {count} retained PODxt channel drafts.")
-                });
+            let drafts = self.unsaved_channel_items();
+            if !drafts.is_empty() && !services.discard_approved(egui::Id::new("pod-close-drafts")) {
+                ui.label("Closing discards these unsaved PODxt channel edits.");
+                egui::ScrollArea::vertical()
+                    .max_height(180.0)
+                    .show(ui, |ui| {
+                        for item in drafts {
+                            ui.label(item);
+                        }
+                    });
                 let buttons = chrome::close_buttons(
                     ui,
                     Some("Save is unavailable for retained PODxt channel drafts."),
@@ -3979,11 +3998,17 @@ impl FamilyTab for PodxtEditor {
             pending.push("Staged offline EQ reset".into());
         }
         #[cfg(feature = "usb")]
-        pending.extend(variax_workbench::podxt_live_drafts::pending_changes(
-            self.live.locker_dirty(),
-            self.live.has_staged_edits(),
-            self.live.draft_counts(),
-        ));
+        {
+            if self.live.has_staged_edits() {
+                pending.push("Staged PODxt working-buffer controls".into());
+            }
+            pending.extend(self.unsaved_channel_items());
+            pending.extend(
+                self.live
+                    .locker_modified_items()
+                    .map(|(slot, name)| format!("{} {name} (Tone Locker)", slot.slot_name())),
+            );
+        }
         pending
     }
     fn close_prompt_title(&self, _services: &EditorServices<'_>) -> &'static str {

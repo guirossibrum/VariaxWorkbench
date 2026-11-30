@@ -1177,20 +1177,28 @@ impl LivePanel {
     fn select_physical_channel(&mut self, target: Location, ctx: &egui::Context, log: CommandLog) {
         log.result(true);
         let known = self.snapshot.library.get(&target.address()).cloned();
-        if let (Some(tone), Some(packs), Some(device)) = (known, self.snapshot.packs, &self.device)
+        if let (Some(packs), Some(device)) = (self.snapshot.packs, &self.device)
+            && self.editor.select_physical_draft(
+                target,
+                device,
+                ctx,
+                known.clone(),
+                packs,
+                Some(&log),
+            )
         {
+            self.reveal_playing = true;
+            return;
+        }
+        if let (Some(tone), Some(packs)) = (known, self.snapshot.packs) {
             let buffer = podxt::EditorBuffer {
                 channel: target,
                 tone,
                 packs,
             };
-            self.editor.accept_program_follow(
-                buffer.clone(),
-                Some(target),
-                device,
-                ctx,
-                Some(&log),
-            );
+            // An observed PC selected the stored tone, even when it returned to
+            // the same slot. Retain that stored baseline for subsequent edits.
+            let buffer = self.editor.accept_library_selection(buffer, None);
             self.update_playing(buffer);
         } else {
             self.editor.invalidate_follow_selection();
@@ -1274,7 +1282,7 @@ impl LivePanel {
             tone.raw[7..23].copy_from_slice(&reply.raw[7..23]);
         }
         let stored = podxt::StoredTone { location, tone };
-        self.editor.reconcile_physical_save(&stored);
+        self.editor.accept_stored(&stored);
         if location.kind() == BankKind::Tones
             && let Some(packs) = self.snapshot.packs
         {
@@ -1283,7 +1291,7 @@ impl LivePanel {
                 tone: stored.tone.clone(),
                 packs,
             };
-            self.editor.accept_saved_follow(buffer.clone());
+            let buffer = self.editor.accept_library_selection(buffer, None);
             self.update_playing(buffer);
         }
         self.snapshot.apply(ReadUpdate::Stored(stored), now);
@@ -1441,16 +1449,22 @@ impl LivePanel {
             .poll(passive, &self.save_ingress, &self.editor.reply_pending, ctx)
         {
             Ok(Some(update)) => {
-                if let Some(device) = &self.device {
-                    self.editor.accept_program_follow(
-                        update.buffer.clone(),
-                        update.program_target,
-                        device,
-                        ctx,
-                        update.log.as_ref(),
-                    );
+                let draft_started = update.program_target.is_some_and(|target| {
+                    self.device.as_ref().is_some_and(|device| {
+                        self.editor.select_physical_draft(
+                            target,
+                            device,
+                            ctx,
+                            Some(update.buffer.tone.clone()),
+                            update.buffer.packs,
+                            update.log.as_ref(),
+                        )
+                    })
+                });
+                if !draft_started {
+                    self.editor.accept_follow(update.buffer.clone());
+                    self.update_playing(update.buffer);
                 }
-                self.update_playing(update.buffer);
             }
             Ok(None) => {}
             Err(error) => self.message = Some(format!("PODxt Follow stopped. {error}")),
@@ -1511,7 +1525,7 @@ impl LivePanel {
                 Err(())
             };
             if let Ok(stored) = result {
-                self.editor.reconcile_stored(&stored);
+                self.editor.accept_stored(&stored);
                 self.locker.forget_retained(stored.location);
                 self.snapshot
                     .library
@@ -1793,8 +1807,13 @@ impl LivePanel {
         self.editor.draft(slot)
     }
 
-    pub(super) fn channel_draft_is_imported(&self, slot: Location) -> bool {
+    #[cfg(test)]
+    fn channel_draft_is_imported(&self, slot: Location) -> bool {
         self.editor.draft_is_imported(slot)
+    }
+
+    pub(super) fn draft_items(&self, previous: bool) -> Vec<(Location, String)> {
+        self.editor.draft_items(previous)
     }
 
     pub(super) fn playing_draft_status(&self) -> Option<PlayingDraftStatus> {
@@ -1802,19 +1821,12 @@ impl LivePanel {
     }
 
     pub(super) fn channel_modified(&self, slot: Location) -> bool {
-        self.snapshot.channel == Some(slot)
-            && (self.editor.has_pending()
-                || self
-                    .cached_channel_comparison(slot)
-                    .is_some_and(|comparison| comparison.has_name_or_control_difference())
-                || matches!(
-                    self.editor.playing_draft_status(slot),
-                    Some(PlayingDraftStatus::Playing | PlayingDraftStatus::Imported)
-                ) && self
-                    .stored_tone(slot)
-                    .and_then(|tone| podxt::TonePayload::from_dump(tone).ok())
-                    .as_ref()
-                    != self.editor.draft(slot))
+        self.editor.draft(slot).is_some()
+            || self.snapshot.channel == Some(slot)
+                && (self.editor.has_pending()
+                    || self
+                        .cached_channel_comparison(slot)
+                        .is_some_and(|comparison| comparison.has_name_or_control_difference()))
     }
 
     fn cached_channel_comparison(&self, slot: Location) -> Option<podxt::RecallComparison> {
@@ -1888,7 +1900,7 @@ impl LivePanel {
             return;
         }
         self.locker.accept_stored(stored.location);
-        self.editor.reconcile_stored(&stored);
+        self.editor.accept_stored(&stored);
         self.snapshot
             .library
             .insert(stored.location.address(), stored.tone);
@@ -2154,8 +2166,12 @@ impl LivePanel {
         self.locker.dirty()
     }
 
-    pub(super) fn locker_modified_count(&self) -> usize {
-        self.locker.modified_count()
+    pub(super) fn locker_modified_items(&self) -> impl Iterator<Item = (Location, String)> + '_ {
+        self.locker.modified_items()
+    }
+
+    pub(super) fn channel_locker_draft(&self, slot: Location) -> Option<&podxt::TonePayload> {
+        self.locker.staged(slot)
     }
 
     pub(super) fn discard_private_text(&mut self) {
@@ -2518,6 +2534,7 @@ impl LivePanel {
                 idle: idle && self.panel != Some(StagePanel::Store),
                 attachment,
                 editor_tone,
+                editor: &self.editor,
             },
             files,
         );
