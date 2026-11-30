@@ -1,0 +1,141 @@
+//! Native CLI open and attachment verification for Linux.
+
+use super::super::workflow::checked_link;
+use super::{DeviceLock, Failure, Link, Location, ProductProfile, Trace, check_stop, open_failure};
+use super::{NativeLease, Ordering, STOP, State};
+
+pub(super) fn attachment_present(location: &Location) -> Result<bool, String> {
+    crate::device_probe::LinuxSysfs::new()
+        .checked_usb_device_address(&location.path)
+        .map(|address| address == Some(location.address))
+}
+
+pub(super) fn open_link<T>(
+    rig: &DeviceLock,
+    location: &Location,
+    profile: ProductProfile,
+    trace: &Trace,
+    stopping: impl Fn() -> bool,
+    read: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
+) -> Result<T, Failure> {
+    let check_stop = || check_stop(&stopping);
+    use line6_devices::transport::{
+        rawmidi::{RawMidiAttachment, ScopedRawMidiLink},
+        usb::{UsbInterfaceLink, VariaxDriverBinding, variax_driver_binding},
+    };
+    let path = &location.path;
+    let address = location.address;
+    if profile == ProductProfile::PodxtLive {
+        let attachment =
+            RawMidiAttachment::select_podxt_live(rig, path, address).map_err(Failure::refused)?;
+        let link = ScopedRawMidiLink::open_attachment_borrowed(&attachment, rig, &stopping)
+            .map_err(|error| {
+                if error.cleanup.is_some() {
+                    Failure {
+                        state: State::CleanupFailed,
+                        detail: error.to_string(),
+                    }
+                } else if stopping() {
+                    Failure::cancelled()
+                } else {
+                    Failure::refused(error.to_string())
+                }
+            })?;
+        return checked_link(link, trace, read, |link| {
+            link.finish().map_err(|error| error.to_string())
+        });
+    }
+
+    let preflight = || {
+        check_stop()?;
+        match variax_driver_binding(path, address)? {
+            VariaxDriverBinding::Expected => Ok(()),
+            _ => Err("The expected Linux guitar interface driver is unavailable.".into()),
+        }
+    };
+    preflight().map_err(|error| open_failure(error, stopping()))?;
+    let link =
+        UsbInterfaceLink::open_variax_attachment_borrowed_checked(path, address, rig, preflight)
+            .map_err(|error| open_failure(error, stopping()))?;
+    checked_link(link, trace, read, |mut link| link.finish())
+}
+
+pub(super) fn recover_guitar(lease: &NativeLease, location: &Location) -> Result<(), Failure> {
+    line6_devices::transport::usb::reattach_variax_driver(
+        &lease.rig,
+        &location.path,
+        location.address,
+        &STOP,
+    )
+    .map_err(|error| open_failure(error, STOP.load(Ordering::Relaxed)))
+}
+
+pub(super) fn verify_guitar(
+    lease: &NativeLease,
+    location: &Location,
+    trace: &Trace,
+) -> Result<super::super::workflow::Evidence, Failure> {
+    use super::super::workflow::Evidence;
+    use crate::identity_stage::{
+        DiscoveryIdentity, GUITAR_VERSION, IdentifyError, IdentityFailure,
+    };
+    use line6_devices::transport::usb::{VariaxDriverBinding, variax_driver_binding};
+
+    let rig = &lease.rig;
+    let (path, address) = (location.path.as_str(), location.address);
+    if STOP.load(Ordering::Relaxed) {
+        return Err(Failure::cancelled());
+    }
+    if !matches!(
+        variax_driver_binding(path, address).map_err(Failure::refused)?,
+        VariaxDriverBinding::Expected
+    ) {
+        return Err(Failure::refused(
+            "The expected Linux guitar interface driver is unavailable.",
+        ));
+    }
+    match trace.observe_device_check_stage(|| {
+        crate::usb::read_discovery_identity(rig, (path, address), &STOP)
+    }) {
+        Ok(DiscoveryIdentity::Verified) => Ok(Evidence {
+            model: "Variax 300/600",
+            firmware: Some(GUITAR_VERSION.into()),
+            notice: None,
+        }),
+        Ok(DiscoveryIdentity::Unverified(reply)) => Ok(Evidence {
+            model: if reply.is_variax {
+                "Variax"
+            } else {
+                "Unknown model"
+            },
+            firmware: reply.notice.reported_version(),
+            notice: Some(reply.notice),
+        }),
+        Err(IdentifyError::Locked) => Err(Failure::refused("The guitar identity gate is locked.")),
+        Err(IdentifyError::Failed(stop)) => {
+            let detail = stop.failure.sentence();
+            if stop.cleanup.is_some() {
+                Err(Failure {
+                    state: State::CleanupFailed,
+                    detail: format!("{detail} {}", IdentityFailure::CleanupFailed.sentence()),
+                })
+            } else if STOP.load(Ordering::Relaxed) || stop.failure == IdentityFailure::Cancelled {
+                Err(Failure::cancelled())
+            } else if matches!(
+                stop.failure,
+                IdentityFailure::AccessDenied
+                    | IdentityFailure::OpenFailed
+                    | IdentityFailure::DetachFailed
+                    | IdentityFailure::ClaimFailed
+                    | IdentityFailure::AlternateFailed
+            ) {
+                Err(Failure::refused(detail))
+            } else {
+                Err(Failure {
+                    state: State::Incomplete,
+                    detail: detail.into(),
+                })
+            }
+        }
+    }
+}

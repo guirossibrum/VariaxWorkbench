@@ -316,21 +316,14 @@ impl Worker {
     }
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", test, all(feature = "usb", target_os = "macos")))]
 pub(super) fn platform() -> Option<Identify> {
     #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
-    {
-        Some(live::identify)
-    }
-    #[cfg(any(not(feature = "usb"), not(target_os = "linux"), test))]
-    {
-        None
-    }
-}
-
-#[cfg(all(feature = "usb", target_os = "macos", not(test)))]
-pub(super) fn platform() -> Option<Identify> {
-    variax_workbench::macos_usb_available().then_some(macos::identify)
+    return Some(linux::identify);
+    #[cfg(all(feature = "usb", target_os = "macos", not(test)))]
+    return Some(macos::identify);
+    #[cfg(any(test, not(feature = "usb")))]
+    None
 }
 
 #[cfg(all(feature = "usb", any(test, target_os = "macos")))]
@@ -343,471 +336,20 @@ pub(super) use macos::identify_borrowed;
 pub(in crate::editor) use macos::simulate_podxt_startup;
 
 #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
-pub(super) use live::{identify_borrowed, listen};
+pub(super) use linux::{identify_borrowed, listen};
 
 #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
-mod live {
-    use super::super::{
-        linux_guitar_watch::{LinuxGuitarWatch, needs_cleanup},
-        notice::{PodxtSaveIngress, read_notices},
-        ordered::Receiver,
-        ordered_native,
-        variax_companion::Dispatch,
-    };
-    use super::*;
-    use super::{TraceOperation, diagnostics};
-    use line6_devices::device_lock::{DeviceLock, FollowDeviceLock, LockError};
-    use line6_devices::transport::rawmidi::{
-        RawMidiAttachment, ScopedRawMidiInput, ScopedRawMidiLink,
-    };
-    use line6_devices::transport::usb::{reattach_variax_driver, variax_driver_binding};
-    use line6_devices::{
-        family::podxt::transport::PODXT_LIVE_MIDI, transport::rawmidi::RawMidiLink,
-    };
-    use std::time::Instant;
-    use variax_workbench::device_probe::{
-        LinuxSysfs, Recognition, expected_driver_binding, recognise,
-    };
-    use variax_workbench::hardware_gates::{Gate, is_locked, run_if_unlocked};
-    use variax_workbench::identity_stage::{
-        BRIDGE_VERSION, DiscoveryIdentity, GUITAR_VERSION, IdentifyError, IdentityFailure,
-    };
-    use variax_workbench::session_log::{ConnectionOutcome, ConnectionReason};
-    use variax_workbench::usb;
-
-    pub(super) fn identify(
-        job: &Job,
-        cancel: &AtomicBool,
-        guitar: Option<&TraceOperation>,
-        trace: &TraceOperation,
-        publish: &mpsc::Sender<Outcome>,
-    ) -> Outcome {
-        if is_locked(Gate::OsDiscovery) {
-            return unavailable("USB discovery is closed.");
-        }
-        if job.kind.is_linux_poll() {
-            // A periodic identity check never asks another passive session
-            // or an active editor operation to give up the rig.
-            return match FollowDeviceLock::acquire_passive() {
-                Ok(lease) => {
-                    if lease.yield_requested() {
-                        return Outcome::Deferred;
-                    }
-                    let outcome = run_if_unlocked(Gate::OsDiscovery, || {
-                        Ok(identify_guitar_on(lease.rig(), job, cancel, None))
-                    })
-                    .unwrap_or_else(unavailable);
-                    if job.kind != JobKind::PollLinuxBinding
-                        && matches!(
-                            &outcome,
-                            Outcome::Finished {
-                                guitar: Guitar::CleanupFailed | Guitar::DriverUnbound(_),
-                                ..
-                            }
-                        )
-                    {
-                        lease.cleanup_failed();
-                    }
-                    outcome
-                }
-                Err(LockError::Busy | LockError::BusyHere) => Outcome::Deferred,
-                Err(error) => unavailable(error.to_string()),
-            };
-        }
-        let rig = match DeviceLock::acquire() {
-            Ok(rig) => rig,
-            Err(LockError::Busy) => return Outcome::OtherProcessBusy,
-            Err(LockError::BusyHere) => return Outcome::Deferred,
-            Err(error) => return unavailable(error.to_string()),
-        };
-        run_if_unlocked(Gate::OsDiscovery, || {
-            if job.kind == JobKind::Initial {
-                Ok(identify_startup(
-                    Arc::new(rig),
-                    job,
-                    cancel,
-                    guitar,
-                    trace,
-                    publish,
-                ))
-            } else {
-                Ok(identify_guitar_on(&rig, job, cancel, guitar))
-            }
-        })
-        .unwrap_or_else(unavailable)
-    }
-
-    pub(in crate::editor::detection) fn listen(
-        job: &Job,
-        cancel: &AtomicBool,
-        verified: Option<&(Arc<PodxtSaveIngress>, Arc<AtomicBool>, Arc<Dispatch>)>,
-        watch: Option<&LinuxGuitarWatch>,
-        trace: &TraceOperation,
-    ) -> Outcome {
-        let mut cleanup_failed = false;
-        let notices = run_if_unlocked(Gate::OsDiscovery, || {
-            run_if_unlocked(Gate::IdentityRequest, || {
-                run_if_unlocked(Gate::DeviceCheckCurrentSettingsRead, || {
-                    Ok(listen_on(
-                        job,
-                        cancel,
-                        verified,
-                        watch,
-                        &mut cleanup_failed,
-                        trace,
-                    ))
-                })
-            })
-        })
-        .ok()
-        .flatten()
-        .unwrap_or_default();
-        if cleanup_failed {
-            Outcome::ListenerCleanupFailed
-        } else {
-            Outcome::Notices(notices)
-        }
-    }
-
-    fn listen_on(
-        job: &Job,
-        cancel: &AtomicBool,
-        verified: Option<&(Arc<PodxtSaveIngress>, Arc<AtomicBool>, Arc<Dispatch>)>,
-        watch: Option<&LinuxGuitarWatch>,
-        cleanup_failed: &mut bool,
-        trace: &TraceOperation,
-    ) -> Option<Vec<Notice>> {
-        let rig = FollowDeviceLock::acquire_passive().ok()?;
-        let (path, address) = job.attachment.usb_location()?;
-        let cancelled = || cancel.load(Ordering::Relaxed);
-        let yielding = diagnostics::listener_yield(trace, job, || rig.yield_requested());
-        let stopping = || cancelled() || yielding();
-        if stopping() {
-            return None;
-        }
-        let selected = match RawMidiAttachment::select_podxt_live(rig.rig(), path, address) {
-            Ok(selected) => selected,
-            Err(error) => {
-                eprintln!("PODxt Variax presence: {error}");
-                return None;
-            }
-        };
-        if let Some((ingress, pending_reply, companion)) = verified
-            && !pending_reply.load(Ordering::Acquire)
-        {
-            let saves = ingress.begin();
-            match ScopedRawMidiLink::open_attachment_borrowed(&selected, rig.rig(), stopping) {
-                Ok(mut link) => {
-                    if let Err(error) = super::super::ordered::verify_receiver(&mut link, stopping)
-                    {
-                        if let Err(release) = link.finish() {
-                            pending_reply.store(true, Ordering::Release);
-                            *cleanup_failed = true;
-                            rig.cleanup_failed();
-                            eprintln!("PODxt receiver: {error} {release}");
-                        } else if !stopping() {
-                            eprintln!("PODxt receiver: {error}");
-                        }
-                        return Some(Vec::new());
-                    }
-                    let receiver = Receiver {
-                        attachment: &job.attachment,
-                        dispatch: &ingress.ordered,
-                        saves: &saves,
-                        pending_reply,
-                    };
-                    if let Err(error) = ordered_native::run(
-                        receiver,
-                        &rig,
-                        link,
-                        cancel,
-                        || {
-                            selected.revalidate(rig.rig()).inspect_err(|_| {
-                                diagnostics::reason(
-                                    trace,
-                                    job,
-                                    ConnectionOutcome::Stale,
-                                    ConnectionReason::LeaseLost,
-                                );
-                            })
-                        },
-                        companion,
-                        &yielding,
-                    ) {
-                        *cleanup_failed = true;
-                        eprintln!("Paired PODxt and Variax receiver: {error}");
-                    }
-                    return Some(Vec::new());
-                }
-                Err(error) if error.cleanup.is_some() => {
-                    pending_reply.store(true, Ordering::Release);
-                    *cleanup_failed = true;
-                    rig.cleanup_failed();
-                    eprintln!("PODxt Variax presence: {error}");
-                    return None;
-                }
-                Err(_) if stopping() => return None,
-                // Preserve passive presence even where only input can open.
-                Err(_) => {}
-            }
-        }
-        diagnostics::reason(
-            trace,
-            job,
-            ConnectionOutcome::Observed,
-            ConnectionReason::RawInputFallback,
-        );
-        let mut input =
-            match ScopedRawMidiInput::open_attachment_borrowed(&selected, rig.rig(), stopping) {
-                Ok(input) => input,
-                Err(error) => {
-                    if error.cleanup.is_some() {
-                        *cleanup_failed = true;
-                        rig.cleanup_failed();
-                    }
-                    if error.cleanup.is_some() || !stopping() {
-                        eprintln!("PODxt Variax presence: {error}");
-                    }
-                    return None;
-                }
-            };
-        let saves = verified.map(|(ingress, _, _)| ingress.begin());
-        let notices = read_notices(
-            |wait| input.read(wait),
-            || {
-                if stopping() {
-                    return true;
-                }
-                let due = watch
-                    .and_then(LinuxGuitarWatch::deadline)
-                    .is_some_and(|deadline| Instant::now() >= deadline);
-                if due {
-                    diagnostics::reason(
-                        trace,
-                        job,
-                        ConnectionOutcome::Observed,
-                        ConnectionReason::TimedCheck,
-                    );
-                }
-                due
-            },
-            |message| eprintln!("PODxt Variax presence: {message}"),
-            saves
-                .as_ref()
-                .map(|listener| listener as &dyn line6_devices::midi::ReceiveObserver),
-        );
-        if let Some(saves) = saves {
-            saves.gap();
-        }
-        if let Err(error) = input.finish() {
-            *cleanup_failed = true;
-            rig.cleanup_failed();
-            eprintln!("PODxt Variax presence: {error}");
-            return None;
-        }
-        Some(notices)
-    }
-
-    pub(in crate::editor::detection) fn identify_borrowed(
-        rig: &DeviceLock,
-        job: &Job,
-        stop: &AtomicBool,
-        cancelled: &dyn Fn() -> bool,
-    ) -> Outcome {
-        if cancelled() {
-            return Outcome::Deferred;
-        }
-        let outcome = run_if_unlocked(Gate::OsDiscovery, || {
-            Ok(identify_guitar_on(rig, job, stop, None))
-        })
-        .unwrap_or_else(unavailable);
-        if cancelled() && (job.kind == JobKind::PollLinuxBinding || !needs_cleanup(&outcome)) {
-            Outcome::Deferred
-        } else {
-            outcome
-        }
-    }
-
-    fn identify_startup(
-        rig: Arc<DeviceLock>,
-        job: &Job,
-        cancel: &AtomicBool,
-        guitar: Option<&TraceOperation>,
-        trace: &TraceOperation,
-        publish: &mpsc::Sender<Outcome>,
-    ) -> Outcome {
-        if cancel.load(Ordering::Relaxed) {
-            return unavailable("Identification cancelled.");
-        }
-        let Some((path, address)) = job.attachment.usb_location() else {
-            return Outcome::Deferred;
-        };
-        let metadata = LinuxSysfs::new();
-        let Recognition::Recognised {
-            device,
-            sound_cards,
-        } = recognise(&metadata)
-        else {
-            return Outcome::Deferred;
-        };
-        if device.sysfs_name != path || metadata.usb_device_address(path) != Some(address) {
-            return Outcome::Deferred;
-        }
-        let mut cards = sound_cards
-            .iter()
-            .filter(|card| card.id == PODXT_LIVE_MIDI.card_id);
-        let (Some(card), None) = (cards.next(), cards.next()) else {
-            // Cached USB presence can arrive before ALSA publishes the card.
-            return Outcome::Deferred;
-        };
-        let result = run_if_unlocked(Gate::DeviceCheckCurrentSettingsRead, || {
-            Ok(super::pod::identify_and_release(
-                cancel,
-                trace,
-                publish,
-                Arc::clone(&rig),
-                || {
-                    RawMidiLink::open_device(
-                        PODXT_LIVE_MIDI.device_node(card.index),
-                        PODXT_LIVE_MIDI.path,
-                    )
-                },
-                RawMidiLink::finish,
-                std::time::Duration::from_secs(2),
-            ))
-        });
-        match result {
-            Ok(Ok(())) => {}
-            Ok(Err(terminal)) => return terminal,
-            Err(error) => return unavailable(format!("PODxt Live identity: {error}")),
-        }
-
-        if metadata.usb_device_address(path) != Some(address) {
-            return Outcome::Deferred;
-        }
-        guitar_outcome(Some(BRIDGE_VERSION), guitar, || {
-            identify_guitar(&rig, job.kind, (path, address), cancel, guitar)
-        })
-    }
-
-    fn identify_guitar_on(
-        rig: &DeviceLock,
-        job: &Job,
-        cancel: &AtomicBool,
-        guitar: Option<&TraceOperation>,
-    ) -> Outcome {
-        if cancel.load(Ordering::Relaxed) {
-            return unavailable("Identification cancelled.");
-        }
-        let Some((path, address)) = job.attachment.usb_location() else {
-            return Outcome::Deferred;
-        };
-        if job.kind == JobKind::PollLinuxBinding {
-            return check_guitar_binding(|| variax_driver_binding(path, address));
-        }
-        let metadata = LinuxSysfs::new();
-        let Recognition::Recognised { device, .. } = recognise(&metadata) else {
-            return Outcome::Deferred;
-        };
-        if device.sysfs_name != path || metadata.usb_device_address(path) != Some(address) {
-            return Outcome::Deferred;
-        }
-        guitar_outcome(None, guitar, || {
-            identify_guitar(rig, job.kind, (path, address), cancel, guitar)
-        })
-    }
-
-    fn guitar_outcome(
-        pod_firmware: Option<&'static str>,
-        trace: Option<&TraceOperation>,
-        verify: impl FnOnce() -> Guitar,
-    ) -> Outcome {
-        let guitar = match trace {
-            Some(trace) => trace.observe_device(verify),
-            None => verify(),
-        };
-        Outcome::Finished {
-            pod_firmware,
-            guitar,
-        }
-    }
-
-    fn identify_guitar(
-        rig: &DeviceLock,
-        kind: JobKind,
-        (path, address): (&str, u8),
-        cancel: &AtomicBool,
-        trace: Option<&TraceOperation>,
-    ) -> Guitar {
-        if is_locked(Gate::IdentityRequest) {
-            return Guitar::Unavailable("The guitar identity gate is closed.".into());
-        }
-        if cancel.load(Ordering::Relaxed) {
-            return Guitar::Unavailable("Identification cancelled.".into());
-        }
-        let binding = || variax_driver_binding(path, address);
-        with_guitar_driver(
-            kind,
-            trace,
-            binding,
-            || {
-                run_if_unlocked(Gate::IdentityRequest, || {
-                    reattach_variax_driver(rig, path, address, cancel)
-                })
-            },
-            || verify_guitar(rig, (path, address), cancel),
-        )
-    }
-
-    fn verify_guitar(rig: &DeviceLock, (path, address): (&str, u8), cancel: &AtomicBool) -> Guitar {
-        use line6_devices::transport::usb::VariaxDriverBinding;
-
-        let metadata = LinuxSysfs::new();
-        let guitar_ready = matches!(recognise(&metadata), Recognition::Recognised { device, .. }
-            if device.sysfs_name == path && expected_driver_binding(&device)
-                && metadata.usb_device_address(path) == Some(address));
-        if !guitar_ready {
-            return Guitar::Unavailable(
-                "The expected guitar interface driver is unavailable.".into(),
-            );
-        }
-        match usb::read_discovery_identity(rig, (path, address), cancel) {
-            Ok(DiscoveryIdentity::Verified) => Guitar::Verified(GUITAR_VERSION),
-            Ok(DiscoveryIdentity::Unverified(reply)) => Guitar::Unverified(reply),
-            Err(IdentifyError::Locked) => {
-                Guitar::Unavailable("The guitar identity gate is closed.".into())
-            }
-            Err(IdentifyError::Failed(stop)) if stop.cleanup.is_some() => {
-                if matches!(
-                    variax_driver_binding(path, address),
-                    Ok(VariaxDriverBinding::Unbound)
-                ) {
-                    Guitar::DriverUnbound("USB cleanup left the guitar interface driver unbound. Use Retry guitar connection to reattach it, or replug PODxt Live USB as a last resort.".into())
-                } else {
-                    Guitar::CleanupFailed
-                }
-            }
-            Err(IdentifyError::Failed(stop)) if stop.failure == IdentityFailure::TimedOut => {
-                Guitar::Silent
-            }
-            Err(IdentifyError::Failed(stop)) => Guitar::Unavailable(stop.failure.sentence().into()),
-        }
-    }
-
-    fn unavailable(reason: impl Into<String>) -> Outcome {
-        Outcome::Finished {
-            pod_firmware: None,
-            guitar: Guitar::Unavailable(reason.into()),
-        }
-    }
-}
+mod linux;
 
 #[cfg(all(feature = "usb", any(test, target_os = "linux", target_os = "macos")))]
 pub(in crate::editor) mod pod {
     use super::*;
     use line6_devices::gate::{GatePolicy, Operation};
     use line6_devices::session::{Link, Quiet, Session};
-    use variax_workbench::hardware_gates::{Gate, is_locked};
+    use variax_workbench::{
+        hardware_gates::{Gate, is_locked},
+        identity_stage::podxt::{IdentityRead, identify_on_route},
+    };
 
     struct IdentityOnly;
     impl GatePolicy for IdentityOnly {
@@ -825,16 +367,11 @@ pub(in crate::editor) mod pod {
         }
     }
 
-    #[cfg(any(test, target_os = "macos"))]
-    pub(super) fn identify_macos_startup(
+    pub(super) fn identify_startup(
         link: impl Link,
         cancel: &AtomicBool,
     ) -> Result<Option<line6_devices::identity::Identity>, String> {
-        let mut quiet = Quiet;
-        let mut session = Session::new(link, &IdentityOnly, &mut quiet);
-        line6_devices::family::podxt::discover_unique_identity(&mut session, || {
-            check_cancel(cancel)
-        })
+        identify_with_policy(link, cancel, &IdentityOnly)
     }
 
     #[cfg(any(test, target_os = "linux"))]
@@ -913,21 +450,17 @@ pub(in crate::editor) mod pod {
 
     #[cfg(any(test, target_os = "linux"))]
     fn identify(link: impl Link, cancel: &AtomicBool) -> Result<Option<FirmwareNotice>, String> {
-        identify_with_policy(link, cancel, &IdentityOnly)
+        identify_startup(link, cancel).map(|reply| reply.as_ref().and_then(FirmwareNotice::podxt))
     }
 
-    #[cfg(any(test, target_os = "linux"))]
     fn identify_with_policy(
         link: impl Link,
         cancel: &AtomicBool,
         policy: &dyn GatePolicy,
-    ) -> Result<Option<FirmwareNotice>, String> {
+    ) -> Result<Option<line6_devices::identity::Identity>, String> {
         let mut log = Quiet;
         let mut session = Session::new(link, policy, &mut log);
-        variax_workbench::identity_stage::podxt::identify_linux_startup(&mut session, || {
-            check_cancel(cancel)
-        })
-        .map(|reply| FirmwareNotice::podxt(&reply))
+        identify_on_route(&mut session, IdentityRead::Startup, || check_cancel(cancel))
     }
 
     #[cfg(test)]

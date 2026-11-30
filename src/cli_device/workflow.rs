@@ -224,9 +224,7 @@ fn verify_in<L: Link>(
     let result = if profile == ProductProfile::PodxtLive {
         verify_podxt(session, stopping)
     } else {
-        let delay = (cfg!(target_os = "macos")
-            && !session.link.route_class().is_variax_usb_interface())
-        .then_some(std::time::Duration::from_secs(2));
+        let delay = session.link.route_caps().variax_identity_silence;
         variax::identify_if_present_cancellable(session, delay, stopping)
             .map(|answer| answer.map(|device| device.identity))
     };
@@ -249,10 +247,8 @@ fn verify_podxt<L: Link>(
             Ok(())
         }
     };
-    #[cfg(target_os = "macos")]
-    return line6_devices::family::podxt::discover_unique_identity(session, check);
-    #[cfg(not(target_os = "macos"))]
-    crate::identity_stage::podxt::identify_linux(session, check).map(Some)
+    use crate::identity_stage::podxt::{IdentityRead, identify_on_route};
+    identify_on_route(session, IdentityRead::Survey, check)
 }
 
 fn incomplete(detail: impl Into<String>) -> Failure {

@@ -12,7 +12,7 @@ use crate::{
 use line6_devices::device_lock::DeviceLock;
 use line6_devices::family::variax::transport::VARIAX_VIA_PODXT_LIVE as USB;
 use line6_devices::session::{Boundary, IdentityInput, Stage, observe_boundary};
-use line6_devices::transport::usb::{UsbInterfaceLink, claim_interface, open_device_handle};
+use line6_devices::transport::usb::{UsbInterfaceLink, claim_interface, legacy};
 use std::{
     collections::VecDeque,
     sync::atomic::{AtomicBool, Ordering},
@@ -42,36 +42,8 @@ impl Session {
         hardware_gates::run_if_unlocked(Gate::OsDiscovery, Self::open_unlocked)
     }
 
-    #[cfg(target_os = "macos")]
-    fn open_handle(_: Option<(&DeviceLock, &str, u8)>) -> Result<Self, String> {
-        Err("The legacy USB session is unavailable on macOS.".into())
-    }
-
-    #[cfg(not(target_os = "macos"))]
     fn open_handle(expected: Option<(&DeviceLock, &str, u8)>) -> Result<Self, String> {
-        let open = |device: rusb::Device<rusb::GlobalContext>| {
-            open_device_handle(&device, |e| {
-                format!(
-                    "Cannot open PODxt Live USB control: {e}. USB device access permission may be required."
-                )
-            })
-        };
-        let handle = if let Some((rig, path, address)) = expected {
-            line6_devices::transport::usb::with_attachment(rig, USB, path, address, open)?
-        } else {
-            let devices = line6_devices::transport::usb::enumerate_devices(|e| e.to_string())?;
-            let matches: Vec<_> = devices
-                .iter()
-                .filter(|d| {
-                    d.device_descriptor()
-                        .is_ok_and(|d| d.vendor_id() == USB.vendor && d.product_id() == USB.product)
-                })
-                .collect();
-            if matches.len() != 1 {
-                return Err(format!("expected one PODxt Live, found {}", matches.len()));
-            }
-            open(matches.into_iter().next().expect("one PODxt Live"))?
-        };
+        let handle = legacy::open_variax_handle(expected)?;
         Ok(Self {
             handle,
             detached: false,
@@ -278,11 +250,7 @@ impl IdentityTransport for Session {
     }
 
     fn route_class(&self) -> line6_devices::session::RouteClass {
-        if cfg!(target_os = "macos") {
-            line6_devices::session::RouteClass::MacVariaxViaPodxtUsb
-        } else {
-            line6_devices::session::RouteClass::LinuxVariaxViaPodxtUsb
-        }
+        legacy::VARIAX_ROUTE
     }
 
     fn detach_if_active(&mut self) -> Result<(), IdentityFailure> {
@@ -740,13 +708,9 @@ pub fn read_identity(
         })?;
         identity_on(
             || {
-                use line6_devices::session::{RouteClass, Stage, observe_boundary};
-                let route = if cfg!(target_os = "macos") {
-                    RouteClass::MacVariaxViaPodxtUsb
-                } else {
-                    RouteClass::LinuxVariaxViaPodxtUsb
-                };
-                observe_boundary(route, Stage::Open, || Session::open_handle(None))
+                observe_boundary(legacy::VARIAX_ROUTE, Stage::Open, || {
+                    Session::open_handle(None)
+                })
             },
             cancel,
             identity_stage::run_identity_exchange,
@@ -784,7 +748,9 @@ pub fn open_variax_bridge(
     rig: DeviceLock,
     (path, address): (&str, u8),
 ) -> Result<UsbInterfaceLink, String> {
-    with_variax_bridge_gates(|| UsbInterfaceLink::open_attachment(USB, path, address, rig))
+    with_variax_bridge_gates(legacy::VARIAX_OPEN_AVAILABLE, || {
+        UsbInterfaceLink::open_attachment(USB, path, address, rig)
+    })
 }
 
 /// Open interface 1 for a verified editor attachment using the worker's lock.
@@ -794,7 +760,9 @@ pub fn open_variax_bridge_borrowed<'rig>(
     rig: &'rig DeviceLock,
     (path, address): (&str, u8),
 ) -> Result<UsbInterfaceLink<&'rig DeviceLock>, String> {
-    with_variax_bridge_gates(|| UsbInterfaceLink::open_attachment_borrowed(USB, path, address, rig))
+    with_variax_bridge_gates(legacy::VARIAX_OPEN_AVAILABLE, || {
+        UsbInterfaceLink::open_attachment_borrowed(USB, path, address, rig)
+    })
 }
 
 /// Open the Mac Variax library transport for the editor's verified attachment.
@@ -822,8 +790,11 @@ pub fn open_macos_variax_bridge_borrowed<'rig>(
     })
 }
 
-fn with_variax_bridge_gates<T>(open: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-    if cfg!(target_os = "macos") {
+fn with_variax_bridge_gates<T>(
+    legacy_available: bool,
+    open: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    if !legacy_available {
         return Err(crate::MAC_CONNECTION_UNAVAILABLE.into());
     }
     if cfg!(test) {
@@ -1023,6 +994,19 @@ mod tests {
     }
 
     use super::*;
+    #[test]
+    fn legacy_bridge_refuses_macos_before_the_test_guard_without_opening() {
+        for (legacy_available, expected) in [
+            (false, crate::MAC_CONNECTION_UNAVAILABLE),
+            (true, "test builds do not open a USB device"),
+        ] {
+            assert_eq!(
+                with_variax_bridge_gates::<()>(legacy_available, || panic!("refused route")),
+                Err(expected.into())
+            );
+        }
+    }
+
     #[test]
     fn a_test_build_stops_before_usb_enumeration_or_open() {
         // Every gate is released (2026-11-23); the test-build guard still

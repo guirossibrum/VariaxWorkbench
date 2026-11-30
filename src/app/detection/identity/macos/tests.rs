@@ -4,7 +4,10 @@ use line6_devices::{
     session::{Path, RouteClass},
 };
 use std::{cell::RefCell, collections::VecDeque};
-use variax_workbench::identity_stage::{bridge_reply, guitar_reply};
+use variax_workbench::identity_stage::{
+    bridge_reply, guitar_reply,
+    podxt::{IdentityRead, identify_on_route},
+};
 
 #[derive(Debug, PartialEq, Eq)]
 enum Event {
@@ -301,13 +304,40 @@ fn pod_startup_retries_orphan_tail_on_the_open_link_then_verifies_split_reply() 
     let mut link = linux.open(Interface::Podxt).unwrap();
     let mut quiet = Quiet;
     let mut session = Session::new(&mut link, &PodIdentityOnly, &mut quiet);
-    let result =
-        variax_workbench::identity_stage::podxt::identify_linux_startup(&mut session, || Ok(()));
+    let result = identify_on_route(&mut session, IdentityRead::Startup, || Ok(()));
     assert_eq!(result.unwrap_err(), "No PODxt identity answered.");
     assert_eq!(link.elapsed(), Duration::from_millis(3200));
     linux.finish(&link).unwrap();
     drop(link);
     linux.assert_pod_only(&[200]);
+}
+
+#[test]
+fn checked_cli_identity_pins_the_same_orphan_tail_on_both_routes() {
+    let replies = vec![vec![vec![0xf7]], split_reply(bridge_reply())];
+    for (route, requests, elapsed) in [
+        (RouteClass::LinuxPodxtRawMidi, &[200][..], 3200),
+        (RouteClass::MacUsbInterrupt, &[200, 500][..], 3500),
+    ] {
+        let rig = Rig {
+            pod_route: Some(route),
+            pod_replies: Some(replies.clone()),
+            ..Default::default()
+        };
+        let mut link = rig.open(Interface::Podxt).unwrap();
+        let mut quiet = Quiet;
+        let mut session = Session::new(&mut link, &PodIdentityOnly, &mut quiet);
+        let result = identify_on_route(&mut session, IdentityRead::Survey, || Ok(()));
+        if route == RouteClass::LinuxPodxtRawMidi {
+            assert_eq!(result.unwrap_err(), "No PODxt identity answered.");
+        } else {
+            assert!(result.unwrap().is_some());
+        }
+        assert_eq!(link.elapsed(), Duration::from_millis(elapsed));
+        rig.finish(&link).unwrap();
+        drop(link);
+        rig.assert_pod_only(requests);
+    }
 }
 
 #[test]

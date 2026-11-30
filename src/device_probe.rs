@@ -1101,57 +1101,33 @@ impl ProbeBackend for SimulatedRig {
     }
 }
 
+mod native;
+
 /// "This computer": step 1 reads OS metadata. Step 2 calls the identity-only
 /// USB path when this binary includes `usb` and gate G2 is open. A test
 /// build returns from that path before enumeration. Step 3 reads both
 /// families outside tests. Step 4 stays refused.
 pub struct HostRig<S: OsMetadataSource> {
     reader: S,
-    lock_recognition: bool,
+    connection: native::Connection,
     #[cfg(feature = "usb")]
     cancelled: Option<&'static AtomicBool>,
     calls: BackendCalls,
     /// Plain text from the last live settings read, when one finished.
     settings_note: Option<String>,
     firmware_notice: Option<FirmwareNotice>,
-    #[cfg(all(
-        feature = "usb",
-        any(target_os = "linux", target_os = "macos"),
-        not(test)
-    ))]
-    standalone_variax: Option<line6_devices::transport::usb::variax_interface::Attachment>,
-
-    #[cfg(all(target_os = "macos", feature = "usb", not(test)))]
-    mac_live: bool,
-    #[cfg(all(target_os = "macos", feature = "usb", not(test)))]
-    mac_observation: Option<line6_devices::transport::usb::macos_inventory::ObservedPodxt>,
-    #[cfg(all(target_os = "macos", feature = "usb", not(test)))]
-    mac_open_error: Option<String>,
 }
 
 impl<S: OsMetadataSource> HostRig<S> {
     pub fn new(reader: S) -> Self {
         Self {
             reader,
-            lock_recognition: false,
+            connection: native::Connection::default(),
             #[cfg(feature = "usb")]
             cancelled: None,
             calls: BackendCalls::default(),
             settings_note: None,
             firmware_notice: None,
-            #[cfg(all(
-                feature = "usb",
-                any(target_os = "linux", target_os = "macos"),
-                not(test)
-            ))]
-            standalone_variax: None,
-
-            #[cfg(all(target_os = "macos", feature = "usb", not(test)))]
-            mac_live: false,
-            #[cfg(all(target_os = "macos", feature = "usb", not(test)))]
-            mac_observation: None,
-            #[cfg(all(target_os = "macos", feature = "usb", not(test)))]
-            mac_open_error: None,
         }
     }
 
@@ -1165,18 +1141,12 @@ impl<S: OsMetadataSource> HostRig<S> {
         self
     }
 
-    /// Coordinate GUI recognition with the Follow worker, which may have
-    /// detached the driver whose binding the first step inspects.
-    pub fn with_recognition_lock(mut self) -> Self {
-        self.lock_recognition = true;
-        self
-    }
-
-    /// A native GUI opts in explicitly. Injected readers and GUI test builds
-    /// never use the system USB source, even when linked against the live lib.
-    #[cfg(all(target_os = "macos", feature = "usb", not(test)))]
-    pub fn with_macos_usb(mut self) -> Self {
-        self.mac_live = true;
+    /// Use the native Device Check route for an interactive editor or CLI.
+    /// Injected readers and test builds keep their existing metadata source.
+    pub fn with_native_editor_route(mut self) -> Self {
+        if cfg!(feature = "usb") && !cfg!(test) {
+            self.connection.enable_editor();
+        }
         self
     }
 
@@ -1202,11 +1172,7 @@ impl<S: OsMetadataSource> ProbeBackend for HostRig<S> {
     }
 
     fn can_run(&self, stage: Stage) -> bool {
-        #[cfg(all(target_os = "macos", feature = "usb", not(test)))]
-        if !self.mac_live {
-            return false;
-        }
-        live_stage_available(stage)
+        self.connection.enabled() && live_stage_available(stage)
     }
 
     fn os_metadata(&mut self) -> &dyn OsMetadataSource {
@@ -1215,162 +1181,21 @@ impl<S: OsMetadataSource> ProbeBackend for HostRig<S> {
     }
 
     fn recognise_usb(&mut self) -> Result<Recognition, String> {
-        #[cfg(all(
-            feature = "usb",
-            any(target_os = "linux", target_os = "macos"),
-            not(test)
-        ))]
-        {
-            self.standalone_variax = None;
-        }
-        #[cfg(all(target_os = "macos", feature = "usb", not(test)))]
-        {
-            use line6_devices::{device_lock::DeviceLock, transport::usb::macos_inventory};
-
-            if !self.mac_live {
-                return Err(host_refusal());
-            }
-            self.calls.os_reads += 1;
-            self.mac_observation = None;
-            return hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
-                let _rig = DeviceLock::acquire().map_err(|error| error.to_string())?;
-                let devices = macos_inventory::inventory()?;
-                match devices.as_slice() {
-                    [] => {
-                        let direct =
-                            line6_devices::transport::usb::variax_interface::attachments()?;
-                        if let [only] = direct.as_slice() {
-                            self.standalone_variax = Some(
-                                line6_devices::transport::usb::variax_interface::Attachment {
-                                    path: only.path.clone(),
-                                    address: only.address,
-                                    registry_id: only.registry_id,
-                                },
-                            );
-                        }
-                        Ok(recognise_standalone(direct.into_iter().map(|found| {
-                            UsbDevice {
-                                sysfs_name: found.path,
-                                vendor_id: VARIAX_USB_INTERFACE.0,
-                                product_id: VARIAX_USB_INTERFACE.1,
-                                product: Some("Variax USB Interface".into()),
-                                bcd_device: None,
-                                interfaces: Vec::new(),
-                            }
-                        })))
-                    }
-                    [observed] => {
-                        let label = observed
-                            .route()
-                            .map_or_else(|| observed.label(), |path| format!("USB {path}"));
-                        self.mac_observation = Some(observed.clone());
-                        Ok(Recognition::Recognised {
-                            device: UsbDevice {
-                                sysfs_name: label,
-                                vendor_id: PODXT_LIVE_USB.0,
-                                product_id: PODXT_LIVE_USB.1,
-                                product: Some("PODxt Live".into()),
-                                bcd_device: None,
-                                interfaces: Vec::new(),
-                            },
-                            sound_cards: Vec::new(),
-                        })
-                    }
-                    _ => Ok(Recognition::Several(devices.len())),
-                }
-            });
-        }
-        #[cfg(not(all(target_os = "macos", feature = "usb", not(test))))]
-        {
-            // Follow has to give interface 1 back before checking its binding.
-            let _rig = (cfg!(target_os = "linux") && self.lock_recognition)
-                .then(line6_devices::device_lock::DeviceLock::acquire)
-                .transpose()
-                .map_err(|error| error.to_string())?;
-            let paired = recognise(self.os_metadata());
-            #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
-            if matches!(paired, Recognition::Absent) {
-                let direct = hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
-                    let devices = self
-                        .reader
-                        .usb_devices()
-                        .map_err(|error| error.to_string())?;
-                    Ok(recognise_standalone(devices.into_iter().filter(|device| {
-                        (device.vendor_id, device.product_id) == VARIAX_USB_INTERFACE
-                    })))
-                })?;
-                if let Recognition::Recognised { device, .. } = &direct {
-                    self.standalone_variax =
-                        self.reader.usb_address(&device.sysfs_name).map(|address| {
-                            line6_devices::transport::usb::variax_interface::Attachment {
-                                path: device.sysfs_name.clone(),
-                                address,
-                                registry_id: None,
-                            }
-                        });
-                }
-                return Ok(direct);
-            }
-            Ok(paired)
-        }
+        self.connection.recognise(&self.reader, &mut self.calls)
     }
 
     fn identification_ready(&self, device: &UsbDevice) -> bool {
-        #[cfg(all(
-            feature = "usb",
-            any(target_os = "linux", target_os = "macos"),
-            not(test)
-        ))]
-        if (device.vendor_id, device.product_id) == VARIAX_USB_INTERFACE {
-            return self.standalone_variax.is_some();
-        }
-        #[cfg(all(target_os = "macos", feature = "usb", not(test)))]
-        {
-            let _ = device;
-            return self.mac_observation.is_some();
-        }
-        #[cfg(not(all(target_os = "macos", feature = "usb", not(test))))]
-        expected_driver_binding(device)
+        self.connection.identification_ready(device)
     }
 
     fn identify(&mut self) -> Result<IdentityPair, IdentifyError> {
         self.calls.identity_requests += 1;
-        // This path enforces the single-request G2 exchange before any USB open.
+        // Both native paths enforce the single-request G2 exchange.
         #[cfg(feature = "usb")]
-        let inactive = AtomicBool::new(false);
-        #[cfg(feature = "usb")]
-        let cancelled = self.cancelled.unwrap_or(&inactive);
-        #[cfg(all(
-            feature = "usb",
-            any(target_os = "linux", target_os = "macos"),
-            not(test)
-        ))]
-        if let Some(direct) = &self.standalone_variax {
-            return identify_standalone_for_check(direct, cancelled);
-        }
-        #[cfg(all(target_os = "macos", feature = "usb", not(test)))]
         {
-            use line6_devices::device_lock::{DeviceLock, LockError};
-            if !self.mac_live {
-                return Err(IdentifyError::Locked);
-            }
-            self.mac_open_error = None;
-            let Some(observed) = self.mac_observation.as_ref() else {
-                self.mac_open_error =
-                    Some("Run Device Check step 1 again to select the PODxt Live.".into());
-                return Err(crate::usb::open_stopped(IdentityFailure::OpenFailed));
-            };
-            let rig = DeviceLock::acquire().map_err(|error| {
-                crate::usb::open_stopped(match error {
-                    LockError::Busy | LockError::BusyHere => IdentityFailure::RigBusy,
-                    LockError::Unavailable(_) => IdentityFailure::LockUnavailable,
-                })
-            })?;
-            crate::usb::read_macos_identity(&rig, observed, &mut self.mac_open_error, cancelled)
-        }
-        #[cfg(all(feature = "usb", not(all(target_os = "macos", not(test)))))]
-        {
-            crate::usb::read_identity(cancelled)
+            let inactive = AtomicBool::new(false);
+            self.connection
+                .identify(self.cancelled.unwrap_or(&inactive))
         }
         #[cfg(not(feature = "usb"))]
         {
@@ -1379,10 +1204,7 @@ impl<S: OsMetadataSource> ProbeBackend for HostRig<S> {
     }
 
     fn identity_open_error(&self) -> Option<&str> {
-        #[cfg(all(target_os = "macos", feature = "usb", not(test)))]
-        return self.mac_open_error.as_deref();
-        #[cfg(not(all(target_os = "macos", feature = "usb", not(test))))]
-        None
+        self.connection.identity_open_error()
     }
 
     fn read_settings(&mut self, pass: ReadPass) -> Result<PresetMetadata, String> {
@@ -1398,7 +1220,7 @@ impl<S: OsMetadataSource> ProbeBackend for HostRig<S> {
                     .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
             };
             #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
-            if let Some(direct) = &self.standalone_variax {
+            if let Some(direct) = &self.connection.standalone {
                 return hardware_gates::run_if_unlocked(Gate::CurrentSettingsRead, || {
                     hardware_gates::run_if_unlocked(Gate::DeviceCheckCurrentSettingsRead, || {
                         let rig = line6_devices::device_lock::DeviceLock::acquire()
@@ -1424,19 +1246,7 @@ impl<S: OsMetadataSource> ProbeBackend for HostRig<S> {
                     })
                 });
             }
-            #[cfg(all(target_os = "macos", not(test)))]
-            let both = {
-                let observed = self.mac_observation.as_ref().ok_or_else(host_refusal)?;
-                let (path, address) = observed
-                    .route()
-                    .zip(observed.address)
-                    .ok_or_else(host_refusal)?;
-                let rig = line6_devices::device_lock::DeviceLock::acquire()
-                    .map_err(|error| error.to_string())?;
-                crate::live_families::read_both_on(path, address, &rig, stopping)?
-            };
-            #[cfg(not(all(target_os = "macos", not(test))))]
-            let both = crate::live_families::read_both(stopping)?;
+            let both = self.connection.read_both(stopping)?;
             self.firmware_notice = both.firmware_notice;
             if let Some(notice) = both.firmware_notice {
                 return Err(notice.message());
@@ -2124,8 +1934,12 @@ impl<B: ProbeBackend> ProbeSession<B> {
 /// PODxt Live when `usb` is on. Step 4 is not offered. Other platforms do
 /// not offer a real reader.
 pub fn live_stage_available(stage: Stage) -> bool {
-    if !cfg!(target_os = "linux") && !crate::macos_usb_available() {
-        return false;
+    use line6_devices::{session::PodxtMidi, transport::HOST_PODXT_MIDI_ROUTE};
+
+    match HOST_PODXT_MIDI_ROUTE.capabilities().podxt_midi {
+        Some(PodxtMidi::Alsa) => {}
+        Some(PodxtMidi::UsbInterface0) if !cfg!(test) => {}
+        _ => return false,
     }
     // Step 3 has its own Device check gate. Step 4 has no host procedure.
     if stage == Stage::SettingsRead {

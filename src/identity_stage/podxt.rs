@@ -1,4 +1,4 @@
-//! The Linux editor's bounded PODxt identity exchange on a selected port.
+//! Bounded PODxt identity exchanges on the opened route.
 use line6_devices::{
     family::podxt::{IDENTITY_FAMILY, PODXT_LIVE_MEMBER, PodxtRequest},
     identity::Identity,
@@ -9,20 +9,24 @@ use std::time::Duration;
 
 const IDENTITY_WINDOW: Duration = Duration::from_secs(3);
 
-/// Checked CLI operations survey the full window before proceeding.
-pub fn identify_linux<L: Link>(
-    session: &mut Session<L>,
-    check: impl Fn() -> Result<(), String>,
-) -> Result<Identity, String> {
-    exchange(session, check, false)
+/// Startup can finish on the first supported ALSA identity. Checked CLI
+/// operations survey the full window before proceeding.
+#[derive(Clone, Copy)]
+pub enum IdentityRead {
+    Startup,
+    Survey,
 }
 
-/// Startup can finish as soon as the selected route answers as a PODxt Live.
-pub fn identify_linux_startup<L: Link>(
+pub fn identify_on_route<L: Link>(
     session: &mut Session<L>,
+    read: IdentityRead,
     check: impl Fn() -> Result<(), String>,
-) -> Result<Identity, String> {
-    exchange(session, check, true)
+) -> Result<Option<Identity>, String> {
+    if session.link.route_caps().podxt_identity_orphan_resend {
+        line6_devices::family::podxt::discover_unique_identity(session, check)
+    } else {
+        exchange(session, check, matches!(read, IdentityRead::Startup)).map(Some)
+    }
 }
 
 fn exchange<L: Link>(

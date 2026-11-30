@@ -1,10 +1,21 @@
 use super::{
     Location, State,
-    workflow::{Backend, Failure, checked_link},
+    workflow::{Backend, Failure},
 };
 use crate::{rig::ProductProfile, session_log::Operation as Trace};
 use line6_devices::{device_lock::DeviceLock, session::Link};
 use std::sync::atomic::{AtomicBool, Ordering};
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux as adapter;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos as adapter;
+#[cfg(all(target_os = "macos", not(feature = "test-support")))]
+pub(super) use macos::mac_inventory;
 
 pub(super) struct Native;
 pub(super) static STOP: AtomicBool = AtomicBool::new(false);
@@ -118,37 +129,12 @@ impl Backend for Native {
             }));
         }
 
-        #[cfg(target_os = "linux")]
-        {
-            crate::device_probe::LinuxSysfs::new()
-                .checked_usb_device_address(&location.path)
-                .map(|address| address == Some(location.address))
-        }
-        #[cfg(target_os = "macos")]
-        {
-            use line6_devices::transport::usb::macos_inventory::{connection_candidate, inventory};
-            let records = inventory()?;
-            let Some(index) = records
-                .iter()
-                .position(|record| record.registry_id == location.registry_id)
-            else {
-                return Ok(false);
-            };
-            let attachment = connection_candidate(&records, index)
-                .map_err(|_| "The selected macOS route is temporarily unverified.")?;
-            Ok(attachment.path == location.path && attachment.address == location.address)
-        }
+        adapter::attachment_present(location)
     }
 
     #[cfg(target_os = "linux")]
     fn recover_guitar(&self, lease: &Self::Lease, location: &Location) -> Result<(), Failure> {
-        line6_devices::transport::usb::reattach_variax_driver(
-            &lease.rig,
-            &location.path,
-            location.address,
-            &STOP,
-        )
-        .map_err(|error| open_failure(error, self.stopping()))
+        adapter::recover_guitar(lease, location)
     }
 
     fn stopping(&self) -> bool {
@@ -166,12 +152,6 @@ impl Backend for Native {
         location: &Location,
         trace: &Trace,
     ) -> Result<super::workflow::Evidence, Failure> {
-        use super::workflow::Evidence;
-        use crate::identity_stage::{
-            DiscoveryIdentity, GUITAR_VERSION, IdentifyError, IdentityFailure,
-        };
-        use line6_devices::transport::usb::{VariaxDriverBinding, variax_driver_binding};
-
         if location.standalone_variax {
             return self.with_link(lease, location, ProductProfile::Variax600, trace, |link| {
                 super::workflow::verify_on(link, ProductProfile::Variax600, &|| self.stopping())
@@ -180,65 +160,7 @@ impl Backend for Native {
                     })
             });
         }
-        let rig = &lease.rig;
-        let (path, address) = (location.path.as_str(), location.address);
-        if self.stopping() {
-            return Err(Failure::cancelled());
-        }
-        if !matches!(
-            variax_driver_binding(path, address).map_err(Failure::refused)?,
-            VariaxDriverBinding::Expected
-        ) {
-            return Err(Failure::refused(
-                "The expected Linux guitar interface driver is unavailable.",
-            ));
-        }
-        match trace.observe_device_check_stage(|| {
-            crate::usb::read_discovery_identity(rig, (path, address), &STOP)
-        }) {
-            Ok(DiscoveryIdentity::Verified) => Ok(Evidence {
-                model: "Variax 300/600",
-                firmware: Some(GUITAR_VERSION.into()),
-                notice: None,
-            }),
-            Ok(DiscoveryIdentity::Unverified(reply)) => Ok(Evidence {
-                model: if reply.is_variax {
-                    "Variax"
-                } else {
-                    "Unknown model"
-                },
-                firmware: reply.notice.reported_version(),
-                notice: Some(reply.notice),
-            }),
-            Err(IdentifyError::Locked) => {
-                Err(Failure::refused("The guitar identity gate is locked."))
-            }
-            Err(IdentifyError::Failed(stop)) => {
-                let detail = stop.failure.sentence();
-                if stop.cleanup.is_some() {
-                    Err(Failure {
-                        state: State::CleanupFailed,
-                        detail: format!("{detail} {}", IdentityFailure::CleanupFailed.sentence()),
-                    })
-                } else if self.stopping() || stop.failure == IdentityFailure::Cancelled {
-                    Err(Failure::cancelled())
-                } else if matches!(
-                    stop.failure,
-                    IdentityFailure::AccessDenied
-                        | IdentityFailure::OpenFailed
-                        | IdentityFailure::DetachFailed
-                        | IdentityFailure::ClaimFailed
-                        | IdentityFailure::AlternateFailed
-                ) {
-                    Err(Failure::refused(detail))
-                } else {
-                    Err(Failure {
-                        state: State::Incomplete,
-                        detail: detail.into(),
-                    })
-                }
-            }
-        }
+        adapter::verify_guitar(lease, location, trace)
     }
 
     fn with_link<T>(
@@ -290,17 +212,9 @@ impl Native {
         stopping: impl Fn() -> bool,
         read: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
     ) -> Result<T, Failure> {
-        let check_stop = || -> Result<(), String> {
-            if stopping() {
-                Err("Device command cancelled.".into())
-            } else {
-                Ok(())
-            }
-        };
         if stopping() {
             return Err(Failure::cancelled());
         }
-
         if location.standalone_variax {
             if profile != ProductProfile::Variax600 {
                 return Err(Failure::refused("This action requires a PODxt Live."));
@@ -312,91 +226,18 @@ impl Native {
                 &stopping,
             )
             .map_err(|error| open_failure(error, stopping()))?;
-            return checked_link(link, trace, read, |mut link| link.finish());
+            return super::workflow::checked_link(link, trace, read, |mut link| link.finish());
         }
 
-        #[cfg(target_os = "linux")]
-        {
-            use line6_devices::transport::{
-                rawmidi::{RawMidiAttachment, ScopedRawMidiLink},
-                usb::{UsbInterfaceLink, VariaxDriverBinding, variax_driver_binding},
-            };
-            let path = &location.path;
-            let address = location.address;
-            if profile == ProductProfile::PodxtLive {
-                let attachment = RawMidiAttachment::select_podxt_live(rig, path, address)
-                    .map_err(Failure::refused)?;
-                let link = ScopedRawMidiLink::open_attachment_borrowed(&attachment, rig, &stopping)
-                    .map_err(|error| {
-                        if error.cleanup.is_some() {
-                            Failure {
-                                state: State::CleanupFailed,
-                                detail: error.to_string(),
-                            }
-                        } else if stopping() {
-                            Failure::cancelled()
-                        } else {
-                            Failure::refused(error.to_string())
-                        }
-                    })?;
-                return checked_link(link, trace, read, |link| {
-                    link.finish().map_err(|error| error.to_string())
-                });
-            }
+        adapter::open_link(rig, location, profile, trace, stopping, read)
+    }
+}
 
-            let preflight = || {
-                check_stop()?;
-                match variax_driver_binding(path, address)? {
-                    VariaxDriverBinding::Expected => Ok(()),
-                    _ => Err("The expected Linux guitar interface driver is unavailable.".into()),
-                }
-            };
-            preflight().map_err(|error| open_failure(error, stopping()))?;
-            let link = UsbInterfaceLink::open_variax_attachment_borrowed_checked(
-                path, address, rig, preflight,
-            )
-            .map_err(|error| open_failure(error, stopping()))?;
-            checked_link(link, trace, read, |mut link| link.finish())
-        }
-        #[cfg(target_os = "macos")]
-        {
-            use line6_devices::transport::usb::{VARIAX_VIA_PODXT_LIVE, macos};
-            let spec = if profile == ProductProfile::PodxtLive {
-                macos::PODXT_MIDI
-            } else {
-                VARIAX_VIA_PODXT_LIVE
-            };
-            let attachment = macos::Attachment {
-                path: location.path.clone(),
-                address: location.address,
-            };
-            crate::hardware_gates::run_if_unlocked(
-                crate::hardware_gates::Gate::OsDiscovery,
-                || {
-                    crate::hardware_gates::run_if_unlocked(
-                        crate::hardware_gates::Gate::IdentityRequest,
-                        || {
-                            macos::activate_for_identity(
-                                rig,
-                                location.registry_id,
-                                &attachment,
-                                check_stop,
-                            )
-                        },
-                    )
-                },
-            )
-            .map_err(|error| open_failure(error, stopping()))?;
-            let link = macos::open_ready_attachment(
-                rig,
-                spec,
-                location.registry_id,
-                &attachment,
-                check_stop,
-            )
-            .map_err(|error| open_failure(error, stopping()))?;
-            checked_link(link, trace, read, |mut link| link.finish())
-        }
+fn check_stop(stopping: &impl Fn() -> bool) -> Result<(), String> {
+    if stopping() {
+        Err("Device command cancelled.".into())
+    } else {
+        Ok(())
     }
 }
 
@@ -413,65 +254,4 @@ fn open_failure(error: String, cancelled: bool) -> Failure {
     } else {
         Failure::refused(error)
     }
-}
-
-#[cfg(all(target_os = "macos", not(feature = "test-support")))]
-pub(super) fn mac_inventory() -> Result<Vec<super::Bridge>, String> {
-    use line6_devices::transport::usb::{
-        macos::passive_readiness_message,
-        macos_inventory::{assess_candidate, connection_candidate, inventory},
-    };
-    let records = inventory()?;
-    let mut bridges: Vec<_> = records
-        .iter()
-        .enumerate()
-        .map(|(index, record)| {
-            let readiness = assess_candidate(&records, index);
-            let detail = readiness
-                .as_ref()
-                .err()
-                .map(|&reason| passive_readiness_message(Some(reason)).into());
-            let location = connection_candidate(&records, index)
-                .ok()
-                .map(|attachment| Location {
-                    standalone_variax: false,
-                    path: attachment.path,
-                    address: attachment.address,
-                    registry_id: record.registry_id,
-                });
-            super::Bridge {
-                standalone_variax: false,
-                id: record
-                    .route()
-                    .map_or_else(|| format!("registry-{}", record.registry_id), str::to_owned),
-                passive_usb_details: crate::shell_inspection::podxt_usb_details(
-                    record.route(),
-                    record.address,
-                    readiness.is_ok(),
-                    detail.as_deref(),
-                    None,
-                ),
-                location,
-                detail,
-            }
-        })
-        .collect();
-    for attachment in line6_devices::transport::usb::variax_interface::attachments()? {
-        let Some(registry_id) = attachment.registry_id else {
-            continue;
-        };
-        bridges.push(super::Bridge {
-            standalone_variax: true,
-            id: attachment.path.clone(),
-            location: Some(Location {
-                standalone_variax: true,
-                path: attachment.path,
-                address: attachment.address,
-                registry_id,
-            }),
-            passive_usb_details: String::new(),
-            detail: None,
-        });
-    }
-    Ok(bridges)
 }

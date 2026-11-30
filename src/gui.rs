@@ -584,10 +584,8 @@ impl Workbench {
             LinuxSysfs::with_root(FIXTURE.get_or_init(|| tempfile::tempdir().unwrap()).path())
         };
         let rig = HostRig::new(reader);
-        #[cfg(all(target_os = "linux", feature = "usb", not(test)))]
-        let rig = rig.with_recognition_lock();
-        #[cfg(all(target_os = "macos", feature = "usb", not(test)))]
-        let rig = rig.with_macos_usb();
+        #[cfg(not(test))]
+        let rig = rig.with_native_editor_route();
         ProbeSession::new(RigBackend::ThisComputer(rig))
     }
 

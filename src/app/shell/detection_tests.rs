@@ -2771,12 +2771,22 @@ fn click_sync_label(ctx: &egui::Context, app: &mut Workbench, label: &str) -> eg
 #[cfg(feature = "usb")]
 #[derive(Default)]
 struct SilentStartupMidi {
+    mac_route: bool,
     elapsed: Duration,
     writes: Vec<Vec<u8>>,
 }
 
 #[cfg(feature = "usb")]
 impl line6_devices::session::Link for SilentStartupMidi {
+    fn route_class(&self) -> line6_devices::session::RouteClass {
+        use line6_devices::session::RouteClass;
+        if self.mac_route {
+            RouteClass::MacUsbInterrupt
+        } else {
+            RouteClass::LinuxPodxtRawMidi
+        }
+    }
+
     fn path(&self) -> line6_devices::session::Path {
         line6_devices::session::Path::PodxtMidi
     }
@@ -2857,7 +2867,13 @@ fn silent_podxt_publishes_with_retry_on_linux_and_macos_in_every_launch_view() {
                 Arc::new(move |job, cancel, trace, publish| {
                     assert_eq!(job.kind, SimulatedJobKind::Initial);
                     if mac {
-                        return simulate_podxt_startup(cancel, SilentStartupMidi::default());
+                        return simulate_podxt_startup(
+                            cancel,
+                            SilentStartupMidi {
+                                mac_route: true,
+                                ..Default::default()
+                            },
+                        );
                     }
                     identify_and_release(
                         cancel,

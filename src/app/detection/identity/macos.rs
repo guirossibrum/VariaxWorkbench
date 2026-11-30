@@ -4,6 +4,7 @@ use line6_devices::{
     gate::{GatePolicy, Operation},
     session::{Link, Quiet, Session},
 };
+#[cfg(test)]
 use std::time::Duration;
 use variax_workbench::identity_stage::{BRIDGE_VERSION, GUITAR_VERSION};
 
@@ -12,9 +13,6 @@ enum Interface {
     Podxt,
     Variax,
 }
-
-// Automatic checks reuse the quiet interval from Rig Check 3.1.
-const AUTOMATIC_SILENCE_DELAY: Duration = Duration::from_secs(2);
 
 struct GuitarIdentityOnly;
 impl GatePolicy for GuitarIdentityOnly {
@@ -134,7 +132,7 @@ fn identify_on<L: Link>(
                     );
                 }
             };
-            let pod = super::pod::identify_macos_startup(&mut link, cancel);
+            let pod = super::pod::identify_startup(&mut link, cancel);
             if let Err(error) = finish(&mut link) {
                 eprintln!("PODxt Live interface 0 cleanup: {error}");
                 return Outcome::PodIdentityReleaseFailed;
@@ -196,14 +194,14 @@ fn identify_guitar<L: Link>(
         })?;
         let mut quiet = Quiet;
         let mut session = Session::new(&mut link, &GuitarIdentityOnly, &mut quiet);
-        // Mac startup and sweep traces can miss the first identity after a
-        // fresh claim and answer the next on the same armed input. Keep the
-        // claim through the existing bounded silence exchange for idle checks.
-        let silence_delay = matches!(
+        let silence_delay = if matches!(
             kind,
             JobKind::Initial | JobKind::DiscoverGuitar | JobKind::PollLinuxGuitar
-        )
-        .then_some(AUTOMATIC_SILENCE_DELAY);
+        ) {
+            session.link.route_caps().variax_identity_silence
+        } else {
+            None
+        };
         let reply = variax::identify_if_present_cancellable_classified(
             &mut session,
             silence_delay,

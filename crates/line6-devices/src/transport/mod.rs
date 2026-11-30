@@ -21,8 +21,16 @@ pub const TEST_DEVICE_ACCESS_DISABLED: bool = cfg!(any(test, feature = "test-sup
 /// Native device entry points return this in offline test builds.
 pub const TEST_DEVICE_REFUSAL: &str = "Test builds disable native device access.";
 
-use crate::session::Path;
+use crate::session::{Path, RouteClass};
 use std::time::Duration;
+
+/// Native PODxt editor and probe connection offered by this build.
+#[cfg(target_os = "linux")]
+pub const HOST_PODXT_MIDI_ROUTE: RouteClass = RouteClass::LinuxPodxtRawMidi;
+#[cfg(all(target_os = "macos", feature = "usb"))]
+pub const HOST_PODXT_MIDI_ROUTE: RouteClass = RouteClass::MacUsbInterrupt;
+#[cfg(not(any(target_os = "linux", all(target_os = "macos", feature = "usb"))))]
+pub const HOST_PODXT_MIDI_ROUTE: RouteClass = RouteClass::Unspecified;
 
 /// Where one control interface lives and how it frames writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

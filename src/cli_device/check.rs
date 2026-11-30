@@ -200,14 +200,9 @@ pub(super) fn run(args: &[std::ffi::OsString], trace: &Trace) -> Result<(), supe
     let _cancellation = super::native::Cancellation::install()
         .map_err(|error| CommandError::new(error.state.status(), error.detail))?;
     #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
-    let rig = {
-        let rig = rig.with_cancellation(&super::native::STOP);
-        #[cfg(target_os = "linux")]
-        let rig = rig.with_recognition_lock();
-        #[cfg(target_os = "macos")]
-        let rig = rig.with_macos_usb();
-        rig
-    };
+    let rig = rig
+        .with_cancellation(&super::native::STOP)
+        .with_native_editor_route();
     let mut session = ProbeSession::new(rig);
     let stopping = || {
         #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
