@@ -37,6 +37,13 @@ impl Link for Input<'_> {
 
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
         self.dispatch.fixture_write(bytes);
+        if bytes == line6_devices::identity::REQUEST && !self.dispatch.fixture_follow_silent() {
+            let mut identity = variax_workbench::identity_stage::guitar_reply();
+            if self.dispatch.fixture_take_partial_follow() {
+                identity.truncate(8);
+            }
+            self.identity = Some(identity);
+        }
         Ok(())
     }
 
@@ -54,6 +61,11 @@ impl Link for Input<'_> {
 
     fn elapsed(&self) -> Duration {
         self.elapsed
+            + if self.dispatch.fixture_follow_silent() {
+                line6_devices::family::variax::FOLLOW_PRESENCE_INTERVAL
+            } else {
+                Duration::ZERO
+            }
     }
 
     fn pause(&mut self, duration: Duration) {
@@ -82,14 +94,10 @@ pub(super) fn follow(
         ready,
         listening: false,
     };
-    let mut identity = variax_workbench::identity_stage::guitar_reply();
-    if dispatch.fixture_take_partial_follow() {
-        identity.truncate(8);
-    }
     let mut link = Input {
         route: connection.route,
         dispatch,
-        identity: Some(identity),
+        identity: None,
         elapsed: Duration::ZERO,
     };
     let mut session = Session::new(&mut link as &mut dyn Link, &ReadOnly, &mut log);

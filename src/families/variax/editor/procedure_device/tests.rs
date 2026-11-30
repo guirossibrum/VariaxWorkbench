@@ -191,6 +191,15 @@ impl Link for Wire {
 
     fn read(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>, String> {
         let packet = self.inbox.pop_front();
+        if packet.is_none()
+            && self.route.is_some()
+            && timeout == crate::editor::variax_panel::held::EDITOR_RECEIVE_WAIT
+        {
+            // Give the test driver time to submit commands before moving the
+            // scripted operation clock.
+            thread::sleep(Duration::from_millis(1));
+            return Ok(None);
+        }
         self.time += if packet.is_some() {
             Duration::from_millis(4)
         } else {
@@ -641,7 +650,11 @@ impl Wire {
         let result = thread::scope(|scope| {
             scope.spawn(|| {
                 let mut log = Quiet;
-                let mut session = Session::new(self as &mut dyn Link, &LibraryOnly, &mut log);
+                let mut session = Session::new(
+                    self as &mut dyn Link,
+                    &variax_workbench::device_stream::VariaxFollowPolicy,
+                    &mut log,
+                );
                 held.serve(&mut session, &stopped, |_| {}).unwrap();
             });
             let _stop = Stop(&stop);

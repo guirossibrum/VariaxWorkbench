@@ -35,7 +35,7 @@ pub(super) const PODXT_RELEASE_HUNG: &str =
     "PODxt Live MIDI port did not close. You may need to replug its USB cable.";
 const MAC_USB_PREPARING: &str = "PODxt Live detected. Preparing its USB connection.";
 const LINUX_GUITAR_ABSENT_INTERVAL: Duration = Duration::from_secs(3);
-const LINUX_GUITAR_PRESENT_INTERVAL: Duration = Duration::from_secs(8);
+use line6_devices::family::variax::FOLLOW_PRESENCE_INTERVAL as LINUX_GUITAR_PRESENT_INTERVAL;
 
 pub(super) const MAC_DISCOVERY_INTERVAL: Duration = Duration::from_millis(500);
 use std::sync::Arc;
@@ -1554,6 +1554,14 @@ impl DetectionService {
             bridge.queued = Some(JobKind::DiscoverGuitar);
         } else if ordered {
             bridge.observe_notice(Notice::Disconnected);
+            if bridge.linux_guitar_watch.deadline().is_none()
+                && !bridge.suspended
+                && !bridge.driver_unbound
+            {
+                bridge
+                    .linux_guitar_watch
+                    .schedule(Some(Instant::now() + LINUX_GUITAR_ABSENT_INTERVAL));
+            }
         } else {
             bridge.guitar = None;
             bridge.status = "disconnected".into();
@@ -2322,10 +2330,11 @@ impl DetectionService {
             Some(kind @ (JobKind::RefreshGuitar | JobKind::VerifyGuitarOnReturn)) => kind,
             Some(JobKind::DiscoverGuitar) if key.registry_id.is_some() => JobKind::DiscoverGuitar,
             Some(_) => return,
-            None if bridge
-                .linux_guitar_watch
-                .deadline()
-                .is_some_and(|deadline| now >= deadline) =>
+            None if !bridge.companion.follow_active()
+                && bridge
+                    .linux_guitar_watch
+                    .deadline()
+                    .is_some_and(|deadline| now >= deadline) =>
             {
                 if key.registry_id.is_none() {
                     bridge.linux_poll_kind()
@@ -2358,8 +2367,15 @@ impl DetectionService {
         let cause = cause.cloned();
         let worker_trace = trace.clone();
         let trace_job = job.clone();
-        let timed = diagnostics::timed_purpose(&job);
-        let operation = timed.map_or(Operation::Identity, Operation::TimedCheck);
+        let timed = kind.is_linux_poll();
+        let operation = if timed {
+            Operation::TimedCheck(
+                diagnostics::timed_purpose(&job)
+                    .unwrap_or(variax_workbench::session_log::TimedCheckPurpose::VariaxIdentity),
+            )
+        } else {
+            Operation::Identity
+        };
         let submitted = bridge.companion.submit(
             &key,
             None,
@@ -2431,7 +2447,7 @@ impl DetectionService {
                 bridge.trace_cause = None;
                 bridge.companion_identity = Some((job, trace, result));
             }
-            Ok(None) if timed.is_some() => {
+            Ok(None) if timed => {
                 diagnostics::reason(
                     &trace,
                     &job,

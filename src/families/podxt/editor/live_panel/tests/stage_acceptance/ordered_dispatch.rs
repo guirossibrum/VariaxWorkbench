@@ -1305,19 +1305,12 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
             // without claiming a detach. A routine check leaves Follow running.
             app.connections.dismiss();
             presence.guitar_verified.set(false);
-            if registry_id.is_none() {
-                assert!(
-                    app.detection
-                        .as_mut()
-                        .unwrap()
-                        .queue_guitar_refresh(&parent, false)
-                );
-            } else {
+            assert!(
                 app.detection
                     .as_mut()
                     .unwrap()
-                    .make_linux_guitar_poll_due(&parent);
-            }
+                    .queue_guitar_refresh(&parent, false)
+            );
             let deadline = Instant::now() + WAIT;
             loop {
                 assert!(Instant::now() < deadline, "the old guitar remained live");
@@ -1398,13 +1391,15 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
             assert_eq!(app.variax().fixture_selection(), Some((4, 2)));
             assert_eq!(companion.fixture_sweeps(), library_reads);
 
-            // A wire detach still makes the old generation unusable. A
-            // checked return now reuses RAM and opens only Follow.
+            // Keep the PODxt receiver open and stop only the guitar replies.
+            // Make the detector's deadline due while the held listener checks.
             presence.guitar_verified.set(false);
-            receiver
-                .incoming
-                .send(vec![0xf0, 0, 1, 0x0c, 3, 0x11, 0, 0, 0, 0, 0xf7])
-                .unwrap();
+            companion.fixture_set_follow_silent(true);
+            app.detection
+                .as_mut()
+                .unwrap()
+                .make_linux_guitar_poll_due(&parent);
+            expected.push(VariaxRequest::Identity.bytes());
             let deadline = Instant::now() + WAIT;
             loop {
                 assert!(Instant::now() < deadline, "actual detach did not appear");
@@ -1419,10 +1414,11 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
                 }
             }
             presence.guitar_verified.set(true);
-            receiver
-                .incoming
-                .send(vec![0xf0, 0, 1, 0x0c, 3, 0x11, 0, 0, 0, 1, 0xf7])
-                .unwrap();
+            companion.fixture_set_follow_silent(false);
+            app.detection
+                .as_mut()
+                .unwrap()
+                .make_linux_guitar_poll_due(&parent);
             expected.extend_from_slice(&follow_stop);
             expected.extend_from_slice(&follow_start);
             let deadline = Instant::now() + WAIT;

@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use super::{
-    Preset,
+    Preset, VariaxRequest,
     diagnostic::{Observation, Operation as Trace, Reason, Reply},
     is_reply, with_bridged_read_session_reporting_cleanup,
 };
@@ -13,6 +13,9 @@ use crate::{
     midi::{Event, hex},
     session::{Link, Outcome, POLL, Path, Session},
 };
+
+/// Cadence for attachment presence checks on a held PODxt Variax link.
+pub const FOLLOW_PRESENCE_INTERVAL: Duration = Duration::from_secs(8);
 
 /// A device event delivered in MIDI arrival order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -30,7 +33,7 @@ pub enum FollowUpdate {
     MidiQueueOverflow,
     /// The first nonzero connection state reported during this run.
     Connected,
-    /// The PODxt reported that the guitar disconnected. Follow ends after cleanup.
+    /// Guitar presence was lost. Follow ends after cleanup.
     Disconnected,
 }
 
@@ -127,7 +130,14 @@ fn follow_on_reporting_cleanup<L: Link>(
     if !verify_follow_link(session, &cancelled, identity_missed)? {
         return Ok(());
     }
-    listen_updates(session, window, cancelled, publish, cleanup_failed)
+    listen_updates(
+        session,
+        window,
+        window.is_none(),
+        cancelled,
+        publish,
+        cleanup_failed,
+    )
 }
 
 /// Run editor work inside one identity-checked relay and MIDI session.
@@ -256,7 +266,7 @@ pub fn follow_window<L: Link>(
     publish: impl FnMut(FollowUpdate),
 ) -> Result<(), String> {
     if waiting_for_replug {
-        listen_updates(session, Some(window), cancelled, publish, || {})
+        listen_updates(session, Some(window), false, cancelled, publish, || {})
     } else {
         follow_on_reporting_cleanup(session, Some(window), cancelled, publish, || {}, |_| {})
     }
@@ -282,12 +292,13 @@ pub fn follow_action<L: Link>(
             "Variax Follow requires the PODxt Live relay and identity and read permissions.".into(),
         );
     }
-    listen_updates(session, None, cancelled, publish, || {})
+    listen_updates(session, None, false, cancelled, publish, || {})
 }
 
 fn listen_updates<L: Link>(
     session: &mut Session<L>,
     window: Option<Duration>,
+    check_presence: bool,
     cancelled: impl Fn() -> bool,
     mut publish: impl FnMut(FollowUpdate),
     cleanup_failed: impl Fn(),
@@ -301,10 +312,25 @@ fn listen_updates<L: Link>(
             setup.record(session, Outcome::Succeeded);
             let mut reported_connected = false;
             let start = session.link.elapsed();
+            let mut next_presence = start + FOLLOW_PRESENCE_INTERVAL;
             session.note("Listening window open for Variax Follow.");
             while !cancelled()
                 && window.is_none_or(|window| session.link.elapsed().saturating_sub(start) < window)
             {
+                if check_presence
+                    && !session.link.route_class().is_variax_usb_interface()
+                    && session.link.elapsed() >= next_presence
+                {
+                    next_presence = session.link.elapsed() + FOLLOW_PRESENCE_INTERVAL;
+                    if !check_follow_presence(
+                        session,
+                        &cancelled,
+                        &mut publish,
+                        &mut reported_connected,
+                    )? {
+                        break;
+                    }
+                }
                 if !poll_follow_updates(
                     session,
                     POLL,
@@ -342,34 +368,101 @@ pub fn poll_follow_updates<L: Link>(
                 .record(session, Outcome::Succeeded);
             return Ok(false);
         }
-        match decode_follow_event(&event) {
-            Some(FollowUpdate::Connected) if *reported_connected => {}
-            Some(update) => {
-                observation(update).record(session, Outcome::Reply);
-                publish(update);
-                match update {
-                    FollowUpdate::Connected => *reported_connected = true,
-                    FollowUpdate::Disconnected => return Ok(false),
-                    _ => {}
-                }
-            }
-            None => {
-                receive
-                    .reply(Reply::other(&event))
-                    .reason(Reason::UnexpectedReply)
-                    .record(session, Outcome::Rejected);
-                let (kind, frame) = match &event {
-                    Event::Sysex(frame) => ("SysEx", frame),
-                    Event::Short(frame) => ("MIDI", frame),
-                };
-                session.note(format!(
-                    "Ignored unrecognized Follow {kind} frame: {}",
-                    hex(frame)
-                ));
-            }
+        if !publish_follow_event(session, &event, &mut publish, reported_connected) {
+            return Ok(false);
         }
     }
     Ok(true)
+}
+
+/// Check for the same identity used by discovery without releasing the link.
+/// Keep delivering unsolicited input while the identity reply is pending.
+pub fn check_follow_presence<L: Link>(
+    session: &mut Session<L>,
+    cancelled: impl Fn() -> bool,
+    mut publish: impl FnMut(FollowUpdate),
+    reported_connected: &mut bool,
+) -> Result<bool, String> {
+    let sent_before = session.sent.len();
+    let result = (|| {
+        if cancelled() {
+            return Ok(false);
+        }
+        Trace::Identity
+            .event()
+            .send(session, VariaxRequest::Identity, Reason::SendFailed)?;
+        let deadline = session.link.elapsed() + super::WINDOW;
+        while !cancelled() {
+            let left = deadline.saturating_sub(session.link.elapsed());
+            if left.is_zero() {
+                break;
+            }
+            let mut verified = false;
+            for event in session.poll(left.min(POLL))?.into_iter().flatten() {
+                if cancelled() {
+                    return Ok(false);
+                }
+                if let Event::Sysex(bytes) = &event
+                    && let Some(identity) = crate::identity::Identity::parse(bytes)
+                {
+                    verified |= identity.is_line6()
+                        && identity.family == super::IDENTITY_FAMILY
+                        && identity.member == 4
+                        && identity.version == *b"0310";
+                } else if !publish_follow_event(session, &event, &mut publish, reported_connected) {
+                    return Ok(false);
+                }
+            }
+            if verified {
+                return Ok(true);
+            }
+        }
+        if !cancelled() {
+            publish(FollowUpdate::Disconnected);
+        }
+        Ok(false)
+    })();
+    session.sent.truncate(sent_before);
+    if result.is_err() && !cancelled() {
+        publish(FollowUpdate::Disconnected);
+    }
+    result
+}
+
+fn publish_follow_event<L: Link>(
+    session: &mut Session<L>,
+    event: &Event,
+    publish: &mut impl FnMut(FollowUpdate),
+    reported_connected: &mut bool,
+) -> bool {
+    match decode_follow_event(event) {
+        Some(FollowUpdate::Connected) if *reported_connected => {}
+        Some(update) => {
+            observation(update).record(session, Outcome::Reply);
+            publish(update);
+            match update {
+                FollowUpdate::Connected => *reported_connected = true,
+                FollowUpdate::Disconnected => return false,
+                _ => {}
+            }
+        }
+        None => {
+            Trace::FollowReceive
+                .event()
+                .reply(Reply::other(event))
+                .reason(Reason::UnexpectedReply)
+                .record(session, Outcome::Rejected);
+            let (kind, frame) = match event {
+                Event::Sysex(frame) => ("SysEx", frame),
+                Event::Short(frame) => ("MIDI", frame),
+            };
+            session.note(format!(
+                "Ignored unrecognized Follow {kind} frame: {}",
+                hex(frame)
+            ));
+        }
+    }
+    true
 }
 
 fn observation(update: FollowUpdate) -> Observation {
