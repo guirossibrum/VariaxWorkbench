@@ -11,6 +11,7 @@ use podxt::{EditorBuffer, LiveTarget, Target, TonePayload, VerifiedToneBackup};
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 use podxt::{EditorEdit, WholeToneSource};
 use variax_workbench::podxt_live_drafts::{Drafts, SessionDraft, stage_control};
+use variax_workbench::{HistoryAction, podxt_live_actions::restore::Restore};
 
 const EDIT_INTERVAL: Duration = Duration::from_millis(150);
 const UNDO_PENDING: &str = "Undo pending while the live control change finishes";
@@ -754,6 +755,10 @@ impl LiveEditor {
                 .mark_unsynchronized(active.current.channel, payload.clone());
             active.current.tone = payload.edit_dump();
         }
+        // Patch transfer is a separate whole-buffer operation.
+        if let Some(active) = &self.session {
+            self.drafts.reset_history(active.current.channel);
+        }
         self.whole_tone_backup = None;
     }
 
@@ -771,6 +776,7 @@ impl LiveEditor {
     }
 
     pub(super) fn accept_stored(&mut self, stored: &podxt::StoredTone) {
+        self.drafts.reset_history(stored.location);
         self.drafts.attached.remove(&stored.location.address());
         if let Some(active) = &mut self.session
             && active.current.channel == stored.location
@@ -821,6 +827,7 @@ impl LiveEditor {
     }
 
     pub(super) fn discard_attached_drafts(&mut self) {
+        self.drafts.clear_history();
         self.drafts.attached.clear();
     }
 
@@ -829,6 +836,7 @@ impl LiveEditor {
         saved: EditorBuffer,
         edited: Option<EditBuffer>,
     ) -> EditorBuffer {
+        self.drafts.clear_history();
         let imported = edited
             .as_ref()
             .and_then(|tone| TonePayload::from_dump(tone).ok());
@@ -900,6 +908,11 @@ impl LiveEditor {
             && matches!(worker.action, Action::ReplayDraft(_))
         {
             worker.stop.store(true, Ordering::Release);
+        }
+        if let Some(active) = &self.session
+            && active.current.channel != buffer.channel
+        {
+            self.drafts.end_gesture(&active.current);
         }
         self.whole_tone_backup = None;
         let changed_during_undo = self.queued_undo.is_some()
@@ -1215,6 +1228,10 @@ impl LiveEditor {
     ) -> Option<&EditorBuffer> {
         match result {
             Ok(EditOutcome::Buffer(buffer)) => {
+                if !stopped && action == Action::Get {
+                    self.drafts.set_history_baseline(&buffer);
+                }
+
                 if matches!(action, Action::Controls | Action::Send | Action::Undo)
                     && !stopped
                     && !self.reply_pending.load(Ordering::Acquire)
@@ -1222,6 +1239,7 @@ impl LiveEditor {
                 {
                     self.drafts
                         .record_edit(&active.original, &active.current, &buffer);
+                    self.drafts.reset_history(buffer.channel);
                 }
                 self.completed(action, Ok(buffer))
             }
@@ -1243,6 +1261,9 @@ impl LiveEditor {
                     location: buffer.channel,
                     tone: buffer.tone.clone(),
                 });
+                if fetched {
+                    self.drafts.set_history_baseline(&buffer);
+                }
                 self.completed(action, Ok(buffer));
                 self.selected_tone_read = stored;
                 self.session.as_ref().map(|active| &active.current)
@@ -2077,6 +2098,42 @@ impl LiveEditor {
             .map(|active| &active.current)
     }
 
+    pub(super) fn record_direct_history(&mut self, after: &EditorBuffer, grouped: bool) {
+        if let Some(active) = &self.session {
+            self.drafts
+                .record_direct(&active.original, &active.current, after, grouped);
+        }
+    }
+
+    pub(super) fn finish_history_gesture(&mut self) {
+        if let Some(active) = &self.session {
+            self.drafts.end_gesture(&active.current);
+        }
+    }
+
+    pub(super) fn history_available(&self, action: HistoryAction) -> bool {
+        self.direct_current()
+            .is_some_and(|current| self.drafts.history_target(current, action).is_some())
+    }
+
+    pub(super) fn prepare_history(&self, action: HistoryAction) -> Result<Option<Restore>, String> {
+        let Some(current) = self.direct_current() else {
+            return Ok(None);
+        };
+        self.drafts
+            .history_target(current, action)
+            .map(|target| Restore::prepare(current, target))
+            .transpose()
+    }
+
+    pub(super) fn accept_history(&mut self, buffer: EditorBuffer, action: HistoryAction) {
+        if let Some(active) = &self.session {
+            self.drafts
+                .accept_history(&active.original, &active.current, &buffer, action);
+        }
+        self.accept_follow(buffer);
+    }
+
     pub(super) fn direct_failed(&mut self, error: String) {
         self.needs_get = true;
         self.message = Some(Err(error));
@@ -2086,7 +2143,7 @@ impl LiveEditor {
     pub(super) fn send_direct_edit(
         &self,
         device: &detection::DeviceKey,
-        edit: variax_workbench::podxt_live_actions::direct::Edit,
+        edit: variax_workbench::podxt_live_actions::direct::Transaction,
         amp_defaults: bool,
         operation: &SessionOperation,
     ) -> Result<EditorBuffer, String> {

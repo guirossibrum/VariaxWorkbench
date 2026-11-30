@@ -3,6 +3,45 @@ use crate::editor::podxt_panel::live_panel::tests::valid_dump;
 use line6_devices::session::{Path as MidiPath, Request};
 
 #[test]
+fn a_direct_drag_is_one_history_step_and_channel_changes_keep_its_history() {
+    use HistoryAction::*;
+    let mut editor = LiveEditor::default();
+    let original = sample(20, 3);
+    let second = sample(31, 4);
+    editor.accept_follow(original.clone());
+    for drive in [21, 30, 45] {
+        let after = sample(drive, 3);
+        editor.record_direct_history(&after, true);
+        editor.accept_follow_edit(after, true);
+    }
+    editor.finish_history_gesture();
+    editor.accept_follow(second);
+    assert!(!editor.history_available(Undo));
+    let saved_draft = sample(45, 3);
+    editor.accept_library_selection(original.clone(), Some(saved_draft.tone.clone()));
+    assert!(editor.history_available(Undo));
+    assert!(editor.prepare_history(Undo).unwrap().is_some());
+    editor.accept_history(original.clone(), Undo);
+    assert!(!editor.history_available(Undo));
+    assert!(editor.history_available(Redo));
+    assert_eq!(editor.draft_counts(), (0, 0));
+    editor.accept_history(saved_draft.clone(), Redo);
+    assert!(editor.history_available(RevertToOriginal));
+
+    editor.accept_stored(&podxt::StoredTone {
+        location: saved_draft.channel,
+        tone: saved_draft.tone.clone(),
+    });
+    assert!(!editor.history_available(Undo));
+    assert!(!editor.history_available(RevertToOriginal));
+    let after = sample(66, 3);
+    editor.record_direct_history(&after, false);
+    editor.accept_follow_edit(after.clone(), true);
+    editor.complete_job(Action::Get, false, Ok(EditOutcome::Buffer(after)), None);
+    assert!(!editor.history_available(RevertToOriginal));
+}
+
+#[test]
 fn checked_edits_keep_separate_drafts_through_failures_and_attachment_changes() {
     let ctx = egui::Context::default();
     let (app, _) = super::super::super::tests::connected_fixture(&ctx);

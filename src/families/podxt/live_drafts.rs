@@ -1,8 +1,10 @@
 //! Shared PODxt staging and unsaved-change evidence.
 
 use crate::{
+    History, HistoryAction,
     families::podxt::swap_librarian_rows,
     pod_preset::{ContainerKind, PODXT_BANKS, PodBundleLibrary, PodTone, pod_bundle_from_tones},
+    podxt_live_actions::restore::same_tone,
 };
 use line6_devices::family::podxt::{
     self, BankKind, EditBuffer, EditorBuffer, LiveTarget, Location, PreparedStore, TonePayload,
@@ -48,6 +50,8 @@ pub struct Drafts {
     // LivePanel rotates this map whenever the verified attachment changes.
     pub attached: HashMap<u16, SessionDraft>,
     pub previous_attachments: Vec<HashMap<u16, SessionDraft>>,
+    history: HashMap<u16, History<EditorBuffer>>,
+    gesture: Option<u16>,
 }
 
 pub struct SessionDraft {
@@ -57,6 +61,7 @@ pub struct SessionDraft {
 
 impl Drafts {
     pub fn end_attachment(&mut self) {
+        self.clear_history();
         if !self.attached.is_empty() {
             self.previous_attachments
                 .push(std::mem::take(&mut self.attached));
@@ -71,8 +76,103 @@ impl Drafts {
     }
 
     pub fn discard(&mut self) {
+        self.clear_history();
         self.attached.clear();
         self.previous_attachments.clear();
+    }
+
+    pub fn clear_history(&mut self) {
+        self.history.clear();
+        self.gesture = None;
+    }
+
+    pub fn reset_history(&mut self, slot: Location) {
+        self.history.remove(&slot.address());
+        if self.gesture == Some(slot.address()) {
+            self.gesture = None;
+        }
+    }
+
+    pub fn set_history_baseline(&mut self, buffer: &EditorBuffer) {
+        self.reset_history(buffer.channel);
+        self.history
+            .insert(buffer.channel.address(), History::new(buffer.clone()));
+    }
+
+    pub fn end_gesture(&mut self, current: &EditorBuffer) {
+        let address = current.channel.address();
+        if self.gesture == Some(address) {
+            self.gesture = None;
+            if let Some(history) = self.history.get_mut(&address) {
+                history.end_gesture(current, same_tone);
+            }
+        }
+    }
+
+    pub fn record_direct(
+        &mut self,
+        original: &EditorBuffer,
+        before: &EditorBuffer,
+        after: &EditorBuffer,
+        grouped: bool,
+    ) {
+        if !grouped {
+            self.end_gesture(before);
+        }
+        if same_tone(before, after) {
+            return;
+        }
+        let address = before.channel.address();
+        let history = self
+            .history
+            .entry(address)
+            .or_insert_with(|| History::new(original.clone()));
+        if grouped {
+            self.gesture = Some(address);
+            history.begin_gesture(before);
+        }
+        history.record(before.clone());
+    }
+
+    pub fn history_target(
+        &self,
+        current: &EditorBuffer,
+        action: HistoryAction,
+    ) -> Option<&EditorBuffer> {
+        self.history
+            .get(&current.channel.address())?
+            .target(action, current, same_tone)
+    }
+
+    pub fn accept_history(
+        &mut self,
+        original: &EditorBuffer,
+        before: &EditorBuffer,
+        restored: &EditorBuffer,
+        action: HistoryAction,
+    ) {
+        let mut current = before.clone();
+        if let Some(history) = self.history.get_mut(&before.channel.address()) {
+            history.apply(action, &mut current, same_tone);
+        }
+        self.gesture = None;
+        if restored.channel.kind() == BankKind::Tones
+            && Self::history_sync_changed(before, restored)
+        {
+            if Self::history_sync_changed(original, restored) {
+                if let Ok(payload) = TonePayload::from_dump(&restored.tone) {
+                    self.mark_unsynchronized(restored.channel, payload);
+                }
+            } else {
+                self.attached.remove(&restored.channel.address());
+            }
+        }
+    }
+
+    fn history_sync_changed(before: &EditorBuffer, after: &EditorBuffer) -> bool {
+        // The physical volume pedal byte is outside the ordinary draft marker.
+        before.tone.raw[7..46] != after.tone.raw[7..46]
+            || before.tone.raw[47..167] != after.tone.raw[47..167]
     }
 
     pub fn mark_unsynchronized(&mut self, slot: Location, payload: TonePayload) {
@@ -112,25 +212,72 @@ impl Drafts {
     }
 }
 
-#[derive(Clone, Default)]
 pub struct LockerDrafts {
     pub slots: BTreeMap<u16, StagedTone>,
+    history: History<BTreeMap<u16, StagedTone>>,
     retained: BTreeMap<u16, PodTone>,
     pub queue: VecDeque<Location>,
 }
 
+impl Default for LockerDrafts {
+    fn default() -> Self {
+        Self {
+            slots: BTreeMap::new(),
+            history: History::new(BTreeMap::new()),
+            retained: BTreeMap::new(),
+            queue: VecDeque::new(),
+        }
+    }
+}
+
 impl LockerDrafts {
+    fn candidate(&self) -> Self {
+        Self {
+            slots: self.slots.clone(),
+            retained: self.retained.clone(),
+            ..Self::default()
+        }
+    }
+
     pub fn discard(&mut self) {
+        self.history.clear_steps();
         self.slots.clear();
     }
 
+    pub fn can_restore(&self, action: HistoryAction) -> bool {
+        self.queue.is_empty()
+            && self
+                .history
+                .target(action, &self.slots, PartialEq::eq)
+                .is_some()
+    }
+
+    pub fn restore(&mut self, action: HistoryAction) -> bool {
+        self.queue.is_empty() && self.history.apply(action, &mut self.slots, PartialEq::eq)
+    }
+
+    pub fn replace_staged(&mut self, slots: BTreeMap<u16, StagedTone>) {
+        if self.slots != slots {
+            self.history
+                .record(std::mem::replace(&mut self.slots, slots));
+        }
+    }
+
     pub fn discard_slot(&mut self, slot: Location) -> bool {
-        self.slots.remove(&slot.address()).is_some()
+        if self.slots.contains_key(&slot.address()) {
+            let mut next = self.slots.clone();
+            next.remove(&slot.address());
+            self.replace_staged(next);
+            true
+        } else {
+            false
+        }
     }
 
     /// A store acknowledges the wire data. The bundle keeps the original
     /// document, including fields that the device cannot return.
     pub fn accept_stored(&mut self, slot: Location) {
+        self.history.clear_steps();
         if let Some(staged) = self.slots.remove(&slot.address()) {
             self.retained.insert(slot.address(), staged.document);
         } else {
@@ -139,7 +286,8 @@ impl LockerDrafts {
     }
 
     pub fn accept_read(&mut self, slot: Location) {
-        self.discard_slot(slot);
+        self.history.clear_steps();
+        self.slots.remove(&slot.address());
         self.forget_retained(slot);
     }
 
@@ -183,7 +331,7 @@ impl LockerDrafts {
         source: &PodTone,
         library: &BTreeMap<u16, EditBuffer>,
     ) -> Result<(), String> {
-        self.revise_with_mark(slot, source, library, false)
+        self.revise_logged(slot, source, library, false)
     }
 
     /// Explicit targeted transfers mark the destination even for equal bytes.
@@ -193,7 +341,22 @@ impl LockerDrafts {
         source: &PodTone,
         library: &BTreeMap<u16, EditBuffer>,
     ) -> Result<(), String> {
-        self.revise_with_mark(slot, source, library, true)
+        self.revise_logged(slot, source, library, true)
+    }
+
+    fn revise_logged(
+        &mut self,
+        slot: Location,
+        source: &PodTone,
+        library: &BTreeMap<u16, EditBuffer>,
+        mark: bool,
+    ) -> Result<(), String> {
+        let before = self.slots.clone();
+        self.revise_with_mark(slot, source, library, mark)?;
+        if self.slots != before {
+            self.history.record(before);
+        }
+        Ok(())
     }
 
     fn revise_with_mark(
@@ -216,7 +379,7 @@ impl LockerDrafts {
         if differs {
             self.slots.insert(slot.address(), tone);
         } else {
-            self.discard_slot(slot);
+            self.slots.remove(&slot.address());
         }
         Ok(())
     }
@@ -252,7 +415,10 @@ impl LockerDrafts {
         bank: BankKind,
         library: &BTreeMap<u16, EditBuffer>,
     ) -> Result<(), String> {
-        self.stage_bank_rows(bundle, source, bank, library, false)
+        let mut next = self.candidate();
+        next.stage_bank_rows(bundle, source, bank, library, false)?;
+        self.replace_staged(next.slots);
+        Ok(())
     }
 
     fn stage_bank_rows(
@@ -271,14 +437,12 @@ impl LockerDrafts {
                 bank.size()
             ));
         }
-        let mut next = self.clone();
         for slot in Location::all(&[bank]) {
             let tone = bundle
                 .tone(source, usize::from(slot.index()))
                 .map_err(|error| error.detail())?;
-            next.revise_with_mark(slot, &tone, library, mark)?;
+            self.revise_with_mark(slot, &tone, library, mark)?;
         }
-        *self = next;
         Ok(())
     }
 
@@ -291,18 +455,23 @@ impl LockerDrafts {
     ) -> Result<(), String> {
         let destinations = (target.index()..target.kind().size())
             .filter_map(|index| Location::new(target.kind(), index));
-        swap_librarian_rows(sources, target, destinations, |source, destination| {
+        let mut next = self.candidate();
+        let result = swap_librarian_rows(sources, target, destinations, |source, destination| {
             if source.kind() != target.kind() || source.kind() == BankKind::AmpSetups {
-                return Err("Only tones or FX setups of the same bank type can be swapped.".into());
+                return Err(
+                    "Only tones or FX setups of the same bank type can be swapped.".to_owned(),
+                );
             }
-            let first = self.tone(source, library)?;
-            let second = self.tone(destination, library)?;
-            let mut next = self.clone();
-            next.stage_locker_patch_marked(source, &second, library)?;
-            next.stage_locker_patch_marked(destination, &first, library)?;
-            *self = next;
+            let first = next.tone(source, library)?;
+            let second = next.tone(destination, library)?;
+            let mut pair = next.candidate();
+            pair.revise_with_mark(source, &second, library, true)?;
+            pair.revise_with_mark(destination, &first, library, true)?;
+            next.slots = pair.slots;
             Ok(())
-        })
+        });
+        self.replace_staged(next.slots);
+        result
     }
 
     pub fn reorder_group(
@@ -324,16 +493,16 @@ impl LockerDrafts {
             .filter(|position| !positions.contains(position))
             .collect();
         order.splice(start..start, positions);
-        let mut next = self.clone();
+        let mut next = self.candidate();
         for (destination, source) in (0..bank.size()).zip(order) {
             if source != destination {
                 let tone =
                     self.tone(Location::new(bank, source).expect("bank position"), library)?;
                 let slot = Location::new(bank, destination).expect("bank position");
-                next.stage_locker_patch_marked(slot, &tone, library)?;
+                next.revise_with_mark(slot, &tone, library, true)?;
             }
         }
-        *self = next;
+        self.replace_staged(next.slots);
         Ok(())
     }
 
@@ -343,12 +512,12 @@ impl LockerDrafts {
         target: Location,
         library: &BTreeMap<u16, EditBuffer>,
     ) -> Result<(), String> {
-        let mut next = self.clone();
+        let mut next = self.candidate();
         for (tone, index) in tones.iter().zip(target.index()..target.kind().size()) {
             let slot = Location::new(target.kind(), index).expect("valid bank index");
-            next.stage_locker_patch_marked(slot, tone, library)?;
+            next.revise_with_mark(slot, tone, library, true)?;
         }
-        *self = next;
+        self.replace_staged(next.slots);
         Ok(())
     }
 
@@ -359,12 +528,12 @@ impl LockerDrafts {
         target: BankKind,
         library: &BTreeMap<u16, EditBuffer>,
     ) -> Result<(), String> {
-        let mut next = self.clone();
+        let mut next = self.candidate();
         let targets = BankKind::ALL.into_iter().skip_while(|&bank| bank != target);
         for (&bank, target) in banks.iter().zip(targets) {
             next.stage_bank_rows(source, bank, target, library, true)?;
         }
-        *self = next;
+        self.replace_staged(next.slots);
         Ok(())
     }
 
@@ -379,10 +548,10 @@ impl LockerDrafts {
         }
         let source = self.tone(from, library)?;
         let target = self.tone(to, library)?;
-        let mut next = self.clone();
-        next.revise(to, &source, library)?;
-        next.revise(from, &target, library)?;
-        *self = next;
+        let mut next = self.candidate();
+        next.revise_with_mark(to, &source, library, false)?;
+        next.revise_with_mark(from, &target, library, false)?;
+        self.replace_staged(next.slots);
         Ok(())
     }
 
@@ -425,7 +594,7 @@ impl LockerDrafts {
         if let Some(slot) = slot {
             self.discard_slot(slot);
         } else {
-            self.discard();
+            self.replace_staged(BTreeMap::new());
         }
     }
 
@@ -485,7 +654,7 @@ impl LockerDrafts {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct StagedTone {
     pub original: TonePayload,
     pub candidate: TonePayload,
@@ -526,7 +695,7 @@ pub fn stage_bundle(
             let tone = bundle
                 .tone(index, usize::from(slot.index()))
                 .map_err(|error| error.detail())?;
-            staged.stage_locker_patch_marked(slot, &tone, library)?;
+            staged.revise_with_mark(slot, &tone, library, true)?;
         }
     }
     Ok(staged.slots)
@@ -574,4 +743,45 @@ fn validated_revision(
         candidate: TonePayload::from_bytes(target)?,
         document: file.clone(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use HistoryAction::*;
+
+    #[test]
+    fn locker_history_restores_grouped_changes_and_store_resets_history() {
+        let slot_a = Location::new(BankKind::Tones, 0).unwrap();
+        let slot_b = Location::new(BankKind::Tones, 1).unwrap();
+        let original = PodTone::new_podxt_tone("Stored").unwrap();
+        let image = TonePayload::from_bytes(original.to_podxt_payload().unwrap())
+            .unwrap()
+            .edit_dump();
+        let library =
+            BTreeMap::from([(slot_a.address(), image.clone()), (slot_b.address(), image)]);
+        let a = PodTone::new_podxt_tone("Draft A").unwrap();
+        let b = PodTone::new_podxt_tone("Draft B").unwrap();
+        let mut locker = LockerDrafts::default();
+        locker
+            .drop_tones(&[a.clone(), b], slot_a, &library)
+            .unwrap();
+        assert_eq!(locker.modified_slots(|_| true), [slot_a, slot_b]);
+        assert!(locker.restore(Undo));
+        assert!(locker.slots.is_empty());
+        assert!(locker.restore(Redo));
+        locker.revise(slot_b, &a, &library).unwrap();
+        assert!(locker.restore(RevertToOriginal));
+        assert!(locker.slots.is_empty());
+        assert!(locker.restore(Undo));
+        locker.enqueue(None).unwrap();
+        assert!(!locker.restore(Undo));
+        locker.verified(slot_a);
+        locker.cancel();
+        assert!(!locker.can_restore(Undo));
+        assert_eq!(locker.tone(slot_a, &library).unwrap().name(), "Draft A");
+        assert_eq!(locker.tone(slot_b, &library).unwrap().name(), "Draft A");
+        assert!(locker.restore(RevertToOriginal));
+        assert_eq!(locker.tone(slot_b, &library).unwrap().name(), "Stored");
+    }
 }

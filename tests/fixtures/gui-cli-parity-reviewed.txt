@@ -15,6 +15,7 @@ src/app/shell/device_check_stage.rs Workbench::device_check_running_window click
 src/app/shell/editor_chrome.rs LibrarianClicks::double_click clicked_by double_clicked triple_clicked
 src/app/shell/editor_chrome.rs LibrarianClicks::finish primary_clicked
 src/app/shell/editor_chrome.rs Workbench::editor_chrome_dialogs button*4 button_input*4 checkbox open(&mut) should_close text_edit_singleline
+src/app/shell/editor_chrome.rs Workbench::editor_edit_menu Button::new button_input*2 menu_button
 src/app/shell/editor_chrome.rs Workbench::editor_help_contents button_input selectable_label
 src/app/shell/editor_chrome.rs Workbench::editor_help_menu button*2 button_input*3 menu_button
 src/app/shell/editor_chrome.rs Workbench::editor_preferences_button button button_input
@@ -71,7 +72,7 @@ src/families/podxt/editor/live_panel/locker.rs Locker::confirm_bundle_sync butto
 src/families/podxt/editor/live_panel/locker.rs Locker::device_tree Sense::click_and_drag*2 button click_input context_menu dnd_set_drag_payload*2 drag_started*2 selectable_label
 src/families/podxt/editor/live_panel/locker.rs Locker::selection Button::new*3 button*6 changed text_edit_singleline
 src/families/podxt/editor/live_panel/locker.rs Locker::sync Button::new*7 button*2 changed checkbox should_close*2
-src/families/podxt/editor/live_panel/locker.rs Locker::toolbar Button::new*3
+src/families/podxt/editor/live_panel/locker.rs Locker::toolbar Button::new*4
 src/families/podxt/editor/live_panel/locker.rs Locker::transfers button*4
 src/families/podxt/editor/live_panel/store.rs StorePanel::show Button::new*2 ComboBox::from_label*2 button changed click_input*4 clicked collapsing selectable_value*2 text_edit_singleline
 src/families/podxt/editor/locker.rs FileBrowser::show Button::new Sense::click_and_drag button*10 click_input*2 clicked dnd_release_payload dnd_set_drag_payload selectable_label
@@ -84,6 +85,7 @@ src/families/podxt/editor/locker.rs read_library_button Button::new
 src/families/podxt/editor/locker.rs release_payload dnd_release_payload
 src/families/podxt/editor/locker/browser.rs Browser::actions button*10 changed text_edit_singleline
 src/families/podxt/editor/locker/browser.rs Browser::confirmation button*3 click_input*3 should_close
+src/families/podxt/editor/locker/browser.rs Browser::history_actions Button::new
 src/families/podxt/editor/locker/browser.rs Browser::show button*2 click_input open(&mut)
 src/families/podxt/editor/locker/browser.rs Browser::tree Button::selectable Sense::click_and_drag consume_key*2 dnd_set_drag_payload drag_started
 src/families/podxt/editor/locker/selected_export.rs FileBrowser::show_selected_export Button::new button*4 click_input*5 should_close*2
@@ -104,6 +106,8 @@ src/families/podxt/editor/parameter_panel.rs PodxtEditor::metadata_panel changed
 src/families/podxt/editor/patch_transfer.rs PodxtEditor::patch_transfer_prompt button changed click_input consume_key*2 text_edit_singleline
 src/families/podxt/editor/patch_transfer.rs PodxtEditor::patch_transfer_slots ComboBox::from_id_salt changed click_input selectable_value
 src/families/podxt/editor/stage.rs PodxtEditor::direct_tempo_input TextEdit::singleline double_clicked key_pressed*2
+src/families/podxt/editor/stage.rs PodxtEditor::edit_direct_parameters dragged_id
+src/families/podxt/editor/stage.rs PodxtEditor::edit_stage_value_with_ui dragged_id
 src/families/podxt/editor/stage.rs PodxtEditor::show_stage pod_button
 src/families/podxt/editor/stage.rs PodxtEditor::stage_amp collapsing
 src/families/podxt/editor/stage.rs PodxtEditor::stage_chain click_input

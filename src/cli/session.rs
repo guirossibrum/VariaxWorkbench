@@ -1,5 +1,5 @@
 use variax_workbench::cli_output::{CommandError, Status};
-use variax_workbench::outputln;
+use variax_workbench::{HistoryAction, outputln};
 mod hd500x;
 mod podxt;
 mod variax;
@@ -35,7 +35,9 @@ Paths are relative to the working directory. Use single quotes around Windows pa
   window [editor | librarian | hide-librarian]  Inspect or change the active editor and librarian view
   save --confirm                        Save an active Variax tab to its source
   save-as FILE                          Save to a new path
-  undo | redo                           Use the active tab's history
+  undo | redo | revert-to-original      Use the active tab's history
+  undo | redo | revert-to-original --live [--unit ID] --yes --confirm
+                                        Restore the Variax working buffer before updating the tab
   close [--cancel | --discard --confirm | --save --confirm | --save-as FILE]
   quit  [--cancel | --discard --confirm | --save --confirm | --save-as FILE]
   help
@@ -46,6 +48,15 @@ For different decisions per tab, use tab ID and close on each affected tab.
 PODxt and HD500X use Save Copy. Quit with --save-as FILE requires one dirty tab.
 Dirty EOF is an error and reports the location of private recovery copies.
 ";
+
+fn parse_history_action(command: &str) -> Result<HistoryAction, String> {
+    match command {
+        "undo" => Ok(HistoryAction::Undo),
+        "redo" => Ok(HistoryAction::Redo),
+        "revert-to-original" => Ok(HistoryAction::RevertToOriginal),
+        _ => Err("Use undo, redo or revert-to-original.".into()),
+    }
+}
 
 trait Document {
     fn family(&self) -> Family;
@@ -69,6 +80,23 @@ trait Document {
         self.save(destination)
     }
     fn history(&mut self, redo: bool, operation: &Operation) -> Result<Disposition, String>;
+    fn restore_history(
+        &mut self,
+        action: HistoryAction,
+        live: Option<&[String]>,
+        operation: &Operation,
+    ) -> Result<Disposition, String> {
+        if live.is_some() {
+            return Err("Live history is unavailable for this tab.".into());
+        }
+        match action {
+            HistoryAction::Undo => self.history(false, operation),
+            HistoryAction::Redo => self.history(true, operation),
+            HistoryAction::RevertToOriginal => {
+                Err("Revert to original is unavailable for this tab.".into())
+            }
+        }
+    }
     fn close_trace(
         &mut self,
         _operation: &Operation,
@@ -403,8 +431,15 @@ impl Session {
             ("save", [flag]) if flag == "--confirm" => Ok(self.save(None, operation)?),
             ("save", _) => Err("Save requires --confirm.".into()),
             ("save-as", [path]) => Ok(self.save(Some(output_path(path)?), operation)?),
-            ("undo", []) => Ok(self.history(false, operation)?),
-            ("redo", []) => Ok(self.history(true, operation)?),
+            (command @ ("undo" | "redo" | "revert-to-original"), args) => {
+                let action = parse_history_action(command)?;
+                let live = match args {
+                    [] => None,
+                    [flag, options @ ..] if flag == "--live" => Some(options),
+                    _ => return Err("Use undo, redo or revert-to-original with optional --live [--unit ID] --yes --confirm or --live --cancel.".into()),
+                };
+                Ok(self.history(action, live, operation)?)
+            }
             ("close", _) => Ok(self.close(false, args, operation)?),
             ("quit", _) => {
                 let result = self.close(true, args, operation);
@@ -677,26 +712,29 @@ impl Session {
         result.map(|()| format!("Saved {:?}\n", document.saved_path(destination)))
     }
 
-    fn history(&mut self, redo: bool, operation: &Operation) -> Result<String, String> {
+    fn history(
+        &mut self,
+        action: HistoryAction,
+        live: Option<&[String]>,
+        operation: &Operation,
+    ) -> Result<String, String> {
         let document = self.active_document()?;
-        let action = if redo {
-            ShellAction::Redo
-        } else {
-            ShellAction::Undo
-        };
         let trace = operation.child(document.family().endpoint());
-        let result = document.history(redo, &trace);
+        let result = document.restore_history(action, live, &trace);
         record_shell(
             &trace,
-            action,
+            action.into(),
             result.as_ref().copied().unwrap_or(Disposition::Failed),
         );
         let disposition = result?;
-        Ok(match (redo, disposition) {
-            (true, Disposition::NoOp) => "Nothing to redo.\n",
-            (false, Disposition::NoOp) => "Nothing to undo.\n",
-            (true, _) => "Redo applied.\n",
-            (false, _) => "Undo applied.\n",
+        Ok(match (action, disposition) {
+            (_, Disposition::Cancelled) => "History restore cancelled.\n",
+            (HistoryAction::Redo, Disposition::NoOp) => "Nothing to redo.\n",
+            (HistoryAction::Undo, Disposition::NoOp) => "Nothing to undo.\n",
+            (HistoryAction::RevertToOriginal, Disposition::NoOp) => "Already at the original.\n",
+            (HistoryAction::Redo, _) => "Redo applied.\n",
+            (HistoryAction::Undo, _) => "Undo applied.\n",
+            (HistoryAction::RevertToOriginal, _) => "Reverted to original.\n",
         }
         .into())
     }

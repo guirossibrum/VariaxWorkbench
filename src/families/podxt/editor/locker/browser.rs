@@ -1,7 +1,8 @@
 use super::{selected_export::SelectedExport, *};
 use diagnostics::CommandLog;
-use pod_preset::{PodBundleLibrary, ToneError};
+use pod_preset::{PodBundleLibrary, PodxtBundleHistory, ToneError};
 use std::{collections::BTreeSet, path::Path};
+use variax_workbench::HistoryAction;
 
 type Item = (usize, Option<usize>);
 
@@ -86,6 +87,7 @@ pub(in super::super) struct Browser {
     pub(super) focus: bool,
     pub(in super::super) library: PodBundleLibrary,
     pub(super) source: Option<PathBuf>,
+    history: PodxtBundleHistory,
     selection: BTreeSet<Item>,
     anchor: Option<Item>,
     name: String,
@@ -100,6 +102,7 @@ impl Browser {
             id,
             detached: false,
             focus: false,
+            history: PodxtBundleHistory::new(&library),
             library,
             source,
             selection: BTreeSet::new(),
@@ -117,6 +120,39 @@ impl Browser {
 
     pub(in super::super) fn single(&self) -> Option<Item> {
         (self.selection.len() == 1).then(|| *self.selection.first().expect("one selected item"))
+    }
+
+    fn with_library_edit<T>(
+        &mut self,
+        edit: impl FnOnce(&mut Self) -> Result<T, ToneError>,
+    ) -> Result<T, ToneError> {
+        let before = self.library.as_bytes().into();
+        let result = edit(self)?;
+        self.history.record(before, &self.library);
+        Ok(result)
+    }
+
+    fn history_actions(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            for (label, action) in [
+                ("Undo", HistoryAction::Undo),
+                ("Redo", HistoryAction::Redo),
+                ("Revert to original", HistoryAction::RevertToOriginal),
+            ] {
+                let enabled =
+                    self.confirm.is_none() && self.history.can_restore(&self.library, action);
+                if let Some(log) = ui
+                    .add_enabled(enabled, egui::Button::new(label))
+                    .podxt_command(PodxtAction::browser_history(action))
+                {
+                    let result = self.history.restore(&mut self.library, action);
+                    if self.report(result, log) == Some(true) {
+                        self.selection.clear();
+                        self.anchor = None;
+                    }
+                }
+            }
+        });
     }
 
     fn report<T>(&mut self, result: Result<T, ToneError>, log: CommandLog) -> Option<T> {
@@ -269,7 +305,8 @@ impl Browser {
         if let Some((from, to, position, copy)) = drop {
             let log = CommandLog::begin(ui.ctx(), PodxtAction::MoveLibraryItem)
                 .with_input(PodxtCommandInput::Pointer);
-            let result = self.apply_drop(&from, to, position, copy);
+            let result =
+                self.with_library_edit(|browser| browser.apply_drop(&from, to, position, copy));
             if self.report(result, log).is_some() {
                 self.selection.clear();
                 self.anchor = None;
@@ -279,7 +316,8 @@ impl Browser {
         if let Some((from, to, position)) = device_drop {
             let log = CommandLog::begin(ui.ctx(), PodxtAction::GetDeviceSelectionToBrowser)
                 .with_input(PodxtCommandInput::Pointer);
-            let result = self.apply_device_drop(&from, to, position);
+            let result =
+                self.with_library_edit(|browser| browser.apply_device_drop(&from, to, position));
             self.report(result, log);
         }
         document
@@ -514,6 +552,7 @@ impl Browser {
         export: &mut Option<SelectedExport>,
         document: &mut Option<Document>,
     ) {
+        self.history_actions(ui);
         let single = self.single();
         let only_tone = single.and_then(|(bank, slot)| Some((bank, slot?)));
         let selected = only_tone.and_then(|(bank, slot)| self.library.tone(bank, slot).ok());
@@ -541,15 +580,17 @@ impl Browser {
                     .button("Paste tone")
                     .podxt_command(PodxtAction::PasteLibraryTone)
             {
-                let result = if let Some(slot) = slot {
-                    self.library.copy_tone_to(bank, slot, tone)
-                } else {
-                    self.library.insert_tone(
-                        bank,
-                        self.library.preset_count(bank).unwrap_or_default(),
-                        tone,
-                    )
-                };
+                let result = self.with_library_edit(|browser| {
+                    if let Some(slot) = slot {
+                        browser.library.copy_tone_to(bank, slot, tone)
+                    } else {
+                        browser.library.insert_tone(
+                            bank,
+                            browser.library.preset_count(bank).unwrap_or_default(),
+                            tone,
+                        )
+                    }
+                });
                 self.report(result, log);
             }
             if let Some(log) = ui
@@ -619,11 +660,11 @@ impl Browser {
                     .podxt_command(PodxtAction::AddLibraryFolder)
             {
                 let name = if self.name.is_empty() {
-                    "New Folder"
+                    "New Folder".into()
                 } else {
-                    &self.name
+                    self.name.clone()
                 };
-                let result = self.library.add_folder(name);
+                let result = self.with_library_edit(|browser| browser.library.add_folder(&name));
                 self.report(result, log);
             }
             if let Some((bank, slot)) = single
@@ -636,11 +677,15 @@ impl Browser {
                     .button("Rename")
                     .podxt_command(PodxtAction::RenameLibraryItem)
             {
-                let result = if let Some(slot) = slot {
-                    self.library.rename_library_tone(bank, slot, &self.name)
-                } else {
-                    self.library.rename_folder(bank, &self.name)
-                };
+                let result = self.with_library_edit(|browser| {
+                    if let Some(slot) = slot {
+                        browser
+                            .library
+                            .rename_library_tone(bank, slot, &browser.name)
+                    } else {
+                        browser.library.rename_folder(bank, &browser.name)
+                    }
+                });
                 self.report(result, log);
             }
             if !self.selection.is_empty()
@@ -710,9 +755,10 @@ impl Browser {
         } else if yes {
             match confirm {
                 Confirm::Delete => {
-                    let result = self
-                        .library
-                        .delete_library_items(self.selection.iter().copied());
+                    let selection = self.selection.clone();
+                    let result = self.with_library_edit(|browser| {
+                        browser.library.delete_library_items(selection)
+                    });
                     if let Some(locked) = self.report(result, log) {
                         self.selection.clear();
                         self.anchor = None;
@@ -722,7 +768,7 @@ impl Browser {
                     }
                 }
                 Confirm::Unlock => {
-                    let result = self.library.unlock();
+                    let result = self.with_library_edit(|browser| browser.library.unlock());
                     self.report(result, log);
                 }
                 Confirm::Close => self.save(ctx, services, log, true),

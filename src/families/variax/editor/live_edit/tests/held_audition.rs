@@ -202,6 +202,43 @@ fn default_live_gestures_borrow_the_companion_with_or_without_follow() {
                 }
             }
 
+            if admitted_profile {
+                let before = editor
+                    .document
+                    .as_ref()
+                    .unwrap()
+                    .preset()
+                    .as_bytes()
+                    .to_vec();
+                let start = companion.fixture_writes().len();
+                for action in [
+                    HistoryAction::Undo,
+                    HistoryAction::Redo,
+                    HistoryAction::RevertToOriginal,
+                ] {
+                    editor.history_action(action, &diagnostics::begin());
+                    complete(editor);
+                    assert!(editor.error.is_none(), "{:?}", editor.error);
+                    let actual = editor.document.as_ref().unwrap().preset().as_bytes();
+                    match action {
+                        HistoryAction::Undo => assert_ne!(actual, before),
+                        HistoryAction::Redo => assert_eq!(actual, before),
+                        HistoryAction::RevertToOriginal => assert_eq!(actual, preset.as_bytes()),
+                    }
+                }
+                let mut assembler = Assembler::default();
+                let events: Vec<_> = companion.fixture_writes()[start..]
+                    .iter()
+                    .flat_map(|packet| assembler.feed(packet).unwrap())
+                    .collect();
+                assert_eq!(events.len(), 3);
+                assert!(
+                    events
+                        .iter()
+                        .all(|event| matches!(event, Event::Sysex(bytes) if bytes[6] == 0x3b))
+                );
+            }
+
             editor.follow.stop();
             let deadline = Instant::now() + WAIT;
             while editor.follow.busy() {
@@ -229,8 +266,11 @@ fn default_live_gestures_borrow_the_companion_with_or_without_follow() {
             .count()
     };
     assert_eq!(count("backup_required"), 0);
-    let expected_program_sends = if admitted_profile { 16 } else { 0 };
-    assert_eq!(count("coefficient_profile"), 16 - expected_program_sends);
+    let expected_program_sends = if admitted_profile { 22 } else { 0 };
+    assert_eq!(
+        count("coefficient_profile"),
+        if admitted_profile { 0 } else { 16 }
+    );
     assert_eq!(count("submitted"), 8 + expected_program_sends);
     assert_eq!(count("executing"), 8 + expected_program_sends);
     let rendered: Vec<_> = rows

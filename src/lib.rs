@@ -160,6 +160,7 @@ pub mod rig;
 pub mod rig_check;
 pub mod session_log;
 mod shared;
+pub use shared::history::{History, HistoryAction};
 pub mod shell_inspection;
 #[path = "families/variax/inspection.rs"]
 pub mod variax_inspection;

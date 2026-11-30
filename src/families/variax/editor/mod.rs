@@ -1,4 +1,5 @@
 use super::*;
+use variax_workbench::HistoryAction;
 use variax_workbench::document::{
     CurrentPatchAction, CurrentPatchBuffers, ask_save_message, ask_save_write_error,
     bundle_close_message, continue_after_failed_named_ask_save, patch_filename,
@@ -475,7 +476,7 @@ impl VariaxEditor {
         }
         #[cfg(feature = "usb")]
         {
-            self.refresh.busy() || self.device_sync.busy()
+            self.refresh.busy() || self.device_sync.busy() || self.live_edit.restoring_history()
         }
         #[cfg(not(feature = "usb"))]
         {
@@ -508,42 +509,63 @@ impl VariaxEditor {
     }
 
     pub(super) fn undo(&mut self) {
-        self.history_action(Command::Undo);
+        self.history_action(HistoryAction::Undo, &diagnostics::begin());
     }
 
     pub(super) fn redo(&mut self) {
-        self.history_action(Command::Redo);
+        self.history_action(HistoryAction::Redo, &diagnostics::begin());
     }
 
-    fn history_action(&mut self, command: Command) {
-        let trace = diagnostics::begin();
-        let outcome = if self.is_reading() || self.pending.is_some() {
-            Disposition::Blocked
-        } else if let Some(document) = &mut self.document {
-            document.end_gesture();
-            let changed = match command {
-                Command::Undo => {
-                    let changed = document.can_undo();
-                    document.undo();
-                    changed
-                }
-                Command::Redo => {
-                    let changed = document.can_redo();
-                    document.redo();
-                    changed
-                }
-                _ => unreachable!(),
-            };
+    fn history_action(&mut self, action: HistoryAction, trace: &diagnostics::Operation) {
+        let event = EditorAction::CommandResult {
+            command: action.into(),
+        };
+        if self.busy() || self.pending.is_some() {
+            trace.variax_editor(event, Disposition::Blocked);
+            return;
+        }
+        let Some(document) = &self.document else {
+            trace.variax_editor(event, Disposition::Blocked);
+            return;
+        };
+        if !document.can_restore(action) {
+            trace.variax_editor(event, Disposition::NoOp);
+            return;
+        }
+
+        #[cfg(feature = "usb")]
+        if self.restore_live_history(action, trace) {
+            return;
+        }
+
+        self.apply_history(action, self.library_origin.is_some(), trace);
+    }
+
+    fn apply_history(
+        &mut self,
+        action: HistoryAction,
+        preserve_selection: bool,
+        trace: &diagnostics::Operation,
+    ) {
+        let changed = self
+            .document
+            .as_mut()
+            .is_some_and(|document| document.restore(action, preserve_selection));
+        if changed {
+            self.drag_origin = None;
+            self.parameter_gesture = None;
             self.clear_text_drafts();
+        }
+        trace.variax_editor(
+            EditorAction::CommandResult {
+                command: action.into(),
+            },
             if changed {
                 Disposition::Applied
             } else {
                 Disposition::NoOp
-            }
-        } else {
-            Disposition::Blocked
-        };
-        self.record_preset_edit(&trace, EditorAction::CommandResult { command }, outcome);
+            },
+        );
     }
 
     #[cfg(test)]
@@ -2303,6 +2325,16 @@ impl FamilyTab for VariaxEditor {
     }
     fn redo(&mut self) {
         VariaxEditor::redo(self);
+    }
+
+    fn history_available(&self, action: HistoryAction) -> bool {
+        self.document
+            .as_ref()
+            .is_some_and(|document| document.can_restore(action))
+    }
+
+    fn run_history(&mut self, action: HistoryAction, trace: &diagnostics::Operation) {
+        self.history_action(action, trace);
     }
     fn observe_device(&mut self, device: Option<&crate::editor::tabs::DeviceTab>) {
         self.observe_device_state(device, None);

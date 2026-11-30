@@ -426,6 +426,16 @@ to list tab IDs and dirty markers and `tab ID` to select a tab. Variax
 selection, history and the model, bank, model-swap and bank-swap buffers
 belong to each document. Use one `variax edit` option per line.
 
+The Variax Edit menu uses the same `undo`, `redo` and
+`revert-to-original` session commands. Revert is one undoable action.
+For a file, the original is the snapshot captured when the tab opened it.
+A verified guitar read, Write or Sync updates the original from the reported
+rows and starts a new history. Use `undo --live --yes --confirm`,
+`redo --live --yes --confirm` or `revert-to-original --live --yes --confirm`
+to restore the Variax working buffer before changing the tab. The existing
+live send path supports `--unit ID`. Use `--live --cancel` to cancel.
+The shell and family history actions log the operation and outcome.
+
 Session tokenization uses `shlex::split`, pinned to `=2.0.1` and recorded
 in both Cargo lockfiles. It handles quoting, escapes, comments and malformed
 input consistently on Linux, macOS and Windows. The tokenizer is pure Rust
@@ -487,6 +497,12 @@ selected tone. Entry membership or order changes clear tone histories,
 as in the desktop editor. The first `podxt swap-settings` captures model
 settings. Later exchanges require `--confirm` and preserve tone names and
 metadata. Capture and selection leave the saved-file baseline alone.
+
+Use `revert-to-original` to restore the opened tone or bundle in one undoable step.
+A Tone Locker library browser has its own collection history. In an editor
+session, use `podxt library-browser history ID undo`, `redo` or
+`revert-to-original` with the same prefix. Use
+`podxt library-browser save-copy ID FILE` to save the result.
 
 PODxt Save Copy takes an explicit new path. Use `save-as FILE` to keep
 editing or save a copy as part of Close or Quit. `podxt revert --confirm`
@@ -1031,6 +1047,16 @@ checked release. If a transfer reads back partially applied, the session
 attempts the panel's controller-based Undo to the pre-apply tone and verifies
 the full snapshot. The failed Apply leaves its controls staged. On cancellation
 or an unverified read-back, inspect the playing buffer before another send.
+
+For the ordinary PODxt live stage, use `history undo --yes --confirm`,
+`history redo --yes --confirm` or
+`history revert-to-original --yes --confirm` in the device edit session.
+The session restores changed controls through the direct encoder. Model
+changes use their ordinary merge and keep amp defaults off during restoration.
+Enter Live or Recover reads a new baseline. The GUI also resets the addressed
+channel’s history after a fresh read or verified store. The staged Locker has
+local `locker-history undo`, `locker-history redo` and
+`locker-history revert-to-original` commands.
 
 Undo restores the snapshot captured before the first successful Apply. A
 changed attachment, playing channel, pack set or externally edited tone

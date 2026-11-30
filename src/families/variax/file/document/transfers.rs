@@ -25,6 +25,22 @@ pub(super) struct SlotBuffers {
     entries: [Option<Arc<Snapshot>>; 4],
 }
 
+impl SlotBuffers {
+    pub(super) fn same_contents(&self, other: &Self) -> bool {
+        self.entries
+            .iter()
+            .zip(&other.entries)
+            .all(|(left, right)| match (left, right) {
+                (None, None) => true,
+                (Some(left), Some(right)) => {
+                    Arc::ptr_eq(left, right)
+                        || (left.label == right.label && same_models(&left.models, &right.models))
+                }
+                _ => false,
+            })
+    }
+}
+
 struct Snapshot {
     label: String,
     models: Vec<PresetFile>,

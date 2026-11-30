@@ -273,6 +273,7 @@ pub enum ShellAction {
     SaveCopy,
     Undo,
     Redo,
+    RevertToOriginal,
     Quit,
     Home,
     SelectTab,
@@ -297,6 +298,7 @@ pub enum ShellAction {
     ChooseLibraryHome,
     ClearOptionalDialogs,
     EditorWindowMenu,
+    EditorEditMenu,
     ShowEditorWindow,
     ShowLibrarian,
     HideLibrarian,
@@ -320,6 +322,16 @@ pub enum ShellAction {
     ShowSyncProgress,
     HideSyncProgress,
     CloseSyncProgress,
+}
+
+impl From<crate::HistoryAction> for ShellAction {
+    fn from(action: crate::HistoryAction) -> Self {
+        match action {
+            crate::HistoryAction::Undo => Self::Undo,
+            crate::HistoryAction::Redo => Self::Redo,
+            crate::HistoryAction::RevertToOriginal => Self::RevertToOriginal,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -452,6 +464,17 @@ pub enum PodxtAction {
     SwapToneSettings,
     UndoFileEdit,
     RedoFileEdit,
+    RevertFileToOriginal,
+    UndoStageEdit,
+    RedoStageEdit,
+    RevertStageToOriginal,
+    UndoLockerEdit,
+    RedoLockerEdit,
+    RevertLockerToOriginal,
+    UndoLibraryBrowserEdit,
+    RedoLibraryBrowserEdit,
+    RevertLibraryBrowserToOriginal,
+
     SaveCopyAndOpen,
     DiscardAndOpen,
     CancelOpen,
@@ -607,6 +630,40 @@ pub enum PodxtAction {
     StoreOriginalSlot,
     VerifyOriginalStoreBackup,
     VerifyWholeToneBackup,
+}
+
+impl PodxtAction {
+    pub fn file_history(action: crate::HistoryAction) -> Self {
+        match action {
+            crate::HistoryAction::Undo => Self::UndoFileEdit,
+            crate::HistoryAction::Redo => Self::RedoFileEdit,
+            crate::HistoryAction::RevertToOriginal => Self::RevertFileToOriginal,
+        }
+    }
+
+    pub fn stage_history(action: crate::HistoryAction) -> Self {
+        match action {
+            crate::HistoryAction::Undo => Self::UndoStageEdit,
+            crate::HistoryAction::Redo => Self::RedoStageEdit,
+            crate::HistoryAction::RevertToOriginal => Self::RevertStageToOriginal,
+        }
+    }
+
+    pub fn browser_history(action: crate::HistoryAction) -> Self {
+        match action {
+            crate::HistoryAction::Undo => Self::UndoLibraryBrowserEdit,
+            crate::HistoryAction::Redo => Self::RedoLibraryBrowserEdit,
+            crate::HistoryAction::RevertToOriginal => Self::RevertLibraryBrowserToOriginal,
+        }
+    }
+
+    pub fn locker_history(action: crate::HistoryAction) -> Self {
+        match action {
+            crate::HistoryAction::Undo => Self::UndoLockerEdit,
+            crate::HistoryAction::Redo => Self::RedoLockerEdit,
+            crate::HistoryAction::RevertToOriginal => Self::RevertLockerToOriginal,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Serialize)]

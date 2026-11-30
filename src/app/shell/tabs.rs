@@ -3,7 +3,7 @@ use super::{FileDialogs, PickRequest, Picker, PickerAction, egui};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::task::Poll;
-use variax_workbench::firmware_notice::FirmwareNotice;
+use variax_workbench::{HistoryAction, firmware_notice::FirmwareNotice, session_log::Operation};
 
 pub(super) struct EditorDefaults {
     pub artwork: PathBuf,
@@ -256,6 +256,16 @@ pub(super) trait FamilyTab: std::any::Any {
     fn save_copy(&mut self, ctx: &egui::Context, services: &mut EditorServices<'_>);
     fn undo(&mut self) {}
     fn redo(&mut self) {}
+    fn history_available(&self, action: HistoryAction) -> bool {
+        action != HistoryAction::RevertToOriginal
+    }
+    fn run_history(&mut self, action: HistoryAction, _trace: &Operation) {
+        match action {
+            HistoryAction::Undo => self.undo(),
+            HistoryAction::Redo => self.redo(),
+            HistoryAction::RevertToOriginal => {}
+        }
+    }
     /// Called before polling the editor, with the tab's current device.
     /// Use `DeviceTab::verified_attachment` for attachment-scoped USB work
     /// and `DeviceTab::guitar_firmware_notice` for an unverified Variax reply.

@@ -1524,6 +1524,9 @@ fn in_place_save_and_history_emit_typed_outcomes() {
         });
         click_prompt(&ctx, &mut app, "keep-name");
         assert_ne!(std::fs::read(&private_path).unwrap(), original);
+        let editor = app.variax_mut();
+        editor.history_action(HistoryAction::RevertToOriginal, &diagnostics::begin());
+        assert_eq!(editor.document.as_ref().unwrap().as_bytes(), original);
     });
     let (text, records) = capture.finish();
     assert!(!text.contains("PRIVATE"));
@@ -1543,7 +1546,8 @@ fn in_place_save_and_history_emit_typed_outcomes() {
             ("undo", "no_op"),
             ("undo", "applied"),
             ("redo", "applied"),
-            ("save", "applied")
+            ("save", "applied"),
+            ("revert_to_original", "applied"),
         ]
     );
 }

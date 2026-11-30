@@ -649,6 +649,158 @@ fn direct_gestures_require_live_mode_and_send_only_the_original_control_message(
 }
 
 #[test]
+fn stage_history_restores_only_the_changed_controllers() {
+    let trace = Trace::begin(Endpoint::Podxt);
+    let mut editor = EditSession::default();
+    attempt(
+        &mut editor,
+        &["enter-live", "--yes"],
+        None,
+        &trace,
+        fixture,
+        &fake(read_playing(40, 0)),
+    )
+    .unwrap();
+    assert_eq!(
+        attempt(
+            &mut editor,
+            &["history", "undo", "--yes", "--confirm"],
+            None,
+            &trace,
+            || panic!("Empty history entered discovery"),
+            &Fake::default()
+        )
+        .unwrap_err()
+        .0,
+        Disposition::NoOp,
+    );
+    for (key, percent, cc, bits) in [("DRIVE", "50", 13, 64), ("BASS", "25", 14, 32)] {
+        let wire = fake(vec![identity(), (vec![0xb0, cc, bits], None)]);
+        attempt(
+            &mut editor,
+            &["direct", "set", key, percent, "--yes", "--confirm"],
+            None,
+            &trace,
+            fixture,
+            &wire,
+        )
+        .unwrap();
+        assert_eq!(wire.closed.get(), 1);
+    }
+
+    for (action, messages, drive, bass, drafts) in [
+        ("undo", vec![(14, 0)], 64, 0, 1),
+        ("undo", vec![(13, 40)], 40, 0, 0),
+        ("redo", vec![(13, 64)], 64, 0, 1),
+        ("redo", vec![(14, 32)], 64, 32, 1),
+        ("revert-to-original", vec![(13, 40), (14, 0)], 40, 0, 0),
+    ] {
+        let wire = fake(
+            std::iter::once(identity())
+                .chain(
+                    messages
+                        .into_iter()
+                        .map(|(cc, value)| (vec![0xb0, cc, value], None)),
+                )
+                .collect(),
+        );
+        attempt(
+            &mut editor,
+            &["history", action, "--yes", "--confirm"],
+            None,
+            &trace,
+            fixture,
+            &wire,
+        )
+        .unwrap();
+        let current = editor
+            .current_patch()
+            .unwrap()
+            .unwrap()
+            .to_podxt_payload()
+            .unwrap();
+        assert_eq!((current[32 + 13], current[32 + 14]), (drive, bass));
+        assert_eq!(editor.drafts.counts(), (drafts, 0));
+        assert_eq!(wire.closed.get(), 1);
+    }
+}
+
+#[test]
+fn stage_history_restores_a_model_then_its_changed_companions() {
+    let trace = Trace::begin(Endpoint::Podxt);
+    let mut editor = EditSession::default();
+    attempt(
+        &mut editor,
+        &["enter-live", "--yes"],
+        None,
+        &trace,
+        fixture,
+        &fake(read_playing(40, 0)),
+    )
+    .unwrap();
+    let amp = editor
+        .current_patch()
+        .unwrap()
+        .unwrap()
+        .editor_control("AMP_MODEL", 0)
+        .unwrap();
+    let model = amp
+        .choices
+        .iter()
+        .find(|(id, _)| {
+            amp.direct_change(*id)
+                .is_some_and(|change| change.value == 22)
+        })
+        .unwrap()
+        .0
+        .to_string();
+
+    let mut merged = tone(68, 0);
+    merged.1.as_mut().unwrap()[39 + 12] = 22;
+    let wire = fake(vec![identity(), (vec![0xb0, 11, 22], None), merged]);
+    attempt(
+        &mut editor,
+        &[
+            "direct",
+            "choice",
+            "AMP_MODEL",
+            &model,
+            "--yes",
+            "--confirm",
+        ],
+        None,
+        &trace,
+        fixture,
+        &wire,
+    )
+    .unwrap();
+    let wire = fake(vec![
+        identity(),
+        (vec![0xb0, 12, 0], None),
+        tone(90, 0),
+        (vec![0xb0, 13, 40], None),
+    ]);
+    attempt(
+        &mut editor,
+        &["history", "undo", "--yes", "--confirm"],
+        None,
+        &trace,
+        fixture,
+        &wire,
+    )
+    .unwrap();
+    let current = editor
+        .current_patch()
+        .unwrap()
+        .unwrap()
+        .to_podxt_payload()
+        .unwrap();
+    assert_eq!((current[32 + 12], current[32 + 13]), (0, 40));
+    assert_eq!(editor.drafts.counts(), (0, 0));
+    assert_eq!(wire.closed.get(), 1);
+}
+
+#[test]
 fn merge_is_reached_through_original_events_and_has_no_manual_command() {
     let mut editor = EditSession::default();
     let (disposition, _) = local(&mut editor, &["merge-edit-buffer", "--yes"]).unwrap_err();

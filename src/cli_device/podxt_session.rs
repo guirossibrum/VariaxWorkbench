@@ -1,5 +1,6 @@
 use super::podxt_edit::parse_target;
 use crate::{
+    HistoryAction,
     pod_preset::PodTone,
     pod_preset::{PodBundleLibrary, load_complete_podxt_backup, read_podxt_file},
     podxt_edit_buffer::{self as patch, Command as PatchCommand, SwapAction, SwapBuffer},
@@ -23,6 +24,8 @@ pub const HELP: &str = "One command per line. Use quotes for paths and # for com
   stage CONTROL VALUE [CONTROL VALUE ...]
   apply --yes --confirm | apply --cancel
   undo --yes --confirm | undo --cancel
+  history undo|redo|revert-to-original --yes --confirm
+  history undo|redo|revert-to-original --cancel
   enter-edit
   enter-live --yes | enter-live --cancel
   recover --yes | recover --cancel
@@ -46,6 +49,7 @@ pub const HELP: &str = "One command per line. Use quotes for paths and # for com
   resend-whole-tone VERIFIED_BACKUP --yes --confirm
   replay-draft VERIFIED_BACKUP --yes --confirm
   locker-stage BUNDLE VERIFIED_BACKUP
+  locker-history undo|redo|revert-to-original
   pending
   discard staged|drafts|locker|manual --confirm
   discard locker-slot SLOT --confirm
@@ -76,6 +80,7 @@ pub(super) enum SaveDecision<'a> {
 pub(super) enum Send<'a> {
     Apply,
     Undo,
+    History(HistoryAction),
     EnterLive,
     Recover,
     Control { target: LiveTarget, tap: bool },
@@ -107,6 +112,7 @@ impl Send<'_> {
             Self::Patch(command, _) => command.action(),
             Self::Apply => PodxtAction::ApplyStagedEdits,
             Self::Undo => PodxtAction::UndoLiveEdits,
+            Self::History(action) => PodxtAction::stage_history(action),
             Self::EnterLive => PodxtAction::EnterLive,
             Self::Recover => PodxtAction::RecoverEditSession,
             Self::Control { tap: true, .. } | Self::Direct(DirectInput::Tap(_)) => {
@@ -145,6 +151,15 @@ impl Send<'_> {
                 if !editor.live || !editor.targets.is_empty() {
                     return Err(blocked(
                         "Enter Live with no staged edits before a direct gesture.",
+                    ));
+                }
+            }
+            Self::History(_) => {
+                line6_devices::family::podxt::controls::direct_edit::admission()
+                    .map_err(blocked)?;
+                if !editor.live || !editor.targets.is_empty() {
+                    return Err(blocked(
+                        "Enter Live with no staged edits before restoring history.",
                     ));
                 }
             }
@@ -208,6 +223,15 @@ pub(super) struct Session {
 }
 
 type CommandError = (Disposition, String);
+
+fn parse_history(action: &str) -> Result<HistoryAction, CommandError> {
+    match action {
+        "undo" => Ok(HistoryAction::Undo),
+        "redo" => Ok(HistoryAction::Redo),
+        "revert-to-original" => Ok(HistoryAction::RevertToOriginal),
+        _ => Err(blocked("Use undo, redo or revert-to-original.")),
+    }
+}
 
 fn blocked(message: impl Into<String>) -> CommandError {
     (Disposition::Blocked, message.into())
@@ -325,6 +349,9 @@ impl Session {
                 Ok(message) => {
                     crate::cli_output::write_output(&mut output, format_args!("{message}\n"))?
                 }
+                Err((Disposition::NoOp, message)) => {
+                    crate::cli_output::write_output(&mut output, format_args!("{message}\n"))?
+                }
                 Err((_, error)) => {
                     writeln!(errors, "Line {}: {error}", index + 1).map_err(|e| e.to_string())?;
                     failed = true;
@@ -390,6 +417,29 @@ impl Session {
             }
             ["apply", flags @ ..] => self.send(Send::Apply, flags, trace, execute),
             ["undo", flags @ ..] => self.send(Send::Undo, flags, trace, execute),
+            ["locker-history", action] => {
+                let action = parse_history(action)?;
+                let changed = self.locker.restore(action);
+                trace.podxt_command(
+                    PodxtAction::locker_history(action),
+                    PodxtCommandInput::Cli,
+                    if changed {
+                        Disposition::Applied
+                    } else {
+                        Disposition::NoOp
+                    },
+                );
+                Ok(if changed {
+                    "Tone Locker history restored."
+                } else {
+                    "No Tone Locker history step."
+                }
+                .into())
+            }
+            ["history", action, flags @ ..] => {
+                self.send(Send::History(parse_history(action)?), flags, trace, execute)
+            }
+
             ["enter-edit"] => {
                 self.live = false;
                 record(
@@ -673,7 +723,8 @@ impl Session {
             .into_iter()
             .map(|entry| (entry.location.address(), entry.tone))
             .collect();
-        self.locker.slots = podxt_live_drafts::stage_bundle(&bundle, &library).map_err(blocked)?;
+        self.locker
+            .replace_staged(podxt_live_drafts::stage_bundle(&bundle, &library).map_err(blocked)?);
         Ok(format!(
             "{} Tone Locker slots staged.",
             self.locker.slots.len()

@@ -522,7 +522,8 @@ impl Locker {
                     self.idle()?;
                     let bytes = read_podxt_file(Path::new(path)).map_err(|error| error.detail())?;
                     let bundle = PodBundleLibrary::parse(bytes).map_err(|error| error.detail())?;
-                    self.staging.slots = stage_bundle(&bundle, &self.library)?;
+                    self.staging
+                        .replace_staged(stage_bundle(&bundle, &self.library)?);
                     Ok(format!("{} slots staged.\n", self.staging.slots.len()))
                 })
             }

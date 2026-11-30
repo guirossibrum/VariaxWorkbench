@@ -114,6 +114,75 @@ fn podxt_session_tracks_attached_and_detached_browsers_by_source() {
 }
 
 #[test]
+fn podxt_session_reverts_the_selected_tone_and_the_locker_browser() {
+    let fixture = Fixture::new();
+    let original = PodTone::new_podxt_tone("Opened tone").unwrap();
+    let bundle = variax_workbench::pod_preset::pod_bundle_from_tones(
+        false,
+        &[("Set", vec![original.clone()])],
+    )
+    .unwrap();
+    bundle.save_copy(&fixture.path("locker.l6c")).unwrap();
+    let output = success(fixture.script(
+        "open podxt locker.l6c\n\
+         podxt edit --name 'Temporary one'\n\
+         podxt edit --name 'Temporary two'\n\
+         undo\n\
+         redo\n\
+         revert-to-original\n\
+         save-as restored.l6c\n\
+         podxt library-browser open locker.l6c\n\
+         podxt library-browser rename-tone 1 1:1 'Browser edit'\n\
+         podxt library-browser history 1 undo\n\
+         podxt library-browser history 1 redo\n\
+         podxt library-browser save-copy 1 browser-edit.l6c\n\
+         podxt library-browser history 1 revert-to-original\n\
+         podxt library-browser save-copy 1 browser-restored.l6c\n\
+         podxt library-browser close 1\n\
+         quit\n",
+    ));
+    assert!(output.contains("Reverted to original."));
+    assert_eq!(
+        pod_bank(&fixture.path("restored.l6c")).tone(0, 0).unwrap(),
+        original
+    );
+    assert_eq!(
+        pod_bank(&fixture.path("browser-edit.l6c"))
+            .tone(0, 0)
+            .unwrap()
+            .name(),
+        "Browser edit"
+    );
+    assert_eq!(
+        pod_bank(&fixture.path("browser-restored.l6c"))
+            .tone(0, 0)
+            .unwrap(),
+        original
+    );
+}
+
+#[test]
+fn variax_session_restores_the_opened_file_and_keeps_history_after_live_cancel() {
+    let fixture = Fixture::new();
+    let output = success(fixture.script(
+        "open variax 'original model.vwm'\n\
+         variax edit --name 'First edit'\n\
+         variax edit --name 'Second edit'\n\
+         undo --live --cancel\n\
+         undo\n\
+         save-as first.vwm\n\
+         redo\n\
+         revert-to-original\n\
+         save-as restored.vwm\n\
+         quit\n",
+    ));
+    assert!(output.contains("History restore cancelled."));
+    assert!(output.contains("Reverted to original."));
+    assert_eq!(model(&fixture.path("first.vwm")).name(), "First edit");
+    assert_eq!(fs::read(fixture.path("restored.vwm")).unwrap(), MODEL);
+}
+
+#[test]
 fn session_help_and_inventory_cover_close_and_family_actions() {
     let fixture = Fixture::new();
     let help = success(fixture.command().arg("--help").output().unwrap());
@@ -141,6 +210,8 @@ fn session_help_and_inventory_cover_close_and_family_actions() {
     for row in [
         "UiAction::ShellCloseTab",
         "ShellAction::Quit",
+        "ShellAction::EditorEditMenu",
+        "ShellAction::RevertToOriginal",
         "ShellAction::CloseTab",
         "ShellAction::CancelClose",
         "ShellAction::CloseAffectedTab",
@@ -148,6 +219,7 @@ fn session_help_and_inventory_cover_close_and_family_actions() {
         "ShellAction::SaveClose",
         "VariaxCommand::Undo",
         "VariaxCommand::Redo",
+        "VariaxCommand::RevertToOriginal",
         "VariaxCommand::LiveEditUpdate",
         "EditorAction::LiveSubmit",
         "EditorAction::LiveDispatch",

@@ -104,7 +104,8 @@ impl Locker {
         let unit = consent(flags)?;
         let playing = crate::families::podxt::parse_channel(playing)?;
         logged(trace, PodxtAction::StageDeviceBundle, || {
-            self.staging.slots = stage_bundle(&bundle_file(path)?, &self.library)?;
+            self.staging
+                .replace_staged(stage_bundle(&bundle_file(path)?, &self.library)?);
             Ok(())
         })?;
         let action = PodxtAction::AuditionConnectedLockerTone;

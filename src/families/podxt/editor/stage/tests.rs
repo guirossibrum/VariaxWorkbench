@@ -187,6 +187,15 @@ fn undo_and_redo_follow_the_selected_bank_position() {
     editor.table_history(true);
     assert_eq!(editor.pod_library.tone(0).unwrap().name(), "One edited");
     assert_eq!(editor.pod_library.tone(1).unwrap().name(), "Two again");
+    assert_eq!(
+        editor.restore_file_history(variax_workbench::HistoryAction::RevertToOriginal),
+        Disposition::Applied,
+    );
+    assert_eq!(editor.pod_library.tone(0).unwrap().name(), "First");
+    assert_eq!(editor.pod_library.tone(1).unwrap().name(), "Second");
+    assert_eq!(editor.table_history(false), Disposition::Applied);
+    assert_eq!(editor.pod_library.tone(0).unwrap().name(), "One edited");
+    assert_eq!(editor.pod_library.tone(1).unwrap().name(), "Two again");
 }
 
 #[test]
@@ -209,7 +218,7 @@ fn opening_replaces_one_document_only_after_dirty_edits_are_resolved() {
     assert_eq!(editor.pod_library.len(), 1);
     assert_eq!(editor.pod_library.tone(0).unwrap().name(), "Second");
     assert!(!editor.pod_dirty());
-    assert!(!editor.parameter_panel.can_history(Some(0), false));
+    assert!(!editor.file_history_available_at(Some(0), variax_workbench::HistoryAction::Undo));
 }
 
 #[test]

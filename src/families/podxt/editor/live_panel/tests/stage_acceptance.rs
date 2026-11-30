@@ -9,6 +9,13 @@ use serde_json::Value as LogRow;
 use variax_workbench::session_log::{SessionGuard, SessionLog, Severity};
 
 fn visible_text(frame: &egui::FullOutput, label: &str) -> Option<Pos2> {
+    visible_text_positions(frame, label).next()
+}
+
+fn visible_text_positions<'a>(
+    frame: &'a egui::FullOutput,
+    label: &'a str,
+) -> impl DoubleEndedIterator<Item = Pos2> + 'a {
     fn find(shape: &egui::epaint::Shape, label: &str) -> Option<Pos2> {
         match shape {
             egui::epaint::Shape::Text(text) if text.galley.text() == label => {
@@ -18,7 +25,7 @@ fn visible_text(frame: &egui::FullOutput, label: &str) -> Option<Pos2> {
             _ => None,
         }
     }
-    frame.shapes.iter().find_map(|item| {
+    frame.shapes.iter().filter_map(move |item| {
         let pos = find(&item.shape, label)?;
         item.clip_rect.contains(pos).then_some(pos)
     })
@@ -30,6 +37,14 @@ fn click_text(ctx: &egui::Context, app: &mut Workbench, label: &str) {
         .unwrap_or_else(|| panic!("no visible {label:?}: {}", stage_frame(ctx, app)));
 
     click_position(ctx, app, pos);
+}
+
+fn click_diagnostic_edit(ctx: &egui::Context, app: &mut Workbench) {
+    let frame = render_stage(ctx, app, vec![]);
+    let position = visible_text_positions(&frame, "Edit")
+        .max_by(|left, right| left.y.total_cmp(&right.y))
+        .expect("diagnostic Edit appears below the shell Edit menu");
+    click_position(ctx, app, position);
 }
 
 fn pointer(pos: Pos2, pressed: bool) -> egui::Event {
@@ -2030,9 +2045,15 @@ fn local_swap_buffer_frames_preserve_tone_metadata_and_position_history() {
         .clone()
         .unwrap();
     assert!(!app.podxt().pod_dirty());
-    assert!(!app.podxt().parameter_panel.can_history(Some(0), false));
+    assert!(
+        !app.podxt()
+            .file_history_available_at(Some(0), variax_workbench::HistoryAction::Undo)
+    );
     click_text(&ctx, &mut app, button);
-    assert!(!app.podxt().parameter_panel.can_history(Some(0), false));
+    assert!(
+        !app.podxt()
+            .file_history_available_at(Some(0), variax_workbench::HistoryAction::Undo)
+    );
 
     render_stage(&ctx, &mut app, vec![]);
     let pos = app.podxt().pod_rows[&1].center();
@@ -2070,8 +2091,14 @@ fn local_swap_buffer_frames_preserve_tone_metadata_and_position_history() {
     assert_tone(&app, 0, &a, 0.25);
     assert_tone(&app, 1, &b, 0.25);
     assert!(app.podxt().pod_library.is_dirty(1));
-    assert!(app.podxt().parameter_panel.can_history(Some(1), false));
-    assert!(!app.podxt().parameter_panel.can_history(Some(0), false));
+    assert!(
+        app.podxt()
+            .file_history_available_at(Some(1), variax_workbench::HistoryAction::Undo)
+    );
+    assert!(
+        !app.podxt()
+            .file_history_available_at(Some(0), variax_workbench::HistoryAction::Undo)
+    );
 
     click_text(&ctx, &mut app, "Undo");
     assert_eq!(app.podxt().pod_library.tone(1), Some(&b));
@@ -2085,8 +2112,14 @@ fn local_swap_buffer_frames_preserve_tone_metadata_and_position_history() {
     };
     assert!(Arc::ptr_eq(&buffer(&app), &captured));
     assert!(!app.podxt().pod_dirty());
-    assert!(!app.podxt().parameter_panel.can_history(Some(1), false));
-    assert!(app.podxt().parameter_panel.can_history(Some(1), true));
+    assert!(
+        !app.podxt()
+            .file_history_available_at(Some(1), variax_workbench::HistoryAction::Undo)
+    );
+    assert!(
+        app.podxt()
+            .file_history_available_at(Some(1), variax_workbench::HistoryAction::Redo)
+    );
     render_stage(
         &ctx,
         &mut app,
@@ -2102,7 +2135,10 @@ fn local_swap_buffer_frames_preserve_tone_metadata_and_position_history() {
     click_text(&ctx, &mut app, "Redo");
     assert!(Arc::ptr_eq(&buffer(&app), &swapped));
     assert_tone(&app, 1, &b, 0.25);
-    assert!(!app.podxt().parameter_panel.can_history(Some(1), true));
+    assert!(
+        !app.podxt()
+            .file_history_available_at(Some(1), variax_workbench::HistoryAction::Redo)
+    );
 
     render_stage(&ctx, &mut app, vec![]);
     let pos = app.podxt().pod_rows[&0].center();
@@ -2167,7 +2203,7 @@ fn normal_editor_buttons_log_picker_cancellation_and_one_checked_read() {
     let log = EditorLog::attach(&ctx, &mut app);
     let before = app.podxt().live.device_requests;
 
-    click_text(&ctx, &mut app, "Edit");
+    click_diagnostic_edit(&ctx, &mut app);
     click_text(&ctx, &mut app, "Edit a file copy");
     click_text(&ctx, &mut app, "File actions");
     click_text(&ctx, &mut app, "Use library backup…");
@@ -2274,7 +2310,7 @@ fn staged_widgets_log_each_queued_value_without_device_io() {
     let (mut app, _, steps, _) = recall_fixture(&ctx, &before, &before);
     let requests = app.podxt().live.device_requests;
     let log = EditorLog::attach(&ctx, &mut app);
-    click_text(&ctx, &mut app, "Edit");
+    click_diagnostic_edit(&ctx, &mut app);
     assert!(!app.podxt().live.live_editing);
     let start = app.podxt().pod_buttons["stage-drive"].center();
 
@@ -2795,7 +2831,7 @@ fn close_prompt_logs_locker_and_staged_tone_discard_without_device_io() {
         assert_eq!(app.podxt().live.device_requests, requests);
         recall_fixture(&ctx, &tone, &tone)
     };
-    click_text(&ctx, &mut app, "Edit");
+    click_diagnostic_edit(&ctx, &mut app);
     let requests = app.podxt().live.device_requests;
     let drive = app.podxt().pod_buttons["stage-drive"].center();
     let target = drive - egui::vec2(0.0, 24.0);

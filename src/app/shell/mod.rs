@@ -954,6 +954,9 @@ impl Workbench {
                             self.tool_commands(ui);
                         }
                         self.editor_preferences_button(ui, active_family);
+                        toolbar_enabled_ui(ui, editor_commands_enabled, |ui| {
+                            self.editor_edit_menu(ui, active_family, editor_commands_enabled);
+                        });
                         self.editor_window_menu(ui, active_family);
                         self.editor_help_menu(ui, active_family);
                     });

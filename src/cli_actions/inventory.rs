@@ -131,6 +131,7 @@ gui_inventory! {
         SaveCopy,
         Undo,
         Redo,
+        RevertToOriginal,
         NewOfflineTab,
         OpenOfflineEditor,
         Quit,
@@ -205,7 +206,7 @@ gui_inventory! {
         ChooseLibraryHome,
         ClearOptionalDialogs,
       ];
-      workbench(W::Session) => [EditorWindowMenu, ShowEditorWindow, ShowLibrarian, HideLibrarian,];
+      workbench(W::Session) => [EditorEditMenu, EditorWindowMenu, ShowEditorWindow, ShowLibrarian, HideLibrarian,];
     }
     DeviceCheckIntent {
       workbench(W::DeviceCheck) => [
@@ -288,6 +289,10 @@ gui_inventory! {
         SwapToneSettings,
         UndoFileEdit,
         RedoFileEdit,
+        RevertFileToOriginal,
+        UndoLibraryBrowserEdit,
+        RedoLibraryBrowserEdit,
+        RevertLibraryBrowserToOriginal,
         SaveCopyAndOpen,
         DiscardAndOpen,
         CancelOpen,
@@ -422,6 +427,12 @@ gui_inventory! {
         ApplyStagedEdits,
         ToggleStagedTools,
         UndoLiveEdits,
+        UndoStageEdit,
+        RedoStageEdit,
+        RevertStageToOriginal,
+        UndoLockerEdit,
+        RedoLockerEdit,
+        RevertLockerToOriginal,
         CancelLiveUndo,
         DiscardStagedEdits,
         StageDeviceBundle,
@@ -705,6 +716,7 @@ gui_inventory! {
         OpenLibraryTransferMenu,
         Undo,
         Redo,
+        RevertToOriginal,
         CopySlot,
         OpenCurrentPatchMenu,
         CopyCurrentPatch,
