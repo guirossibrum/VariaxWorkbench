@@ -87,6 +87,25 @@ maintainer team pushes to this repository.
 - Restructuring across many files is planned on its issue and merged as a
   whole, never piece by piece.
 
+### Session log (audit) rules
+
+Code that a user or a device can reach must leave a record in the session
+log, so problems on real hardware can be diagnosed afterwards. In short:
+
+- Every user action logs one typed event with its result, at TRACE.
+- Every device operation logs its sends, replies, timeouts, retries, gate
+  refusals and checked release, under one operation ID. Milestones use INFO,
+  safe failures WARN, user-visible failures ERROR.
+- Logging never adds device requests, and never records preset names, file
+  paths, typed text or other user data.
+- New events go into the typed vocabulary and are covered by a test.
+
+The levels, the full list of what must be logged, and the rules are in
+[Session log (audit) rules](CODE_GUIDELINES.md#session-log-audit-rules).
+**These rules apply until release 1.0 and will change for V1**: public V1
+packages record only ERROR and CRITICAL by default, and the audit rules will
+be revised then.
+
 ### Changes that need the project owner's decision first
 
 - Opening or closing a gate or switch constant.

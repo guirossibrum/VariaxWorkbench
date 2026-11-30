@@ -73,7 +73,9 @@ Decided and in progress:
    connection states and timed checks go to the JSONL session log with stable
    names, so a run on real hardware can be diagnosed afterwards from the log
    alone. Keep private data out of the log, and add new events to
-   [the session log reference](docs/session-log.md).
+   [the session log reference](docs/session-log.md). The levels and what
+   must be logged are in [Session log (audit) rules](#session-log-audit-rules);
+   they change for V1.
 8. **All math goes through the math boundary.** Coefficient code calls
    `engine_*` functions only. The build picks the profile; the renderer's code
    is the same in every package. Never rely on the host OS's transcendental
@@ -327,6 +329,60 @@ them and never weakens them.
   `/sys`, and no dependence on the machine's speed. Unit tests sit beside
   their module in `tests.rs`; end-to-end tests go in `tests/`, with fixtures
   in `tests/fixtures`.
+
+## Session log (audit) rules
+
+The session log is the app's audit trail. When someone runs a build on real
+hardware, the log is how a problem is diagnosed afterwards without the
+device, so code that a user or a device can reach must leave a record. The
+format and the full event reference are in [the session log
+reference](docs/session-log.md).
+
+> **These rules apply until release 1.0 and will change for V1.** Before 1.0,
+> development and owner builds record everything from TRACE up. Public V1
+> packages (`VARIAX_LOG_PROFILE=v1`) record only ERROR and CRITICAL by
+> default, and the audit rules will be revised for V1. Check this section
+> again when V1 work starts.
+
+### Levels
+
+| Level | Use it for | Examples |
+| --- | --- | --- |
+| TRACE | Every user action, and routine transport detail | Button, shortcut, menu and dialog decisions; widget value changes; each send and poll |
+| DEBUG | Internal detail useful only while developing | Scan cycles, intermediate state |
+| INFO | Milestones that explain what happened in a run | Identity sent, library sweep and preset return, successful checked release, retry scheduled, Rig Check consent and Run |
+| WARN | Something went wrong but the app recovered or stopped safely | A connection release took too long (`release_hung`), a Device check step stopped |
+| ERROR | A failure the user sees or data that may be lost | Save failed, log queue overflow (`queue_overflow`) or size limit (`size_limit`) |
+| CRITICAL | The app cannot continue safely | Reserved; use only with a maintainer's agreement |
+
+### What must be logged
+
+| Code | Record | Category |
+| --- | --- | --- |
+| Every user action: button, shortcut, menu item, dialog decision, widget value change | One typed event through the typed action helpers, with a disposition: `accepted`, `queued`, `coalesced`, `blocked`, `cancelled`, `applied`, `failed` or `no_op` | `ui` |
+| Every device operation entry point (read, live edit, store, sync, backup, identity, presence check) | An operation ID for the whole action, with a child operation for each step | `connection`, `transport` |
+| Every device message | Each send, matched reply, rejected or incomplete reply, timeout and retry, with request and reply kinds, route and sequence | `transport` |
+| Every gate or switch refusal | Recorded before anything is written to the device | `transport` |
+| Every checked release of a device connection | Success, failure or hang | `connection` |
+| Connection and presence changes | Detected, verified, unverified, lost, reconnected, sync order | `connection`, `timed_check` |
+| File open, save, export and picker outcomes | The decision and the result, with failure at WARN or ERROR | `ui`, `operation_finished` |
+
+### Rules
+
+- **Log through the typed vocabulary.** Add new events to the typed action
+  and control enums and to [the session log reference](docs/session-log.md),
+  never as free text. The GUI source guard flags raw widget calls that skip
+  it.
+- **One operation per user action.** A user action and every device step it
+  causes share one operation ID, so a run can be followed from the click to
+  the last byte.
+- **Logging never changes behaviour.** It adds no device requests, no
+  retries and no waits.
+- **Keep private data out.** No preset, tone or bank names, file paths, typed
+  text, serial numbers or other user data. Log bounded values (indices,
+  counts, old and new control values) instead.
+- **Test it.** Every new action or device path has a test that checks its log
+  records, including the WARN filter for failures.
 
 ## Checks before every pull request
 
