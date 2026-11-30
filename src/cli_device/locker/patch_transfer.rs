@@ -504,7 +504,7 @@ mod tests {
     use crate::{pod_preset::PodTone, session_log::Endpoint};
 
     #[test]
-    fn locker_connected_audition_requires_confirmation_and_stops_at_the_send_switch() {
+    fn locker_connected_audition_requires_confirmation_and_a_valid_source() {
         let trace = Operation::begin(Endpoint::Podxt);
         let mut locker = Locker::default();
         let args = |words: &[&str]| {
@@ -518,7 +518,7 @@ mod tests {
             &args(&["missing.l6t", "--yes", "--confirm"]),
             &trace,
         );
-        assert!(matches!(blocked, Err(error) if error == podxt_edit_buffer::SEND_LOCK_REASON));
+        assert!(blocked.is_err());
         assert!(
             locker
                 .audition_locker_tone(true, &args(&["missing.l6c", "1:1", "--yes"]), &trace)
@@ -529,7 +529,7 @@ mod tests {
     }
 
     #[test]
-    fn cli_setup_apply_checks_consent_type_and_shared_switch_before_touching_the_tone() {
+    fn cli_setup_apply_checks_consent_and_setup_type_before_loading_the_tone() {
         let mut locker = Locker::default();
         let trace = Operation::begin(Endpoint::Podxt);
         let mut run = |words: &[&str]| {
@@ -537,7 +537,7 @@ mod tests {
             locker
                 .command(
                     &args,
-                    || panic!("locked route must not load the tone"),
+                    || panic!("invalid request must not load the tone"),
                     &trace,
                 )
                 .err()
@@ -546,18 +546,6 @@ mod tests {
         assert!(run(&["apply-setup", "amp:1"]).contains("--yes"));
         assert!(
             run(&["apply-setup", "1A", "--yes", "--confirm"]).contains("Amp Setup or FX Setup")
-        );
-        assert!(run(&["apply-setup", "amp:1", "--yes", "--confirm"]).contains("#395"));
-        assert!(
-            run(&[
-                "apply-setup",
-                "fx:1",
-                "--yes",
-                "--confirm",
-                "--packs",
-                "0x0f"
-            ])
-            .contains("#395")
         );
         assert!(!locker.dirty());
     }
@@ -582,7 +570,7 @@ mod tests {
         };
         assert!(run(&["send-current-patch", "32D"]).is_err());
         assert!(run(&["save-fx-setup", "--cancel"]).is_ok());
-        assert!(run(&["get-current-patch", "32D", "--yes", "--confirm"]).is_err());
+        assert!(run(&["get-current-patch", "32D", "--yes"]).is_err());
         assert!(run(&["save-amp-setup", "--confirm", "--write"]).is_err());
         assert!(run(&["send-current-patch", "32D", "--confirm"]).is_ok());
         assert!(run(&["save-fx-setup", "fx:64", "New setup", "--confirm"]).is_ok());

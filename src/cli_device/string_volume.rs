@@ -216,7 +216,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn string_volume_requires_both_flags_and_honors_the_closed_gui_switch() {
+    fn string_volume_requires_both_flags_before_route_dispatch() {
         let trace = Operation::begin(Endpoint::Variax);
         let folder = tempfile::tempdir().unwrap();
         let base = ["preview", "0", "0.2", "0.4", "0.6", "0.8", "1"];
@@ -226,7 +226,7 @@ mod tests {
             (&["--confirm"][..], CONSENT),
             (
                 &["--yes", "--confirm"][..],
-                crate::string_volume::EDIT_UNAVAILABLE,
+                "This build cannot open a USB link for String Volume Setup.",
             ),
         ] {
             let args: Vec<_> = base

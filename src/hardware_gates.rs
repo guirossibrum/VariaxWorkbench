@@ -82,11 +82,12 @@ impl line6_devices::gate::GatePolicy for VariaxPresetSelectPolicy {
             && !is_locked(Gate::EditBufferWrite)
     }
 }
-/// Checked CLI recall (#358) has its own first owner run.
+/// Checked CLI recall still requires native slot evidence and extra reads
+/// outside the original preset selection (#358, #389).
 pub const VARIAX_CHECKED_RECALL_LOCKED: bool = true;
 
-/// Linked recall through the app awaits its first owner run. The approval
-/// for the worktree probe does not release this app path.
+/// The bounded linked-recall probe adds guitar readback and a checked return
+/// beyond the original channel-selection flow (#358, #389).
 pub const VARIAX_LINKED_RECALL_LOCKED: bool = true;
 
 /// Open for the Device check tone try only. The try changes a few PODxt Live
@@ -153,14 +154,13 @@ pub fn podxt_recall_allows(operation: line6_devices::gate::Operation) -> bool {
     }
 }
 
-// #222 implements this path offline. The owner's separate store decision
-// is required before either Workbench frontend can open the rig.
-pub const STORE_OWNER_APPROVED: bool = false;
+// #450 opens the #222 single-tone store with its verified backup.
+pub const STORE_OWNER_APPROVED: bool = true;
 pub const PODXT_STORE_APPROVAL_REQUIRED: &str =
-    "PODxt store is not approved. Backup verification is available offline.";
+    "This PODxt store path is disabled in this build. Backup verification is available offline.";
 
-// The Live panel shares this replacement-store approval with Tone Locker Sync.
-pub const PODXT_REPLACEMENT_STORE_OWNER_APPROVED: bool = false;
+// #450 opens current-tone store and the original Tone Locker write block.
+pub const PODXT_REPLACEMENT_STORE_OWNER_APPROVED: bool = true;
 
 pub const fn podxt_replacement_store_approved() -> bool {
     STORE_OWNER_APPROVED && PODXT_REPLACEMENT_STORE_OWNER_APPROVED

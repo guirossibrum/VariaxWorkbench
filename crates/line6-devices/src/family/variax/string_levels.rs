@@ -20,8 +20,10 @@ use std::{
 mod editor;
 pub use editor::{APPROVED_STRING_LEVEL_PIEZO, EditorDialog, with_editor_dialog};
 
-pub const APPROVED_STRING_LEVEL_READ: bool = false;
-pub const APPROVED_STRING_LEVEL_EDIT: bool = false;
+// #450 opens reads and temporary RAM edits for String Volume Setup.
+pub const APPROVED_STRING_LEVEL_READ: bool = true;
+pub const APPROVED_STRING_LEVEL_EDIT: bool = true;
+// The preset-library backup excludes these saved global levels.
 pub const APPROVED_STRING_LEVEL_STORE: bool = false;
 
 const READ: Operation = Operation::VariaxRead;
@@ -237,7 +239,7 @@ fn read_on<L: Link>(session: &mut Session<L>) -> Result<Levels, String> {
 /// Read the six global RAM words, after verifying guitar identity on the caller's locked link.
 pub fn read_ram<L: Link>(session: &mut Session<L>) -> Result<Levels, String> {
     if !APPROVED_STRING_LEVEL_READ {
-        return Err("Variax string-level reads have no owner approval.".into());
+        return Err("Variax string-level reads are disabled in this build.".into());
     }
     read_on(session)
 }
@@ -330,7 +332,7 @@ impl<L: Link> Edit<'_, '_, L> {
     /// The caller is responsible for a separately approved persistence check.
     pub fn request_store(&mut self) -> Result<StoreRequestSent, String> {
         if !APPROVED_STRING_LEVEL_STORE {
-            return Err("Variax string-level storage has no owner approval.".into());
+            return Err("Variax string-level storage requires a verified backup and recovery procedure for saved levels.".into());
         }
         self.request_store_on()
     }
@@ -381,7 +383,7 @@ pub fn with_temporary_edit<L: Link, T>(
     run: impl FnOnce(&mut Edit<'_, '_, L>) -> Result<T, String>,
 ) -> Result<T, String> {
     if !APPROVED_STRING_LEVEL_READ || !APPROVED_STRING_LEVEL_EDIT {
-        return Err("Variax string-level editing requires separate read and edit approval.".into());
+        return Err("Variax string-level editing requires enabled read and edit paths.".into());
     }
     edit_on(session, backup_root, backup_name, run)
 }

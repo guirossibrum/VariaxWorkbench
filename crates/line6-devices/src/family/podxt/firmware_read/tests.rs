@@ -22,7 +22,7 @@ fn closed_approval_refuses_before_identity() {
     assert!(
         read(&mut session, || false, |_, _| panic!("unexpected reply"))
             .unwrap_err()
-            .contains("no owner approval")
+            .contains("disabled in this build")
     );
     assert!(session.sent.is_empty());
     session.link.assert_finished();

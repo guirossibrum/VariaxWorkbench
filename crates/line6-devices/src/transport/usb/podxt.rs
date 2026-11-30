@@ -4,8 +4,8 @@ use super::InterfaceSpec;
 use crate::session::Path;
 use std::time::Duration;
 
-/// The first direct USB identity run needs separate owner approval.
-pub const PODXT_DIRECT_USB_APPROVED: bool = false;
+/// #450 opens the locked-attachment direct USB route for Linux (#274).
+pub const PODXT_DIRECT_USB_APPROVED: bool = true;
 pub(super) const SPEC: InterfaceSpec = InterfaceSpec {
     vendor: 0x0e41,
     product: 0x4650,
@@ -27,13 +27,13 @@ pub(super) fn check_open(spec: InterfaceSpec, locked: bool) -> Result<(), String
         return Ok(());
     }
     if !cfg!(target_os = "macos") && !PODXT_DIRECT_USB_APPROVED {
-        return Err("Direct PODxt USB MIDI is closed pending the owner's identity test.".into());
+        return Err("Direct PODxt USB MIDI is disabled in this build.".into());
     }
     if cfg!(test) {
         return Err("Test builds do not open a USB device.".into());
     }
     if !cfg!(any(target_os = "linux", target_os = "macos")) {
-        return Err("Direct PODxt USB MIDI is only available for the Linux identity test.".into());
+        return Err("Direct PODxt USB MIDI is only available on Linux and macOS.".into());
     }
     if !locked {
         return Err(

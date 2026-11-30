@@ -390,7 +390,7 @@ fn mixed_and_bank_only_cli_writes_refuse_before_inventory() {
 }
 
 #[test]
-fn switches_consent_and_missing_backup_refuse_before_discovery() {
+fn consent_and_missing_backup_refuse_before_discovery() {
     let tmp = tempfile::tempdir().unwrap();
     let fake = Fake::default();
     for command in [W::DeviceVariaxWrite, W::DeviceVariaxSync] {
@@ -402,12 +402,16 @@ fn switches_consent_and_missing_backup_refuse_before_discovery() {
         let report = run(
             &request,
             &trace(),
-            || panic!("switch refused before inventory"),
+            || panic!("missing backup refused before inventory"),
             &fake,
             None,
         );
-        assert_eq!(report.error.as_deref(), request.action.refusal());
-        assert!(report.error.unwrap().contains("first owner test"));
+        assert!(
+            report
+                .error
+                .unwrap()
+                .contains("require a verified library backup")
+        );
 
         let error = Prepared::new(&request, Some(tmp.path()), || false)
             .err()

@@ -9,8 +9,9 @@ use line6_devices::family::variax::Preset;
 ))]
 pub(crate) const BACKUP_REQUIRED: &str = "Variax writes require a verified library backup.";
 
-const WRITE_TO_DEVICE_LOCKED: bool = true;
-const SYNC_TO_DEVICE_LOCKED: bool = true;
+// #450 opens both ACK-only preset stores with the existing G5 backup check.
+const WRITE_TO_DEVICE_LOCKED: bool = false;
+const SYNC_TO_DEVICE_LOCKED: bool = false;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -30,8 +31,7 @@ impl Action {
     }
 
     pub fn refusal(self) -> Option<&'static str> {
-        (!self.permitted())
-            .then_some("This Variax store path is closed pending its first owner test.")
+        (!self.permitted()).then_some("This Variax store path is disabled in this build.")
     }
 
     pub fn permitted(self) -> bool {

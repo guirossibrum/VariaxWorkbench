@@ -69,13 +69,16 @@ fn admitted(
     let gates: &[Gate] = match action {
         Action::RecallVariax(_) => {
             if VARIAX_CHECKED_RECALL_LOCKED {
-                return Err("Checked Variax recall awaits its first owner test.".into());
+                return Err("Checked Variax recall requires native slot evidence and a separate diagnostic sequence.".into());
             }
             &[Gate::DeviceCheckCurrentSettingsRead, Gate::EditBufferWrite]
         }
         Action::RecallLinked(_) => {
             if VARIAX_LINKED_RECALL_LOCKED {
-                return Err("Linked Variax recall is closed pending its first owner test.".into());
+                return Err(
+                    "Checked linked recall uses a separate diagnostic sequence and is disabled."
+                        .into(),
+                );
             }
             &[]
         }

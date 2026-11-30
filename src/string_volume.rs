@@ -13,8 +13,9 @@ use std::{
 };
 
 pub const EDIT_UNAVAILABLE: &str =
-    "Requires an idle, verified guitar and approval for string-level reads and temporary edits.";
-pub const STORE_UNAVAILABLE: &str = "Storage needs separate owner approval.";
+    "Requires an idle, verified guitar and enabled string-level reads and temporary edits.";
+pub const STORE_UNAVAILABLE: &str =
+    "Storing global levels requires a verified backup and recovery procedure for saved levels.";
 
 const EDIT_GATES: [Gate; 5] = [
     Gate::OsDiscovery,
@@ -57,8 +58,8 @@ impl GatePolicy for StringVolumePolicy {
     }
 }
 
-// The device crate's approvals also block its public API in tests. The dialog
-// loop can use a fake edit session without exposing any approval override.
+// The dialog loop exercises the evidence workflow through a fake edit session
+// without exposing an override for the store switch.
 pub trait EditSession {
     fn original(&self) -> Levels;
     fn backup_folder(&self) -> &Path;

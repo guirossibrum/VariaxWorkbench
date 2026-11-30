@@ -3,9 +3,10 @@ use crate::family::variax::transport::VARIAX_VIA_PODXT_LIVE;
 use crate::midi::Assembler;
 
 #[test]
-fn the_closed_gate_precedes_the_device_list_for_interface_zero() {
+#[cfg(target_os = "linux")]
+fn admitted_direct_route_still_cannot_open_usb_in_tests() {
     let error = super::super::UsbInterfaceLink::open(SPEC).err().unwrap();
-    assert!(error.contains("closed"), "{error}");
+    assert!(error.contains("Test builds do not open"), "{error}");
     assert!(check_open(SPEC, true).is_err());
     assert!(check_open(VARIAX_VIA_PODXT_LIVE, true).is_ok());
 }

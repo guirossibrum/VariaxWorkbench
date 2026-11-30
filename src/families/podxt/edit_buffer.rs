@@ -11,9 +11,9 @@ use line6_devices::{
     session::{Link, Session},
 };
 
-// First use belongs to the owner's #393 rig test.
-const EDIT_BUFFER_SEND_APPROVED: bool = false;
-pub const SEND_LOCK_REASON: &str = "PODxt edit-buffer sends await the #393 owner rig test.";
+// #450 opens the original #393 working-buffer transfers.
+const EDIT_BUFFER_SEND_APPROVED: bool = true;
+pub const SEND_LOCK_REASON: &str = "PODxt edit-buffer sends are disabled in this build.";
 
 #[derive(Clone, Copy)]
 pub enum Command {

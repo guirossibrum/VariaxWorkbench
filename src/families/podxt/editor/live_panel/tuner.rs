@@ -3,7 +3,8 @@ use variax_workbench::ui::tuner_popup::{
     TunerAction, TunerNote, TunerPopup, TunerReading as DisplayReading, TunerState,
 };
 
-// A physical on notice can start the same CC 69 write path as the toolbar.
+// The auto-open worker would take over a pedal-started tuner session.
+// #314 keeps pedal-started sessions independent of the toolbar session.
 const DEVICE_TUNER_AUTO_OPEN_LOCKED: bool = true;
 
 pub(super) const SHORTCUT: egui::KeyboardShortcut =

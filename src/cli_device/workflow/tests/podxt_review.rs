@@ -55,7 +55,7 @@ fn two_units() -> Vec<Bridge> {
 }
 
 #[test]
-fn current_store_review_shows_the_playing_tone_and_the_gui_refusal() {
+fn current_store_review_shows_the_playing_tone_without_a_store() {
     let fake = fake(snapshot(tone(b"Playing", 10)));
     let report = invoke(W::DeviceReviewCurrentStore, REVIEW, &fake, fixture);
     assert!(report.error.is_none(), "{report:?}");
@@ -63,13 +63,12 @@ fn current_store_review_shows_the_playing_tone_and_the_gui_refusal() {
     assert_eq!(row.state, State::Verified);
     let detail = row.detail.as_deref().unwrap();
     assert!(detail.contains("17B") && detail.contains("Playing"));
-    assert!(detail.contains(crate::hardware_gates::PODXT_STORE_APPROVAL_REQUIRED));
     assert!(row.stored_slot.is_none());
     assert_eq!(fake.closed.get(), 1);
 }
 
 #[test]
-fn store_refuses_before_discovery_and_reviews_require_both_confirmations() {
+fn store_and_reviews_require_both_confirmations() {
     let fake = Fake::default();
     for (command, positionals) in [
         (W::DeviceReviewCurrentStore, &["podxt"][..]),
@@ -84,16 +83,6 @@ fn store_refuses_before_discovery_and_reviews_require_both_confirmations() {
             assert_eq!(report.error.as_deref(), Some(PODXT_REVIEW_CONSENT));
         }
     }
-    let report = invoke(
-        W::DeviceStoreCurrent,
-        &["podxt", "17B", "missing", "--yes", "--confirm"],
-        &fake,
-        || panic!("discovery with replacement store closed"),
-    );
-    assert_eq!(
-        report.error.as_deref(),
-        Some(crate::hardware_gates::PODXT_STORE_APPROVAL_REQUIRED)
-    );
     assert!(fake.opened.borrow().is_empty());
 }
 
@@ -222,21 +211,12 @@ fn admitted_store(fake: &Fake, slot: &str) -> Report {
         ],
     )
     .unwrap();
-    let Action::PodxtReview(action) = &request.action else {
-        unreachable!()
-    };
-    // The public route always consults the closed switch. Exercise the store
-    // body with scripted transport only, like the original-slot tests.
-    crate::hardware_gates::run_podxt_store(|| {
-        super::super::podxt_review::run_admitted(
-            &request,
-            action,
-            &Trace::begin(Endpoint::Podxt),
-            || Ok(fixture()),
-            fake,
-        )
-    })
-    .unwrap()
+    super::super::run(
+        &request,
+        &Trace::begin(Endpoint::Podxt),
+        || Ok(fixture()),
+        fake,
+    )
 }
 
 #[test]

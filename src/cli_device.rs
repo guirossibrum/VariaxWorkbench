@@ -895,7 +895,7 @@ pub fn print_variax_recall_help(command: WorkbenchCommand) -> Result<(), Command
     } else {
         outputln!("Select the variax:… unit and a PODxt Live channel such as 1B.")?;
         outputln!(
-            "The linked path is closed pending owner acceptance. Confirmation includes a checked return if selection fails."
+            "Checked linked recall is disabled. Its diagnostic sequence includes a checked return if selection fails."
         )?;
     }
     Ok(())
@@ -1223,7 +1223,7 @@ fn admission_error(detail: String) -> CommandError {
         || matches!(
             detail.as_str(),
             "Stored Variax recall is closed by the editor Live switch."
-                | "Linked Variax recall is closed pending its first owner test."
+                | "Checked linked recall uses a separate diagnostic sequence and is disabled."
                 | "Several units match. Run 'device list' and specify --unit ID."
                 | "No matching device unit. Run 'device list' to see available IDs."
                 | "Device Check does not offer that backup on this platform."

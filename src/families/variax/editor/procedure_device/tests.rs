@@ -659,7 +659,7 @@ impl Wire {
 }
 
 #[test]
-fn mac_library_route_reads_saved_metadata_and_refuses_both_closed_stores() {
+fn mac_library_route_reads_saved_metadata_and_refuses_stores_without_backup() {
     use super::super::{
         device_sync::{Action, execute},
         refresh::tests::{verified_rig_with_registry_id, verified_tab_for},
@@ -718,8 +718,12 @@ fn mac_library_route_reads_saved_metadata_and_refuses_both_closed_stores() {
         };
         for action in [Action::WriteSelected, Action::Sync] {
             let (report, notices) = run(action);
-            assert_eq!(report.error.as_deref(), action.refusal());
-            assert!(report.error.is_some());
+            assert!(
+                report
+                    .error
+                    .as_deref()
+                    .is_some_and(|error| error.contains("local app data directory"))
+            );
             assert!(report.verified.is_empty() && notices.is_empty());
         }
         for _ in 0..2 {
