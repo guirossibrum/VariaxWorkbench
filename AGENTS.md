@@ -61,6 +61,8 @@ run. Publication follows the existing release rules.
 
 ## Hardware boundary — user requirement
 
+PODxt Live and Variax 600 are irreplaceable.
+
 Under the 2026-11-30 decision (#449), community members with supported
 hardware can run the test cards and report results under the [existing disclaimer](README.md#safety). Record what
 was tested and identify any paths still untested on hardware.
@@ -74,6 +76,11 @@ device path names its gate and goes through `run_if_unlocked`. Per-path
 switches control build availability. A gate can be closed again by setting
 its constant to `true`. There is no environment,
 command-line, GUI or test override.
+
+Only the owner changes gate or per-path switch constants. General permission
+to work on this project does not grant gate permission. The owner does not
+authorize anything by signing a GitHub issue. If an older gate note omits a
+requested device option, ask the owner before dropping it.
 
 Stored writes, including Variax Write to device, Sync, Store and bank writes,
 require a verified backup (G5), the coefficient-parity decision recorded in
