@@ -1,6 +1,7 @@
 //! PODxt editor sessions and their native link boundaries.
 
 use super::{PENDING_REPLY, ReadCommand, ReadUpdate, podxt, requires_library};
+use line6_devices::session::RouteCaps;
 pub(super) use line6_devices::{
     gate::{GatePolicy, Operation},
     session::{Link, Quiet, Session as MidiSession},
@@ -10,15 +11,32 @@ use variax_workbench::hardware_gates::{self, Gate};
 
 #[cfg(any(test, target_os = "linux"))]
 mod linux;
-#[cfg(all(not(test), target_os = "linux"))]
-pub(super) use linux::open_platform;
 #[cfg(any(test, target_os = "linux"))]
 pub(super) use linux::{checked_release, run_owned_linux_link, with_owned_linux_link};
+#[cfg(all(not(test), target_os = "linux"))]
+pub(super) use linux::{open_platform, with_platform_link, with_verified_platform_link};
+
+#[cfg(all(not(test), target_os = "macos"))]
+mod macos;
+#[cfg(all(not(test), target_os = "macos"))]
+pub(super) use macos::{
+    with_verified_platform_link, with_verified_platform_link as with_platform_link,
+};
 
 #[cfg(not(test))]
 mod native;
 #[cfg(not(test))]
-pub(super) use native::{platform_read, with_platform_link, with_verified_platform_link};
+pub(super) use native::platform_read;
+
+#[cfg(not(test))]
+fn verified_usb_location(
+    device: &crate::editor::detection::DeviceKey,
+) -> Result<(&str, u8), &'static str> {
+    device
+        .attachment
+        .usb_location()
+        .ok_or("The verified PODxt Live USB attachment is no longer available.")
+}
 
 pub(super) type RunOnLink<'a, T> = Box<dyn FnOnce(&mut dyn Link) -> Result<T, String> + 'a>;
 
@@ -68,13 +86,34 @@ pub(super) fn with_session<'a, G, T, R>(
     })
 }
 
+#[cfg(test)]
 pub(super) fn transaction<'a, G>(
     command: ReadCommand,
     stop: &'a AtomicBool,
     reply_pending: &'a AtomicBool,
     lock: impl FnOnce() -> Result<G, String>,
     with_link: impl FnOnce(&G, RunOnLink<'a, ()>) -> Result<(), String>,
-    publish: impl FnMut(ReadUpdate) + 'a,
+    mut publish: impl FnMut(ReadUpdate) + 'a,
+    log: Option<variax_workbench::session_log::Operation>,
+) -> Result<(), String> {
+    transaction_on_route(
+        command,
+        stop,
+        reply_pending,
+        lock,
+        with_link,
+        move |update, _| publish(update),
+        log,
+    )
+}
+
+fn transaction_on_route<'a, G>(
+    command: ReadCommand,
+    stop: &'a AtomicBool,
+    reply_pending: &'a AtomicBool,
+    lock: impl FnOnce() -> Result<G, String>,
+    with_link: impl FnOnce(&G, RunOnLink<'a, ()>) -> Result<(), String>,
+    mut publish: impl FnMut(ReadUpdate, RouteCaps) + 'a,
     log: Option<variax_workbench::session_log::Operation>,
 ) -> Result<(), String> {
     let operation = || {
@@ -87,13 +126,14 @@ pub(super) fn transaction<'a, G>(
             variax_workbench::device_stream::PodxtEditorReadPolicy(command),
             log,
             move |session| {
+                let caps = session.link.route_caps();
                 track_reply(reply_pending, |outstanding| {
                     podxt::read_live_tracking_reply(
                         session,
                         command,
                         cancelled,
                         outstanding,
-                        publish,
+                        |update| publish(update, caps),
                     )
                 })
             },
@@ -106,6 +146,41 @@ pub(super) fn transaction<'a, G>(
     } else {
         operation()
     }
+}
+
+pub(super) fn read_with_publication<G>(
+    command: ReadCommand,
+    (stop, reply_pending): (&AtomicBool, &AtomicBool),
+    lock: impl FnOnce() -> Result<G, String>,
+    with_link: impl FnOnce(&G, RunOnLink<'_, ()>) -> Result<(), String>,
+    operation: &super::TraceOperation,
+    mut publish: impl FnMut(ReadUpdate),
+) -> Result<(), String> {
+    // Sweeps already commit atomically, while Follow and the tuner stream.
+    let single_diagnostic = matches!(
+        command,
+        ReadCommand::Current | ReadCommand::Packs | ReadCommand::Globals
+    );
+    let mut captured = Vec::new();
+    operation.observe_device(|| {
+        transaction_on_route(
+            command,
+            stop,
+            reply_pending,
+            lock,
+            with_link,
+            |update, caps| {
+                if single_diagnostic && caps.podxt_read_visible_after_close {
+                    captured.push(update);
+                } else {
+                    publish(update);
+                }
+            },
+            Some(operation.clone()),
+        )
+    })?;
+    captured.into_iter().for_each(publish);
+    Ok(())
 }
 
 pub(super) fn track_reply<T>(

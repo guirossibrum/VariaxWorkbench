@@ -818,3 +818,138 @@ fn scoped_current_reads_pin_the_linux_and_macos_wire_and_release() {
         );
     }
 }
+
+#[test]
+fn scoped_diagnostics_preserve_route_publication_and_close_failure_order() {
+    use line6_devices::family::podxt::Global;
+    use variax_workbench::session_log::Endpoint;
+
+    #[derive(Debug, Eq, PartialEq)]
+    enum Event {
+        Lock,
+        Open,
+        Publish,
+        Close,
+    }
+
+    let wanted = tone(b"Scoped diagnostic");
+    let scripts = [
+        (
+            ReadCommand::Current,
+            vec![(PodxtRequest::EditBuffer, vec![(10, wanted.raw.clone())])],
+        ),
+        (
+            ReadCommand::Packs,
+            vec![(
+                PodxtRequest::InstalledPacks,
+                vec![(10, vec![0xf0, 0, 1, 0x0c, 3, 0x0e, 0, 4, 0xf7])],
+            )],
+        ),
+        (
+            ReadCommand::Globals,
+            Global::STATUS
+                .map(|field| {
+                    (
+                        PodxtRequest::QueryGlobal(field),
+                        vec![(
+                            10,
+                            vec![0xf0, 0, 1, 0x0c, 3, 0x57, field.id(), 0, 0, 0, 4, 0xf7],
+                        )],
+                    )
+                })
+                .to_vec(),
+        ),
+    ];
+    for (command, requests) in scripts {
+        for (route, defer_diagnostics) in [
+            (RouteClass::LinuxPodxtRawMidi, true),
+            (RouteClass::MacUsbInterrupt, false),
+        ] {
+            for release_fails in [false, true] {
+                let events = RefCell::new(Vec::new());
+                let log = variax_workbench::session_log::Operation::begin(Endpoint::Podxt);
+                let held = Cell::new(false);
+                let writes = Cell::new(0);
+                let stop = AtomicBool::new(false);
+                let pending = AtomicBool::new(false);
+                let result = read_with_publication(
+                    command,
+                    (&stop, &pending),
+                    || {
+                        events.borrow_mut().push(Event::Lock);
+                        assert!(!held.replace(true));
+                        Ok(FakeLock(&held))
+                    },
+                    |_, run| {
+                        events.borrow_mut().push(Event::Open);
+                        let mut link = TimedLink {
+                            route,
+                            held: &held,
+                            writes: &writes,
+                            script: [identity_reply()]
+                                .into_iter()
+                                .chain(requests.clone())
+                                .collect(),
+                            queue: vec![],
+                            now: Duration::ZERO,
+                            stop: &stop,
+                            stop_at: Duration::MAX,
+                        };
+                        let finish = |link: TimedLink<'_>| {
+                            assert!(held.get());
+                            events.borrow_mut().push(Event::Close);
+                            drop(link);
+                            if release_fails {
+                                Err("fixture close failure")
+                            } else {
+                                Ok(())
+                            }
+                        };
+                        if route == RouteClass::LinuxPodxtRawMidi {
+                            with_owned_linux_link(link, &pending, run, finish)
+                        } else {
+                            let result = run(&mut link);
+                            finish(link)
+                                .map_err(|error| format!("Device release failed: {error}"))?;
+                            result
+                        }
+                    },
+                    &log,
+                    |update| {
+                        use ReadCommand::*;
+                        assert_eq!(held.get(), !defer_diagnostics);
+                        match (command, update) {
+                            (Current, ReadUpdate::Current(tone)) => assert_eq!(tone, wanted),
+                            (Packs, ReadUpdate::Packs(mask)) => assert_eq!(mask.0, 4),
+                            (Globals, ReadUpdate::Globals(values)) => {
+                                assert_eq!(values, Global::STATUS.map(|field| (field, Some(4))));
+                            }
+                            _ => panic!("unexpected diagnostic update for {command:?}"),
+                        }
+                        events.borrow_mut().push(Event::Publish);
+                    },
+                );
+                assert_eq!(writes.get(), requests.len() + 1);
+                assert!(!held.get());
+                assert_eq!(
+                    pending.load(Ordering::Acquire),
+                    defer_diagnostics && release_fails
+                );
+                let expected = match (defer_diagnostics, release_fails) {
+                    (true, true) => &[Event::Lock, Event::Open, Event::Close][..],
+                    (true, false) => &[Event::Lock, Event::Open, Event::Close, Event::Publish],
+                    (false, _) => &[Event::Lock, Event::Open, Event::Publish, Event::Close],
+                };
+                assert_eq!(events.into_inner(), expected);
+                if release_fails {
+                    assert_eq!(
+                        result,
+                        Err("Device release failed: fixture close failure".into())
+                    );
+                } else {
+                    result.unwrap();
+                }
+            }
+        }
+    }
+}

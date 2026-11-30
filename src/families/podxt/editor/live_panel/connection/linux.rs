@@ -38,6 +38,40 @@ pub(in super::super) fn open_platform(
     )
 }
 
+#[cfg(not(test))]
+pub(in super::super) fn with_platform_link<T>(
+    device: &detection::DeviceKey,
+    _rig: &line6_devices::device_lock::DeviceLock,
+    reply_pending: &AtomicBool,
+    _release_log: Option<&TraceOperation>,
+    run: RunOnLink<'_, T>,
+) -> Result<T, String> {
+    with_owned_linux_link(
+        open_platform(device)?,
+        reply_pending,
+        run,
+        line6_devices::transport::rawmidi::RawMidiLink::finish,
+    )
+}
+
+#[cfg(not(test))]
+pub(in super::super) fn with_verified_platform_link<T>(
+    device: &detection::DeviceKey,
+    rig: &line6_devices::device_lock::DeviceLock,
+    reply_pending: &AtomicBool,
+    release_log: Option<&TraceOperation>,
+    run: RunOnLink<'_, T>,
+) -> Result<T, String> {
+    use variax_workbench::device_probe::LinuxSysfs;
+
+    let (path, address) = super::verified_usb_location(device)?;
+    let source = LinuxSysfs::new();
+    if source.usb_device_address(path) != Some(address) {
+        return Err("The PODxt Live USB attachment changed.".into());
+    }
+    with_platform_link(device, rig, reply_pending, release_log, run)
+}
+
 pub(in super::super) fn with_owned_linux_link<L: Link, T, E: std::fmt::Display>(
     link: L,
     reply_pending: &AtomicBool,
