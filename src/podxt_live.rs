@@ -1478,58 +1478,47 @@ mod tests {
 
     #[test]
     fn the_try_does_not_touch_the_stomp_and_puts_values_back() {
-        let before = tone(
-            "Run",
-            &[
-                (Control::MID.cc(), 50),
-                (Control::TREBLE.cc(), 40),
-                (Control::EQ_GAIN1.cc(), 60),
-                (Control::MOD_ENABLE.cc(), 0),
-                (Control::DELAY_ENABLE.cc(), 127),
-                (Control::REVERB_ENABLE.cc(), 0),
-                (Control::MOD_PREPOST.cc(), 0),
-                (Control::STOMP.cc(), 127),
-            ],
-        );
-        let mut after = before.clone();
-        let targets = device_check_targets();
-        assert!(
-            targets
-                .iter()
-                .all(|target| target.control().cc() != Control::STOMP.cc())
-        );
+        let originals = [
+            (50, 0),
+            (28, 127),
+            (36, 0),
+            (16, 40),
+            (15, 50),
+            (114, 60),
+            (57, 0),
+        ];
+        let edits = [
+            (50, 127),
+            (28, 0),
+            (36, 127),
+            (16, 60),
+            (15, 30),
+            (114, 70),
+            (57, 127),
+        ];
+        let stomp = (25, 127);
+        let before = tone("Run", &[originals.as_slice(), &[stomp]].concat());
+        let after = tone("Run", &[edits.as_slice(), &[stomp]].concat());
         let mut requests = vec![
             (podxt::PodxtRequest::Identity.bytes(), identity()),
             (podxt::PodxtRequest::EditBuffer.bytes(), before.clone()),
         ];
-        let parsed = podxt::EditBuffer::parse(before.clone()).unwrap();
-        let mut changes: Vec<_> = targets
-            .iter()
-            .map(|target| {
-                let original = target.control().read(&parsed);
-                (target.control(), target.resolve(original))
-            })
-            .collect();
-        changes.sort_by_key(|(control, value)| control.order(*value));
-        for (control, value) in &changes {
-            for (cc, byte) in control.messages(*value) {
-                requests.push((vec![0xb0, cc, byte], Vec::new()));
-                after[39 + usize::from(cc)] = byte;
-            }
-        }
+        requests.extend(edits.map(|(cc, value)| (vec![0xb0, cc, value], vec![])));
         requests.push((podxt::PodxtRequest::EditBuffer.bytes(), after));
-        for (control, _) in changes.iter().rev() {
-            for (cc, byte) in control.messages(control.read(&parsed)) {
-                requests.push((vec![0xb0, cc, byte], Vec::new()));
-            }
-        }
-        requests.push((podxt::PodxtRequest::EditBuffer.bytes(), before.clone()));
+        requests.extend(
+            originals
+                .into_iter()
+                .rev()
+                .map(|(cc, value)| (vec![0xb0, cc, value], vec![])),
+        );
+        requests.push((podxt::PodxtRequest::EditBuffer.bytes(), before));
+        let expected_writes: Vec<_> = requests.iter().map(|(bytes, _)| bytes.clone()).collect();
         let mut log = Quiet;
         let mut session = Session::new(script(requests), &OpenPolicy, &mut log);
-        let test = live_settings_test(&mut session, &targets).unwrap();
+        let test = live_settings_test(&mut session, &device_check_targets()).unwrap();
         assert!(test.stuck() && test.undone(), "{}", test_summary(&test));
-        assert_eq!(test.restored.unwrap().cc(Control::STOMP.cc()), 127);
-        assert!(session.link.script.is_empty());
+        assert_eq!(test.restored.unwrap().cc(25), 127);
+        assert_eq!(session.link.writes, expected_writes);
     }
 
     #[test]
@@ -1553,25 +1542,55 @@ mod tests {
 
     #[test]
     fn tempo_mic_and_models_use_the_edit_bytes() {
-        assert_eq!(Setting::Tempo.parse("113.5").unwrap(), 1135);
-        assert_eq!(
-            LiveControl::Additional(Setting::Tempo).messages(1135),
-            vec![(89, 8), (90, 111)]
+        let tempo = Setting::Tempo.parse("113.5").unwrap();
+        let mic = Setting::Mic.parse("2").unwrap();
+        let amp = Setting::AmpModel.parse("22").unwrap();
+        assert_eq!(models::AMP_MODELS[22], 0x00020020);
+        let targets = [
+            LiveTarget::Additional(Setting::Mic, mic),
+            LiveTarget::Additional(Setting::Tempo, tempo),
+            LiveTarget::Additional(Setting::AmpModel, amp),
+        ];
+        let before = tone("Run", &[(12, 0), (89, 9), (90, 48), (70, 1), (13, 40)]);
+        let edited = tone("Run", &[(12, 22), (89, 8), (90, 111), (70, 2), (13, 40)]);
+        // Amp loading changed Drive. Tempo's Mod Speed companion is outside
+        // Device Check's repair list, so the fake leaves it changed.
+        let undone = tone("Run", &[(12, 0), (89, 9), (90, 48), (70, 1), (29, 2)]);
+        let repaired = tone(
+            "Run",
+            &[(12, 0), (89, 9), (90, 48), (70, 1), (29, 2), (13, 40)],
         );
-        assert_eq!(Setting::Mic.parse("2").unwrap(), 2);
+        let read = podxt::PodxtRequest::EditBuffer.bytes();
+        let requests = vec![
+            (podxt::PodxtRequest::Identity.bytes(), identity()),
+            (read.clone(), before),
+            (
+                podxt::PodxtRequest::InstalledPacks.bytes(),
+                vec![0xf0, 0, 1, 0x0c, 3, 0x0e, 0, 0x7f, 0xf7],
+            ),
+            (vec![0xb0, 12, 22], vec![]),
+            (vec![0xb0, 89, 8], vec![]),
+            (vec![0xb0, 90, 111], vec![]),
+            (vec![0xb0, 70, 2], vec![]),
+            (read.clone(), edited),
+            (vec![0xb0, 12, 0], vec![]),
+            (vec![0xb0, 89, 9], vec![]),
+            (vec![0xb0, 90, 48], vec![]),
+            (vec![0xb0, 70, 1], vec![]),
+            (read.clone(), undone),
+            (vec![0xb0, 13, 40], vec![]),
+            (read, repaired),
+        ];
+        let expected_writes: Vec<_> = requests.iter().map(|(bytes, _)| bytes.clone()).collect();
+        let mut log = Quiet;
+        let mut session = Session::new(script(requests), &OpenPolicy, &mut log);
+        let test = live_settings_test(&mut session, &targets).unwrap();
+        assert!(test.stuck() && test.undone(), "{}", test_summary(&test));
+        assert_eq!(session.link.writes, expected_writes);
         assert_eq!(
-            LiveControl::Additional(Setting::Mic).messages(2),
-            vec![(70, 2)]
+            LiveControl::Basic(Control::MOD_PREPOST).describe(127),
+            "post"
         );
-        let index = models::AMP_MODELS
-            .iter()
-            .position(|id| *id == 0x00020020)
-            .unwrap() as u16;
-        assert_eq!(
-            LiveControl::Additional(Setting::AmpModel).messages(index),
-            vec![(12, index as u8)]
-        );
-        assert!(LiveControl::Basic(Control::MOD_PREPOST).describe(127) == "post");
     }
 
     #[test]
