@@ -105,6 +105,53 @@ fn startup_incomplete_second_identity_reports_retry_without_starting_sweep() {
 }
 
 #[test]
+fn macos_startup_and_sweep_reproduce_silence_orphan_and_reopen_loop() {
+    use variax::{IdentityExchangeError, identify_if_present_cancellable_classified};
+
+    let first_silence = (IDENTITY.into(), vec![]);
+    let tail = (IDENTITY.into(), vec![vec![0xf7]]);
+    let complete = (IDENTITY.into(), packets(&VARIAX_600_310));
+    let delay = Some(variax::procedures::IDENTITY_RETRY_DELAY);
+
+    let mut quiet = Quiet;
+    let startup = Fake::from_bytes(
+        DevicePath::VariaxViaPodxt,
+        vec![first_silence.clone(), tail.clone()],
+    );
+    let mut session = Session::new(startup, &Policy(None), &mut quiet);
+    let Err(IdentityExchangeError::Other(message)) =
+        identify_if_present_cancellable_classified(&mut session, delay, &|| false)
+    else {
+        panic!("expected a startup framing rejection");
+    };
+    assert_eq!(
+        message,
+        "Unexpected orphan MIDI bytes while waiting for a reply."
+    );
+    session.link.assert_finished();
+
+    // A later check receives a tail on attempt one, then a complete reply.
+    let retry = Fake::from_bytes(DevicePath::VariaxViaPodxt, vec![tail.clone(), complete]);
+    let mut session = Session::new(retry, &Policy(None), &mut quiet);
+    let verified = identify_if_present_cancellable_classified(&mut session, delay, &|| false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(verified.requests, 2);
+    assert_eq!(verified.reply, VARIAX_600_310);
+    session.link.assert_finished();
+
+    // The next claim is for the sweep. Neither request yields complete proof.
+    let (result, writes, _) = refresh(vec![first_silence, tail], vec![], &mut quiet);
+    assert!(matches!(
+        result,
+        Err(RefreshError::PreflightMiss(
+            PreflightMiss::IncompleteSecondReply
+        ))
+    ));
+    assert_eq!(writes, [IDENTITY, IDENTITY]);
+}
+
+#[test]
 fn checked_sweep_keeps_failure_return_and_release_distinct_on_the_same_wire() {
     let mut script = refresh_identity(start(4));
     for program in (0..=4).rev() {
