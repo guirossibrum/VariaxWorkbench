@@ -604,6 +604,45 @@ mod tests {
     const STEP: StepId = StepId(5, 1);
 
     #[test]
+    fn real_save_paths_refuse_without_g5_evidence_before_sending() {
+        use crate::rig_check::{
+            port::PracticePort,
+            record::{Mode, StepRecord},
+        };
+        use std::{cell::RefCell, rc::Rc};
+
+        let rig = Rc::new(RefCell::new(SimRig::new(Faults::default())));
+        let mut port = PracticePort::new(Rc::clone(&rig));
+        let mut person = Script::run_all();
+        let mut data = RunData::default();
+        for (id, save) in [
+            (
+                StepId(5, 1),
+                save_own_bytes as fn(&mut Ctx<'_>) -> Result<(), String>,
+            ),
+            (StepId(5, 3), edit_and_restore),
+            (StepId(5, 4), sync_own_bytes),
+        ] {
+            let mut record = StepRecord::new(id);
+            let mut ctx = Ctx {
+                mode: Mode::Real,
+                port: &mut port,
+                op: &mut person,
+                data: &mut data,
+                rec: &mut record,
+                save_checkpoint: None,
+            };
+            assert_eq!(
+                save(&mut ctx).unwrap_err(),
+                "The raw evidence folder is missing. No store is offered."
+            );
+            assert!(record.messages.is_empty());
+        }
+        assert!(person.saves.is_empty());
+        assert_eq!(rig.borrow().variax.stores, 0);
+    }
+
+    #[test]
     fn the_own_bytes_are_saved_once_and_read_back() {
         let mut person = Script::run_all();
         let (run, _, rig) = run_practice(

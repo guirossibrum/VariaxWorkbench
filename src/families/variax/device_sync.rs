@@ -3,6 +3,9 @@
 use crate::preset::PresetFile;
 use line6_devices::family::variax::Preset;
 
+#[cfg(any(test, all(feature = "usb", target_os = "linux")))]
+pub(crate) const BACKUP_REQUIRED: &str = "Variax writes require a verified library backup.";
+
 const WRITE_TO_DEVICE_LOCKED: bool = true;
 const SYNC_TO_DEVICE_LOCKED: bool = true;
 

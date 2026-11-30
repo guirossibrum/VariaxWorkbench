@@ -2,7 +2,6 @@ use super::*;
 use crate::editor::variax_panel::{
     BODY, LibraryOrigin, WIRING,
     diagnostics::TestCapture,
-    new_files::synthetic_backup,
     procedure_device::EditorDevice,
     refresh::tests::{verified_rig, verified_tab_for},
 };
@@ -14,8 +13,7 @@ use line6_devices::{
 };
 use std::thread;
 use variax_workbench::{
-    bundle::BundleFile, library_preferences::LibraryPreferences,
-    variax_library::CompletedVariaxBackup,
+    bundle::BundleFile, library_preferences::LibraryPreferences, variax_preferences::settings_path,
 };
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -51,9 +49,14 @@ fn default_live_gestures_borrow_the_companion_with_or_without_follow() {
     );
     assert_eq!(Some(runtime.clone()), std::env::var_os("XDG_RUNTIME_DIR"));
     let runtime = std::path::PathBuf::from(runtime);
-    let preferences = runtime.join("editor.conf");
-    let names = std::array::from_fn::<_, 12, _>(|bank| (bank, "Fixture"));
-    let backup = synthetic_backup::make_backup_with_names(&runtime, "fixture", 60, 4, &names);
+    let preferences = runtime.join("editor-preferences.txt");
+    assert!(!settings_path(&preferences).exists());
+    assert!(!runtime.join("variax-live-reference").exists());
+    assert!(
+        LibraryPreferences::new(&preferences)
+            .latest_variax_library()
+            .is_none()
+    );
     let capture = TestCapture::open();
     let _trace = capture.activate();
 
@@ -128,20 +131,6 @@ fn default_live_gestures_borrow_the_companion_with_or_without_follow() {
                 ]
             );
 
-            if follow_at_open {
-                // A local prerequisite failure is reported even while the
-                // command holder and verified attachment are healthy.
-                tone(editor, 0.4);
-                assert_eq!(
-                    editor.error.as_deref(),
-                    Some(variax_workbench::variax_live_buffer::BACKUP_REQUIRED)
-                );
-                assert_eq!(companion.fixture_writes(), setup);
-                LibraryPreferences::new(&preferences)
-                    .remember_backup(&CompletedVariaxBackup::import(&backup).unwrap())
-                    .unwrap();
-            }
-
             for following in [follow_at_open, !follow_at_open] {
                 editor.follow.use_held_fixture(following);
                 assert_eq!(editor.follow.active(), following);
@@ -156,6 +145,7 @@ fn default_live_gestures_borrow_the_companion_with_or_without_follow() {
                     );
                 }
                 tone(editor, 0.5);
+                assert!(editor.error.is_none(), "{:?}", editor.error);
                 let destination = (initial.0, (initial.1 + 1) % 5);
                 let preset = Preset::new(destination.0 as u8, destination.1 as u8).unwrap();
                 let trace = diagnostics::begin();
@@ -167,13 +157,20 @@ fn default_live_gestures_borrow_the_companion_with_or_without_follow() {
                     editor.document.as_ref().unwrap().selection(),
                     Some(destination)
                 );
+                assert!(editor.live_edit.recalled.is_some());
+                change_shift(editor);
+                assert_eq!(
+                    editor.error.as_deref(),
+                    (!admitted_profile)
+                        .then_some(variax_workbench::variax_live_buffer::LIVE_MATH_REQUIRED)
+                );
                 let writes = companion.fixture_writes();
                 let mut assembler = Assembler::default();
                 let events: Vec<_> = writes[start..]
                     .iter()
                     .flat_map(|packet| assembler.feed(packet).unwrap())
                     .collect();
-                let (program, short) = events.split_at(events.len() - 2);
+                let (program, rest) = events.split_at(if admitted_profile { 4 } else { 0 });
                 if admitted_profile {
                     assert!(
                         matches!(program, [
@@ -182,9 +179,8 @@ fn default_live_gestures_borrow_the_companion_with_or_without_follow() {
                             ] if full[6] == 0x43 && shift[6] == 0x3b && transition[6] == 0x3b && tuned[6] == 0x43),
                         "expected full model, shift difference and tuning transition"
                     );
-                } else {
-                    assert!(program.is_empty());
                 }
+                let (short, recalled_edit) = rest.split_at(2);
                 assert_eq!(
                     short,
                     [
@@ -192,6 +188,11 @@ fn default_live_gestures_borrow_the_companion_with_or_without_follow() {
                         Event::Short(vec![0xc0, preset.program_number()]),
                     ]
                 );
+                if admitted_profile {
+                    assert!(matches!(recalled_edit, [Event::Sysex(shift)] if shift[6] == 0x3b));
+                } else {
+                    assert!(recalled_edit.is_empty());
+                }
             }
 
             editor.follow.stop();
@@ -209,15 +210,20 @@ fn default_live_gestures_borrow_the_companion_with_or_without_follow() {
             worker.join().unwrap();
         });
     }
+    assert!(
+        LibraryPreferences::new(&preferences)
+            .latest_variax_library()
+            .is_none()
+    );
     let (_, rows) = capture.finish();
     let count = |event| {
         rows.iter()
             .filter(|row| row["action"]["event"] == event)
             .count()
     };
-    assert_eq!(count("backup_required"), 1);
-    let expected_program_sends = if admitted_profile { 12 } else { 0 };
-    assert_eq!(count("coefficient_profile"), 12 - expected_program_sends);
+    assert_eq!(count("backup_required"), 0);
+    let expected_program_sends = if admitted_profile { 16 } else { 0 };
+    assert_eq!(count("coefficient_profile"), 16 - expected_program_sends);
     assert_eq!(count("submitted"), 8 + expected_program_sends);
     assert_eq!(count("executing"), 8 + expected_program_sends);
     let rendered: Vec<_> = rows

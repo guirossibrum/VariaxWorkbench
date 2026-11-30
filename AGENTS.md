@@ -114,10 +114,13 @@ data, fake transports and CPU emulation. Agents do not run the real G1 step,
 the real G2 step, or the real step 3 read; the user runs those checks. Do not
 read real `/proc` or `/sys`.
 
-Write gates (G6, G7) additionally require a verified backup (G5), the
-coefficient-parity decision recorded in #6/#22, and a separately approved
-restore procedure. Verified library backups of both devices exist; the
-restore procedure is part of the bank-write test. Firmware (G8) is out of scope.
+Write gates (G6, G7) additionally require the coefficient-parity decision
+recorded in #6/#22 and a separately approved restore procedure. A verified
+backup (G5) is required for stored writes, including Variax Write to device,
+Sync, Store and bank writes. **On 2026-11-29 the owner exempted Variax live
+and working-buffer sends from G5** (#426, Workbench 1.75 and #405 parity).
+Verified library backups of both devices exist. The restore procedure is
+part of the bank-write test. Firmware (G8) is out of scope.
 
 The owner directly authorized the item 2 G6 procedure on 2026-11-23 for the
 owner-run `tools/device-controls` worktree probe. It extends `podxt live-test`

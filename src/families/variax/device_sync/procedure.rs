@@ -1,8 +1,8 @@
-use super::{Action, Batch, Report, Target, bank_name_store_refusal};
+use super::{Action, BACKUP_REQUIRED, Batch, Report, Target, bank_name_store_refusal};
 use crate::{
     hardware_gates::{Gate, is_locked, run_if_unlocked},
     preset::PresetFile,
-    variax_library::CompletedVariaxBackup,
+    variax_library::{CompletedVariaxBackup, LibraryPreferences},
     variax_live_buffer::{PreparedSend, Rendering, prepare_send, render},
 };
 use line6_devices::{
@@ -268,17 +268,28 @@ pub fn sync_with_playback<L: Link>(
 }
 
 pub fn prepare_stores(
-    preferences: &Path,
-    backup: &CompletedVariaxBackup,
+    action: Action,
+    preferences: Option<&Path>,
+    imported_backup: Option<&Path>,
     targets: &[Target],
     check_cancel: impl Fn() -> Result<(), String>,
-) -> Result<Vec<Image>, String> {
+) -> Result<Option<Vec<Image>>, String> {
+    if !action.writes() {
+        return Ok(None);
+    }
+    let preferences = preferences.ok_or("Variax stores require a local app data directory.")?;
+    let backup = match imported_backup {
+        Some(path) => CompletedVariaxBackup::import(path)?,
+        None => LibraryPreferences::new(preferences)
+            .latest_variax_library()
+            .ok_or(BACKUP_REQUIRED)?,
+    };
     read_restore_images(
-        backup,
+        &backup,
         targets.iter().map(|target| target.position),
         &check_cancel,
     )?;
-    prepare_candidates(preferences, targets.iter(), check_cancel)
+    prepare_candidates(preferences, targets.iter(), check_cancel).map(Some)
 }
 
 pub fn prepare_candidates<'a>(

@@ -80,7 +80,7 @@ impl Prepared {
         };
         stopping()?;
         let backup = CompletedVariaxBackup::import(&request.destination)
-            .map_err(|error| format!("Variax writes require a verified library backup. {error}"))?;
+            .map_err(|error| format!("{} {error}", sync::BACKUP_REQUIRED))?;
         let restore_images =
             sync::read_restore_images(&backup, request.slots.iter().copied(), stopping)?;
         let baselines = request
