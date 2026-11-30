@@ -452,16 +452,8 @@ impl Refresh {
 impl Drop for Refresh {
     fn drop(&mut self) {
         self.cancel();
-        if let Some(worker) = self.worker.take()
-            && (worker
-                .attempt
-                .attachment
-                .attachment
-                .usb_registry_id()
-                .is_none()
-                || worker.thread.is_finished())
-        {
-            let _ = worker.thread.join();
+        if let Some(worker) = self.worker.take() {
+            crate::editor::worker_release::defer(worker.thread);
         }
     }
 }

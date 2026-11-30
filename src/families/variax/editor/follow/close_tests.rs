@@ -46,6 +46,57 @@ impl Link for IdleInterface {
     fn pause(&mut self, _: Duration) {}
 }
 
+const RELAY_ON: &[u8] = &[0xf0, 0, 1, 0x0c, 3, 0x23, 1, 0xf7];
+const SESSION_ON: &[u8] = &[0xf0, 0, 1, 0x0c, 7, 0, 0x2a, 1, 0xf7];
+const SESSION_OFF: &[u8] = &[0xf0, 0, 1, 0x0c, 7, 0, 0x2a, 0, 0xf7];
+const RELAY_OFF: &[u8] = &[0xf0, 0, 1, 0x0c, 3, 0x23, 0, 0xf7];
+
+struct BlockingFollowLink<'a> {
+    stop: &'a AtomicBool,
+    ready: Option<&'a mut dyn FnMut()>,
+    writes: Vec<Vec<u8>>,
+    identity_read: bool,
+    time: Duration,
+}
+
+impl Link for BlockingFollowLink<'_> {
+    fn path(&self) -> Path {
+        Path::VariaxViaPodxt
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.writes.push(bytes.to_vec());
+        Ok(())
+    }
+
+    fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
+        self.time += wait;
+        if !self.identity_read && !self.writes.is_empty() {
+            self.identity_read = true;
+            return Ok(Some(vec![
+                0xf0, 0x7e, 0x7f, 0x06, 0x02, 0, 1, 0x0c, 7, 0, 4, 0, b'0', b'3', b'1', b'0', 0xf7,
+            ]));
+        }
+        if self.writes.last().is_some_and(|bytes| bytes == SESSION_ON) {
+            self.ready.take().expect("one blocked Follow read")();
+            let deadline = Instant::now() + FRAME_DEADLINE * 3;
+            while !self.stop.load(Ordering::Acquire) {
+                assert!(Instant::now() < deadline, "Follow read never received stop");
+                thread::park_timeout(Duration::from_millis(20));
+            }
+        }
+        Ok(None)
+    }
+
+    fn elapsed(&self) -> Duration {
+        self.time
+    }
+
+    fn pause(&mut self, elapsed: Duration) {
+        self.time += elapsed;
+    }
+}
+
 struct FixturePolicy;
 
 impl GatePolicy for FixturePolicy {
@@ -65,8 +116,8 @@ fn delayed_follow(
     let release = NEXT_RELEASE.lock().unwrap().take().unwrap();
     let _lease = release.rig.lock().unwrap();
     assert!(release.driver_bound.swap(false, Ordering::AcqRel));
-    ready();
     if release.held_by_editor {
+        ready();
         let mut link = IdleInterface(Instant::now());
         let mut log = Quiet;
         let mut session = Session::new(&mut link as &mut dyn Link, &FixturePolicy, &mut log);
@@ -75,9 +126,32 @@ fn delayed_follow(
             .serve(&mut session, &|| stop.load(Ordering::Acquire), |_| {})?;
         assert!(!connection.held.ready());
     } else {
-        while !stop.load(Ordering::Relaxed) {
-            thread::park_timeout(Duration::from_millis(20));
-        }
+        let link = BlockingFollowLink {
+            stop,
+            ready: Some(ready),
+            writes: Vec::new(),
+            identity_read: false,
+            time: Duration::ZERO,
+        };
+        let mut log = Quiet;
+        let mut session = Session::new(link, &FixturePolicy, &mut log);
+        line6_devices::family::variax::follow_on_link(
+            &mut session,
+            || stop.load(Ordering::Acquire),
+            |update| publish(update, Instant::now()),
+            || panic!("unexpected protocol cleanup failure"),
+            |_| panic!("unexpected identity miss"),
+        )?;
+        assert_eq!(
+            session.link.writes,
+            [
+                &line6_devices::identity::REQUEST[..],
+                RELAY_ON,
+                SESSION_ON,
+                SESSION_OFF,
+                RELAY_OFF,
+            ]
+        );
     }
     publish(FollowUpdate::Disconnected, Instant::now());
     connection.finish_interface(ConnectionReason::ForegroundYield, || {
@@ -104,6 +178,7 @@ fn delayed_follow(
 #[derive(Clone, Copy, Debug)]
 enum CloseCase {
     CleanTab,
+    DropTab,
     DirtyTabDiscard,
     DirtyTabSave,
     ControlQ,
@@ -269,11 +344,21 @@ fn exercise_close(case: CloseCase) {
             );
         }
 
+        if matches!(case, CloseCase::DropTab) {
+            app.tabs.close(id);
+            assert!(app.tabs.index(id).is_none());
+            responsive.send(()).unwrap();
+            frame(&ctx, &mut app, vec![]);
+            crate::editor::worker_release::wait_after_event_loop();
+            return;
+        }
+
         #[cfg(target_os = "linux")]
         if matches!(case, CloseCase::EventLoopExit) {
-            responsive.send(()).unwrap();
             eframe::App::on_exit(&mut app, None);
             assert!(app.tabs.entries.is_empty());
+            responsive.send(()).unwrap();
+            crate::editor::worker_release::wait_after_event_loop();
             return;
         }
 
@@ -462,6 +547,7 @@ fn exercise_close(case: CloseCase) {
         #[cfg(target_os = "linux")]
         CloseCase::EventLoopExit => "application_quit",
         CloseCase::Disconnect => "observed_detach",
+        CloseCase::DropTab => "foreground_yield",
         _ => "tab_closed",
     };
     let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
@@ -482,6 +568,7 @@ fn exercise_close(case: CloseCase) {
 fn follow_close_and_quit_frames_wait_for_checked_release_without_blocking() {
     for case in [
         CloseCase::CleanTab,
+        CloseCase::DropTab,
         CloseCase::DirtyTabDiscard,
         CloseCase::DirtyTabSave,
         CloseCase::ControlQ,

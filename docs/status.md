@@ -10,6 +10,8 @@ Detailed evidence and limitations: [body interpolation](body-definitions.md),
 
 ## Verified and passing
 
+- [x] [#433](https://github.com/guirossibrum/VariaxWorkbench/issues/433) keeps the GUI responsive while stopped editor workers release their device sessions. A fake Follow read blocks until stop and verifies session-off and relay-off writes before checked interface release and driver reattach. The event-loop exit fixture waits for Linux cleanup after the GUI callback returns.
+
 - [x] Live sends keep editor menu controls available. Headless fixtures hold a Variax live send while Save and Save As write current edits, then verify that Sync opens after the send and runs through its existing confirmation with fake transport. A held PODxt Live control send keeps the Tuner command available and shows a waiting status when clicked. Owner verification on the rig is pending. [#431](https://github.com/guirossibrum/VariaxWorkbench/issues/431).
 
 - [x] [#428](https://github.com/guirossibrum/VariaxWorkbench/issues/428) sets the Glow swap interval to zero for Workbench and Rig Check on Wayland. The pinned eframe redraw handler calls the EGL buffer swap on the event-loop thread. The Build 746 screenshot confirms the ANR and the session log ends during startup without identifying the blocked call. Fake hidden viewports cover Follow and Rig Check progress while no compositor frame callback is available. Timestamped session records cover focus, viewport minimize and restore, and Hyprland workspace visibility. Offline all-features tests passed 2,064 (12 ignored).

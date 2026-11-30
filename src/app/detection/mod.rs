@@ -2522,22 +2522,45 @@ impl DetectionService {
     }
 }
 
+impl DetectionService {
+    pub(super) fn defer_release_on_exit(&mut self) {
+        if let Some(worker) = self.stop_for_drop() {
+            super::worker_release::defer(worker);
+        }
+    }
+
+    fn stop_for_drop(&mut self) -> Option<Worker> {
+        let worker = self.worker.take()?;
+        worker.cancel();
+        #[cfg(all(feature = "usb", target_os = "macos", not(test)))]
+        if is_mac_listener(&worker) && !worker.finished() {
+            diagnostics::reason(
+                &worker.trace,
+                &worker.job,
+                ConnectionOutcome::Unavailable,
+                ConnectionReason::ApplicationQuit,
+            );
+            return None;
+        }
+        Some(worker)
+    }
+}
+
 impl Drop for DetectionService {
     fn drop(&mut self) {
-        if let Some(worker) = self.worker.take() {
-            worker.cancel();
-            #[cfg(all(feature = "usb", target_os = "macos", not(test)))]
-            if is_mac_listener(&worker) && !worker.finished() {
-                diagnostics::reason(
-                    &worker.trace,
-                    &worker.job,
-                    ConnectionOutcome::Unavailable,
-                    ConnectionReason::ApplicationQuit,
-                );
-                return;
-            }
+        if let Some(worker) = self.stop_for_drop() {
             worker.finish();
         }
+    }
+}
+
+impl super::worker_release::ClosingWorker for Worker {
+    fn is_finished(&self) -> bool {
+        self.finished()
+    }
+
+    fn join(self: Box<Self>) {
+        self.finish();
     }
 }
 

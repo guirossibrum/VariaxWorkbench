@@ -127,7 +127,7 @@ impl Drop for DeviceSync {
     fn drop(&mut self) {
         self.cancel();
         if let Some(worker) = self.worker.take() {
-            let _ = worker.thread.join();
+            crate::editor::worker_release::defer(worker.thread);
         }
     }
 }

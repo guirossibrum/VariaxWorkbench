@@ -526,7 +526,7 @@ impl Drop for LiveEdit {
     fn drop(&mut self) {
         self.stop();
         if let Some(worker) = self.worker.take() {
-            let _ = worker.thread.join();
+            crate::editor::worker_release::defer(worker.thread);
         }
     }
 }
