@@ -1,6 +1,6 @@
 use super::*;
 use crate::editor::podxt_panel::live_panel::tests::valid_dump;
-use line6_devices::session::{Path as MidiPath, Request};
+use line6_devices::session::Path as MidiPath;
 
 #[test]
 fn a_direct_drag_is_one_history_step_and_channel_changes_keep_its_history() {
@@ -173,10 +173,15 @@ impl Link for ScriptedLink<'_> {
 }
 
 fn selection_script(channel: Location) -> Script {
-    [(PodxtRequest::Program(channel).bytes(), Vec::new())].into()
+    [(
+        vec![0xc0, u8::try_from(channel.index()).unwrap()],
+        Vec::new(),
+    )]
+    .into()
 }
 
 fn draft_script(draft: &EditorBuffer) -> Script {
+    assert_eq!(&draft.tone.raw[4..6], &[0x03, 0x74]);
     [(draft.tone.raw.clone(), Vec::new())].into()
 }
 
