@@ -1,6 +1,7 @@
 //! Observe shell invocations and the shared picker without affecting dispatch.
 use super::{FamilyTab, Workbench};
 use eframe::egui;
+use variax_workbench::HistoryAction;
 use variax_workbench::session_log::{Control, Endpoint, Operation, SessionLog, UiAction};
 pub(super) use variax_workbench::session_log::{Disposition, ShellAction, ShellInput};
 
@@ -241,8 +242,29 @@ impl Workbench {
                     .record(Disposition::Blocked);
             }
         }
-        if save || undo || redo {
-            self.editor_shortcuts(ctx, editor_allowed, save, save_as, undo, redo);
+        if save {
+            let action = if save_as {
+                ShellAction::SaveAs
+            } else {
+                ShellAction::Save
+            };
+            self.request_editor_save(ctx, action, ShellInput::Shortcut, editor_allowed);
+        }
+        if undo || redo {
+            let action = if undo {
+                HistoryAction::Undo
+            } else {
+                HistoryAction::Redo
+            };
+            // The focused text edit owns its keyboard history.
+            let text_focused = ctx
+                .memory(|memory| memory.focused())
+                .is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some());
+            self.request_editor_history(
+                action,
+                ShellInput::Shortcut,
+                editor_allowed && !text_focused,
+            );
         }
         if help {
             self.open_editor_help();
@@ -252,60 +274,34 @@ impl Workbench {
         self.shell_quit_input(ctx);
     }
 
-    fn editor_shortcuts(
+    pub(super) fn editor_history_available(&self, action: HistoryAction) -> bool {
+        !self.picker.is_open()
+            && self
+                .tabs
+                .active
+                .and_then(|id| self.tabs.index(id))
+                .is_some_and(|index| {
+                    let editor = &self.tabs.entries[index].editor;
+                    !editor.busy() && !editor.blocking_prompt() && editor.history_available(action)
+                })
+    }
+
+    pub(super) fn request_editor_history(
         &mut self,
-        ctx: &egui::Context,
+        action: HistoryAction,
+        input: ShellInput,
         editor_allowed: bool,
-        save: bool,
-        save_as: bool,
-        undo: bool,
-        redo: bool,
     ) {
-        let family = self.active_family().unwrap_or_default();
-        let save_action = if save_as {
-            ShellAction::SaveAs
+        let invocation = self.shell_invocation(
+            action.into(),
+            input,
+            self.active_family().unwrap_or_default(),
+        );
+        if editor_allowed && self.editor_history_available(action) {
+            invocation.record(Disposition::Accepted);
+            self.with_active(|entry, _| entry.editor.run_history(action, &invocation.operation));
         } else {
-            ShellAction::Save
-        };
-        let history_action = if undo {
-            ShellAction::Undo
-        } else {
-            ShellAction::Redo
-        };
-        if save {
-            self.request_editor_save(ctx, save_action, ShellInput::Shortcut, editor_allowed);
-        }
-        let mut history = false;
-        if editor_allowed && (undo || redo) {
-            self.with_active(|entry, services| {
-                if services.picker.is_open()
-                    || entry.editor.busy()
-                    || entry.editor.blocking_prompt()
-                {
-                    return;
-                }
-                // The focused text edit owns its keyboard history.
-                if (undo || redo)
-                    && ctx
-                        .memory(|memory| memory.focused())
-                        .is_none_or(|id| egui::TextEdit::load_state(ctx, id).is_none())
-                {
-                    if undo {
-                        entry.editor.undo();
-                    } else {
-                        entry.editor.redo();
-                    }
-                    history = true;
-                }
-            });
-        }
-        if undo || redo {
-            self.shell_invocation(history_action, ShellInput::Shortcut, family)
-                .record(if history {
-                    Disposition::Accepted
-                } else {
-                    Disposition::Blocked
-                });
+            invocation.record(Disposition::Blocked);
         }
     }
 

@@ -1035,12 +1035,13 @@ mod tests {
         );
         assert!(editor.modified_guitar_positions().is_empty());
         assert!(!editor.dirty());
-        editor.undo();
-        assert_eq!(editor.modified_guitar_positions(), [(0, 1)]);
+        assert!(!editor.document.as_ref().unwrap().can_undo());
+        assert!(!editor.document.as_ref().unwrap().can_redo());
+        assert!(editor.modified_guitar_positions().is_empty());
     }
 
     #[test]
-    fn bank_rows_have_independent_identity_and_reload_history() {
+    fn bank_rows_have_independent_identity_and_read_resets_history() {
         let (_, mut app) = app();
         let editor = app.variax_mut();
         let tab = verified_tab();
@@ -1093,11 +1094,9 @@ mod tests {
         assert_eq!(editor.modified_guitar_rows(), [rows[0], rows[2]]);
         assert_eq!(editor.pending_changes().len(), 2);
 
-        editor.undo();
-        assert_eq!(editor.modified_guitar_rows(), rows);
-        editor.redo();
-        assert_eq!(editor.modified_guitar_rows(), [rows[0], rows[2]]);
-
+        assert!(!doc.can_undo());
+        assert!(!doc.can_redo());
+        assert!(doc.can_restore(variax_workbench::HistoryAction::RevertToOriginal));
         let doc = editor.document.as_mut().unwrap();
         doc.rename_selected_bank("Saved Title ").unwrap();
         assert!(doc.bank_name_is_dirty(1));

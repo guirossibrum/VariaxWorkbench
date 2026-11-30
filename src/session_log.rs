@@ -273,6 +273,7 @@ pub enum ShellAction {
     SaveCopy,
     Undo,
     Redo,
+    RevertToOriginal,
     Quit,
     Home,
     SelectTab,
@@ -297,6 +298,7 @@ pub enum ShellAction {
     ChooseLibraryHome,
     ClearOptionalDialogs,
     EditorWindowMenu,
+    EditorEditMenu,
     ShowEditorWindow,
     ShowLibrarian,
     HideLibrarian,
@@ -320,6 +322,16 @@ pub enum ShellAction {
     ShowSyncProgress,
     HideSyncProgress,
     CloseSyncProgress,
+}
+
+impl From<crate::HistoryAction> for ShellAction {
+    fn from(action: crate::HistoryAction) -> Self {
+        match action {
+            crate::HistoryAction::Undo => Self::Undo,
+            crate::HistoryAction::Redo => Self::Redo,
+            crate::HistoryAction::RevertToOriginal => Self::RevertToOriginal,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]

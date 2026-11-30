@@ -4,6 +4,8 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 
 ## Pending implementation or validation
 
+- [ ] [#448](https://github.com/guirossibrum/VariaxWorkbench/issues/448) part 2 brings shared history to the PODxt live stage, file editor and Tone Locker. Owner Linux verification follows integration.
+
 - [ ] [#445](https://github.com/guirossibrum/VariaxWorkbench/issues/445) tracks native macOS checks and power-cycle and hot-plug verification. Verify automatic configuration, publication of USB interfaces 0 and 1, and ordinary PODxt Live identity with no extra interaction.
 - [ ] [#428](https://github.com/guirossibrum/VariaxWorkbench/issues/428) awaits a native Hyprland Wayland run. Switch workspaces for at least 30 seconds with the guitar connected and verify that Workbench stays responsive and shows current Follow and status on return. Repeat the workspace and minimize checks in Rig Check practice and correlate the window records with worker progress.
 

@@ -426,6 +426,16 @@ to list tab IDs and dirty markers and `tab ID` to select a tab. Variax
 selection, history and the model, bank, model-swap and bank-swap buffers
 belong to each document. Use one `variax edit` option per line.
 
+The Variax Edit menu uses the same `undo`, `redo` and
+`revert-to-original` session commands. Revert is one undoable action.
+For a file, the original is the snapshot captured when the tab opened it.
+A verified guitar read, Write or Sync updates the original from the reported
+rows and starts a new history. Use `undo --live --yes --confirm`,
+`redo --live --yes --confirm` or `revert-to-original --live --yes --confirm`
+to restore the Variax working buffer before changing the tab. The existing
+live send path supports `--unit ID`. Use `--live --cancel` to cancel.
+The shell and family history actions log the operation and outcome.
+
 Session tokenization uses `shlex::split`, pinned to `=2.0.1` and recorded
 in both Cargo lockfiles. It handles quoting, escapes, comments and malformed
 input consistently on Linux, macOS and Windows. The tokenizer is pure Rust

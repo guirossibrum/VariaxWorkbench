@@ -1,6 +1,7 @@
 use super::{Disposition, PickRequest, PickerAction, ShellAction, ShellInput, Workbench, tabs};
 use eframe::egui;
 use std::{collections::HashMap, path::PathBuf};
+use variax_workbench::HistoryAction;
 use variax_workbench::editor_help::{Picture, topics};
 use variax_workbench::ui::interaction::button_input;
 use variax_workbench::variax_preferences::{self as settings, EditorFamily, GeneralChanges};
@@ -238,6 +239,44 @@ impl Workbench {
             if let Some(caption) = picture.caption() {
                 ui.weak(caption);
             }
+        }
+    }
+
+    pub(super) fn editor_edit_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        id: Option<&str>,
+        editor_allowed: bool,
+    ) {
+        if id != Some("variax") {
+            return;
+        }
+        let menu = ui.menu_button("Edit", |ui| {
+            for (label, action, shortcut) in [
+                ("Undo", HistoryAction::Undo, Some(egui::Modifiers::COMMAND)),
+                (
+                    "Redo",
+                    HistoryAction::Redo,
+                    Some(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT),
+                ),
+                ("Revert to original", HistoryAction::RevertToOriginal, None),
+            ] {
+                let mut button = egui::Button::new(label);
+                if let Some(modifiers) = shortcut {
+                    button = button.shortcut_text(
+                        ui.ctx()
+                            .format_shortcut(&egui::KeyboardShortcut::new(modifiers, egui::Key::Z)),
+                    );
+                }
+                let available = self.editor_history_available(action);
+                if button_input(&ui.add_enabled(available, button)).is_some() {
+                    self.request_editor_history(action, ShellInput::Button, editor_allowed);
+                    ui.close();
+                }
+            }
+        });
+        if button_input(&menu.response).is_some() {
+            self.shell_button(ShellAction::EditorEditMenu, "variax", Disposition::Accepted);
         }
     }
 

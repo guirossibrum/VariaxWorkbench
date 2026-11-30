@@ -114,6 +114,27 @@ fn podxt_session_tracks_attached_and_detached_browsers_by_source() {
 }
 
 #[test]
+fn variax_session_restores_the_opened_file_and_keeps_history_after_live_cancel() {
+    let fixture = Fixture::new();
+    let output = success(fixture.script(
+        "open variax 'original model.vwm'\n\
+         variax edit --name 'First edit'\n\
+         variax edit --name 'Second edit'\n\
+         undo --live --cancel\n\
+         undo\n\
+         save-as first.vwm\n\
+         redo\n\
+         revert-to-original\n\
+         save-as restored.vwm\n\
+         quit\n",
+    ));
+    assert!(output.contains("History restore cancelled."));
+    assert!(output.contains("Reverted to original."));
+    assert_eq!(model(&fixture.path("first.vwm")).name(), "First edit");
+    assert_eq!(fs::read(fixture.path("restored.vwm")).unwrap(), MODEL);
+}
+
+#[test]
 fn session_help_and_inventory_cover_close_and_family_actions() {
     let fixture = Fixture::new();
     let help = success(fixture.command().arg("--help").output().unwrap());
@@ -141,6 +162,8 @@ fn session_help_and_inventory_cover_close_and_family_actions() {
     for row in [
         "UiAction::ShellCloseTab",
         "ShellAction::Quit",
+        "ShellAction::EditorEditMenu",
+        "ShellAction::RevertToOriginal",
         "ShellAction::CloseTab",
         "ShellAction::CancelClose",
         "ShellAction::CloseAffectedTab",
@@ -148,6 +171,7 @@ fn session_help_and_inventory_cover_close_and_family_actions() {
         "ShellAction::SaveClose",
         "VariaxCommand::Undo",
         "VariaxCommand::Redo",
+        "VariaxCommand::RevertToOriginal",
         "VariaxCommand::LiveEditUpdate",
         "EditorAction::LiveSubmit",
         "EditorAction::LiveDispatch",

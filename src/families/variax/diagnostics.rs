@@ -47,6 +47,7 @@ pub enum Command {
     RevertSlot,
     Undo,
     Redo,
+    RevertToOriginal,
     RenameSlot,
     CopySlot,
     OpenCurrentPatchMenu,
@@ -96,6 +97,16 @@ pub enum Command {
     OpenPickupPositionChoices,
     OpenFollowError,
     CopyFollowError,
+}
+
+impl From<crate::HistoryAction> for Command {
+    fn from(action: crate::HistoryAction) -> Self {
+        match action {
+            crate::HistoryAction::Undo => Self::Undo,
+            crate::HistoryAction::Redo => Self::Redo,
+            crate::HistoryAction::RevertToOriginal => Self::RevertToOriginal,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]

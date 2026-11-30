@@ -23,10 +23,11 @@ use std::{
 };
 use variax_workbench::session_log::LiveSubmitEvent;
 use variax_workbench::{
+    HistoryAction,
     hardware_gates::{Gate, VARIAX_PRESET_SELECT_LOCKED, run_if_unlocked},
     variax_live_buffer::{
         LIBRARIAN_AUDITION_LOCKED, MANUAL_EDIT_BUFFER_SEND_LOCKED, MANUAL_SEND_LOCK_REASON,
-        Previous, live_edit_admission,
+        Previous, live_edit_admission, tone_only_change,
     },
 };
 
@@ -114,6 +115,10 @@ impl Model {
 #[derive(Clone, Copy)]
 enum Action {
     Automatic,
+    History {
+        restore: HistoryAction,
+        tone: Option<f32>,
+    },
     Tone(f32),
     Select,
     Program(Preset),
@@ -131,6 +136,7 @@ impl Action {
     fn command(self) -> Command {
         match self {
             Self::Automatic | Self::Tone(_) => Command::LiveEditUpdate,
+            Self::History { restore, .. } => restore.into(),
             Self::Select => Command::LoadSlot,
             Self::Program(_) => Command::SelectDevicePreset,
             Self::Send => Command::SendEditBuffer,
@@ -141,6 +147,15 @@ impl Action {
 }
 
 fn record(trace: &Operation, action: Action, outcome: Disposition) {
+    if matches!(action, Action::History { .. }) {
+        trace.variax_editor(
+            EditorAction::CommandResult {
+                command: action.command(),
+            },
+            outcome,
+        );
+        return;
+    }
     trace.variax_editor(
         EditorAction::Command {
             command: action.command(),
@@ -253,6 +268,12 @@ impl LiveEdit {
         self.worker.is_some()
     }
 
+    pub(super) fn restoring_history(&self) -> bool {
+        self.worker
+            .as_ref()
+            .is_some_and(|work| matches!(work.action, Action::History { .. }))
+    }
+
     pub(super) fn background_send(&self) -> bool {
         self.busy() && !self.shows_operation_progress()
     }
@@ -261,7 +282,11 @@ impl LiveEdit {
         self.worker.as_ref().is_some_and(|work| {
             matches!(
                 work.action,
-                Action::Send | Action::Get | Action::GetPlayback | Action::LibrarianAudition
+                Action::Send
+                    | Action::Get
+                    | Action::GetPlayback
+                    | Action::LibrarianAudition
+                    | Action::History { .. }
             )
         })
     }
@@ -351,7 +376,9 @@ impl LiveEdit {
             return true;
         }
         match action {
-            Action::Automatic | Action::Tone(_) | Action::Select => live_edit_admission().is_ok(),
+            Action::Automatic | Action::History { .. } | Action::Tone(_) | Action::Select => {
+                live_edit_admission().is_ok()
+            }
             Action::Program(_) => !VARIAX_PRESET_SELECT_LOCKED,
             Action::Send => !MANUAL_EDIT_BUFFER_SEND_LOCKED,
             Action::LibrarianAudition => !LIBRARIAN_AUDITION_LOCKED,
@@ -445,11 +472,15 @@ impl LiveEdit {
         };
         let request = match action {
             Action::Get => Request::Get,
-            Action::Tone(position) => Request::Tone(position),
+            Action::Tone(position)
+            | Action::History {
+                tone: Some(position),
+                ..
+            } => Request::Tone(position),
             Action::Program(preset) => Request::Program(preset),
             _ => {
                 let target = model.as_ref().ok_or("Select a Variax model first.")?;
-                let baseline = if matches!(action, Action::Automatic) {
+                let baseline = if matches!(action, Action::Automatic | Action::History { .. }) {
                     self.sent
                         .as_ref()
                         .filter(|(before, _)| before.same_location(target))
@@ -565,6 +596,52 @@ impl VariaxEditor {
         }
     }
 
+    /// Start a sound-first restore if the selected model changes.
+    pub(super) fn restore_live_history(
+        &mut self,
+        restore: HistoryAction,
+        trace: &Operation,
+    ) -> bool {
+        if self.live_edit.attachment.is_none()
+            || self.live_edit.device.is_none()
+            || self.has_historical_guitar_library()
+        {
+            return false;
+        }
+        let document = self.document.as_ref().expect("checked history document");
+        let Some(before) = self.live_model() else {
+            return false;
+        };
+        let Some((position, after)) = document.restore_target(restore, true) else {
+            return false;
+        };
+        if !after.is_legacy_electric() || before.preset.as_bytes() == after.as_bytes() {
+            return false;
+        }
+        let action = Action::History {
+            restore,
+            tone: tone_only_change(&before.preset, after),
+        };
+        if !self.live_edit.ready(action)
+            || !self.edit_buffer_available()
+            || self.live_edit.selecting()
+            || !self.live_edit.queued.is_empty()
+            || self.follow_selection_pending()
+            || self.opening_file
+        {
+            record(trace, action, Disposition::Blocked);
+            self.status = "The guitar working buffer is unavailable. History was kept.".into();
+            return true;
+        }
+        let model = Model {
+            position,
+            preset: after.clone(),
+            ..before
+        };
+        self.start_edit_buffer_with(action, Some(model), trace.clone());
+        true
+    }
+
     pub(super) fn live_control_changed(&mut self, edit: EditorAction, trace: &Operation) {
         let action = match edit {
             EditorAction::ParameterNumber {
@@ -583,10 +660,7 @@ impl VariaxEditor {
             | EditorAction::TuningSelection { .. }
             | EditorAction::TuningShifts { .. }
             | EditorAction::ResetDetune { .. }
-            | EditorAction::AutoSelectControls { .. }
-            | EditorAction::CommandResult {
-                command: Command::Undo | Command::Redo,
-            } => Action::Automatic,
+            | EditorAction::AutoSelectControls { .. } => Action::Automatic,
             _ => return,
         };
         let refusal = if self.live_edit.attachment.is_none() {
@@ -1168,6 +1242,8 @@ impl VariaxEditor {
         self.live_edit.stop();
         if action.is_control_change() {
             self.status = "Guitar edit kept locally.".into();
+        } else if matches!(action, Action::History { .. }) {
+            self.status = "Guitar history restore failed. The editor kept its changes.".into();
         }
         self.error = Some(error);
     }
@@ -1259,6 +1335,25 @@ impl VariaxEditor {
                         .err()
                         .unwrap_or_else(|| "Unexpected Variax audition reply.".into()),
                 );
+            }
+            (Action::History { restore, .. }, Ok(reply @ (Reply::Sent(_) | Reply::ToneSent))) => {
+                match (reply, &work.model) {
+                    (Reply::Sent(image), Some(model)) => {
+                        self.live_edit.sent = Some((model.clone(), image));
+                        self.live_edit.recalled = None;
+                    }
+                    (Reply::ToneSent, Some(after)) => {
+                        if let Some((before, _)) = &mut self.live_edit.sent
+                            && before.same_location(after)
+                        {
+                            *before = after.clone();
+                        }
+                    }
+                    _ => unreachable!("history sends its target model"),
+                }
+                self.live_edit.seen = work.model;
+                self.apply_history(restore, true, &work.trace);
+                self.status = "Restored the guitar working buffer.".into();
             }
             (Action::Automatic | Action::Send | Action::GetPlayback, Ok(Reply::Sent(image))) => {
                 record(&work.trace, work.action, Disposition::Applied);
@@ -1442,6 +1537,78 @@ mod tests {
             std::thread::yield_now();
         }
         editor.advance_edit_buffer();
+    }
+
+    #[test]
+    fn live_undo_redo_and_revert_send_before_publishing_history() {
+        use HistoryAction::*;
+        let (_, mut app) = app();
+        let editor = app.variax_mut();
+        let fake = connect(editor, None);
+        let name =
+            |editor: &VariaxEditor| editor.document.as_ref().unwrap().preset().name().to_owned();
+        let original = name(editor);
+        for new in ["History A", "History B"] {
+            editor.change(|model| model.rename(new));
+        }
+        let trace = diagnostics::begin();
+        let restores = [
+            (Undo, "History B", "History A"),
+            (Undo, "History A", original.as_str()),
+            (Redo, original.as_str(), "History A"),
+            (Redo, "History A", "History B"),
+            (RevertToOriginal, "History B", original.as_str()),
+        ];
+        for (action, before, after) in restores {
+            editor.history_action(action, &trace);
+            assert_eq!(name(editor), before);
+            complete(editor);
+            assert_eq!(name(editor), after);
+        }
+        assert_eq!(
+            *fake.calls.lock().unwrap(),
+            [
+                Call::Full("History A".into()),
+                Call::Difference {
+                    before: "History A".into(),
+                    after: original.clone()
+                },
+                Call::Difference {
+                    before: original.clone(),
+                    after: "History A".into()
+                },
+                Call::Difference {
+                    before: "History A".into(),
+                    after: "History B".into()
+                },
+                Call::Difference {
+                    before: "History B".into(),
+                    after: original
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn cancelled_live_restore_keeps_the_draft_and_undo_entry() {
+        let (_, mut app) = app();
+        let editor = app.variax_mut();
+        let (cancelled, acknowledged) = mpsc::channel();
+        let fake = connect(editor, Some(cancelled));
+        editor.change(|model| model.rename("Keep draft"));
+        editor.undo();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while fake.calls.lock().unwrap().is_empty() {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        editor.live_edit.stop();
+        acknowledged.recv_timeout(Duration::from_secs(2)).unwrap();
+        complete(editor);
+        let document = editor.document.as_ref().unwrap();
+        assert_eq!(document.preset().name(), "Keep draft");
+        assert!(document.can_undo());
+        assert!(!document.can_redo());
     }
 
     #[test]

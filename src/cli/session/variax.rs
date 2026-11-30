@@ -1,5 +1,6 @@
 use std::{ffi::OsString, path::Path};
 use variax_workbench::{
+    HistoryAction,
     bundle::{LibraryDrop, LibraryRow},
     cli_device::VariaxLiveEdit,
     document::{
@@ -154,13 +155,35 @@ impl Document for VariaxDocument {
             .map_err(|error| variax_workbench::document::ask_save_write_error(&error))
     }
 
-    fn history(&mut self, redo: bool, _: &Operation) -> Result<Disposition, String> {
-        match redo {
-            true if self.document.can_redo() => self.document.redo(),
-            false if self.document.can_undo() => self.document.undo(),
-            _ => return Ok(Disposition::NoOp),
-        }
-        Ok(Disposition::Applied)
+    fn history(&mut self, redo: bool, operation: &Operation) -> Result<Disposition, String> {
+        let action = if redo {
+            HistoryAction::Redo
+        } else {
+            HistoryAction::Undo
+        };
+        self.restore_history(action, None, operation)
+    }
+
+    fn restore_history(
+        &mut self,
+        action: HistoryAction,
+        live: Option<&[String]>,
+        operation: &Operation,
+    ) -> Result<Disposition, String> {
+        let result = if let Some(options) = live {
+            self.restore_live_history(action, options, operation)
+        } else if self.document.restore(action, false) {
+            Ok(Disposition::Applied)
+        } else {
+            Ok(Disposition::NoOp)
+        };
+        operation.variax_editor(
+            EditorAction::CommandResult {
+                command: action.into(),
+            },
+            result.as_ref().copied().unwrap_or(Disposition::Failed),
+        );
+        result
     }
 
     fn close_trace(
@@ -495,6 +518,31 @@ impl Document for VariaxDocument {
 }
 
 impl VariaxDocument {
+    fn restore_live_history(
+        &mut self,
+        action: HistoryAction,
+        options: &[String],
+        operation: &Operation,
+    ) -> Result<Disposition, String> {
+        if options == ["--cancel"] {
+            return Ok(Disposition::Cancelled);
+        }
+        let mut restored = self.document.clone();
+        if !restored.restore(action, true) {
+            return Ok(Disposition::NoOp);
+        }
+        if restored.selected_preset().map(|preset| preset.as_bytes())
+            != self
+                .document
+                .selected_preset()
+                .map(|preset| preset.as_bytes())
+        {
+            self.live_edit.send(&restored, options, operation)?;
+        }
+        self.document = restored;
+        Ok(Disposition::Applied)
+    }
+
     fn library_files(
         &mut self,
         action: &str,

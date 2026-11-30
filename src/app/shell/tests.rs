@@ -674,6 +674,10 @@ fn click_shell_command(ctx: &egui::Context, app: &mut Workbench, label: &str) {
         .unwrap_or_else(|| panic!("missing shell command {label}"))
         .1
         .center();
+    click_shell_at(ctx, app, pos);
+}
+
+fn click_shell_at(ctx: &egui::Context, app: &mut Workbench, pos: egui::Pos2) {
     for pressed in [true, false] {
         let mut input = layout_input(1120.0, 760.0, 1.0);
         input.events = vec![
@@ -771,6 +775,40 @@ fn podxt_save_shortcuts_keep_a_matching_source_and_adopt_save_as() {
         app.tabs.entries[0].editor.source_path(),
         Some(copy.as_path())
     );
+}
+
+#[test]
+fn edit_menu_reverts_the_active_variax_tab_and_keeps_other_tab_history() {
+    let ctx = egui::Context::default();
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    let mut app = empty_shell(&ctx);
+    app.new_tab(registry::LEGACY_STARTUP);
+    let first = app.tabs.active.unwrap();
+    guitar_editor(&mut app, first, "First tab draft");
+
+    app.new_tab(registry::LEGACY_STARTUP);
+    let second = app.tabs.active.unwrap();
+    assert_ne!(first, second);
+    guitar_editor(&mut app, second, "Second tab draft");
+    click_shell_command(&ctx, &mut app, "Edit");
+    let output = ctx.run(layout_input(1120.0, 760.0, 1.0), |ctx| app.render(ctx));
+    let revert = painted_text(&output)
+        .into_iter()
+        .find(|(label, _)| label == "Revert to original")
+        .expect("Edit menu restore action")
+        .1
+        .center();
+    click_shell_at(&ctx, &mut app, revert);
+    assert!(app.tabs.entries[0].editor.dirty());
+    assert!(!app.tabs.entries[1].editor.dirty());
+    let _ = ctx.run(shortcut_input(&ctx, egui::Key::Z, false), |ctx| {
+        app.render(ctx)
+    });
+    assert!(app.tabs.entries[1].editor.dirty());
+    let _ = ctx.run(shortcut_input(&ctx, egui::Key::Z, true), |ctx| {
+        app.render(ctx)
+    });
+    assert!(!app.tabs.entries[1].editor.dirty());
 }
 
 #[test]
@@ -1072,7 +1110,11 @@ fn shell_menu_buttons_align_and_wrap_at_each_tab_and_width() {
                     labels.extend(["Device check…", "Test recording…"]);
                 }
                 if family.is_some() {
-                    labels.extend(["Preferences…", "Window"]);
+                    labels.push("Preferences…");
+                    if family == Some("variax") {
+                        labels.push("Edit");
+                    }
+                    labels.push("Window");
                 }
                 labels.push("Help");
 

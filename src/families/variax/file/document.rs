@@ -1,5 +1,6 @@
 //! Variax offline editor state and document history.
 use crate::{
+    History, HistoryAction,
     bundle::{Bank, BundleFile},
     preset::PresetFile,
 };
@@ -48,6 +49,29 @@ struct DocumentState {
     pasted_positions: BTreeSet<(usize, usize)>,
 }
 impl DocumentState {
+    fn same_contents(&self, other: &Self) -> bool {
+        self.bytes() == other.bytes()
+            && self.pasted_positions == other.pasted_positions
+            && self.buffers.same_contents(&other.buffers)
+    }
+
+    fn select(&mut self, bank: usize, preset: usize) -> Result<(), String> {
+        let bundle = self
+            .bundle
+            .as_mut()
+            .ok_or("document is an individual preset")?;
+        let next = bundle
+            .file
+            .banks()
+            .get(bank)
+            .and_then(|b| b.presets().get(preset))
+            .ok_or("bank/preset selection is out of range")?;
+        bundle.bank = bank;
+        bundle.preset = preset;
+        self.preset = Some(next.clone());
+        Ok(())
+    }
+
     fn bytes(&self) -> &[u8] {
         self.bundle.as_ref().map_or_else(
             || self.preset.as_ref().expect("standalone model").as_bytes(),
@@ -76,15 +100,14 @@ impl DocumentState {
     }
 }
 
+#[derive(Clone)]
 pub struct EditorDocument {
     state: DocumentState,
-    undo: Vec<DocumentState>,
-    redo: Vec<DocumentState>,
+    history: History<DocumentState>,
     saved: DocumentState,
     library_baseline: Option<Arc<BundleFile>>,
     verified_guitar_positions: BTreeSet<(usize, usize)>,
     verified_guitar_banks: BTreeSet<usize>,
-    group_base: Option<DocumentState>,
     pub source: PathBuf,
 }
 
@@ -155,10 +178,8 @@ impl EditorDocument {
             library_baseline: state.bundle.as_ref().map(|bundle| Arc::clone(&bundle.file)),
             verified_guitar_positions: BTreeSet::new(),
             verified_guitar_banks: BTreeSet::new(),
+            history: History::new(state.clone()),
             state,
-            undo: vec![],
-            redo: vec![],
-            group_base: None,
             source,
         }
     }
@@ -222,23 +243,10 @@ impl EditorDocument {
     /// Browsing does not edit the file or clear redo. An invalid selection is
     /// rejected before even ending an active gesture.
     pub fn select(&mut self, bank: usize, preset: usize) -> Result<(), String> {
-        let bundle = self
-            .state
-            .bundle
-            .as_ref()
-            .ok_or("document is an individual preset")?;
-        let next = bundle
-            .file
-            .banks()
-            .get(bank)
-            .and_then(|b| b.presets().get(preset))
-            .ok_or("bank/preset selection is out of range")?
-            .clone();
+        let mut selected = self.state.clone();
+        selected.select(bank, preset)?;
         self.end_gesture();
-        let bundle = self.state.bundle.as_mut().unwrap();
-        bundle.bank = bank;
-        bundle.preset = preset;
-        self.state.preset = Some(next);
+        self.state = selected;
         Ok(())
     }
 
@@ -339,7 +347,7 @@ impl EditorDocument {
     }
 
     /// Accept verified guitar state independently from the file-save baseline.
-    /// Reloaded models replace the working copies in one undo step.
+    /// A verified read or write establishes a new history baseline.
     pub fn accept_guitar_models(
         &mut self,
         models: &[(usize, usize, PresetFile)],
@@ -354,6 +362,9 @@ impl EditorDocument {
         names: &[(usize, String)],
         replace_working: bool,
     ) -> Result<(), String> {
+        if models.is_empty() && names.is_empty() {
+            return Ok(());
+        }
         let Some(baseline) = &self.library_baseline else {
             return Err("Open a guitar library first.".into());
         };
@@ -374,34 +385,49 @@ impl EditorDocument {
                 working.replace(*bank, *slot, model)?;
             }
         }
-        self.end_gesture();
-        if replace_working && working.as_bytes() != selected.file.as_bytes() {
-            next.preset = Some(working.banks()[selected.bank].presets()[selected.preset].clone());
+        if replace_working {
+            next.preset = working
+                .banks()
+                .get(selected.bank)
+                .and_then(|bank| bank.presets().get(selected.preset))
+                .cloned();
             selected.file = Arc::new(working);
-            self.commit_state(next);
         }
-        for state in std::iter::once(&mut self.state)
-            .chain(&mut self.undo)
-            .chain(&mut self.redo)
-        {
-            for (bank, slot, _) in models {
-                state.pasted_positions.remove(&(*bank, *slot));
+        for (bank, slot, _) in models {
+            next.pasted_positions.remove(&(*bank, *slot));
+        }
+        let mut original = next.clone();
+        let baseline = Arc::new(baseline);
+        let selected = original.bundle.as_mut().expect("guitar library");
+        selected.file = Arc::clone(&baseline);
+        let position = (selected.bank, selected.preset);
+        if original.select(position.0, position.1).is_err() {
+            if let Some(bank) = baseline
+                .banks()
+                .iter()
+                .position(|bank| !bank.presets().is_empty())
+            {
+                original.select(bank, 0)?;
+            } else {
+                original.preset = None;
             }
         }
+        original.pasted_positions.clear();
+
         self.verified_guitar_positions
             .extend(models.iter().map(|&(bank, slot, _)| (bank, slot)));
         self.verified_guitar_banks
             .extend(names.iter().map(|(bank, _)| *bank));
-        self.library_baseline = Some(Arc::new(baseline));
+        self.library_baseline = Some(baseline);
+        self.history.reset(original);
+        self.state = next;
         Ok(())
     }
 
     pub fn discard_changes(&mut self) {
         let selection = self.selection();
         self.state = self.saved.clone();
-        self.group_base = None;
-        self.undo.clear();
-        self.redo.clear();
+        self.history.clear_steps();
         if let Some((bank, slot)) = selection {
             let _ = self.select(bank, slot);
         }
@@ -490,10 +516,44 @@ impl EditorDocument {
         self.state.slot_bytes(bank, preset) != self.saved.slot_bytes(bank, preset)
     }
     pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
+        self.can_restore(HistoryAction::Undo)
     }
+
     pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
+        self.can_restore(HistoryAction::Redo)
+    }
+
+    pub fn can_restore(&self, action: HistoryAction) -> bool {
+        self.history_target(action).is_some()
+    }
+
+    fn history_target(&self, action: HistoryAction) -> Option<&DocumentState> {
+        self.history
+            .target(action, &self.state, DocumentState::same_contents)
+    }
+
+    /// Look up the model that would play after restoring the document.
+    pub fn restore_target(
+        &self,
+        action: HistoryAction,
+        preserve_selection: bool,
+    ) -> Option<(Option<(usize, usize)>, &PresetFile)> {
+        let target = self.history_target(action)?;
+        if preserve_selection
+            && let Some((bank, slot)) = self.selection()
+            && let Some(model) = target
+                .bundle
+                .as_ref()
+                .and_then(|bundle| bundle.file.banks().get(bank))
+                .and_then(|bank| bank.presets().get(slot))
+        {
+            return Some((Some((bank, slot)), model));
+        }
+        let position = target
+            .bundle
+            .as_ref()
+            .map(|bundle| (bundle.bank, bundle.preset));
+        Some((position, target.preset.as_ref()?))
     }
 
     pub fn apply(
@@ -539,25 +599,32 @@ impl EditorDocument {
     }
 
     fn commit_state(&mut self, next: DocumentState) {
-        let previous = std::mem::replace(&mut self.state, next);
-        if self.group_base.is_none() {
-            self.undo.push(previous);
-            self.redo.clear();
-        }
+        self.history
+            .record(std::mem::replace(&mut self.state, next));
     }
 
     pub fn undo(&mut self) {
-        self.end_gesture();
-        if let Some(previous) = self.undo.pop() {
-            self.redo.push(std::mem::replace(&mut self.state, previous));
-        }
+        self.restore(HistoryAction::Undo, false);
     }
+
     pub fn redo(&mut self) {
-        self.end_gesture();
-        if let Some(next) = self.redo.pop() {
-            self.undo.push(std::mem::replace(&mut self.state, next));
-        }
+        self.restore(HistoryAction::Redo, false);
     }
+
+    pub fn restore(&mut self, action: HistoryAction, preserve_selection: bool) -> bool {
+        let selection = self.selection().filter(|_| preserve_selection);
+        if !self
+            .history
+            .apply(action, &mut self.state, DocumentState::same_contents)
+        {
+            return false;
+        }
+        if let Some((bank, slot)) = selection {
+            let _ = self.state.select(bank, slot);
+        }
+        true
+    }
+
     pub fn save_copy(&mut self, path: &Path) -> Result<(), String> {
         self.end_gesture();
         save_new(path, self.as_bytes())?;
@@ -612,17 +679,12 @@ impl EditorDocument {
     }
 
     pub fn begin_gesture(&mut self) {
-        if self.group_base.is_none() {
-            self.group_base = Some(self.state.clone());
-        }
+        self.history.begin_gesture(&self.state);
     }
+
     pub fn end_gesture(&mut self) {
-        if let Some(base) = self.group_base.take()
-            && base.bytes() != self.as_bytes()
-        {
-            self.undo.push(base);
-            self.redo.clear();
-        }
+        self.history
+            .end_gesture(&self.state, DocumentState::same_contents);
     }
 }
 
@@ -779,6 +841,44 @@ fn validate_slot_model(model: &PresetFile) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guitar_read_store_and_sync_reset_the_original_to_verified_rows() {
+        let mut doc = EditorDocument::from_bundle(
+            BundleFile::new_default_bundle().unwrap(),
+            "guitar.vwb".into(),
+        )
+        .unwrap();
+        let original = doc.preset().clone();
+        doc.apply(|model| model.rename("Draft")).unwrap();
+        doc.accept_guitar_models(&[], false).unwrap();
+        assert!(doc.can_undo());
+
+        let mut read = original.clone();
+        read.rename("Read").unwrap();
+        doc.accept_guitar_models(&[(0, 0, read)], true).unwrap();
+        assert_eq!(doc.preset().name(), "Read");
+        assert!(!doc.can_undo());
+        assert!(!doc.can_restore(HistoryAction::RevertToOriginal));
+
+        doc.apply(|model| model.rename("Stored")).unwrap();
+        let stored = doc.preset().clone();
+        doc.accept_guitar_models(&[(0, 0, stored)], false).unwrap();
+        doc.apply(|model| model.rename("New draft")).unwrap();
+        assert!(doc.restore(HistoryAction::RevertToOriginal, true));
+        assert_eq!(doc.preset().name(), "Stored");
+
+        doc.select(0, 1).unwrap();
+        let mut read = original.clone();
+        read.rename("Synced").unwrap();
+        doc.accept_guitar_sync(&[(0, 0, read)], &[(0, "Synced bank".into())], true)
+            .unwrap();
+        doc.apply(|model| model.rename("Other draft")).unwrap();
+        assert!(doc.restore(HistoryAction::RevertToOriginal, true));
+        assert_eq!(doc.selection(), Some((0, 1)));
+        assert_eq!(doc.banks().unwrap()[0].name, "Synced bank");
+        assert_eq!(doc.banks().unwrap()[0].presets()[0].name(), "Synced");
+    }
 
     #[test]
     fn saving_a_library_copy_does_not_mark_edited_positions_as_stored() {
