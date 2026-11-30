@@ -163,7 +163,6 @@ enum Cancel {
     #[default]
     Never,
     BeforeStore,
-    AfterStore,
 }
 
 struct Fake {
@@ -228,9 +227,6 @@ impl Link for Fake {
         }
         if bytes.first() == Some(&0x61) && bytes.len() == 2 {
             self.store_at = Some(self.time);
-            if matches!(self.cancel, Cancel::AfterStore) {
-                self.stopped.set(true);
-            }
         }
         self.inbox.extend(incoming);
         Ok(())
@@ -439,20 +435,24 @@ fn all_five_modes_verify_and_switch_back_with_exact_transcripts() {
             Some(target(1).unwrap().program_number()),
             original,
         );
-        let mut fake = Fake::new(
-            script,
-            if mode.listens() {
-                Cancel::Never
-            } else {
-                Cancel::AfterStore
-            },
-        );
+        let mut fake = Fake::new(script, Cancel::Never);
+        let stopped = Rc::clone(&fake.stopped);
         let mut prompts = vec![];
-        run(&mut fake, &p, |phrase| {
-            prompts.push(phrase.to_owned());
-            Ok(())
-        })
+        run_with_messages(
+            &mut fake,
+            &p,
+            |phrase| {
+                prompts.push(phrase.to_owned());
+                Ok(())
+            },
+            |message| {
+                if message.starts_with("The guitar confirmed the save to ") {
+                    stopped.set(true);
+                }
+            },
+        )
         .unwrap();
+        assert_eq!(stopped.get(), !mode.listens());
         assert_eq!(
             prompts[0],
             match mode {

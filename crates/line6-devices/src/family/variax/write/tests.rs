@@ -2,7 +2,7 @@ use super::*;
 use crate::gate::{AllClosed, GatePolicy};
 use crate::session::Quiet;
 use crate::session::testing::AllowAll;
-use std::{collections::VecDeque, path::Path as FilePath};
+use std::{cell::Cell, collections::VecDeque, path::Path as FilePath, rc::Rc};
 
 const ACK: &[u8] = &[0xf0, 0, 1, 0x0c, 7, 0, 0x71, 0xf7];
 const DSP_ON: &[u8] = &[0xf0, 0, 1, 0x0c, 7, 0, 0x4c, 0, 0xf7];
@@ -21,6 +21,7 @@ struct Recording {
     difference_in_flight: bool,
     notices: VecDeque<(Duration, Vec<u8>)>,
     store_notices: VecDeque<(Duration, Vec<u8>)>,
+    cancel_on_store_poll: Option<Rc<Cell<bool>>>,
     fail_at: Vec<usize>,
 }
 
@@ -67,6 +68,11 @@ impl Link for Recording {
 
     fn read(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>, String> {
         if let Some((delay, notice)) = self.notices.pop_front() {
+            if notice == ACK
+                && let Some(cancel) = &self.cancel_on_store_poll
+            {
+                cancel.set(true);
+            }
             if delay > timeout {
                 self.notices.push_front((delay - timeout, notice));
                 self.elapsed += timeout;
@@ -149,6 +155,63 @@ fn store_confirmation_success_timeout_and_unexpected_reply() {
         );
         assert_eq!(session.link.elapsed.as_millis(), elapsed_ms + 2);
         assert_cleanup(writes);
+    }
+}
+
+#[test]
+fn cancellation_during_the_store_poll_reports_unknown_even_with_an_ack() {
+    use crate::family::variax::procedures::VerifiedStoreError;
+
+    let bytes = packed("A model");
+    let program = Program::new("A model", &bytes).unwrap();
+    let preset = Preset::new(8, 2).unwrap();
+    for editor in [false, true] {
+        for reply_delay in [POLL, POLL + Duration::from_millis(1)] {
+            let cancel = Rc::new(Cell::new(false));
+            let mut log = Quiet;
+            let mut session = Session::new(
+                Recording {
+                    store_notices: VecDeque::from([(reply_delay, ACK.to_vec())]),
+                    cancel_on_store_poll: Some(Rc::clone(&cancel)),
+                    ..Default::default()
+                },
+                &AllowAll,
+                &mut log,
+            );
+            let error = if editor {
+                editor_patch_block(
+                    &mut session,
+                    true,
+                    |session| match store_editor_patch(session, preset, &program, || cancel.get()) {
+                        Err(VerifiedStoreError::Unknown(error)) => Err::<(), _>(error),
+                        result => panic!("expected an unknown editor store result, got {result:?}"),
+                    },
+                    |_| panic!("cancelled Sync must not play back"),
+                )
+                .unwrap_err()
+            } else {
+                match store_checked(&mut session, preset, &program, || cancel.get()) {
+                    Err(StoreError::Other(error)) => error,
+                    result => panic!("expected an unknown store result, got {result:?}"),
+                }
+            };
+
+            assert_eq!(
+                error,
+                "Cancelled while waiting for the Variax store reply. Slot state is unknown."
+            );
+            let quiet_checks = Duration::from_millis(if editor { 0 } else { 2 });
+            assert_eq!(
+                session.link.elapsed,
+                SESSION_SETTLE + STORE_SETTLE + quiet_checks + POLL
+            );
+            assert_eq!(
+                session.link.writes[33..36].concat(),
+                [0xf0, 0, 1, 0x0c, 7, 0, 0x61, 42, 0xf7]
+            );
+            assert_eq!(session.link.writes.len(), 43);
+            assert_cleanup(&session.link.writes);
+        }
     }
 }
 
