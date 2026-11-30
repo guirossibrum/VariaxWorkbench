@@ -1009,7 +1009,7 @@ pub fn read_library_checked<L: Link>(
         return Err("Variax library read cancelled.".into());
     }
     let identified = identify_variax_checked(session, check_identity)?;
-    sweep_identified_library(session, identified, cancelled, progress, None, None).map_err(
+    sweep_identified_library(session, identified, cancelled, progress, None, None, false).map_err(
         |error| {
             if error.cleanup_failed {
                 cleanup_failed();
@@ -1060,6 +1060,7 @@ fn sweep_library_from<L: Link>(
         progress,
         programs,
         known_start,
+        false,
     )
     .map_err(String::from)
 }
@@ -1097,6 +1098,7 @@ fn sweep_identified_library<L: Link>(
     mut progress: impl FnMut(&StoredPreset),
     mut programs: Option<&mut backup::ProgramCaptures>,
     known_start: Option<KnownStart<'_>>,
+    bypass_dsp: bool,
 ) -> Result<Library, SweepError> {
     const CANCELLED: &str = "Variax library read cancelled.";
     let event = Trace::LibrarySweep.event();
@@ -1154,52 +1156,61 @@ fn sweep_identified_library<L: Link>(
                 let mut presets = Vec::new();
                 let mut bank_names = Vec::new();
                 let mut stopped = None;
-                for preset in Preset::all() {
-                    if cancelled() {
-                        stop_reason.set(Reason::Cancelled);
-                        stopped = Some(CANCELLED.into());
-                        break;
-                    }
-                    switched = true;
-                    let stored = match read_stored(session, preset) {
-                        Ok(stored) => stored,
-                        Err(error) => {
-                            stopped = Some(format!(
-                                "{} {}: {error}",
-                                preset.bank_name(),
-                                preset.slot() + 1
-                            ));
-                            break;
-                        }
-                    };
-                    presets.push(stored);
-                    if let Some(programs) = &mut programs
-                        && let Err(error) = programs.capture(session, preset, &mut cancelled)
-                    {
-                        stopped = Some(format!(
-                            "{} {} full program: {error}",
-                            preset.bank_name(),
-                            preset.slot() + 1
-                        ));
-                        break;
-                    }
-                    progress(presets.last().expect("the preset just read"));
-                    if preset.slot() + 1 == PRESETS_PER_BANK {
+                let read = |session: &mut Session<L>| {
+                    for preset in Preset::all() {
                         if cancelled() {
                             stop_reason.set(Reason::Cancelled);
                             stopped = Some(CANCELLED.into());
                             break;
                         }
-                        match read_current_bank_name(session) {
-                            Ok(name) => bank_names.push((preset.bank(), name)),
+                        switched = true;
+                        let stored = match read_stored(session, preset) {
+                            Ok(stored) => stored,
                             Err(error) => {
-                                stopped =
-                                    Some(format!("{} bank name: {error}", preset.bank_name()));
+                                stopped = Some(format!(
+                                    "{} {}: {error}",
+                                    preset.bank_name(),
+                                    preset.slot() + 1
+                                ));
                                 break;
+                            }
+                        };
+                        presets.push(stored);
+                        if let Some(programs) = &mut programs
+                            && let Err(error) = programs.capture(session, preset, &mut cancelled)
+                        {
+                            stopped = Some(format!(
+                                "{} {} full program: {error}",
+                                preset.bank_name(),
+                                preset.slot() + 1
+                            ));
+                            break;
+                        }
+                        progress(presets.last().expect("the preset just read"));
+                        if preset.slot() + 1 == PRESETS_PER_BANK {
+                            if cancelled() {
+                                stop_reason.set(Reason::Cancelled);
+                                stopped = Some(CANCELLED.into());
+                                break;
+                            }
+                            match read_current_bank_name(session) {
+                                Ok(name) => bank_names.push((preset.bank(), name)),
+                                Err(error) => {
+                                    stopped =
+                                        Some(format!("{} bank name: {error}", preset.bank_name()));
+                                    break;
+                                }
                             }
                         }
                     }
-                }
+                    Ok(stopped.is_none().then_some(()))
+                };
+                editor_library::with_refresh_dsp(
+                    session,
+                    bypass_dsp,
+                    &session_cleanup_failed,
+                    read,
+                )?;
                 let restore = match known_start {
                     Some(start) if switched => {
                         Trace::PresetMatch

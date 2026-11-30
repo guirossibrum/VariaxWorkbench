@@ -103,12 +103,23 @@ pub(super) fn bank(script: &mut Script, reply: Vec<Vec<u8>>) {
     ]);
 }
 
+fn dsp(script: &mut Script, bypass: bool) {
+    script.extend([
+        (HEADER.into(), vec![]),
+        (vec![0x4c, u8::from(bypass)], vec![]),
+        (vec![0xf7], vec![]),
+    ]);
+}
+
 pub(super) fn end(script: &mut Script) {
     script.extend([(SESSION_OFF.into(), vec![]), (BRIDGE_OFF.into(), vec![])]);
 }
 
-fn whole_sweep(original: u8, duplicate: bool) -> Script {
+fn whole_sweep(original: u8, duplicate: bool, refresh: bool) -> Script {
     let mut script = start(original);
+    if refresh {
+        dsp(&mut script, true);
+    }
     for (index, highest) in [4, 64, 69, 74, 79, 84, 89, 94, 99, 104, 109, 59]
         .into_iter()
         .enumerate()
@@ -125,6 +136,9 @@ fn whole_sweep(original: u8, duplicate: bool) -> Script {
             &mut script,
             packets(&bank_reply(format!("Bank {index}").as_bytes())),
         );
+    }
+    if refresh {
+        dsp(&mut script, false);
     }
     if !duplicate {
         select(&mut script, original, original);
@@ -143,7 +157,7 @@ fn run(
     let mut fake = Fake::from_bytes(DevicePath::VariaxViaPodxt, script);
     fake.fail_at = fail_at;
     let mut session = Session::new(fake, &Policy(None), &mut quiet);
-    let result = refresh_on(&mut session, cancelled, progress);
+    let result = refresh_on_with_dsp(&mut session, cancelled, progress, true);
     session.link.assert_finished();
     result
 }
@@ -157,7 +171,7 @@ fn refresh_identity(mut script: Script) -> Script {
 fn refresh_returns_all_sixty_settings_and_twelve_bank_names_in_backup_order() {
     let mut progress = Vec::new();
     let capture = run(
-        refresh_identity(whole_sweep(85, false)),
+        refresh_identity(whole_sweep(85, false, true)),
         vec![],
         || false,
         |preset| progress.push(preset),
@@ -189,7 +203,7 @@ fn refresh_returns_all_sixty_settings_and_twelve_bank_names_in_backup_order() {
 
 #[test]
 fn refresh_retries_silent_identity_before_selecting_any_preset() {
-    let mut script = refresh_identity(whole_sweep(85, false));
+    let mut script = refresh_identity(whole_sweep(85, false, true));
     script.insert(0, (IDENTITY.into(), vec![]));
     let capture = run(script, vec![], || false, |_| {}).unwrap();
     assert_eq!(capture.identified.requests, 2);
@@ -232,7 +246,7 @@ fn refresh_does_not_retry_a_reply_from_unsupported_firmware() {
 #[test]
 fn a_damaged_metadata_block_retries_without_reselecting_and_the_backup_completes() {
     let original = 85;
-    let mut script = whole_sweep(original, false);
+    let mut script = whole_sweep(original, false, false);
     let damaged = script
         .iter()
         .position(|(request, _)| request == &[0xc0, 74])
@@ -271,8 +285,10 @@ fn a_damaged_metadata_block_retries_without_reselecting_and_the_backup_completes
 #[test]
 fn cancel_between_presets_attempts_switch_back_and_withholds_partial_library() {
     let mut script = refresh_identity(start(4));
+    dsp(&mut script, true);
     select(&mut script, 4, 4);
     select(&mut script, 3, 3);
+    dsp(&mut script, false);
     select(&mut script, 4, 4);
     end(&mut script);
     let processed = Cell::new(0);
@@ -304,10 +320,12 @@ fn cancel_between_presets_attempts_switch_back_and_withholds_partial_library() {
 #[test]
 fn a_failed_bank_name_read_stops_the_sweep_and_reselects_the_original() {
     let mut script = refresh_identity(start(4));
+    dsp(&mut script, true);
     for program in (0..=4).rev() {
         select(&mut script, program, program);
     }
     bank(&mut script, vec![]);
+    dsp(&mut script, false);
     select(&mut script, 4, 4);
     end(&mut script);
     let mut count = 0;
@@ -332,7 +350,7 @@ fn a_failed_bank_name_read_stops_the_sweep_and_reselects_the_original() {
 #[test]
 fn ambiguous_original_yields_complete_data_without_an_automatic_switch() {
     let capture = run(
-        refresh_identity(whole_sweep(4, true)),
+        refresh_identity(whole_sweep(4, true, true)),
         vec![],
         || false,
         |_| {},
@@ -345,7 +363,7 @@ fn ambiguous_original_yields_complete_data_without_an_automatic_switch() {
 
 #[test]
 fn complete_data_retains_the_bridge_release_failure() {
-    let script = refresh_identity(whole_sweep(4, false));
+    let script = refresh_identity(whole_sweep(4, false, true));
     let release_at = script.len() - 1;
     let capture = run(script, vec![release_at], || false, |_| {}).unwrap();
     assert_eq!(capture.library.presets.len(), 60);
@@ -368,7 +386,12 @@ fn missing_permission_refuses_before_the_identity_request() {
             &policy,
             &mut quiet,
         );
-        let result = refresh_on(&mut session, || false, |_| panic!("unexpected progress"));
+        let result = refresh_on_with_dsp(
+            &mut session,
+            || false,
+            |_| panic!("unexpected progress"),
+            true,
+        );
         let Err(RefreshError::Read(error)) = result else {
             panic!("missing gate must refuse");
         };

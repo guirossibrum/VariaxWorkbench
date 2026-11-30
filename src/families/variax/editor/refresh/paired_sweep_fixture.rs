@@ -20,6 +20,8 @@ pub(super) struct Input {
     reply: Option<Vec<u8>>,
     elapsed: Duration,
     session: bool,
+    dsp_commands: Vec<bool>,
+    dsp_terminator_pending: bool,
     relay: bool,
 }
 
@@ -38,6 +40,8 @@ impl Default for Input {
             reply: None,
             elapsed: Duration::ZERO,
             session: false,
+            dsp_commands: Vec::new(),
+            dsp_terminator_pending: false,
             relay: false,
         }
     }
@@ -70,6 +74,7 @@ impl Input {
             if self.miss {
                 assert_eq!(self.identities, 2);
                 assert!(self.programs.is_empty() && self.banks == 0);
+                assert!(self.dsp_commands.is_empty());
             }
             stats(self.identities, self.programs.len(), self.banks);
             if self.banks == BANKS.len() {
@@ -78,6 +83,7 @@ impl Input {
                     .chain([self.expected_return])
                     .collect();
                 assert_eq!(self.programs, expected);
+                assert_eq!(self.dsp_commands, [true, false]);
                 if !self.fail_return {
                     assert_eq!(self.preset, self.expected_return);
                 }
@@ -149,6 +155,13 @@ impl Link for Input {
             [0xf0, 0, 1, 0x0c, 3, 0x23, state @ (0 | 1), 0xf7] => self.relay = *state == 1,
             [0xc0, program] => {
                 assert!(self.relay && self.session);
+                let expected_dsp = if self.banks == BANKS.len() {
+                    &[true, false][..]
+                } else {
+                    &[true][..]
+                };
+                assert_eq!(self.dsp_commands, expected_dsp);
+                assert!(!self.dsp_terminator_pending);
                 self.programs.push(*program);
                 if self.fail_return && self.banks == BANKS.len() {
                     return Err("Synthetic preset selection failure.".into());
@@ -156,6 +169,16 @@ impl Link for Input {
                 self.preset = *program;
             }
             [0xf0, 0, 1, 0x0c, 7, 0] | [0x6d] => {}
+            [0x4c, bypass @ (0 | 1)] => {
+                assert!(self.relay && self.session);
+                assert!(!self.dsp_terminator_pending);
+                if *bypass == 1 {
+                    assert!(self.programs.is_empty());
+                }
+                self.dsp_commands.push(*bypass == 1);
+                self.dsp_terminator_pending = true;
+            }
+            [0xf7] if std::mem::take(&mut self.dsp_terminator_pending) => {}
             [0xf7] => {
                 let mut reply = vec![0xf0, 0, 1, 0x0c, 7, 4, 0x6d];
                 reply.extend(BANKS[self.banks].as_bytes());

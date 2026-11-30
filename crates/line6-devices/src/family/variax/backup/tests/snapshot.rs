@@ -81,7 +81,7 @@ pub(super) fn fixture(
 }
 
 fn capture(duplicate: bool, fail_release: bool) -> variax::Library {
-    let mut script = whole_sweep(85, duplicate);
+    let mut script = whole_sweep(85, duplicate, false);
     script[0].1 = packets(&identity_reply());
     let release = script.len() - 1;
     let mut fake = Fake::from_bytes(DevicePath::VariaxViaPodxt, script);
