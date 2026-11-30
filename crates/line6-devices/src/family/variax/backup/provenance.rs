@@ -431,6 +431,7 @@ fn emit_capture_fact(route: RouteClass, phase: Phase, reason: Option<Reason>, ou
         duration: None,
         route,
         request_kind: None,
+        send_size: None,
         reply_kind: None,
         sequence: None,
     });
@@ -509,6 +510,10 @@ impl<L: CaptureLink> Link for CheckedLink<'_, L> {
     fn path(&self) -> Path {
         self.link.path()
     }
+    fn usb_packet_size(&self) -> Option<usize> {
+        self.link.usb_packet_size()
+    }
+
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
         self.check()?;
         self.link.write(bytes)

@@ -12,7 +12,7 @@ use crate::midi::Identity;
 use crate::read_session::IDENTITY_REQUEST;
 use crate::session_log::{Endpoint, Operation};
 use line6_devices::session::{
-    IdentityInput, Observation, Outcome, ReplyKind, RequestKind, RouteClass, Stage,
+    IdentityInput, Observation, Outcome, ReplyKind, RequestKind, RouteClass, SendSize, Stage,
 };
 use std::collections::VecDeque;
 use std::sync::{
@@ -406,6 +406,10 @@ pub(crate) trait IdentityTransport {
         RouteClass::Unspecified
     }
 
+    fn identity_usb_packets(&self) -> Option<usize> {
+        None
+    }
+
     fn detach_if_active(&mut self) -> Result<(), IdentityFailure>;
     fn claim_interface(&mut self) -> Result<(), IdentityFailure>;
     fn set_alternate(&mut self) -> Result<(), IdentityFailure>;
@@ -627,6 +631,7 @@ struct IdentityTrace {
     operation: Operation,
     route: RouteClass,
     device_check_child: bool,
+    usb_packets: Option<usize>,
 }
 
 impl IdentityTrace {
@@ -645,6 +650,8 @@ impl IdentityTrace {
             duration: Some(start.elapsed()),
             route: self.route,
             request_kind: Some(RequestKind::Identity),
+            send_size: (stage == Stage::Send)
+                .then(|| SendSize::new(&IDENTITY_REQUEST, self.usb_packets, None)),
             reply_kind: reply,
             sequence: Some(sequence),
         });
@@ -884,6 +891,7 @@ fn run_exchange(
             operation,
             route: transport.route_class(),
             device_check_child,
+            usb_packets: transport.identity_usb_packets(),
         });
     if let Err(failure) = open_and_exchange(
         transport,

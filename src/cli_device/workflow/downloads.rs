@@ -657,6 +657,10 @@ impl Link for ObserveLink<'_> {
     fn route_class(&self) -> RouteClass {
         self.link.route_class()
     }
+    fn usb_packet_size(&self) -> Option<usize> {
+        self.link.usb_packet_size()
+    }
+
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
         if self.stale
             && !(self.kind.profile() == ProductProfile::Variax600

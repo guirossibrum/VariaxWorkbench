@@ -89,6 +89,7 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 
 - [ ] #271 owner verification for the Variax 300/600 evidence branch remains pending with its approvals open. The separate PODxt 299-entry diagnostic remains closed pending owner approval. Rig Check step 2.7 compares the identity captured in 2.1 offline.
 
+- [ ] [#432](https://github.com/guirossibrum/VariaxWorkbench/issues/432) Owner rig confirmation of disabled-tuning shift timing, the pitch after enabling, and send sizes in session logs.
 - [ ] #245 first owner run of the 0x3B difference audition. Live approval is closed. Editor sends and stores in #204/#205 use their own compile-time switches and require separately approved owner runs. [Difference audition card](variax-diff-listen-test-card.md).
 
 - [ ] Rig Check on Windows and macOS [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262). Windows device actions remain offline. The private WinMM candidate has software checks for long-message ownership, teardown and ConfigMgr epochs. On the pinned x64 driver, verify the two directional bindings, removal and same-ID reappearance, fresh reply ingress, and the timing and release behavior of synchronous WinMM calls. Any owner-run PODxt identity exchange and teardown requires separate approval. Guitar relay and private interface routing need separate evidence. [Transport research and Windows prerequisites](rig-check/transport-research.md#windows-candidate-checkpoint).

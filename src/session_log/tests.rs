@@ -640,6 +640,7 @@ fn variax_transport_serializes_bounded_family_facts_and_keeps_checked_route() {
         duration: None,
         route: RouteClass::LinuxVariaxViaPodxtUsb,
         request_kind: None,
+        send_size: None,
         reply_kind: None,
         sequence: None,
     };
@@ -931,6 +932,7 @@ fn paired_startup_distinguishes_interrupt_wait_recovery_and_terminal_failure() {
             duration: Some(Duration::from_millis(30)),
             route: RouteClass::LinuxVariaxViaPodxtUsb,
             request_kind: Some(RequestKind::Identity),
+            send_size: None,
             reply_kind: None,
             sequence: Some(1),
         });
@@ -994,4 +996,148 @@ fn paired_startup_distinguishes_interrupt_wait_recovery_and_terminal_failure() {
         assert_eq!(rows[9]["caused_by"], json!(check.id()));
     }
     drop(foreign_guard);
+}
+
+#[test]
+fn session_send_records_report_redacted_sizes_for_variax_and_podxt() {
+    use line6_devices::{
+        family::{
+            podxt::{Location, PodxtRequest},
+            variax::{
+                procedures::{Image, METADATA, set_firmware_checksum},
+                write::{Edit, Program, edit_editor_connected},
+            },
+        },
+        gate::{GatePolicy, Operation as GateOperation},
+        session::{Link, Path, Quiet, Session},
+    };
+
+    struct Wire {
+        path: Path,
+        packet: Option<usize>,
+        writes: Vec<Vec<u8>>,
+    }
+
+    impl Link for Wire {
+        fn path(&self) -> Path {
+            self.path
+        }
+
+        fn usb_packet_size(&self) -> Option<usize> {
+            self.packet
+        }
+
+        fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+            self.writes.push(bytes.to_vec());
+            Ok(())
+        }
+
+        fn read(&mut self, _: Duration) -> Result<Option<Vec<u8>>, String> {
+            panic!("test sends require no replies")
+        }
+
+        fn elapsed(&self) -> Duration {
+            Duration::ZERO
+        }
+
+        fn pause(&mut self, _: Duration) {}
+    }
+
+    struct Allow;
+    impl GatePolicy for Allow {
+        fn allows(&self, _: GateOperation) -> bool {
+            true
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(dir.path().to_owned()), Severity::Trace);
+    let variax = Operation::with_log(&log, Endpoint::Variax);
+    let podxt = Operation::with_log(&log, Endpoint::Podxt);
+    let mut initial: Image = [0; line6_devices::family::variax::procedures::PROGRAM_BYTES];
+    initial[METADATA.start..][..18].fill(b' ');
+    let mut target = initial;
+    // A two-word run and a separate one-word run. The patch body never reaches JSON.
+    for word in [0, 1, 3] {
+        target[word * 3..][..3].copy_from_slice(&[0x12, 0x34, 0x56]);
+    }
+    set_firmware_checksum(&mut initial);
+    set_firmware_checksum(&mut target);
+    let initial = Program::new("", &initial).unwrap();
+    let target = Program::new("", &target).unwrap();
+    let mut quiet = Quiet;
+    let wire = Wire {
+        path: Path::VariaxViaPodxt,
+        packet: Some(16),
+        writes: Vec::new(),
+    };
+    let mut session = Session::new(wire, &Allow, &mut quiet);
+    variax.observe_device(|| {
+        edit_editor_connected(
+            &mut session,
+            Edit::Difference {
+                previous: &initial,
+                next: &target,
+            },
+            || false,
+        )
+        .unwrap();
+        edit_editor_connected(&mut session, Edit::Full(&target), || false).unwrap();
+    });
+    let (difference, full) = session.link.writes.split_at(3);
+    let packets = |writes: &[Vec<u8>]| {
+        writes
+            .iter()
+            .map(|bytes| bytes.len().div_ceil(16))
+            .sum::<usize>()
+    };
+    assert_eq!((packets(difference), packets(full)), (5, 411));
+
+    for packet in [Some(16), None] {
+        let request = PodxtRequest::TunerMode(true);
+        let wire = Wire {
+            path: line6_devices::session::Request::path(request),
+            packet,
+            writes: Vec::new(),
+        };
+        let mut session = Session::new(wire, &Allow, &mut quiet);
+        podxt.observe_device(|| {
+            session.send(request).unwrap();
+            session
+                .send(PodxtRequest::Program(
+                    Location::tone_from_label("1B").unwrap(),
+                ))
+                .unwrap();
+            session.send(PodxtRequest::EditBuffer).unwrap();
+        });
+    }
+    drop(guard);
+    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let rows: Vec<Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let mut sent = rows
+        .iter()
+        .map(|row| &row["observation"])
+        .filter(|obs| obs["stage"] == "Send" && obs["outcome"] == "Sent");
+    for (kind, payload, packets, words) in [
+        ("VariaxDifference", 45, Some(5), Some(3)),
+        ("VariaxFullProgram", 6561, Some(411), None),
+        ("Controller", 3, Some(1), None),
+        ("ProgramChange", 2, Some(1), None),
+        ("PodxtTone", 2, Some(1), None),
+        ("Controller", 3, None, None),
+        ("ProgramChange", 2, None, None),
+        ("PodxtTone", 2, None, None),
+    ] {
+        let row = sent.next().unwrap();
+        assert_eq!(row.as_object().unwrap().len(), 11);
+        assert_eq!(row["request_kind"], kind);
+        assert_eq!(row["payload_bytes"], payload);
+        assert_eq!(row["usb_packets"], json!(packets));
+        assert_eq!(row["changed_words"], json!(words));
+    }
+    assert!(sent.next().is_none());
 }

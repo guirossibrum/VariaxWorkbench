@@ -573,6 +573,10 @@ impl<Rig> Link for UsbInterfaceLink<Rig> {
         self.spec.path
     }
 
+    fn usb_packet_size(&self) -> Option<usize> {
+        Some(self.spec.packet)
+    }
+
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
         self.write_usb_packets(bytes)
     }

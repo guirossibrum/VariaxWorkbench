@@ -184,6 +184,8 @@ fn request_name(kind: RequestKind) -> &'static str {
         VariaxBankName,
         VariaxPresetSpan,
         VariaxSlotRead,
+        VariaxDifference,
+        VariaxFullProgram,
         PodxtTone,
         PodxtStoredTone,
         PodxtGlobal,
@@ -273,7 +275,8 @@ pub(super) fn serialize_observation<S: Serializer>(
         + usize::from(variax.is_some())
         + usize::from(podxt.is_some())
         + usize::from(boundary.is_some())
-        + usize::from(identity_input.is_some());
+        + usize::from(identity_input.is_some())
+        + 3 * usize::from(observation.send_size.is_some());
     let mut record = serializer.serialize_struct("TransportObservation", fields)?;
     record.serialize_field("stage", stage_name(observation.stage))?;
     // The legacy gate operation ID is a closed, fieldless enum.
@@ -287,6 +290,11 @@ pub(super) fn serialize_observation<S: Serializer>(
     record.serialize_field("request_kind", &observation.request_kind.map(request_name))?;
     record.serialize_field("reply_kind", &observation.reply_kind.map(reply_name))?;
     record.serialize_field("sequence", &observation.sequence)?;
+    if let Some(size) = observation.send_size {
+        record.serialize_field("payload_bytes", &size.payload_bytes)?;
+        record.serialize_field("usb_packets", &size.usb_packets)?;
+        record.serialize_field("changed_words", &size.changed_words)?;
+    }
     if orphan_quiet {
         // An orphaned fragment has no complete reply header. The active
         // request above is wait context, not proof of who sent the fragment.
@@ -367,6 +375,7 @@ mod tests {
                 duration: None,
                 route: RouteClass::LinuxUsbInterrupt,
                 request_kind: None,
+                send_size: None,
                 reply_kind: None,
                 sequence: None,
             });
@@ -378,6 +387,7 @@ mod tests {
             duration: None,
             route: RouteClass::LinuxUsbInterrupt,
             request_kind: None,
+            send_size: None,
             reply_kind: None,
             sequence: None,
         });

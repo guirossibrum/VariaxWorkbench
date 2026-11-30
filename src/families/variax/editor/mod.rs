@@ -931,7 +931,7 @@ impl VariaxEditor {
             self.refresh.observe(device, trace);
             self.follow.observe(device, trace);
             let attachment = device.and_then(live_attachment::Attachment::verified);
-            self.live_edit.observe(attachment.clone());
+            self.live_edit.observe(device, attachment.clone());
             #[cfg(all(feature = "usb", any(target_os = "linux", test)))]
             self.string_volume.observe(attachment.clone());
             self.device_sync.observe(attachment);

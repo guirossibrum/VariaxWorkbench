@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 mod diagnostic;
 pub(crate) use diagnostic::emit;
 pub use diagnostic::{
-    Boundary, IdentityInput, Observation, Outcome, ReplyKind, RequestKind, RouteClass, Stage,
-    observe_boundary, with_observer,
+    Boundary, IdentityInput, Observation, Outcome, ReplyKind, RequestKind, RouteClass, SendSize,
+    Stage, observe_boundary, with_observer,
 };
 
 pub(crate) use diagnostic::{observe_boundary_result, record_boundary};
@@ -21,6 +21,7 @@ static NEXT_EXCHANGE: AtomicU64 = AtomicU64::new(1);
 struct Exchange {
     operation: Operation,
     kind: Option<RequestKind>,
+    send_size: Option<SendSize>,
     sequence: u64,
 }
 
@@ -55,6 +56,9 @@ pub trait Request: Copy + Debug {
     fn bytes(self) -> Vec<u8>;
     fn path(self) -> Path;
     fn operation(self) -> Operation;
+    fn changed_words(self) -> Option<usize> {
+        None
+    }
 }
 
 /// A transport receive step. A terminal gap can carry bytes the transport
@@ -71,6 +75,10 @@ pub trait Link {
     fn path(&self) -> Path;
     fn route_class(&self) -> RouteClass {
         RouteClass::Unspecified
+    }
+    /// Interrupt packet size when this link packetizes each write directly.
+    fn usb_packet_size(&self) -> Option<usize> {
+        None
     }
     fn write(&mut self, bytes: &[u8]) -> Result<(), String>;
     /// Write a chunk of an ordinary live program using native transport pacing.
@@ -99,6 +107,10 @@ pub trait Link {
 impl<L: Link + ?Sized> Link for &mut L {
     fn route_class(&self) -> RouteClass {
         (**self).route_class()
+    }
+
+    fn usb_packet_size(&self) -> Option<usize> {
+        (**self).usb_packet_size()
     }
 
     fn path(&self) -> Path {
@@ -171,6 +183,16 @@ pub struct Session<'a, L: Link> {
     require_expected_sysex: bool,
     last_request: Option<Exchange>,
     monitor_input: bool,
+}
+
+fn sysex_segments(bytes: &[u8], header_len: Option<usize>) -> [&[u8]; 3] {
+    let (header_end, payload_end) =
+        header_len.map_or((0, bytes.len()), |len| (len, bytes.len() - 1));
+    [
+        &bytes[..header_end],
+        &bytes[header_end..payload_end],
+        &bytes[payload_end..],
+    ]
 }
 
 impl<'a, L: Link> Session<'a, L> {
@@ -264,8 +286,8 @@ impl<'a, L: Link> Session<'a, L> {
 
     /// The only way bytes reach a device.
     pub fn send<R: Request>(&mut self, request: R) -> Result<(), String> {
-        let (started, bytes) = self.begin_send(request)?;
-        self.note(format!("OUT {}", hex(&bytes)));
+        let (started, bytes) = self.begin_send(request, None)?;
+        self.note_send(&bytes);
         let result = self.link.write(&bytes);
         self.end_send(
             started,
@@ -281,6 +303,24 @@ impl<'a, L: Link> Session<'a, L> {
         result?;
         self.sent.push(bytes);
         Ok(())
+    }
+
+    fn note_send(&mut self, bytes: &[u8]) {
+        // Keep the existing text trace's command prefix for Rig Check reports.
+        let header = match bytes {
+            [0xf0, 0, 1, 0x0c, 7, 0, 0x3b | 0x43, ..] => Some(&bytes[..7]),
+            [0xf0, 0, 1, 0x0c, 3, 0x71, ..] => Some(&bytes[..6]),
+            _ => None,
+        };
+        if let Some(header) = header {
+            self.note(format!(
+                "OUT {} ({} payload bytes)",
+                hex(header),
+                SendSize::new(bytes, None, None).payload_bytes
+            ));
+        } else {
+            self.note(format!("OUT {}", hex(bytes)));
+        }
     }
 
     fn observing(&self) -> bool {
@@ -302,6 +342,9 @@ impl<'a, L: Link> Session<'a, L> {
             duration,
             route: self.link.route_class(),
             request_kind: request.and_then(|request| request.kind),
+            send_size: (stage == Stage::Send)
+                .then(|| request.and_then(|request| request.send_size))
+                .flatten(),
             reply_kind,
             sequence: request.map(|request| request.sequence),
         };
@@ -401,6 +444,7 @@ impl<'a, L: Link> Session<'a, L> {
     fn begin_send<R: Request>(
         &mut self,
         request: R,
+        stream: Option<(usize, Option<usize>)>,
     ) -> Result<(Option<TimedObservation>, Vec<u8>), String> {
         self.check_receive_continuity()?;
         let allowed = self.check_request(request);
@@ -410,6 +454,20 @@ impl<'a, L: Link> Session<'a, L> {
             kind: bytes
                 .as_deref()
                 .map(|bytes| RequestKind::classify(request.operation(), bytes)),
+            send_size: bytes.as_deref().map(|bytes| {
+                let usb_packets = self.link.usb_packet_size().map(|packet| match stream {
+                    None => bytes.len().div_ceil(packet),
+                    Some((chunk, header)) => sysex_segments(bytes, header)
+                        .iter()
+                        .map(|segment| {
+                            let whole_chunks = segment.len() / chunk;
+                            let tail = segment.len() % chunk;
+                            whole_chunks * chunk.div_ceil(packet) + tail.div_ceil(packet)
+                        })
+                        .sum(),
+                });
+                SendSize::new(bytes, usb_packets, request.changed_words())
+            }),
             sequence: NEXT_EXCHANGE.fetch_add(1, Ordering::Relaxed),
         });
         let started = self.begin_observation(Stage::Send, exchange);
@@ -469,16 +527,9 @@ impl<'a, L: Link> Session<'a, L> {
         mut check_stop: impl FnMut() -> Result<(), &'static str>,
         write: fn(&mut L, &[u8]) -> Result<(), String>,
     ) -> Result<(), String> {
-        let (started, bytes) = self.begin_send(request)?;
-        self.note(format!("OUT {}", hex(&bytes)));
-        let (header_end, payload_end) =
-            separate_header_len.map_or((0, bytes.len()), |len| (len, bytes.len() - 1));
-        let segments = [
-            &bytes[..header_end],
-            &bytes[header_end..payload_end],
-            &bytes[payload_end..],
-        ];
-        let chunks = segments
+        let (started, bytes) = self.begin_send(request, Some((chunk_size, separate_header_len)))?;
+        self.note_send(&bytes);
+        let chunks = sysex_segments(&bytes, separate_header_len)
             .into_iter()
             .flat_map(|segment| segment.chunks(chunk_size));
         for (index, chunk) in chunks.enumerate() {

@@ -153,6 +153,8 @@ pub enum RequestKind {
     VariaxBankName,
     VariaxPresetSpan,
     VariaxSlotRead,
+    VariaxDifference,
+    VariaxFullProgram,
     PodxtTone,
     PodxtStoredTone,
     PodxtGlobal,
@@ -184,12 +186,38 @@ impl RequestKind {
             (_, [0xf0, 0, 1, 0x0c, 7, 0, 0x3c, _, _, _, _, _, _, 3, 7, 3, ..]) => {
                 Self::VariaxMetadataSecond
             }
+            (_, [0xf0, 0, 1, 0x0c, 7, 0, 0x3b, ..]) => Self::VariaxDifference,
+            (_, [0xf0, 0, 1, 0x0c, 7, 0, 0x43, ..]) => Self::VariaxFullProgram,
             (_, [0xf0, 0, 1, 0x0c, 7, 0, 0x3c, ..]) => Self::VariaxPresetSpan,
             (_, [0xf0, 0, 1, 0x0c, 3, 0x23, 1, 0xf7]) => Self::VariaxBridgeEnable,
             (_, [0xf0, 0, 1, 0x0c, 3, 0x23, 0, 0xf7]) => Self::VariaxBridgeDisable,
             (_, [status, _]) if status & 0xf0 == 0xc0 => Self::ProgramChange,
             (_, [status, _, _]) if status & 0xf0 == 0xb0 => Self::Controller,
             _ => Self::FamilyCommand,
+        }
+    }
+}
+
+/// Sizes of an encoded request. The USB count describes the complete
+/// submission plan, including boundaries between transport writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SendSize {
+    pub payload_bytes: usize,
+    pub usb_packets: Option<usize>,
+    pub changed_words: Option<usize>,
+}
+
+impl SendSize {
+    pub fn new(message: &[u8], usb_packets: Option<usize>, changed_words: Option<usize>) -> Self {
+        let payload_bytes = match message {
+            [0xf0, 0, 1, 0x0c, .., 0xf7] => message.len() - 5,
+            [0xf0, .., 0xf7] => message.len() - 2,
+            _ => message.len(),
+        };
+        Self {
+            payload_bytes,
+            usb_packets,
+            changed_words,
         }
     }
 }
@@ -244,6 +272,7 @@ pub struct Observation {
     pub duration: Option<Duration>,
     pub route: RouteClass,
     pub request_kind: Option<RequestKind>,
+    pub send_size: Option<SendSize>,
     pub reply_kind: Option<ReplyKind>,
     pub sequence: Option<u64>,
 }
@@ -323,6 +352,7 @@ pub(crate) fn record_boundary(
         duration,
         route,
         request_kind: None,
+        send_size: None,
         reply_kind: None,
         sequence: None,
     });

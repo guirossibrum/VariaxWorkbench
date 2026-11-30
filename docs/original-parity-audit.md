@@ -300,6 +300,46 @@ one. `L6VariaxPatchManager._OnCC` filters tone and volume through 250 ms
 after the change. GUI and CLI share the send procedures. The CLI checks
 one submitted draft at a time through the existing typed command.
 
+#### Pitch shifts with alternate tuning disabled (#432)
+
+In the Windows Workbench 1.75 archive, CFR's
+`modules/variax/editor/L6VariaxEditor.java` shows `OnParamChange`,
+`ShiftTuning` and `SetAllStringShift` forwarding shift edits through the
+normal parameter path. In `modules/variax/device/L6VariaxMIDITranscoder.java`,
+`GeneratePatch` writes all six signed shifts to metadata even when
+`0x2050000` (Alternate Tuning Enable) is false. `EncodeParamChange` invokes
+`EncodeEBDifference` without testing the tuning state. `EncodeEBDifference`
+sends `0x3B` when program words change and sends nothing for an empty
+difference. Only a change to `0x2050000` renders the muted transition and
+then calls `EncodePatch` for the unmuted `0x43`. The Windows and
+macOS archives have byte-identical `L6VariaxEditor`, `L6VariaxPatchManager`
+and `L6VariaxMIDITranscoder` classes. Workbench seeds the difference
+baseline when `L6VariaxPatchManager.OnSetCurrentPatch` selects a synchronized
+slot. It calls `UpdateEBData`, which tells the transcoder to record the
+rendered patch as the current guitar image.
+
+In Build 750 the startup library sweep sent the PC to recall a stored slot.
+The editor discarded that baseline when it opened the downloaded library,
+then Follow briefly lost verification on the same attachment. The first
+shift with tuning disabled used an unknown-baseline upload and took 2,174 ms.
+The editor now retains the recalled baseline through publication and a
+temporary verification lapse on the same still-present attachment when no
+command is in flight. The editor establishes this baseline after a
+successful stored-slot recall and clears it on detach or attachment change.
+Offline sends confirm that a single disabled shift changes one metadata word
+and that enabling tuning sends the muted difference and a full program with
+the edited pitch. Owner rig timing remains pending.
+
+Structured Send records for Variax and PODxt include the request kind,
+`payload_bytes`, `usb_packets` and `changed_words`. A Line 6 SysEx payload
+excludes the manufacturer envelope and terminator, a universal SysEx payload
+excludes the start and terminator, and short MIDI messages count all bytes.
+For example, a Variax `0x43` logs 6,561 payload bytes and 411 interrupt
+packets. The packet count includes the actual transport write boundaries
+and describes the complete submission even if a send fails partway. It is
+null on routes whose driver or OS owns packet framing. Only Variax `0x3B`
+records have a changed-word count.
+
 ## PODxt Live tuner (#314)
 
 **Approved deviation** for the two popup presentations. The tuner exchange
