@@ -17,8 +17,8 @@ RUN_ID = "12345"
 RUSTC_COMMIT = "a" * 40
 DMG = OWNER_DMG
 OWNER_BUILD_PROFILES = {
-    "linux": (["gui", "usb"], "host-std-v1"),
-    "macos": (["gui", "portable-math", "usb"], "software-wide-v1/libm-0.2.16"),
+    "linux": (["gui", "pinned-math", "usb"], "pinned-glibc-corpus-v1"),
+    "macos": (["gui", "pinned-math", "usb"], "pinned-glibc-corpus-v1"),
     "windows": (["gui", "portable-math"], "software-wide-v1/libm-0.2.16"),
 }
 SCRIPTS = Path(__file__).resolve().parent
@@ -528,15 +528,15 @@ printf '%s\n' "$checksum"
         manifest_path = delivery / "release-manifest.json"
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         del manifest["platforms"]["linux"]["files"]["variax-workbench"]
-        manifest["platforms"]["linux"]["features"] = ["gui", "portable-math", "usb"]
         for platform, entry in manifest["platforms"].items():
             del entry["math_profile"]
             if platform == "windows":
                 continue
+            entry["features"] = ["gui", "portable-math", "usb"]
             report = delivery / platform / "verification.txt"
             old_digest = sha256(report)
             report.write_text("\n".join(
-                line.replace("Profile owner-usb (gui,usb)", "Profile owner-usb (gui,portable-math,usb)")
+                line.replace("Profile owner-usb (gui,pinned-math,usb)", "Profile owner-usb (gui,portable-math,usb)")
                 for line in report.read_text(encoding="utf-8").splitlines()
                 if not line.startswith("Math profile ")
             ), encoding="utf-8")

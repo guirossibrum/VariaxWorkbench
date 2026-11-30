@@ -8,8 +8,8 @@ Offline tests check the editor sequences against Workbench 1.75.
 
 Use a verified recorded library backup and the
 [owner USB package](../../../../docs/release-build.md#private-owner-usb-build).
-Linux uses `gui,usb` (`host-std-v1`). macOS uses
-`gui,portable-math,usb` (`software-wide-v1/libm-0.2.16`). The session log
+Linux and macOS use `gui,pinned-math,usb` (`pinned-glibc-corpus-v1`).
+The session log
 records the coefficient profile with each rendered live send. The editor
 uses the bundled model library. To override it with local data,
 place `variax-live-reference/models.tsv` beside the editor preferences,
@@ -48,8 +48,8 @@ covered separately by #205.
 
 ## Prepare the optional local override offline
 
-Use a `host-std-v1` owner build for this exact-original-reference override.
-For the portable profile's owner-approved differences, use the bundled models.
+This override checks each candidate from the owner package against an
+exact original-reference digest. Use the bundled models for the standard test.
 
 Use the same Mac coefficient oracle and original Java mapping as
 `scripts/verify_factory_programs.py`. The artifact root holds the pinned

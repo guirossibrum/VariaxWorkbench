@@ -55,7 +55,7 @@ done
 
             for profile, features, level, math_profile in (
                 ("offline", "gui,portable-math", "ERROR", "software-wide-v1/libm-0.2.16"),
-                ("owner-usb", "gui,usb", "TRACE", "host-std-v1"),
+                ("owner-usb", "gui,pinned-math,usb", "TRACE", "pinned-glibc-corpus-v1"),
             ):
                 with self.subTest(profile=profile):
                     target = root / f"test-target-{profile}"

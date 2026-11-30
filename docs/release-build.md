@@ -110,19 +110,22 @@ Run this from Linux when only the private USB pair is needed.
 bash packaging/build-release.sh --owner-usb
 ```
 
-The Linux USB worker builds with `gui,usb` and reports `host-std-v1`. The
-macOS USB worker builds with `gui,portable-math,usb` and reports
-`software-wide-v1/libm-0.2.16`. Each records the compiled CLI's math profile
-in `verification.txt`. The Windows offline package uses `gui,portable-math`
-and the owner delivery manifest records its `software-wide-v1/libm-0.2.16`
-profile from the verified Windows feature set.
+The Linux and macOS owner USB workers build with `gui,pinned-math,usb`.
+Each verifies and records the compiled CLI's `pinned-glibc-corpus-v1`
+math profile in `verification.txt`. The owner delivery manifest records
+the same profile for both packages. The Windows offline package uses
+`gui,portable-math` and the manifest records
+`software-wide-v1/libm-0.2.16` from the verified Windows feature set.
+[Coefficient math profiles and evidence](math-profiles.md#owner-package-and-editor-profile-policy)
 
 The private pair command checks each package's revision and hashes, puts the Linux executables and
 local DMG under `backups/packages`, and copies the verified DMG to the Mac's
 Downloads folder. Both packages record one source SHA and build number and
 use the local Linux and Mac build hosts. Windows USB is pending. `--revision COMMIT`,
 `--mac-host HOST`, and `--output DIR` select the revision, SSH host and
-local evidence directory. Older owner revisions remain buildable.
+local evidence directory. For a revision predating the pinned-math package
+switch, use the release tooling from that revision. Saved deliveries can
+still use the current DMG retry command.
 
 The Linux host needs Rust 1.99.1, cached locked Cargo dependencies, OpenSSH
 and `flock`. The Mac needs working SSH access and Xcode command-line tools.
@@ -157,7 +160,9 @@ cache, and builds in the SDK with Cargo offline and Flatpak Builder downloads
 and updates disabled. The bundle export uses the source commit time. For
 reproduction, use the same Git revision, recorded SDK and platform commits,
 Rust compiler, and packaging tools. The public profile compiles ERROR
-logging and the owner profile compiles TRACE. Both use `gui,portable-math,usb,rusb/vendored`.
+logging and the owner profile compiles TRACE. Both use
+`gui,portable-math,usb,rusb/vendored`. The software-wide math profile supports
+offline rendering. Rendered Variax device sends require pinned or host math.
 The output directory contains the bundle, generated build manifest, effective
 Flatpak metadata, udev rule, revision and build-number files, verification
 report, release manifest, and detached SHA-256 list.

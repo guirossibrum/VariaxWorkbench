@@ -309,7 +309,7 @@ fn disabled_shift_from_a_recalled_preset_sends_one_word_then_enable_auditions_th
 
     if !matches!(
         variax_workbench::math::PROFILE,
-        "host-std-v1" | "software-wide-v1/libm-0.2.16"
+        "pinned-glibc-corpus-v1" | "host-std-v1"
     ) {
         return;
     }

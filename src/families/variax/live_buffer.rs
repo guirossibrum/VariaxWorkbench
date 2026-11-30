@@ -20,7 +20,7 @@ use std::{borrow::Cow, io::Read, path::Path};
 
 pub const LIVE_PREFERENCES_REQUIRED: &str = "Variax live sends require a local app data directory.";
 pub const LIVE_MATH_REQUIRED: &str =
-    "Rendered Variax edits require host-std-v1 or software-wide-v1/libm-0.2.16.";
+    "Rendered Variax edits require pinned-glibc-corpus-v1 or host-std-v1.";
 
 pub const LIVE_EDIT_LOCK_REASON: &str = "Live editing awaits its first owner test.";
 
@@ -168,12 +168,16 @@ pub fn prepare_recalled_send(
     Ok((prepared, previous))
 }
 
+pub(crate) fn editor_math_profile_allowed() -> bool {
+    matches!(
+        crate::math::PROFILE,
+        "pinned-glibc-corpus-v1" | "host-std-v1"
+    )
+}
+
 fn editor_rendering(preferences: Option<&Path>) -> Result<Rendering, String> {
     let preferences = preferences.ok_or(LIVE_PREFERENCES_REQUIRED)?;
-    if !matches!(
-        crate::math::PROFILE,
-        "host-std-v1" | "software-wide-v1/libm-0.2.16"
-    ) {
+    if !editor_math_profile_allowed() {
         return Err(LIVE_MATH_REQUIRED.into());
     }
     Rendering::load(preferences)

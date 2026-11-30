@@ -5,7 +5,9 @@ use crate::{
     hardware_gates::{Gate, is_locked, run_if_unlocked},
     preset::PresetFile,
     variax_library::{CompletedVariaxBackup, LibraryPreferences},
-    variax_live_buffer::{PreparedSend, Rendering, prepare_send, render},
+    variax_live_buffer::{
+        PreparedSend, Rendering, editor_math_profile_allowed, prepare_send, render,
+    },
 };
 use line6_devices::{
     family::variax::{
@@ -292,8 +294,8 @@ pub fn prepare_candidates<'a>(
     targets: impl Iterator<Item = &'a Target>,
     check_cancel: impl Fn() -> Result<(), String>,
 ) -> Result<Vec<Image>, String> {
-    if crate::math::PROFILE != "host-std-v1" {
-        return Err("Variax writes require the verified host-std-v1 math profile.".into());
+    if !editor_math_profile_allowed() {
+        return Err("Variax writes require pinned-glibc-corpus-v1 or host-std-v1.".into());
     }
     let source = Rendering::load(preferences)?;
     targets
@@ -344,4 +346,30 @@ pub fn read_restore_images(
                 .map_err(|_| format!("{} has an invalid program length.", path.display()))
         })
         .collect()
+}
+
+#[cfg(test)]
+#[test]
+fn candidate_render_admits_only_pinned_and_host_math() {
+    let scratch = tempfile::tempdir().unwrap();
+    let preferences = scratch.path().join("preferences");
+    let target = Target {
+        position: Preset::new(0, 0).unwrap(),
+        model: PresetFile::default_legacy_model().unwrap(),
+    };
+    let images = prepare_candidates(&preferences, std::iter::once(&target), || Ok(()));
+    match crate::math::PROFILE {
+        "pinned-glibc-corpus-v1" | "host-std-v1" => {
+            let models = crate::host::ModelLibrary::built_in().unwrap();
+            assert_eq!(
+                images.unwrap(),
+                [render(&target.model, models, false).unwrap()]
+            );
+        }
+        "software-wide-v1/libm-0.2.16" => assert_eq!(
+            images.unwrap_err(),
+            "Variax writes require pinned-glibc-corpus-v1 or host-std-v1."
+        ),
+        profile => panic!("update candidate admission coverage for {profile}"),
+    }
 }

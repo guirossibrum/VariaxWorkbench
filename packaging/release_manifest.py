@@ -13,9 +13,20 @@ from windows.package import GNU_BUILD_ORIGIN, GNU_TARGET, GNU_VERIFICATION, comp
 
 HOST_MATH_PROFILE = "host-std-v1"
 PORTABLE_MATH_PROFILE = "software-wide-v1/libm-0.2.16"
-OWNER_USB_FEATURES = {
-    "linux": ["gui", "usb"],
-    "macos": ["gui", "portable-math", "usb"],
+PINNED_MATH_PROFILE = "pinned-glibc-corpus-v1"
+OWNER_USB_MATH = {
+    "pinned": {
+        platform: (["gui", "pinned-math", "usb"], PINNED_MATH_PROFILE)
+        for platform in ("linux", "macos")
+    },
+    "option-a": {
+        "linux": (["gui", "usb"], HOST_MATH_PROFILE),
+        "macos": (["gui", "portable-math", "usb"], PORTABLE_MATH_PROFILE),
+    },
+    "legacy": {
+        platform: (["gui", "portable-math", "usb"], None)
+        for platform in ("linux", "macos")
+    },
 }
 
 OWNER_DMG = "Variax Workbench - Owner USB.dmg"
@@ -142,7 +153,7 @@ def verify(directory, revision, build_number=None):
 
 
 def verify_owner_delivery(directory, revision, build_number, run_id=None, *,
-                          require_cli=True, legacy_math=False):
+                          require_cli=True, owner_math="pinned"):
     linux = directory / "linux"
     artwork = linux / "assets/ui"
     artwork_files = [list(artwork.glob(f"{group}/*.png")) for group in ("shell", "pod-farm")]
@@ -178,15 +189,13 @@ def verify_owner_delivery(directory, revision, build_number, run_id=None, *,
             actual_checksums.append(f"{digest}  {path.relative_to(directory).as_posix()}")
         report = (directory / platform / "verification.txt").read_text(encoding="utf-8")
         lines = report.splitlines()
-        features = (OWNER_USB_FEATURES["macos"] if legacy_math
-                    else OWNER_USB_FEATURES[platform])
-        math_profile = PORTABLE_MATH_PROFILE if "portable-math" in features else HOST_MATH_PROFILE
+        features, math_profile = OWNER_USB_MATH[owner_math][platform]
         metadata = {
             "Commit ": revision,
             "Build number ": build_number,
             "Profile ": f"owner-usb ({','.join(features)})",
         }
-        if not legacy_math:
+        if math_profile is not None:
             metadata["Math profile "] = math_profile
         if platform == "macos":
             metadata["Package SHA-256 "] = digests[OWNER_DMG]
@@ -211,7 +220,7 @@ def verify_owner_delivery(directory, revision, build_number, run_id=None, *,
             "targets": TARGETS[platform],
             "files": digests,
         }
-        if not legacy_math:
+        if math_profile is not None:
             platforms[platform]["math_profile"] = math_profile
     if sorted(actual_checksums) != sorted(checksums):
         raise ValueError("owner pair: SHA256SUMS does not match the verified files")
@@ -219,7 +228,7 @@ def verify_owner_delivery(directory, revision, build_number, run_id=None, *,
     platforms["windows"] = verify_worker(
         directory / "windows", "windows", revision, build_number, local_windows=run_id is None,
     )
-    if not legacy_math:
+    if owner_math != "legacy":
         # The native Windows worker already verifies the offline feature set.
         platforms["windows"]["math_profile"] = PORTABLE_MATH_PROFILE
     manifest = {
@@ -280,13 +289,16 @@ def main():
             name = "manifest.json"
         elif args.owner_delivery or local_owner:
             require_cli = True
-            legacy_math = False
+            owner_math = "pinned"
             if saved is not None:
                 # Rechecking a recorded pre-CLI set uses its original file list.
                 try:
                     linux = saved["platforms"]["linux"]
                     files = linux["files"]
-                    legacy_math = "math_profile" not in linux
+                    if "math_profile" not in linux:
+                        owner_math = "legacy"
+                    elif linux["math_profile"] == HOST_MATH_PROFILE:
+                        owner_math = "option-a"
                 except (KeyError, TypeError) as error:
                     raise ValueError("invalid saved Linux release manifest") from error
                 if not isinstance(files, dict):
@@ -294,7 +306,7 @@ def main():
                 require_cli = "variax-workbench" in files
             manifest = verify_owner_delivery(
                 args.directory, args.revision, build_number, args.owner_delivery,
-                require_cli=require_cli, legacy_math=legacy_math,
+                require_cli=require_cli, owner_math=owner_math,
             )
             name = "release-manifest.json"
         else:

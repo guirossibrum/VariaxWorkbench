@@ -8,12 +8,14 @@ profile=offline
 expected_level=ERROR
 export VARIAX_LOG_PROFILE=v1
 features=gui,portable-math
+expected_math=software-wide-v1/libm-0.2.16
 if [[ "${1:-}" == --owner-usb ]]; then
     [[ $# -eq 2 ]] || die "Usage: $0 --owner-usb <private-output-directory>"
     profile=owner-usb
     expected_level=TRACE
     export VARIAX_LOG_PROFILE=owner
-    features+=,usb
+    features=gui,pinned-math,usb
+    expected_math=pinned-glibc-corpus-v1
     shift
 fi
 [[ $# -le 1 ]] || die "Usage: $0 [output-directory] or $0 --owner-usb <private-output-directory>"
@@ -166,7 +168,7 @@ cli="$mount/Variax Workbench.app/Contents/MacOS/variax-workbench"
 codesign --verify --strict "$cli"
 [[ "$("$cli" diagnostics log-default-level)" == "$expected_level" ]]
 math_profile=$("$cli" math-profile)
-[[ "$math_profile" == software-wide-v1/libm-0.2.16 ]] ||
+[[ "$math_profile" == "$expected_math" ]] ||
     die "Unexpected math profile: $math_profile"
 printf 'Math profile %s\n' "$math_profile" | tee -a "$report"
 if [[ "$profile" == offline ]]; then

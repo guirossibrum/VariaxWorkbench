@@ -160,15 +160,10 @@ scp "${ssh_options[@]}" "$mac_host:$remote/owner.dmg" "$mac_host:$remote/verific
     "$mac_host:$remote/DMG.sha256" "$macos/"
 grep -Fxq "Commit $revision" "$macos/verification.txt"
 grep -Fxq "Commit $revision" "$linux/verification.txt"
-grep -Fxq "Profile owner-usb (gui,usb)" "$linux/verification.txt"
-grep -Fxq "Math profile host-std-v1" "$linux/verification.txt"
-grep -Fxq "Profile owner-usb (gui,portable-math,usb)" "$macos/verification.txt"
-if ! grep -Fq 'Math profile ' "$macos/verification.txt" &&
-    ! git -C "$repo" show "$revision:packaging/macos/build.sh" | grep -F 'Math profile ' >/dev/null; then
-    # Older pinned macOS workers recorded the exact portable feature set.
-    printf '\nMath profile software-wide-v1/libm-0.2.16\n' >> "$macos/verification.txt"
-fi
-grep -Fxq "Math profile software-wide-v1/libm-0.2.16" "$macos/verification.txt"
+for report in "$linux/verification.txt" "$macos/verification.txt"; do
+    grep -Fxq "Profile owner-usb (gui,pinned-math,usb)" "$report"
+    grep -Fxq "Math profile pinned-glibc-corpus-v1" "$report"
+done
 grep -Fxq "Build number $VARIAX_BUILD_NUMBER" "$linux/verification.txt"
 if ! git -C "$repo" cat-file -e "$revision:app/BUILD_NUMBER" 2>/dev/null; then
     grep -Fxq "Build number $VARIAX_BUILD_NUMBER" "$macos/verification.txt"
