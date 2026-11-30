@@ -46,8 +46,6 @@ fn two_units() -> Vec<Bridge> {
         location: Some(Location {
             path: "8-3".into(),
             address: 8,
-            #[cfg(target_os = "macos")]
-            registry_id: 42,
         }),
         detail: None,
     });

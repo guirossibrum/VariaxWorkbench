@@ -36,11 +36,15 @@ fn spawned_cli_resolves_and_writes_logs_inside_the_fixture() {
     let root = fixture.path().join("app-data");
     let fallback_home = fixture.path().join("fallback-home");
     let command = || {
-        let mut command = workbench_command!("variax-workbench", &root);
+        let command = workbench_command!("variax-workbench", &root);
         // Also redirect the final HOME fallback on Linux. A path resolution
         // regression in this test must land somewhere inside the fixture.
         #[cfg(not(target_os = "macos"))]
-        command.env("HOME", &fallback_home);
+        let command = {
+            let mut command = command;
+            command.env("HOME", &fallback_home);
+            command
+        };
         command
     };
 

@@ -713,7 +713,7 @@ fn parser_rejects_bad_or_duplicate_selectors_before_workflow() {
     }
 }
 
-#[cfg(all(feature = "usb", target_os = "linux"))]
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
 mod captures;
 
 #[test]

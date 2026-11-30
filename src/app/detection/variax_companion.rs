@@ -404,7 +404,7 @@ impl Dispatch {
         Ok(Some(receive))
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(in crate::editor) fn fixture_has_queued_sweep(&self) -> bool {
         self.state
             .lock()
@@ -414,7 +414,7 @@ impl Dispatch {
             .any(|job| job.operation == Operation::Sweep)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(in crate::editor) fn fixture_miss_sweeps(&self, count: usize) {
         *self.fixture_sweep_misses.lock().unwrap() = count;
     }
@@ -440,12 +440,12 @@ impl Dispatch {
             .push((identities, selects, banks));
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(in crate::editor) fn fixture_sweeps(&self) -> Vec<(usize, usize, usize)> {
         self.fixture_sweeps.lock().unwrap().clone()
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(in crate::editor) fn fixture_partial_follow(&self) {
         self.fixture_follow_partial.store(true, Ordering::Release);
     }
@@ -455,7 +455,7 @@ impl Dispatch {
         self.fixture_follow_partial.swap(false, Ordering::AcqRel)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(in crate::editor) fn fixture_packet(&self, packet: Vec<u8>) {
         self.fixture_input.lock().unwrap().push_back(packet);
     }
