@@ -28,7 +28,7 @@ def inspect(target, arch, evidence, expect_owner_link):
     }
     cargo = [
         "cargo", "+1.99.1", "build", "--locked", "--offline", "--release",
-        "--no-default-features", "--features", "gui,portable-math,usb",
+        "--no-default-features", "--features", "gui,pinned-math,usb",
         "--target", target, "--bin", "rig-check", "--bin", "variax-workbench-gui",
         "--message-format=json-render-diagnostics",
     ]

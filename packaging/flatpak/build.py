@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from log_default import REPORT_PREFIX, verify_executable
+from release_manifest import PINNED_MATH_PROFILE
 
 APP_ID = "io.github.guirossibrum.VariaxWorkbench"
 ARCH = "x86_64"
@@ -24,7 +25,8 @@ SDK = "org.freedesktop.Sdk"
 BRANCH = "25.08"
 RUST = "1.99.1"
 MIN_FLATPAK = "1.16.0"
-FEATURES = ["gui", "portable-math", "usb", "rusb/vendored"]
+FEATURES = ["gui", "pinned-math", "usb", "rusb/vendored"]
+MATH_RECEIPT = "libexec/variax-workbench/math-profile.txt"
 BINARIES = ("variax-workbench-gui", "variax-workbench", "rig-check")
 LOCKS = ("variax-workbench-podxt-live.lock", "variax-workbench-podxt-live.active.lock")
 RULE = "70-variax-workbench.rules"
@@ -137,6 +139,9 @@ def verify_build(build_dir, level, revision):
     if context != CONTEXT:
         raise ValueError(f"Unexpected Flatpak sandbox permissions: {context}")
     files = build_dir / "files"
+    math_profile = (files / MATH_RECEIPT).read_text(encoding="ascii").strip()
+    if math_profile != PINNED_MATH_PROFILE:
+        raise ValueError(f"Unexpected compiled Flatpak math profile: {math_profile}")
     for name in BINARIES:
         launcher = files / "bin" / name
         binary = files / "libexec/variax-workbench" / name
@@ -159,6 +164,7 @@ def verify_build(build_dir, level, revision):
     ):
         if not (files / relative).stat().st_size:
             raise ValueError(f"Flatpak package file is empty: {relative}")
+    return math_profile
 
 
 def sha256(path):
@@ -166,13 +172,14 @@ def sha256(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def save_metadata(delivery, revision, number, profile, runtimes, compiler, epoch, level):
+def save_metadata(delivery, revision, number, profile, runtimes, compiler, epoch, level, math_profile):
     (delivery / "REVISION").write_text(revision + "\n", encoding="ascii")
     (delivery / "BUILD_NUMBER").write_text(str(number) + "\n", encoding="ascii")
     hashes = {path.name: sha256(path) for path in sorted(delivery.iterdir())}
     manifest = {
         "revision": revision, "build_number": number, "format": "flatpak",
         "app_id": APP_ID, "profile": profile, "default_log_level": level,
+        "math_profile": math_profile,
         "targets": [TARGET], "features": FEATURES, "runtime_branch": BRANCH,
         "runtime_commits": runtimes, "rustc": compiler.splitlines()[0],
         "rustc_commit": next(line.split()[1] for line in compiler.splitlines() if line.startswith("commit-hash: ")),
@@ -214,7 +221,7 @@ def build(repo, revision, number, profile, destination):
             f"--arch={ARCH}", f"--state-dir={stage / 'state'}", tree, manifest, cwd=stage)
         if prereqs()[0] != commits:
             raise ValueError("Flatpak SDK or platform changed during the build.")
-        verify_build(tree, level, revision)
+        math_profile = verify_build(tree, level, revision)
         export = stage / "repo"
         run("flatpak", "build-export", f"--arch={ARCH}", f"--timestamp={timestamp}",
             export, tree, recipe["branch"])
@@ -229,9 +236,9 @@ def build(repo, revision, number, profile, destination):
         shutil.copy2(source / "packaging/flatpak" / RULE, delivery)
         (delivery / "verification.txt").write_text(
             f"Commit {revision}\nBuild number {number}\nProfile {profile} ({','.join(FEATURES)})\n"
-            f"Target {TARGET}\n{REPORT_PREFIX}{level}\n", encoding="ascii",
+            f"Target {TARGET}\n{REPORT_PREFIX}{level}\nMath profile {math_profile}\n", encoding="ascii",
         )
-        save_metadata(delivery, revision, number, profile, commits, compiler, epoch, level)
+        save_metadata(delivery, revision, number, profile, commits, compiler, epoch, level, math_profile)
         package = destination / f"variax-workbench-flatpak-{profile}-build-{number}-{revision[:8]}-{stage.name.removeprefix('.flatpak-')}"
         run("mv", "-T", "--no-clobber", delivery, package)
         if delivery.exists():

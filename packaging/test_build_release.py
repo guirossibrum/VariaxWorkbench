@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from log_default import REPORT_PREFIX
-from release_manifest import OWNER_DMG, PROFILES, TARGET_MARKERS, record, sha256, verify
+from release_manifest import OWNER_DMG, PINNED_MATH_PROFILE, PROFILES, TARGET_MARKERS, record, sha256, verify
 from windows.package import APPS, GNU_BUILD_ORIGIN, GNU_TARGET, GNU_VERIFICATION, build_zip
 from windows.pe_fixture import executable
 
@@ -211,6 +211,7 @@ printf '%s\n' "$checksum"
             (directory / f"{platform}-verification.txt").write_text("\n".join((
                 f"Commit {self.revision}", "Build number 1", PROFILES[platform],
                 *TARGET_MARKERS[platform], checksum, REPORT_PREFIX + "ERROR",
+                *((f"Math profile {PINNED_MATH_PROFILE}",) if platform == "linux" else ()),
             )), encoding="utf-8")
             (directory / "manifest.json").write_text(
                 json.dumps(record(directory, platform, self.revision, "1")), encoding="utf-8",

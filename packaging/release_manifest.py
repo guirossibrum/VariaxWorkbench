@@ -42,8 +42,13 @@ TARGET_MARKERS = {
               "x86_64-apple-darwin MACOSX_DEPLOYMENT_TARGET=10.15"),
     "windows": ("Release target: x86_64-pc-windows-msvc",),
 }
+OFFLINE_FEATURES = {
+    "linux": ["gui", "pinned-math"],
+    "macos": ["gui", "portable-math"],
+    "windows": ["gui", "portable-math"],
+}
 PROFILES = {
-    "linux": "Profile offline (gui,portable-math)",
+    "linux": "Profile offline (gui,pinned-math)",
     "macos": "Profile offline (gui,portable-math)",
     "windows": "Features: gui,portable-math",
 }
@@ -75,6 +80,10 @@ def record(directory, platform, revision, build_number=None, *, local_windows=Fa
         raise ValueError(f"{platform}: report does not identify build {build_number}")
     if PROFILES[platform] not in lines:
         raise ValueError(f"{platform}: unexpected build profile")
+    if platform == "linux" and [line for line in lines if line.startswith("Math profile ")] != [
+        f"Math profile {PINNED_MATH_PROFILE}"
+    ]:
+        raise ValueError(f"linux: expected compiled math profile {PINNED_MATH_PROFILE}")
     targets = [GNU_TARGET] if local_windows else TARGETS[platform]
     markers = (f"Release target: {GNU_TARGET}",) if local_windows else TARGET_MARKERS[platform]
     for target_line in markers:
@@ -93,10 +102,12 @@ def record(directory, platform, revision, build_number=None, *, local_windows=Fa
         "default_log_level": level,
         "revision": revision,
         "profile": "offline",
-        "features": ["gui", "portable-math"],
+        "features": OFFLINE_FEATURES[platform],
         "targets": targets,
         "files": {package.name: package_digest, report_path.name: sha256(report_path)},
     }
+    if platform == "linux":
+        manifest["math_profile"] = PINNED_MATH_PROFILE
     if build_number is not None:
         manifest["build_number"] = int(build_number)
     if local_windows:

@@ -6,7 +6,7 @@ set -euo pipefail
 export RUSTC="$PWD/rust-toolchain/bin/rustc"
 binaries=(variax-workbench-gui variax-workbench rig-check)
 "$PWD/rust-toolchain/bin/cargo" build --offline --locked --release --no-default-features \
-    --features gui,portable-math,usb,rusb/vendored --bin "${binaries[0]}" --bin "${binaries[1]}" --bin "${binaries[2]}"
+    --features gui,pinned-math,usb,rusb/vendored --bin "${binaries[0]}" --bin "${binaries[1]}" --bin "${binaries[2]}"
 
 id=io.github.guirossibrum.VariaxWorkbench
 libexec="$FLATPAK_DEST/libexec/variax-workbench"
@@ -14,6 +14,7 @@ for name in "${binaries[@]}"; do
     install -Dm755 "target/release/$name" "$libexec/$name"
     install -Dm755 packaging/flatpak/launch.sh "$FLATPAK_DEST/bin/$name"
 done
+"$libexec/variax-workbench" math-profile > "$libexec/math-profile.txt"
 mkdir -p "$libexec/assets/ui"
 cp -R assets/ui/{shell,pod-farm,SOURCES.md} "$libexec/assets/ui/"
 install -Dm644 "packaging/flatpak/$id.desktop" "$FLATPAK_DEST/share/applications/$id.desktop"

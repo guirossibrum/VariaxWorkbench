@@ -9,10 +9,10 @@ output=$3
 [[ "$(uname -s)" == Linux && "$(git rev-parse HEAD)" == "$revision" ]]
 [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
 [[ -z "$(git status --porcelain)" ]]
-features=gui,portable-math
+features=gui,pinned-math
 case "$profile" in
     offline) export VARIAX_LOG_PROFILE=v1; expected_level=ERROR ;;
-    owner-usb) features=gui,pinned-math,usb; export VARIAX_LOG_PROFILE=owner; expected_level=TRACE ;;
+    owner-usb) features+=,usb; export VARIAX_LOG_PROFILE=owner; expected_level=TRACE ;;
     *) exit 2 ;;
 esac
 export RUSTUP_TOOLCHAIN=1.99.1 CARGO_NET_OFFLINE=true
@@ -40,8 +40,8 @@ python3 packaging/log_default.py "$expected_level" "$output/variax-workbench-gui
 [[ "$("$output/variax-workbench-gui" --log-default-level)" == "$expected_level" ]]
 test -x "$output/variax-workbench"
 math_profile=$("$output/variax-workbench" math-profile)
-case "$profile:$math_profile" in
-    offline:software-wide-v1/libm-0.2.16|owner-usb:pinned-glibc-corpus-v1) ;;
-    *) printf 'Unexpected math profile: %s\n' "$math_profile" >&2; exit 1 ;;
-esac
+if [[ "$math_profile" != pinned-glibc-corpus-v1 ]]; then
+    printf 'Unexpected math profile: %s\n' "$math_profile" >&2
+    exit 1
+fi
 printf 'Math profile %s\n' "$math_profile" >> "$output/verification.txt"

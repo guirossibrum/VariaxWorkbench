@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from log_default import REPORT_PREFIX, verify_executable, verify_report
-from release_manifest import PROFILES, TARGET_MARKERS, record, sha256, verify
+from release_manifest import PINNED_MATH_PROFILE, PROFILES, TARGET_MARKERS, record, sha256, verify
 
 REVISION = "a" * 40
 OTHER = "b" * 40
@@ -29,6 +29,8 @@ class ReleaseManifestTests(unittest.TestCase):
             native = f"SHA-256: {digest}  {filename}" if platform == "windows" else f"Package SHA-256 {digest}"
             lines = (prefix + REVISION, f"Build number {BUILD_NUMBER}", PROFILES[platform],
                      *TARGET_MARKERS[platform], native, REPORT_PREFIX + "ERROR")
+            if platform == "linux":
+                lines += (f"Math profile {PINNED_MATH_PROFILE}",)
             (worker / f"{platform}-verification.txt").write_text("\n".join(lines), encoding="utf-8")
             manifest = record(worker, platform, REVISION, BUILD_NUMBER)
             (worker / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
@@ -40,6 +42,18 @@ class ReleaseManifestTests(unittest.TestCase):
         self.assertEqual(set(result["platforms"]), set(NAMES))
         for worker in result["platforms"].values():
             self.assertEqual(worker["default_log_level"], "ERROR")
+        linux = result["platforms"]["linux"]
+        self.assertEqual(linux["features"], ["gui", "pinned-math"])
+        self.assertEqual(linux["math_profile"], "pinned-glibc-corpus-v1")
+
+    def test_public_linux_requires_pinned_compiled_math(self):
+        report = self.directory / "linux/linux-verification.txt"
+        original = report.read_text(encoding="utf-8")
+        for wrong in ("host-std-v1", "software-wide-v1/libm-0.2.16", ""):
+            with self.subTest(wrong=wrong):
+                report.write_text(original.replace(PINNED_MATH_PROFILE, wrong), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "expected compiled math profile"):
+                    verify(self.directory, REVISION, BUILD_NUMBER)
 
     def test_wrong_or_ambiguous_compiled_level_fails_both_profiles(self):
         for expected, wrong in (("TRACE", "ERROR"), ("ERROR", "WARN")):

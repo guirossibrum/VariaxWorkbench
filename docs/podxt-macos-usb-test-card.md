@@ -1,9 +1,8 @@
 # Owner-run PODxt Live USB parity on macOS (#274)
 
 The regular offline DMG still uses `gui,portable-math`. The private owner DMG
-builds both Workbench and Rig Check with `gui,portable-math,usb`
-(`software-wide-v1/libm-0.2.16`) on the same
-reviewed revision. The earlier five-card, identity-only trial was a separate
+builds Workbench, its CLI, and Rig Check with `gui,pinned-math,usb`
+(`pinned-glibc-corpus-v1`) on the same reviewed revision. The earlier five-card, identity-only trial was a separate
 milestone.
 
 ## Build and verify the private DMG
@@ -21,7 +20,7 @@ private output directory. The build verifies the exact static libusb archive
 reported by Cargo for each target and requires its implementation symbols in
 both apps on each mounted slice. It checks macOS 10.15 on Intel and 11.0 on
 Apple silicon, Apple system-only dynamic dependencies, ad-hoc signatures
-and bundle contents. The USB packaging mode does not launch either binary.
+and bundle contents. The packaged startup checks report build metadata.
 This local build mode is independent of the public offline artifact workflow.
 
 ## Owner verification

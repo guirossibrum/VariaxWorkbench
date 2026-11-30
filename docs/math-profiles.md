@@ -1,7 +1,7 @@
 # Coefficient math profiles
 
-Linux and macOS owner USB packages select `pinned-glibc-corpus-v1` with
-`pinned-math`. Development builds without a math feature select `host-std-v1`.
+Linux and macOS owner USB packages, the Linux Flatpak, and the hosted Linux
+archive select `pinned-glibc-corpus-v1` with `pinned-math`. Development builds without a math feature select `host-std-v1`.
 An explicit `portable-math` build selects the experimental
 `software-wide-v1/libm-0.2.16` profile. Device availability also depends on
 the build's transport features, operation gates and per-path switches.
@@ -252,8 +252,13 @@ The owner approved switching both Linux and macOS owner USB packages to
 `pinned-math` after the zero-difference result. Each package verifies and
 records `pinned-glibc-corpus-v1`. Rendered live sends and stored-write
 candidate preparation admit `pinned-glibc-corpus-v1` and the `host-std-v1`
-reference. `software-wide-v1/libm-0.2.16` remains available for offline
-comparison. Store, Write to device and Sync remain switch-closed.
+reference. Both Linux Flatpak profiles use pinned math for their USB builds,
+and the hosted Linux archive uses it because Rig Check retains PODxt ALSA
+raw MIDI. `software-wide-v1/libm-0.2.16` remains available for offline
+comparison and for the macOS and Windows offline packages.
+[Packaged device routes](release-build.md#packaged-device-routes)
+
+Store, Write to device and Sync remain switch-closed.
 [Release build](release-build.md#private-owner-usb-build) · [Owner decision](https://github.com/guirossibrum/VariaxWorkbench/issues/424)
 
 ### Offline replay on Linux and Apple silicon

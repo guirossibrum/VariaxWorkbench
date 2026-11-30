@@ -16,8 +16,8 @@ Workbench and Rig Check. On Linux, use the sibling `variax-workbench`. On
 macOS, use `Variax Workbench.app/Contents/MacOS/variax-workbench`. Both
 build the CLI with `--bin variax-workbench --no-default-features` and the
 owner package's pinned toolchain, revision, build number, target and TRACE
-log profile. Linux uses `--features gui,usb` (`host-std-v1`). macOS uses
-`--features gui,portable-math,usb` (`software-wide-v1/libm-0.2.16`).
+log profile. Linux and macOS use `--features gui,pinned-math,usb`
+(`pinned-glibc-corpus-v1`).
 
 Run from a fresh private folder. Create an empty `captures` subfolder, put a
 copy of a fixed 12-bank library at `draft.vwb` and a known model copy at

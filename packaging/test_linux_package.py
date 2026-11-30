@@ -54,7 +54,7 @@ done
                 tool.chmod(0o755)
 
             for profile, features, level, math_profile in (
-                ("offline", "gui,portable-math", "ERROR", "software-wide-v1/libm-0.2.16"),
+                ("offline", "gui,pinned-math", "ERROR", "pinned-glibc-corpus-v1"),
                 ("owner-usb", "gui,pinned-math,usb", "TRACE", "pinned-glibc-corpus-v1"),
             ):
                 with self.subTest(profile=profile):
