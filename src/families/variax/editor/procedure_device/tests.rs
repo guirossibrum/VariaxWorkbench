@@ -13,6 +13,44 @@ const BRIDGE_OFF: &[u8] = &[0xf0, 0, 1, 0x0c, 3, 0x23, 0, 0xf7];
 const ACK: &[u8] = &[0xf0, 0, 1, 0x0c, 7, 4, 0x71, 0xf7];
 const NAME: &str = "Original";
 
+#[test]
+fn editor_store_preflight_requires_backup_for_models_and_bank_names() {
+    use variax_workbench::{
+        bundle::BundleFile,
+        variax_device_sync::{Action, BACKUP_REQUIRED, prepare_stores},
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let preferences = root.path().join("editor-preferences.txt");
+    let target = Target {
+        position: Preset::new(0, 0).unwrap(),
+        model: BundleFile::new_default_bundle().unwrap().banks()[0].presets()[0].clone(),
+    };
+    let models = std::slice::from_ref(&target);
+    for action in [Action::WriteSelected, Action::Sync] {
+        // A bank-only write supplies no model targets.
+        for targets in [models, &[]] {
+            let result = prepare_stores(action, Some(&preferences), None, targets, || {
+                panic!("backup must be resolved before preparing writes");
+            });
+            assert_eq!(result.unwrap_err(), BACKUP_REQUIRED);
+        }
+    }
+    assert!(
+        prepare_stores(
+            Action::ReadUnmodified,
+            Some(&preferences),
+            None,
+            models,
+            || {
+                panic!("read-only tasks do not prepare writes");
+            }
+        )
+        .unwrap()
+        .is_none()
+    );
+}
+
 fn guitar(payload: &[u8]) -> Vec<u8> {
     [HEADER, payload, &[0xf7]].concat()
 }

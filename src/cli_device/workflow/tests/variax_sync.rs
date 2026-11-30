@@ -381,6 +381,10 @@ fn mixed_and_bank_only_cli_writes_refuse_before_inventory() {
                 report.error.unwrap().detail,
                 crate::variax_device_sync::bank_name_store_refusal().unwrap()
             );
+            let error = Prepared::new(&request, Some(tmp.path()), || false)
+                .err()
+                .unwrap();
+            assert!(error.starts_with(crate::variax_device_sync::BACKUP_REQUIRED));
         }
     }
 }

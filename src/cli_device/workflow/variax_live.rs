@@ -35,12 +35,11 @@ pub(in crate::cli_device) fn run_native(
         system_inventory,
         &super::super::native::Native,
         |model, previous, tone| {
-            let preferences = crate::session_log::default_data_root()
-                .map(|root| root.join("editor-preferences.txt"));
             if let Some(position) = tone {
-                crate::variax_live_buffer::prepare_tone(preferences.as_deref(), position)
-                    .map(Send::Tone)
+                Ok(Send::Tone(position))
             } else {
+                let preferences = crate::session_log::default_data_root()
+                    .map(|root| root.join("editor-preferences.txt"));
                 crate::variax_live_buffer::prepare_send(preferences.as_deref(), model, previous)
                     .map(|program| Send::Program(Box::new(program)))
             }

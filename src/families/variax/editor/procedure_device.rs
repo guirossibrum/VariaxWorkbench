@@ -38,8 +38,8 @@ use {
     variax_workbench::{
         session_log::LiveSubmitEvent,
         variax_live_buffer::{
-            BACKUP_REQUIRED, BufferWrite, LIVE_MATH_REQUIRED, LIVE_PREFERENCES_REQUIRED,
-            prepare_recalled_send, prepare_send, prepare_tone, send_tone_connected,
+            BufferWrite, LIVE_MATH_REQUIRED, LIVE_PREFERENCES_REQUIRED, prepare_recalled_send,
+            prepare_send, send_tone_connected,
         },
     },
 };
@@ -78,7 +78,6 @@ impl EditorDevice {
         result.inspect_err(|error| {
             if let Some(trace) = trace {
                 let reason = match error.as_str() {
-                    BACKUP_REQUIRED => LiveSubmitEvent::BackupRequired,
                     LIVE_MATH_REQUIRED => LiveSubmitEvent::CoefficientProfile,
                     LIVE_PREFERENCES_REQUIRED => LiveSubmitEvent::MissingPreferences,
                     _ => LiveSubmitEvent::PreparationFailed,
@@ -134,10 +133,6 @@ impl EditBufferDevice for EditorDevice {
     ) -> Result<(), String> {
         check_cancel(cancel)?;
         let held = Self::held(attachment)?;
-        let position = Self::prepare(
-            attachment.command_trace.as_ref(),
-            prepare_tone(self.preferences.as_deref(), position),
-        )?;
         held.exchange(
             BufferWrite,
             cancel,
@@ -200,8 +195,6 @@ mod linux {
         variax_device_sync::{
             Batch, TaskPlayback, bank_name_store_refusal, prepare_stores, sync_with_playback,
         },
-        variax_library::CompletedVariaxBackup,
-        variax_live_buffer::require_backup,
     };
 
     fn lock(cancel: &AtomicBool, policy: Action) -> Result<DeviceLock, String> {
@@ -275,19 +268,10 @@ mod linux {
             if let Some(reason) = action.refusal() {
                 return Err(reason.into());
             }
-            let images = if action.writes() {
-                let preferences =
-                    preferences.ok_or("Variax stores require a local app data directory.")?;
-                let backup = match imported_backup {
-                    Some(path) => CompletedVariaxBackup::import(path)?,
-                    None => require_backup(preferences)?,
-                };
-                Some(prepare_stores(preferences, &backup, batch.models, || {
+            let images =
+                prepare_stores(action, preferences, imported_backup, batch.models, || {
                     check_cancel(cancel)
-                })?)
-            } else {
-                None
-            };
+                })?;
             session(attachment, cancel, action, |session| {
                 report = sync_with_playback(
                     session,

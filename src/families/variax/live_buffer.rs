@@ -6,7 +6,6 @@ use crate::{
     preset::PresetFile,
     session_log::{Disposition, EditorAction, Operation as Trace},
     shared::audition::{WorkingBufferEdit, audition},
-    variax_library::{CompletedVariaxBackup, LibraryPreferences},
 };
 use line6_devices::{
     family::variax::{
@@ -22,7 +21,6 @@ use std::{borrow::Cow, io::Read, path::Path};
 pub const LIVE_PREFERENCES_REQUIRED: &str = "Variax live sends require a local app data directory.";
 pub const LIVE_MATH_REQUIRED: &str =
     "Rendered Variax edits require host-std-v1 or software-wide-v1/libm-0.2.16.";
-pub const BACKUP_REQUIRED: &str = "Variax writes require a verified library backup.";
 
 pub const LIVE_EDIT_LOCK_REASON: &str = "Live editing awaits its first owner test.";
 
@@ -70,12 +68,6 @@ pub fn tone_only_change(before: &PresetFile, after: &PresetFile) -> Option<f32> 
         .set_parameter(WIRING, 0x200004, 1, new.bits)
         .ok()?;
     (comparable.as_bytes() == after.as_bytes()).then(|| f32::from_bits(new.bits))
-}
-
-pub fn prepare_tone(preferences: Option<&Path>, position: f32) -> Result<f32, String> {
-    let preferences = preferences.ok_or(LIVE_PREFERENCES_REQUIRED)?;
-    require_backup(preferences)?;
-    Ok(position)
 }
 
 pub fn send_tone<L: Link>(
@@ -178,7 +170,6 @@ pub fn prepare_recalled_send(
 
 fn editor_rendering(preferences: Option<&Path>) -> Result<Rendering, String> {
     let preferences = preferences.ok_or(LIVE_PREFERENCES_REQUIRED)?;
-    require_backup(preferences)?;
     if !matches!(
         crate::math::PROFILE,
         "host-std-v1" | "software-wide-v1/libm-0.2.16"
@@ -324,12 +315,6 @@ pub fn render(preset: &PresetFile, models: &ModelLibrary, muted: bool) -> Result
     })?;
     let generated = HostEngine::new(models).generate(&settings)?;
     Ok(parameters.finish(preset.name(), &settings, generated.packed()))
-}
-
-pub fn require_backup(preferences: &Path) -> Result<CompletedVariaxBackup, String> {
-    LibraryPreferences::new(preferences)
-        .latest_variax_library()
-        .ok_or(BACKUP_REQUIRED.into())
 }
 
 pub struct Rendering {
