@@ -514,13 +514,13 @@ fn silent_timeout_waits_without_further_sends_and_wrong_reply_stops() {
 }
 
 #[test]
-fn cancellation_before_61_stops_and_after_61_finishes_both_verifications() {
+fn cancellation_before_61_stops_and_cancellation_before_ack_reports_unknown() {
     let prepared = sample(Mode::Restore);
     for after in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let stopped = Rc::new(Cell::new(false));
         let writes = store_writes(&prepared.program);
-        let mut rig = successful(&prepared);
+        let mut rig = fake(&prepared.before, &prepared.before, &[], None);
         rig.cancel_on_write = Some(CancelOnWrite {
             chunks: if after {
                 vec![HEADER.into(), vec![0x61, 50], vec![0xf7]]
@@ -531,15 +531,12 @@ fn cancellation_before_61_stops_and_after_61_finishes_both_verifications() {
         });
         let result = run(&mut rig, &prepared, dir.path(), confirm, || stopped.get());
         assert!(stopped.get());
+        let error = result.unwrap_err();
         if after {
-            result.unwrap();
-            assert!(rig.writes.ends_with(&metadata_requests()));
+            assert!(error.contains("Slot state is unknown"), "{error}");
+            assert_eq!(rig.writes, [preflight_writes(), writes].concat());
         } else {
-            assert!(
-                result
-                    .unwrap_err()
-                    .contains("stopped before the slot store")
-            );
+            assert!(error.contains("stopped before the slot store"), "{error}");
             assert!(!rig.writes.iter().any(|bytes| bytes == &[0x61, 50]));
             assert!(rig.writes.ends_with(&cleanup()));
         }

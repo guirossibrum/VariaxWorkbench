@@ -572,18 +572,26 @@ fn cancellation_between_chunks_reselects_the_original_and_keeps_only_completed_p
     select(&mut script, 3, 3);
     end(&mut script);
 
-    let first_complete = Cell::new(false);
-    let checks = Cell::new(0);
-    let backup = run_full(
-        script,
-        || {
-            if first_complete.get() {
-                checks.set(checks.get() + 1);
+    let first_complete = std::rc::Rc::new(Cell::new(false));
+    let stopped = std::rc::Rc::new(Cell::new(false));
+    let observer = {
+        let first_complete = first_complete.clone();
+        let stopped = stopped.clone();
+        std::rc::Rc::new(move |record: crate::session::Observation| {
+            if first_complete.get()
+                && record.outcome == Outcome::Reply
+                && matches!(
+                    record.stage,
+                    crate::session::Stage::Variax(event) if event.operation == Trace::BufferSpan
+                )
+            {
+                stopped.set(true);
             }
-            checks.get() >= 3
-        },
-        |_| first_complete.set(true),
-    );
+        })
+    };
+    let backup = crate::session::with_observer(observer, || {
+        run_full(script, || stopped.get(), |_| first_complete.set(true))
+    });
     assert!(backup.settings.stopped.unwrap().contains("cancelled"));
     assert_eq!(
         backup.settings.restore,

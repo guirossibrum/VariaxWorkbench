@@ -703,7 +703,7 @@ impl<'a, L: Link> Session<'a, L> {
         window: Duration,
         wanted: impl Fn(&[u8]) -> bool,
         stop_on_orphan_quiet: bool,
-        check: impl Fn() -> Result<(), String>,
+        mut check: impl FnMut() -> Result<(), String>,
     ) -> Result<Wait, String> {
         let started = self.begin_observation(Stage::WaitForReply, self.last_request);
         let stopped = std::cell::Cell::new(false);
@@ -735,7 +735,7 @@ impl<'a, L: Link> Session<'a, L> {
         window: Duration,
         wanted: impl Fn(&[u8]) -> bool,
         stop_on_orphan_quiet: bool,
-        check: impl Fn() -> Result<(), String>,
+        mut check: impl FnMut() -> Result<(), String>,
     ) -> Result<Wait, String> {
         let start = self.link.elapsed();
         let orphans_before = self.assembler.orphans;

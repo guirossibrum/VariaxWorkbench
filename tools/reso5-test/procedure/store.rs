@@ -261,7 +261,7 @@ pub fn attempt<L: Link>(
         ) => return Err(error),
     }
 
-    // Ctrl+C after 0x61 does not interrupt the verification reads.
+    // Verification ignores Ctrl+C after the store acknowledgement.
     let settings = read_settings(session)?;
     compare_settings(
         &settings.metadata.raw,

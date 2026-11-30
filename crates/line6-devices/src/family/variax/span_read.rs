@@ -98,9 +98,8 @@ pub struct SpanReply {
 }
 
 /// Read spans in order in one G3 session. Hand off each complete reply before
-/// sending the next request. Cancellation takes effect between spans so the
-/// host drains each in-flight reply through its end or deadline. A damaged
-/// reply can be retried twice, with cancellation checked before resending.
+/// sending the next request. Cancellation stops the current reply wait. A
+/// damaged reply can be retried twice, with cancellation checked before resending.
 pub fn read_spans<L: Link>(
     session: &mut Session<L>,
     spans: &[PresetSpan],
@@ -203,7 +202,7 @@ pub(super) fn read_span<L: Link>(
                 .record(session, Outcome::Failed);
         }
         sent?;
-        let error = match receive_span(session, span, window, kind, event) {
+        let error = match receive_span(session, span, window, kind, event, &mut stopping) {
             Ok(reply) => {
                 event.record(session, Outcome::Reply);
                 return Ok(reply);
@@ -259,7 +258,19 @@ fn receive_span<L: Link>(
     window: Duration,
     kind: ReadKind,
     event: Observation,
+    mut stopping: impl FnMut() -> bool,
 ) -> Result<SpanReply, ReceiveError> {
+    let mut check = || {
+        if stopping() {
+            Err(ReceiveError::Stop(
+                Reason::Cancelled,
+                "Variax buffer read cancelled or log unavailable.".into(),
+            ))
+        } else {
+            Ok(())
+        }
+    };
+    check()?;
     let deadline = session.link.elapsed() + window;
     let orphans_before = session.assembler.orphans;
     let packets_at_start = session.packets_in;
@@ -288,7 +299,7 @@ fn receive_span<L: Link>(
 
         let mut ended = false;
         let packets_before = session.packets_in;
-        let events = match session.poll_with(remaining.min(POLL), |packet| {
+        let polled = session.poll_with(remaining.min(POLL), |packet| {
             for &byte in packet {
                 match byte {
                     0xf0 if in_sysex => {
@@ -316,7 +327,9 @@ fn receive_span<L: Link>(
                 }
             }
             Ok(())
-        }) {
+        });
+        check()?;
+        let events = match polled {
             Ok(events) => events,
             // poll_with counts input before feeding the assembler, so an error
             // here means a frame exceeded the assembler limit. Drain its tail.

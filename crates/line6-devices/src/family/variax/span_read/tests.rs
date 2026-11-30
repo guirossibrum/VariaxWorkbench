@@ -3,11 +3,12 @@ use crate::{
     family::variax::VariaxRequest,
     gate::{AllClosed, GatePolicy},
     session::{
-        Log, Quiet,
+        Log, Quiet, Stage,
         testing::{Fake, packets},
+        with_observer,
     },
 };
-use std::cell::Cell;
+use std::{cell::Cell, rc::Rc};
 
 struct ReadOnly;
 
@@ -320,24 +321,69 @@ fn cancellation_after_a_bad_reply_prevents_resending_it() {
         &ReadOnly,
         &mut log,
     );
-    let checks = Cell::new(0);
-    let error = read_spans(
-        &mut session,
-        &[span],
-        || {
-            checks.set(checks.get() + 1);
-            checks.get() == 3
-        },
-        |_| panic!("malformed frame was accepted"),
-    )
+    let rejected = Rc::new(Cell::new(false));
+    let observer = {
+        let rejected = Rc::clone(&rejected);
+        Rc::new(move |record: crate::session::Observation| {
+            if matches!(record.stage, Stage::Variax(_)) && record.outcome == Outcome::Rejected {
+                rejected.set(true);
+            }
+        })
+    };
+    let error = with_observer(observer, || {
+        read_spans(
+            &mut session,
+            &[span],
+            || rejected.get(),
+            |_| panic!("malformed frame was accepted"),
+        )
+    })
     .unwrap_err();
     assert!(error.contains("cancelled"));
     session.link.assert_finished();
 }
 
 #[test]
+fn cancellation_during_a_span_poll_discards_a_partial_reply_without_another_request() {
+    let stopped = Rc::new(Cell::new(false));
+    let observer = {
+        let stopped = Rc::clone(&stopped);
+        Rc::new(move |record: crate::session::Observation| {
+            if record.stage == Stage::Poll && record.outcome == Outcome::NoPacket {
+                stopped.set(true);
+            }
+        })
+    };
+    let request = span(32);
+    let partial = encode(&payload(32))[..16].to_vec();
+    let mut log = Quiet;
+    let mut session = Session::new(
+        Fake::from_bytes(Path::VariaxViaPodxt, conversation(request, vec![partial])),
+        &ReadOnly,
+        &mut log,
+    );
+    let error = with_observer(observer, || {
+        read_spans(
+            &mut session,
+            &[request, span(64)],
+            || stopped.get(),
+            |_| panic!("partial reply must not be delivered"),
+        )
+    })
+    .unwrap_err();
+
+    assert!(error.contains("cancelled"), "{error}");
+    assert_eq!(
+        session.link.elapsed(),
+        BRIDGE_SETTLE + super::super::SESSION_SETTLE + Duration::from_millis(4) + POLL,
+    );
+    assert!(!session.has_partial_sysex());
+    session.link.assert_finished();
+}
+
+#[test]
 fn cancellation_between_spans_preserves_the_in_flight_reply_and_cleans_up() {
-    let checks = Cell::new(0);
+    let stop = Cell::new(false);
     let mut log = Quiet;
     let mut session = Session::new(
         Fake::from_bytes(
@@ -357,12 +403,10 @@ fn cancellation_between_spans_preserves_the_in_flight_reply_and_cleans_up() {
         read_spans(
             &mut session,
             &[span(64), span(128)],
-            || {
-                checks.set(checks.get() + 1);
-                checks.get() == 3
-            },
+            || stop.get(),
             |_| {
                 captured += 1;
+                stop.set(true);
                 Ok(())
             },
         )

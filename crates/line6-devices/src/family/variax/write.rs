@@ -473,13 +473,16 @@ fn send_difference<L: Link>(
     if !attempted {
         return sent;
     }
-    let reply = wait_for_confirmation(session, DIFFERENCE_ACK, ConfirmationKind::Difference)
-        .and_then(|reply| match reply {
-            Confirmation::Received => Ok(()),
-            Confirmation::TimedOut => {
-                Err("Timed out waiting for the Variax difference reply.".into())
-            }
-        });
+    let reply = wait_for_confirmation(
+        session,
+        DIFFERENCE_ACK,
+        ConfirmationKind::Difference,
+        || Ok(()),
+    )
+    .and_then(|reply| match reply {
+        Confirmation::Received => Ok(()),
+        Confirmation::TimedOut => Err("Timed out waiting for the Variax difference reply.".into()),
+    });
     match (sent, reply) {
         (Ok(()), Ok(())) => Ok(()),
         (Err(error), Ok(())) => Err(error),
@@ -498,7 +501,7 @@ fn require_quiet_reply_stream<L: Link>(session: &mut Session<L>) -> Result<(), S
 }
 
 /// Store one slot. The preparatory edit buffer and cleanup belong to G7.
-/// After sending the store request, always finish waiting for its confirmation.
+/// Cancellation after sending the store request leaves the slot state unknown.
 pub fn store<L: Link>(
     session: &mut Session<L>,
     preset: Preset,
@@ -569,8 +572,10 @@ pub fn store_observing_commit<L: Link>(
             Ok(())
         })?;
         let unknown = |error| format!("{error} Slot state is unknown.");
-        match wait_for_confirmation(session, STORE_ACK, ConfirmationKind::Store(preset))
-            .map_err(unknown)?
+        match wait_for_confirmation(session, STORE_ACK, ConfirmationKind::Store(preset), || {
+            check_store_wait(&mut stopping)
+        })
+        .map_err(unknown)?
         {
             Confirmation::Received => Ok(()),
             Confirmation::TimedOut => Err(StoreError::NoConfirmation),
@@ -643,13 +648,13 @@ pub fn store_editor_patch<L: Link>(
     session: &mut Session<L>,
     preset: Preset,
     program: &Program<'_>,
-    stopping: impl FnMut() -> bool,
+    mut stopping: impl FnMut() -> bool,
 ) -> Result<(), super::procedures::VerifiedStoreError> {
     use super::procedures::VerifiedStoreError;
     use crate::session::Wait;
 
     let mut committing = false;
-    let result = send_store(session, preset, program, stopping, |_| {
+    let result = send_store(session, preset, program, &mut stopping, |_| {
         committing = true;
         Ok(())
     });
@@ -660,7 +665,15 @@ pub fn store_editor_patch<L: Link>(
             VerifiedStoreError::BeforeCommit(error.to_string())
         }
     })?;
-    match session.wait_for(STORE_ACK, |_| true, false) {
+    match session.wait_for_checked(
+        STORE_ACK,
+        |_| true,
+        false,
+        || {
+            check_store_wait(&mut stopping)
+                .map_err(|error| format!("{error} Slot state is unknown."))
+        },
+    ) {
         Ok(Wait::Found(reply)) if reply.len() == 8 && is_reply(&reply, 0x71) => Ok(()),
         Ok(Wait::Found(_)) => Err(VerifiedStoreError::Unknown(
             "Unexpected Variax store acknowledgement. Slot state is unknown.".into(),
@@ -669,6 +682,14 @@ pub fn store_editor_patch<L: Link>(
             StoreError::NoConfirmation.to_string(),
         )),
         Err(error) => Err(VerifiedStoreError::Unknown(error)),
+    }
+}
+
+fn check_store_wait(stopping: &mut impl FnMut() -> bool) -> Result<(), String> {
+    if stopping() {
+        Err("Cancelled while waiting for the Variax store reply.".into())
+    } else {
+        Ok(())
     }
 }
 
@@ -686,6 +707,7 @@ fn wait_for_confirmation<L: Link>(
     session: &mut Session<L>,
     timeout: Duration,
     kind: ConfirmationKind,
+    mut check: impl FnMut() -> Result<(), String>,
 ) -> Result<Confirmation, String> {
     let (command, event) = match kind {
         ConfirmationKind::Difference => (
@@ -699,10 +721,18 @@ fn wait_for_confirmation<L: Link>(
     };
     event.record(session, Outcome::Started);
     let unexpected = || format!("Unexpected Variax {command} reply.");
+    let mut check = |session: &mut Session<L>| {
+        check().inspect_err(|_| {
+            event
+                .reason(Reason::Cancelled)
+                .record(session, Outcome::Cancelled);
+        })
+    };
     let start = session.link.elapsed();
     let orphans = session.assembler.orphans;
     let mut unexpected_data = false;
     loop {
+        check(session)?;
         let remaining = timeout.saturating_sub(session.link.elapsed().saturating_sub(start));
         if remaining.is_zero() {
             return if unexpected_data {
@@ -732,6 +762,7 @@ fn wait_for_confirmation<L: Link>(
         else {
             continue;
         };
+        check(session)?;
         unexpected_data |= session.assembler.orphans != orphans;
         let mut acknowledged = false;
         for received in events {

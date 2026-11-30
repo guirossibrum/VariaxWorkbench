@@ -87,8 +87,10 @@ A successful write to the starting slot replaces that snapshot.
 | `SilentTimeout` | The procedure already notified the caller and paused for two minutes after normal session cleanup. Stop the batch and send no further commands. Ask the owner to check the guitar, take a Rig Check backup if it responds, and report. |
 | `Unknown` | A slot request may have reached the guitar. Stop the batch and send no further commands. Report the unknown outcome. |
 
-Before the slot request, cancellation is honored. After it, finish the wait
-and verification regardless of cancellation. A missing or ambiguous reply
+The wait checks cancellation on each poll. Cancellation before the slot request
+leaves the store unattempted. Cancellation during the reply wait reports unknown
+slot state and runs session cleanup. Once an acknowledgement is accepted, the
+verified procedure finishes its read-back. A missing or ambiguous reply
 never triggers a resend or program change. For unknown state, include
 `spare_warning(target)` in the result. For example, do not store to slots
 40–59 until spare 62 is known blank.
