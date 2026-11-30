@@ -33,6 +33,7 @@ use std::time::{Duration, Instant};
 
 pub(super) const PODXT_RELEASE_HUNG: &str =
     "PODxt Live MIDI port did not close. You may need to replug its USB cable.";
+const MAC_USB_PREPARING: &str = "PODxt Live detected. Preparing its USB connection.";
 const LINUX_GUITAR_ABSENT_INTERVAL: Duration = Duration::from_secs(3);
 const LINUX_GUITAR_PRESENT_INTERVAL: Duration = Duration::from_secs(8);
 
@@ -212,7 +213,7 @@ impl PresenceSource for CachedUsbPresence {
 #[cfg(all(target_os = "macos", feature = "usb", not(test)))]
 use line6_devices::transport::usb::{
     macos::{passive_readiness_message, single_podxt},
-    macos_inventory::{ObservedPodxt, assess_candidate, inventory},
+    macos_inventory::{ObservedPodxt, assess_candidate, connection_candidate, inventory},
 };
 
 #[cfg(all(target_os = "macos", feature = "usb", not(test)))]
@@ -226,6 +227,7 @@ struct MacUsbObservation {
     // exact opener still use freshly observed coordinates.
     retained_address: Option<u8>,
     readiness: Result<(), String>,
+    publication_confirmed: bool,
 }
 
 #[cfg(all(target_os = "macos", feature = "usb", not(test)))]
@@ -263,6 +265,16 @@ impl PresenceSource for MacUsbPresence {
                     || format!("macOS USB entry {}", record.registry_id),
                     str::to_owned,
                 );
+                let published = assess_candidate(&records, index);
+                let publication_confirmed = published.is_ok();
+                let already_published = prior.is_some_and(|(_, old)| {
+                    old.publication_confirmed && old.record.matches_generation(record)
+                });
+                let candidate = if already_published {
+                    published
+                } else {
+                    connection_candidate(&records, index)
+                };
                 snapshot.insert(
                     path.clone(),
                     MacUsbObservation {
@@ -270,9 +282,10 @@ impl PresenceSource for MacUsbPresence {
                         retained_address: record
                             .address
                             .or_else(|| prior.and_then(|(_, old)| old.retained_address)),
-                        readiness: assess_candidate(&records, index)
+                        readiness: candidate
                             .map_err(|reason| passive_readiness_message(Some(reason)).into())
                             .and_then(|_| single_podxt(&records).map(|_| ())),
+                        publication_confirmed: already_published || publication_confirmed,
                     },
                 );
                 UsbDevice {
@@ -315,13 +328,19 @@ impl PresenceSource for MacUsbPresence {
     }
 
     fn usb_readiness_reason(&self, path: &str) -> Option<String> {
+        let records = self.0.borrow();
+        let observation = records.get(path)?;
         Some(
-            self.0
-                .borrow()
-                .get(path)?
+            observation
                 .readiness
                 .as_ref()
-                .map_or_else(String::clone, |()| passive_readiness_message(None).into()),
+                .map_or_else(String::clone, |()| {
+                    if observation.publication_confirmed {
+                        passive_readiness_message(None).into()
+                    } else {
+                        MAC_USB_PREPARING.into()
+                    }
+                }),
         )
     }
 }
@@ -2641,10 +2660,13 @@ impl DetectionService {
                         guitar_status: status,
                         mac_identity_details: mac.then(|| {
                             let (path, address) = &attachment.observed_coordinates;
+                            let interfaces_published = attachment.open_candidate
+                                && attachment.readiness_reason.as_deref()
+                                    != Some(MAC_USB_PREPARING);
                             variax_workbench::shell_inspection::podxt_usb_details(
                                 path.as_deref(),
                                 *address,
-                                attachment.open_candidate,
+                                interfaces_published,
                                 attachment.readiness_reason.as_deref(),
                                 bridge.and_then(|bridge| bridge.pod),
                             )

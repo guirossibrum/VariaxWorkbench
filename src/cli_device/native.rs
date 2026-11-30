@@ -117,7 +117,7 @@ impl Backend for Native {
         }
         #[cfg(target_os = "macos")]
         {
-            use line6_devices::transport::usb::macos_inventory::{assess_candidate, inventory};
+            use line6_devices::transport::usb::macos_inventory::{connection_candidate, inventory};
             let records = inventory()?;
             let Some(index) = records
                 .iter()
@@ -125,7 +125,7 @@ impl Backend for Native {
             else {
                 return Ok(false);
             };
-            let attachment = assess_candidate(&records, index)
+            let attachment = connection_candidate(&records, index)
                 .map_err(|_| "The selected macOS route is temporarily unverified.")?;
             Ok(attachment.path == location.path && attachment.address == location.address)
         }
@@ -339,6 +339,23 @@ impl Native {
                 path: location.path.clone(),
                 address: location.address,
             };
+            crate::hardware_gates::run_if_unlocked(
+                crate::hardware_gates::Gate::OsDiscovery,
+                || {
+                    crate::hardware_gates::run_if_unlocked(
+                        crate::hardware_gates::Gate::IdentityRequest,
+                        || {
+                            macos::activate_for_identity(
+                                rig,
+                                location.registry_id,
+                                &attachment,
+                                check_stop,
+                            )
+                        },
+                    )
+                },
+            )
+            .map_err(|error| open_failure(error, stopping()))?;
             let link = macos::open_ready_attachment(
                 rig,
                 spec,
@@ -371,24 +388,25 @@ fn open_failure(error: String, cancelled: bool) -> Failure {
 pub(super) fn mac_inventory() -> Result<Vec<super::Bridge>, String> {
     use line6_devices::transport::usb::{
         macos::passive_readiness_message,
-        macos_inventory::{assess_candidate, inventory},
+        macos_inventory::{assess_candidate, connection_candidate, inventory},
     };
     let records = inventory()?;
     Ok(records
         .iter()
         .enumerate()
         .map(|(index, record)| {
-            let (location, detail) = match assess_candidate(&records, index) {
-                Ok(attachment) => (
-                    Some(Location {
-                        path: attachment.path,
-                        address: attachment.address,
-                        registry_id: record.registry_id,
-                    }),
-                    None,
-                ),
-                Err(reason) => (None, Some(passive_readiness_message(Some(reason)).into())),
-            };
+            let readiness = assess_candidate(&records, index);
+            let detail = readiness
+                .as_ref()
+                .err()
+                .map(|&reason| passive_readiness_message(Some(reason)).into());
+            let location = connection_candidate(&records, index)
+                .ok()
+                .map(|attachment| Location {
+                    path: attachment.path,
+                    address: attachment.address,
+                    registry_id: record.registry_id,
+                });
             super::Bridge {
                 id: record
                     .route()
@@ -396,7 +414,7 @@ pub(super) fn mac_inventory() -> Result<Vec<super::Bridge>, String> {
                 passive_usb_details: crate::shell_inspection::podxt_usb_details(
                     record.route(),
                     record.address,
-                    location.is_some(),
+                    readiness.is_ok(),
                     detail.as_deref(),
                     None,
                 ),

@@ -56,6 +56,23 @@ pub(super) fn identify(
                     path: path.into(),
                     address,
                 };
+                if job.kind == JobKind::Initial {
+                    let activation =
+                        macos::activate_for_identity(&rig, registry_id, &attachment, || {
+                            if cancel.load(Ordering::Relaxed) {
+                                return Err(IDENTITY_CANCELLED.into());
+                            }
+                            Ok(())
+                        });
+                    if let Err(error) = activation {
+                        let error = if cancel.load(Ordering::Relaxed) {
+                            IDENTITY_CANCELLED.into()
+                        } else {
+                            error
+                        };
+                        return Ok(failed(None, error));
+                    }
+                }
                 Ok(identify_on(
                     job.kind,
                     cancel,

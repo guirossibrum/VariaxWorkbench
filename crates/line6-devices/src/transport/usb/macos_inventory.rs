@@ -12,7 +12,8 @@ pub struct ObservedPodxt {
     pub registry_id: u64,
     pub location_id: Option<u32>,
     pub address: Option<u8>,
-    interfaces: PublishedInterfaces,
+    pub(super) interfaces: PublishedInterfaces,
+    pub(super) configuration: Option<u8>,
     route: Option<String>,
 }
 
@@ -27,6 +28,53 @@ pub enum PassiveReadinessBlock {
 
 /// Assess a row from the raw scan, before assigning display keys.
 pub fn assess_candidate(
+    inventory: &[ObservedPodxt],
+    index: usize,
+) -> Result<Attachment, PassiveReadinessBlock> {
+    let attachment = exact_coordinates(inventory, index)?;
+    let current = &inventory[index];
+    match current.interfaces {
+        // Preserve positive eligibility even if other children were unreadable.
+        PublishedInterfaces::Read {
+            seen: [true, true], ..
+        }
+        | PublishedInterfaces::IncompleteChildren { seen: [true, true] } => Ok(attachment),
+        PublishedInterfaces::IncompleteChildren { seen } => {
+            Err(PassiveReadinessBlock::UnreadableChildren { seen })
+        }
+        PublishedInterfaces::Read {
+            seen,
+            unknown_number: true,
+        } => Err(PassiveReadinessBlock::UnreadableInterfaceNumber { seen }),
+        PublishedInterfaces::Read {
+            seen,
+            unknown_number: false,
+        } => Err(PassiveReadinessBlock::MissingInterfaces { seen }),
+    }
+}
+
+/// Select a route for an identity attempt, including an unconfigured
+/// attachment eligible for the locked macOS activation preflight.
+pub fn connection_candidate(
+    inventory: &[ObservedPodxt],
+    index: usize,
+) -> Result<Attachment, PassiveReadinessBlock> {
+    match assess_candidate(inventory, index) {
+        Err(PassiveReadinessBlock::MissingInterfaces {
+            seen: [false, false],
+        }) if matches!(inventory[index].configuration, None | Some(0)) => {
+            exact_coordinates(inventory, index)
+        }
+        Err(PassiveReadinessBlock::MissingInterfaces { .. })
+            if inventory[index].configuration == Some(1) =>
+        {
+            exact_coordinates(inventory, index)
+        }
+        result => result,
+    }
+}
+
+fn exact_coordinates(
     inventory: &[ObservedPodxt],
     index: usize,
 ) -> Result<Attachment, PassiveReadinessBlock> {
@@ -46,27 +94,10 @@ pub fn assess_candidate(
     if matches != 1 {
         return Err(PassiveReadinessBlock::Ambiguous { matches });
     }
-    match current.interfaces {
-        // Preserve positive eligibility even if other children were unreadable.
-        PublishedInterfaces::Read {
-            seen: [true, true], ..
-        }
-        | PublishedInterfaces::IncompleteChildren { seen: [true, true] } => Ok(Attachment {
-            path: path.clone(),
-            address,
-        }),
-        PublishedInterfaces::IncompleteChildren { seen } => {
-            Err(PassiveReadinessBlock::UnreadableChildren { seen })
-        }
-        PublishedInterfaces::Read {
-            seen,
-            unknown_number: true,
-        } => Err(PassiveReadinessBlock::UnreadableInterfaceNumber { seen }),
-        PublishedInterfaces::Read {
-            seen,
-            unknown_number: false,
-        } => Err(PassiveReadinessBlock::MissingInterfaces { seen }),
-    }
+    Ok(Attachment {
+        path: path.clone(),
+        address,
+    })
 }
 
 impl ObservedPodxt {
@@ -110,6 +141,7 @@ struct Record {
     location_id: Option<u32>,
     address: Option<u8>,
     ports: Vec<u8>,
+    configuration: Option<u8>,
     interfaces: PublishedInterfaces,
 }
 
@@ -128,6 +160,7 @@ impl Record {
             location_id: self.location_id,
             address: self.address,
             interfaces: self.interfaces,
+            configuration: self.configuration,
             route,
         })
     }
@@ -147,6 +180,7 @@ pub fn inventory() -> Result<Vec<ObservedPodxt>, String> {
                         location_id: record.location_id,
                         address: record.address,
                         ports: record.ports,
+                        configuration: record.configuration,
                         interfaces: record.interfaces,
                     }
                     .podxt()
@@ -193,7 +227,7 @@ fn open_observed_attachment<T>(
     let index = observed.generation_index(devices).ok_or(
         "The PODxt Live USB attachment selected in Device Check step 1 could not be matched in this scan. Run Device Check step 1 again.",
     )?;
-    let attachment = assess_candidate(devices, index).map_err(|reason| {
+    let attachment = connection_candidate(devices, index).map_err(|reason| {
         let message = passive_readiness_message(Some(reason));
         format!("{message} Run Device Check step 1 again.")
     })?;
@@ -218,6 +252,7 @@ mod tests {
             location_id: Some(location),
             address: Some(address),
             ports: ports.to_vec(),
+            configuration: published.then_some(1),
             interfaces: PublishedInterfaces::Read {
                 seen: [published; 2],
                 unknown_number: false,
@@ -332,6 +367,33 @@ mod tests {
             assert!(assess_candidate(scan, 0).is_ok());
         }
         assert!(passive_readiness_message(None).ends_with("Identity unverified."));
+    }
+
+    #[test]
+    fn exact_unconfigured_attachment_can_start_identity_before_passive_readiness() {
+        let mut podxt = record(11, 0x01430000, 3, &[4, 3], false).podxt().unwrap();
+        for (configuration, seen, eligible) in [
+            (None, [false; 2], true),
+            (Some(0), [false; 2], true),
+            (Some(0), [true, false], false),
+            (Some(1), [true, false], true),
+            (Some(2), [false; 2], false),
+        ] {
+            podxt.configuration = configuration;
+            podxt.interfaces = PublishedInterfaces::Read {
+                seen,
+                unknown_number: false,
+            };
+            let scan = std::slice::from_ref(&podxt);
+            assert!(assess_candidate(scan, 0).is_err());
+            assert_eq!(connection_candidate(scan, 0).is_ok(), eligible);
+            let manual = open_observed_attachment(&podxt, scan, |attachment| {
+                assert_eq!(attachment.path, "1-4.3");
+                assert_eq!(attachment.address, 3);
+                Ok(())
+            });
+            assert_eq!(manual.is_ok(), eligible);
+        }
     }
 
     #[test]

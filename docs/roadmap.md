@@ -4,6 +4,7 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 
 ## Pending implementation or validation
 
+- [ ] [#445](https://github.com/guirossibrum/VariaxWorkbench/issues/445) awaits native macOS merge checks and the owner’s power-cycle and hot-plug run. Verify automatic configuration, publication of USB interfaces 0 and 1, and ordinary PODxt Live identity with no extra interaction.
 - [ ] [#428](https://github.com/guirossibrum/VariaxWorkbench/issues/428) awaits a native Hyprland Wayland run. Switch workspaces for at least 30 seconds with the guitar connected and verify that Workbench stays responsive and shows current Follow and status on return. Repeat the workspace and minimize checks in Rig Check practice and correlate the window records with worker progress.
 
 - [ ] [#424](https://github.com/guirossibrum/VariaxWorkbench/issues/424) awaits the Gatekeeper’s native macOS build check and repeat of the Apple-silicon replay after the Linux/macOS package switch. [Offline replay and tangent limits](math-profiles.md#pinned-glibc-corpus-candidate-424).

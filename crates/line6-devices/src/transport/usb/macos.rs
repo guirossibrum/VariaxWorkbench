@@ -11,6 +11,8 @@ use super::{UsbInterfaceLink, macos_inventory::inventory, podxt};
 use crate::device_lock::DeviceLock;
 
 pub mod interrupt;
+#[cfg(any(target_os = "macos", test))]
+mod recovery;
 
 type NativeDevice = rusb::Device<rusb::GlobalContext>;
 
@@ -176,6 +178,22 @@ pub fn open_ready_variax_before_claim<'rig>(
     })
 }
 
+/// Prepare the exact PODxt Live attachment for identity under the foreground
+/// rig lease. The owner enabled automatic macOS USB configuration in #445.
+#[cfg(target_os = "macos")]
+pub fn activate_for_identity(
+    _rig: &DeviceLock,
+    registry_id: u64,
+    expected: &Attachment,
+    check_continue: impl Fn() -> Result<(), String>,
+) -> Result<(), String> {
+    check_available()?;
+    recovery::native::run(registry_id, expected, check_continue).map_err(|error| {
+        eprintln!("PODxt Live macOS USB activation: {error}");
+        recovery::native::ACTIVATION_FAILED.into()
+    })
+}
+
 /// Recheck the published interfaces and the native registry generation without a claim.
 #[cfg(target_os = "macos")]
 pub fn verify_ready_generation(registry_id: u64, expected: &Attachment) -> Result<(), String> {
@@ -189,11 +207,38 @@ fn with_ready_device<T>(
     expected: &Attachment,
     check: impl FnOnce(&NativeDevice) -> Result<T, String>,
 ) -> Result<T, String> {
-    let candidate = ready_attachment_for(registry_id, expected, &inventory()?)?;
+    let records = inventory()?;
+    let candidate = ready_attachment_for(registry_id, expected, &records)?;
+    let current = single_podxt(&records)?;
+    if matches!(current.configuration, Some(config) if config != 1) {
+        return Err(
+            "The published PODxt Live interfaces disagree with its active USB configuration."
+                .into(),
+        );
+    }
+    with_exact_native_device(registry_id, &candidate, |device| {
+        // A different app may have activated the same service after this
+        // process first cached it. Reopening by itself preserves that cache.
+        if current.configuration == Some(1) && device.active_config_descriptor().is_err() {
+            let location = current
+                .location_id
+                .ok_or("PODxt Live USB location is unavailable.")?;
+            recovery::native::refresh(device, registry_id, location, expected.address)?;
+        }
+        check(device)
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn with_exact_native_device<T>(
+    registry_id: u64,
+    expected: &Attachment,
+    check: impl FnOnce(&NativeDevice) -> Result<T, String>,
+) -> Result<T, String> {
     let devices = native_podxts()?;
     with_exact_generation(
         single_attachment(&devices)?,
-        &candidate,
+        expected,
         registry_id,
         native_attachment,
         |device| device.darwin_registry_entry_id().ok(),
