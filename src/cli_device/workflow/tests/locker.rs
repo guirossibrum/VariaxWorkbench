@@ -200,8 +200,10 @@ fn live_reads_require_explicit_selection_with_two_units_and_bind_staging() {
     let inventory = || {
         let mut bridges = fixture();
         bridges.push(Bridge {
+            standalone_variax: false,
             id: "8-2.2".into(),
             location: Some(Location {
+                standalone_variax: false,
                 path: "8-2.2".into(),
                 address: 8,
             }),

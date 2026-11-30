@@ -197,8 +197,10 @@ fn unit_selection_refuses_ambiguity_and_binds_the_snapshot_to_the_opened_attachm
     let inventory = || {
         let mut bridges = fixture();
         bridges.push(Bridge {
+            standalone_variax: false,
             id: "8-3".into(),
             location: Some(Location {
+                standalone_variax: false,
                 path: "8-3".into(),
                 address: 8,
             }),

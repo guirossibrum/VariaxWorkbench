@@ -7,6 +7,13 @@ use variax_workbench::session_log::{
 };
 
 pub(in crate::editor) fn route(key: &AttachmentKey, endpoint: Endpoint) -> ConnectionRoute {
+    if key.standalone_variax {
+        return if key.usb_registry_id().is_some() {
+            ConnectionRoute::MacVariaxUsbInterface
+        } else {
+            ConnectionRoute::LinuxVariaxUsbInterface
+        };
+    }
     match (key.usb_registry_id().is_some(), endpoint) {
         (true, Endpoint::Variax) => ConnectionRoute::MacVariaxViaPodxtUsb,
         (true, Endpoint::Podxt) => ConnectionRoute::MacUsbInterrupt,
@@ -17,7 +24,7 @@ pub(in crate::editor) fn route(key: &AttachmentKey, endpoint: Endpoint) -> Conne
 }
 
 pub(super) fn endpoint(job: &Job) -> Endpoint {
-    if matches!(job.kind, JobKind::Initial | JobKind::Listen) {
+    if !job.attachment.standalone_variax && matches!(job.kind, JobKind::Initial | JobKind::Listen) {
         Endpoint::Podxt
     } else {
         Endpoint::Variax

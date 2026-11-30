@@ -50,7 +50,7 @@ fn transfer<B: Backend>(
     let bridges = discover(trace, inventory).map_err(incomplete)?;
     let index = select_units(Some(DeviceFamily::PodXt), unit, &list(&bridges).units)
         .map_err(incomplete)?[0];
-    let attachment = bridges[index / 2]
+    let attachment = crate::cli_device::bridge_for(&bridges, index)
         .location
         .as_ref()
         .ok_or_else(|| Failure::refused("The PODxt Live route is unavailable."))?;

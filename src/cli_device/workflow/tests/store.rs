@@ -282,8 +282,10 @@ fn multiple_units_require_the_exact_podxt_unit_id() {
     let inventory = || {
         let mut bridges = fixture();
         bridges.push(Bridge {
+            standalone_variax: false,
             id: "8-3".into(),
             location: Some(Location {
+                standalone_variax: false,
                 path: "8-3".into(),
                 address: 8,
             }),

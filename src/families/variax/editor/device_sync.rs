@@ -139,8 +139,12 @@ enum LibrarySyncRoute {
 
 fn library_sync(attachment: &Attachment) -> Option<LibrarySyncRoute> {
     match attachment.route_class() {
-        RouteClass::LinuxVariaxViaPodxtUsb => Some(LibrarySyncRoute::Scoped),
-        RouteClass::MacVariaxViaPodxtUsb => Some(LibrarySyncRoute::Held),
+        RouteClass::LinuxVariaxViaPodxtUsb | RouteClass::LinuxVariaxUsbInterface => {
+            Some(LibrarySyncRoute::Scoped)
+        }
+        RouteClass::MacVariaxViaPodxtUsb | RouteClass::MacVariaxUsbInterface => {
+            Some(LibrarySyncRoute::Held)
+        }
         _ => None,
     }
 }

@@ -79,7 +79,7 @@ fn run<B: Backend>(
         let candidates = list(&bridges).units;
         let index = select_units(Some(DeviceFamily::VariaxWorkbench), unit, &candidates)
             .map_err(Failure::refused)?[0];
-        let bridge = &bridges[index / 2];
+        let bridge = crate::cli_device::bridge_for(&bridges, index);
         let location = bridge.location.as_ref().ok_or_else(|| {
             Failure::refused(
                 bridge
@@ -121,21 +121,23 @@ fn run<B: Backend>(
             Disposition::Accepted,
         );
 
-        let parent_trace = trace.child(Endpoint::Podxt);
-        let parent = parent_trace.observe_device(|| {
-            backend.with_link(
-                &lease,
-                location,
-                ProductProfile::PodxtLive,
-                &parent_trace,
-                |link| verify_on(link, ProductProfile::PodxtLive, &stopping),
-            )
-        })?;
-        if let Some(notice) = FirmwareNotice::podxt(&parent) {
-            return Err(Failure {
-                state: State::Unverified,
-                detail: format!("Bridge identity is unverified. {}", notice.message()),
-            });
+        if !location.standalone_variax {
+            let parent_trace = trace.child(Endpoint::Podxt);
+            let parent = parent_trace.observe_device(|| {
+                backend.with_link(
+                    &lease,
+                    location,
+                    ProductProfile::PodxtLive,
+                    &parent_trace,
+                    |link| verify_on(link, ProductProfile::PodxtLive, &stopping),
+                )
+            })?;
+            if let Some(notice) = FirmwareNotice::podxt(&parent) {
+                return Err(Failure {
+                    state: State::Unverified,
+                    detail: format!("Bridge identity is unverified. {}", notice.message()),
+                });
+            }
         }
         let admitted = trace.observe_device(|| backend.verify_guitar(&lease, location, trace))?;
         if let Some(notice) = admitted.notice {
@@ -145,7 +147,9 @@ fn run<B: Backend>(
             });
         }
         #[cfg(feature = "usb")]
-        backend.before_variax_reopen();
+        if !location.standalone_variax {
+            backend.before_variax_reopen();
+        }
         if stopping() {
             return Err(Failure::cancelled());
         }

@@ -44,7 +44,7 @@ pub(super) fn select_channel<B: Backend>(
                 let index = select(request, &candidates)?[0];
                 let mut row = candidates.swap_remove(index);
                 let result = trace.observe_device(|| {
-                    let bridge = &bridges[index / 2];
+                    let bridge = crate::cli_device::bridge_for(&bridges, index);
                     let location = bridge.location.as_ref().ok_or_else(|| {
                         Failure::refused(
                             bridge
@@ -150,7 +150,7 @@ pub(super) fn run<B: Backend>(
             let mut candidates = list(&bridges).units;
             let index = select(request, &candidates)?[0];
             let mut row = candidates.swap_remove(index);
-            let bridge = &bridges[index / 2];
+            let bridge = crate::cli_device::bridge_for(&bridges, index);
             let result = trace.observe_device(|| {
                 let location = bridge.location.as_ref().ok_or_else(|| {
                     Failure::refused(

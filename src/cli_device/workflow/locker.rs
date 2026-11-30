@@ -17,7 +17,7 @@ pub(in crate::cli_device) fn with_locker_unit<B: Backend, T>(
     let candidates = list(&bridges).units;
     let index =
         select_units(Some(DeviceFamily::PodXt), unit, &candidates).map_err(Failure::refused)?[0];
-    let bridge = &bridges[index / 2];
+    let bridge = crate::cli_device::bridge_for(&bridges, index);
     let location = bridge.location.as_ref().ok_or_else(|| {
         Failure::refused(
             bridge

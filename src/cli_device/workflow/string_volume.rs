@@ -20,7 +20,7 @@ pub(in crate::cli_device) fn run_native(
     let candidates = list(&bridges).units;
     let index = select_units(Some(DeviceFamily::VariaxWorkbench), unit, &candidates)
         .map_err(admission_error)?[0];
-    let bridge = &bridges[index / 2];
+    let bridge = crate::cli_device::bridge_for(&bridges, index);
     let location = bridge.location.as_ref().ok_or_else(|| {
         CommandError::refused(
             bridge

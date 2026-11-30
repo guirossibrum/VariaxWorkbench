@@ -22,6 +22,13 @@ impl Attachment {
     pub(super) fn route_class(&self) -> line6_devices::session::RouteClass {
         use line6_devices::session::RouteClass;
 
+        if self.key.attachment.standalone_variax {
+            return if self.key.attachment.usb_registry_id().is_some() {
+                RouteClass::MacVariaxUsbInterface
+            } else {
+                RouteClass::LinuxVariaxUsbInterface
+            };
+        }
         if self.key.attachment.usb_registry_id().is_some() {
             RouteClass::MacVariaxViaPodxtUsb
         } else if cfg!(target_os = "linux") {
@@ -53,6 +60,18 @@ impl Attachment {
         use line6_devices::transport::usb::UsbInterfaceLink;
         use variax_workbench::hardware_gates::{Gate, run_if_unlocked};
 
+        if self.key.attachment.standalone_variax {
+            return variax_workbench::usb::check_variax_interface(
+                rig,
+                (&self.path, self.address),
+                self.key.attachment.usb_registry_id(),
+                cancelled,
+            )
+            .map_err(|message| OpenFailure {
+                cleanup_uncertain: message.contains(" Cleanup: "),
+                message,
+            });
+        }
         let mut allowed_claim = false;
         let opened = run_if_unlocked(Gate::OsDiscovery, || {
             run_if_unlocked(Gate::IdentityRequest, || {
@@ -93,6 +112,18 @@ impl Attachment {
         use line6_devices::transport::usb::macos::{self, open_ready_variax_before_claim};
         use variax_workbench::hardware_gates::{Gate, run_if_unlocked};
 
+        if self.key.attachment.standalone_variax {
+            return variax_workbench::usb::check_variax_interface(
+                rig,
+                (&self.path, self.address),
+                self.key.attachment.usb_registry_id(),
+                cancelled,
+            )
+            .map_err(|message| OpenFailure {
+                cleanup_uncertain: message.contains(" Cleanup: "),
+                message,
+            });
+        }
         let verify_linked = || -> Result<(), String> {
             if cancelled() || !self.current_for_companion() {
                 return Err(

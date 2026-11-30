@@ -23,7 +23,7 @@ pub(super) fn run<B: Backend>(
             let mut candidates = list(&bridges).units;
             let index = select(request, &candidates)?[0];
             let mut row = candidates.swap_remove(index);
-            let bridge = &bridges[index / 2];
+            let bridge = crate::cli_device::bridge_for(&bridges, index);
             let Some(location) = &bridge.location else {
                 let detail = bridge
                     .detail

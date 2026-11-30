@@ -672,6 +672,7 @@ impl Report {
 
 #[derive(Debug)]
 struct Bridge {
+    standalone_variax: bool,
     id: String,
     #[cfg(all(not(test), feature = "usb", target_os = "macos"))]
     passive_usb_details: String,
@@ -689,10 +690,25 @@ struct Bridge {
 ))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Location {
+    standalone_variax: bool,
     path: String,
     address: u8,
     #[cfg(all(not(test), target_os = "macos"))]
     registry_id: u64,
+}
+
+#[cfg(all(
+    not(test),
+    feature = "usb",
+    any(target_os = "linux", target_os = "macos")
+))]
+impl Location {
+    fn registry_id(&self) -> Option<u64> {
+        #[cfg(target_os = "macos")]
+        return Some(self.registry_id);
+        #[cfg(target_os = "linux")]
+        None
+    }
 }
 
 impl Bridge {
@@ -708,11 +724,19 @@ impl Bridge {
                 "Variax 300/600"
             },
             firmware: None,
-            route: match (cfg!(target_os = "macos"), pod) {
-                (true, true) => "macOS USB interface 0",
-                (true, false) => "macOS USB interface 1 via PODxt Live",
-                (false, true) => "Linux ALSA raw MIDI via PODxt Live USB",
-                (false, false) => "Linux USB interface 1 via PODxt Live",
+            route: if self.standalone_variax {
+                if cfg!(target_os = "macos") {
+                    "macOS Variax USB Interface (hardware untested)"
+                } else {
+                    "Linux Variax USB Interface (hardware untested)"
+                }
+            } else {
+                match (cfg!(target_os = "macos"), pod) {
+                    (true, true) => "macOS USB interface 0",
+                    (true, false) => "macOS USB interface 1 via PODxt Live",
+                    (false, true) => "Linux ALSA raw MIDI via PODxt Live USB",
+                    (false, false) => "Linux USB interface 1 via PODxt Live",
+                }
             },
             state: if pod {
                 State::Observed
@@ -734,19 +758,35 @@ impl Bridge {
     }
 }
 
+#[cfg(any(
+    test,
+    all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+))]
+fn bridge_for(bridges: &[Bridge], mut index: usize) -> &Bridge {
+    for bridge in bridges {
+        let count = if bridge.standalone_variax { 1 } else { 2 };
+        if index < count {
+            return bridge;
+        }
+        index -= count;
+    }
+    unreachable!("selected row belongs to the current USB inventory");
+}
+
 fn list(bridges: &[Bridge]) -> Report {
-    let units = bridges
-        .iter()
-        .flat_map(|bridge| {
+    let mut units = Vec::new();
+    for bridge in bridges {
+        if !bridge.standalone_variax {
             let pod = bridge.report(ProductProfile::PodxtLive);
             #[cfg(all(not(test), feature = "usb", target_os = "macos"))]
             let pod = UnitReport {
                 detail: Some(bridge.passive_usb_details.clone()),
                 ..pod
             };
-            [pod, bridge.report(ProductProfile::Variax600)]
-        })
-        .collect();
+            units.push(pod);
+        }
+        units.push(bridge.report(ProductProfile::Variax600));
+    }
     Report { units, error: None }
 }
 
@@ -755,14 +795,16 @@ fn linux_inventory(
     source: &dyn crate::device_probe::OsMetadataSource,
     address: impl Fn(&str) -> Option<u8>,
 ) -> Result<Vec<Bridge>, String> {
-    use crate::device_probe::{PODXT_LIVE_USB, expected_driver_binding};
+    use crate::device_probe::{PODXT_LIVE_USB, VARIAX_USB_INTERFACE, expected_driver_binding};
     let mut bridges = Vec::new();
     for device in source.usb_devices().map_err(|error| error.to_string())? {
-        if (device.vendor_id, device.product_id) != PODXT_LIVE_USB {
+        let id = (device.vendor_id, device.product_id);
+        let standalone_variax = id == VARIAX_USB_INTERFACE;
+        if id != PODXT_LIVE_USB && !standalone_variax {
             continue;
         }
         let address = address(&device.sysfs_name);
-        let drivers_ready = expected_driver_binding(&device);
+        let drivers_ready = standalone_variax || expected_driver_binding(&device);
         let detail = match (address, drivers_ready) {
             (None, _) => Some("USB address unavailable in the OS scan.".into()),
             (_, false) => {
@@ -771,8 +813,10 @@ fn linux_inventory(
             _ => None,
         };
         bridges.push(Bridge {
+            standalone_variax,
             #[cfg(any(test, feature = "usb"))]
             location: address.map(|address| Location {
+                standalone_variax,
                 path: device.sysfs_name.clone(),
                 address,
             }),
@@ -930,7 +974,9 @@ pub fn print_backup_help() -> Result<(), CommandError> {
 }
 
 pub fn print_help_notes() -> Result<(), CommandError> {
-    outputln!("{CONSENT}\nPress Ctrl+C to stop and allow checked release.")?;
+    outputln!(
+        "{CONSENT}\nUse 'device list' and --unit ID to select a PODxt Live or standalone Variax USB Interface route. The standalone route is hardware untested.\nPress Ctrl+C to stop and allow checked release."
+    )?;
     Ok(())
 }
 

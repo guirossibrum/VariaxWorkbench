@@ -108,7 +108,7 @@ fn read_variax() -> Result<(PresetMetadata, String), String> {
 }
 
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
-fn read_variax_checked<L: Link>(
+pub(crate) fn read_variax_checked<L: Link>(
     link: &mut L,
     finish: impl FnOnce(&mut L) -> Result<(), String>,
     mut operation: LogOperation,

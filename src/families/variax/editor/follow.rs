@@ -433,10 +433,15 @@ impl Follow {
         }
         #[cfg(all(target_os = "macos", not(test)))]
         {
-            self.attachment
-                .as_ref()
-                .and_then(|attachment| attachment.companion.as_ref())
-                .map(|_| wait_for_mac_companion as Source)
+            let attachment = self.attachment.as_ref()?;
+            if attachment.key.attachment.standalone_variax {
+                Some(read_updates)
+            } else {
+                attachment
+                    .companion
+                    .as_ref()
+                    .map(|_| wait_for_mac_companion as Source)
+            }
         }
         #[cfg(all(not(any(target_os = "linux", target_os = "macos")), not(test)))]
         {
@@ -1409,7 +1414,7 @@ fn wait_for_mac_companion(
     Ok(ListenEnd::Busy)
 }
 
-#[cfg(all(target_os = "linux", not(test)))]
+#[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
 fn read_updates(
     attachment: &Attachment,
     stop: &AtomicBool,
@@ -1480,7 +1485,11 @@ fn follow_on_rig(
             }
             let mut link = attachment.open_checked(rig, cancelled).map_err(|error| {
                 cleanup_uncertain.set(error.cleanup_uncertain);
-                format!("USB open (interface 1): {}", error.message)
+                if attachment.key.attachment.standalone_variax {
+                    error.message
+                } else {
+                    format!("USB open (interface 1): {}", error.message)
+                }
             })?;
             let mut log = ListenerLog {
                 ready,

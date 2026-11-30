@@ -1272,3 +1272,50 @@ fn verified_scan_and_notice_keep_the_immediate_operation_across_scheduling() {
     }
     assert!(!text.contains(r#""1-1""#));
 }
+
+#[test]
+fn standalone_attachment_offers_variax_after_identity_and_withdraws_on_vdi_disconnect() {
+    let mut usb = SyntheticSysfs::new();
+    usb.add_device("1-1", 0x0e41, 0x534d, "Variax USB Interface", &[]);
+    for registry in [None, Some(900)] {
+        let mut service = DetectionService::new(Box::new(UsbFixture(
+            usb.clone(),
+            Rc::new(Cell::new(InventoryState::Ready)),
+            registry,
+        )));
+        let now = Instant::now();
+        let profiles = super::super::registry::DEVICE_PROFILES;
+        let devices = service.refresh_at(Scan::Automatic, profiles, now).unwrap();
+        let [bridge] = devices.as_slice() else {
+            panic!("expected one USB bridge")
+        };
+        assert_eq!(bridge.support, DeviceSupport::IdentityPending);
+        assert!(bridge.key.attachment.standalone_variax);
+        assert!(service.paired_relay().is_none());
+
+        let outcome = |guitar| Outcome::Finished {
+            pod_firmware: None,
+            guitar,
+        };
+        let key = bridge.key.attachment.clone();
+        service.apply_outcome(
+            Job {
+                attachment: key.clone(),
+                kind: JobKind::Initial,
+            },
+            outcome(Guitar::Verified("3.10")),
+            now,
+        );
+        service.rebuild_devices(Scan::Automatic, profiles);
+        let guitar = service.known.values().next().unwrap();
+        assert_eq!(guitar.support, DeviceSupport::Verified("3.10"));
+        assert_eq!(guitar.key.family_id, "variax");
+        assert!(guitar.key.podxt_upstream().is_none());
+        let guitar = guitar.key.clone();
+
+        let result = service.report_guitar_disconnect(&guitar, profiles).unwrap();
+        assert_eq!(result.len(), 1);
+        assert_ne!(result[0].key, guitar);
+        assert!(!matches!(result[0].support, DeviceSupport::Verified(_)));
+    }
+}

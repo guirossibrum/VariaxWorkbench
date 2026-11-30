@@ -19,8 +19,14 @@ pub(super) use session_log_panel::SessionLogPanel;
 mod detection_tests;
 pub(super) use detect::DetectConfirmation;
 
-const SUPPORTED_LIVE_DEVICES: &[(&str, &str)] =
-    &[("podxt", "PODxt Live"), ("variax", "Variax 300/600")];
+const SUPPORTED_LIVE_DEVICES: &[(&str, &str)] = &[
+    ("podxt", "PODxt Live"),
+    ("variax", "Variax 300/600"),
+    (
+        "variax-usb-interface",
+        "Variax USB Interface · hardware untested",
+    ),
+];
 
 pub(super) enum CloseRequest {
     Tab(TabId),

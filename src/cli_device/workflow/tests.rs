@@ -281,8 +281,10 @@ fn metadata_reply() -> Vec<u8> {
 
 fn fixture() -> Vec<Bridge> {
     vec![Bridge {
+        standalone_variax: false,
         id: "8-2.1".into(),
         location: Some(Location {
+            standalone_variax: false,
             path: "8-2.1".into(),
             address: 7,
         }),
@@ -509,8 +511,10 @@ fn refuses_ambiguous_units_and_selects_only_the_requested_bridge() {
     let inventory = || {
         let mut bridges = fixture();
         bridges.push(Bridge {
+            standalone_variax: false,
             id: "8-3".into(),
             location: Some(Location {
+                standalone_variax: false,
                 path: "8-3".into(),
                 address: 8,
             }),
@@ -853,4 +857,48 @@ fn device_json_payloads_match_schema_one() {
         fixture.to_owned()
     };
     assert_eq!(actual, serde_json::from_str(&expected).unwrap());
+}
+
+#[test]
+fn standalone_variax_is_listed_once_and_explicit_selection_never_checks_a_podxt() {
+    let direct = || {
+        let mut devices = fixture();
+        devices[0].standalone_variax = true;
+        devices[0].location.as_mut().unwrap().standalone_variax = true;
+        devices
+    };
+    let report = list(&direct());
+    assert_eq!(report.units.len(), 1);
+    assert_eq!(report.units[0].family, "variax");
+    assert!(report.units[0].route.contains("hardware untested"));
+
+    let fake = Fake::default();
+    let result = invoke(
+        W::DeviceStatus,
+        &["--yes", "--unit", "variax:8-2.1"],
+        &fake,
+        direct,
+    );
+    assert!(result.error.is_none(), "{result:?}");
+    assert_eq!(result.units[0].state, State::Verified);
+    assert_eq!(
+        fake.opened.borrow().as_slice(),
+        &[("8-2.1".into(), ProductProfile::Variax600)]
+    );
+
+    let mut mixed = direct();
+    let mut pod = fixture().pop().unwrap();
+    pod.id = "8-3".into();
+    mixed.push(pod);
+    let units = list(&mixed).units;
+    assert_eq!(
+        units.iter().map(|unit| unit.family).collect::<Vec<_>>(),
+        ["variax", "podxt", "variax"]
+    );
+    assert_eq!(
+        select_units(Some(DeviceFamily::PodXt), None, &units),
+        Ok(vec![1])
+    );
+    assert_eq!(crate::cli_device::bridge_for(&mixed, 1).id, "8-3");
+    assert!(select_units(Some(DeviceFamily::VariaxWorkbench), None, &units).is_err());
 }

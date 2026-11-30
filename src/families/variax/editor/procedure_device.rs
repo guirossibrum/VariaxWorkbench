@@ -222,13 +222,15 @@ mod linux {
         policy: Action,
         execute: impl FnOnce(&mut Session<'_, UsbInterfaceLink<&DeviceLock>>) -> Result<T, String>,
     ) -> Result<T, String> {
-        // Variax tab admission already verified PODxt Live 3.01 for this USB
-        // attachment. The scoped opener also checks the physical USB address.
         check_cancel(cancel)?;
-        let link = variax_workbench::usb::open_variax_bridge_borrowed(
-            rig,
-            (&attachment.path, attachment.address),
-        )?;
+        let location = (&*attachment.path, attachment.address);
+        let link = if attachment.key.attachment.standalone_variax {
+            variax_workbench::usb::check_variax_interface(rig, location, None, || {
+                cancel.load(Ordering::Relaxed)
+            })?
+        } else {
+            variax_workbench::usb::open_variax_bridge_borrowed(rig, location)?
+        };
         let mut log = Quiet;
         let mut session = Session::new(link, &policy, &mut log);
         session.log_packets = false;

@@ -441,7 +441,7 @@ pub(in crate::cli_device) fn run<B: Backend>(
                         let candidates = list(&bridges).units;
                         let index = select(request, &candidates)?[0];
                         let unit = &candidates[index].id;
-                        let bridge = &bridges[index / 2];
+                        let bridge = crate::cli_device::bridge_for(&bridges, index);
                         let location = bridge.location.as_ref().ok_or_else(|| {
                             bridge
                                 .detail

@@ -338,8 +338,10 @@ fn ambiguous_selection_never_opens_a_link_and_explicit_selection_uses_one_route(
 fn fixture_multiple() -> Vec<Bridge> {
     let mut bridges = fixture();
     bridges.push(Bridge {
+        standalone_variax: false,
         id: "8-2.2".into(),
         location: Some(Location {
+            standalone_variax: false,
             path: "8-2.2".into(),
             address: 11,
         }),

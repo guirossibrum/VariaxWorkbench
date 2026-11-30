@@ -22,6 +22,8 @@ impl From<RouteClass> for ConnectionRoute {
             RouteClass::MacPodxtInterrupt => Self::MacPodxtInterrupt,
             RouteClass::MacVariaxViaPodxtInterrupt => Self::MacVariaxViaPodxtInterrupt,
             RouteClass::WindowsWinMm => Self::WindowsWinMm,
+            RouteClass::LinuxVariaxUsbInterface => Self::LinuxVariaxUsbInterface,
+            RouteClass::MacVariaxUsbInterface => Self::MacVariaxUsbInterface,
         }
     }
 }

@@ -133,7 +133,17 @@ impl Held {
         self.record_session(ConnectionOutcome::Verified);
         let _armed = Armed(self);
         let mut reported_connected = false;
+        let mut next_presence = session.link.elapsed() + std::time::Duration::from_millis(500);
         while !cancelled() {
+            if session.link.route_class().is_variax_usb_interface()
+                && session.link.elapsed() >= next_presence
+            {
+                if session.link.physical_variax_presence()? == Some(false) {
+                    publish(FollowUpdate::Disconnected);
+                    break;
+                }
+                next_presence = session.link.elapsed() + std::time::Duration::from_millis(500);
+            }
             if let Ok(command) = receive.try_recv() {
                 command(session, cancelled);
                 session.sent.clear();

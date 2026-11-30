@@ -108,7 +108,7 @@ fn run_selected<B: Backend>(
     let mut candidates = list(&bridges).units;
     let index = select(request, &candidates)?[0];
     let mut row = candidates.swap_remove(index);
-    let bridge = &bridges[index / 2];
+    let bridge = crate::cli_device::bridge_for(&bridges, index);
     let result = trace.observe_device(|| {
         let location = bridge.location.as_ref().ok_or_else(|| {
             Failure::refused(
@@ -126,18 +126,20 @@ fn run_selected<B: Backend>(
         match request.action {
             Action::RecallVariax(target) => {
                 let proof = backend.stored_recall_evidence(&lease, location, target)?;
-                let pod_trace = trace.child(Endpoint::Podxt);
-                let identity = pod_trace.observe_device(|| {
-                    backend.with_link(
-                        &lease,
-                        location,
-                        ProductProfile::PodxtLive,
-                        &pod_trace,
-                        |link| verify_on(link, ProductProfile::PodxtLive, &stopping),
-                    )
-                })?;
-                if let Some(notice) = FirmwareNotice::podxt(&identity) {
-                    return Err(unverified_bridge(notice));
+                if !location.standalone_variax {
+                    let pod_trace = trace.child(Endpoint::Podxt);
+                    let identity = pod_trace.observe_device(|| {
+                        backend.with_link(
+                            &lease,
+                            location,
+                            ProductProfile::PodxtLive,
+                            &pod_trace,
+                            |link| verify_on(link, ProductProfile::PodxtLive, &stopping),
+                        )
+                    })?;
+                    if let Some(notice) = FirmwareNotice::podxt(&identity) {
+                        return Err(unverified_bridge(notice));
+                    }
                 }
                 let result = backend.with_link(
                     &lease,

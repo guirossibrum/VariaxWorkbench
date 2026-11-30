@@ -205,7 +205,7 @@ pub(super) fn run_prepared<B: Backend>(
         &candidates,
     )?[0];
     let mut row = candidates.swap_remove(index);
-    let bridge = &bridges[index / 2];
+    let bridge = crate::cli_device::bridge_for(&bridges, index);
     let stopping = || backend.stopping();
     let mut sync_report = sync::Report::default();
     let result = trace.observe_device(|| {
@@ -221,21 +221,23 @@ pub(super) fn run_prepared<B: Backend>(
         if stopping() {
             return Err(Failure::cancelled());
         }
-        let bridge_trace = trace.child(Endpoint::Podxt);
-        let identity = bridge_trace.observe_device(|| {
-            backend.with_link(
-                &lease,
-                location,
-                ProductProfile::PodxtLive,
-                &bridge_trace,
-                |link| verify_on(link, ProductProfile::PodxtLive, &stopping),
-            )
-        })?;
-        if let Some(notice) = FirmwareNotice::podxt(&identity) {
-            return Err(Failure {
-                state: State::Unverified,
-                detail: format!("Bridge identity is unverified. {}", notice.message()),
-            });
+        if !location.standalone_variax {
+            let bridge_trace = trace.child(Endpoint::Podxt);
+            let identity = bridge_trace.observe_device(|| {
+                backend.with_link(
+                    &lease,
+                    location,
+                    ProductProfile::PodxtLive,
+                    &bridge_trace,
+                    |link| verify_on(link, ProductProfile::PodxtLive, &stopping),
+                )
+            })?;
+            if let Some(notice) = FirmwareNotice::podxt(&identity) {
+                return Err(Failure {
+                    state: State::Unverified,
+                    detail: format!("Bridge identity is unverified. {}", notice.message()),
+                });
+            }
         }
         if stopping() {
             return Err(Failure::cancelled());

@@ -311,9 +311,11 @@ fn usb_unit_selection_precedes_open_and_pins_the_selected_location() {
     let inventory = || {
         let mut units = fixture();
         units.push(Bridge {
+            standalone_variax: false,
             id: "8-3".into(),
             detail: None,
             location: Some(Location {
+                standalone_variax: false,
                 path: "8-3".into(),
                 address: 8,
             }),

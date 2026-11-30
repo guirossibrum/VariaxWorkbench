@@ -20,9 +20,18 @@ pub enum RouteClass {
     MacPodxtInterrupt,
     MacVariaxViaPodxtInterrupt,
     WindowsWinMm,
+    LinuxVariaxUsbInterface,
+    MacVariaxUsbInterface,
 }
 
 impl RouteClass {
+    pub const fn is_variax_usb_interface(self) -> bool {
+        matches!(
+            self,
+            Self::LinuxVariaxUsbInterface | Self::MacVariaxUsbInterface
+        )
+    }
+
     #[cfg(feature = "usb")]
     pub(crate) fn usb(path: Path) -> Self {
         match (cfg!(target_os = "macos"), path == Path::VariaxViaPodxt) {

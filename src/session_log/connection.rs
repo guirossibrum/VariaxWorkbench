@@ -20,6 +20,8 @@ pub enum ConnectionRoute {
     MacPodxtInterrupt,
     MacVariaxViaPodxtInterrupt,
     WindowsWinMm,
+    LinuxVariaxUsbInterface,
+    MacVariaxUsbInterface,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

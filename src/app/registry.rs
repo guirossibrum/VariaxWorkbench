@@ -19,6 +19,10 @@ pub(super) const DEVICE_PROFILES: &[DiscoveryProfile] = &[
         discovery: DeviceDiscovery::ViaBridge(variax_workbench::device_probe::PODXT_LIVE_USB),
     },
     DiscoveryProfile {
+        family: &variax_panel::FAMILY,
+        discovery: DeviceDiscovery::Automatic(variax_workbench::device_probe::VARIAX_USB_INTERFACE),
+    },
+    DiscoveryProfile {
         family: &hd500x_panel::FAMILY,
         discovery: DeviceDiscovery::Manual((
             variax_workbench::pod_hd500x::USB_VENDOR_ID,

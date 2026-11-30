@@ -77,6 +77,7 @@ pub(super) struct AttachmentKey {
     address: Option<u8>,
     generation: u64,
     registry_id: Option<u64>,
+    pub standalone_variax: bool,
 }
 
 impl AttachmentKey {
@@ -102,17 +103,20 @@ impl DeviceKey {
     /// full attachment key, including its USB and linked generations.
     pub fn same_session_route(&self, other: &Self) -> bool {
         self.family_id == other.family_id
+            && self.attachment.standalone_variax == other.attachment.standalone_variax
             && self.attachment.path == other.attachment.path
             && self.attachment.registry_id.is_some() == other.attachment.registry_id.is_some()
             && self.linked_generation.is_some() == other.linked_generation.is_some()
     }
 
     pub fn podxt_upstream(&self) -> Option<Self> {
-        self.linked_generation.map(|_| Self {
-            attachment: self.attachment.clone(),
-            family_id: "podxt",
-            linked_generation: None,
-        })
+        self.linked_generation
+            .filter(|_| !self.attachment.standalone_variax)
+            .map(|_| Self {
+                attachment: self.attachment.clone(),
+                family_id: "podxt",
+                linked_generation: None,
+            })
     }
 }
 
@@ -218,7 +222,10 @@ use line6_devices::transport::usb::{
 
 #[cfg(all(target_os = "macos", feature = "usb", not(test)))]
 #[derive(Default)]
-struct MacUsbPresence(std::cell::RefCell<BTreeMap<String, MacUsbObservation>>);
+struct MacUsbPresence {
+    pods: std::cell::RefCell<BTreeMap<String, MacUsbObservation>>,
+    variax: std::cell::RefCell<BTreeMap<String, (u8, u64)>>,
+}
 
 #[cfg(all(target_os = "macos", feature = "usb", not(test)))]
 struct MacUsbObservation {
@@ -236,13 +243,20 @@ impl PresenceSource for MacUsbPresence {
         use variax_workbench::hardware_gates::{Gate, run_if_unlocked};
         let records =
             run_if_unlocked(Gate::OsDiscovery, inventory).map_err(MetadataError::Unreadable)?;
-        let mut snapshot = self.0.borrow_mut();
+        let direct = run_if_unlocked(
+            Gate::OsDiscovery,
+            line6_devices::transport::usb::variax_interface::attachments,
+        )
+        .map_err(MetadataError::Unreadable)?;
+        let mut variax = self.variax.borrow_mut();
+        variax.clear();
+        let mut snapshot = self.pods.borrow_mut();
         let previous = std::mem::take(&mut *snapshot);
         let by_registry_id: BTreeMap<_, _> = previous
             .iter()
             .map(|(path, observation)| (observation.record.registry_id, (path, observation)))
             .collect();
-        Ok(records
+        let mut devices: Vec<_> = records
             .iter()
             .enumerate()
             .map(|(index, record)| {
@@ -297,26 +311,51 @@ impl PresenceSource for MacUsbPresence {
                     interfaces: vec![],
                 }
             })
-            .collect())
+            .collect();
+        for attachment in direct {
+            let Some(id) = attachment.registry_id else {
+                continue;
+            };
+            variax.insert(attachment.path.clone(), (attachment.address, id));
+            devices.push(UsbDevice {
+                sysfs_name: attachment.path,
+                vendor_id: 0x0e41,
+                product_id: 0x534d,
+                product: Some("Variax USB Interface".into()),
+                bcd_device: None,
+                interfaces: Vec::new(),
+            });
+        }
+        Ok(devices)
     }
 
     fn usb_address(&self, path: &str) -> Option<u8> {
-        self.0.borrow().get(path)?.retained_address
+        self.variax
+            .borrow()
+            .get(path)
+            .map(|&(address, _)| address)
+            .or_else(|| self.pods.borrow().get(path)?.retained_address)
     }
 
     fn usb_registry_id(&self, path: &str) -> Option<u64> {
-        Some(self.0.borrow().get(path)?.record.registry_id)
+        self.variax
+            .borrow()
+            .get(path)
+            .map(|&(_, id)| id)
+            .or_else(|| Some(self.pods.borrow().get(path)?.record.registry_id))
     }
 
     fn usb_open_candidate(&self, path: &str) -> bool {
-        self.0
-            .borrow()
-            .get(path)
-            .is_some_and(|observation| observation.readiness.is_ok())
+        self.variax.borrow().contains_key(path)
+            || self
+                .pods
+                .borrow()
+                .get(path)
+                .is_some_and(|observation| observation.readiness.is_ok())
     }
 
     fn observed_usb_coordinates(&self, path: &str) -> (Option<String>, Option<u8>) {
-        self.0
+        self.pods
             .borrow()
             .get(path)
             .map_or((None, None), |observation| {
@@ -328,7 +367,7 @@ impl PresenceSource for MacUsbPresence {
     }
 
     fn usb_readiness_reason(&self, path: &str) -> Option<String> {
-        let records = self.0.borrow();
+        let records = self.pods.borrow();
         let observation = records.get(path)?;
         Some(
             observation
@@ -696,6 +735,43 @@ impl Bridge {
                     }
                 }
             }
+        }
+    }
+
+    fn complete_standalone(&mut self, outcome: Outcome, generation: &mut u64, now: Instant) {
+        self.running = None;
+        self.waiting_for_other_process = false;
+        match outcome {
+            Outcome::BindingObserved | Outcome::Deferred | Outcome::OtherProcessBusy => {}
+            Outcome::Finished { guitar, .. } => match guitar {
+                Guitar::Verified(firmware) => {
+                    self.remember_guitar(GuitarIdentity::Verified(firmware), generation);
+                    self.status = format!("Variax 300/600 firmware {firmware} · hardware untested");
+                }
+                Guitar::Unverified(reply) if reply.is_variax => {
+                    self.remember_guitar(GuitarIdentity::Unverified(reply.notice), generation);
+                    self.status = reply.notice.message();
+                }
+                Guitar::CleanupFailed => {
+                    self.suspended = true;
+                    self.status =
+                        "Variax USB Interface cleanup failed. Reconnect its USB cable.".into();
+                }
+                other => {
+                    self.guitar = None;
+                    self.guitar_verification_uncertain = false;
+                    self.status = match other {
+                        Guitar::Unavailable(message) => message,
+                        Guitar::Silent => "No guitar detected on the Variax USB Interface.".into(),
+                        _ => "Variax USB Interface guitar identity unverified.".into(),
+                    };
+                }
+            },
+            _ => {}
+        }
+        if !self.suspended {
+            self.linux_guitar_watch
+                .schedule(Some(now + MAC_DISCOVERY_INTERVAL));
         }
     }
 
@@ -1162,14 +1238,19 @@ impl DetectionService {
         let mut previous = std::mem::take(&mut self.attachments);
         let trace_root = self.trace_root.clone();
         let trace_presence = |key: &AttachmentKey, outcome| {
+            let endpoint = if key.standalone_variax {
+                Endpoint::Variax
+            } else {
+                Endpoint::Podxt
+            };
             trace_root
                 .as_ref()
                 .map_or_else(
-                    || TraceOperation::begin(Endpoint::Podxt),
-                    |root| root.child(Endpoint::Podxt),
+                    || TraceOperation::begin(endpoint),
+                    |root| root.child(endpoint),
                 )
                 .connection(
-                    diagnostics::route(key, Endpoint::Podxt),
+                    diagnostics::route(key, endpoint),
                     ConnectionStage::Presence,
                     outcome,
                 );
@@ -1225,7 +1306,7 @@ impl DetectionService {
                                 bridge.status = "PODxt Live USB identity unverified".into();
                             }
                         } else if !existing.open_candidate
-                            && !existing.identity_started
+                            && (!existing.identity_started || existing.key.standalone_variax)
                             && can_identify
                         {
                             bridge.queued = Some(JobKind::Initial);
@@ -1258,6 +1339,8 @@ impl DetectionService {
                         address,
                         generation: self.generation,
                         registry_id,
+                        standalone_variax: id
+                            == variax_workbench::device_probe::VARIAX_USB_INTERFACE,
                     };
                     if automatic {
                         trace_presence(&key, ConnectionOutcome::Observed);
@@ -1300,17 +1383,20 @@ impl DetectionService {
                 .is_some_and(|attachment| {
                     attachment.key == worker.job.attachment && attachment.open_candidate
                 });
-            let ambiguous_bridge = (worker.job.kind == JobKind::Listen
-                || worker.job.kind.is_linux_poll())
+            let ambiguous_bridge = !worker.job.attachment.standalone_variax
+                && (worker.job.kind == JobKind::Listen || worker.job.kind.is_linux_poll())
                 && self
                     .attachments
                     .values()
-                    .filter(|attachment| attachment.bridge.is_some())
+                    .filter(|attachment| {
+                        attachment.bridge.is_some() && !attachment.key.standalone_variax
+                    })
                     .count()
                     != 1;
             if ambiguous_bridge
                 || !same_attachment
-                    && (worker.job.attachment.registry_id.is_some()
+                    && (worker.job.attachment.standalone_variax
+                        || worker.job.attachment.registry_id.is_some()
                         || (worker.job.kind == JobKind::Listen || worker.job.kind.is_linux_poll()))
             {
                 if let Some(attachment) = self.attachments.get_mut(&worker.job.attachment.path)
@@ -1372,7 +1458,9 @@ impl DetectionService {
             || self
                 .attachments
                 .values()
-                .filter(|attachment| attachment.bridge.is_some())
+                .filter(|attachment| {
+                    attachment.bridge.is_some() && !attachment.key.standalone_variax
+                })
                 .count()
                 != 1
         {
@@ -1460,7 +1548,11 @@ impl DetectionService {
             ConnectionStage::Presence,
             ConnectionOutcome::Detached,
         );
-        if ordered {
+        if key.attachment.standalone_variax {
+            bridge.guitar = None;
+            bridge.status = "Guitar disconnected from the Variax USB Interface.".into();
+            bridge.queued = Some(JobKind::DiscoverGuitar);
+        } else if ordered {
             bridge.observe_notice(Notice::Disconnected);
         } else {
             bridge.guitar = None;
@@ -1655,6 +1747,18 @@ impl DetectionService {
             return;
         };
         if let Some(bridge) = &mut attachment.bridge {
+            if job.attachment.standalone_variax {
+                if std::mem::take(&mut bridge.running_guitar_invalidated)
+                    && !linux_guitar_watch::needs_cleanup(&outcome)
+                {
+                    bridge.running = None;
+                    diagnostics::record(trace, &job, ConnectionOutcome::Stale);
+                } else {
+                    diagnostics::result(trace, &job, &outcome, guitar);
+                    bridge.complete_standalone(outcome, &mut self.generation, now);
+                }
+                return;
+            }
             if bridge.running_guitar_invalidated && !linux_guitar_watch::needs_cleanup(&outcome) {
                 diagnostics::record(trace, &job, ConnectionOutcome::Stale);
             } else {
@@ -2054,7 +2158,7 @@ impl DetectionService {
         let mut bridges = self
             .attachments
             .values()
-            .filter(|attachment| attachment.bridge.is_some());
+            .filter(|attachment| attachment.bridge.is_some() && !attachment.key.standalone_variax);
         let (Some(attachment), None) = (bridges.next(), bridges.next()) else {
             return None;
         };
@@ -2392,6 +2496,23 @@ impl DetectionService {
                 kind,
             })
         });
+        let queued = queued.or_else(|| {
+            self.attachments.values().find_map(|attachment| {
+                if !attachment.key.standalone_variax || !attachment.open_candidate {
+                    return None;
+                }
+                let bridge = attachment.bridge.as_ref()?;
+                let deadline = bridge.linux_guitar_watch.deadline()?;
+                (now >= deadline && !bridge.suspended).then(|| Job {
+                    attachment: attachment.key.clone(),
+                    kind: if bridge.guitar.is_some() && !bridge.guitar_verification_uncertain {
+                        JobKind::PollLinuxBinding
+                    } else {
+                        JobKind::DiscoverGuitar
+                    },
+                })
+            })
+        });
         let passive = self.only_linux_relay().and_then(|attachment| {
             let bridge = attachment.bridge.as_ref()?;
             bridge.can_refresh().then_some((attachment, bridge))
@@ -2483,6 +2604,15 @@ impl DetectionService {
             job.clone(),
             trace.clone(),
             move |job, cancel, trace, guitar, publish| {
+                #[cfg(all(
+                    not(test),
+                    feature = "usb",
+                    any(target_os = "linux", target_os = "macos")
+                ))]
+                if job.attachment.standalone_variax {
+                    return identity::identify_standalone(job, cancel);
+                }
+
                 #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
                 if job.kind == JobKind::Listen {
                     return identity::listen(
@@ -2539,6 +2669,32 @@ impl DetectionService {
                 };
                 let mac = attachment.key.registry_id.is_some();
                 let (support, status, warning, pod_warning, refresh) = match profile.discovery {
+                    DeviceDiscovery::Automatic(id)
+                        if id == attached_id && key.attachment.standalone_variax =>
+                    {
+                        let bridge = bridge.expect("automatic attachment");
+                        key.linked_generation = bridge.guitar.map(|(generation, _)| generation);
+                        let support = if bridge.suspended {
+                            DeviceSupport::GuitarControlBlocked
+                        } else if !attachment.open_candidate || bridge.guitar_verification_uncertain
+                        {
+                            DeviceSupport::PresenceUncertain
+                        } else if let Some((_, identity)) = bridge.guitar {
+                            match identity {
+                                GuitarIdentity::Verified(firmware) => {
+                                    DeviceSupport::Verified(firmware)
+                                }
+                                GuitarIdentity::Unverified(notice) => {
+                                    DeviceSupport::UnverifiedGuitarFirmware(notice)
+                                }
+                            }
+                        } else if bridge.pending() {
+                            DeviceSupport::IdentityPending
+                        } else {
+                            DeviceSupport::UsbOnly
+                        };
+                        (support, Some(bridge.status.clone()), None, None, false)
+                    }
                     DeviceDiscovery::Automatic(id) if id == attached_id => {
                         let bridge = bridge.expect("automatic attachment");
                         let support = match bridge.pod {
@@ -2649,28 +2805,37 @@ impl DetectionService {
                             any(test, target_os = "linux", target_os = "macos")
                         ))]
                         variax_companion: bridge
-                            .filter(|bridge| !mac || mac_companion_eligible(attachment, bridge))
+                            .filter(|bridge| {
+                                !attachment.key.standalone_variax
+                                    && (!mac || mac_companion_eligible(attachment, bridge))
+                            })
                             .map(|bridge| Arc::clone(&bridge.companion)),
                         #[cfg(feature = "usb")]
                         podxt_program: (info.id == "podxt" && attachment.open_candidate)
                             .then(|| bridge.and_then(|bridge| bridge.podxt_program))
                             .flatten(),
-                        model: info.title,
+                        model: if attachment.key.standalone_variax {
+                            "Variax USB Interface"
+                        } else {
+                            info.title
+                        },
                         support,
                         guitar_status: status,
-                        mac_identity_details: mac.then(|| {
-                            let (path, address) = &attachment.observed_coordinates;
-                            let interfaces_published = attachment.open_candidate
-                                && attachment.readiness_reason.as_deref()
-                                    != Some(MAC_USB_PREPARING);
-                            variax_workbench::shell_inspection::podxt_usb_details(
-                                path.as_deref(),
-                                *address,
-                                interfaces_published,
-                                attachment.readiness_reason.as_deref(),
-                                bridge.and_then(|bridge| bridge.pod),
-                            )
-                        }),
+                        mac_identity_details: (mac && !attachment.key.standalone_variax).then(
+                            || {
+                                let (path, address) = &attachment.observed_coordinates;
+                                let interfaces_published = attachment.open_candidate
+                                    && attachment.readiness_reason.as_deref()
+                                        != Some(MAC_USB_PREPARING);
+                                variax_workbench::shell_inspection::podxt_usb_details(
+                                    path.as_deref(),
+                                    *address,
+                                    interfaces_published,
+                                    attachment.readiness_reason.as_deref(),
+                                    bridge.and_then(|bridge| bridge.pod),
+                                )
+                            },
+                        ),
                         guitar_warning: warning,
                         pod_warning,
                         refresh_guitar: refresh,

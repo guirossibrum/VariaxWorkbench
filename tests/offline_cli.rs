@@ -578,7 +578,7 @@ fn coverage_lists_gui_controls_and_capabilities() {
         "`podxt/OpenMidi` · PODxt Live | Implemented · `device status`",
         "`variax/ReadInstalledUsbComponent` · Variax 600 | Catalogue only",
         "`podxt/ReadInstalledUsbComponent` · PODxt Live | Catalogue only",
-        "`variax/OpenMidi` · Variax 600 | Catalogue only",
+        "`variax/OpenMidi` · Variax 600 | Implemented · `device status`",
         "`podxt/BindDriver` · PODxt Live | Catalogue only",
         "`DeviceCheckAuxAction::VariaxFullBackup` | Implemented · `device backup`",
         "`hd500x/EditPodPreset` · POD HD500X | Implemented · `hd500x edit`",

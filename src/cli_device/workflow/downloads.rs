@@ -215,7 +215,7 @@ pub(in crate::cli_device) fn run<B: Backend>(
         output_error: RefCell::new(None),
         total: kind.total(),
     };
-    let route = route_for(kind.profile());
+    let mut route = route_for(kind.profile(), false);
     kind.record(trace, Disposition::Accepted);
     shell(trace, ShellAction::ShowSyncProgress, Disposition::Applied);
     progress.show("discovering", None);
@@ -258,7 +258,7 @@ pub(in crate::cli_device) fn run<B: Backend>(
         else {
             return Err(Failure::refused("Select one device unit."));
         };
-        let bridge = &bridges[index / 2];
+        let bridge = crate::cli_device::bridge_for(&bridges, index);
         let location = bridge.location.as_ref().ok_or_else(|| {
             Failure::refused(
                 bridge
@@ -267,6 +267,7 @@ pub(in crate::cli_device) fn run<B: Backend>(
                     .unwrap_or("The device route is unavailable."),
             )
         })?;
+        route = route_for(kind.profile(), location.standalone_variax);
         Selected {
             backend,
             location,
@@ -395,7 +396,7 @@ impl<B: Backend, F: FnMut(Progress<'_>) -> Result<(), CommandError>> Selected<'_
             self.check_route()?;
             shell(self.trace, ShellAction::RetryDownload, Disposition::Queued);
             self.trace.connection_retry(
-                route_for(kind.profile()),
+                route_for(kind.profile(), self.location.standalone_variax),
                 ConnectionStage::Preflight,
                 retry.expect("checked retry reason"),
                 NonZeroU32::new(attempt).expect("positive attempt"),
@@ -478,7 +479,7 @@ impl<B: Backend, F: FnMut(Progress<'_>) -> Result<(), CommandError>> Selected<'_
         self.check_route()?;
         let lease = self.backend.begin_download(kind, self.trace)?;
         self.check_route()?;
-        if profile == ProductProfile::Variax600 {
+        if profile == ProductProfile::Variax600 && !self.location.standalone_variax {
             self.verify_bridge(&lease)?;
             self.check_route()?;
         }
@@ -492,7 +493,11 @@ impl<B: Backend, F: FnMut(Progress<'_>) -> Result<(), CommandError>> Selected<'_
         } else {
             Endpoint::Variax
         });
-        child.connection(route_for(profile), ConnectionStage::Sweep, Outcome::Started);
+        child.connection(
+            route_for(profile, self.location.standalone_variax),
+            ConnectionStage::Sweep,
+            Outcome::Started,
+        );
         self.progress.show("reading", None);
         self.check_route()?;
         let result = child.observe_device(|| {
@@ -526,7 +531,7 @@ impl<B: Backend, F: FnMut(Progress<'_>) -> Result<(), CommandError>> Selected<'_
     }
 
     fn verify_guitar(&self, kind: Kind, lease: &B::Lease) -> Result<(), Failure> {
-        if kind == Kind::RecoverDriver {
+        if kind == Kind::RecoverDriver && !self.location.standalone_variax {
             self.trace
                 .observe_device(|| self.backend.recover_guitar(lease, self.location))?;
             self.check_route()?;
@@ -627,7 +632,14 @@ fn detached() -> Failure {
     incomplete(DETACHED)
 }
 
-fn route_for(profile: ProductProfile) -> ConnectionRoute {
+fn route_for(profile: ProductProfile, standalone: bool) -> ConnectionRoute {
+    if standalone {
+        return if cfg!(target_os = "macos") {
+            ConnectionRoute::MacVariaxUsbInterface
+        } else {
+            ConnectionRoute::LinuxVariaxUsbInterface
+        };
+    }
     match (cfg!(target_os = "macos"), profile) {
         (true, ProductProfile::PodxtLive) => ConnectionRoute::MacPodxtInterrupt,
         (false, ProductProfile::PodxtLive) => ConnectionRoute::LinuxPodxtRawMidi,
