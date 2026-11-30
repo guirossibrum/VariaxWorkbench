@@ -2178,6 +2178,7 @@ impl DetectionService {
             .filter(|attachment| attachment.key.registry_id.is_none())
     }
 
+    #[cfg(any(test, feature = "usb"))]
     pub fn paired_relay(&self) -> Option<&AttachmentKey> {
         #[cfg(all(feature = "usb", any(test, target_os = "linux", target_os = "macos")))]
         if let Some(key) = self.mac_paired_relay() {
