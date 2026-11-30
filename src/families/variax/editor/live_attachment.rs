@@ -46,7 +46,7 @@ impl Attachment {
         true
     }
 
-    #[cfg(all(target_os = "linux", not(test)))]
+    #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
     pub(super) fn open_checked<'rig>(
         &self,
         rig: &'rig line6_devices::device_lock::DeviceLock,
@@ -57,7 +57,7 @@ impl Attachment {
         >,
         OpenFailure,
     > {
-        use line6_devices::transport::usb::UsbInterfaceLink;
+        use line6_devices::transport::usb::variax_editor;
         use variax_workbench::hardware_gates::{Gate, run_if_unlocked};
 
         if self.key.attachment.standalone_variax {
@@ -72,13 +72,13 @@ impl Attachment {
                 message,
             });
         }
-        let mut allowed_claim = false;
-        let opened = run_if_unlocked(Gate::OsDiscovery, || {
+        run_if_unlocked(Gate::OsDiscovery, || {
             run_if_unlocked(Gate::IdentityRequest, || {
-                UsbInterfaceLink::open_variax_attachment_borrowed_checked(
+                Ok(variax_editor::open_checked(
+                    rig,
                     &self.path,
                     self.address,
-                    rig,
+                    self.key.attachment.usb_registry_id(),
                     || {
                         if cancelled() || !self.current_for_companion() {
                             return Err(
@@ -86,71 +86,15 @@ impl Attachment {
                                     .into(),
                             );
                         }
-                        allowed_claim = true;
                         Ok(())
                     },
-                )
+                ))
             })
-        });
-        opened.map_err(|message| OpenFailure {
-            message,
-            cleanup_uncertain: allowed_claim,
         })
-    }
-
-    #[cfg(all(target_os = "macos", not(test)))]
-    pub(super) fn open_checked<'rig>(
-        &self,
-        rig: &'rig line6_devices::device_lock::DeviceLock,
-        cancelled: &dyn Fn() -> bool,
-    ) -> Result<
-        line6_devices::transport::usb::UsbInterfaceLink<
-            &'rig line6_devices::device_lock::DeviceLock,
-        >,
-        OpenFailure,
-    > {
-        use line6_devices::transport::usb::macos::{self, open_ready_variax_before_claim};
-        use variax_workbench::hardware_gates::{Gate, run_if_unlocked};
-
-        if self.key.attachment.standalone_variax {
-            return variax_workbench::usb::check_variax_interface(
-                rig,
-                (&self.path, self.address),
-                self.key.attachment.usb_registry_id(),
-                cancelled,
-            )
-            .map_err(|message| OpenFailure {
-                cleanup_uncertain: message.contains(" Cleanup: "),
-                message,
-            });
-        }
-        let verify_linked = || -> Result<(), String> {
-            if cancelled() || !self.current_for_companion() {
-                return Err(
-                    "The verified Variax attachment changed before interface 1 claim.".into(),
-                );
-            }
-            Ok(())
-        };
-        let opened = run_if_unlocked(Gate::OsDiscovery, || {
-            run_if_unlocked(Gate::IdentityRequest, || {
-                verify_linked()?;
-                let registry_id = self
-                    .key
-                    .attachment
-                    .usb_registry_id()
-                    .ok_or("The verified Variax USB registry generation is unavailable.")?;
-                let expected = macos::Attachment {
-                    path: self.path.clone(),
-                    address: self.address,
-                };
-                open_ready_variax_before_claim(rig, registry_id, &expected, verify_linked)
-            })
-        });
-        opened.map_err(|message| OpenFailure {
-            cleanup_uncertain: message.contains(" Cleanup: "),
+        .map_err(|message| OpenFailure {
             message,
-        })
+            cleanup_uncertain: false,
+        })?
     }
 
     pub(super) fn verified(device: &DeviceTab) -> Option<Self> {
@@ -184,8 +128,5 @@ impl PartialEq for Attachment {
 
 impl Eq for Attachment {}
 
-#[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
-pub(super) struct OpenFailure {
-    pub(super) message: String,
-    pub(super) cleanup_uncertain: bool,
-}
+#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+pub(super) use line6_devices::transport::usb::variax_editor::OpenFailure;

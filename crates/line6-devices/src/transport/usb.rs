@@ -21,6 +21,8 @@ pub mod macos_inventory;
 mod podxt;
 pub mod variax_interface;
 pub use podxt::PODXT_DIRECT_USB_APPROVED;
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+pub mod variax_editor;
 
 /// The single libusb enumeration entry point for the native adapters.
 #[cfg(not(any(test, feature = "test-support")))]
