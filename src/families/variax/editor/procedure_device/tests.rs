@@ -1,8 +1,7 @@
 use super::*;
 use line6_devices::{
     gate::{GatePolicy, Operation},
-    session::Link,
-    session::{Path, Quiet},
+    session::{Link, Path, Quiet, RouteClass},
 };
 use std::{collections::VecDeque, time::Duration};
 use variax_workbench::variax_live_buffer::{Previous, send_on};
@@ -66,6 +65,7 @@ fn nibbles(bytes: &[u8]) -> Vec<u8> {
 
 #[derive(Default)]
 struct Wire {
+    route: Option<RouteClass>,
     expected: VecDeque<(Vec<u8>, Vec<u8>)>,
     inbox: VecDeque<Vec<u8>>,
     time: Duration,
@@ -160,6 +160,10 @@ impl Wire {
 }
 
 impl Link for Wire {
+    fn route_class(&self) -> RouteClass {
+        self.route.unwrap_or(RouteClass::Unspecified)
+    }
+
     fn path(&self) -> Path {
         Path::VariaxViaPodxt
     }
@@ -444,6 +448,69 @@ fn get_reads_two_metadata_spans_without_pc_or_retry() {
     assert!(get_on(&mut session, &AtomicBool::new(false)).is_err());
     assert!(wire.expected.is_empty());
     assert_eq!(wire.time, Duration::from_millis(3600));
+}
+
+#[test]
+fn get_uses_the_held_route_with_the_same_metadata_reads_on_linux_and_macos() {
+    use crate::editor::variax_panel::refresh::tests::{
+        verified_rig_with_registry_id, verified_tab_for,
+    };
+    use std::{thread, time::Instant};
+    use variax_workbench::device_stream::VariaxFollowPolicy;
+
+    let device = EditorDevice::new(None);
+    let held = Arc::new(Held::default());
+    let tab = verified_tab_for(&mut verified_rig_with_registry_id(Some(123)));
+    let mut attachment = Attachment::verified(&tab).unwrap();
+    assert_eq!(attachment.route_class(), RouteClass::MacVariaxViaPodxtUsb);
+    assert!(device.supports_get(&attachment));
+    attachment.held = Some(held.clone());
+
+    let read_on = |route| {
+        let mut wire = Wire {
+            route: Some(route),
+            ..Wire::default()
+        };
+        wire.reply(
+            &line6_devices::identity::REQUEST,
+            &variax_workbench::identity_stage::guitar_reply(),
+        );
+        wire.enter_editor();
+        wire.metadata(&image(1));
+        wire.leave_editor();
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let model = thread::scope(|scope| {
+            let connection = scope.spawn(|| {
+                let mut quiet = Quiet;
+                let mut session =
+                    Session::new(&mut wire as &mut dyn Link, &VariaxFollowPolicy, &mut quiet);
+                let stopping = || cancel.load(Ordering::Acquire);
+                variax::with_editor_connection(
+                    &mut session,
+                    stopping,
+                    || panic!("scripted cleanup failed"),
+                    |miss| panic!("scripted identity failed: {miss:?}"),
+                    |session| held.serve(session, &stopping, |_| {}),
+                )
+            });
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while !held.ready() && !connection.is_finished() && Instant::now() < deadline {
+                thread::yield_now();
+            }
+            let model = device.get(&attachment, &cancel);
+            cancel.store(true, Ordering::Release);
+            connection.join().unwrap().unwrap();
+            model.unwrap()
+        });
+        assert!(wire.expected.is_empty() && wire.inbox.is_empty());
+        model
+    };
+
+    let linux = read_on(RouteClass::LinuxVariaxViaPodxtUsb);
+    let macos = read_on(RouteClass::MacVariaxViaPodxtUsb);
+    assert_eq!(linux.name(), NAME);
+    assert_eq!(macos.as_bytes(), linux.as_bytes());
 }
 
 struct LibraryOnly;

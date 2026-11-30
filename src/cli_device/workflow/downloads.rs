@@ -73,9 +73,7 @@ impl Kind {
             Self::ToneBank | Self::PodxtLibrary | Self::PodxtRefresh { .. } => {
                 gates.push(Gate::FullBackupRead)
             }
-            Self::EditBuffer | Self::AdoptEditBuffer | Self::RecoverDriver
-                if !cfg!(target_os = "linux") =>
-            {
+            Self::AdoptEditBuffer | Self::RecoverDriver if !cfg!(target_os = "linux") => {
                 return Err(Failure::refused(VARIAX_EDITOR_REQUIRES_LINUX));
             }
             _ => {}
@@ -596,13 +594,8 @@ impl<B: Backend, F: FnMut(Progress<'_>) -> Result<(), CommandError>> Selected<'_
                         detail,
                     })
             }
-            #[cfg(any(test, all(feature = "usb", target_os = "linux")))]
             Kind::EditBuffer | Kind::AdoptEditBuffer => {
                 read_edit_buffer(&mut session, kind == Kind::AdoptEditBuffer, &stopped, entry)
-            }
-            #[cfg(not(any(test, all(feature = "usb", target_os = "linux"))))]
-            Kind::EditBuffer | Kind::AdoptEditBuffer => {
-                Err(Failure::refused(VARIAX_EDITOR_REQUIRES_LINUX))
             }
             _ => read_podxt(&mut session, kind, &stopped, outstanding, entry),
         };
@@ -786,7 +779,6 @@ fn read_variax<L: Link>(
     })
 }
 
-#[cfg(any(test, all(feature = "usb", target_os = "linux")))]
 fn read_edit_buffer<L: Link>(
     session: &mut Session<'_, L>,
     adopt: bool,
@@ -794,6 +786,11 @@ fn read_edit_buffer<L: Link>(
     entry: impl FnOnce(),
 ) -> Result<Download, Failure> {
     use variax::procedures;
+    if !session.link.route_class().working_buffer_read() {
+        return Err(Failure::refused(
+            procedures::WORKING_BUFFER_READ_UNAVAILABLE,
+        ));
+    }
     procedures::identify(session).map_err(incomplete)?;
     let model = procedures::with_editor_buffer(session, stopping, |session, metadata| {
         let model = crate::variax_device_sync::model_from_metadata(metadata)?;

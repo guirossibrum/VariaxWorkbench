@@ -779,7 +779,7 @@ variax-workbench device backup podxt --output BACKUP_ROOT --json --yes
   a working-buffer metadata snapshot, not a preset or library backup.
   The retired top-level `read-current` points here. Use
   `device download variax --edit-buffer --output FILE --yes` for a new
-  `.vwm` file on supported builds.
+  `.vwm` file on the Linux or macOS PODxt Live USB route.
 - Active commands default to No. `--yes` consents to the selected command's
   identity and read exchanges. Ctrl+C requests cancellation and lets the
   transport finish checked cleanup. A stopped command exits nonzero. In JSON

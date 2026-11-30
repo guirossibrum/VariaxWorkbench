@@ -408,6 +408,7 @@ fn closed_channel_policy_sends_no_identity_or_program_requests() {
     let mut link = Script {
         fake: &fake,
         path: Path::PodxtMidi,
+        route: RouteClass::Unspecified,
         steps: VecDeque::new(),
         queued: None,
         elapsed: Duration::ZERO,

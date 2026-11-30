@@ -60,7 +60,7 @@ pub(super) trait EditBufferDevice: Send + Sync {
         cancel: &Arc<AtomicBool>,
     ) -> Result<ProgramSend, String>;
 
-    fn supports_get(&self) -> bool {
+    fn supports_get(&self, _: &Attachment) -> bool {
         true
     }
 
@@ -375,8 +375,10 @@ impl LiveEdit {
             && self
                 .device
                 .as_ref()
-                .is_some_and(|device| !matches!(action, Action::Get) || device.supports_get())
-            && self.attachment.is_some()
+                .zip(self.attachment.as_ref())
+                .is_some_and(|(device, attachment)| {
+                    !matches!(action, Action::Get) || device.supports_get(attachment)
+                })
     }
 
     fn stage(

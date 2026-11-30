@@ -10,6 +10,7 @@ struct CaptureBackend {
     state: Fake,
     scripts: RefCell<VecDeque<ScriptedLink>>,
     reopened: Cell<usize>,
+    variax_route: Option<RouteClass>,
     detach_after_release: Option<usize>,
 }
 
@@ -76,6 +77,12 @@ impl Backend for CaptureBackend {
             Script {
                 fake: &self.state,
                 path,
+                route: if path == Path::VariaxViaPodxt {
+                    self.variax_route
+                        .unwrap_or(RouteClass::LinuxVariaxViaPodxtUsb)
+                } else {
+                    RouteClass::Unspecified
+                },
                 steps: steps.into(),
                 queued: None,
                 elapsed: Duration::ZERO,

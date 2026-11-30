@@ -13,7 +13,7 @@ use line6_devices::session::Session;
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(test)]
 use variax_workbench::variax_device_sync::{Report, Target, sync_on};
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 use {
     line6_devices::family::variax::procedures,
     variax_workbench::variax_device_sync::model_from_metadata,
@@ -90,8 +90,8 @@ impl EditorDevice {
 
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
 impl EditBufferDevice for EditorDevice {
-    fn supports_get(&self) -> bool {
-        cfg!(target_os = "linux")
+    fn supports_get(&self, attachment: &Attachment) -> bool {
+        attachment.route_class().working_buffer_read()
     }
 
     fn send(
@@ -164,21 +164,18 @@ impl EditBufferDevice for EditorDevice {
         })
     }
 
-    #[cfg(target_os = "linux")]
     fn get(&self, attachment: &Attachment, cancel: &Arc<AtomicBool>) -> Result<PresetFile, String> {
         Self::held(attachment)?.exchange(
             variax_workbench::device_stream::VariaxFollowPolicy,
             cancel,
             attachment.command_trace.clone(),
             |session, stopping| {
+                if !session.link.route_class().working_buffer_read() {
+                    return Err(procedures::WORKING_BUFFER_READ_UNAVAILABLE.into());
+                }
                 model_from_metadata(procedures::read_editor_patch(session, None, stopping)?)
             },
         )
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    fn get(&self, _: &Attachment, _: &Arc<AtomicBool>) -> Result<PresetFile, String> {
-        Err("Variax working-buffer reads are unavailable on macOS.".into())
     }
 }
 

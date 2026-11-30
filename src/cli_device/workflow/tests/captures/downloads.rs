@@ -392,9 +392,8 @@ fn startup_tone_needs_checked_release_and_a_current_attachment_after_the_last_re
     }
 }
 
-#[cfg(target_os = "linux")]
 #[test]
-fn edit_buffer_opens_only_after_both_metadata_spans_and_release() {
+fn edit_buffer_matches_on_linux_and_macos_after_both_metadata_spans_and_release() {
     use variax::procedures;
     let mut steps = vec![
         variax_identity(),
@@ -417,16 +416,40 @@ fn edit_buffer_opens_only_after_both_metadata_spans_and_release() {
         (VariaxRequest::SessionOff.bytes(), None),
         (vec![0xf0, 0, 1, 0x0c, 3, 0x23, 0, 0xf7], None),
     ]);
-    let backend = CaptureBackend::new(vec![pod(vec![pod_identity()]), guitar(steps)]);
+    let read_on = |route| {
+        let mut backend =
+            CaptureBackend::new(vec![pod(vec![pod_identity()]), guitar(steps.clone())]);
+        backend.variax_route = Some(route);
+        let result = download(
+            &mut Downloads::default(),
+            &["variax", "--edit-buffer", "--yes"],
+            &backend,
+            fixture,
+            |_, _, _| {},
+        )
+        .unwrap();
+        backend.assert_finished(2);
+        crate::preset::PresetFile::parse(result.download.unwrap().bytes).unwrap()
+    };
+    let linux = read_on(RouteClass::LinuxVariaxViaPodxtUsb);
+    let macos = read_on(RouteClass::MacVariaxViaPodxtUsb);
+    assert_eq!(linux.name(), "Draft");
+    assert_eq!(macos.as_bytes(), linux.as_bytes());
+}
+
+#[test]
+fn edit_buffer_refuses_an_unsupported_open_route_before_guitar_requests() {
+    let mut backend = CaptureBackend::new(vec![pod(vec![pod_identity()]), guitar(vec![])]);
+    backend.variax_route = Some(RouteClass::Unspecified);
+    let mut state = String::new();
     let result = download(
         &mut Downloads::default(),
         &["variax", "--edit-buffer", "--yes"],
         &backend,
         fixture,
-        |_, _, _| {},
-    )
-    .unwrap();
-    let model = crate::preset::PresetFile::parse(result.download.unwrap().bytes).unwrap();
-    assert_eq!(model.name(), "Draft");
+        |event, _, _| state = event.to_owned(),
+    );
+    assert!(result.is_err());
+    assert_eq!(state, "refused");
     backend.assert_finished(2);
 }

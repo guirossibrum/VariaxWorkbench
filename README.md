@@ -114,6 +114,8 @@ Earlier captures from floating windows using test presets with device discovery 
 - **Live reads and edits.** Device check has read current settings on both
   devices. PODxt Live edit-buffer changes have been tested in owner-run tools.
   A complete Variax preset program can be read through the PODxt Live.
+  The desktop and CLI can read Variax working-buffer settings through the
+  PODxt Live USB route on Linux and macOS.
   The desktop can audition working-buffer edits on supported connections and
   select saved Variax presets. These editor paths await their first owner rig
   run. [Verification status](docs/status.md)

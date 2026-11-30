@@ -6,7 +6,7 @@ mod store;
 use WorkbenchCommand as W;
 use line6_devices::{
     family::podxt,
-    session::{Path, Request as _},
+    session::{Path, Request as _, RouteClass},
 };
 use std::{
     cell::{Cell, RefCell},
@@ -66,6 +66,7 @@ enum Read {
 struct Script<'a> {
     fake: &'a Fake,
     path: Path,
+    route: RouteClass,
     steps: VecDeque<Exchange>,
     queued: Option<Vec<u8>>,
     elapsed: Duration,
@@ -74,6 +75,9 @@ struct Script<'a> {
 impl Link for Script<'_> {
     fn path(&self) -> Path {
         self.path
+    }
+    fn route_class(&self) -> RouteClass {
+        self.route
     }
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
         let (expected, reply) = self.steps.pop_front().expect("unexpected device request");
@@ -238,6 +242,7 @@ impl Backend for Fake {
             Script {
                 fake: self,
                 path,
+                route: RouteClass::Unspecified,
                 steps: steps.into(),
                 queued: None,
                 elapsed: Duration::ZERO,
