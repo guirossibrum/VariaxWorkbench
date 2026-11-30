@@ -17,8 +17,7 @@ pub use snapshot::{
 
 pub(crate) const STORED_FOLDERS: &[&str] = &["tones", "amp-setups", "fx-setups"];
 
-pub const PODXT_RESTORE: &str =
-    "PODxt Live library backup (read-only copy, line6-devices backup v1).
+pub const PODXT_RESTORE: &str = "PODxt Live library backup (line6-devices backup v1).
 
 tones/NNN-LABEL.syx, amp-setups/NNN-N.syx and fx-setups/NNN-N.syx are the exact
 168-byte SysEx dumps (F0 00 01 0C 03 74 .. F7) the PODxt sent when asked for each

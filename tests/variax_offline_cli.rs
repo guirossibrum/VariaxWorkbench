@@ -1015,7 +1015,7 @@ fn html_export_uses_the_shared_list_and_escapes_document_text() {
 }
 
 #[test]
-fn backup_commands_admit_verified_captures_and_keep_the_backup_read_only() {
+fn backup_commands_admit_verified_captures_and_preserve_the_backup() {
     let f = Fixture::new();
     let names = line6_devices::family::variax::BANKS;
     let all_names: Vec<_> = names.into_iter().enumerate().collect();
@@ -1082,15 +1082,6 @@ fn backup_commands_admit_verified_captures_and_keep_the_backup_read_only() {
         .join("\n");
     // Replace the manifest only in this synthetic fixture. The bank name file
     // still exists, but its bytes no longer have a verified manifest entry.
-    let metadata = fs::metadata(&manifest_path).unwrap();
-    #[cfg(windows)]
-    {
-        let mut permissions = metadata.permissions();
-        permissions.set_readonly(false);
-        fs::set_permissions(&manifest_path, permissions).unwrap();
-    }
-    assert!(metadata.permissions().readonly());
-    fs::remove_file(&manifest_path).unwrap();
     fs::write(&manifest_path, revised).unwrap();
     f.refused(
         &["variax", "convert-backup", "unlisted", "no.vwb"],

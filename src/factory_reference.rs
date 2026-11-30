@@ -6,11 +6,11 @@
 
 use crate::firmware::{self, Inspection, VARIAX_300_600_PRODUCT_ID, VARIAX_300_600_VERSION};
 use crate::{PresetMetadata, preset::PresetFile};
+pub use line6_devices::family::variax::procedures::PROGRAM_BYTES;
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
 pub const SOURCE_SHA256: &str = "e9f471e987b04cf31321e8a0da068f44abcdff2edbb32368385c08f92b999c1a";
-pub const PROGRAM_BYTES: usize = 3276;
 pub const PREFIX_BYTES: usize = 2619;
 pub const SLOT_BYTES: usize = 4096;
 const NAME_OFFSET: usize = 2553;

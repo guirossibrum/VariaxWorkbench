@@ -2,6 +2,7 @@ use super::*;
 use crate::backup::BackupFolder;
 use crate::family::podxt::{LIVE_STATE_CCS, PODXT_LIVE_VERSION};
 use crate::identity::tests::PODXT_LIVE;
+use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 

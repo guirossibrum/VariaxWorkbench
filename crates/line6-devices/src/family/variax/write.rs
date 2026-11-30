@@ -15,7 +15,7 @@ use crate::midi::Event;
 use crate::session::{Link, Outcome, POLL, Path, Request, Session};
 use std::time::Duration;
 
-const WORDS: usize = 1092;
+const WORDS: usize = super::span_read::BUFFER_WORDS as usize;
 const CHECKSUM_WORD: usize = WORDS - 1;
 const HOST_SUM_WORDS: usize = 1089;
 const WORD_MASK: u64 = 0xff_ffff;

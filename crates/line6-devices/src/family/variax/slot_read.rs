@@ -2,6 +2,7 @@
 //! The caller supplies the gated session and an already-open bridge link.
 
 use super::diagnostic::{Observation, Operation as Trace, Reason, Reply};
+use super::procedures::PROGRAM_BYTES;
 use super::{HEADER, SESSION_SETTLE, VariaxRequest, bridge_message, is_reply};
 use crate::{
     gate::Operation,
@@ -10,7 +11,6 @@ use crate::{
 };
 use std::time::Duration;
 
-const PROGRAM_BYTES: usize = 3_276;
 const REPLY_BYTES: usize = PROGRAM_BYTES * 2 + 9;
 const REPLY_WINDOW: Duration = Duration::from_secs(10);
 

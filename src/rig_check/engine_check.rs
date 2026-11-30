@@ -16,11 +16,12 @@ use crate::body::BodyDefinition;
 use crate::host::{HostEngine, HostOptions, HostParameters, ModelLibrary, WorkbenchSettings};
 use crate::models::PickupDefinition;
 use crate::preset::PresetFile;
+use line6_devices::family::variax::{procedures::PROGRAM_BYTES, span_read::BUFFER_WORDS};
 use std::sync::OnceLock;
 use std::{borrow::Cow, path::Path};
 
-pub const WORDS: usize = 1092;
-pub const PACKED: usize = WORDS * 3;
+pub const WORDS: usize = BUFFER_WORDS as usize;
+pub const PACKED: usize = PROGRAM_BYTES;
 
 const BODY_IDS: [u32; 8] = [
     0x3100003, 0x310000d, 0x3100012, 0x3100013, 0x3100015, 0x3100018, 0x310001b, 0x3100011,

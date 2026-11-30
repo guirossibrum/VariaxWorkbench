@@ -23,17 +23,15 @@ pub use provenance::{CaptureLink, CaptureReceipt, FinalizedCapture, capture_libr
 
 use super::{STORED_FOLDERS, podxt_entry_name};
 use crate::{
+    backup::{check_directory, check_members, digest, read_file},
     family::podxt::{
         BankKind, EDIT_BUFFER_LEN, EditBuffer, Library, Location, StoredTone, TonePayload,
         check_live_identity,
     },
     identity::Identity,
 };
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
-    io::Read,
     path::Path,
 };
 
@@ -143,7 +141,7 @@ pub fn validate_snapshot(
     }) {
         return Err("The PODxt snapshot is incomplete.".into());
     }
-    check_directory(dir)?;
+    check_directory(dir, "PODxt snapshot")?;
     let mut required = BTreeSet::from([
         IDENTITY_FILE.to_owned(),
         BEFORE.to_owned(),
@@ -179,9 +177,9 @@ pub fn validate_snapshot(
     {
         return Err(format!("PODxt snapshot manifest is missing {name}."));
     }
-    check_members(dir, "", STORED_FOLDERS, &hashes)?;
+    check_members(dir, "", STORED_FOLDERS, &hashes, "PODxt snapshot")?;
     for name in STORED_FOLDERS {
-        check_members(dir, name, &[], &hashes)?;
+        check_members(dir, name, &[], &hashes, "PODxt snapshot")?;
     }
 
     // Decode the same bounded bytes checked against the manifest.
@@ -229,86 +227,6 @@ pub fn validate_snapshot(
         entries,
         manifest_sha256: digest(&manifest),
     })
-}
-
-fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
-}
-
-fn check_directory(dir: &Path) -> Result<(), String> {
-    if !fs::symlink_metadata(dir).is_ok_and(|metadata| metadata.is_dir()) {
-        return Err(format!(
-            "Expected a plain PODxt snapshot directory at {}.",
-            dir.display()
-        ));
-    }
-    Ok(())
-}
-
-fn check_members(
-    root: &Path,
-    prefix: &str,
-    directories: &[&str],
-    hashes: &BTreeMap<&str, String>,
-) -> Result<(), String> {
-    let dir = root.join(prefix);
-    check_directory(&dir)?;
-    for entry in fs::read_dir(&dir).map_err(|error| format!("{}: {error}", dir.display()))? {
-        let entry = entry.map_err(|error| error.to_string())?;
-        let basename = entry.file_name();
-        let name = basename
-            .to_str()
-            .ok_or("Invalid PODxt snapshot filename.")?;
-        if directories.contains(&name) {
-            check_directory(&entry.path())?;
-            continue;
-        }
-        let path = if prefix.is_empty() {
-            name.to_owned()
-        } else {
-            format!("{prefix}/{name}")
-        };
-        if !(prefix.is_empty() && name == MANIFEST || hashes.contains_key(path.as_str())) {
-            return Err(format!("Unlisted PODxt snapshot file {path:?}."));
-        }
-    }
-    Ok(())
-}
-
-fn read_file(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
-    let fail = |error: std::io::Error| format!("{}: {error}", path.display());
-    let metadata = fs::symlink_metadata(path).map_err(fail)?;
-    if !metadata.is_file() || metadata.len() > limit as u64 {
-        return Err(format!(
-            "Expected a regular snapshot file of at most {limit} bytes at {}.",
-            path.display()
-        ));
-    }
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let file = options.open(path).map_err(fail)?;
-    if !file.metadata().map_err(fail)?.is_file() {
-        return Err(format!(
-            "Expected a regular snapshot file at {}.",
-            path.display()
-        ));
-    }
-    let mut bytes = Vec::new();
-    file.take((limit + 1) as u64)
-        .read_to_end(&mut bytes)
-        .map_err(fail)?;
-    if bytes.len() > limit {
-        return Err(format!(
-            "Snapshot file exceeds {limit} bytes at {}.",
-            path.display()
-        ));
-    }
-    Ok(bytes)
 }
 
 #[cfg(test)]

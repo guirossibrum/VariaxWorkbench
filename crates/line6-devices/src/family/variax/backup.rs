@@ -23,8 +23,7 @@ pub use snapshot::{
 
 pub(crate) const STORED_FOLDERS: &[&str] = &["presets"];
 
-pub const VARIAX_RESTORE: &str =
-    "Variax 600 library backup (read-only copy, line6-devices backup v1).
+pub const VARIAX_RESTORE: &str = "Variax 600 library backup (line6-devices backup v1).
 
 presets/BB-Bank-S-1.syx and -2.syx are the exact 200-byte SysEx replies the guitar
 sent for metadata blocks 1 (address 851) and 2 (address 883) of bank BB, slot S,
