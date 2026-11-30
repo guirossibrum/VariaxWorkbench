@@ -5,8 +5,8 @@
 //! (or `<name>-INCOMPLETE`) only when finished. It holds every device reply
 //! as an exact `.syx` file, `index.txt`, `log.txt`, `RESTORE.txt` and
 //! `MANIFEST.sha256` (hashes read back from disk, `sha256sum -c` format).
-//! Every file is made read-only; nothing is ever overwritten. Loading checks
-//! the manifest before decoding anything.
+//! Files keep their normal write permissions. New backups never overwrite
+//! existing files. Loading checks the manifest before decoding anything.
 //!
 //! Each family defines its v1 layout. This module coordinates comparisons
 //! and keeps the public backup API used by the app and owner probes.
@@ -14,9 +14,10 @@
 use crate::family::{podxt, variax};
 use crate::session::Log;
 use sha2::{Digest, Sha256};
+use std::borrow::Borrow;
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 // Compatibility exports for callers of the original backup API (#214).
@@ -100,8 +101,8 @@ impl BackupFolder {
         Ok(())
     }
 
-    /// Writes log, restore note and manifest, makes every file read-only and
-    /// renames the folder (`-INCOMPLETE` unless `complete`). Returns it.
+    /// Writes log, restore note and manifest, then renames the folder
+    /// (`-INCOMPLETE` unless `complete`). Returns the finished path.
     pub fn finish(mut self, complete: bool) -> Result<PathBuf, String> {
         let mut log = self.lines.join("\n");
         log.push('\n');
@@ -114,17 +115,9 @@ impl BackupFolder {
         let mut manifest = String::new();
         for name in &files {
             let bytes = fs::read(self.work.join(name)).map_err(|e| format!("{name}: {e}"))?;
-            manifest.push_str(&format!("{}  {name}\n", sha256_hex(&bytes)));
+            manifest.push_str(&format!("{}  {name}\n", digest(&bytes)));
         }
         self.file("MANIFEST.sha256", manifest.as_bytes())?;
-        for name in &self.files {
-            let path = self.work.join(name);
-            let mut permissions = fs::metadata(&path)
-                .map_err(|e| format!("{name}: {e}"))?
-                .permissions();
-            permissions.set_readonly(true);
-            fs::set_permissions(&path, permissions).map_err(|e| format!("{name}: {e}"))?;
-        }
         let target = self.root.join(if complete {
             self.name.clone()
         } else {
@@ -151,11 +144,85 @@ impl Log for BackupFolder {
     }
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+pub(crate) fn digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+pub(crate) fn check_directory(path: &Path, snapshot: &str) -> Result<(), String> {
+    if !fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir()) {
+        return Err(format!(
+            "Expected a plain {snapshot} directory at {}.",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn check_members(
+    root: &Path,
+    prefix: &str,
+    directories: &[&str],
+    hashes: &BTreeMap<impl Borrow<str> + Ord, String>,
+    snapshot: &str,
+) -> Result<(), String> {
+    let dir = root.join(prefix);
+    check_directory(&dir, snapshot)?;
+    for entry in fs::read_dir(&dir).map_err(|error| format!("{}: {error}", dir.display()))? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let basename = entry.file_name();
+        let name = basename
+            .to_str()
+            .ok_or_else(|| format!("Invalid {snapshot} filename."))?;
+        if directories.contains(&name) {
+            check_directory(&entry.path(), snapshot)?;
+            continue;
+        }
+        let path = if prefix.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{prefix}/{name}")
+        };
+        if !(prefix.is_empty() && name == "MANIFEST.sha256" || hashes.contains_key(path.as_str())) {
+            return Err(format!("Unlisted {snapshot} file {path:?}."));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn read_file(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
+    let fail = |error: std::io::Error| format!("{}: {error}", path.display());
+    let metadata = fs::symlink_metadata(path).map_err(fail)?;
+    if !metadata.is_file() || metadata.len() > limit as u64 {
+        return Err(format!(
+            "Expected a regular snapshot file of at most {limit} bytes at {}.",
+            path.display()
+        ));
+    }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path).map_err(fail)?;
+    if !file.metadata().map_err(fail)?.is_file() {
+        return Err(format!(
+            "Expected a regular snapshot file at {}.",
+            path.display()
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.take((limit + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(fail)?;
+    if bytes.len() > limit {
+        return Err(format!(
+            "Snapshot file exceeds {limit} bytes at {}.",
+            path.display()
+        ));
+    }
+    Ok(bytes)
 }
 
 /// `YYYYMMDDTHHMMSSZ` and `YYYY-MM-DD HH:MM:SS UTC` for a Unix time.
@@ -197,7 +264,7 @@ pub fn verified_manifest_entries(dir: &Path) -> Result<Vec<String>, String> {
             return Err(format!("manifest names a path outside the folder: {name}"));
         }
         let bytes = fs::read(dir.join(name)).map_err(|e| format!("{name}: {e}"))?;
-        if sha256_hex(&bytes) != hash {
+        if digest(&bytes) != hash {
             return Err(format!("{name} does not match MANIFEST.sha256"));
         }
         checked.push(name.to_owned());
@@ -401,12 +468,13 @@ mod tests {
         save_variax_library(&mut folder, &library).unwrap();
         let dir = folder.finish(true).unwrap();
         assert_eq!(dir, root.0.join("lib"));
-        assert!(
-            fs::metadata(dir.join("index.txt"))
-                .unwrap()
-                .permissions()
-                .readonly()
-        );
+        let mut names = verified_manifest_entries(&dir).unwrap();
+        names.push("MANIFEST.sha256".into());
+        for name in names {
+            let path = dir.join(name);
+            assert!(!fs::metadata(&path).unwrap().permissions().readonly());
+            OpenOptions::new().write(true).open(path).unwrap();
+        }
         let loaded = load_variax_library(&dir).unwrap();
         assert_eq!(loaded.presets.len(), 60);
         assert!(loaded.bank_names.is_empty());
@@ -417,6 +485,39 @@ mod tests {
         }
         assert!(compare(&dir, &dir).unwrap().verified());
         assert!(BackupFolder::create(&root.0, "lib").is_err());
+    }
+
+    #[test]
+    fn legacy_read_only_libraries_still_load() {
+        let root = TempRoot::new("legacy-read-only");
+        let mut variax_folder = BackupFolder::create(&root.0, "variax").unwrap();
+        save_variax_library(&mut variax_folder, &variax_library()).unwrap();
+        let variax = variax_folder.finish(true).unwrap();
+        let mut podxt_folder = BackupFolder::create(&root.0, "podxt").unwrap();
+        save_podxt_library(&mut podxt_folder, &podxt_library()).unwrap();
+        let podxt = podxt_folder.finish(true).unwrap();
+
+        for dir in [&variax, &podxt] {
+            let mut names = verified_manifest_entries(dir).unwrap();
+            names.push("MANIFEST.sha256".into());
+            for name in names {
+                let path = dir.join(name);
+                let mut permissions = fs::metadata(&path).unwrap().permissions();
+                permissions.set_readonly(true);
+                fs::set_permissions(path, permissions).unwrap();
+            }
+        }
+
+        assert_eq!(load_variax_library(&variax).unwrap().presets.len(), 60);
+        assert_eq!(load_podxt_library(&podxt).unwrap().entries.len(), 4);
+        for dir in [variax, podxt] {
+            assert!(
+                fs::metadata(dir.join("MANIFEST.sha256"))
+                    .unwrap()
+                    .permissions()
+                    .readonly()
+            );
+        }
     }
 
     #[test]
@@ -481,10 +582,6 @@ mod tests {
         assert_eq!(loaded.before.unwrap().name(), "Current");
 
         let victim = dir.join(podxt_entry_name(loaded.entries[0].location));
-        let mut p = fs::metadata(&victim).unwrap().permissions();
-        #[allow(clippy::permissions_set_readonly_false)]
-        p.set_readonly(false);
-        fs::set_permissions(&victim, p).unwrap();
         let mut bytes = fs::read(&victim).unwrap();
         bytes[10] ^= 1;
         fs::write(&victim, bytes).unwrap();

@@ -1,4 +1,4 @@
-//! Strict cache validation for an immutable, staged Variax v1 backup.
+//! Strict cache validation for a staged Variax v1 backup.
 //! The legacy explicit-import reader has its existing compatibility rules.
 
 use super::{
@@ -6,16 +6,14 @@ use super::{
     variax_preset_stem,
 };
 use crate::{
+    backup::{check_directory, check_members, digest, read_file},
     family::variax::{
         BANKS, BankName, Library, Preset, PresetMetadata, Restore, procedures::check_identity,
     },
     identity::Identity,
 };
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
-    io::Read,
     path::Path,
 };
 
@@ -170,7 +168,7 @@ pub fn validate_snapshot(
     coverage: SnapshotCoverage,
 ) -> Result<ValidatedSnapshot, String> {
     check_identity(expected_identity)?;
-    check_directory(dir)?;
+    check_directory(dir, "snapshot")?;
     if dir.file_name().is_some_and(|name| {
         let name = name.to_string_lossy();
         name.ends_with(".partial") || name.ends_with("-INCOMPLETE")
@@ -222,9 +220,9 @@ pub fn validate_snapshot(
     } else {
         &["presets", "bank-names"][..]
     };
-    check_members(dir, "", directories, &hashes)?;
+    check_members(dir, "", directories, &hashes, "snapshot")?;
     for name in directories {
-        check_members(dir, name, &[], &hashes)?;
+        check_members(dir, name, &[], &hashes, "snapshot")?;
     }
 
     let read = |name: &str, limit| -> Result<Vec<u8>, String> {
@@ -292,83 +290,4 @@ pub fn validate_snapshot(
         hashes,
         manifest_sha256: digest(&manifest),
     })
-}
-
-fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
-}
-
-fn check_directory(path: &Path) -> Result<(), String> {
-    if fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir()) {
-        Ok(())
-    } else {
-        Err(format!(
-            "Expected a plain snapshot directory at {}.",
-            path.display()
-        ))
-    }
-}
-
-fn check_members(
-    root: &Path,
-    prefix: &str,
-    directories: &[&str],
-    hashes: &BTreeMap<String, String>,
-) -> Result<(), String> {
-    let dir = root.join(prefix);
-    check_directory(&dir)?;
-    for entry in fs::read_dir(&dir).map_err(|error| format!("{}: {error}", dir.display()))? {
-        let entry = entry.map_err(|error| error.to_string())?;
-        let name = entry.file_name();
-        let name = name.to_str().ok_or("Invalid snapshot file name.")?;
-        if directories.contains(&name) {
-            check_directory(&entry.path())?;
-        } else {
-            let path = if prefix.is_empty() {
-                name.to_owned()
-            } else {
-                format!("{prefix}/{name}")
-            };
-            if !(prefix.is_empty() && name == "MANIFEST.sha256" || hashes.contains_key(&path)) {
-                return Err(format!("Unlisted snapshot file {path:?}."));
-            }
-        }
-    }
-    Ok(())
-}
-
-fn read_file(path: &Path, max: usize) -> Result<Vec<u8>, String> {
-    let fail = |error: std::io::Error| format!("{}: {error}", path.display());
-    let meta = fs::symlink_metadata(path).map_err(fail)?;
-    if !meta.is_file() || meta.len() > max as u64 {
-        return Err(format!(
-            "Expected a regular snapshot file of at most {max} bytes at {}.",
-            path.display()
-        ));
-    }
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let file = options.open(path).map_err(fail)?;
-    if !file.metadata().map_err(fail)?.is_file() {
-        return Err(format!(
-            "Expected a regular snapshot file at {}.",
-            path.display()
-        ));
-    }
-    let mut bytes = Vec::new();
-    file.take((max + 1) as u64)
-        .read_to_end(&mut bytes)
-        .map_err(fail)?;
-    if bytes.len() > max {
-        return Err(format!(
-            "Snapshot file exceeds {max} bytes at {}.",
-            path.display()
-        ));
-    }
-    Ok(bytes)
 }
