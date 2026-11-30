@@ -1314,10 +1314,10 @@ impl LivePanel {
     }
 
     fn poll_follow(&mut self, ctx: &egui::Context) {
-        self.poll_follow_at(ctx, Instant::now(), follow::notification_reads_approved());
+        self.poll_follow_at(ctx, Instant::now());
     }
 
-    fn poll_follow_at(&mut self, ctx: &egui::Context, _now: Instant, _reads_approved: bool) {
+    fn poll_follow_at(&mut self, ctx: &egui::Context, _now: Instant) {
         let eligible = self.live_editing
             && self.recall_queue.is_empty()
             && !self.editor.has_pending()
@@ -1367,13 +1367,15 @@ impl LivePanel {
         } else {
             while let Some(&(at, notice)) = self.follow_notices.front() {
                 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
-                if _reads_approved && let Some((delay, request)) = notice.read() {
+                if follow::notification_reads_approved()
+                    && let Some((delay, request)) = notice.read()
+                {
                     let remaining = (at + delay).saturating_duration_since(_now);
                     if !remaining.is_zero() {
                         ctx.request_repaint_after(remaining);
                         return;
                     }
-                    if self.try_start_follow_read(request, _reads_approved, ctx) {
+                    if self.try_start_follow_read(request, ctx) {
                         self.follow_notices.pop_front();
                         if let Some(update) = notice.update() {
                             self.apply_follow_update(update, at);
@@ -1456,12 +1458,7 @@ impl LivePanel {
     }
 
     #[cfg(any(test, target_os = "linux", target_os = "macos"))]
-    fn try_start_follow_read(
-        &mut self,
-        request: podxt::FollowRead,
-        approved: bool,
-        ctx: &egui::Context,
-    ) -> bool {
+    fn try_start_follow_read(&mut self, request: podxt::FollowRead, ctx: &egui::Context) -> bool {
         let Some(device) = self.device.clone() else {
             return false;
         };
@@ -1482,7 +1479,6 @@ impl LivePanel {
             ordered,
             Arc::clone(&self.editor.reply_pending),
             request,
-            approved,
             log,
             ctx,
         ) {

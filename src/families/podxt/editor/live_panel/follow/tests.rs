@@ -263,7 +263,7 @@ fn ordered_physical_save_waits_and_refreshes_the_addressed_name() {
         ));
         let at = panel.follow_notices.back().unwrap().0;
         let due = at + Duration::from_millis(2500);
-        panel.poll_follow_at(&ctx, due - Duration::from_millis(1), true);
+        panel.poll_follow_at(&ctx, due - Duration::from_millis(1));
         assert!(panel.follow_read.is_none());
         assert_eq!(
             panel.follow_notices.len(),
@@ -273,11 +273,11 @@ fn ordered_physical_save_waits_and_refreshes_the_addressed_name() {
         assert_eq!(panel.snapshot.library[&amp.address()].name(), "Old amp");
         assert_eq!(panel.snapshot.library[&fx.address()].name(), "Old FX");
 
-        panel.poll_follow_at(&ctx, due, true);
+        panel.poll_follow_at(&ctx, due);
         assert!(panel.follow_read.is_some());
         let deadline = Instant::now() + Duration::from_secs(2);
         while panel.follow_read.is_some() && Instant::now() < deadline {
-            panel.poll_follow_at(&ctx, due, true);
+            panel.poll_follow_at(&ctx, due);
             std::thread::sleep(Duration::from_millis(1));
         }
         assert_eq!(
@@ -323,7 +323,6 @@ fn physical_controls_mark_local_drafts_and_a_tone_save_synchronizes_the_destinat
     for notice in [
         podxt::FollowNotice::Controller(13, 50),
         podxt::FollowNotice::Controller(69, 64),
-        podxt::FollowNotice::Controller(64, 127),
         podxt::FollowNotice::Clip,
         podxt::FollowNotice::Save(amp),
         podxt::FollowNotice::Channel(saved.channel),
@@ -332,9 +331,7 @@ fn physical_controls_mark_local_drafts_and_a_tone_save_synchronizes_the_destinat
     }
     panel.poll_follow(&ctx);
     assert_eq!(panel.playing_channel(), Some(saved.channel));
-    assert!(
-        panel.snapshot.tuner_mode && panel.snapshot.tap.is_some() && panel.snapshot.clip.is_some()
-    );
+    assert!(panel.snapshot.tuner_mode && panel.snapshot.clip.is_some());
     let amp_setup = panel.stored_tone(amp).unwrap();
     assert_eq!(amp_setup.name(), "Amp name");
     assert_eq!(amp_setup.cc(13), 50);

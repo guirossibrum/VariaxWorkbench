@@ -373,9 +373,12 @@ fn platform_follow(
     Ok(Outcome::Stopped)
 }
 
-// The first GUI notification-read run is reserved for the owner.
-const NOTIFICATION_READS_APPROVED: bool = false;
+// Owner decision 2026-11-29 (#438): enable Line 6 Edit notification reads on
+// the checked receiver, including the post-save re-read.
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+const NOTIFICATION_READS_APPROVED: bool = true;
 
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 pub(super) fn notification_reads_approved() -> bool {
     NOTIFICATION_READS_APPROVED
 }
@@ -429,7 +432,6 @@ impl NotificationRead {
         ordered: Option<Arc<detection::PodxtSaveIngress>>,
         reply_pending: Arc<AtomicBool>,
         request: podxt::FollowRead,
-        approved: bool,
         log: CommandLog,
         ctx: &egui::Context,
     ) -> Result<Self, String> {
@@ -447,7 +449,6 @@ impl NotificationRead {
                     request,
                     &worker_stop,
                     &log,
-                    approved,
                 );
                 log.result(result.0.is_ok());
                 repaint.request_repaint();
@@ -522,7 +523,6 @@ fn ordered_notification_read(
     request: podxt::FollowRead,
     stop: &Arc<AtomicBool>,
     operation: Option<TraceOperation>,
-    approved: bool,
 ) -> ReadResult {
     use detection::ordered::AfterExchange;
     use variax_workbench::device_stream::PodxtEditorReadPolicy;
@@ -550,7 +550,7 @@ fn ordered_notification_read(
                     podxt::FollowRead::MergeCurrent => None,
                 };
                 let update = notification_request(
-                    approved,
+                    NOTIFICATION_READS_APPROVED,
                     session,
                     request,
                     &cancelled,
@@ -587,7 +587,6 @@ fn notification_read_on_route(
     request: podxt::FollowRead,
     stop: &Arc<AtomicBool>,
     log: &CommandLog,
-    approved: bool,
 ) -> ReadResult {
     use line6_devices::device_lock::DeviceLock;
     use variax_workbench::device_stream::PodxtEditorReadPolicy;
@@ -600,7 +599,6 @@ fn notification_read_on_route(
             request,
             stop,
             Some(log.operation.clone()),
-            approved,
         );
     }
 
@@ -615,9 +613,14 @@ fn notification_read_on_route(
         PodxtEditorReadPolicy(ReadCommand::Follow),
         Some(log.operation.clone()),
         |session| {
-            notification_request(approved, session, request, stop, reply_pending, |notice| {
-                notices.push_back((Instant::now(), notice))
-            })
+            notification_request(
+                NOTIFICATION_READS_APPROVED,
+                session,
+                request,
+                stop,
+                reply_pending,
+                |notice| notices.push_back((Instant::now(), notice)),
+            )
         },
     );
     (result.map(NotificationUpdate::Read), notices)
@@ -631,7 +634,6 @@ fn notification_read_on_route(
     _request: podxt::FollowRead,
     _stop: &Arc<AtomicBool>,
     _log: &CommandLog,
-    _approved: bool,
 ) -> ReadResult {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if let Some(ingress) = _ordered {
@@ -642,7 +644,6 @@ fn notification_read_on_route(
             _request,
             _stop,
             Some(_log.operation.clone()),
-            _approved,
         );
     }
     (

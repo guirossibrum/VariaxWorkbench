@@ -74,8 +74,9 @@ Earlier captures from floating windows using test presets with device discovery 
   channels beside the stage. Verified edits are retained as per-channel session
   drafts. Channel switches play the saved tone. The paired Linux and macOS USB
   routes can reuse downloaded settings while the same receiver covers the
-  library, with an addressed check when that evidence expires. Offline, the editor opens a remembered library backup
-  or a labelled default. Edit amp, cab, and effect settings and save copies.
+  library, with an addressed check when that evidence expires. A tone or FX
+  setup saved on the PODxt refreshes its librarian name after 2.5 seconds.
+  Offline, the editor opens a remembered library backup or a labelled default. Edit amp, cab, and effect settings and save copies.
   Open Tone Locker to browse local files and the PODxt Live tones and setup
   banks side by side, including imported library backups offline. Open multiple
   bundle and collection browsers and drag groups between compatible libraries.
