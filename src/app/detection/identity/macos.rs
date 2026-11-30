@@ -28,6 +28,8 @@ pub(super) fn identify(
     job: &Job,
     cancel: &AtomicBool,
     guitar: Option<&super::TraceOperation>,
+    _trace: &TraceOperation,
+    _publish: &mpsc::Sender<Outcome>,
 ) -> Outcome {
     use line6_devices::{
         device_lock::{DeviceLock, LockError},
@@ -76,6 +78,21 @@ pub(super) fn identify(
         })
     });
     result.unwrap_or_else(|error| finished(None, Guitar::Unavailable(error)))
+}
+
+#[cfg(test)]
+pub(in crate::editor) fn simulate_podxt_startup<L: Link>(cancel: &AtomicBool, link: L) -> Outcome {
+    let mut pod = Some(link);
+    identify_on(
+        JobKind::Initial,
+        cancel,
+        None,
+        |side| {
+            assert_eq!(side, Interface::Podxt);
+            Ok(pod.take().expect("one PODxt open"))
+        },
+        |_| Ok(()),
+    )
 }
 
 fn identify_on<L: Link>(

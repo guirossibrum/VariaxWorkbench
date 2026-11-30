@@ -1,8 +1,8 @@
 //! One identity-only operation at a time. Results belong to the USB
 //! attachment generation that started the operation.
 use super::{AttachmentKey, diagnostics, notice::Notice};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 use variax_workbench::session_log::Operation as TraceOperation;
 use variax_workbench::{firmware_notice::FirmwareNotice, identity_stage::UnverifiedGuitarReply};
@@ -112,6 +112,11 @@ pub(in crate::editor) enum Outcome {
         allow(dead_code)
     )]
     PodIdentityReleaseFailed,
+    #[cfg_attr(
+        not(all(feature = "usb", any(test, target_os = "linux"))),
+        allow(dead_code)
+    )]
+    PodIdentityReleaseHung(PendingPodxtRelease),
     #[cfg(all(feature = "usb", any(test, target_os = "macos")))]
     MacListenerUnavailable(String),
     #[cfg_attr(
@@ -140,11 +145,39 @@ pub(in crate::editor) enum Outcome {
     },
 }
 
+// The close thread owns only the MIDI descriptor. The detector can drop the
+// lease at Quit even if a blocked system call keeps that thread in the kernel.
+pub(in crate::editor) struct PendingPodxtRelease {
+    result: mpsc::Receiver<Result<(), String>>,
+    _lease: Box<dyn Send>,
+}
+
+impl std::fmt::Debug for PendingPodxtRelease {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PendingPodxtRelease")
+            .finish_non_exhaustive()
+    }
+}
+
+impl PendingPodxtRelease {
+    pub(super) fn still_releasing(&self) -> bool {
+        matches!(self.result.try_recv(), Err(mpsc::TryRecvError::Empty))
+    }
+}
+
 #[cfg(not(test))]
-pub(super) type Identify = fn(&Job, &AtomicBool, Option<&TraceOperation>) -> Outcome;
+pub(super) type Identify = fn(
+    &Job,
+    &AtomicBool,
+    Option<&TraceOperation>,
+    &TraceOperation,
+    &mpsc::Sender<Outcome>,
+) -> Outcome;
 
 #[cfg(test)]
-pub(super) type Identify = Arc<dyn Fn(&Job, &AtomicBool) -> Outcome + Send + Sync>;
+pub(super) type Identify = Arc<
+    dyn Fn(&Job, &AtomicBool, &TraceOperation, &mpsc::Sender<Outcome>) -> Outcome + Send + Sync,
+>;
 
 #[derive(PartialEq, Eq)]
 enum Cancellation {
@@ -159,6 +192,8 @@ pub(super) struct Worker {
     cancel: Arc<AtomicBool>,
     handle: JoinHandle<Outcome>,
     cancellation: Option<Cancellation>,
+    early: mpsc::Receiver<Outcome>,
+    pub early_published: bool,
 }
 
 impl Worker {
@@ -168,13 +203,19 @@ impl Worker {
         identify: impl FnOnce(&Job, &AtomicBool) -> Outcome + Send + 'static,
     ) -> std::io::Result<Self> {
         let trace = TraceOperation::begin(diagnostics::endpoint(&job));
-        Self::start_traced(job, trace, |job, cancel, _, _| identify(job, cancel))
+        Self::start_traced(job, trace, |job, cancel, _, _, _| identify(job, cancel))
     }
 
     pub fn start_traced(
         job: Job,
         trace: TraceOperation,
-        identify: impl FnOnce(&Job, &AtomicBool, &TraceOperation, Option<&TraceOperation>) -> Outcome
+        identify: impl FnOnce(
+            &Job,
+            &AtomicBool,
+            &TraceOperation,
+            Option<&TraceOperation>,
+            &mpsc::Sender<Outcome>,
+        ) -> Outcome
         + Send
         + 'static,
     ) -> std::io::Result<Self> {
@@ -185,6 +226,7 @@ impl Worker {
         let guitar_trace = (job.kind == JobKind::Initial)
             .then(|| trace.child(variax_workbench::session_log::Endpoint::Variax));
         let worker_guitar = guitar_trace.clone();
+        let (publish, early) = mpsc::channel();
         let handle = std::thread::Builder::new()
             .name("rig-identity".into())
             .spawn(move || {
@@ -200,6 +242,7 @@ impl Worker {
                                 &worker_cancel,
                                 &worker_trace,
                                 worker_guitar.as_ref(),
+                                &publish,
                             )
                         })
                     },
@@ -221,7 +264,13 @@ impl Worker {
             cancel,
             handle,
             cancellation: None,
+            early,
+            early_published: false,
         })
+    }
+
+    pub fn early_outcome(&self) -> Option<Outcome> {
+        self.early.try_recv().ok()
     }
 
     pub fn finished(&self) -> bool {
@@ -290,6 +339,9 @@ mod macos;
 #[cfg(all(feature = "usb", target_os = "macos", not(test)))]
 pub(super) use macos::identify_borrowed;
 
+#[cfg(all(feature = "usb", test))]
+pub(in crate::editor) use macos::simulate_podxt_startup;
+
 #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
 pub(super) use live::{identify_borrowed, listen};
 
@@ -327,6 +379,8 @@ mod live {
         job: &Job,
         cancel: &AtomicBool,
         guitar: Option<&TraceOperation>,
+        trace: &TraceOperation,
+        publish: &mpsc::Sender<Outcome>,
     ) -> Outcome {
         if is_locked(Gate::OsDiscovery) {
             return unavailable("USB discovery is closed.");
@@ -340,7 +394,7 @@ mod live {
                         return Outcome::Deferred;
                     }
                     let outcome = run_if_unlocked(Gate::OsDiscovery, || {
-                        Ok(identify_on(lease.rig(), job, cancel, None))
+                        Ok(identify_guitar_on(lease.rig(), job, cancel, None))
                     })
                     .unwrap_or_else(unavailable);
                     if job.kind != JobKind::PollLinuxBinding
@@ -367,7 +421,18 @@ mod live {
             Err(error) => return unavailable(error.to_string()),
         };
         run_if_unlocked(Gate::OsDiscovery, || {
-            Ok(identify_on(&rig, job, cancel, guitar))
+            if job.kind == JobKind::Initial {
+                Ok(identify_startup(
+                    Arc::new(rig),
+                    job,
+                    cancel,
+                    guitar,
+                    trace,
+                    publish,
+                ))
+            } else {
+                Ok(identify_guitar_on(&rig, job, cancel, guitar))
+            }
         })
         .unwrap_or_else(unavailable)
     }
@@ -552,8 +617,10 @@ mod live {
         if cancelled() {
             return Outcome::Deferred;
         }
-        let outcome = run_if_unlocked(Gate::OsDiscovery, || Ok(identify_on(rig, job, stop, None)))
-            .unwrap_or_else(unavailable);
+        let outcome = run_if_unlocked(Gate::OsDiscovery, || {
+            Ok(identify_guitar_on(rig, job, stop, None))
+        })
+        .unwrap_or_else(unavailable);
         if cancelled() && (job.kind == JobKind::PollLinuxBinding || !needs_cleanup(&outcome)) {
             Outcome::Deferred
         } else {
@@ -561,7 +628,69 @@ mod live {
         }
     }
 
-    fn identify_on(
+    fn identify_startup(
+        rig: Arc<DeviceLock>,
+        job: &Job,
+        cancel: &AtomicBool,
+        guitar: Option<&TraceOperation>,
+        trace: &TraceOperation,
+        publish: &mpsc::Sender<Outcome>,
+    ) -> Outcome {
+        if cancel.load(Ordering::Relaxed) {
+            return unavailable("Identification cancelled.");
+        }
+        let Some((path, address)) = job.attachment.usb_location() else {
+            return Outcome::Deferred;
+        };
+        let metadata = LinuxSysfs::new();
+        let Recognition::Recognised {
+            device,
+            sound_cards,
+        } = recognise(&metadata)
+        else {
+            return Outcome::Deferred;
+        };
+        if device.sysfs_name != path || metadata.usb_device_address(path) != Some(address) {
+            return Outcome::Deferred;
+        }
+        let mut cards = sound_cards
+            .iter()
+            .filter(|card| card.id == PODXT_LIVE_MIDI.card_id);
+        let (Some(card), None) = (cards.next(), cards.next()) else {
+            // Cached USB presence can arrive before ALSA publishes the card.
+            return Outcome::Deferred;
+        };
+        let result = run_if_unlocked(Gate::DeviceCheckCurrentSettingsRead, || {
+            Ok(super::pod::identify_and_release(
+                cancel,
+                trace,
+                publish,
+                Arc::clone(&rig),
+                || {
+                    RawMidiLink::open_device(
+                        PODXT_LIVE_MIDI.device_node(card.index),
+                        PODXT_LIVE_MIDI.path,
+                    )
+                },
+                RawMidiLink::finish,
+                std::time::Duration::from_secs(2),
+            ))
+        });
+        match result {
+            Ok(Ok(())) => {}
+            Ok(Err(terminal)) => return terminal,
+            Err(error) => return unavailable(format!("PODxt Live identity: {error}")),
+        }
+
+        if metadata.usb_device_address(path) != Some(address) {
+            return Outcome::Deferred;
+        }
+        guitar_outcome(Some(BRIDGE_VERSION), guitar, || {
+            identify_guitar(&rig, job.kind, (path, address), cancel, guitar)
+        })
+    }
+
+    fn identify_guitar_on(
         rig: &DeviceLock,
         job: &Job,
         cancel: &AtomicBool,
@@ -577,52 +706,23 @@ mod live {
             return check_guitar_binding(|| variax_driver_binding(path, address));
         }
         let metadata = LinuxSysfs::new();
-        let Recognition::Recognised {
-            device,
-            sound_cards,
-        } = recognise(&metadata)
-        else {
+        let Recognition::Recognised { device, .. } = recognise(&metadata) else {
             return Outcome::Deferred;
         };
         if device.sysfs_name != path || metadata.usb_device_address(path) != Some(address) {
             return Outcome::Deferred;
         }
-        let pod_firmware = if job.kind == JobKind::Initial {
-            let mut cards = sound_cards
-                .iter()
-                .filter(|card| card.id == PODXT_LIVE_MIDI.card_id);
-            let (Some(card), None) = (cards.next(), cards.next()) else {
-                // Cached USB presence can arrive before ALSA publishes the card.
-                return Outcome::Deferred;
-            };
-            let result = run_if_unlocked(Gate::DeviceCheckCurrentSettingsRead, || {
-                let link = RawMidiLink::open_device(
-                    PODXT_LIVE_MIDI.device_node(card.index),
-                    PODXT_LIVE_MIDI.path,
-                )?;
-                Ok(super::pod::identify_and_finish(link, cancel, |link| {
-                    link.finish()
-                }))
-            });
-            match result {
-                Ok(Ok(None)) => Some(BRIDGE_VERSION),
-                Ok(Ok(Some(notice))) => return Outcome::UnverifiedPod(notice),
-                Ok(Err(super::pod::CheckedIdentityError::Release(error))) => {
-                    eprintln!("PODxt Live identity release: {error}");
-                    return Outcome::PodIdentityReleaseFailed;
-                }
-                Ok(Err(super::pod::CheckedIdentityError::Exchange(error))) | Err(error) => {
-                    return unavailable(format!("PODxt Live identity: {error}"));
-                }
-            }
-        } else {
-            None
-        };
-        if metadata.usb_device_address(path) != Some(address) {
-            return Outcome::Deferred;
-        }
-        let verify = || identify_guitar(rig, job.kind, (path, address), cancel, guitar);
-        let guitar = match guitar {
+        guitar_outcome(None, guitar, || {
+            identify_guitar(rig, job.kind, (path, address), cancel, guitar)
+        })
+    }
+
+    fn guitar_outcome(
+        pod_firmware: Option<&'static str>,
+        trace: Option<&TraceOperation>,
+        verify: impl FnOnce() -> Guitar,
+    ) -> Outcome {
+        let guitar = match trace {
             Some(trace) => trace.observe_device(verify),
             None => verify(),
         };
@@ -703,7 +803,7 @@ mod live {
 }
 
 #[cfg(all(feature = "usb", any(test, target_os = "linux", target_os = "macos")))]
-mod pod {
+pub(in crate::editor) mod pod {
     use super::*;
     use line6_devices::gate::{GatePolicy, Operation};
     use line6_devices::session::{Link, Quiet, Session};
@@ -738,20 +838,77 @@ mod pod {
     }
 
     #[cfg(any(test, target_os = "linux"))]
-    pub(super) enum CheckedIdentityError {
-        Exchange(String),
-        Release(String),
-    }
-
-    #[cfg(any(test, target_os = "linux"))]
-    pub(super) fn identify_and_finish<L: Link, E: std::fmt::Display>(
-        mut link: L,
+    pub(in crate::editor) fn identify_and_release<L, E, Lease>(
         cancel: &AtomicBool,
-        finish: impl FnOnce(L) -> Result<(), E>,
-    ) -> Result<Option<FirmwareNotice>, CheckedIdentityError> {
-        let result = identify(&mut link, cancel);
-        finish(link).map_err(|error| CheckedIdentityError::Release(error.to_string()))?;
-        result.map_err(CheckedIdentityError::Exchange)
+        trace: &TraceOperation,
+        publish: &mpsc::Sender<Outcome>,
+        lease: Lease,
+        open: impl FnOnce() -> Result<L, String>,
+        finish: impl FnOnce(L) -> Result<(), E> + Send + 'static,
+        release_limit: std::time::Duration,
+    ) -> Result<(), Outcome>
+    where
+        L: Link + Send + 'static,
+        E: std::fmt::Display,
+        Lease: Send + 'static,
+    {
+        let unavailable = |error| Outcome::Finished {
+            pod_firmware: None,
+            guitar: Guitar::Unavailable(format!("PODxt Live identity: {error}")),
+        };
+        let (release, input) = mpsc::channel();
+        let (released, result) = mpsc::channel();
+        let release_trace = trace.clone();
+        // Reserve the close thread before opening the descriptor. The
+        // supervisor keeps the rig lease while the detached thread closes it.
+        let _release_worker = std::thread::Builder::new()
+            .name("podxt-identity-release".into())
+            .spawn(move || {
+                if let Ok(link) = input.recv() {
+                    let result = release_trace.observe_device(|| finish(link));
+                    let _ = released.send(result.map_err(|error| error.to_string()));
+                }
+            })
+            .map_err(|error| {
+                unavailable(format!("could not start port release worker: {error}"))
+            })?;
+
+        let mut link = open().map_err(unavailable)?;
+        let exchange = identify(&mut link, cancel);
+        let terminal = |exchange: Result<Option<FirmwareNotice>, String>| match exchange {
+            Ok(None) => Ok(()),
+            Ok(Some(notice)) => Err(Outcome::UnverifiedPod(notice)),
+            Err(error) => Err(unavailable(error)),
+        };
+        if let Err(outcome) = terminal(exchange.clone()) {
+            let _ = publish.send(outcome);
+        }
+        release
+            .send(link)
+            .unwrap_or_else(|_| unreachable!("release worker awaits link"));
+        match result.recv_timeout(release_limit) {
+            Ok(Ok(())) => terminal(exchange),
+            Ok(Err(error)) => {
+                eprintln!("PODxt Live identity release: {error}");
+                Err(Outcome::PodIdentityReleaseFailed)
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(Outcome::PodIdentityReleaseFailed),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                use variax_workbench::session_log::{
+                    ConnectionOutcome, ConnectionReason, ConnectionRoute, ConnectionStage,
+                };
+                trace.connection_reason(
+                    ConnectionRoute::LinuxPodxtRawMidi,
+                    ConnectionStage::Release,
+                    ConnectionOutcome::Unverified,
+                    ConnectionReason::ReleaseHung,
+                );
+                Err(Outcome::PodIdentityReleaseHung(PendingPodxtRelease {
+                    result,
+                    _lease: Box::new(lease),
+                }))
+            }
+        }
     }
 
     #[cfg(any(test, target_os = "linux"))]
@@ -850,13 +1007,19 @@ mod pod {
                 (vec![], false, false),
                 (vec![], true, false),
             ] {
-                let result = identify_and_finish(
-                    FakeMidi {
-                        replies,
-                        ..Default::default()
-                    },
+                let (publish, early) = mpsc::channel();
+                let result = identify_and_release(
                     &AtomicBool::new(cancelled),
-                    |link| {
+                    &TraceOperation::begin(variax_workbench::session_log::Endpoint::Podxt),
+                    &publish,
+                    (),
+                    || {
+                        Ok(FakeMidi {
+                            replies,
+                            ..Default::default()
+                        })
+                    },
+                    move |link| {
                         if cancelled {
                             assert!(link.writes.is_empty());
                         } else {
@@ -868,18 +1031,20 @@ mod pod {
                             Ok(())
                         }
                     },
+                    Duration::from_secs(2),
                 );
                 match result {
-                    Ok(None) => assert!(!cancelled && !release_fails),
-                    Err(CheckedIdentityError::Release(error)) => {
-                        assert!(release_fails);
-                        assert_eq!(error, "scripted close failure");
-                    }
-                    Err(CheckedIdentityError::Exchange(error)) => {
+                    Ok(()) => assert!(!cancelled && !release_fails),
+                    Err(Outcome::PodIdentityReleaseFailed) => assert!(release_fails),
+                    Err(Outcome::Finished {
+                        guitar: Guitar::Unavailable(error),
+                        ..
+                    }) => {
                         assert!(!release_fails);
-                        assert_eq!(error == "No PODxt identity answered.", !cancelled);
+                        assert_eq!(error.contains("No PODxt identity answered."), !cancelled);
+                        assert!(matches!(early.try_recv(), Ok(Outcome::Finished { .. })));
                     }
-                    Ok(Some(_)) => panic!("unexpected identity"),
+                    other => panic!("unexpected identity: {other:?}"),
                 }
             }
         }

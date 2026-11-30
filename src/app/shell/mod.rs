@@ -123,6 +123,7 @@ impl Workbench {
             close_invocation: None,
             queued_quit: None,
             close_release_failed: false,
+            quit_release_warning_until: None,
             waiting_for_hardware: false,
             closing_tab: None,
             close_discards: Vec::new(),
@@ -515,6 +516,7 @@ impl Workbench {
         }
         self.close_discards.clear();
         self.close_release_failed = false;
+        self.quit_release_warning_until = None;
         self.closing_tab = None;
         self.close_request = None;
         self.recording_close_pending = false;
@@ -652,6 +654,24 @@ impl Workbench {
             ctx.request_repaint_after(Duration::from_millis(100));
             return;
         }
+        if matches!(self.close_request, Some(CloseRequest::ReleaseQuit))
+            && self
+                .detection
+                .as_ref()
+                .is_some_and(DetectionService::startup_release_hung)
+        {
+            let warning = super::detection::PODXT_RELEASE_HUNG;
+            let deadline = *self.quit_release_warning_until.get_or_insert_with(|| {
+                eprintln!("{warning}");
+                self.connections.report_diagnostic(warning.into());
+                Instant::now() + connections::COMPLETE_PAUSE
+            });
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if !remaining.is_zero() {
+                ctx.request_repaint_after(remaining);
+                return;
+            }
+        }
         let outcome = if self.close_release_failed {
             Disposition::Failed
         } else {
@@ -666,6 +686,9 @@ impl Workbench {
                 }
             }
             Some(CloseRequest::ReleaseQuit) => {
+                if let Some(service) = &mut self.detection {
+                    service.release_hung_startup_lease_for_exit();
+                }
                 self.finish_close(outcome);
                 for entry in &mut self.tabs.entries {
                     entry.closing = false;

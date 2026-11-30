@@ -96,12 +96,16 @@ pub fn passive_readiness_message(reason: Option<PassiveReadinessBlock>) -> &'sta
         }
         Some(MissingInterfaces {
             seen: [false, true],
-        }) => "PODxt Live detected. USB interface 0 was absent from this scan.",
+        }) => {
+            "PODxt Live detected. USB interface 0 was absent from this scan. Power-cycle the PODxt Live or replug its USB cable."
+        }
         Some(MissingInterfaces {
             seen: [true, false],
-        }) => "PODxt Live detected. USB interface 1 was absent from this scan.",
+        }) => {
+            "PODxt Live detected. USB interface 1 was absent from this scan. Power-cycle the PODxt Live or replug its USB cable."
+        }
         Some(MissingInterfaces { .. }) => {
-            "PODxt Live detected. USB interfaces 0 and 1 were absent from this scan."
+            "PODxt Live detected. USB interfaces 0 and 1 were absent from this scan. Power-cycle the PODxt Live or replug its USB cable."
         }
     }
 }

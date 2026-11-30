@@ -15,6 +15,7 @@ pub enum Action {
     OpenEditor(Attachment),
     OpenOfflineEditor(&'static str),
     Retry(Attachment),
+    RetryPodxtIdentity(Attachment),
     AllowDownload(Attachment),
     SkipDownload(Attachment),
     CancelDownload(Attachment),
@@ -314,9 +315,21 @@ fn row_status(ui: &mut egui::Ui, row: &Row, startup: bool) -> Option<Action> {
     match &row.status {
         Status::Checking => status_label(ui, row, Card::Checking, "Checking connection…"),
         Status::Connected => status_label(ui, row, Card::Connected, "Library sync has not started"),
-        Status::Unverified(reason) => {
-            status_label(ui, row, Card::IdentityUnverified, "USB identity unverified");
-            ui.label(reason);
+        Status::Unverified(_) | Status::IdentityBusy => {
+            if let Status::Unverified(reason) = &row.status {
+                status_label(ui, row, Card::IdentityUnverified, "USB identity unverified");
+                ui.label(reason);
+            } else {
+                status_label(
+                    ui,
+                    row,
+                    Card::IdentityBusy,
+                    "Another Workbench is using the PODxt Live — close it first.",
+                );
+            }
+            if row.offer_identity_retry && ui.add(action_button("Retry")).clicked() {
+                return Some(Action::RetryPodxtIdentity(row.attachment));
+            }
             return offline_editor(ui, row);
         }
         Status::UnverifiedFirmware(reason) => {

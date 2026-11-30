@@ -472,6 +472,7 @@ struct Workbench {
     close_invocation: Option<shell::ShellInvocation>,
     queued_quit: Option<shell::ShellInvocation>,
     close_release_failed: bool,
+    quit_release_warning_until: Option<Instant>,
     waiting_for_hardware: bool,
     closing_tab: Option<TabId>,
     close_discards: Vec<tabs::DeferredDiscard>,

@@ -10,6 +10,8 @@ Detailed evidence and limitations: [body interpolation](body-definitions.md),
 
 ## Verified and passing
 
+- [x] [#443](https://github.com/guirossibrum/VariaxWorkbench/issues/443) publishes a silent PODxt identity before waiting on ALSA close. A two-second close deadline logs `release_hung`, leaves the hardware unavailable, and allows Quit to release the rig lock and show the USB replug warning. Startup identifies lock contention and offers Retry. macOS retries one missing IOKit iterator and shows a power-cycle or replug hint for missing PODxt interfaces. Offline fakes cover Linux and macOS launch views, relaunch after silence, close blocked through Quit, and lock contention. The all-feature application suite passed 2,082 tests with 13 ignored. The device crate passed 472 tests and the inventory crate passed five. Native owner verification is pending.
+
 - [x] [#433](https://github.com/guirossibrum/VariaxWorkbench/issues/433) keeps the GUI responsive while stopped editor workers release their device sessions. A fake Follow read blocks until stop and verifies session-off and relay-off writes before checked interface release and driver reattach. The event-loop exit fixture waits for Linux cleanup after the GUI callback returns.
 
 - [x] [#436](https://github.com/guirossibrum/VariaxWorkbench/issues/436) routes Variax Read unmodified, Write selected and Sync through the held macOS editor connection. Fake links verify the shared DSP block, saved metadata reads, single- and multi-slot store bytes, silent ACK handling, and both closed store refusals. Stored writes retain the verified-backup and coefficient requirements. [Workbench 1.75 procedure evidence](original-parity-audit.md#editor-backups-and-read-backs-405).

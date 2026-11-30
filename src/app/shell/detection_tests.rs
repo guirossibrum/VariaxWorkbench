@@ -2651,6 +2651,265 @@ fn click_sync_label(ctx: &egui::Context, app: &mut Workbench, label: &str) -> eg
     frame(ctx, app, vec![pointer(false)])
 }
 
+#[cfg(feature = "usb")]
+#[derive(Default)]
+struct SilentStartupMidi {
+    elapsed: Duration,
+    writes: Vec<Vec<u8>>,
+}
+
+#[cfg(feature = "usb")]
+impl line6_devices::session::Link for SilentStartupMidi {
+    fn path(&self) -> line6_devices::session::Path {
+        line6_devices::session::Path::PodxtMidi
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.writes.push(bytes.to_vec());
+        Ok(())
+    }
+
+    fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
+        self.elapsed += wait;
+        Ok(None)
+    }
+
+    fn elapsed(&self) -> Duration {
+        self.elapsed
+    }
+
+    fn pause(&mut self, wait: Duration) {
+        self.elapsed += wait;
+    }
+}
+
+#[cfg(feature = "usb")]
+fn wait_for_connection_frame(
+    ctx: &egui::Context,
+    app: &mut Workbench,
+    scan: bool,
+    label: &str,
+) -> egui::FullOutput {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if scan {
+            app.next_detection = Instant::now();
+        }
+        let output = frame(ctx, app, vec![]);
+        if has_label(&output.shapes, label) {
+            return output;
+        }
+        assert!(Instant::now() < deadline, "missing card label {label}");
+        std::thread::yield_now();
+    }
+}
+
+#[cfg(feature = "usb")]
+#[test]
+fn silent_podxt_publishes_with_retry_on_linux_and_macos_in_every_launch_view() {
+    use super::super::detection::{SimulatedJobKind, identify_and_release, simulate_podxt_startup};
+    use line6_devices::identity::REQUEST;
+    use std::sync::Arc;
+
+    let directory = tempfile::tempdir().unwrap();
+    let preset = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/editor-preset.vwm");
+    for mac in [false, true] {
+        for mode in [
+            vec![],
+            vec![],
+            vec![preset.display().to_string()],
+            vec!["--tab".into(), "controls".into()],
+            vec![
+                "--screenshot".into(),
+                directory.path().join("unused.png").display().to_string(),
+            ],
+        ] {
+            let ctx = egui::Context::default();
+            let options = parse_options(
+                ["--data-dir".into(), directory.path().display().to_string()]
+                    .into_iter()
+                    .chain(mode),
+                directory.path(),
+            )
+            .unwrap();
+            let mut app = Workbench::from_options(&ctx, options);
+            let source = FakePresence::default();
+            source.usb(true, false);
+            source.0.borrow_mut().registry_id = mac.then_some(30);
+            app.detection = Some(DetectionService::new(Box::new(source)).with_fixture_worker(
+                Arc::new(move |job, cancel, trace, publish| {
+                    assert_eq!(job.kind, SimulatedJobKind::Initial);
+                    if mac {
+                        return simulate_podxt_startup(cancel, SilentStartupMidi::default());
+                    }
+                    identify_and_release(
+                        cancel,
+                        trace,
+                        publish,
+                        (),
+                        || Ok(SilentStartupMidi::default()),
+                        |link| {
+                            assert_eq!(link.writes, [REQUEST]);
+                            Ok::<_, String>(())
+                        },
+                        Duration::from_secs(2),
+                    )
+                    .unwrap_err()
+                }),
+            ));
+
+            let output = wait_for_connection_frame(&ctx, &mut app, true, "USB identity unverified");
+            assert!(has_label(&output.shapes, "Retry"));
+            assert!(!has_label(&output.shapes, "Checking connection…"));
+        }
+    }
+}
+
+#[cfg(feature = "usb")]
+#[test]
+fn startup_port_close_can_block_through_quit_without_hiding_timeout_or_retaining_the_rig_lease() {
+    use super::super::detection::{PODXT_RELEASE_HUNG, identify_and_release};
+    use line6_devices::{
+        identity::REQUEST,
+        session::{RouteClass, Stage, observe_boundary},
+    };
+    use std::sync::{Arc, Mutex, mpsc};
+    use variax_workbench::session_log::{SessionLog, Severity};
+
+    let (ctx, mut app, source) = fixture();
+    let directory = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(directory.path().into()), Severity::Trace);
+    app.session_log_panel.use_log(log.clone());
+    app.startup_connection = true;
+    source.usb(true, false);
+    let lock_path = directory.path().join("fake-rig.lock");
+    let lease = fs::File::create(&lock_path).unwrap();
+    lease.try_lock().unwrap();
+    let contender = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+        .unwrap();
+    let (closing, close_started) = mpsc::channel();
+    let (close, blocked) = mpsc::channel::<()>();
+    let release = Mutex::new(Some((lease, blocked)));
+    app.detection = Some(
+        DetectionService::new(Box::new(source)).with_fixture_worker(Arc::new(
+            move |_, cancel, trace, publish| {
+                let (lease, blocked) = release.lock().unwrap().take().unwrap();
+                let closing = closing.clone();
+                identify_and_release(
+                    cancel,
+                    trace,
+                    publish,
+                    lease,
+                    || Ok(SilentStartupMidi::default()),
+                    move |link| {
+                        assert_eq!(link.writes, [REQUEST]);
+                        observe_boundary(RouteClass::LinuxPodxtRawMidi, Stage::Release, || {
+                            closing.send(()).unwrap();
+                            // Indefinitely blocked until the test has already observed Quit.
+                            let _ = blocked.recv();
+                            Ok::<_, String>(())
+                        })
+                    },
+                    Duration::from_millis(500),
+                )
+                .unwrap_err()
+            },
+        )),
+    );
+
+    tick(&ctx, &mut app);
+    close_started.recv_timeout(Duration::from_secs(5)).unwrap();
+    let output = wait_for_connection_frame(&ctx, &mut app, false, "USB identity unverified");
+    assert!(has_label(&output.shapes, "Retry"));
+    assert!(has_label(
+        &output.shapes,
+        "PODxt Live identity: No PODxt identity answered."
+    ));
+    assert!(matches!(
+        contender.try_lock(),
+        Err(std::fs::TryLockError::WouldBlock)
+    ));
+
+    app.request_close(&ctx);
+    wait_for_connection_frame(&ctx, &mut app, false, PODXT_RELEASE_HUNG);
+    assert!(!app.permit_close);
+    assert!(matches!(
+        contender.try_lock(),
+        Err(std::fs::TryLockError::WouldBlock)
+    ));
+    let quit_deadline = Instant::now() + Duration::from_secs(5);
+    while !app.permit_close {
+        assert!(
+            Instant::now() < quit_deadline,
+            "Quit stalled on the detached close"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+        frame(&ctx, &mut app, vec![]);
+    }
+    contender
+        .try_lock()
+        .expect("Quit releases the lease even while close is blocked");
+
+    let path = log.status().path.unwrap();
+    drop(guard);
+    let text = fs::read_to_string(path).unwrap();
+    let records = connection_records(&text);
+    assert_eq!(
+        records
+            .iter()
+            .filter(|r| r["stage"] == "release"
+                && r["reason"] == "release_hung"
+                && r["severity"] == "WARN")
+            .count(),
+        1,
+        "{text}"
+    );
+    // Let the detached fixture thread exit after the assertions.
+    close.send(()).unwrap();
+}
+
+#[cfg(feature = "usb")]
+#[test]
+fn startup_reports_another_workbench_while_the_lock_is_held_and_offers_retry() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let (ctx, mut app, source) = fixture();
+    app.startup_connection = true;
+    source.usb(true, false);
+    let busy = Arc::new(AtomicBool::new(true));
+    let worker_busy = Arc::clone(&busy);
+    app.detection = Some(
+        DetectionService::new(Box::new(source)).with_fixture_worker(Arc::new(move |_, _, _, _| {
+            if worker_busy.load(Ordering::Acquire) {
+                SimulatedOutcome::OtherProcessBusy
+            } else {
+                SimulatedOutcome::Finished {
+                    pod_firmware: None,
+                    guitar: SimulatedGuitar::Unavailable("PODxt retry ran".into()),
+                }
+            }
+        })),
+    );
+    let first = wait_for_connection_frame(
+        &ctx,
+        &mut app,
+        true,
+        "Another Workbench is using the PODxt Live — close it first.",
+    );
+    assert!(has_label(&first.shapes, "Retry"));
+    assert!(!has_label(&first.shapes, "Checking connection…"));
+    busy.store(false, Ordering::Release);
+    click_sync_label(&ctx, &mut app, "Retry");
+    wait_for_connection_frame(&ctx, &mut app, true, "PODxt retry ran");
+}
+
 #[test]
 fn launch_splash_is_first_then_returns_to_the_movable_popup_after_reconnect() {
     let ctx = egui::Context::default();

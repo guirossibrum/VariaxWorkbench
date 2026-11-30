@@ -69,11 +69,34 @@ impl Workbench {
         {
             self.finish_detection(scan, result);
         }
+        if let Some(devices) = self
+            .detection
+            .as_mut()
+            .and_then(|service| service.poll_startup_report(registry::DEVICE_PROFILES))
+        {
+            self.reconcile_detected_devices(devices);
+        }
         self.schedule_detection_repaint(ctx);
     }
 
+    fn reconcile_detected_devices(
+        &mut self,
+        devices: Vec<super::super::detection::DetectedDevice>,
+    ) {
+        self.reconcile_connection_inventory(&devices);
+        self.detection_status = self
+            .tabs
+            .reconcile_devices(devices, registry::FAMILIES, &self.defaults)
+            .err();
+    }
+
     fn schedule_detection_repaint(&self, ctx: &egui::Context) {
-        let delay = if self.inventory_refresh.busy() {
+        let delay = if self.inventory_refresh.busy()
+            || self
+                .detection
+                .as_ref()
+                .is_some_and(DetectionService::waiting_for_startup_report)
+        {
             Duration::from_millis(25)
         } else {
             self.next_detection
@@ -91,7 +114,6 @@ impl Workbench {
         match result {
             Ok(devices) => {
                 self.connections.detection(connections::Detection::Complete);
-                self.reconcile_connection_inventory(&devices);
                 if matches!(scan, Scan::Confirmed) {
                     self.shell_status = if devices.is_empty() {
                         "No supported devices found.".into()
@@ -99,10 +121,7 @@ impl Workbench {
                         format!("Detected {} supported device(s).", devices.len())
                     };
                 }
-                self.detection_status = self
-                    .tabs
-                    .reconcile_devices(devices, registry::FAMILIES, &self.defaults)
-                    .err();
+                self.reconcile_detected_devices(devices);
             }
             Err(error) => {
                 self.connections
