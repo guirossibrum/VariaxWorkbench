@@ -153,6 +153,23 @@ impl Request for WriteRequest<'_> {
         }
     }
 
+    fn changed_words(self) -> Option<usize> {
+        let Message::Difference(bytes) = self.1 else {
+            return None;
+        };
+        let mut runs = bytes[7..bytes.len() - 1].as_chunks::<6>().0;
+        let mut words = 0;
+        while let Some(count) = runs.first() {
+            let count = count.iter().enumerate().fold(0, |value, (i, &nibble)| {
+                value | (usize::from(nibble) << (4 * i))
+            });
+            words += count;
+            // Skip the count, start and changed words of this encoded run.
+            runs = &runs[2 + count..];
+        }
+        Some(words)
+    }
+
     fn path(self) -> Path {
         Path::VariaxViaPodxt
     }

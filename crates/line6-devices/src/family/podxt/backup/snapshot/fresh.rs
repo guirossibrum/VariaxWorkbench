@@ -63,6 +63,10 @@ impl<L: Link, F> Link for FreshCapture<'_, L, F> {
         self.link.route_class()
     }
 
+    fn usb_packet_size(&self) -> Option<usize> {
+        self.link.usb_packet_size()
+    }
+
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
         check_cancel(self.cancelled)?;
         self.link.write(bytes)

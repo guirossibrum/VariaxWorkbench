@@ -5,6 +5,10 @@ use super::diagnostics::{
     self, Command, Disposition, EditorAction, LiveStage, Operation, WidgetInput,
 };
 use super::{FamilyTab, PresetFile, VariaxEditor, egui, live_attachment::Attachment};
+use crate::editor::{
+    detection::DeviceKey,
+    tabs::{Connection as TabConnection, DeviceTab},
+};
 use line6_devices::family::variax::{Preset, procedures::Image};
 #[cfg(test)]
 use std::time::Instant;
@@ -212,7 +216,7 @@ pub(super) struct LiveEdit {
     generation: u64,
     seen: Option<Model>,
     sent: Option<(Model, Box<Image>)>,
-    recalled: Option<Model>,
+    recalled: Option<(DeviceKey, Model)>,
     selections: VecDeque<Selection>,
     queued: VecDeque<QueuedEdit>,
     worker: Option<Work>,
@@ -240,6 +244,11 @@ impl LiveEdit {
         Self::default()
     }
 
+    #[cfg(test)]
+    pub(super) fn has_recalled_baseline(&self) -> bool {
+        self.recalled.is_some()
+    }
+
     pub(super) fn busy(&self) -> bool {
         self.worker.is_some()
     }
@@ -264,14 +273,38 @@ impl LiveEdit {
             })
     }
 
-    pub(super) fn observe(&mut self, attachment: Option<Attachment>) {
+    pub(super) fn observe(&mut self, device: Option<&DeviceTab>, attachment: Option<Attachment>) {
+        if self.recalled.as_ref().is_some_and(|(key, _)| {
+            device.is_none_or(|tab| {
+                tab.connection != TabConnection::Present || &tab.device.key != key
+            })
+        }) {
+            self.recalled = None;
+        }
         if self.attachment != attachment {
+            // Startup Follow can briefly lose verification after the recall.
+            // The same still-present attachment retains its recalled preset
+            // if no edit or selection was in flight.
+            let recalled = self
+                .worker
+                .is_none()
+                .then(|| self.recalled.take())
+                .flatten();
             self.stop();
+            self.recalled = recalled;
             if let Some((_, trace)) = self.fetched.take() {
                 record(&trace, Action::Get, Disposition::Cancelled);
             }
             self.attachment = attachment;
         }
+    }
+
+    fn remember_recall(&mut self, model: Option<Model>) {
+        self.recalled = self
+            .attachment
+            .as_ref()
+            .zip(model)
+            .map(|(attachment, model)| (attachment.key.clone(), model));
     }
 
     pub(super) fn new_document(&mut self) {
@@ -428,8 +461,10 @@ impl LiveEdit {
                         .or_else(|| {
                             self.recalled
                                 .as_ref()
-                                .filter(|before| before.same_location(target))
-                                .map(|before| EditBaseline::Recalled(before.preset.clone()))
+                                .filter(|(key, before)| {
+                                    key == &attachment.key && before.same_location(target)
+                                })
+                                .map(|(_, before)| EditBaseline::Recalled(before.preset.clone()))
                         })
                 } else {
                     None
@@ -515,6 +550,17 @@ impl VariaxEditor {
         self.live_edit.discard_queue();
         self.live_edit.sent = None;
         self.live_edit.recalled = None;
+    }
+
+    pub(super) fn live_refresh_recalled(&mut self, key: &DeviceKey) {
+        if self
+            .live_edit
+            .attachment
+            .as_ref()
+            .is_some_and(|attachment| &attachment.key == key)
+        {
+            self.live_edit.remember_recall(self.live_model());
+        }
     }
 
     pub(super) fn live_control_changed(&mut self, edit: EditorAction, trace: &Operation) {
@@ -643,7 +689,7 @@ impl VariaxEditor {
                     .as_ref()
                     .is_some_and(|document| !document.slot_is_unsent(position.0, position.1))
             {
-                self.live_edit.recalled = self.live_model();
+                self.live_edit.remember_recall(self.live_model());
             }
         }
         Ok(())
@@ -1174,7 +1220,7 @@ impl VariaxEditor {
                         self.live_edit.sent = work.model.map(|model| (model, image));
                         "Sent the guitar working buffer."
                     } else {
-                        self.live_edit.recalled = work.model;
+                        self.live_edit.remember_recall(work.model);
                         "Guitar preset selected."
                     }
                     .into();

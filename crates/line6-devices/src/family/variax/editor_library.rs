@@ -188,6 +188,8 @@ pub struct ConnectionLibrary {
     pub library: LoadedVariax,
     pub position: Preset,
     pub used_fallback: bool,
+    /// The selected library slot is still active when only its PC was sent.
+    pub stored_preset_recalled: bool,
     pub playback_failure: Option<PlaybackFailure>,
 }
 
@@ -277,6 +279,7 @@ pub fn download_on_connect<L: Link>(
                 library,
                 position,
                 used_fallback: name_match.is_none(),
+                stored_preset_recalled: !dsp_block && playback_failure.is_none(),
                 playback_failure,
             }))
         },

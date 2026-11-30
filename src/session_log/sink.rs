@@ -715,6 +715,7 @@ mod tests {
                 duration: None,
                 route: RouteClass::LinuxVariaxViaPodxtUsb,
                 request_kind,
+                send_size: None,
                 reply_kind: None,
                 sequence: None,
             })

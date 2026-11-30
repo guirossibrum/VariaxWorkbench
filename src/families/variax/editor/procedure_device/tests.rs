@@ -269,6 +269,128 @@ fn tuning_transition_sends_difference_then_full_upload_without_ack() {
 }
 
 #[test]
+fn disabled_shift_from_a_recalled_preset_sends_one_word_then_enable_auditions_the_new_pitch() {
+    use crate::editor::variax_panel::TUNING;
+    use line6_devices::midi::{Assembler, Event};
+    use variax_workbench::{
+        bundle::BundleFile,
+        host::ModelLibrary,
+        variax_live_buffer::{prepare_recalled_send, prepare_send, render},
+        variax_tuning::PITCH,
+    };
+
+    #[derive(Default)]
+    struct Outgoing(Vec<Vec<u8>>);
+
+    impl Link for Outgoing {
+        fn path(&self) -> Path {
+            Path::VariaxViaPodxt
+        }
+
+        fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+            self.0.push(bytes.to_vec());
+            Ok(())
+        }
+
+        fn read(&mut self, _: Duration) -> Result<Option<Vec<u8>>, String> {
+            panic!("ordinary editor sends have no reply wait")
+        }
+
+        fn elapsed(&self) -> Duration {
+            Duration::ZERO
+        }
+
+        fn pause(&mut self, _: Duration) {}
+    }
+
+    if !matches!(
+        variax_workbench::math::PROFILE,
+        "host-std-v1" | "software-wide-v1/libm-0.2.16"
+    ) {
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let preferences = directory.path().join("preferences");
+    let bundle = BundleFile::new_default_bundle().unwrap();
+    let mut before = bundle.banks()[0].presets()[0].clone();
+    before.set_enabled(TUNING, false).unwrap();
+    before.set_parameter(TUNING, PITCH, 0, 0).unwrap();
+    let mut shifted = before.clone();
+    shifted
+        .set_parameter(TUNING, PITCH, 0, (-5_i32) as u32)
+        .unwrap();
+    let (prepared, recalled) =
+        prepare_recalled_send(Some(&preferences), &shifted, &before).unwrap();
+
+    let mut log = Quiet;
+    let mut session = Session::new(Outgoing::default(), &EditOnly, &mut log);
+    let sent = prepared
+        .send_connected(&mut session, Some(&recalled), None, || false)
+        .unwrap();
+
+    // The first shift is at byte 2622 of the patch, entirely in metadata.
+    let word = 2622 / 3;
+    let encoded = nibbles(&sent[word * 3..][..3]);
+    let expected = guitar(
+        &[
+            &[0x3b, 1, 0, 0, 0, 0, 0, 10, 6, 3, 0, 0, 0],
+            encoded.as_slice(),
+        ]
+        .concat(),
+    );
+    assert_eq!(session.sent, [expected]);
+    assert_eq!(sent[word * 3] as i8, -5);
+    assert_eq!(
+        &sent[..procedures::METADATA.start],
+        &recalled.image[..procedures::METADATA.start]
+    );
+
+    let mut enabled = shifted.clone();
+    enabled.set_enabled(TUNING, true).unwrap();
+    let previous = Previous::new(Box::new(sent), &shifted, &enabled);
+    let prepared = prepare_send(Some(&preferences), &enabled, Some(&previous)).unwrap();
+    let sent = prepared
+        .send_connected(&mut session, Some(&previous), None, || false)
+        .unwrap();
+    let mut assembler = Assembler::default();
+    let frames: Vec<_> = session
+        .link
+        .0
+        .iter()
+        .flat_map(|chunk| assembler.feed(chunk).unwrap())
+        .collect();
+    let [Event::Sysex(shift), Event::Sysex(muted), Event::Sysex(full)] = frames.as_slice() else {
+        panic!("expected disabled shift, muted transition and full upload");
+    };
+    assert_eq!((shift[6], muted[6], full[6]), (0x3b, 0x3b, 0x43));
+    let models = ModelLibrary::built_in().unwrap();
+    let mut muted_words = nibbles(previous.image.as_slice());
+    let mut runs = muted[7..muted.len() - 1].as_chunks::<6>().0;
+    let word_number = |word: &[u8; 6]| {
+        word.iter()
+            .rev()
+            .fold(0, |value, digit| value * 16 + usize::from(*digit))
+    };
+    while let [count, start, rest @ ..] = runs {
+        let (count, start) = (word_number(count), word_number(start));
+        muted_words[start * 6..(start + count) * 6].copy_from_slice(rest[..count].as_flattened());
+        runs = &rest[count..];
+    }
+    let checksum = muted_words.len() - 6;
+    let expected_mute = nibbles(&render(&enabled, models, true).unwrap());
+    assert_eq!(&muted_words[..checksum], &expected_mute[..checksum]);
+    assert_eq!(&full[13..full.len() - 1], nibbles(&sent));
+    assert_eq!(sent, render(&enabled, models, false).unwrap());
+
+    // First string maps to the sixth DSP pitch-ratio word. Compare against
+    // the same enabled model at zero shift to exercise the rendered pitch.
+    let pitch = (0xaa0 / 4 + 5) * 3;
+    enabled.set_parameter(TUNING, PITCH, 0, 0).unwrap();
+    let unshifted = render(&enabled, models, false).unwrap();
+    assert_ne!(&sent[pitch..][..3], &unshifted[pitch..][..3]);
+}
+
+#[test]
 fn tone_position_sends_only_cc_79_with_truncated_scaling() {
     let mut wire = Wire::default();
     wire.enter_editor();

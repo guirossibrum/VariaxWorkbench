@@ -525,6 +525,7 @@ impl RecallEcho {
                 duration: Some(self.sent.elapsed()),
                 route,
                 request_kind: None,
+                send_size: None,
                 reply_kind: Some(reply),
                 sequence: None,
             });

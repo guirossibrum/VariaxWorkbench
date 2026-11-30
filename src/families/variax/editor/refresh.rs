@@ -65,6 +65,7 @@ enum CapturePlayback {
     ConnectionRefresh {
         position: variax::Preset,
         used_fallback: bool,
+        stored_preset_recalled: bool,
         bank_names: usize,
         playback_failure: Option<PlaybackFailure>,
     },
@@ -1027,16 +1028,16 @@ impl VariaxEditor {
             if let Some(diagnostic) = capture.diagnostic() {
                 return Err(diagnostic.into());
             }
-            let position = match capture.playback {
+            let (position, stored_preset_recalled) = match capture.playback {
                 CapturePlayback::CheckedReturn(Restore::Switched { to, verified: true }) => {
-                    Some(to)
+                    (Some(to), true)
                 }
                 CapturePlayback::CheckedReturn(restore) => {
                     return Err(restore_notice(&restore).into());
                 }
-                CapturePlayback::EditorRefresh(position) => position,
+                CapturePlayback::EditorRefresh(position) => (position, false),
                 CapturePlayback::ConnectionRefresh {
-                    position, used_fallback, bank_names, playback_failure
+                    position, used_fallback, stored_preset_recalled, bank_names, playback_failure
                 } => {
                     bank_name_count = bank_names;
                     if let Some(failure) = playback_failure {
@@ -1069,11 +1070,11 @@ impl VariaxEditor {
                             ConnectionReason::Program55Fallback,
                         );
                     }
-                    Some(position)
+                    (Some(position), stored_preset_recalled)
                 }
                 CapturePlayback::BackupSaved => return Ok(None),
             };
-            Ok(Some((capture.bundle, position)))
+            Ok(Some((capture.bundle, position, stored_preset_recalled)))
         });
         if cancelled {
             publish(ConnectionOutcome::Cancelled);
@@ -1096,7 +1097,7 @@ impl VariaxEditor {
             return Ok(());
         }
         let result = result.and_then(|capture| {
-            let (bundle, position) = capture.expect("library capture");
+            let (bundle, position, stored_preset_recalled) = capture.expect("library capture");
             let position = position.map_or((0, 0), |to| {
                 (usize::from(to.bank()), usize::from(to.slot()))
             });
@@ -1110,9 +1111,9 @@ impl VariaxEditor {
                 attachment: attempt.attachment,
                 provenance: attempt.trace.complete_variax_fetch(attempt.route),
             };
-            Ok((download, document))
+            Ok((download, document, stored_preset_recalled))
         });
-        let (download, document) = match result {
+        let (download, document, stored_preset_recalled) = match result {
             Ok(completed) => completed,
             Err(failure) if failure.retry.is_some() => {
                 self.error = None;
@@ -1131,6 +1132,7 @@ impl VariaxEditor {
         };
 
         let origin = download.origin();
+        let attachment = download.attachment.clone();
         self.refresh.latest_download = Some(download);
         publish(ConnectionOutcome::Verified);
         self.refresh.blocked_automatic_route = None;
@@ -1148,6 +1150,9 @@ impl VariaxEditor {
         {
             self.adopt_document(document, None);
             self.library_origin = Some(origin);
+            if stored_preset_recalled {
+                self.live_refresh_recalled(&attachment);
+            }
             self.status = format!(
                 "Read 60 guitar presets and {bank_name_count} bank names. Use Save As to keep this library."
             );
@@ -1563,6 +1568,7 @@ fn read_connection_exchange<L: line6_devices::session::Link>(
                 playback: CapturePlayback::ConnectionRefresh {
                     position: completed.position,
                     used_fallback: completed.used_fallback,
+                    stored_preset_recalled: completed.stored_preset_recalled,
                     bank_names: completed.library.bank_names.len(),
                     playback_failure: completed.playback_failure,
                 },
@@ -1814,7 +1820,10 @@ pub(super) mod tests {
         let (log, guard) =
             SessionLog::open_lossless_for_test(Some(folder.path().to_owned()), Severity::Trace);
         let editor = app.variax_mut();
-        attach(editor);
+        editor.document = None;
+        editor.source_path = None;
+        let mut device = verified_tab();
+        editor.observe_device(Some(&device));
         editor.refresh.auto_source = Some(read);
         let trace = Operation::with_log(&log, Endpoint::Variax);
         editor.start_connection_sync(&trace).unwrap();
@@ -1837,6 +1846,17 @@ pub(super) mod tests {
         );
         assert!(editor.error.is_none());
         let fail_return = reason == Some("preset_selection_failed");
+        assert!(editor.has_current_guitar_library());
+        assert_eq!(editor.live_edit.has_recalled_baseline(), !fail_return);
+        let verified = device.device.support.clone();
+        device.device.support = crate::editor::detection::DeviceSupport::PresenceUncertain;
+        editor.observe_device(Some(&device));
+        assert_eq!(editor.live_edit.has_recalled_baseline(), !fail_return);
+        device.device.support = verified;
+        editor.observe_device(Some(&device));
+        assert_eq!(editor.live_edit.has_recalled_baseline(), !fail_return);
+        editor.observe_device(None);
+        assert!(!editor.live_edit.has_recalled_baseline());
         assert_eq!(
             editor.status.contains("Could not select a guitar preset"),
             fail_return

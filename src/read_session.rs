@@ -28,6 +28,10 @@ pub struct CurrentPreset {
 }
 
 pub trait ControlTransport {
+    fn usb_packets(&self, _bytes: usize) -> Option<usize> {
+        None
+    }
+
     fn send(&mut self, message: &[u8]) -> Result<(), String>;
     fn next_message(
         &mut self,
@@ -78,6 +82,7 @@ impl ReadTrace {
         kind: line6_devices::session::RequestKind,
         sequence: u64,
         reply_kind: Option<line6_devices::session::ReplyKind>,
+        send_size: Option<line6_devices::session::SendSize>,
     ) {
         use line6_devices::{
             gate::Operation,
@@ -95,6 +100,7 @@ impl ReadTrace {
                 duration: None,
                 route: RouteClass::Unspecified,
                 request_kind: Some(kind),
+                send_size,
                 reply_kind,
                 sequence: Some(sequence),
             });
@@ -108,7 +114,7 @@ impl ReadTrace {
         kind: line6_devices::session::RequestKind,
         sequence: u64,
     ) -> Result<(), String> {
-        use line6_devices::session::{Outcome, Stage};
+        use line6_devices::session::{Outcome, SendSize, Stage};
         let result = transport.send(bytes);
         self.record(
             Stage::Send,
@@ -120,6 +126,11 @@ impl ReadTrace {
             kind,
             sequence,
             None,
+            Some(SendSize::new(
+                bytes,
+                transport.usb_packets(bytes.len()),
+                None,
+            )),
         );
         result
     }
@@ -146,7 +157,7 @@ impl ReadTrace {
             Err(error) if error == "guitar response timed out" => (Outcome::Timeout, None),
             Err(_) => (Outcome::Failed, None),
         };
-        self.record(Stage::WaitForReply, outcome, kind, sequence, reply);
+        self.record(Stage::WaitForReply, outcome, kind, sequence, reply, None);
         result
     }
 }

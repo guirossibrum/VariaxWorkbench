@@ -252,6 +252,10 @@ impl Drop for Session {
 }
 
 impl ControlTransport for Session {
+    fn usb_packets(&self, bytes: usize) -> Option<usize> {
+        Some(bytes.div_ceil(identity_stage::WRITE_CHUNK))
+    }
+
     fn send(&mut self, bytes: &[u8]) -> Result<(), String> {
         self.send_read_command(bytes)
     }
@@ -265,6 +269,10 @@ impl ControlTransport for Session {
 }
 
 impl IdentityTransport for Session {
+    fn identity_usb_packets(&self) -> Option<usize> {
+        self.usb_packets(read_session::IDENTITY_REQUEST.len())
+    }
+
     fn route_class(&self) -> line6_devices::session::RouteClass {
         if cfg!(target_os = "macos") {
             line6_devices::session::RouteClass::MacVariaxViaPodxtUsb
@@ -573,6 +581,12 @@ impl<L> MacIdentity<L> {
 
 #[cfg(any(test, target_os = "macos"))]
 impl<L: line6_devices::session::Link> IdentityTransport for MacIdentity<L> {
+    fn identity_usb_packets(&self) -> Option<usize> {
+        self.link
+            .usb_packet_size()
+            .map(|size| read_session::IDENTITY_REQUEST.len().div_ceil(size))
+    }
+
     fn route_class(&self) -> line6_devices::session::RouteClass {
         self.link.route_class()
     }

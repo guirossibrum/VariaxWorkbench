@@ -83,6 +83,10 @@ impl Link for PodxtInterruptLink {
         PODXT_MIDI.path
     }
 
+    fn usb_packet_size(&self) -> Option<usize> {
+        Some(PODXT_MIDI.packet)
+    }
+
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
         self.arm()?;
         self.receiver.backend.link().write_usb_packets(bytes)
