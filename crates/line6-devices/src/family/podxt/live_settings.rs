@@ -172,7 +172,8 @@ impl Setting {
         encoded.ok_or_else(|| format!("{}={text}: use {expected}", self.name()))
     }
 
-    pub(super) fn valid_target(self, value: u16) -> bool {
+    /// Check an encoded value before sending it as a new target.
+    pub fn valid_target(self, value: u16) -> bool {
         match self {
             Self::GateThreshold => value <= 96,
             Self::Mic => usize::from(value) < MIC_MODELS.len(),
@@ -332,7 +333,9 @@ impl LiveControl {
         }
     }
 
-    pub(super) fn messages(self, value: u16) -> impl Iterator<Item = (u8, u8, PodxtRequest)> {
+    /// Encode a target or a raw value read from a tone into MIDI requests
+    /// in wire order. Callers validate new targets before encoding them.
+    pub fn messages(self, value: u16) -> impl Iterator<Item = (u8, u8, PodxtRequest)> {
         let high = if self.low_cc().is_some() {
             value >> 7
         } else {

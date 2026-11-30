@@ -1,14 +1,15 @@
 //! PODxt Live tone actions for Device check.
 //!
-//! The family crate stays unchanged. Controller changes and a saved-tone
-//! program change go through its public session, on the one write operation
-//! that crate already names. Trying a change always puts the original values
-//! back. Leaving a change on has its own gate and stays locked. Nothing here
-//! stores a tone. A test build returns before a device is opened.
+//! Controller edits use the family encoder. Device Check classifies those
+//! edits and saved-tone program changes as the same session write operation.
+//! Trying a change attempts to restore the original values. Leaving an edit
+//! in place has its own gate. No tone is stored. Test builds return before
+//! opening a device.
 
 use std::time::Duration;
 
-use line6_devices::family::podxt::{self, models};
+pub use line6_devices::family::podxt::Setting;
+use line6_devices::family::podxt::{self, PodxtRequest, models};
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 use line6_devices::gate::GatePolicy;
 use line6_devices::gate::Operation;
@@ -26,124 +27,43 @@ const STORED_GAP: Duration = Duration::from_millis(100);
 const CHANNEL_LOAD: Duration = Duration::from_millis(400);
 const LIVE_STATE_CCS: [u8; 5] = [7, 4, 17, 105, 21];
 
-const SWITCH: u8 = 1;
-const INVERTED: u8 = 2;
-const ROUTING: u8 = 4;
-
-struct Spec {
-    name: &'static str,
-    cc: u8,
-    flags: u8,
-}
-
-const fn spec(name: &'static str, cc: u8, flags: u8) -> Spec {
-    Spec { name, cc, flags }
-}
-
-const SPECS: [Spec; 55] = [
-    spec("drive", 13, 0),
-    spec("bass", 14, 0),
-    spec("mid", 15, 0),
-    spec("treble", 16, 0),
-    spec("presence", 21, 0),
-    spec("volume", 17, 0),
-    spec("stomp-p2", 79, 0),
-    spec("stomp-p3", 80, 0),
-    spec("stomp-p4", 81, 0),
-    spec("stomp-p5", 82, 0),
-    spec("stomp-p6", 83, 0),
-    spec("mod-p2", 52, 0),
-    spec("mod-p3", 53, 0),
-    spec("mod-p4", 54, 0),
-    spec("mod-p5", 55, 0),
-    spec("mod-mix", 56, 0),
-    spec("delay-p2", 33, 0),
-    spec("delay-p3", 35, 0),
-    spec("delay-p4", 85, 0),
-    spec("delay-p5", 86, 0),
-    spec("delay-mix", 34, 0),
-    spec("comp-threshold", 9, 0),
-    spec("comp-gain", 5, 0),
-    spec("gate-decay", 24, 0),
-    spec("reverb-decay", 38, 0),
-    spec("reverb-predelay", 40, 0),
-    spec("reverb-tone", 39, 0),
-    spec("reverb-mix", 18, 0),
-    spec("eq-freq1", 20, 0),
-    spec("eq-gain1", 114, 0),
-    spec("eq-freq2", 42, 0),
-    spec("eq-gain2", 116, 0),
-    spec("eq-freq3", 60, 0),
-    spec("eq-gain3", 117, 0),
-    spec("eq-freq4", 77, 0),
-    spec("eq-gain4", 119, 0),
-    spec("room", 76, 0),
-    spec("bypass-volume", 105, 0),
-    spec("vol-pedal", 7, 0),
-    spec("vol-pedal-min", 46, 0),
-    spec("wah-position", 4, 0),
-    spec("amp", 111, INVERTED),
-    spec("stomp", 25, SWITCH),
-    spec("comp", 26, SWITCH),
-    spec("gate", 22, SWITCH),
-    spec("mod", 50, SWITCH),
-    spec("delay", 28, SWITCH),
-    spec("reverb", 36, SWITCH),
-    spec("wah", 43, SWITCH),
-    spec("eq", 63, SWITCH),
-    spec("amp-switch-mode", 84, SWITCH),
-    spec("mod-prepost", 57, SWITCH | ROUTING),
-    spec("delay-prepost", 87, SWITCH | ROUTING),
-    spec("reverb-prepost", 41, SWITCH | ROUTING),
-    spec("vol-pedal-prepost", 47, SWITCH | ROUTING),
-];
-
 /// One PODxt Live knob, switch or routing control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Control(u8);
+pub struct Control(podxt::Control);
 
 impl Control {
-    pub const MID: Self = Self(2);
-    pub const TREBLE: Self = Self(3);
-    pub const EQ_GAIN1: Self = Self(29);
-    pub const AMP: Self = Self(41);
-    pub const STOMP: Self = Self(42);
-    pub const MOD_ENABLE: Self = Self(45);
-    pub const DELAY_ENABLE: Self = Self(46);
-    pub const REVERB_ENABLE: Self = Self(47);
-    pub const MOD_PREPOST: Self = Self(51);
-
-    fn spec(self) -> &'static Spec {
-        &SPECS[usize::from(self.0)]
-    }
+    pub const MID: Self = Self(podxt::Control::Mid);
+    pub const TREBLE: Self = Self(podxt::Control::Treble);
+    pub const EQ_GAIN1: Self = Self(podxt::Control::EqGain1);
+    pub const AMP: Self = Self(podxt::Control::AmpEnable);
+    pub const STOMP: Self = Self(podxt::Control::StompEnable);
+    pub const MOD_ENABLE: Self = Self(podxt::Control::ModEnable);
+    pub const DELAY_ENABLE: Self = Self(podxt::Control::DelayEnable);
+    pub const REVERB_ENABLE: Self = Self(podxt::Control::ReverbEnable);
+    pub const MOD_PREPOST: Self = Self(podxt::Control::ModPrePost);
 
     pub fn name(self) -> &'static str {
-        self.spec().name
+        self.0.name()
     }
 
     pub fn cc(self) -> u8 {
-        self.spec().cc
+        self.0.cc()
     }
 
     pub fn is_switch(self) -> bool {
-        self.spec().flags & (SWITCH | INVERTED) != 0
+        self.0.is_switch()
     }
 
     pub fn is_routing(self) -> bool {
-        self.spec().flags & ROUTING != 0
+        self.0.is_routing()
     }
 
     pub fn is_on(self, stored: u8) -> bool {
-        if self.spec().flags & INVERTED != 0 {
-            stored <= 63
-        } else {
-            stored > 63
-        }
+        self.0.is_on(stored)
     }
 
     pub fn switch_value(self, on: bool) -> u8 {
-        let inverted = self.spec().flags & INVERTED != 0;
-        if on == inverted { 0 } else { 127 }
+        self.0.switch_value(on)
     }
 }
 
@@ -157,157 +77,32 @@ pub enum Target {
     Offset(i8),
 }
 
-/// Extra PODxt Live values: models, timing, mic and the selectors around them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Setting {
-    AmpModel,
-    CabModel,
-    StompModel,
-    ModModel,
-    DelayModel,
-    ReverbModel,
-    WahModel,
-    GateThreshold,
-    Mic,
-    ModNote,
-    DelayNote,
-    TweakParam,
-    PedalAssign,
-    ModSpeed,
-    DelayTime,
-    Tempo,
-}
-
-impl Setting {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::AmpModel => "amp-model",
-            Self::CabModel => "cab-model",
-            Self::StompModel => "stomp-model",
-            Self::ModModel => "mod-model",
-            Self::DelayModel => "delay-model",
-            Self::ReverbModel => "reverb-model",
-            Self::WahModel => "wah-model",
-            Self::GateThreshold => "gate-threshold",
-            Self::Mic => "mic",
-            Self::ModNote => "mod-note",
-            Self::DelayNote => "delay-note",
-            Self::TweakParam => "tweak-param",
-            Self::PedalAssign => "pedal-assign",
-            Self::ModSpeed => "mod-speed",
-            Self::DelayTime => "delay-time",
-            Self::Tempo => "tempo",
-        }
+fn check_model(
+    setting: Setting,
+    index: u16,
+    packs: podxt::Packs,
+    role: &str,
+) -> Result<(), String> {
+    let Some(list) = setting.model_list() else {
+        return Ok(());
+    };
+    let id = *list.get(usize::from(index)).ok_or_else(|| {
+        format!(
+            "{}: {role} model index {index} is outside the list. Nothing was changed.",
+            setting.name()
+        )
+    })?;
+    if let Some(bit) = required_pack(id).filter(|bit| packs.0 & bit == 0) {
+        let pack = podxt::Packs::ALL
+            .iter()
+            .find(|(known, _)| *known == bit)
+            .map_or("an unknown pack", |(_, name)| *name);
+        return Err(format!(
+            "{}: the {role} model needs {pack}, which is not installed. Nothing was changed.",
+            setting.name()
+        ));
     }
-
-    pub fn model_list(self) -> Option<&'static [u32]> {
-        Some(match self {
-            Self::AmpModel => &models::AMP_MODELS,
-            Self::CabModel => &models::CAB_MODELS,
-            Self::StompModel => &models::STOMP_MODELS,
-            Self::ModModel => &models::MOD_MODELS,
-            Self::DelayModel => &models::DELAY_MODELS,
-            Self::ReverbModel => &models::REVERB_MODELS,
-            Self::WahModel => &models::WAH_MODELS,
-            _ => return None,
-        })
-    }
-
-    fn cc(self) -> u8 {
-        match self {
-            Self::AmpModel => 12,
-            Self::CabModel => 71,
-            Self::StompModel => 75,
-            Self::ModModel => 58,
-            Self::DelayModel => 88,
-            Self::ReverbModel => 37,
-            Self::WahModel => 91,
-            Self::GateThreshold => 23,
-            Self::Mic => 70,
-            Self::ModNote => 51,
-            Self::DelayNote => 31,
-            Self::TweakParam => 108,
-            Self::PedalAssign => 65,
-            Self::ModSpeed => 29,
-            Self::DelayTime => 30,
-            Self::Tempo => 89,
-        }
-    }
-
-    fn low_cc(self) -> Option<u8> {
-        match self {
-            Self::ModSpeed => Some(61),
-            Self::DelayTime => Some(62),
-            Self::Tempo => Some(90),
-            _ => None,
-        }
-    }
-
-    pub fn parse(self, text: &str) -> Result<u16, String> {
-        let number = text.parse::<u16>().ok();
-        let value = match self {
-            Self::Tempo => parse_tempo(text),
-            Self::PedalAssign => number.and_then(|v| [0, 64, 127].get(usize::from(v)).copied()),
-            Self::GateThreshold => text
-                .parse::<i16>()
-                .ok()
-                .filter(|db| (-96..=0).contains(db))
-                .map(|db| (-db) as u16),
-            _ => number.filter(|v| self.valid_target(*v)),
-        };
-        value.ok_or_else(|| format!("{}={text} is not a value this check can send", self.name()))
-    }
-
-    pub fn valid_target(self, value: u16) -> bool {
-        match self {
-            Self::GateThreshold => value <= 96,
-            Self::Mic => value < 4,
-            Self::ModNote | Self::DelayNote | Self::TweakParam => value <= 13,
-            Self::PedalAssign => matches!(value, 0 | 64 | 127),
-            Self::ModSpeed | Self::DelayTime => value <= 16383,
-            Self::Tempo => (300..=2400).contains(&value),
-            _ => self
-                .model_list()
-                .is_some_and(|list| usize::from(value) < list.len()),
-        }
-    }
-
-    fn check_model(self, index: u16, packs: podxt::Packs, role: &str) -> Result<(), String> {
-        let Some(list) = self.model_list() else {
-            return Ok(());
-        };
-        let id = *list.get(usize::from(index)).ok_or_else(|| {
-            format!(
-                "{}: {role} model index {index} is outside the list. Nothing was changed.",
-                self.name()
-            )
-        })?;
-        if let Some(bit) = required_pack(id).filter(|bit| packs.0 & bit == 0) {
-            let pack = podxt::Packs::ALL
-                .iter()
-                .find(|(known, _)| *known == bit)
-                .map_or("an unknown pack", |(_, name)| *name);
-            return Err(format!(
-                "{}: the {role} model needs {pack}, which is not installed. Nothing was changed.",
-                self.name()
-            ));
-        }
-        Ok(())
-    }
-
-    fn describe(self, value: u16) -> String {
-        match self {
-            Self::Mic => format!("mic {value}"),
-            Self::Tempo => format!("{}.{} BPM", value / 10, value % 10),
-            _ => match self
-                .model_list()
-                .and_then(|list| list.get(usize::from(value)))
-            {
-                Some(&id) => models::name(id).unwrap_or("unknown model").to_owned(),
-                None => value.to_string(),
-            },
-        }
-    }
+    Ok(())
 }
 
 fn required_pack(id: u32) -> Option<u8> {
@@ -317,23 +112,6 @@ fn required_pack(id: u32) -> Option<u8> {
         .map(|(_, bit)| *bit)
 }
 
-fn parse_tempo(text: &str) -> Option<u16> {
-    let (whole, tenths) = match text.split_once('.') {
-        Some((whole, fraction))
-            if fraction.len() == 1 && fraction.as_bytes()[0].is_ascii_digit() =>
-        {
-            (whole, u16::from(fraction.as_bytes()[0] - b'0'))
-        }
-        Some(_) => return None,
-        None => (text, 0),
-    };
-    let whole = whole
-        .parse::<u16>()
-        .ok()
-        .filter(|n| (30..=240).contains(n))?;
-    Some(whole * 10 + tenths)
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LiveControl {
     Basic(Control),
@@ -341,33 +119,27 @@ pub enum LiveControl {
 }
 
 impl LiveControl {
-    pub fn name(self) -> &'static str {
+    fn family(self) -> podxt::LiveControl {
         match self {
-            Self::Basic(control) => control.name(),
-            Self::Additional(setting) => setting.name(),
+            Self::Basic(control) => podxt::LiveControl::Basic(control.0),
+            Self::Additional(setting) => podxt::LiveControl::Additional(setting),
         }
+    }
+
+    pub fn name(self) -> &'static str {
+        self.family().name()
     }
 
     pub fn cc(self) -> u8 {
-        match self {
-            Self::Basic(control) => control.cc(),
-            Self::Additional(setting) => setting.cc(),
-        }
+        self.family().cc()
     }
 
     pub fn low_cc(self) -> Option<u8> {
-        match self {
-            Self::Basic(_) => None,
-            Self::Additional(setting) => setting.low_cc(),
-        }
+        self.family().low_cc()
     }
 
     pub fn read(self, tone: &podxt::EditBuffer) -> u16 {
-        let high = u16::from(tone.cc(self.cc()));
-        match self.low_cc() {
-            Some(low) => (high << 7) | u16::from(tone.cc(low)),
-            None => high,
-        }
+        self.family().read(tone)
     }
 
     pub fn describe(self, value: u16) -> String {
@@ -385,7 +157,15 @@ impl LiveControl {
             }
             .into(),
             Self::Basic(_) => value.to_string(),
-            Self::Additional(setting) => setting.describe(value),
+            Self::Additional(Setting::Mic) => format!("mic {value}"),
+            Self::Additional(Setting::Tempo) => self.family().describe(value),
+            Self::Additional(setting) => match setting
+                .model_list()
+                .and_then(|list| list.get(usize::from(value)))
+            {
+                Some(&id) => models::name(id).unwrap_or("unknown model").to_owned(),
+                None => value.to_string(),
+            },
         }
     }
 
@@ -401,17 +181,8 @@ impl LiveControl {
         }
     }
 
-    fn messages(self, value: u16) -> Vec<(u8, u8)> {
-        let high = if self.low_cc().is_some() {
-            (value >> 7) as u8
-        } else {
-            value as u8
-        };
-        let mut out = vec![(self.cc(), high)];
-        if let Some(low) = self.low_cc() {
-            out.push((low, (value & 0x7f) as u8));
-        }
-        out
+    fn messages(self, value: u16) -> impl Iterator<Item = (u8, u8, PodxtRequest)> {
+        self.family().messages(value)
     }
 
     fn order(self, value: u16) -> u8 {
@@ -425,20 +196,23 @@ impl LiveControl {
         }
     }
 
+    // Device Check repairs only the companions covered by its test procedure.
     fn undo_companions(self) -> &'static [LiveControl] {
-        const fn basic(index: u8) -> LiveControl {
-            LiveControl::Basic(Control(index))
+        use podxt::Control as C;
+
+        const fn basic(control: C) -> LiveControl {
+            LiveControl::Basic(Control(control))
         }
         const AMP: [LiveControl; 7] = [
-            basic(0),
-            basic(1),
-            basic(2),
-            basic(3),
-            basic(4),
-            basic(5),
-            basic(41),
+            basic(C::Drive),
+            basic(C::Bass),
+            basic(C::Mid),
+            basic(C::Treble),
+            basic(C::Presence),
+            basic(C::ChannelVolume),
+            basic(C::AmpEnable),
         ];
-        const CAB: [LiveControl; 2] = [LiveControl::Additional(Setting::Mic), basic(36)];
+        const CAB: [LiveControl; 2] = [LiveControl::Additional(Setting::Mic), basic(C::Room)];
         const MOD_NOTE: [LiveControl; 1] = [LiveControl::Additional(Setting::ModNote)];
         const DELAY_NOTE: [LiveControl; 1] = [LiveControl::Additional(Setting::DelayNote)];
         match self {
@@ -530,14 +304,14 @@ pub fn device_check_targets() -> Vec<LiveTarget> {
 
 #[derive(Clone, Copy, Debug)]
 enum ToneRequest {
-    Controller { cc: u8, value: u8 },
+    Controller(PodxtRequest),
     Program { index: u8 },
 }
 
 impl Request for ToneRequest {
     fn bytes(self) -> Vec<u8> {
         match self {
-            Self::Controller { cc, value } => vec![0xb0, cc, value],
+            Self::Controller(request) => request.bytes(),
             Self::Program { index } => vec![0xc0, index],
         }
     }
@@ -547,8 +321,7 @@ impl Request for ToneRequest {
     }
 
     fn operation(self) -> Operation {
-        // The family crate has one write operation. The app gates decide
-        // which of these messages a session may send.
+        // Keep Device Check's write classification for every request here.
         let _ = self;
         Operation::PodxtEditBufferWrite
     }
@@ -866,7 +639,8 @@ fn prepare_changes<L: Link>(
     if let [change] = changes.as_slice()
         && matches!(
             change.control,
-            LiveControl::Additional(Setting::Mic) | LiveControl::Basic(Control(36))
+            LiveControl::Additional(Setting::Mic)
+                | LiveControl::Basic(Control(podxt::Control::Room))
         )
         && change.original == change.target
     {
@@ -891,8 +665,8 @@ fn check_packs<L: Link>(session: &mut Session<L>, changes: &[Change]) -> Result<
     let packs = query_packs(session)?;
     for change in changes {
         if let LiveControl::Additional(setting) = change.control {
-            setting.check_model(change.target, packs, "requested")?;
-            setting.check_model(change.original, packs, "original")?;
+            check_model(setting, change.target, packs, "requested")?;
+            check_model(setting, change.original, packs, "original")?;
         }
     }
     Ok(())
@@ -909,8 +683,8 @@ fn send_changes<L: Link>(
     let mut send_error = None;
     'changes: for change in &changes {
         attempted += 1;
-        for (cc, value) in change.control.messages(change.target) {
-            if let Err(error) = session.send(ToneRequest::Controller { cc, value }) {
+        for (cc, value, request) in change.control.messages(change.target) {
+            if let Err(error) = session.send(ToneRequest::Controller(request)) {
                 send_error = Some(error);
                 break 'changes;
             }
@@ -989,8 +763,8 @@ fn send_originals<L: Link>(
 ) -> Vec<(u8, u8)> {
     let mut sent = Vec::new();
     for control in controls {
-        for (cc, value) in control.messages(control.read(before)) {
-            if session.send(ToneRequest::Controller { cc, value }).is_ok() {
+        for (cc, value, request) in control.messages(control.read(before)) {
+            if session.send(ToneRequest::Controller(request)).is_ok() {
                 sent.push((cc, value));
             }
             session.link.pause(CC_GAP);
@@ -1591,6 +1365,32 @@ mod tests {
             LiveControl::Basic(Control::MOD_PREPOST).describe(127),
             "post"
         );
+    }
+
+    #[test]
+    fn tempo_above_240_bpm_is_rejected_before_writing() {
+        let mut log = Quiet;
+        let mut session = Session::new(Fake::new(vec![]), &OpenPolicy, &mut log);
+        let error = Setting::Tempo
+            .parse("240.1")
+            .and_then(|value| {
+                live_settings_test(
+                    &mut session,
+                    &[LiveTarget::Additional(Setting::Tempo, value)],
+                )
+            })
+            .unwrap_err();
+        assert!(error.contains("30 to 240 BPM"), "{error}");
+        assert!(session.link.writes.is_empty());
+        assert_eq!(Setting::Tempo.parse("240.0"), Ok(2400));
+
+        let error = live_settings_test(
+            &mut session,
+            &[LiveTarget::Additional(Setting::Tempo, 2401)],
+        )
+        .unwrap_err();
+        assert!(error.contains("tempo: 2401"), "{error}");
+        assert!(session.link.writes.is_empty());
     }
 
     #[test]
