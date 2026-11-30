@@ -16,7 +16,7 @@ const EDIT_INTERVAL: Duration = Duration::from_millis(150);
 const UNDO_PENDING: &str = "Undo pending while the live control change finishes";
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 use variax_workbench::podxt_live_actions::WholeToneWrite;
-use variax_workbench::podxt_live_actions::whole_tone_admission;
+use variax_workbench::podxt_live_actions::{session_draft_admission, whole_tone_admission};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::editor::podxt_panel) enum PlayingDraftStatus {
@@ -37,7 +37,6 @@ pub(super) struct LiveEditor {
     pending: Pending,
     queued_undo: Option<QueuedUndo>,
     whole_tone_backup: Option<Arc<VerifiedToneBackup>>,
-    replay_backups: HashMap<u16, Arc<VerifiedToneBackup>>,
     attachment_session: Arc<()>,
     stage_only: bool,
     needs_get: bool,
@@ -70,7 +69,6 @@ impl Default for LiveEditor {
             pending: Pending::default(),
             queued_undo: None,
             whole_tone_backup: None,
-            replay_backups: HashMap::new(),
             attachment_session: Arc::new(()),
             stage_only: true,
             needs_get: false,
@@ -152,14 +150,14 @@ enum Action {
 impl Action {
     fn native_approval(self) -> bool {
         match self {
-            Self::ReplayDraft(_) => whole_tone_admission(true).is_ok(),
+            Self::ReplayDraft(_) => session_draft_admission().is_ok(),
             Self::ResendWholeTone => whole_tone_admission(false).is_ok(),
             _ => true,
         }
     }
 
-    fn is_whole_tone_send(self) -> bool {
-        matches!(self, Self::ResendWholeTone | Self::ReplayDraft(_))
+    fn is_selection(self) -> bool {
+        matches!(self, Self::Recall(_) | Self::ReplayDraft(_))
     }
 
     fn is_read(self) -> bool {
@@ -231,8 +229,13 @@ impl GatePolicy for EditPolicy {
         if ReadBufferPolicy.allows(operation) {
             return true;
         }
-        if self.0.is_whole_tone_send() {
+        if matches!(self.0, Action::ResendWholeTone) {
             WholeToneWrite.allows(operation)
+        } else if matches!(self.0, Action::ReplayDraft(_)) {
+            matches!(
+                operation,
+                Operation::PodxtEditBufferWrite | Operation::PodxtKeepEditBufferChanges
+            ) && hardware_gates::PodxtEditorWrite.allows(operation)
         } else {
             !self.0.is_read() && hardware_gates::PodxtEditorWrite.allows(operation)
         }
@@ -244,9 +247,13 @@ pub(super) use hardware_gates::PodxtEditorRead as ReadBufferPolicy;
 
 struct DraftReplay {
     attachment_session: Arc<()>,
-    expected: EditorBuffer,
     payload: TonePayload,
-    backup: Arc<VerifiedToneBackup>,
+    saved: Option<EditBuffer>,
+    #[cfg_attr(
+        not(any(test, target_os = "linux", target_os = "macos")),
+        allow(dead_code)
+    )]
+    packs: Packs,
 }
 
 struct Selection {
@@ -347,21 +354,16 @@ fn edit_on_session<'a>(
                     });
                 }
                 Action::ReplayDraft(slot) => {
-                    let replay = job
-                        .replay
-                        .as_ref()
-                        .expect("draft replay has verified selection");
-                    if replay.expected.channel != slot || replay.backup.slot() != slot {
-                        return Err("The draft replay target changed.".into());
+                    let replay = job.replay.as_ref().expect("draft selection has a snapshot");
+                    if stopped() {
+                        return Err("PODxt draft selection cancelled.".into());
                     }
-                    return podxt::send_whole_tone(
-                        session,
-                        &replay.expected,
-                        WholeToneSource::Payload(&replay.payload),
-                        &replay.backup,
-                        stopped,
-                    )
-                    .map(EditOutcome::Buffer);
+                    podxt::send_editor_patch(session, &replay.payload)?;
+                    return Ok(EditOutcome::Buffer(EditorBuffer {
+                        channel: slot,
+                        tone: replay.payload.edit_dump(),
+                        packs: replay.packs,
+                    }));
                 }
                 Action::ResendWholeTone => {
                     return podxt::send_whole_tone(
@@ -391,7 +393,7 @@ fn edit_on_session<'a>(
     match job.action {
         Action::Get => run(),
         Action::Recall(_) => hardware_gates::run_podxt_recall(run),
-        action if action.is_whole_tone_send() => WholeToneWrite::run(run),
+        Action::ResendWholeTone => WholeToneWrite::run(run),
         _ => hardware_gates::PodxtEditorWrite::run(run),
     }
 }
@@ -403,10 +405,12 @@ fn ordered_edit(
     job: &Arc<Job>,
     stop: &Arc<AtomicBool>,
 ) -> Option<Result<EditOutcome, String>> {
-    // The shared transport accepts reads and recall. Editor mutations and
-    // draft replay retain their existing owned path.
+    // Channel selection uses the held editor route. Only a sent PC has an echo.
     if !LiveEditor::admitted_on(true, job.action.native_approval(), job.action)
-        || !matches!(job.action, Action::Get | Action::Recall(_))
+        || !matches!(
+            job.action,
+            Action::Get | Action::Recall(_) | Action::ReplayDraft(_)
+        )
         || device.family_id != "podxt"
     {
         return None;
@@ -416,7 +420,8 @@ fn ordered_edit(
     let recall_log = job.recall_log.clone();
     let policy = EditPolicy(job.action);
     let log = job.operation().cloned();
-    let retain_read = device.attachment.usb_registry_id().is_some() && job.action.is_read();
+    let retain = matches!(job.action, Action::ReplayDraft(_))
+        || device.attachment.usb_registry_id().is_some() && job.action.is_read();
     let job = Arc::clone(job);
     let stop = Arc::clone(stop);
     let run = move |session: &mut MidiSession<'_, &mut dyn Link>| {
@@ -449,7 +454,7 @@ fn ordered_edit(
             log.sync(source, Reason::Sent, Evidence::RetainedRoute);
         }
         result
-    } else if retain_read {
+    } else if retain {
         ingress.ordered.submit_retained(
             &device.attachment,
             policy,
@@ -629,7 +634,6 @@ impl LiveEditor {
         self.session = None;
         self.selected_tone_read = None;
         self.drafts.end_attachment();
-        self.replay_backups.clear();
         self.attachment_session = Arc::new(());
         self.whole_tone_backup = None;
         self.pending.clear(Disposition::Cancelled);
@@ -711,6 +715,7 @@ impl LiveEditor {
             .map(|draft| &draft.payload)
     }
 
+    #[cfg(test)]
     pub(super) fn draft_is_imported(&self, slot: Location) -> bool {
         self.drafts
             .attached
@@ -724,6 +729,23 @@ impl LiveEditor {
 
     pub(super) fn draft_counts(&self) -> (usize, usize) {
         self.drafts.counts()
+    }
+
+    pub(super) fn draft_items(&self, previous: bool) -> Vec<(Location, String)> {
+        let mut items = Vec::new();
+        let attachments = if previous {
+            self.drafts.previous_attachments.as_slice()
+        } else {
+            std::slice::from_ref(&self.drafts.attached)
+        };
+        for drafts in attachments {
+            for slot in Location::all(&[BankKind::Tones]) {
+                if let Some(draft) = drafts.get(&slot.address()) {
+                    items.push((slot, draft.payload.name()));
+                }
+            }
+        }
+        items
     }
 
     pub(super) fn apply_patch_models(&mut self, payload: TonePayload) {
@@ -745,6 +767,15 @@ impl LiveEditor {
             && self.draft(stored.location) == Some(&saved)
         {
             self.drafts.attached.remove(&stored.location.address());
+        }
+    }
+
+    pub(super) fn accept_stored(&mut self, stored: &podxt::StoredTone) {
+        self.drafts.attached.remove(&stored.location.address());
+        if let Some(active) = &mut self.session
+            && active.current.channel == stored.location
+        {
+            active.original.tone = stored.tone.clone();
         }
     }
 
@@ -833,37 +864,35 @@ impl LiveEditor {
     pub(super) fn accept_follow_edit(&mut self, buffer: EditorBuffer, affects_sync: bool) {
         if affects_sync
             && let Some(active) = &self.session
-            && active.current.channel == buffer.channel
+            && let Some(payload) = buffer.changed_draft_from(&active.current)
         {
-            self.drafts
-                .record_edit(&active.original, &active.current, &buffer);
+            self.drafts.mark_unsynchronized(buffer.channel, payload);
         }
         self.accept_follow(buffer);
     }
 
-    pub(super) fn reconcile_physical_save(&mut self, stored: &podxt::StoredTone) {
-        self.drafts.attached.remove(&stored.location.address());
-    }
-
-    pub(super) fn accept_saved_follow(&mut self, buffer: EditorBuffer) {
-        self.accept_follow(buffer.clone());
-        if let Some(active) = &mut self.session {
-            active.original = buffer;
-        }
-    }
-
-    pub(super) fn accept_program_follow(
+    pub(super) fn select_physical_draft(
         &mut self,
-        buffer: EditorBuffer,
-        target: Option<Location>,
+        target: Location,
         device: &detection::DeviceKey,
         ctx: &egui::Context,
-        log: Option<&CommandLog>,
-    ) {
-        self.accept_follow(buffer);
-        if let Some(target) = target {
-            self.replay_selected(target, device, ctx, log.map(|log| &log.operation));
-        }
+        saved: Option<EditBuffer>,
+        packs: Packs,
+        follow_log: Option<&CommandLog>,
+    ) -> bool {
+        let log = CommandLog {
+            operation: follow_log.map_or_else(|| self.log_operation(), |log| log.operation.clone()),
+            action: PodxtAction::ReplaySessionDraft,
+            input: None,
+        };
+        self.select_draft(
+            target,
+            device,
+            ctx,
+            saved,
+            packs,
+            Some(EditLog::Command(log)),
+        )
     }
 
     pub(super) fn accept_follow(&mut self, buffer: EditorBuffer) {
@@ -912,7 +941,8 @@ impl LiveEditor {
     fn admitted_on(available: bool, approved: bool, action: Action) -> bool {
         available
             && approved
-            && (!action.is_whole_tone_send() || !hardware_gates::is_locked(Gate::FullBackupRead))
+            && (action != Action::ResendWholeTone
+                || !hardware_gates::is_locked(Gate::FullBackupRead))
             && !hardware_gates::is_locked(Gate::OsDiscovery)
             && !hardware_gates::is_locked(Gate::CurrentSettingsRead)
             && match action {
@@ -988,14 +1018,14 @@ impl LiveEditor {
             || self.fake_recall
                 && matches!(action, Action::Recall(_))
                 && Self::admitted_on(true, action.native_approval(), action);
-        let select_channel = matches!(action, Action::Recall(_));
+        let select_channel = action.is_selection();
         if self.worker.is_some()
             || self.reply_pending.load(Ordering::Acquire)
             || !admitted
             || action == Action::ResendWholeTone && self.whole_tone_backup.is_none()
             || !action.is_read() && !select_channel && !self.recall_ready()
             || action == Action::Undo && !self.can_undo()
-            || matches!(action, Action::Recall(_)) && (self.stage_only || self.has_pending())
+            || select_channel && (self.stage_only || self.has_pending())
         {
             self.recall_blocked(recall_log.as_ref());
             if let Some(log) = &command_log {
@@ -1013,13 +1043,13 @@ impl LiveEditor {
         };
         let targets = match action {
             Action::Send | Action::Controls => std::mem::take(&mut self.pending.targets),
-            Action::Recall(_) => Vec::new(),
-            Action::Get | Action::Undo | Action::ResendWholeTone | Action::ReplayDraft(_) => {
+            Action::Recall(_) | Action::ReplayDraft(_) => Vec::new(),
+            Action::Get | Action::Undo | Action::ResendWholeTone => {
                 self.pending.clear(Disposition::Cancelled);
                 Vec::new()
             }
         };
-        if matches!(action, Action::Get | Action::Recall(_)) {
+        if action == Action::Get || select_channel {
             self.whole_tone_backup = None;
         }
         let job = Arc::new(Job {
@@ -1084,7 +1114,7 @@ impl LiveEditor {
                         return result;
                     }
                     #[cfg(not(test))]
-                    if matches!(job.action, Action::Recall(_)) {
+                    if job.action.is_selection() {
                         return Err(super::RECONNECTING.into());
                     }
                     run()
@@ -1156,7 +1186,7 @@ impl LiveEditor {
                     Action::Undo => Some("Original snapshot verified byte for byte.".into()),
                     Action::Send => Some("Edit buffer sent and read back.".into()),
                     Action::ResendWholeTone => Some("Whole tone sent and read back.".into()),
-                    Action::ReplayDraft(_) => Some("Session draft restored and read back.".into()),
+                    Action::ReplayDraft(_) => Some("Session draft sent.".into()),
                 }
                 .map(Ok);
                 // Keep any queued Undo cancellation visible after Controls completes.
@@ -1166,7 +1196,7 @@ impl LiveEditor {
                 Some(&active.current)
             }
             Err(error) => {
-                if !matches!(action, Action::Recall(_)) {
+                if !action.is_selection() {
                     self.pending.clear(Disposition::Cancelled);
                 }
                 self.needs_get = true;
@@ -1243,95 +1273,39 @@ impl LiveEditor {
         }
     }
 
-    fn replay_selected(
+    fn select_draft(
         &mut self,
         target: Location,
         device: &detection::DeviceKey,
         ctx: &egui::Context,
-        operation: Option<&SessionOperation>,
-    ) {
+        saved: Option<EditBuffer>,
+        packs: Packs,
+        log: Option<EditLog>,
+    ) -> bool {
+        let Some(payload) = self.draft(target).cloned() else {
+            return false;
+        };
         let action = Action::ReplayDraft(target);
-        if self.stage_only
-            || self.has_pending()
-            || !self.admits(action)
-            || self.reply_pending.load(Ordering::Acquire)
-            || !self.recall_ready()
-        {
-            return;
+        if !self.admits(action) {
+            match log {
+                Some(EditLog::Recall(log)) => self.recall_blocked(Some(&log)),
+                Some(EditLog::Command(log)) => log.record(Disposition::Blocked),
+                None => {}
+            }
+            self.message = Some(Err(session_draft_admission()
+                .err()
+                .unwrap_or("PODxt session draft send is unavailable.")
+                .into()));
+            return false;
         }
-        let Some(active) = self
-            .session
-            .as_ref()
-            .filter(|active| active.current.channel == target)
-        else {
-            return;
-        };
-        let Some(payload) = self.draft(target) else {
-            return;
-        };
-        if TonePayload::from_dump(&active.current.tone).as_ref() == Ok(payload) {
-            return;
-        }
-        let log = CommandLog {
-            operation: operation.cloned().unwrap_or_else(|| self.log_operation()),
-            action: PodxtAction::ReplaySessionDraft,
-            input: None,
-        };
-        let Some(backup) = self.replay_backups.get(&target.address()) else {
-            log.record(Disposition::Blocked);
-            self.message = Some(Err(format!(
-                "Draft retained. Verify a backup for {} before replay.",
-                target.label()
-            )));
-            return;
-        };
         let replay = Arc::new(DraftReplay {
             attachment_session: Arc::clone(&self.attachment_session),
-            expected: active.current.clone(),
-            payload: payload.clone(),
-            backup: Arc::clone(backup),
+            payload,
+            saved,
+            packs,
         });
-        self.start_job(
-            action,
-            device,
-            ctx,
-            None,
-            Some(replay),
-            Some(EditLog::Command(log)),
-        );
-    }
-
-    fn verify_replay_result(
-        &self,
-        replay: &DraftReplay,
-        stopped: bool,
-        result: Result<EditOutcome, String>,
-    ) -> Result<EditorBuffer, String> {
-        let buffer = match result {
-            Ok(EditOutcome::Buffer(buffer)) => buffer,
-            Ok(EditOutcome::Selection { .. }) => {
-                return Err("Draft retained. Unexpected replay result.".into());
-            }
-            Err(error) => return Err(format!("Draft retained. {error}")),
-        };
-        let target = replay.backup.slot();
-        if stopped
-            || self.stage_only
-            || self.needs_get
-            || !Arc::ptr_eq(&self.attachment_session, &replay.attachment_session)
-            || self.reply_pending.load(Ordering::Acquire)
-            || !self.session.as_ref().is_some_and(|active| {
-                active.current.channel == target
-                    && active.current.tone == replay.expected.tone
-                    && active.current.packs == replay.expected.packs
-            })
-            || self.draft(target) != Some(&replay.payload)
-            || buffer.channel != target
-            || TonePayload::from_dump(&buffer.tone).as_ref() != Ok(&replay.payload)
-        {
-            return Err("Draft retained. The replay result could not be verified for the current selection.".into());
-        }
-        Ok(buffer)
+        self.start_job(action, device, ctx, None, Some(replay), log);
+        self.worker.is_some()
     }
 
     fn dispatch_wait(&self, now: Instant) -> Duration {
@@ -1391,23 +1365,46 @@ impl LiveEditor {
                     self.message = Some(result.map(|_| String::new()));
                     return None;
                 }
-                let selection = match (&worker.action, &result) {
-                    (Action::Recall(target), Ok(EditOutcome::Selection { .. })) if !stopped => {
-                        Some(*target)
-                    }
-                    _ => None,
-                };
                 if let Some(replay) = &worker.replay {
-                    let result = self.verify_replay_result(replay, stopped, result);
+                    let Action::ReplayDraft(target) = worker.action else {
+                        unreachable!("draft selection action");
+                    };
+                    let result = match result {
+                        Ok(EditOutcome::Buffer(buffer))
+                            if !stopped
+                                && Arc::ptr_eq(
+                                    &self.attachment_session,
+                                    &replay.attachment_session,
+                                )
+                                && buffer.channel == target
+                                && self.draft(target) == Some(&replay.payload) =>
+                        {
+                            Ok(buffer)
+                        }
+                        Ok(_) => Err("PODxt draft selection was superseded.".into()),
+                        Err(error) => Err(error),
+                    };
+                    let applied = result.is_ok();
+                    let source = self.session.as_ref().map(|active| active.current.channel);
                     if let Some(log) = &worker.command_log {
                         if stopped {
                             log.finish(Disposition::Cancelled);
                         } else {
-                            log.result(result.is_ok());
+                            log.result(applied);
                         }
                     }
+                    if let Some(log) = &worker.recall_log {
+                        log.draft_finished(source, applied, stopped);
+                    }
                     self.completed(worker.action, result)?;
-                    return self.session.as_ref().map(|active| &active.current);
+                    let active = self.session.as_mut().expect("completed draft selection");
+                    if let Some(saved) = &replay.saved {
+                        active.original = EditorBuffer {
+                            tone: saved.clone(),
+                            ..active.current.clone()
+                        };
+                    }
+                    return Some(&active.current);
                 }
                 if let Some(batch) = &worker.control_log {
                     match &result {
@@ -1432,22 +1429,10 @@ impl LiveEditor {
                         }
                     }
                 }
-                let recall_log = worker.recall_log.clone();
                 let verified = self
                     .complete_job(worker.action, stopped, result, worker.recall_log.take())
                     .is_some();
                 self.finish_queued_undo(device, read_idle, ctx, stopped, verified);
-                if verified
-                    && read_idle
-                    && let Some(target) = selection
-                {
-                    let operation = worker
-                        .command_log
-                        .as_ref()
-                        .map(|log| &log.operation)
-                        .or_else(|| recall_log.as_ref().map(RecallLog::operation));
-                    self.replay_selected(target, device, ctx, operation);
-                }
                 return if verified {
                     self.session.as_ref().map(|active| &active.current)
                 } else {
@@ -1645,7 +1630,21 @@ impl LiveEditor {
         local_tone: Option<EditBuffer>,
         packs: Packs,
     ) {
-        if self.pending.targets.is_empty() {
+        if !self.pending.targets.is_empty() {
+            self.recall_blocked(log.as_ref());
+            self.message = Some(Err(
+                "Send or clear staged edits before selecting another channel.".into(),
+            ));
+        } else if self.draft(slot).is_some() {
+            self.select_draft(
+                slot,
+                device,
+                ctx,
+                local_tone,
+                packs,
+                log.map(EditLog::Recall),
+            );
+        } else {
             self.start_job(
                 Action::Recall(slot),
                 device,
@@ -1654,11 +1653,6 @@ impl LiveEditor {
                 None,
                 log.map(EditLog::Recall),
             );
-        } else {
-            self.recall_blocked(log.as_ref());
-            self.message = Some(Err(
-                "Send or clear staged edits before selecting another channel.".into(),
-            ));
         }
     }
 
@@ -1891,7 +1885,7 @@ impl LiveEditor {
     pub(super) fn recalling(&self) -> bool {
         self.worker
             .as_ref()
-            .is_some_and(|worker| matches!(worker.action, Action::Recall(_)))
+            .is_some_and(|worker| worker.action.is_selection())
     }
 
     pub(super) fn progress_label(&self) -> Option<&'static str> {
@@ -1990,16 +1984,11 @@ impl LiveEditor {
                             return;
                         }
                         editor.whole_tone_backup = None;
-                        editor.replay_backups.remove(&channel.address());
                         match podxt::verify_tone_backup(&folder, channel) {
                             Ok(backup) => {
                                 log.result(true);
                                 editor.message = None;
-                                let backup = Arc::new(backup);
-                                editor
-                                    .replay_backups
-                                    .insert(channel.address(), Arc::clone(&backup));
-                                editor.whole_tone_backup = Some(backup);
+                                editor.whole_tone_backup = Some(Arc::new(backup));
                             }
                             Err(error) => {
                                 log.result(false);

@@ -445,29 +445,42 @@ impl LockerDrafts {
         path: &Path,
         library: &BTreeMap<u16, EditBuffer>,
     ) -> Result<Vec<PreparedStore>, String> {
-        if self.queue.is_empty() {
-            return Err("Queue staged slots first.".into());
-        }
-        let entries = self
-            .queue
-            .iter()
+        self.prepare_selected(path, library, &self.queue, |_| None)
+    }
+
+    /// Prepare the existing Sync block with either a Locker candidate or the
+    /// edited session copy for each selected slot.
+    pub fn prepare_selected<'a>(
+        &self,
+        path: &Path,
+        library: &BTreeMap<u16, EditBuffer>,
+        slots: impl IntoIterator<Item = &'a Location>,
+        session_draft: impl Fn(Location) -> Option<&'a TonePayload>,
+    ) -> Result<Vec<PreparedStore>, String> {
+        let entries = slots
+            .into_iter()
             .map(|&slot| {
-                let tone = self
-                    .slots
-                    .get(&slot.address())
-                    .ok_or("The queued slot is no longer staged.")?;
                 let baseline = library
                     .get(&slot.address())
-                    .map(TonePayload::from_dump)
-                    .transpose()?;
-                if baseline.as_ref() != Some(&tone.original) {
-                    return Err(
-                        "The slot baseline changed. Refresh and review the staged change.".into(),
-                    );
-                }
-                Ok((slot, tone.original.clone(), tone.candidate.clone()))
+                    .ok_or("The queued slot has no stored baseline.")?;
+                let baseline = TonePayload::from_dump(baseline)?;
+                let candidate = if let Some(tone) = self.slots.get(&slot.address()) {
+                    if baseline != tone.original {
+                        return Err(
+                            "The slot baseline changed. Refresh and review the staged change."
+                                .into(),
+                        );
+                    }
+                    &tone.candidate
+                } else {
+                    session_draft(slot).ok_or("The queued slot is no longer modified.")?
+                };
+                Ok((slot, baseline, candidate.clone()))
             })
             .collect::<Result<Vec<_>, String>>()?;
+        if entries.is_empty() {
+            return Err("Queue staged slots first.".into());
+        }
         podxt::prepare_editor_block(path, entries)
     }
 }

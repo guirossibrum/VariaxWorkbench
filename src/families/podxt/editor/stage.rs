@@ -977,13 +977,6 @@ impl PodxtEditor {
         ui.scope(|ui| {
             ui.set_style(theme::style());
             self.stage_toolbar(ui, services);
-            #[cfg(feature = "usb")]
-            {
-                let (_, previous) = self.live.draft_counts();
-                if previous > 0 {
-                    ui.label("Drafts from a previous PODxt connection stay in this tab and cannot play on this connection.");
-                }
-            }
             let selected = self.pod_selected.and_then(|index| {
                 self.pod_library
                     .tone(index)
@@ -1001,11 +994,17 @@ impl PodxtEditor {
                                 .pending_reply_message()
                                 .unwrap_or("Reading the playing tone…"),
                         );
+                        if self.live.draft_counts() != (0, 0) {
+                            self.stage_side_library(ui, true);
+                        }
                         return;
                     }
                     Err(error) => {
                         self.stage_connection(ui, true);
                         ui.colored_label(theme::TEXT, error);
+                        if self.live.draft_counts() != (0, 0) {
+                            self.stage_side_library(ui, true);
+                        }
                         return;
                     }
                 }
@@ -1030,6 +1029,10 @@ impl PodxtEditor {
                     });
                 });
             } else {
+                #[cfg(feature = "usb")]
+                if self.live.draft_counts() != (0, 0) {
+                    self.stage_side_library(ui, false);
+                }
                 chrome::section_panel(ui, "PODxt Live", |ui| {
                     controls::readout(ui, "Open a tone or create a new one.");
                 });
@@ -1037,14 +1040,23 @@ impl PodxtEditor {
             if self.pod_revert_confirm {
                 ui.label(self.pod_revert_scope());
                 ui.horizontal(|ui| {
-                    if let Some(log) = self.pod_button_response(ui, "revert-pod-confirm", "Restore", true)
+                    if let Some(log) = self
+                        .pod_button_response(ui, "revert-pod-confirm", "Restore", true)
                         .podxt_command(PodxtAction::ConfirmFileRevert)
                     {
-                        self.record_discarded_text(&log.operation, log.input.unwrap_or(PodxtCommandInput::Other), true);
+                        self.record_discarded_text(
+                            &log.operation,
+                            log.input.unwrap_or(PodxtCommandInput::Other),
+                            true,
+                        );
                         log.result(self.revert_pod_edits());
                     }
                     if self.pod_button(ui, "revert-pod-cancel", "Cancel") {
-                        diagnostics::record(ui.ctx(), PodxtAction::CancelFileRevert, Disposition::Cancelled);
+                        diagnostics::record(
+                            ui.ctx(),
+                            PodxtAction::CancelFileRevert,
+                            Disposition::Cancelled,
+                        );
                         self.pod_revert_confirm = false;
                     }
                 });
@@ -1502,6 +1514,21 @@ impl PodxtEditor {
                 self.stage.reveal_playing_channel();
             }
         }
+        #[cfg(feature = "usb")]
+        {
+            let previous = self.live.draft_items(true);
+            if !previous.is_empty() {
+                chrome::section_panel(ui, "Drafts from a previous PODxt connection", |ui| {
+                    egui::ScrollArea::vertical()
+                        .max_height(90.0)
+                        .show(ui, |ui| {
+                            for (slot, name) in previous {
+                                ui.label(format!("{} !  {name}", slot.slot_name()));
+                            }
+                        });
+                });
+            }
+        }
         if !current && self.pod_bundle.is_some() {
             self.stage_library(ui);
             return;
@@ -1556,13 +1583,24 @@ impl PodxtEditor {
             let draft = self.live.channel_draft(slot);
             #[cfg(not(feature = "usb"))]
             let draft: Option<&TonePayload> = None;
+            #[cfg(feature = "usb")]
+            let locker_draft = self.live.channel_locker_draft(slot);
+            #[cfg(not(feature = "usb"))]
+            let locker_draft: Option<&TonePayload> = None;
             let dump = device.or(backup).or(previous);
-            if let Some(name) = dump
-                .map(EditBuffer::name)
-                .or_else(|| draft.map(TonePayload::name))
+            if let Some(name) = draft
+                .or(locker_draft)
+                .map(TonePayload::name)
+                .or_else(|| dump.map(EditBuffer::name))
                 .or_else(|| live_selection.then(|| "Not loaded".into()))
             {
-                rows.push((slot, dump.cloned(), name, draft.is_some()));
+                rows.push((
+                    slot,
+                    dump.cloned(),
+                    name,
+                    draft.is_some(),
+                    locker_draft.is_some(),
+                ));
             }
         }
         if rows.is_empty() && self.stage.backup.is_none() && !can_show_current {
@@ -1590,7 +1628,7 @@ impl PodxtEditor {
             let mut selected = None;
             let mut file_copy = None;
             egui::ScrollArea::vertical().id_salt("saved-tones").max_height(330.0).show(ui, |ui| {
-                for (slot, dump, name, draft) in &rows {
+                for (slot, dump, name, draft, locker_draft) in &rows {
                     #[cfg(feature = "usb")]
                     let playing = current && playing_channel == Some(*slot);
                     #[cfg(not(feature = "usb"))]
@@ -1599,19 +1637,15 @@ impl PodxtEditor {
                         self.stage.source, StageSource::Backup(Some(ch)) | StageSource::DeviceCopy(ch) | StageSource::HistoricalCopy(ch) if ch == *slot
                     ) && !current;
                     #[cfg(feature = "usb")]
-                    let unsynchronized = on_device && self.live.channel_modified(*slot);
+                    let unsynchronized = self.live.channel_modified(*slot);
                     #[cfg(not(feature = "usb"))]
                     let unsynchronized = false;
                     let unsaved = browsing && self.pod_selected.is_some_and(|index| self.pod_library.is_dirty(index));
-                    let suffix = if *draft && !unsynchronized { " · Draft" } else if unsaved || unsynchronized { " !" } else { "" };
-                    #[cfg(feature = "usb")]
-                    let imported = self.live.channel_draft_is_imported(*slot);
-                    #[cfg(not(feature = "usb"))]
-                    let imported = false;
-                    let hover = if imported {
-                        "Draft copied from the verified PODxt playing buffer. Channel switches use the saved POD tone."
-                    } else if *draft {
-                        "Session draft retained on this computer. Channel switches use the saved POD tone."
+                    let suffix = if *draft || *locker_draft || unsaved || unsynchronized { " !" } else { "" };
+                    let hover = if *draft {
+                        "Unsaved PODxt session edits. Select in Live to recall the edited tone."
+                    } else if *locker_draft {
+                        "Unsaved Tone Locker edits."
                     } else if unsaved {
                         "Unsaved file edits"
                     } else if historical_addresses && current {

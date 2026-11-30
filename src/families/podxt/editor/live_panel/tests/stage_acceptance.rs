@@ -507,6 +507,46 @@ fn direct_drive_edit_marks_playing_channel_until_save_readback() {
 }
 
 #[test]
+fn every_named_unsaved_channel_has_a_marker_and_appears_in_the_close_warning() {
+    let ctx = egui::Context::default();
+    let (mut app, _) = current_fixture(&ctx);
+    let panel = &mut app.podxt_mut().live;
+    let entries = ["1A Amber", "1B Birch", "1C Cedar"];
+    for item in entries {
+        let (label, name) = item.split_once(' ').unwrap();
+        let channel = Location::tone_from_label(label).unwrap();
+        let before = podxt::EditorBuffer {
+            channel,
+            tone: valid_dump(name),
+            packs: Packs(4),
+        };
+        let mut edited = before.clone();
+        edited.tone.raw[39 + usize::from(Control::Drive.cc())] ^= 1;
+        panel
+            .editor
+            .publish_test_edit(panel.device.as_ref().unwrap(), before, edited);
+    }
+    assert_eq!(app.podxt().pending_changes(), entries);
+    rendered(
+        &ctx,
+        &mut app,
+        &["1A !  Amber", "1B !  Birch", "1C !  Cedar"],
+    );
+
+    app.request_close(&ctx);
+    rendered(
+        &ctx,
+        &mut app,
+        &[
+            "Closing discards these unsaved PODxt channel edits.",
+            "1A Amber",
+            "1B Birch",
+            "1C Cedar",
+        ],
+    );
+}
+
+#[test]
 fn retained_draft_status_survives_file_preview_and_warns_before_close() {
     let ctx = egui::Context::default();
     let (mut app, presence) = current_fixture(&ctx);
@@ -532,7 +572,7 @@ fn retained_draft_status_survives_file_preview_and_warns_before_close() {
     rendered(
         &ctx,
         &mut app,
-        &["Modified · not stored on device", "1A !", "Saved Channel"],
+        &["Modified · not stored on device", "1A !  Playing Tone"],
     );
     assert_eq!(app.podxt().live.stored_tone(slot), Some(&saved));
     assert!(app.podxt().dirty());
@@ -551,7 +591,7 @@ fn retained_draft_status_survives_file_preview_and_warns_before_close() {
     presence.attached.set(false);
     app.next_detection = Instant::now();
     let visible = rendered(&ctx, &mut app, &["Drafts from a previous PODxt connection"]);
-    assert!(!visible.contains("1A !"));
+    assert!(visible.contains("1A !  Playing Tone"));
     assert_eq!(app.podxt().live.draft_counts(), (0, 1));
 
     app.request_close(&ctx);
@@ -559,7 +599,8 @@ fn retained_draft_status_survives_file_preview_and_warns_before_close() {
         &ctx,
         &mut app,
         &[
-            "Closing discards one retained PODxt channel draft.",
+            "Closing discards these unsaved PODxt channel edits.",
+            "1A Playing Tone (previous connection)",
             "Save",
             "Keep editing",
             "Discard",
@@ -584,7 +625,7 @@ fn retained_draft_status_survives_file_preview_and_warns_before_close() {
         &ctx,
         &mut app,
         &[
-            "PODxt channel drafts (working-buffer edits)",
+            "1A Playing Tone (previous connection)",
             "Variax",
             "Position 1-2: Pending edit",
         ],
@@ -1777,7 +1818,7 @@ fn normal_live_drive_drag_and_amp_switch_log_one_coalesced_checked_batch() {
         app.podxt()
             .pending_changes()
             .iter()
-            .any(|item| item.contains("working-buffer edits"))
+            .any(|item| item == &format!("{} {}", slot.slot_name(), after.name()))
     );
     let rows = log.read(&["Private knob tone"]);
     let operation = rows[0]["operation"].as_u64().unwrap();

@@ -1,5 +1,5 @@
 use super::*;
-use crate::editor::podxt_panel::live_panel::tests::{complete_backup, valid_dump};
+use crate::editor::podxt_panel::live_panel::tests::valid_dump;
 use line6_devices::session::{Path as MidiPath, Request};
 
 #[test]
@@ -133,63 +133,12 @@ impl Link for ScriptedLink<'_> {
     }
 }
 
-fn channel(slot: Location) -> (Vec<u8>, Vec<u8>) {
-    let index = slot.index() as u8;
-    (
-        PodxtRequest::QueryGlobal(Global::CurrentChannel).bytes(),
-        vec![
-            0xf0,
-            0,
-            1,
-            0x0c,
-            3,
-            0x56,
-            17,
-            0,
-            0,
-            index >> 4,
-            index & 15,
-            0xf7,
-        ],
-    )
-}
-
-fn preflight(current: &EditorBuffer) -> Script {
-    VecDeque::from([
-        (
-            PodxtRequest::Identity.bytes(),
-            variax_workbench::identity_stage::bridge_reply(),
-        ),
-        channel(current.channel),
-        (PodxtRequest::EditBuffer.bytes(), current.tone.raw.clone()),
-    ])
-}
-
-fn packs() -> (Vec<u8>, Vec<u8>) {
-    (
-        PodxtRequest::InstalledPacks.bytes(),
-        vec![0xf0, 0, 1, 0x0c, 3, 0x0e, 0, 4, 0xf7],
-    )
-}
-
 fn selection_script(channel: Location) -> Script {
     [(PodxtRequest::Program(channel).bytes(), Vec::new())].into()
 }
 
-fn replay_script(saved: &EditorBuffer, draft: &EditorBuffer, readback: &EditBuffer) -> Script {
-    let mut script = preflight(saved);
-    script.extend([
-        packs(),
-        (
-            PodxtRequest::Stored(saved.channel).bytes(),
-            saved.tone.raw.clone(),
-        ),
-        channel(saved.channel),
-        (draft.tone.raw.clone(), Vec::new()),
-        (PodxtRequest::EditBuffer.bytes(), readback.raw.clone()),
-        channel(saved.channel),
-    ]);
-    script
+fn draft_script(draft: &EditorBuffer) -> Script {
+    [(draft.tone.raw.clone(), Vec::new())].into()
 }
 
 type Release = Box<dyn FnOnce() -> Result<(), String> + Send>;
@@ -211,12 +160,24 @@ impl Fixture {
         let (mut app, _) = super::super::super::tests::connected_fixture(&ctx);
         let mut panel = std::mem::take(&mut app.podxt_mut().live);
         let device = panel.device.clone().unwrap();
-        let mut a = sample(0, 3);
-        a.tone = valid_dump("Saved A");
-        let mut b = sample(0, 4);
+        let mut a = sample(0, 1);
+        let mut tone =
+            pod_preset::podxt_tone_from_dump(&valid_dump("Class A-30 TB"), BankKind::Tones)
+                .unwrap();
+        tone.set_table_model(
+            "STOMP_MODEL",
+            0x0205_0000,
+            4,
+            false,
+            &pod_preset::UnknownPodDefaults,
+        )
+        .unwrap();
+        let payload = TonePayload::from_bytes(tone.to_podxt_payload().unwrap()).unwrap();
+        a.tone = payload.edit_dump();
+        let mut b = sample(0, 2);
         b.tone = valid_dump("Saved B");
         let mut draft = a.clone();
-        draft.tone.raw[39 + usize::from(Control::Drive.cc())] ^= 0x3f;
+        draft.tone.raw[7 + 111] = 47;
 
         panel
             .editor
@@ -232,15 +193,9 @@ impl Fixture {
                 .library
                 .insert(saved.channel.address(), saved.tone.clone());
         }
-        let directory = tempfile::tempdir().unwrap();
-        let backup = complete_backup(directory.path(), "Saved A", "Saved A");
-        panel.editor.replay_backups.insert(
-            a.channel.address(),
-            Arc::new(podxt::verify_tone_backup(&backup, a.channel).unwrap()),
-        );
-
         let dispatches = Dispatches::default();
         let queue = Arc::clone(&dispatches);
+        panel.editor.fake_native_admission = true;
         panel.editor.fake_dispatch = Some(Arc::new(move |job, stop| {
             let (action, mut script, release) = queue
                 .lock()
@@ -384,16 +339,39 @@ fn dispatcher_replays_a_retained_draft_for_app_and_footswitch_selection() {
         let (sink, guard) =
             SessionLog::open_lossless_for_test(Some(log_dir.path().join("log")), Severity::Trace);
         f.panel.editor.use_session_log(sink.clone());
-        f.panel.editor.accept_follow(f.draft.clone());
-        f.panel.accept_editor_read(f.draft.clone(), &f.ctx);
+        assert_eq!(
+            f.panel.playing_draft_status(),
+            Some(PlayingDraftStatus::Differs)
+        );
+        let edit = variax_workbench::podxt_live_actions::direct::Edit::parameters(
+            &f.a,
+            &[("STOMP_PARAM2", (25.0_f32 / 127.0).to_bits())],
+        )
+        .unwrap();
+        let affects_sync = edit.affects_sync();
+        let mut cc_script = Script::from([(vec![0xb0, 79, 25], Vec::new())]);
+        let mut quiet = Quiet;
+        let mut session = MidiSession::new(
+            ScriptedLink {
+                script: &mut cc_script,
+                reply: None,
+                now: Duration::ZERO,
+            },
+            &hardware_gates::PodxtEditorWrite,
+            &mut quiet,
+        );
+        let edited = edit.send(&mut session, false, &mut false).unwrap();
+        assert!(cc_script.is_empty());
+        assert_eq!(edited.tone.raw[7 + 111], 25);
+        f.draft = edited;
+        f.panel
+            .editor
+            .accept_follow_edit(f.draft.clone(), affects_sync);
+        f.panel.update_playing(f.draft.clone());
         if !physical {
             f.expect(Action::Recall(f.b.channel), selection_script(f.b.channel));
-            f.expect(Action::Recall(f.a.channel), selection_script(f.a.channel));
         }
-        f.expect(
-            Action::ReplayDraft(f.a.channel),
-            replay_script(&f.a, &f.draft, &f.draft.tone),
-        );
+        f.expect(Action::ReplayDraft(f.a.channel), draft_script(&f.draft));
 
         f.select(f.b.channel, physical);
         if !physical {
@@ -402,15 +380,11 @@ fn dispatcher_replays_a_retained_draft_for_app_and_footswitch_selection() {
         assert!(!f.panel.busy(), "B has no draft");
         assert_eq!(f.panel.snapshot.tone.as_ref(), Some(&f.b.tone));
 
+        assert!(f.panel.channel_modified(f.a.channel));
+        assert!(!f.panel.channel_modified(f.b.channel));
+
         f.select(f.a.channel, physical);
-        if !physical {
-            f.finish();
-        }
-        assert_eq!(f.panel.snapshot.tone.as_ref(), Some(&f.a.tone));
-        assert_eq!(
-            f.panel.editor.progress_label(),
-            Some("Restore session draft")
-        );
+        assert_eq!(f.panel.snapshot.tone.as_ref(), Some(&f.b.tone));
         f.finish();
         assert_eq!(f.panel.playing_channel(), Some(f.a.channel));
         assert_eq!(f.panel.snapshot.tone.as_ref(), Some(&f.draft.tone));
@@ -418,176 +392,61 @@ fn dispatcher_replays_a_retained_draft_for_app_and_footswitch_selection() {
             f.panel.playing_draft_status(),
             Some(PlayingDraftStatus::Playing)
         );
+        assert!(f.panel.channel_modified(f.a.channel));
         f.assert_retained();
         f.assert_idle();
 
         drop(guard);
         let log = std::fs::read_to_string(sink.status().path.unwrap()).unwrap();
-        assert!(!log.contains("Saved A") && !log.contains("Saved B"));
+        assert!(!log.contains("Class A-30 TB") && !log.contains("Saved B"));
         let rows: Vec<serde_json::Value> = log
             .lines()
             .map(|row| serde_json::from_str(row).unwrap())
             .collect();
-        let replay = rows
+        let request = rows
             .iter()
             .position(|row| {
-                row["podxt_action"] == "replay_session_draft" && row["disposition"] == "accepted"
+                if physical {
+                    row["podxt_action"] == "follow_playing_tone"
+                        && row["disposition"] == "applied"
+                        && rows.iter().any(|sent| {
+                            sent["operation"] == row["operation"]
+                                && sent["podxt_action"] == "replay_session_draft"
+                        })
+                } else {
+                    row["reason"] == "requested" && row["target"] == f.a.channel.index()
+                }
             })
             .unwrap();
-        let id = &rows[replay]["operation"];
-        let dispatch = &rows[replay..];
-        assert!(dispatch.iter().any(|row| row["operation"] == *id
+        let id = &rows[request]["operation"];
+        assert!(rows[request..].iter().any(|row| row["operation"] == *id
             && row["observation"]["request"] == "PodxtEditBufferWrite"
             && row["observation"]["outcome"] == "Sent"));
-        assert!(dispatch.iter().any(|row| row["operation"] == *id
-            && row["podxt_action"] == "replay_session_draft"
-            && row["disposition"] == "applied"));
-        assert!(rows[..replay].iter().any(|row| row["operation"] == *id
-            && if physical {
-                row["podxt_action"] == "follow_playing_tone" && row["disposition"] == "applied"
-            } else {
-                row["reason"] == "requested" && row["target"] == f.a.channel.index()
-            }));
     }
 }
 
 #[test]
-fn a_physical_selection_plans_only_the_dirty_destination_edit_buffer_in_a_fake_transport() {
-    let mut f = Fixture::new();
-    let written = Arc::new(Mutex::new(Vec::new()));
-    let captured = Arc::clone(&written);
-    let draft = f.draft.clone();
-    f.panel.editor.fake_dispatch = Some(Arc::new(move |job, _| {
-        let replay = job.replay.as_ref().expect("dirty destination");
-        assert_eq!(job.action, Action::ReplayDraft(draft.channel));
-        assert_eq!(replay.payload, TonePayload::from_dump(&draft.tone).unwrap());
-
-        // The reference sends a temporary edit frame on the dirty branch.
-        // This shipment deliberately keeps the physical write route locked.
-        let mut script = Script::from([(draft.tone.raw.clone(), Vec::new())]);
-        let mut link = ScriptedLink {
-            script: &mut script,
-            reply: None,
-            now: Duration::ZERO,
-        };
-        let mut edit_frame = vec![0xf0, 0, 1, 0x0c, 3, 0x74, 0x0a];
-        edit_frame.extend_from_slice(replay.payload.as_bytes());
-        edit_frame.push(0xf7);
-        link.write(&edit_frame)?;
-        assert!(script.is_empty());
-        captured.lock().unwrap().push(edit_frame);
-        Ok(EditOutcome::Buffer(draft.clone()))
-    }));
-    f.select(f.b.channel, true);
-    assert!(written.lock().unwrap().is_empty());
-    f.select(f.a.channel, true);
-    f.finish();
-    assert_eq!(&*written.lock().unwrap(), &[f.draft.tone.raw.clone()]);
-    f.assert_retained();
-    f.assert_idle();
-}
-
-#[test]
-fn replay_requires_the_observed_target_a_matching_backup_and_a_fresh_link() {
+fn failed_draft_selection_release_keeps_the_draft_and_previous_display() {
     let mut f = Fixture::new();
     f.select(f.b.channel, true);
-    assert_eq!(f.panel.snapshot.tone.as_ref(), Some(&f.b.tone));
-    f.assert_idle();
-
-    let backup = f
-        .panel
-        .editor
-        .replay_backups
-        .remove(&f.a.channel.address())
-        .unwrap();
-    f.expect(Action::Recall(f.a.channel), selection_script(f.a.channel));
-    f.select(f.a.channel, false);
-    f.finish();
-    assert!(
-        f.panel
-            .editor
-            .status_text()
-            .unwrap()
-            .contains("Verify a backup")
+    f.expect_release(
+        Action::ReplayDraft(f.a.channel),
+        draft_script(&f.draft),
+        || Err("selection release failed".into()),
     );
-    f.assert_idle();
-    f.panel
-        .editor
-        .replay_backups
-        .insert(f.a.channel.address(), backup);
-
-    f.expect(Action::Recall(f.a.channel), selection_script(f.a.channel));
-    let mut stale = preflight(&f.a);
-    stale.truncate(2);
-    stale[1] = channel(f.b.channel);
-    f.expect(Action::ReplayDraft(f.a.channel), stale);
     f.select(f.a.channel, false);
-    f.finish();
     f.finish();
     assert!(
         f.panel
             .editor
             .status_text()
             .unwrap()
-            .contains("playing channel changed")
+            .contains("selection release failed")
     );
     assert!(f.panel.editor.needs_refresh());
+    assert_eq!(f.panel.snapshot.tone.as_ref(), Some(&f.b.tone));
     f.assert_retained();
     f.assert_idle();
-}
-
-#[test]
-fn failed_selection_release_replay_readback_or_replay_release_keeps_the_draft() {
-    for (selection_release_fails, readback_matches) in [(true, true), (false, false), (false, true)]
-    {
-        let mut f = Fixture::new();
-        f.expect_release(
-            Action::Recall(f.a.channel),
-            selection_script(f.a.channel),
-            move || {
-                if selection_release_fails {
-                    Err("selection release failed".into())
-                } else {
-                    Ok(())
-                }
-            },
-        );
-        if !selection_release_fails {
-            let readback = if readback_matches {
-                &f.draft.tone
-            } else {
-                &f.a.tone
-            };
-            f.expect_release(
-                Action::ReplayDraft(f.a.channel),
-                replay_script(&f.a, &f.draft, readback),
-                move || {
-                    if readback_matches {
-                        Err("replay release failed".into())
-                    } else {
-                        Ok(())
-                    }
-                },
-            );
-        }
-        f.select(f.a.channel, false);
-        f.finish();
-        let error = if selection_release_fails {
-            "selection release failed"
-        } else {
-            f.finish();
-            if readback_matches {
-                "replay release failed"
-            } else {
-                "readback differs"
-            }
-        };
-        assert!(f.panel.editor.status_text().unwrap().contains(error));
-        assert!(f.panel.editor.needs_refresh());
-        assert_eq!(f.panel.snapshot.tone.as_ref(), Some(&f.a.tone));
-        f.assert_retained();
-        f.assert_idle();
-    }
 }
 
 #[test]
@@ -619,7 +478,7 @@ fn stale_replay_completion_cannot_publish_after_a_notice_or_reattachment() {
         let (release, wait_for_release) = std::sync::mpsc::channel();
         f.expect_release(
             Action::ReplayDraft(f.a.channel),
-            replay_script(&f.a, &f.draft, &f.draft.tone),
+            draft_script(&f.draft),
             move || {
                 closing.send(()).unwrap();
                 wait_for_release
@@ -633,7 +492,7 @@ fn stale_replay_completion_cannot_publish_after_a_notice_or_reattachment() {
         f.select(f.a.channel, true);
         wait_for_close.recv_timeout(Duration::from_secs(5)).unwrap();
         f.panel.poll(&f.ctx);
-        assert_eq!(f.panel.snapshot.tone.as_ref(), Some(&f.a.tone));
+        assert_eq!(f.panel.snapshot.tone.as_ref(), Some(&f.b.tone));
         if detach {
             assert!(!f.panel.set_device(None));
             assert!(f.panel.set_device(f.app.tabs.entries[0].device.as_ref()));
@@ -647,9 +506,8 @@ fn stale_replay_completion_cannot_publish_after_a_notice_or_reattachment() {
         if detach {
             assert!(f.panel.snapshot.tone.is_none());
             assert_eq!(f.panel.draft_counts(), (0, 1));
-            assert!(f.panel.editor.replay_backups.is_empty());
         } else {
-            assert_eq!(f.panel.snapshot.tone.as_ref(), Some(&f.a.tone));
+            assert_eq!(f.panel.snapshot.tone.as_ref(), Some(&f.b.tone));
             assert!(f.panel.editor.needs_refresh());
             f.assert_retained();
         }

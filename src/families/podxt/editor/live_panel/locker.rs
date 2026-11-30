@@ -56,11 +56,13 @@ pub(super) struct Actions {
     pub(super) audition: Option<(Location, bool)>,
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct View<'a> {
     pub(super) snapshot: &'a Snapshot,
     pub(super) idle: bool,
     pub(super) attachment: Option<&'a detection::DeviceKey>,
     pub(super) editor_tone: Option<&'a PodTone>,
+    pub(super) editor: &'a edit::LiveEditor,
 }
 
 #[cfg(test)]
@@ -89,8 +91,13 @@ impl Locker {
         self.modified_count() != 0
     }
 
-    pub(super) fn modified_count(&self) -> usize {
+    fn modified_count(&self) -> usize {
         self.staging.slots.len()
+    }
+
+    pub(super) fn modified_items(&self) -> impl Iterator<Item = (Location, String)> + '_ {
+        Location::all(&BankKind::ALL)
+            .filter_map(|slot| self.staged(slot).map(|tone| (slot, tone.name())))
     }
 
     pub(super) fn busy(&self) -> bool {
@@ -178,9 +185,10 @@ impl Locker {
             let count = completion.entries.len();
             for stored in completion.entries {
                 if worker.log.action == PodxtAction::StoreSyncSlot {
-                    editor.reconcile_stored(&stored);
+                    editor.accept_stored(&stored);
                     self.accept_stored(stored.location);
                 } else {
+                    editor.accept_stored(&stored);
                     self.accept_read(stored.location);
                 }
                 snapshot
@@ -314,6 +322,7 @@ impl Locker {
             idle,
             attachment,
             editor_tone,
+            editor,
         } = view;
         let mut action = Actions::default();
         ui.group(|ui| {
@@ -338,7 +347,7 @@ impl Locker {
                     columns[1].weak("Some device slots are still unavailable.");
                 }
                 if let Some(slot) = self
-                    .device_tree(&mut columns[1], snapshot)
+                    .device_tree(&mut columns[1], snapshot, editor)
                     .filter(|_| idle && !self.syncing())
                 {
                     let raise = !files.keep_editor_in_background;
@@ -362,13 +371,7 @@ impl Locker {
                     action.open = Some(document);
                 }
             }
-            self.sync(
-                ui,
-                services,
-                snapshot,
-                idle && attachment.is_some(),
-                &mut action,
-            );
+            self.sync(ui, services, view, &mut action);
             if !self.status.is_empty() {
                 ui.label(&self.status);
             }
@@ -480,7 +483,12 @@ impl Locker {
         });
     }
 
-    fn device_tree(&mut self, ui: &mut egui::Ui, snapshot: &Snapshot) -> Option<Location> {
+    fn device_tree(
+        &mut self,
+        ui: &mut egui::Ui,
+        snapshot: &Snapshot,
+        editor: &edit::LiveEditor,
+    ) -> Option<Location> {
         let mut activate = None;
         let mut clicks =
             crate::editor::shell::LibrarianClicks::new(ui.ctx(), ui.id().with("device-click"));
@@ -498,11 +506,18 @@ impl Locker {
                                 continue;
                             };
                             let staged = self.staging.slots.get(&slot.address());
-                            let name = self
-                                .staging
-                                .cached_name(slot)
-                                .map_or_else(|| raw.name(), str::to_owned);
-                            let suffix = if staged.is_some() { " ! · staged" } else { "" };
+                            let draft = editor.draft(slot);
+                            let name = self.staging.cached_name(slot).map_or_else(
+                                || draft.map_or_else(|| raw.name(), TonePayload::name),
+                                str::to_owned,
+                            );
+                            let suffix = if staged.is_some() {
+                                " ! · staged"
+                            } else if draft.is_some() {
+                                " !"
+                            } else {
+                                ""
+                            };
                             let linked = staged
                                 .map(|tone| tone.candidate.clone())
                                 .or_else(|| TonePayload::from_dump(raw).ok())
@@ -1086,10 +1101,17 @@ impl Locker {
         &mut self,
         ui: &mut egui::Ui,
         services: &mut EditorServices<'_>,
-        snapshot: &Snapshot,
-        ready: bool,
+        view: View<'_>,
         action: &mut Actions,
     ) {
+        let View {
+            snapshot,
+            editor,
+            idle,
+            attachment,
+            ..
+        } = view;
+        let ready = idle && attachment.is_some();
         if let Some(worker) = &self.worker {
             let count = worker.progress.load(Ordering::Acquire);
             ui.label(format!(
@@ -1103,22 +1125,28 @@ impl Locker {
             }
             return;
         }
-        if !self.dirty() {
+        let modified: Vec<_> = Location::all(&BankKind::ALL)
+            .filter(|&slot| {
+                self.staging.slots.contains_key(&slot.address()) || editor.draft(slot).is_some()
+            })
+            .collect();
+        if modified.is_empty() {
             return;
         }
         let write_approved = hardware_gates::podxt_replacement_store_approved();
         ui.separator();
-        ui.label(format!(
-            "{} modified device slots",
-            self.staging.slots.len()
-        ));
+        ui.label(format!("{} modified device slots", modified.len()));
         if !write_approved {
             ui.label(hardware_gates::PODXT_STORE_APPROVAL_REQUIRED);
         }
-        let modified = self.staging.modified_slots(|_| true);
-        let selected = self.staging.modified_slots(|slot| {
-            self.selected_slots.contains(&slot.address()) || self.selected_bank == Some(slot.kind())
-        });
+        let selected: Vec<_> = modified
+            .iter()
+            .copied()
+            .filter(|slot| {
+                self.selected_slots.contains(&slot.address())
+                    || self.selected_bank == Some(slot.kind())
+            })
+            .collect();
         ui.horizontal_wrapped(|ui| {
             if let Some(log) = ui
                 .add_enabled(ready && !self.syncing(), egui::Button::new("Sync…"))
@@ -1180,7 +1208,8 @@ impl Locker {
                         .show(ui, |ui| {
                             for slot in &modified {
                                 let mut include = checked.contains(&slot.address());
-                                let name = self.staging.slots[&slot.address()].candidate.name();
+                                let payload = self.staged(*slot).or_else(|| editor.draft(*slot));
+                                let name = payload.expect("modified slot has a candidate").name();
                                 if ui
                                     .checkbox(
                                         &mut include,
@@ -1280,10 +1309,13 @@ impl Locker {
         let (cancel, confirmation) = modal.inner;
         if let Some(log) = confirmation {
             if writing {
-                self.staging.queue = pending.slots.into();
                 let folder = self.backup.as_deref().expect("verified backup selected");
-                let prepared = self.staging.prepare_block(folder, &snapshot.library);
-                self.staging.cancel();
+                let prepared = self.staging.prepare_selected(
+                    folder,
+                    &snapshot.library,
+                    &pending.slots,
+                    |slot| editor.draft(slot),
+                );
                 let prepare = log.child(PodxtAction::PrepareSyncSlot);
                 prepare.result(prepared.is_ok());
                 match prepared {

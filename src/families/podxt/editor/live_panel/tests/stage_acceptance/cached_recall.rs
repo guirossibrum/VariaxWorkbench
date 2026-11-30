@@ -112,56 +112,6 @@ fn missing_local_copy_is_read_after_program_and_used_on_the_next_click() {
 }
 
 #[test]
-fn recall_keeps_a_draft_until_an_addressed_read_matches_it() {
-    let ctx = egui::Context::default();
-    let (a, _) = recall_pair();
-    let saved_a = valid_dump("Saved 2A");
-    let (mut app, _, steps, _) = recall_fixture(&ctx, &saved_a, &saved_a);
-    let panel = &mut app.podxt_mut().live;
-    let saved = podxt::EditorBuffer {
-        channel: a,
-        tone: saved_a.clone(),
-        packs: Packs(4),
-    };
-    let mut edited = saved.clone();
-    edited.tone.raw[39 + usize::from(Control::Drive.cc())] ^= 1;
-    let draft = podxt::TonePayload::from_dump(&edited.tone).unwrap();
-    panel
-        .editor
-        .publish_test_edit(panel.device.as_ref().unwrap(), saved, edited.clone());
-    panel.update_playing(edited.clone());
-
-    expect_action(&steps, Some(a), fast_requests(a), || Ok(()));
-    click_text(&ctx, &mut app, "2A !  Saved 2A");
-    finish_action(&ctx, &mut app, &steps);
-    let panel = &app.podxt().live;
-    assert_eq!(panel.snapshot.tone.as_ref(), Some(&saved_a));
-    assert_eq!(panel.channel_draft(a), Some(&draft));
-    assert_eq!(
-        panel.playing_draft_status(),
-        Some(crate::editor::podxt_panel::live_panel::PlayingDraftStatus::Differs)
-    );
-    rendered(&ctx, &mut app, &["2A · Draft  Saved 2A"]);
-
-    app.podxt_mut().live.snapshot.library.remove(&a.address());
-    expect_action(
-        &steps,
-        Some(a),
-        vec![
-            (PodxtRequest::Program(a), vec![]),
-            (PodxtRequest::Stored(a), edited.tone.raw.clone()),
-        ],
-        || Ok(()),
-    );
-    click_text(&ctx, &mut app, "2A · Draft  Saved 2A");
-    finish_action(&ctx, &mut app, &steps);
-    let panel = &app.podxt().live;
-    assert_eq!(panel.stored_tone(a), Some(&edited.tone));
-    assert!(panel.channel_draft(a).is_none());
-    rendered(&ctx, &mut app, &[ROW_A]);
-}
-
-#[test]
 fn failed_checked_release_keeps_the_old_highlight_without_retrying() {
     let ctx = egui::Context::default();
     let (a, b) = recall_pair();

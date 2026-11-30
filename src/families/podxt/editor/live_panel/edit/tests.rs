@@ -292,15 +292,18 @@ fn model_specific_controls_only_appear_with_their_line6_layout() {
 }
 
 #[test]
-fn the_whole_tone_resend_has_its_own_closed_owner_gate() {
+fn automatic_draft_recall_is_admitted_independently_of_diagnostic_resend() {
     assert!(!LiveEditor::admitted(Action::ResendWholeTone));
     let replay = Action::ReplayDraft(sample(0, 0).channel);
-    assert!(!replay.native_approval());
-    assert!(!LiveEditor::admitted_on(
+    assert!(replay.native_approval());
+    assert!(LiveEditor::admitted_on(
         true,
         replay.native_approval(),
         replay
     ));
+    assert!(EditPolicy(replay).allows(Operation::PodxtEditBufferWrite));
+    assert!(EditPolicy(replay).allows(Operation::PodxtKeepEditBufferChanges));
+    assert!(!EditPolicy(replay).allows(Operation::PodxtLibraryRead));
     assert!(!EditPolicy(replay).allows(Operation::PodxtStoreRestore));
     assert!(!EditPolicy(replay).allows(Operation::PodxtChannelSwitch));
     let policy = EditPolicy(Action::ResendWholeTone);
