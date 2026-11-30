@@ -334,7 +334,7 @@ Inside `session`, the PODxt `device-locker` commands `send-file`, `send-browser`
 
 In a PODxt session, use `podxt library-browser open FILE`, `list`, `detach ID` and `close ID` to manage separate browser views. The first browser opens attached. Additional browsers open detached. Opening the same source again selects its existing view. Use `podxt library swap-folders`, `move-folders`, `insert-tones`, `drop-tones` and `drop-banks` to write grouped edits to a new file.
 
-The `podxt device-locker` group commands are `drop-device-group` for swaps, `drop-device-reorder` for insertion at an edge, `drop-device-copy`, `drop-browser-tones`, `drop-browser-banks` and `get-browser-tones`. `get-bank` saves a bank as a collection. Audition with `audition-file` or `audition-browser`. `replace-bundle` stages the whole image and auditions the explicitly named playing channel. These auditions require `--yes --confirm` and use the closed edit-buffer send path. Use `apply-setup-file` or `apply-setup-browser` for a working-tone setup transfer through the separately closed targeted send path.
+The `podxt device-locker` group commands are `drop-device-group` for swaps, `drop-device-reorder` for insertion at an edge, `drop-device-copy`, `drop-browser-tones`, `drop-browser-banks` and `get-browser-tones`. `get-bank` saves a bank as a collection. Audition with `audition-file` or `audition-browser`. `replace-bundle` stages the whole image and auditions the explicitly named playing channel. These auditions require `--yes --confirm` and use the enabled edit-buffer send path. Use `apply-setup-file` or `apply-setup-browser` for a working-tone setup transfer through the separately enabled targeted send path.
 
 Variax session selectors use zero-based positions. A Get or Send without a slot copies the bank's model entries. `variax library select-folder BANK` also supports empty folders. `variax library convert FILE --confirm` writes an unlocked copy of the active fixed bundle. Use `variax extract BANK SLOT FILE` for a single manually named model.
 
@@ -936,13 +936,12 @@ Device Check simulation offers step 4 after the first settings read passes.
 Answer yes to compare the synthetic string tuning with the first reading. The
 guided live check offers steps 1–3. Its sanitized report still covers steps 1–2.
 
-String Volume Setup uses the editor's Linux USB route and separate closed
-approval switches. Give slider fractions in low-E to high-E order or pass
+String Volume Setup uses the editor's Linux USB route. Read and temporary
+edit are enabled. Give slider fractions in low-E to high-E order or pass
 `--current` to use the initial slider positions. Enter, EOF or Ctrl+C
-restores the starting levels when previewing. `store` sends one request
-after applying the selected positions. The `test` modes retain
-the exact RAM backup, read-back and pre-store evidence procedure. Flash
-persistence needs separate hardware evidence.
+restores the starting levels when previewing. `store` and `test store` refuse until
+verified backup and recovery cover the saved levels. `test preview` retains
+the exact RAM backup and read-back procedure.
 [Test card](../src/families/variax/editor/string-volume-test-card.md)
 
 | Capability | Variax 600 | PODxt Live |
@@ -950,6 +949,11 @@ persistence needs separate hardware evidence.
 | `ReadInstalledUsbComponent` | The bridged guitar has no separate USB firmware component. | The installed USB component remains unknown in [#20](https://github.com/guirossibrum/VariaxWorkbench/issues/20). |
 | `OpenMidi` | `device status variax --yes` verifies the guitar over its bridged USB route. There is no standalone guitar MIDI port in the app. | `device status podxt --yes` opens the supported MIDI route and verifies live identity. |
 | `BindDriver` | On Linux, `device check` steps 2 and 3 exercise the checked return of the existing guitar driver. | `device check` inspects the PODxt driver binding. Driver installation or binding is catalogue-only. |
+
+The #274 Linux direct USB route is enabled for crate callers with a verified
+attachment and rig lease. Linux PODxt CLI commands use ALSA. The separate #271
+PODxt firmware-compatibility sweep stays disabled. Rig Check compares the
+captured PODxt identity offline.
 
 ### Follow and tuner
 
@@ -968,7 +972,8 @@ are observed. Follow reports physical notices and any PODxt tone refreshes from
 the editor's checked reader. Variax Follow stops when the guitar disconnects.
 The PODxt tuner samples note and signed cents until Ctrl+C, device-off, or a
 transport failure. Ctrl+C sends tuner off before checked release. A physical
-off notice ends the stream without echoing tuner off. Text samples show
+off notice ends the stream without echoing tuner off. A physical on notice
+shows the device state and leaves the tuner worker closed until explicitly started. Text samples show
 signed cents by default. Use
 `--analog` for a meter or `--json` for one object per line, with `unit` and
 `event` on each record. A terminal stop record follows checked release.
@@ -1105,9 +1110,9 @@ Copy and an empty Swap Buffer act locally and require no flags.
 A local edit-buffer draft is reported by `pending` and may be discarded
 with `discard manual --confirm`.
 
-Both interfaces share attachment identity, checked release and the #393
-switch. Connected Get, Send and applying Swap are untested on hardware.
-Merge runs through the original notification and direct-gesture paths
+The same attachment identity, checked release and enabled #393 switch
+apply in both interfaces. Connected Get, Send and applying Swap still need
+hardware verification. Merge runs through the original notification and direct-gesture paths
 in Follow and the `direct` session commands. It copies the working
 models locally and marks the associated librarian slot unsynchronized. The
 backup-bound #222 test and automatic draft replay have separate
@@ -1137,8 +1142,7 @@ slot name when the name argument is omitted. A single `--cancel` after
 any action leaves the library and current patch as they were.
 
 Attach the Tone Locker with an explicit device read before requesting a
-native send. The two send routes have separate build switches and hardware
-verification is pending. See [P08](original-parity-audit.md#podxt-targeted-patch-transfers-and-setup-saves-395).
+native send. Both send routes are enabled through their separate switches. See [P08](original-parity-audit.md#podxt-targeted-patch-transfers-and-setup-saves-395).
 
 #### PODxt Librarian setup apply and bundle replacement (#406)
 
@@ -1196,7 +1200,7 @@ end-edit-session --confirm
   displays its fields and `podxt edit` edits them. In a device session,
   `linked-variax model ORDINAL --yes --confirm` and
   `linked-variax tone VALUE --yes --confirm` use the electric playing-buffer
-  controls and their separate closed [#392 switch](podxt-linked-variax-test-card.md).
+  controls and their separate enabled [#392 switch](podxt-linked-variax-test-card.md).
   Model uses the original ordinal (0–110) and Tone uses a raw 0–127 value.
 - `enter-live` reads the playing tone first. `enter-edit` changes the local
   mode. `recover` takes a verified read of the playing buffer on the same
@@ -1208,8 +1212,9 @@ end-edit-session --confirm
   retained draft on the current attachment in Live mode for the already
   playing channel. Both use the panel's whole-tone transfer, verify a
   complete library backup against the stored slot before sending and verify
-  the entire playing tone afterward. The #222 whole-tone switch and the
-  separate replay switch are closed. Each send accepts `--cancel` by itself.
+  the entire playing tone afterward. The whole-tone resend switch stays closed because these checks go beyond
+  the original working-buffer sequence. The separate parity replay is
+  tracked in [#452](https://github.com/guirossibrum/VariaxWorkbench/issues/452). Each send accepts `--cancel` by itself.
 - `UiAction::PodxtEdit` and `podxt/SendControl` use the existing `device edit`
   and `device edit-session` workflows because both already accept the typed
   live controls, including model choices. File edits use `podxt edit`.
@@ -1317,7 +1322,7 @@ variax-workbench device recall variax-linked 1B --yes --confirm --json
   require `--yes` for access and `--confirm` for selection before discovery.
 - Checked stored recall requires a verified backup, continuous same-attachment
   evidence for the starting slot, and exact synchronized images of both slots.
-  Its dedicated switch controls access in the build. A changed
+  Its dedicated switch remains closed pending native slot evidence. A changed
   guitar buffer blocks the recall, with no upload fallback from the CLI.
 - Linked recall uses the PODxt Live channel transaction from the editor.
   It checks the playing tone for unsaved edits, requires an independently
@@ -1331,7 +1336,7 @@ variax-workbench device recall variax-linked 1B --yes --confirm --json
   and tones still match. It verifies the original PODxt tone and guitar
   metadata and reports a failed return when either verification fails.
   A failed checked release stops further activity. The linked app switch
-  remains closed pending owner acceptance. Neither workflow stores a preset.
+  remains closed because these diagnostic checks exceed original recall. Neither workflow stores a preset.
 
 
 ### Stores
@@ -1348,16 +1353,15 @@ PODxt Live library backup. The selected slot and `--confirm` authorize the
 slot-specific store of its own backup bytes. Use `--unit ID` when multiple
 PODxt Live units match, and `--json` for a structured result.
 
-The shared #222 approval switch is closed. The Tone Locker and CLI use the
+The shared #222 switch is enabled. The Tone Locker and CLI use the
 same switch, gates and backup validation. The Tone Locker path verifies PODxt
 Live identity and compares the addressed slot with its backup entry before
-dispatch. Its store admission uses the separate owner decision in the [#222
-test card](podxt-store-test-card.md). Rig Check's save-step prerequisites
+dispatch. The [#222 test card](podxt-store-test-card.md) describes the verification sequence. Rig Check's save-step prerequisites
 apply within Rig Check. Ctrl+C can cancel before dispatch. After dispatch, the
 procedure waits for the receipt and verifies the addressed read-back before
 checked release. A missing receipt stops the transaction at seven seconds and
 reports that the slot state is unknown. Leave the rig untouched and report the
-result. The first native CLI store test is pending.
+result. Native CLI verification is pending.
 
 [#371](https://github.com/guirossibrum/VariaxWorkbench/issues/371) covers
 the current-tone store and both backup verification actions.
@@ -1379,8 +1383,7 @@ permission for a later invocation. Use `--unit ID` when more than one
 PODxt Live is listed. `--json` is available for each device operation.
 
 Store requires the explicitly named channel to match the playing channel.
-The shared replacement-store switch is closed, and the command reports the
-desktop reason before discovery. The admitted procedure rechecks the playing
+The shared replacement-store switch is enabled. The admitted procedure rechecks the playing
 tone after backup verification, compares the addressed saved slot with its
 backup entry, and verifies exact read-back after the receipt. Ctrl+C requests
 a stop before dispatch. The receipt and read-back finish after dispatch.
@@ -1456,15 +1459,13 @@ those positions from the guitar and save a new copy after checked release.
 The input file is preserved. The last position read or verified is left
 playing.
 
-Write and Sync use separate switches, both closed pending their first
-hardware tests. They require a verified firmware 3.10 backup with byte-level
+Write and Sync use separate enabled switches. They require a verified firmware 3.10 backup with byte-level
 restore images. Sync considers only modified models among the named slots.
-Before storing a model, the shared GUI procedure checks the full saved
-image against its restore image. It marks the position verified after
-full read-back. If the outcome is uncertain, the command stops the batch
+The shared procedure verifies the restore image locally and marks the
+slot complete on the editor acknowledgement. If the outcome is uncertain, the command stops the batch
 and reports the warning and any remaining pending slots. Ctrl+C requests
 a stop and checked release. Each command also accepts `--cancel` by itself.
-Bank names remain under [#205](https://github.com/guirossibrum/VariaxWorkbench/issues/205).
+Bank-name storage remains unavailable pending separate backup and recovery coverage under [#205](https://github.com/guirossibrum/VariaxWorkbench/issues/205).
 
 ### Catalogue only capabilities
 

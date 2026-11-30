@@ -460,7 +460,7 @@ fn live_read_tap_and_recovery_use_checked_release_and_end_rotates_drafts() {
 }
 
 #[test]
-fn linked_variax_panel_is_local_and_sends_are_closed_before_discovery() {
+fn linked_variax_panel_is_local_and_sends_require_live_mode() {
     let mut editor = EditSession::default();
     for (panel, label) in [
         ("none", "(no Variax)"),
@@ -482,7 +482,7 @@ fn linked_variax_panel_is_local_and_sends_are_closed_before_discovery() {
         );
         let (disposition, reason) = result.unwrap_err();
         assert_eq!(disposition, Disposition::Blocked);
-        assert!(reason.contains("#392"));
+        assert!(reason.contains("Enter Live"));
     }
 }
 
@@ -656,7 +656,7 @@ fn merge_is_reached_through_original_events_and_has_no_manual_command() {
 }
 
 #[test]
-fn parity_send_commands_refuse_before_discovery_and_copy_stays_local() {
+fn parity_send_commands_require_confirmation_and_copy_stays_local() {
     let mut editor = EditSession::default();
     editor.manual = Some(crate::pod_preset::PodTone::new_podxt_tone("Manual").unwrap());
     let trace = Trace::begin(Endpoint::Podxt);
@@ -670,15 +670,15 @@ fn parity_send_commands_refuse_before_discovery_and_copy_stays_local() {
     ] {
         let result = attempt(
             &mut editor,
-            &[action, "--yes", "--confirm"],
+            &[action, "--yes"],
             None,
             &trace,
-            || panic!("Closed editor send entered discovery"),
+            || panic!("Unconfirmed editor send entered discovery"),
             &unavailable,
         );
         let (disposition, message) = result.unwrap_err();
         assert_eq!(disposition, Disposition::Blocked);
-        assert!(message.contains("#393"));
+        assert!(message.contains("--confirm"));
     }
     assert!(unavailable.opened.borrow().is_empty());
     assert_eq!(editor.current_patch().unwrap().unwrap().name(), "Manual");

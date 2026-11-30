@@ -1,5 +1,4 @@
 use super::*;
-use crate::hardware_gates::PODXT_STORE_APPROVAL_REQUIRED;
 use line6_devices::{
     backup::BackupFolder,
     family::podxt::{BankKind, Location as Slot, PodxtRequest},
@@ -120,21 +119,27 @@ fn admitted(
 
 fn run_case(fake: &Fake) -> Report {
     let temp = tempfile::tempdir().unwrap();
-    admitted(
-        &request(&backup(temp.path()), None),
-        &Trace::begin(Endpoint::Podxt),
+    let backup = backup(temp.path());
+    invoke(
+        W::DeviceStore,
+        &[
+            "podxt",
+            "17B",
+            backup.to_str().unwrap(),
+            "--yes",
+            "--confirm",
+        ],
         fake,
         fixture,
     )
 }
 
 #[test]
-fn consent_and_closed_switch_refuse_before_discovery_or_backup_verification() {
+fn consent_refuses_before_discovery_or_backup_verification() {
     let fake = Fake::default();
     for (flags, expected) in [
         (&["--yes"][..], STORE_CONSENT),
         (&["--confirm"], STORE_CONSENT),
-        (&["--yes", "--confirm"], PODXT_STORE_APPROVAL_REQUIRED),
     ] {
         let mut args = vec!["podxt", "17B", "missing-backup"];
         args.extend_from_slice(flags);

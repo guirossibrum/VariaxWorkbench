@@ -397,18 +397,11 @@ fn assert_failed_owned_close(acknowledge: bool, expected_status: &str, frame_cou
 }
 
 #[test]
-fn offline_build_denies_native_store_and_store_policy_denies_other_writes() {
-    const {
-        assert!(!hardware_gates::STORE_OWNER_APPROVED);
-    }
-    const {
-        assert!(
-            !SETUP_STORE_OWNER_APPROVED && !hardware_gates::PODXT_REPLACEMENT_STORE_OWNER_APPROVED
-        );
-    }
-    for stage in [StoreStage::Tone, StoreStage::Setup, StoreStage::Sync] {
-        assert!(!admitted(stage));
-    }
+fn original_setup_restore_stays_closed_and_store_policy_denies_other_writes() {
+    assert!(StoreStage::Tone.approved());
+    assert!(StoreStage::Sync.approved());
+    assert!(!StoreStage::Setup.approved());
+    assert!(!admitted(StoreStage::Setup));
     for denied in [
         Operation::PodxtEditBufferWrite,
         Operation::PodxtAdditionalEditBufferWrite,

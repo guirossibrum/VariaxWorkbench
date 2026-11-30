@@ -975,7 +975,7 @@ fn variax_render_writes_only_a_new_file_and_matches_the_shared_renderer() {
 }
 
 #[test]
-fn device_locker_scripts_stage_open_prepare_and_refuse_closed_store() {
+fn device_locker_scripts_stage_open_prepare_and_require_store_confirmation() {
     use line6_devices::{
         backup::{BackupFolder, podxt_entry_name},
         family::podxt::{BankKind, EDIT_BUFFER_LEN, Location},
@@ -1031,7 +1031,10 @@ quit --discard --confirm
         "{errors}"
     );
     if store_closed {
-        assert!(errors.contains("PODxt store is not approved"), "{errors}");
+        assert!(
+            errors.contains(variax_workbench::hardware_gates::PODXT_STORE_APPROVAL_REQUIRED),
+            "{errors}"
+        );
     }
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(

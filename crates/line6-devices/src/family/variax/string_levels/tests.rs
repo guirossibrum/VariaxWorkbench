@@ -103,7 +103,7 @@ fn run_edit<T>(
     link.fail_at = fail_at;
     let mut log = Quiet;
     let mut session = Session::new(link, policy, &mut log);
-    let result = edit_on(&mut session, root, "levels", run);
+    let result = with_temporary_edit(&mut session, root, "levels", run);
     session.link.assert_finished();
     result
 }
@@ -151,7 +151,7 @@ fn verified_read_skips_notices_and_closes_the_session() {
         &AllowAll,
         &mut log,
     );
-    assert_eq!(read_on(&mut session).unwrap(), ORIGINAL);
+    assert_eq!(read_ram(&mut session).unwrap(), ORIGINAL);
     session.link.assert_finished();
 }
 
@@ -194,20 +194,9 @@ fn damaged_and_missing_ram_replies_refuse_and_cleanup() {
 }
 
 #[test]
-fn approvals_policy_and_identity_refuse_before_level_messages() {
+fn policy_and_identity_refuse_before_level_messages() {
     let tmp = TempRoot::new();
     let mut log = Quiet;
-    let mut session = Session::new(
-        Fake::from_bytes(Path::VariaxViaPodxt, vec![]),
-        &AllowAll,
-        &mut log,
-    );
-    assert!(read_ram(&mut session).unwrap_err().contains("approval"));
-    assert!(
-        with_temporary_edit(&mut session, tmp.path(), "levels", |_| Ok(()))
-            .unwrap_err()
-            .contains("approval")
-    );
     for (path, policy) in [
         (Path::VariaxViaPodxt, &AllClosed as &dyn GatePolicy),
         (Path::PodxtMidi, &AllowAll as &dyn GatePolicy),
@@ -253,7 +242,11 @@ fn backup_precedes_edits_and_restoration_uses_original_raw_words() {
         );
         verify_manifest(root).unwrap();
         assert_eq!(edit.set_ram(CHANGE)?, CHANGE);
-        assert!(edit.request_store().unwrap_err().contains("owner approval"));
+        assert!(
+            edit.request_store()
+                .unwrap_err()
+                .contains("verified backup")
+        );
         edit.restore_ram()
     })
     .unwrap();
@@ -504,7 +497,7 @@ fn run_editor<T>(
         &AllowAll,
         &mut log,
     );
-    let result = editor::with_editor_dialog_on(&mut session, run);
+    let result = with_editor_dialog(&mut session, run);
     session.link.assert_finished();
     result
 }
@@ -585,27 +578,22 @@ fn editor_timeout_releases_without_any_dialog_write() {
 }
 
 #[test]
-fn editor_switches_refuse_open_store_and_piezo_when_closed() {
-    let mut log = Quiet;
-    let mut session = Session::new(
-        Fake::from_bytes(Path::VariaxViaPodxt, vec![]),
-        &AllowAll,
-        &mut log,
-    );
-    assert!(
-        with_editor_dialog(&mut session, |_, _| -> Result<(), String> {
-            panic!("unapproved dialog")
-        })
-        .unwrap_err()
-        .contains("approval")
-    );
-    session.link.assert_finished();
-
+fn editor_switches_refuse_store_and_piezo_when_closed() {
     let mut script = start();
     script.push(read_levels(Levels([0; 6])));
     run_editor(script, |dialog, _| {
-        assert!(dialog.request_store().unwrap_err().contains("approval"));
-        assert!(dialog.set_piezo(true).unwrap_err().contains("approval"));
+        assert!(
+            dialog
+                .request_store()
+                .unwrap_err()
+                .contains("verified backup")
+        );
+        assert!(
+            dialog
+                .set_piezo(true)
+                .unwrap_err()
+                .contains("outside the shipped")
+        );
         Ok(())
     })
     .unwrap();

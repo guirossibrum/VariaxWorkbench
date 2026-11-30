@@ -1883,18 +1883,18 @@ fn normal_live_drive_drag_and_amp_switch_log_one_coalesced_checked_batch() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn file_actions_explain_disabled_transfers_and_label_staging() {
+fn file_actions_explain_route_availability_and_label_staging() {
     use variax_workbench::podxt_patch_transfer as transfer;
 
     for (action, tooltip, enabled) in [
         (
             transfer::Action::Get,
-            transfer::buffer_admission().unwrap_err(),
+            String::from("Wait for the PODxt Live and its Tone Locker bank to be ready."),
             false,
         ),
         (
             transfer::Action::SaveAmp,
-            transfer::flash_admission().unwrap_err(),
+            String::from("Wait for the PODxt Live and its Tone Locker bank to be ready."),
             false,
         ),
         (
@@ -2833,7 +2833,7 @@ fn close_prompt_logs_locker_and_staged_tone_discard_without_device_io() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn locker_setup_apply_is_exposed_and_blocked_by_the_targeted_send_switch() {
+fn locker_setup_apply_is_available_and_logs_the_attempt() {
     use crate::editor::podxt_panel::locker::tests::HeadlessLocker;
 
     let ctx = egui::Context::default();
@@ -2867,7 +2867,7 @@ fn locker_setup_apply_is_exposed_and_blocked_by_the_targeted_send_switch() {
     assert_eq!(
         rows.iter()
             .filter(|row| row["podxt_action"] == "apply_locker_setup"
-                && row["disposition"] == "blocked")
+                && row["disposition"] == "accepted")
             .count(),
         2
     );

@@ -612,6 +612,9 @@ fn followed_tuner_mode_is_visible_without_changing_the_playing_tone() {
         .snapshot
         .apply(ReadUpdate::TunerMode(true), now);
     assert!(stage_frame(&ctx, &mut app).contains("Tuner active on POD"));
+    app.podxt_mut().live.tuner.device_notice(true);
+    assert!(!app.podxt().live.tuner.pending_device_open());
+    assert!(!app.podxt().live.tuner.is_open());
     assert_eq!(app.podxt().live.snapshot.tone, before);
     app.podxt_mut()
         .live

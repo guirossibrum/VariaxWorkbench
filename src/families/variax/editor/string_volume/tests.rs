@@ -24,7 +24,7 @@ fn ready(worker: &mut Worker) {
 
 #[test]
 fn closed_ok_leaves_cancel_available() {
-    assert!(!editing_approved());
+    assert!(editing_approved());
     assert!(!store_approved());
     let (mut worker, received) = fake_worker(false);
     ready(&mut worker);

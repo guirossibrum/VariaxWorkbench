@@ -532,7 +532,7 @@ impl VariaxEditor {
                     let bank_refusal = rows.iter().any(|row| matches!(row, Row::Bank(_)))
                         .then(bank_name_store_refusal).flatten();
                     let write = ui.add_enabled(self.sync_rows_ready(Action::Sync, &rows), egui::Button::new("Write selected to Variax"))
-                        .on_disabled_hover_text(bank_refusal.unwrap_or("Sync stores await their first owner test and require a verified guitar."));
+                        .on_disabled_hover_text(bank_refusal.unwrap_or("Sync requires a verified guitar and a verified backup for the selected presets."));
                     #[cfg(test)]
                     self.slot_file_buttons.insert("sync-write", write.rect);
                     if let Some(input) = button_input(&write) {
@@ -1154,10 +1154,11 @@ mod tests {
     }
 
     #[test]
-    fn write_and_sync_switches_stay_closed_separately() {
-        assert!(!Action::WriteSelected.permitted());
-        assert!(!Action::Sync.permitted());
-        assert!(Action::ReadUnmodified.permitted());
+    fn write_and_sync_admit_preset_stores() {
+        for action in [Action::WriteSelected, Action::Sync, Action::ReadUnmodified] {
+            assert!(action.permitted());
+            action.check_gates().unwrap();
+        }
     }
 
     #[test]
@@ -1213,8 +1214,8 @@ mod tests {
         editor.open_download();
         assert!(editor.has_current_guitar_library());
         assert!(editor.sync_ready(Action::ReadUnmodified));
-        assert!(!editor.sync_ready(Action::WriteSelected));
-        assert!(!editor.sync_ready(Action::Sync));
+        assert!(editor.sync_ready(Action::WriteSelected));
+        assert!(editor.sync_ready(Action::Sync));
         assert!(!editor.device_sync.prompting());
     }
 

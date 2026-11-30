@@ -8,6 +8,10 @@ Integration results and remaining risks: [offline runtime and HD research](runti
 Detailed evidence and limitations: [body interpolation](body-definitions.md),
 [pickup response](pickup-response.md), [generator results](offline-generator-results.md), and [backlog](github-backlog.md).
 
+## Compile-time path switches
+
+- [x] [#450](https://github.com/guirossibrum/VariaxWorkbench/issues/450) enables the #222 PODxt original-tone and replacement stores and Locker Sync, #395 targeted buffer sends and immediate Amp Setup save, #393 Get/Send/Swap audition, #392 electric linked controls, #205 Variax preset Write/Sync, #206 String Volume read and temporary edit, and #274 Linux direct USB attachment admission. Existing gate, backup and confirmation requirements apply. Offline checks use scripted transports. These switch changes carry no new hardware results. The [roadmap](roadmap.md) records pending verification and closed paths.
+
 ## Verified and passing
 
 - [x] [#452](https://github.com/guirossibrum/VariaxWorkbench/issues/452) retains the latest PODxt Live edits per channel. Fake transports reproduce the 1B Stomp Drive edit and 1C round trip via the app and a hardware PC. The synchronized branch sends Program Change and the edited branch sends one `03 74` working-buffer frame. Headless checks verify that three unsaved slots show `!` and appear by slot and tone name at quit. Store and addressed revert clear the affected draft after the device transaction succeeds. The #450 owner decision opens automatic draft replay for the single-frame editor and hardware-PC path. Diagnostic whole-tone resend retains its separate closed switch. Hardware verification is pending.

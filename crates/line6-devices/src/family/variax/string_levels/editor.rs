@@ -3,6 +3,7 @@
 
 use super::*;
 
+// Both shipped Workbench layouts omit the Piezo checkbox (V08).
 pub const APPROVED_STRING_LEVEL_PIEZO: bool = false;
 
 /// The open dialog retains the six starting levels and their polarity in memory.
@@ -30,7 +31,7 @@ impl<L: Link> EditorDialog<'_, '_, L> {
 
     pub fn request_store(&mut self) -> Result<(), String> {
         if !APPROVED_STRING_LEVEL_STORE {
-            return Err("Variax string-level storage has no owner approval.".into());
+            return Err("Variax string-level storage requires a verified backup and recovery procedure for saved levels.".into());
         }
         self.send_store()
     }
@@ -45,7 +46,9 @@ impl<L: Link> EditorDialog<'_, '_, L> {
     /// The original action exists behind a checkbox omitted from the shipped dialog.
     pub fn set_piezo(&mut self, listen: bool) -> Result<(), String> {
         if !APPROVED_STRING_LEVEL_PIEZO {
-            return Err("Variax piezo listening has no owner approval.".into());
+            return Err(
+                "Piezo listening is outside the shipped String Volume Setup workflow.".into(),
+            );
         }
         self.set_piezo_on(listen)
     }
@@ -84,7 +87,7 @@ pub fn with_editor_dialog<L: Link, T>(
     run: impl FnOnce(&mut EditorDialog<'_, '_, L>, [f32; 6]) -> Result<T, String>,
 ) -> Result<T, String> {
     if !APPROVED_STRING_LEVEL_READ || !APPROVED_STRING_LEVEL_EDIT {
-        return Err("Variax string-level editing requires separate read and edit approval.".into());
+        return Err("Variax string-level editing requires enabled read and edit paths.".into());
     }
     with_editor_dialog_on(session, run)
 }

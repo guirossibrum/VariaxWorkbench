@@ -128,14 +128,15 @@ Earlier captures from floating windows using test presets with device discovery 
 - **Saving to the guitar.** Variax preset stores have been tested on hardware
   with an owner-run tool: a rename, a restore, a factory preset, and a preset
   edited in this app (with alternate tuning), each read back byte for byte.
-  Editor store workflows are untested on hardware.
+  The editor offers preset Write to device and Sync with a verified backup.
+  Those editor store paths are untested on hardware.
 - **Recording.** Try the recorder with synthetic audio or a WAV file and save
   a take from the desktop or CLI. This workflow is offline only.
   [Recording CLI](docs/cli-coverage.md#recording).
 
 ## Coming next
 
-- Restore a full Variax backup to the guitar and send/save from the editors.
+- Restore a full Variax backup to the guitar.
 - Bring more live guitar and POD workflows into the editors.
 - Validate USB recording and playback on Linux.
 - Extend device and platform support.

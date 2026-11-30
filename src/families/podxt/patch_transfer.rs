@@ -16,9 +16,9 @@ use line6_devices::{
 };
 use std::path::Path;
 
-// The #395 owner rig tests cover these two routes separately.
-const TARGETED_BUFFER_SEND_APPROVED: bool = false;
-const AMP_SETUP_FLASH_SEND_APPROVED: bool = false;
+// #450 opens the separate #395 working-buffer and confirmed Amp Setup paths.
+const TARGETED_BUFFER_SEND_APPROVED: bool = true;
+const AMP_SETUP_FLASH_SEND_APPROVED: bool = true;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -158,13 +158,13 @@ pub fn buffer_admission() -> Result<(), String> {
     if TARGETED_BUFFER_SEND_APPROVED && PodxtEditorWrite::admitted() {
         Ok(())
     } else {
-        Err("Targeted PODxt edit-buffer sends await the #395 owner rig test.".into())
+        Err("Targeted PODxt edit-buffer sends are disabled in this build.".into())
     }
 }
 
 pub fn flash_admission() -> Result<(), String> {
     if !AMP_SETUP_FLASH_SEND_APPROVED || !hardware_gates::STORE_OWNER_APPROVED {
-        return Err("PODxt Amp Setup flash writes await the #395 owner rig test.".into());
+        return Err("PODxt Amp Setup flash writes are disabled in this build.".into());
     }
     hardware_gates::run_podxt_store(|| Ok(()))
 }

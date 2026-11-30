@@ -5,12 +5,14 @@ use std::time::Duration;
 
 pub mod linked_variax;
 
+// Resend is a diagnostics workflow outside Line 6 Edit.
 const WHOLE_TONE_SEND_APPROVED: bool = false;
 // #452 and the #450 owner decision. Dirty-slot selection and hardware PC
 // use the Line 6 Edit 3.06 path, sending one 03 74 through the held session.
 const AUTOMATIC_DRAFT_REPLAY_APPROVED: bool = true;
 
-pub const WHOLE_TONE_LOCK_REASON: &str = "The separate #222 owner run is awaiting approval.";
+pub const WHOLE_TONE_LOCK_REASON: &str =
+    "Whole-tone resend uses a separate diagnostic sequence and is disabled.";
 pub const DRAFT_REPLAY_LOCK_REASON: &str =
     "PODxt session draft replay awaits separate owner approval.";
 

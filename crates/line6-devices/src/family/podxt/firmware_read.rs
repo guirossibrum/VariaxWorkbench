@@ -12,7 +12,7 @@ use crate::{
     session::{Link, Session, Wait},
 };
 
-/// Separate owner approval for collecting PODxt firmware evidence.
+/// The separate #271 compatibility sweep remains outside the shipped workflow.
 pub const APPROVED_FIRMWARE_READ: bool = false;
 
 /// The expected reply structure or library position for a raw frame.
@@ -41,7 +41,7 @@ pub fn read<L: Link>(
     received: impl FnMut(Reply, &[u8]),
 ) -> Result<(), String> {
     if !APPROVED_FIRMWARE_READ {
-        return Err("The PODxt firmware compatibility read has no owner approval.".into());
+        return Err("The PODxt firmware compatibility read is disabled in this build.".into());
     }
     read_on(session, stopping, received)
 }

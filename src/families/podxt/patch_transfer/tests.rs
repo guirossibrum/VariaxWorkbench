@@ -198,6 +198,27 @@ fn identity() -> (Vec<u8>, Option<Vec<u8>>) {
 }
 
 #[test]
+fn manual_edit_buffer_send_admits_one_original_frame() {
+    let payload = edit_buffer::encode(&tone("Working")).unwrap();
+    let mut expected = vec![0xf0, 0, 1, 0x0c, 3, 0x74, 0x0a];
+    expected.extend_from_slice(payload.as_bytes());
+    expected.push(0xf7);
+    let mut quiet = Quiet;
+    let mut session = Session::new(
+        Script::new([identity(), (expected, None)]),
+        &edit_buffer::Policy,
+        &mut quiet,
+    );
+    assert_eq!(
+        edit_buffer::Exchange::Send(&payload)
+            .run(&mut session, || false, &mut false)
+            .unwrap(),
+        None
+    );
+    assert!(session.link.frames.is_empty());
+}
+
+#[test]
 fn targeted_working_buffer_sends_only_identity_and_one_edit_frame() {
     let payload = edit_buffer::encode(&tone("Working")).unwrap();
     let mut expected = vec![0xf0, 0, 1, 0x0c, 3, 0x74, 0x0a];
@@ -209,10 +230,10 @@ fn targeted_working_buffer_sends_only_identity_and_one_edit_frame() {
         &BufferPolicy,
         &mut quiet,
     );
-    send_buffer_on(&mut session, &payload, || false).unwrap();
+    send_buffer(&mut session, &payload, || false).unwrap();
     assert!(session.link.frames.is_empty());
-    let mut blocked = Session::new(Script::new([]), &BufferPolicy, &mut quiet);
-    assert!(send_buffer(&mut blocked, &payload, || false).is_err());
+    let mut blocked = Session::new(Script::new([identity()]), &BufferPolicy, &mut quiet);
+    assert!(send_buffer(&mut blocked, &payload, || true).is_err());
 }
 
 #[test]
@@ -260,7 +281,7 @@ fn amp_flash_sends_one_addressed_tone_and_commit_and_obeys_ack() {
             &mut quiet,
         );
         let prepared = prepare_flash(&backup, slot, payload.clone()).unwrap();
-        let result = send_flash_on(&mut session, prepared, &StoreControl::default());
+        let result = send_flash(&mut session, prepared, &StoreControl::default());
         if response == Some(0x50) {
             assert_eq!(result.unwrap().raw, payload.edit_dump().raw);
         } else {
@@ -275,7 +296,9 @@ fn amp_flash_sends_one_addressed_tone_and_commit_and_obeys_ack() {
         &mut quiet,
     );
     let prepared = prepare_flash(&backup, slot, payload).unwrap();
-    assert!(send_flash(&mut blocked, prepared, &StoreControl::default()).is_err());
+    let control = StoreControl::default();
+    control.cancel();
+    assert!(send_flash(&mut blocked, prepared, &control).is_err());
 }
 
 #[test]
@@ -351,7 +374,7 @@ fn librarian_setup_uploads_only_the_original_amp_or_fx_subset() {
             &BufferPolicy,
             &mut quiet,
         );
-        send_buffer_on(&mut session, &plan.payload, || false).unwrap();
+        send_buffer(&mut session, &plan.payload, || false).unwrap();
         assert!(session.link.frames.is_empty());
 
         let channel = slot(BankKind::Tones, 17);

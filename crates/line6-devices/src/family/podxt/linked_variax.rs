@@ -1,11 +1,12 @@
 //! The PODxt Live editor's wrapped Variax controls.
 use super::{Link, Operation, Path, Request, Session};
 
-const EDITOR_SEND_LOCKED: bool = true;
+// #450 opens the original wrapped electric controls from #392.
+const EDITOR_SEND_LOCKED: bool = false;
 
 pub fn admission() -> Result<(), &'static str> {
     if EDITOR_SEND_LOCKED {
-        Err("Linked Variax editor sends await the owner-run rig test (#392).")
+        Err("Linked Variax editor sends are disabled in this build.")
     } else {
         Ok(())
     }
@@ -124,26 +125,21 @@ mod tests {
             &AllowAll,
             &mut quiet,
         );
-        send_control(&mut session, ElectricControl::Model, 15).unwrap();
-        send_control(&mut session, ElectricControl::Tone, 92).unwrap();
+        send(&mut session, ElectricControl::Model, 15).unwrap();
+        send(&mut session, ElectricControl::Tone, 92).unwrap();
         session.link.assert_finished();
     }
 
     #[test]
-    fn closed_switch_and_out_of_domain_values_send_nothing() {
+    fn out_of_domain_values_send_nothing() {
         let mut quiet = Quiet;
         let mut session = Session::new(
             Fake::from_bytes(Path::PodxtMidi, vec![]),
             &AllowAll,
             &mut quiet,
         );
-        assert!(
-            send(&mut session, ElectricControl::Model, 15)
-                .unwrap_err()
-                .contains("#392")
-        );
-        assert!(send_control(&mut session, ElectricControl::Model, 111).is_err());
-        assert!(send_control(&mut session, ElectricControl::Tone, 128).is_err());
+        assert!(send(&mut session, ElectricControl::Model, 111).is_err());
+        assert!(send(&mut session, ElectricControl::Tone, 128).is_err());
         session.link.assert_finished();
     }
 }

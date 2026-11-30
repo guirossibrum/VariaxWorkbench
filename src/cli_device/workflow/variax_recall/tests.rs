@@ -403,8 +403,8 @@ fn linked_request() -> Request {
 #[test]
 fn real_dispatch_requires_both_flags_and_keeps_compile_time_switches_closed() {
     for (mut request, flags) in [
-        (stored_request(), "first owner test"),
-        (linked_request(), "first owner test"),
+        (stored_request(), "diagnostic sequence"),
+        (linked_request(), "diagnostic sequence"),
     ] {
         let fake = Fake::default();
         for (yes, confirm) in [(false, false), (true, false), (false, true), (true, true)] {
