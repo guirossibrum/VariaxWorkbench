@@ -434,22 +434,31 @@ impl std::error::Error for RefreshError {}
 /// a unique match for the original preset. Only complete data reaches the editor.
 ///
 /// This uses the backup's gated program selections, settings reads, and read
-/// bank name (`0x6D`). DSP processing stays active.
+/// bank name (`0x6D`), with DSP bypassed during the sweep.
 pub fn refresh_library<L: Link>(
     _rig: &DeviceLock,
     session: &mut Session<L>,
     cancelled: impl Fn() -> bool,
     progress: impl FnMut(variax::Preset),
 ) -> Result<RefreshedLibrary, RefreshError> {
-    refresh_on(session, cancelled, progress)
+    refresh_on_with_dsp(session, cancelled, progress, true)
 }
 
-/// Link-level sweep shared with callers that hold the rig lock for the entire
-/// checked exchange. The caller must verify and release that link.
+/// Checked library capture on a caller-owned link. Capture leaves DSP active.
+/// The caller must verify and release that link.
 pub fn refresh_on<L: Link>(
     session: &mut Session<L>,
     cancelled: impl Fn() -> bool,
+    progress: impl FnMut(variax::Preset),
+) -> Result<RefreshedLibrary, RefreshError> {
+    refresh_on_with_dsp(session, cancelled, progress, false)
+}
+
+fn refresh_on_with_dsp<L: Link>(
+    session: &mut Session<L>,
+    cancelled: impl Fn() -> bool,
     mut progress: impl FnMut(variax::Preset),
+    bypass_dsp: bool,
 ) -> Result<RefreshedLibrary, RefreshError> {
     for operation in [
         Operation::VariaxIdentity,
@@ -476,6 +485,7 @@ pub fn refresh_on<L: Link>(
         |stored| progress(stored.preset),
         None,
         None,
+        bypass_dsp,
     )
     .map_err(|error| RefreshError::Preparation {
         message: error.message,

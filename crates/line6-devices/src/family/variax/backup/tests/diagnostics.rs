@@ -34,7 +34,7 @@ fn refresh(
     let mut fake = Fake::from_bytes(DevicePath::VariaxViaPodxt, script);
     fake.fail_at = fail_at;
     let mut session = Session::new(fake, &Policy(None), log);
-    let result = refresh_on(&mut session, || false, |_| {});
+    let result = refresh_on_with_dsp(&mut session, || false, |_| {}, true);
     session.link.assert_finished();
     let elapsed = session.link.elapsed();
     (result, session.link.writes, elapsed)
@@ -154,10 +154,12 @@ fn macos_startup_and_sweep_reproduce_silence_orphan_and_reopen_loop() {
 #[test]
 fn checked_sweep_keeps_failure_return_and_release_distinct_on_the_same_wire() {
     let mut script = refresh_identity(start(4));
+    dsp(&mut script, true);
     for program in (0..=4).rev() {
         select(&mut script, program, program);
     }
     bank(&mut script, vec![]);
+    dsp(&mut script, false);
     select(&mut script, 4, 4);
     end(&mut script);
     let fail_at = vec![script.len() - 1];

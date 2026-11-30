@@ -156,9 +156,12 @@ pub fn download<L: Link, T>(
         session,
         super::span_read::BRIDGE_SETTLE,
         |session| {
-            let sweep = with_refresh_dsp(session, working.is_some(), &cleanup_failed, |session| {
-                request_bundle(session, task, &stopping, progress)
-            })?;
+            let sweep = with_refresh_dsp(
+                session,
+                task.refresh().is_some(),
+                &cleanup_failed,
+                |session| request_bundle(session, task, &stopping, progress),
+            )?;
             let Some((library, _)) = sweep else {
                 return Ok(None);
             };
@@ -212,7 +215,7 @@ pub fn download_on_connect<L: Link>(
             }
             let starting = procedures::read_editor_patch(session, None, &stopping)?;
             let name = starting.name.clone();
-            let dsp_block = prepare.is_some();
+            let playback_requested = prepare.is_some();
             let image = prepare.map(|prepare| prepare(starting)).transpose();
             let working = match &image {
                 Ok(Some(image)) => Program::new(&name, image).map(Some),
@@ -225,7 +228,7 @@ pub fn download_on_connect<L: Link>(
             };
             let event = Trace::LibrarySweep.event();
             event.record(session, Outcome::Started);
-            let sweep = with_refresh_dsp(session, dsp_block, &cleanup_failed, |session| {
+            let sweep = with_refresh_dsp(session, true, &cleanup_failed, |session| {
                 request_bundle(session, task, &stopping, progress)
             });
             let (library, name_match) = match sweep {
@@ -279,7 +282,7 @@ pub fn download_on_connect<L: Link>(
                 library,
                 position,
                 used_fallback: name_match.is_none(),
-                stored_preset_recalled: !dsp_block && playback_failure.is_none(),
+                stored_preset_recalled: !playback_requested && playback_failure.is_none(),
                 playback_failure,
             }))
         },
@@ -288,7 +291,7 @@ pub fn download_on_connect<L: Link>(
     (result, cleanup_failed.get())
 }
 
-fn with_refresh_dsp<L: Link, T>(
+pub(super) fn with_refresh_dsp<L: Link, T>(
     session: &mut Session<L>,
     bypass: bool,
     cleanup_failed: &Cell<bool>,

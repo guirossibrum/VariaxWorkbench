@@ -1148,6 +1148,59 @@ mod editor_library {
     }
 
     #[test]
+    fn read_only_connection_refresh_restores_dsp_before_recall_or_release() {
+        for (cancel, read_fails) in [(false, false), (true, false), (false, true)] {
+            let mut script = start(false);
+            let mut metadata = [0; 96];
+            metadata[..5].copy_from_slice(b"Sound");
+            script.push((FIRST_BLOCK.to_vec(), packets(&encode_reply(&metadata))));
+            script.push((SECOND_BLOCK.to_vec(), packets(&encode_reply(&[0; 96]))));
+            dsp(&mut script, true);
+            if cancel {
+                read_preset(&mut script, 4);
+                read_preset(&mut script, 3);
+            } else if read_fails {
+                append(&mut script, &[0xc0, 4]);
+                append(&mut script, FIRST_BLOCK);
+            } else {
+                for highest in [4, 64, 69, 74, 79, 84, 89, 94, 99, 104, 109, 59] {
+                    read_bank(&mut script, highest, true);
+                }
+            }
+            dsp(&mut script, false);
+            if !cancel && !read_fails {
+                append(&mut script, &[0xc0, 55]);
+            }
+            finish(&mut script);
+
+            let mut quiet = Quiet;
+            let mut session = Session::new(
+                Fake::from_bytes(Path::VariaxViaPodxt, script),
+                &AllowAll,
+                &mut quiet,
+            );
+            let read = Cell::new(0);
+            let (result, cleanup_failed) = download_on_connect(
+                &mut session,
+                None::<fn(_) -> Result<procedures::Image, String>>,
+                || cancel && read.get() > 0,
+                |_| read.set(read.get() + 1),
+            );
+            assert!(!cleanup_failed);
+            if read_fails {
+                assert!(matches!(result, Err(error) if error.contains("Timed out")));
+            } else if cancel {
+                assert!(result.unwrap().is_none());
+            } else {
+                let completed = result.unwrap().unwrap();
+                assert_eq!(completed.library.presets.len(), 60);
+                assert!(completed.stored_preset_recalled);
+            }
+            session.link.assert_finished();
+        }
+    }
+
+    #[test]
     fn refresh_mid_bank_stop_discards_partial_bank_and_restores_dsp_at_release() {
         let mut script = start(true);
         read_preset(&mut script, 4);
