@@ -366,6 +366,43 @@ fn normal_catalogue_uses_the_same_cards_and_device_transcript() {
 }
 
 #[test]
+fn recovery_checks_the_route_inventory_without_opening_or_sending() {
+    let changed = "The PODxt Live USB attachment changed since step 0.2. Start a new run.";
+    let mut direct = Port::new(Faults::default());
+    let mut relayed = PracticePort::new(SimRig::shared(Faults::default()));
+    let direct_baseline = direct.direct_usb_inventory().unwrap();
+    let relay_baseline = crate::rig_check::computer::linux::usb(&*relayed.system(), "");
+    for (port, baseline) in [
+        (&mut direct as &mut dyn RigPort, direct_baseline.clone()),
+        (&mut relayed as &mut dyn RigPort, relay_baseline),
+    ] {
+        port.verify_recovery_attachment(&baseline).unwrap();
+        let mut replaced = baseline;
+        let device = replaced
+            .devices
+            .iter_mut()
+            .find(|device| device.is_podxt_live())
+            .unwrap();
+        device.address = None;
+        assert_eq!(
+            port.verify_recovery_attachment(&replaced),
+            Err(changed.into())
+        );
+        assert_eq!(
+            port.verify_recovery_attachment(&UsbView::default()),
+            Err(changed.into())
+        );
+        assert!(port.simulation().unwrap().borrow().written.is_empty());
+    }
+    direct.inventory_errors = 1;
+    assert_eq!(
+        direct.verify_recovery_attachment(&direct_baseline),
+        Err("simulated IOKit inventory unavailable".into())
+    );
+    assert!(direct.bus.borrow().events.is_empty());
+}
+
+#[test]
 fn computer_report_preserves_passive_usb_evidence_and_inventory_errors() {
     let location = "location ID 0x01200000, port 1-2, address 5";
     for (connected, inventory_errors, repeat, expected) in [
