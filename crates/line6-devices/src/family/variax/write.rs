@@ -170,7 +170,16 @@ impl WriteRequest<'_> {
     fn send_until<L: Link>(
         self,
         session: &mut Session<L>,
+        stopping: impl FnMut() -> bool,
+    ) -> Result<(), String> {
+        self.send_with(session, stopping, L::write)
+    }
+
+    fn send_with<L: Link>(
+        self,
+        session: &mut Session<L>,
         mut stopping: impl FnMut() -> bool,
+        write: fn(&mut L, &[u8]) -> Result<(), String>,
     ) -> Result<(), String> {
         let check_stop = || {
             if stopping() {
@@ -202,8 +211,14 @@ impl WriteRequest<'_> {
         event.record(session, Outcome::Started);
         let result = match self.1 {
             Message::Bridge(_) | Message::Tone(_) | Message::SelectBank(_) => session.send(self),
-            Message::Full(_) => session.send_chunked_sysex(self, BRIDGE_CHUNK, None, check_stop),
-            _ => session.send_chunked_sysex(self, BRIDGE_CHUNK, Some(HEADER.len() + 1), check_stop),
+            Message::Full(_) => session.stream_sysex(self, BRIDGE_CHUNK, None, check_stop, write),
+            _ => session.stream_sysex(
+                self,
+                BRIDGE_CHUNK,
+                Some(HEADER.len() + 1),
+                check_stop,
+                write,
+            ),
         };
         event.sent(session, result, failure)
     }
@@ -373,6 +388,11 @@ fn send_edits<L: Link>(
     mut stopping: impl FnMut() -> bool,
     wait_for_ack: bool,
 ) -> Result<(), String> {
+    let write = if wait_for_ack {
+        L::write
+    } else {
+        L::write_live_program
+    };
     let send_diff = |session: &mut Session<L>,
                      previous: &Program<'_>,
                      next: &Program<'_>,
@@ -383,7 +403,7 @@ fn send_edits<L: Link>(
         if wait_for_ack {
             send_difference(session, &bytes, stopping)
         } else {
-            WriteRequest(G6, Message::Difference(&bytes)).send_until(session, stopping)
+            WriteRequest(G6, Message::Difference(&bytes)).send_with(session, stopping, write)
         }
     };
     for edit in edits {
@@ -391,8 +411,11 @@ fn send_edits<L: Link>(
             return Err("Variax transfer stopped.".into());
         }
         match edit {
-            Edit::Full(program) => WriteRequest(G6, Message::Full(&full(program)))
-                .send_until(session, &mut stopping)?,
+            Edit::Full(program) => WriteRequest(G6, Message::Full(&full(program))).send_with(
+                session,
+                &mut stopping,
+                write,
+            )?,
             Edit::Difference { previous, next } => {
                 send_diff(session, previous, next, &mut stopping)?;
             }
@@ -402,8 +425,11 @@ fn send_edits<L: Link>(
                 full: program,
             } => {
                 send_diff(session, previous, transition, &mut stopping)?;
-                WriteRequest(G6, Message::Full(&full(program)))
-                    .send_until(session, &mut stopping)?;
+                WriteRequest(G6, Message::Full(&full(program))).send_with(
+                    session,
+                    &mut stopping,
+                    write,
+                )?;
             }
             Edit::Tone(value) => {
                 WriteRequest(G6, Message::Tone((127.0 * value) as u8)).send(session)?

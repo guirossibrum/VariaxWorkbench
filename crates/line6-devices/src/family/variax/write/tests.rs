@@ -14,6 +14,7 @@ struct Recording {
     writes: Vec<Vec<u8>>,
     transcript: Vec<String>,
     reply_read_at: Vec<usize>,
+    live_program_chunks: usize,
     elapsed: Duration,
     reply: Option<Vec<u8>>,
     difference_replies: VecDeque<Vec<Vec<u8>>>,
@@ -57,6 +58,11 @@ impl Link for Recording {
             return Err("simulated write failure".into());
         }
         Ok(())
+    }
+
+    fn write_live_program(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.live_program_chunks += 1;
+        self.write(bytes)
     }
 
     fn read(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>, String> {
@@ -1353,4 +1359,40 @@ mod editor_library {
         assert_eq!(result, Ok(Some(())));
         session.link.assert_finished();
     }
+}
+
+#[test]
+fn connected_live_programs_stream_with_native_pacing_and_no_reply_wait() {
+    let before = packed("Previous");
+    let after = packed("Next");
+    let previous = Program::new("Previous", &before).unwrap();
+    let next = Program::new("Next", &after).unwrap();
+    let delta = difference(&previous, &next).unwrap();
+    let upload = full(&next);
+    let expected: Vec<_> = [
+        &delta[..HEADER.len() + 1],
+        &delta[HEADER.len() + 1..delta.len() - 1],
+        &[0xf7],
+        &upload,
+    ]
+    .into_iter()
+    .flat_map(|bytes| bytes.chunks(BRIDGE_CHUNK))
+    .collect();
+
+    let mut link = Recording::default();
+    let mut quiet = Quiet;
+    let mut session = Session::new(&mut link as &mut dyn Link, &AllowAll, &mut quiet);
+    edit_editor_connected(
+        &mut session,
+        Edit::AlternateTuning {
+            previous: &previous,
+            transition: &next,
+            full: &next,
+        },
+        || false,
+    )
+    .unwrap();
+    assert_eq!(link.writes, expected);
+    assert_eq!(link.live_program_chunks, expected.len());
+    assert_eq!(link.elapsed, Duration::ZERO);
 }

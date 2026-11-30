@@ -110,7 +110,6 @@ impl Model {
 #[derive(Clone, Copy)]
 enum Action {
     Automatic,
-    ModelChange,
     Tone(f32),
     Select,
     Program(Preset),
@@ -122,12 +121,12 @@ enum Action {
 
 impl Action {
     fn is_control_change(self) -> bool {
-        matches!(self, Self::Automatic | Self::ModelChange | Self::Tone(_))
+        matches!(self, Self::Automatic | Self::Tone(_))
     }
 
     fn command(self) -> Command {
         match self {
-            Self::Automatic | Self::ModelChange | Self::Tone(_) => Command::LiveEditUpdate,
+            Self::Automatic | Self::Tone(_) => Command::LiveEditUpdate,
             Self::Select => Command::LoadSlot,
             Self::Program(_) => Command::SelectDevicePreset,
             Self::Send => Command::SendEditBuffer,
@@ -161,7 +160,29 @@ pub(super) fn submit_event(trace: &Operation, event: LiveSubmitEvent, dispositio
     trace.variax_editor(EditorAction::LiveSubmit { event }, disposition);
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GestureControl {
+    Parameter { slot: u32, parameter: u32 },
+    TuningShift(usize),
+}
+
+impl GestureControl {
+    fn from_edit(edit: EditorAction) -> Option<Self> {
+        match edit {
+            EditorAction::ParameterNumber {
+                slot,
+                parameter,
+                gesture: diagnostics::NumericGesture::Slider | diagnostics::NumericGesture::Dial,
+                ..
+            } => Some(Self::Parameter { slot, parameter }),
+            EditorAction::TuningShift { string, .. } => Some(Self::TuningShift(string)),
+            _ => None,
+        }
+    }
+}
+
 struct QueuedEdit {
+    gesture: Option<GestureControl>,
     model: Model,
     action: Action,
     trace: Operation,
@@ -292,9 +313,7 @@ impl LiveEdit {
             return true;
         }
         match action {
-            Action::Automatic | Action::ModelChange | Action::Tone(_) | Action::Select => {
-                live_edit_admission().is_ok()
-            }
+            Action::Automatic | Action::Tone(_) | Action::Select => live_edit_admission().is_ok(),
             Action::Program(_) => !VARIAX_PRESET_SELECT_LOCKED,
             Action::Send => !MANUAL_EDIT_BUFFER_SEND_LOCKED,
             Action::LibrarianAudition => !LIBRARIAN_AUDITION_LOCKED,
@@ -322,10 +341,32 @@ impl LiveEdit {
             && self.attachment.is_some()
     }
 
-    fn stage(&mut self, model: Model, action: Action, trace: Operation) {
+    fn stage(
+        &mut self,
+        model: Model,
+        action: Action,
+        trace: Operation,
+        gesture: Option<GestureControl>,
+    ) {
         self.seen = Some(model.clone());
         dispatch(&trace, action, LiveStage::Queue, Disposition::Queued);
+        // Only replace pending samples of one continuous control. Discrete
+        // edits and the pickup enable/disable pair keep their order.
+        if gesture.is_some()
+            && self.queued.back().is_some_and(|pending| {
+                pending.gesture == gesture && pending.model.same_location(&model)
+            })
+        {
+            let pending = self.queued.pop_back().expect("matching gesture");
+            dispatch(
+                &pending.trace,
+                pending.action,
+                LiveStage::Coalesce,
+                Disposition::Coalesced,
+            );
+        }
         self.queued.push_back(QueuedEdit {
+            gesture,
             model,
             action,
             trace,
@@ -479,8 +520,8 @@ impl VariaxEditor {
                 new,
                 ..
             } => Action::Tone(new),
-            EditorAction::Model { .. } => Action::ModelChange,
-            EditorAction::ModelEnabled { .. }
+            EditorAction::Model { .. }
+            | EditorAction::ModelEnabled { .. }
             | EditorAction::ParameterSwitch { .. }
             | EditorAction::ParameterInteger { .. }
             | EditorAction::ParameterNumber { .. }
@@ -551,10 +592,15 @@ impl VariaxEditor {
         {
             let mut both = model.clone();
             if both.preset.set_enabled(slot, true).is_ok() {
-                self.live_edit.stage(both, action, trace.clone());
+                self.live_edit.stage(both, action, trace.clone(), None);
             }
         }
-        self.live_edit.stage(model, action, trace.clone());
+        self.live_edit.stage(
+            model,
+            action,
+            trace.clone(),
+            GestureControl::from_edit(edit),
+        );
         self.dispatch_live_control();
     }
 
@@ -1037,6 +1083,7 @@ impl VariaxEditor {
             model,
             action,
             trace,
+            ..
         }) = self.live_edit.queued.pop_front()
         {
             self.start_edit_buffer_with(action, Some(model), trace);
@@ -1139,10 +1186,7 @@ impl VariaxEditor {
                         .unwrap_or_else(|| "Unexpected Variax audition reply.".into()),
                 );
             }
-            (
-                Action::Automatic | Action::ModelChange | Action::Send | Action::GetPlayback,
-                Ok(Reply::Sent(image)),
-            ) => {
+            (Action::Automatic | Action::Send | Action::GetPlayback, Ok(Reply::Sent(image))) => {
                 record(&work.trace, work.action, Disposition::Applied);
                 self.live_edit.sent = work.model.map(|model| (model, image));
                 self.live_edit.recalled = None;
@@ -1753,7 +1797,39 @@ mod tests {
     }
 
     #[test]
-    fn queued_controls_keep_intermediate_values_and_route_tone_and_tuning() {
+    fn body_and_pickup_choices_use_the_live_difference_sender() {
+        use super::super::{BODY, PICKUP1, PICKUP2, procedure_device::tests::CheckedWireDevice};
+
+        let (_, mut app) = app();
+        let editor = app.variax_mut();
+        editor.open_example();
+        connect(editor, None);
+        editor.live_edit.device = Some(Arc::new(CheckedWireDevice));
+        editor.live_edit.fake_manual_send_unlocked = true;
+        editor.start_edit_buffer_with(Action::Send, editor.live_model(), diagnostics::begin());
+        complete(editor);
+        assert!(editor.error.is_none());
+
+        // The wire fixture accepts one 0x3B per dispatch once a baseline
+        // exists. It rejects a full upload or an ACK wait.
+        for slot in [BODY, PICKUP1, PICKUP2] {
+            let trace = diagnostics::begin();
+            editor.live_control_changed(
+                EditorAction::Model {
+                    slot,
+                    old: 0,
+                    new: 1,
+                    input: WidgetInput::Other,
+                },
+                &trace,
+            );
+            complete(editor);
+            assert!(editor.error.is_none());
+        }
+    }
+
+    #[test]
+    fn queued_drag_keeps_latest_sample_and_preserves_tone_and_tuning_order() {
         let (_, mut app) = app();
         let editor = app.variax_mut();
         editor.open_example();
@@ -1820,7 +1896,7 @@ mod tests {
             },
             &trace,
         );
-        assert_eq!(editor.live_edit.queued.len(), 4);
+        assert_eq!(editor.live_edit.queued.len(), 3);
         finish.send(()).unwrap();
         while editor.live_edit.busy() {
             complete(editor);
@@ -1831,10 +1907,6 @@ mod tests {
                 Call::Tone(0.5),
                 Call::Difference {
                     before: String::new(),
-                    after: "First draft".into()
-                },
-                Call::Difference {
-                    before: "First draft".into(),
                     after: "Second draft".into()
                 },
                 Call::Transition("Second draft".into()),

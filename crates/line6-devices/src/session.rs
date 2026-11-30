@@ -66,13 +66,17 @@ pub enum Receive {
     Gap { prefix: Vec<u8>, reason: String },
 }
 
-/// Raw byte transport. Only [`Session::send`] calls `write`.
+/// Raw byte transport used by gated session requests.
 pub trait Link {
     fn path(&self) -> Path;
     fn route_class(&self) -> RouteClass {
         RouteClass::Unspecified
     }
     fn write(&mut self, bytes: &[u8]) -> Result<(), String>;
+    /// Write a chunk of an ordinary live program using native transport pacing.
+    fn write_live_program(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.write(bytes)
+    }
     /// One packet or chunk, or `None` when `wait` passes with nothing.
     fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String>;
     /// Report a counted prefix and a terminal gap together. Links without
@@ -102,6 +106,9 @@ impl<L: Link + ?Sized> Link for &mut L {
     }
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
         (**self).write(bytes)
+    }
+    fn write_live_program(&mut self, bytes: &[u8]) -> Result<(), String> {
+        (**self).write_live_program(bytes)
     }
     fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
         (**self).read(wait)
@@ -443,7 +450,24 @@ impl<'a, L: Link> Session<'a, L> {
         request: R,
         chunk_size: usize,
         separate_header_len: Option<usize>,
+        check_stop: impl FnMut() -> Result<(), &'static str>,
+    ) -> Result<(), String> {
+        self.stream_sysex(
+            request,
+            chunk_size,
+            separate_header_len,
+            check_stop,
+            L::write,
+        )
+    }
+
+    pub(crate) fn stream_sysex<R: Request>(
+        &mut self,
+        request: R,
+        chunk_size: usize,
+        separate_header_len: Option<usize>,
         mut check_stop: impl FnMut() -> Result<(), &'static str>,
+        write: fn(&mut L, &[u8]) -> Result<(), String>,
     ) -> Result<(), String> {
         let (started, bytes) = self.begin_send(request)?;
         self.note(format!("OUT {}", hex(&bytes)));
@@ -460,11 +484,11 @@ impl<'a, L: Link> Session<'a, L> {
         for (index, chunk) in chunks.enumerate() {
             let (result, possibly_partial, outcome) = match check_stop() {
                 Err(message) => (Err(message.into()), index != 0, Outcome::Cancelled),
-                Ok(()) => (self.link.write(chunk), true, Outcome::Failed),
+                Ok(()) => (write(&mut self.link, chunk), true, Outcome::Failed),
             };
             if let Err(error) = result {
                 let cleanup = if possibly_partial {
-                    self.link.write(&[0xf7])
+                    write(&mut self.link, &[0xf7])
                 } else {
                     Ok(())
                 };
