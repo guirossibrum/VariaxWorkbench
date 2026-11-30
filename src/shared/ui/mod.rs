@@ -22,6 +22,7 @@ pub mod editor_layout;
 pub mod gallery;
 pub mod interaction;
 pub mod knob;
+pub mod native;
 pub mod podxt_art;
 pub mod theme;
 pub mod tuner_popup;

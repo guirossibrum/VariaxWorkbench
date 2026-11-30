@@ -1792,6 +1792,36 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn follow_updates_while_the_wayland_viewport_is_hidden() {
+        use variax_workbench::ui::native::HiddenWaylandViewport;
+
+        let (ctx, mut app) = app();
+        let editor = app.variax_mut();
+        editor.follow.test_source = Some(fake_source);
+        let tab = refresh_tests::verified_tab();
+        editor.observe_device(Some(&tab));
+
+        let viewport = HiddenWaylandViewport::new();
+        viewport.redraw(&ctx, |ctx| poll_follow(editor, ctx));
+        let timeout = Instant::now() + Duration::from_secs(2);
+        let worker = editor.follow.worker.as_ref().unwrap();
+        while worker.progress.lock().unwrap().snapshot.volume != Some(64) {
+            assert!(
+                Instant::now() < timeout,
+                "Follow stalled without a rendered frame"
+            );
+            std::thread::yield_now();
+        }
+        assert_eq!(editor.follow.snapshot.volume, None);
+        viewport.redraw(&ctx, |ctx| poll_follow(editor, ctx));
+        assert_eq!(editor.follow.snapshot.volume, Some(64));
+
+        editor.observe_device(None);
+        poll_until(editor, &ctx, |follow| !follow.busy());
+    }
+
     #[test]
     fn follow_starts_only_after_verification_and_checkbox_preserves_opt_out() {
         use crate::editor::detection::DeviceSupport;

@@ -224,15 +224,11 @@ fn window(options: Options) -> std::process::ExitCode {
     let requested_mode = options
         .practice
         .map(|p| if p { Mode::Practice } else { Mode::Real });
-    let native = eframe::NativeOptions {
-        #[cfg(target_os = "macos")]
-        renderer: eframe::Renderer::Glow,
-        viewport: egui::ViewportBuilder::default().with_inner_size([1180.0, 800.0]),
-        ..Default::default()
-    };
-    let result = eframe::run_native(
+    let result = variax_workbench::ui::native::run(
         "Rig Check",
-        native,
+        egui::ViewportBuilder::default().with_inner_size([1180.0, 800.0]),
+        "auto",
+        variax_workbench::session_log::Endpoint::RigCheck,
         Box::new(move |cc| {
             rig_check::gui::apply_theme(&cc.egui_ctx);
             Ok(Box::new(App::new(
