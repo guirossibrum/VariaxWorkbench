@@ -10,6 +10,8 @@ Detailed evidence and limitations: [body interpolation](body-definitions.md),
 
 ## Verified and passing
 
+- [x] The shell toolbar shares one button height, baseline and spacing on Home, PODxt Live and Variax Workbench. Whole buttons wrap to the left edge of the menu when space runs out. The offline fixture covers 36 frames at four widths, including the macOS title-bar inset at 2× and the Detect devices confirmation. Native macOS verification is pending. [#427](https://github.com/guirossibrum/VariaxWorkbench/issues/427).
+
 - [x] [#424](https://github.com/guirossibrum/VariaxWorkbench/issues/424) inventories the 13 original coefficient imports and adds an opt-in Rust profile that matches 206,228 recorded scalar tuples, 110 generator cases and 60 original Java/native factory programs on Linux x86-64. Double tangent uses two exact lookups and differs from host glibc on 544 of 262,143 unrecorded grid inputs. [Sources, licences and offline replay](math-profiles.md#pinned-glibc-corpus-candidate-424).
 
 - [x] [#421](https://github.com/guirossibrum/VariaxWorkbench/issues/421) publishes a complete startup Variax library with zero, one or several starting-name matches. Fake transports cover the last matching preset or program 55, admitted working-buffer and post-refresh playback, and publication with a separate, logged playback warning. Owner verification with an edited buffer is pending.
