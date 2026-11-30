@@ -557,6 +557,7 @@ fn coverage_lists_gui_controls_and_capabilities() {
         "`DeviceCheckAuxAction::PodxtBackup` | Implemented · `device backup`",
         "`PodxtAction::RefreshToneBank` | Implemented · `device download`",
         "`ShellAction::RetryDownload` | Implemented · `device download`",
+        "`ShellAction::RetryPodxtIdentity` | Implemented · `device status`",
         "`VariaxCommand::GetEditBuffer` | Implemented · `device download`",
         "`VariaxCommand::OpenDownloadedLibrary` | Implemented · `session`",
         "`ShellAction::OpenDeviceCheck` | Implemented · `device check`",

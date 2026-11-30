@@ -57,6 +57,8 @@ pub enum Verification {
     Checking,
     Verified,
     Unverified(String),
+    UnverifiedWithRetry(String),
+    IdentityBusy,
     UnverifiedFirmware(String),
     Unsupported,
 }
@@ -66,6 +68,7 @@ enum Status {
     Checking,
     Connected,
     Unverified(String),
+    IdentityBusy,
     UnverifiedFirmware(String),
     Unsupported,
     Waiting,
@@ -91,6 +94,7 @@ struct Row {
     wait_reason: Option<&'static str>,
     reconnected: bool,
     offer_guitar_editor: bool,
+    offer_identity_retry: bool,
     shown: bool,
     status_trace: Operation,
     last_drawn_status: Cell<Option<ConnectionCardState>>,
@@ -167,6 +171,7 @@ impl Connections {
             wait_reason: None,
             reconnected: existing.is_some(),
             offer_guitar_editor: false,
+            offer_identity_retry: false,
             shown: true,
             status_trace: Operation::begin(Endpoint::Workbench),
             last_drawn_status: Cell::new(None),
@@ -216,10 +221,17 @@ impl Connections {
             return;
         }
         row.wait_reason = None;
+        row.offer_identity_retry = matches!(
+            verification,
+            Verification::UnverifiedWithRetry(_) | Verification::IdentityBusy
+        );
         row.status = match verification {
             Verification::Checking => Status::Checking,
             Verification::Verified => Status::Connected,
-            Verification::Unverified(reason) => Status::Unverified(reason),
+            Verification::Unverified(reason) | Verification::UnverifiedWithRetry(reason) => {
+                Status::Unverified(reason)
+            }
+            Verification::IdentityBusy => Status::IdentityBusy,
             Verification::UnverifiedFirmware(reason) => Status::UnverifiedFirmware(reason),
             Verification::Unsupported => Status::Unsupported,
         };

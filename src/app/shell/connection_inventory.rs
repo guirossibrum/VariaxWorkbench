@@ -1,6 +1,6 @@
 //! Project current detector outcomes into the connection window.
 use super::super::detection::{DetectedDevice, DeviceKey, DeviceSupport, diagnostics};
-use super::events::{Disposition, ShellAction, endpoint};
+use super::events::{Disposition, ShellAction, ShellInput, endpoint};
 use super::tabs::{Connection, PODXT_SYNC_RESOURCE, SyncAdmission, SyncRetry, SyncUpdate};
 use super::{Workbench, card_icon, egui, registry};
 use std::{
@@ -521,19 +521,34 @@ impl Workbench {
             Action::SkipDownload(attachment) => (attachment, ShellAction::SkipDownload),
             Action::CancelDownload(attachment) => (attachment, ShellAction::CancelDownload),
             Action::Retry(attachment) => (attachment, ShellAction::RetryDownload),
+            Action::RetryPodxtIdentity(attachment) => (attachment, ShellAction::RetryPodxtIdentity),
             _ => return,
         };
         let family = self.connection_family(attachment);
+        let invocation = self.shell_invocation(command, ShellInput::Button, family);
         let Some(row) = self
             .connection_inventory
             .rows
             .values_mut()
             .find(|row| row.attachment == attachment && row.current.is_some())
         else {
-            self.shell_button(command, family, Disposition::Blocked);
+            invocation.record(Disposition::Blocked);
             return;
         };
         let disposition = match action {
+            Action::RetryPodxtIdentity(_) => {
+                let trace = invocation.operation.clone();
+                if row.current.as_ref().is_some_and(|key| {
+                    self.detection
+                        .as_mut()
+                        .is_some_and(|service| service.queue_podxt_identity_retry(key, trace))
+                }) {
+                    self.next_detection = Instant::now();
+                    Disposition::Queued
+                } else {
+                    Disposition::Blocked
+                }
+            }
             Action::AllowDownload(_) if matches!(row.sync, Sync::Consent) => {
                 row.sync = Sync::Approved;
                 Disposition::Queued
@@ -593,7 +608,7 @@ impl Workbench {
             },
             _ => Disposition::Blocked,
         };
-        self.shell_button(command, family, disposition);
+        invocation.record(disposition);
         ctx.request_repaint();
     }
 }
@@ -940,9 +955,19 @@ fn verification(device: &DetectedDevice) -> Option<Verification> {
         ),
         DeviceSupport::UsbOnly => match device.pod_warning {
             Some(notice) => Verification::UnverifiedFirmware(notice.message()),
-            None => Verification::Unverified(device.guitar_status.clone().unwrap_or_else(|| {
-                "No verified identity is available for this connection.".into()
-            })),
+            None => {
+                if device.podxt_identity_busy {
+                    return Some(Verification::IdentityBusy);
+                }
+                let reason = device.guitar_status.clone().unwrap_or_else(|| {
+                    "No verified identity is available for this connection.".into()
+                });
+                if device.retry_podxt_identity {
+                    Verification::UnverifiedWithRetry(reason)
+                } else {
+                    Verification::Unverified(reason)
+                }
+            }
         },
     })
 }

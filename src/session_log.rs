@@ -316,6 +316,7 @@ pub enum ShellAction {
     SkipDownload,
     CancelDownload,
     RetryDownload,
+    RetryPodxtIdentity,
     ShowSyncProgress,
     HideSyncProgress,
     CloseSyncProgress,

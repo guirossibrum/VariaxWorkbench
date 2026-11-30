@@ -131,6 +131,7 @@ pub enum ConnectionReason {
     NoOffer,
     SpawnRefused,
     QuitDeadline,
+    ReleaseHung,
     SupersededByDownload,
     SupersededByVerification,
     TransferFailed,

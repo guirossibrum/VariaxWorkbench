@@ -25,10 +25,14 @@ pub(super) use notice::SaveListener;
 pub(super) use notice::{FreshSavedSlot, SavedSlotRefresh};
 
 use super::ProductFamily;
-use identity::{Guitar, Identify, Job, JobKind, Outcome, Worker};
+use identity::{Guitar, Identify, Job, JobKind, Outcome, PendingPodxtRelease, Worker};
+#[cfg(all(test, feature = "usb"))]
+pub(super) use identity::{pod::identify_and_release, simulate_podxt_startup};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+pub(super) const PODXT_RELEASE_HUNG: &str =
+    "PODxt Live MIDI port did not close. You may need to replug its USB cable.";
 const LINUX_GUITAR_ABSENT_INTERVAL: Duration = Duration::from_secs(3);
 const LINUX_GUITAR_PRESENT_INTERVAL: Duration = Duration::from_secs(8);
 
@@ -141,6 +145,8 @@ pub(super) struct DetectedDevice {
     pub guitar_warning: Option<FirmwareNotice>,
     pub pod_warning: Option<FirmwareNotice>,
     pub refresh_guitar: bool,
+    pub retry_podxt_identity: bool,
+    pub podxt_identity_busy: bool,
 }
 
 pub(super) trait PresenceSource {
@@ -382,6 +388,7 @@ struct Bridge {
     queued: Option<JobKind>,
     running: Option<JobKind>,
     waiting_for_other_process: bool,
+    mac_pod_silent: bool,
     pod: Option<&'static str>,
     guitar: Option<(u64, GuitarIdentity)>,
     guitar_verification_uncertain: bool,
@@ -409,6 +416,7 @@ impl Bridge {
             queued: enabled.then_some(JobKind::Initial),
             running: None,
             waiting_for_other_process: false,
+            mac_pod_silent: false,
             pod: None,
             guitar: None,
             guitar_verification_uncertain: false,
@@ -519,6 +527,11 @@ impl Bridge {
                 _ => return,
             }
         }
+        if kind == JobKind::Initial
+            && !matches!(outcome, Outcome::Deferred | Outcome::OtherProcessBusy)
+        {
+            self.mac_pod_silent = matches!(outcome, Outcome::MacPodSilent);
+        }
         match outcome {
             Outcome::BindingObserved => {
                 self.running = None;
@@ -551,14 +564,12 @@ impl Bridge {
                 self.status = "PODxt Live interface 0 identity request sent. No reply in three seconds. USB release completed.".into();
             }
             Outcome::PodIdentityReleaseFailed => {
-                self.running = None;
-                self.waiting_for_other_process = false;
-                self.pod = None;
-                self.guitar = None;
-                self.queued = None;
-                self.suspended = true;
+                self.suspend_after_podxt_release();
                 self.status =
                     "PODxt Live identity connection release could not be verified.".into();
+            }
+            Outcome::PodIdentityReleaseHung(_) => {
+                unreachable!("release lease has its own dispatch")
             }
             Outcome::UnverifiedPod(notice) => {
                 self.running = None;
@@ -667,6 +678,33 @@ impl Bridge {
                 }
             }
         }
+    }
+
+    fn suspend_after_podxt_release(&mut self) {
+        self.running = None;
+        self.waiting_for_other_process = false;
+        self.mac_pod_silent = false;
+        self.pod = None;
+        self.guitar = None;
+        self.queued = None;
+        self.suspended = true;
+    }
+
+    fn warn_release_hung(&mut self) {
+        self.suspend_after_podxt_release();
+        if let Some(notice) = self.pod_warning.take() {
+            self.status = notice.message();
+        }
+        if !self.status.is_empty() && self.status != "checking…" {
+            self.status.push(' ');
+        } else {
+            self.status.clear();
+        }
+        self.status.push_str(PODXT_RELEASE_HUNG);
+    }
+
+    fn podxt_identity_busy(&self) -> bool {
+        self.pod.is_none() && self.waiting_for_other_process
     }
 
     fn mark_guitar_uncertain(&mut self) {
@@ -811,6 +849,8 @@ pub(super) struct DetectionService {
     worker: Option<Worker>,
     next_mac_identity: Option<Instant>,
     trace_root: Option<TraceOperation>,
+    pending_podxt_release: Option<PendingPodxtRelease>,
+    inventory_current: bool,
     #[cfg(all(feature = "usb", target_os = "macos", not(test)))]
     mac_quit_deadline: Option<Instant>,
 }
@@ -863,9 +903,17 @@ impl DetectionService {
             worker: None,
             next_mac_identity: None,
             trace_root: None,
+            pending_podxt_release: None,
+            inventory_current: false,
             #[cfg(all(feature = "usb", target_os = "macos", not(test)))]
             mac_quit_deadline: None,
         }
+    }
+
+    #[cfg(all(test, feature = "usb"))]
+    pub(super) fn with_fixture_worker(mut self, identify: Identify) -> Self {
+        self.identify = Some(identify);
+        self
     }
 
     pub fn set_trace_root(&mut self, operation: &TraceOperation) {
@@ -978,6 +1026,7 @@ impl DetectionService {
         snapshot: inventory::Snapshot,
         scan_trace: Option<&TraceOperation>,
     ) -> Result<Vec<DetectedDevice>, MetadataError> {
+        self.inventory_current = snapshot.is_ok();
         let listed = match snapshot {
             Ok(listed) => listed,
             Err(error) => {
@@ -1571,6 +1620,13 @@ impl DetectionService {
         trace: &TraceOperation,
         guitar: Option<&TraceOperation>,
     ) {
+        if let Outcome::PodIdentityReleaseHung(release) = outcome {
+            self.pending_podxt_release = Some(release);
+            if let Some(bridge) = self.bridge_mut(&job.attachment) {
+                bridge.warn_release_hung();
+            }
+            return;
+        }
         let Some(attachment) = self
             .attachments
             .get_mut(&job.attachment.path)
@@ -1644,7 +1700,84 @@ impl DetectionService {
         }
     }
 
+    pub(super) fn waiting_for_startup_report(&self) -> bool {
+        self.worker.as_ref().is_some_and(|worker| {
+            worker.job.kind == JobKind::Initial && worker.job.attachment.registry_id.is_none()
+        })
+    }
+
+    pub(super) fn poll_startup_report(
+        &mut self,
+        profiles: &[DiscoveryProfile],
+    ) -> Option<Vec<DetectedDevice>> {
+        if !self.inventory_current || !self.publish_startup_report(Instant::now()) {
+            return None;
+        }
+        self.rebuild_devices(Scan::Automatic, profiles);
+        Some(self.known.values().cloned().collect())
+    }
+
+    fn publish_startup_report(&mut self, now: Instant) -> bool {
+        let Some(worker) = &mut self.worker else {
+            return false;
+        };
+        let Some(outcome) = worker.early_outcome() else {
+            return false;
+        };
+        if worker.observation_revoked() || worker.quitting() {
+            return false;
+        }
+        let job = worker.job.clone();
+        let trace = worker.trace.clone();
+        let guitar = worker.guitar_trace.clone();
+        worker.early_published = true;
+        self.apply_outcome_traced(job, outcome, now, &trace, guitar.as_ref());
+        true
+    }
+
+    pub(super) fn queue_podxt_identity_retry(
+        &mut self,
+        key: &DeviceKey,
+        parent: TraceOperation,
+    ) -> bool {
+        if !self.inventory_current
+            || !self
+                .known
+                .get(key)
+                .is_some_and(|device| device.retry_podxt_identity)
+        {
+            return false;
+        }
+        let Some(bridge) = self.bridge_mut(&key.attachment) else {
+            return false;
+        };
+        if !bridge.pending() {
+            bridge.queued = Some(JobKind::Initial);
+        }
+        // On macOS the existing automatic retry owns the cadence.
+        if bridge.queued == Some(JobKind::Initial) {
+            bridge.trace_cause = Some(VerificationCause::Parent(parent));
+        }
+        true
+    }
+
+    pub(super) fn startup_release_hung(&self) -> bool {
+        self.pending_podxt_release.is_some()
+    }
+
+    pub(super) fn release_hung_startup_lease_for_exit(&mut self) {
+        self.pending_podxt_release = None;
+    }
+
     fn finish_worker(&mut self, now: Instant) -> bool {
+        if self
+            .pending_podxt_release
+            .as_ref()
+            .is_some_and(|release| !release.still_releasing())
+        {
+            self.pending_podxt_release = None;
+        }
+        self.publish_startup_report(now);
         if !self.worker.as_ref().is_some_and(Worker::finished) {
             return false;
         }
@@ -1653,6 +1786,7 @@ impl DetectionService {
         let quitting = worker.quitting();
         let trace = worker.trace.clone();
         let guitar = worker.guitar_trace.clone();
+        let early_published = worker.early_published;
         let (job, outcome) = worker.finish();
         if revoked || quitting {
             diagnostics::reason(
@@ -1757,6 +1891,14 @@ impl DetectionService {
                     .is_some_and(|bridge| bridge.running == Some(job.kind)))
         {
             self.finish_invalidated(job, outcome, revoked, now, &trace);
+            return false;
+        }
+        if early_published
+            && !matches!(
+                outcome,
+                Outcome::PodIdentityReleaseFailed | Outcome::PodIdentityReleaseHung(_)
+            )
+        {
             return false;
         }
         let waiting_for_other_process = matches!(outcome, Outcome::OtherProcessBusy);
@@ -1963,7 +2105,7 @@ impl DetectionService {
         self.next_mac_identity = Some(now + MAC_DISCOVERY_INTERVAL);
         self.mac_quit_deadline = None;
         let trace = self.trace_operation(Endpoint::Podxt);
-        match Worker::start_traced(job, trace, move |job, cancel, trace, _| {
+        match Worker::start_traced(job, trace, move |job, cancel, trace, _, _| {
             macos_ordered::listen(job, cancel, &ingress, &pending, &companion, trace)
         }) {
             Ok(worker) => self.worker = Some(worker),
@@ -2288,7 +2430,9 @@ impl DetectionService {
             self.note_identity_started(&job);
             let bridge = self.bridge_mut(&job.attachment).expect("queued bridge");
             bridge.queued = None;
-            bridge.waiting_for_other_process = false;
+            if job.kind != JobKind::Initial {
+                bridge.waiting_for_other_process = false;
+            }
             bridge.running = Some(job.kind);
         }
         #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
@@ -2319,9 +2463,7 @@ impl DetectionService {
         match Worker::start_traced(
             job.clone(),
             trace.clone(),
-            move |job, cancel, trace, guitar| {
-                #[cfg(not(all(feature = "usb", target_os = "linux", not(test))))]
-                let _ = trace;
+            move |job, cancel, trace, guitar, publish| {
                 #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
                 if job.kind == JobKind::Listen {
                     return identity::listen(
@@ -2335,13 +2477,15 @@ impl DetectionService {
                 #[cfg(test)]
                 {
                     let _ = guitar;
-                    identify(job, cancel)
+                    identify(job, cancel, trace, publish)
                 }
                 #[cfg(not(test))]
                 identify(
                     job,
                     cancel,
                     guitar.or_else(|| (job.kind == JobKind::ReattachGuitarDriver).then_some(trace)),
+                    trace,
+                    publish,
                 )
             },
         ) {
@@ -2380,7 +2524,12 @@ impl DetectionService {
                         let bridge = bridge.expect("automatic attachment");
                         let support = match bridge.pod {
                             Some(firmware) => DeviceSupport::Verified(firmware),
-                            None if bridge.pending() => DeviceSupport::IdentityPending,
+                            None if bridge.pending()
+                                && !bridge.mac_pod_silent
+                                && !bridge.podxt_identity_busy() =>
+                            {
+                                DeviceSupport::IdentityPending
+                            }
                             None => DeviceSupport::UsbOnly,
                         };
                         if !attachment.open_candidate {
@@ -2411,7 +2560,13 @@ impl DetectionService {
                                         .as_ref()
                                         .filter(|_| !attachment.identity_started)
                                         .cloned()
-                                        .unwrap_or_else(|| bridge.label_with_status(None, mac)),
+                                        .unwrap_or_else(|| {
+                                            if !mac && bridge.pod.is_none() && !bridge.pending() {
+                                                bridge.status.clone()
+                                            } else {
+                                                bridge.label_with_status(None, mac)
+                                            }
+                                        }),
                                 ),
                                 bridge.firmware_warning,
                                 bridge.pod_warning,
@@ -2497,6 +2652,20 @@ impl DetectionService {
                         guitar_warning: warning,
                         pod_warning,
                         refresh_guitar: refresh,
+                        retry_podxt_identity: info.id == "podxt"
+                            && attachment.open_candidate
+                            && attachment.identity_started
+                            && bridge.is_some_and(|bridge| {
+                                bridge.pod.is_none()
+                                    && !bridge.suspended
+                                    && bridge.pod_warning.is_none()
+                                    && (bridge.mac_pod_silent
+                                        || bridge.podxt_identity_busy()
+                                        || !bridge.pending())
+                            }),
+                        podxt_identity_busy: info.id == "podxt"
+                            && attachment.open_candidate
+                            && bridge.is_some_and(Bridge::podxt_identity_busy),
                     },
                 );
             }

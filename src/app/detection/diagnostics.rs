@@ -184,8 +184,13 @@ pub(super) fn result(
             pod_firmware,
             guitar,
         } => {
-            if job.kind == JobKind::Initial && pod_firmware.is_some() {
-                record(trace, job, Status::Verified);
+            if job.kind == JobKind::Initial {
+                if pod_firmware.is_some() {
+                    record(trace, job, Status::Verified);
+                } else if matches!(guitar, Guitar::Unavailable(_)) {
+                    record(trace, job, Status::Unavailable);
+                    return;
+                }
             }
             guitar
         }
@@ -196,7 +201,9 @@ pub(super) fn result(
                     (Status::Busy, Some(Reason::RouteBusy))
                 }
                 Outcome::MacCancelled { .. } => (Status::Cancelled, None),
-                Outcome::ListenerCleanupFailed | Outcome::PodIdentityReleaseFailed => {
+                Outcome::ListenerCleanupFailed
+                | Outcome::PodIdentityReleaseFailed
+                | Outcome::PodIdentityReleaseHung(_) => {
                     (Status::CleanupFailed, Some(Reason::CleanupFailed))
                 }
                 #[cfg(all(feature = "usb", any(test, target_os = "macos")))]

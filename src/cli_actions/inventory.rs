@@ -170,6 +170,7 @@ gui_inventory! {
       ];
       workbench(W::DeviceStatus) => [
         ConfirmDetection,
+        RetryPodxtIdentity,
       ];
       workbench(W::DeviceCheck) => [OpenDeviceCheck,];
       workbench(W::DeviceList) => [ToggleUsbDetails,];

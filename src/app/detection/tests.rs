@@ -63,7 +63,7 @@ fn cadence_does_not_overlap_an_active_worker_and_quit_waits_for_its_release() {
         Rc::new(Cell::new(InventoryState::Ready)),
         Some(30),
     )));
-    service.identify = Some(Arc::new(wait_for_quit));
+    service.identify = Some(Arc::new(move |job, stop, _, _| wait_for_quit(job, stop)));
     let start = Instant::now();
     let profiles = super::super::registry::DEVICE_PROFILES;
     service
@@ -159,7 +159,7 @@ fn refused_mac_pair_keeps_diagnostic_and_runs_standalone_identity() {
     assert_eq!(bridge.queued, Some(JobKind::DiscoverGuitar));
     assert!(!bridge.suspended);
 
-    service.identify = Some(Arc::new(|job, _| {
+    service.identify = Some(Arc::new(|job, _, _, _| {
         assert_eq!(job.kind, JobKind::DiscoverGuitar);
         Outcome::Finished {
             pod_firmware: None,
@@ -510,7 +510,7 @@ fn revoked_busy_discovery_waits_for_both_the_cadence_and_fresh_readiness() {
     service.refresh_at(Scan::Automatic, profiles, now).unwrap();
     assert!(service.worker.is_none());
 
-    service.identify = Some(Arc::new(|_, _| Outcome::Finished {
+    service.identify = Some(Arc::new(|_, _, _, _| Outcome::Finished {
         pod_firmware: None,
         guitar: Guitar::Verified("3.10"),
     }));
@@ -649,7 +649,7 @@ fn linux_listener_loss_preserves_manual_dispatch_and_busy_retry() {
             })
             .unwrap(),
         );
-        service.identify = Some(Arc::new(|_, _| Outcome::OtherProcessBusy));
+        service.identify = Some(Arc::new(|_, _, _, _| Outcome::OtherProcessBusy));
         let profiles = super::super::registry::DEVICE_PROFILES;
         assert!(service.queue_guitar_refresh(key, reattach));
         service.refresh_at(Scan::Automatic, profiles, now).unwrap();
@@ -679,7 +679,7 @@ fn linux_listener_loss_preserves_manual_dispatch_and_busy_retry() {
         // Accept further notices while the busy retry is queued.
         service.apply_linux_notices(key, vec![Notice::Connected, Notice::Disconnected], None);
         assert!(service.bridge_mut(key).unwrap().waiting_for_other_process);
-        service.identify = Some(Arc::new(|_, _| Outcome::Finished {
+        service.identify = Some(Arc::new(|_, _, _, _| Outcome::Finished {
             pod_firmware: None,
             guitar: Guitar::Verified("3.10"),
         }));
@@ -1044,7 +1044,7 @@ fn failed_podxt_release_keeps_the_worker_route_and_suspends_detection() {
         service.set_trace_root(&trace);
         let worker_trace = service.trace_identity(&job);
         service.worker = Some(
-            Worker::start_traced(job.clone(), worker_trace, move |_, _, _, _| outcome).unwrap(),
+            Worker::start_traced(job.clone(), worker_trace, move |_, _, _, _, _| outcome).unwrap(),
         );
         await_worker(&service);
         service.finish_worker(now);
@@ -1190,7 +1190,7 @@ fn verified_scan_and_notice_keep_the_immediate_operation_across_scheduling() {
         Rc::new(Cell::new(InventoryState::Ready)),
         None,
     )));
-    detector.identify = Some(Arc::new(|job, _| Outcome::Finished {
+    detector.identify = Some(Arc::new(|job, _, _, _| Outcome::Finished {
         pod_firmware: (job.kind == JobKind::Initial).then_some("3.01"),
         guitar: Guitar::Verified("3.10"),
     }));
@@ -1218,7 +1218,7 @@ fn verified_scan_and_notice_keep_the_immediate_operation_across_scheduling() {
     );
     await_worker(&detector);
     detector.finish_worker(now);
-    detector.identify = Some(Arc::new(|_, _| Outcome::Finished {
+    detector.identify = Some(Arc::new(|_, _, _, _| Outcome::Finished {
         pod_firmware: None,
         guitar: Guitar::Silent,
     }));

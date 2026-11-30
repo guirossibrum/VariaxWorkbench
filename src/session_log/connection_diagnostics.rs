@@ -15,6 +15,7 @@ pub enum ConnectionCardState {
     Connected,
     PresenceUnverified,
     IdentityUnverified,
+    IdentityBusy,
     FirmwareUnverified,
     Unsupported,
     AwaitingConsent,

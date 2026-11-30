@@ -309,7 +309,13 @@ mod tests {
                 let scan = std::slice::from_ref(&observed);
                 assert_eq!(assess_candidate(scan, 0), Err(block));
                 assert!(observed.attachment(scan).is_none());
-                assert!(passive_readiness_message(Some(block)).contains(text));
+                let message = passive_readiness_message(Some(block));
+                assert!(message.contains(text));
+                if matches!(block, PassiveReadinessBlock::MissingInterfaces { .. }) {
+                    assert!(
+                        message.contains("Power-cycle the PODxt Live or replug its USB cable.")
+                    );
+                }
             }
         }
 

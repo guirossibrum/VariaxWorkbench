@@ -263,12 +263,39 @@ impl Drop for CfObject {
 
 #[cfg(target_os = "macos")]
 pub fn records(vendor: u16, product: u16) -> Result<Vec<Record>, String> {
+    retry_missing_iterator(|| read_records(vendor, product))
+}
+
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug, PartialEq, Eq)]
+enum RegistryError {
+    NoIterator,
+    Other(String),
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn retry_missing_iterator<T>(
+    mut read: impl FnMut() -> Result<T, RegistryError>,
+) -> Result<T, String> {
+    match read() {
+        Err(RegistryError::NoIterator) => {
+            read().map_err(|_| "the list of USB devices from macOS".into())
+        }
+        Ok(records) => Ok(records),
+        Err(RegistryError::Other(message)) => Err(message),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn read_records(vendor: u16, product: u16) -> Result<Vec<Record>, RegistryError> {
     let mut raw = 0;
     // IOServiceGetMatchingServices consumes the matching dictionary.
     let status = unsafe {
         let matching = IOServiceMatching(c"IOUSBHostDevice".as_ptr());
         if matching.is_null() {
-            return Err("Cannot create the macOS USB registry query.".into());
+            return Err(RegistryError::Other(
+                "Cannot create the macOS USB registry query.".into(),
+            ));
         }
         IOServiceGetMatchingServices(0, matching, &mut raw)
     };
@@ -301,19 +328,22 @@ fn scan_matching_services<Service, Entry>(
     status: i32,
     iterator: Option<impl Iterator<Item = Service>>,
     read: impl FnMut(Service) -> Option<Entry>,
-) -> Result<Vec<Entry>, String> {
+) -> Result<Vec<Entry>, RegistryError> {
     if status != 0 {
-        return Err(format!(
+        return Err(RegistryError::Other(format!(
             "Cannot list macOS USB registry devices ({status:#x})."
-        ));
+        )));
     }
-    let iterator = iterator.ok_or("macOS USB registry returned no iterator.")?;
+    let iterator = iterator.ok_or(RegistryError::NoIterator)?;
     Ok(iterator.filter_map(read).collect())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{PublishedInterfaces, read_interfaces, scan_matching_services};
+    use super::{
+        PublishedInterfaces, RegistryError, read_interfaces, retry_missing_iterator,
+        scan_matching_services,
+    };
     use std::cell::Cell;
 
     #[derive(Default)]
@@ -371,8 +401,36 @@ mod tests {
     fn success_without_an_iterator_is_an_unavailable_scan() {
         assert_eq!(
             scan_matching_services(0, None::<EmptyIterator<'_>>, unexpected_service),
-            Err("macOS USB registry returned no iterator.".into())
+            Err(RegistryError::NoIterator)
         );
+    }
+
+    #[test]
+    fn missing_iterator_retries_once_and_keeps_empty_success_distinct() {
+        for recovered in [false, true] {
+            let mut calls = 0;
+            let records = retry_missing_iterator(|| {
+                calls += 1;
+                if recovered && calls == 2 {
+                    Ok(Vec::<()>::new())
+                } else {
+                    Err(RegistryError::NoIterator)
+                }
+            });
+            assert_eq!(calls, 2);
+            if recovered {
+                assert_eq!(records, Ok(vec![]));
+            } else {
+                assert_eq!(records, Err("the list of USB devices from macOS".into()));
+            }
+        }
+        let mut calls = 0;
+        let error = retry_missing_iterator(|| {
+            calls += 1;
+            Err::<(), _>(RegistryError::Other("matching services failed".into()))
+        });
+        assert_eq!(calls, 1);
+        assert_eq!(error, Err("matching services failed".into()));
     }
 
     #[test]
@@ -382,7 +440,9 @@ mod tests {
         for iterator in [None, Some(EmptyIterator(&calls))] {
             assert_eq!(
                 scan_matching_services(status, iterator, unexpected_service),
-                Err("Cannot list macOS USB registry devices (0xe00002bd).".into())
+                Err(RegistryError::Other(
+                    "Cannot list macOS USB registry devices (0xe00002bd).".into()
+                ))
             );
         }
         assert_eq!(calls.next.get(), 0);
