@@ -24,7 +24,9 @@ pub struct SystemCommands;
 
 impl CommandRunner for SystemCommands {
     fn run(&self, program: &str, args: &[&str]) -> Option<String> {
-        if cfg!(test) || !(cfg!(target_os = "windows") || cfg!(target_os = "macos")) {
+        if cfg!(any(test, feature = "test-support"))
+            || !(cfg!(target_os = "windows") || cfg!(target_os = "macos"))
+        {
             return None;
         }
         #[cfg(target_os = "windows")]
@@ -60,7 +62,10 @@ impl CommandRunner for SystemCommands {
     }
 
     fn env(&self, name: &str) -> Option<String> {
-        if cfg!(all(target_os = "windows", not(test))) {
+        if cfg!(all(
+            target_os = "windows",
+            not(any(test, feature = "test-support"))
+        )) {
             std::env::var(name).ok()
         } else {
             None

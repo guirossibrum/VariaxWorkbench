@@ -979,7 +979,7 @@ mod library_browser_tests {
         assert!(
             command(&["library", "audition", "0", "0", "--yes", "--confirm"])
                 .unwrap_err()
-                .contains("cancelling a file load restores the working buffer")
+                .contains(line6_devices::transport::TEST_DEVICE_REFUSAL)
         );
         session.save(Some(&output)).unwrap();
         assert_eq!(std::fs::read(&source).unwrap(), bytes);

@@ -11,7 +11,7 @@ use super::{UsbInterfaceLink, macos_inventory::inventory, podxt};
 use crate::device_lock::DeviceLock;
 
 pub mod interrupt;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(test, all(target_os = "macos", not(feature = "test-support"))))]
 mod recovery;
 
 type NativeDevice = rusb::Device<rusb::GlobalContext>;
@@ -31,7 +31,7 @@ pub fn attachments() -> Result<Vec<Attachment>, String> {
 }
 
 fn native_podxts() -> Result<Vec<NativeDevice>, String> {
-    let devices = rusb::devices().map_err(open_error)?;
+    let devices = super::enumerate_devices(open_error)?;
     Ok(devices
         .iter()
         .filter(|device| {
@@ -182,7 +182,7 @@ pub fn open_ready_variax_before_claim<'rig>(
 
 /// Prepare the exact PODxt Live attachment for identity under the foreground
 /// rig lease. The owner enabled automatic macOS USB configuration in #445.
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
 pub fn activate_for_identity(
     _rig: &DeviceLock,
     registry_id: u64,
@@ -194,6 +194,16 @@ pub fn activate_for_identity(
         eprintln!("PODxt Live macOS USB activation: {error}");
         recovery::native::ACTIVATION_FAILED.into()
     })
+}
+
+#[cfg(all(target_os = "macos", any(test, feature = "test-support")))]
+pub fn activate_for_identity(
+    _: &DeviceLock,
+    _: u64,
+    _: &Attachment,
+    _: impl Fn() -> Result<(), String>,
+) -> Result<(), String> {
+    Err(super::super::TEST_DEVICE_REFUSAL.into())
 }
 
 /// Recheck the published interfaces and the native registry generation without a claim.
@@ -221,6 +231,7 @@ fn with_ready_device<T>(
     with_exact_native_device(registry_id, &candidate, |device| {
         // A different app may have activated the same service after this
         // process first cached it. Reopening by itself preserves that cache.
+        #[cfg(not(any(test, feature = "test-support")))]
         if current.configuration == Some(1) && device.active_config_descriptor().is_err() {
             let location = current
                 .location_id
@@ -299,8 +310,8 @@ fn check_exact_route(expected: &Attachment, attachments: &[Attachment]) -> Resul
 }
 
 fn check_available() -> Result<(), String> {
-    if cfg!(test) {
-        return Err("Test builds do not open or enumerate USB devices.".into());
+    if cfg!(any(test, feature = "test-support")) {
+        return Err(super::super::TEST_DEVICE_REFUSAL.into());
     }
     Ok(())
 }

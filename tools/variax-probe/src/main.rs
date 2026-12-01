@@ -997,6 +997,10 @@ fn run_locked_recall(script: &str) -> Result<i32, String> {
 }
 
 fn main() {
+    if line6_devices::transport::TEST_DEVICE_ACCESS_DISABLED {
+        eprintln!("{}", line6_devices::transport::TEST_DEVICE_REFUSAL);
+        std::process::exit(3);
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     #[cfg(target_os = "linux")]
     if let [flag, script] = args.as_slice()

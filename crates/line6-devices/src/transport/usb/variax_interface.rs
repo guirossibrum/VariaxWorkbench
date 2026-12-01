@@ -62,7 +62,7 @@ fn attachment(device: &Device<GlobalContext>) -> Option<Attachment> {
 
 pub fn attachments() -> Result<Vec<Attachment>, String> {
     check_platform()?;
-    let devices = rusb::devices().map_err(|error| format!("USB inventory: {error}"))?;
+    let devices = super::enumerate_devices(|error| format!("USB inventory: {error}"))?;
     Ok(devices
         .iter()
         .filter_map(|device| attachment(&device))
@@ -89,7 +89,7 @@ pub fn open<'rig>(
     check_platform()?;
     let route = route();
     crate::session::observe_boundary(route, crate::session::Stage::Open, || {
-        let devices = rusb::devices().map_err(|error| format!("USB inventory: {error}"))?;
+        let devices = super::enumerate_devices(|error| format!("USB inventory: {error}"))?;
         let mut matches = devices.iter().filter(|device| {
             attachment(device).is_some_and(|found| {
                 found.path == path && found.address == address && found.registry_id == registry_id

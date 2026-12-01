@@ -14,7 +14,10 @@ use crate::rig::{ProductProfile, audio};
 
 use super::{AlsaAdapterError, AlsaNegotiatedPcm, AlsaPodxtCaptureAdapter};
 
-#[cfg(feature = "linux-alsa-native")]
+#[cfg(all(
+    feature = "linux-alsa-native",
+    any(test, not(feature = "test-support"))
+))]
 pub mod native;
 
 /// Evidence for the same attachment and hardware PCM that will supply audio.

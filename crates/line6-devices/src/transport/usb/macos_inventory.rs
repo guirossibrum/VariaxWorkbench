@@ -2,7 +2,7 @@
 //! configuration nor access to a USB interface.
 
 use super::macos::{Attachment, passive_readiness_message};
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(test, all(target_os = "macos", not(feature = "test-support"))))]
 use super::{attachment_path, macos::PODXT_MIDI};
 use crate::device_lock::DeviceLock;
 use macos_usb_inventory::PublishedInterfaces;
@@ -133,7 +133,7 @@ impl ObservedPodxt {
     }
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(test, all(target_os = "macos", not(feature = "test-support"))))]
 struct Record {
     vendor: u16,
     product: u16,
@@ -145,7 +145,7 @@ struct Record {
     interfaces: PublishedInterfaces,
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(test, all(target_os = "macos", not(feature = "test-support"))))]
 impl Record {
     fn podxt(self) -> Option<ObservedPodxt> {
         if (self.vendor, self.product) != (PODXT_MIDI.vendor, PODXT_MIDI.product) {
@@ -167,7 +167,7 @@ impl Record {
 }
 
 pub fn inventory() -> Result<Vec<ObservedPodxt>, String> {
-    #[cfg(all(target_os = "macos", not(test)))]
+    #[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
     {
         macos_usb_inventory::records(PODXT_MIDI.vendor, PODXT_MIDI.product).map(|records| {
             records
@@ -188,7 +188,7 @@ pub fn inventory() -> Result<Vec<ObservedPodxt>, String> {
                 .collect()
         })
     }
-    #[cfg(not(all(target_os = "macos", not(test))))]
+    #[cfg(not(all(target_os = "macos", not(any(test, feature = "test-support")))))]
     {
         Err("Passive Mac USB inventory is unavailable in this build.".into())
     }

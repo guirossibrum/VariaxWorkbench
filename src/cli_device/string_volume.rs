@@ -155,7 +155,11 @@ pub(super) fn run(args: &[OsString]) -> Result<(), CommandError> {
         trace.finished(true);
         return Err(CommandError::cancelled("String Volume Setup cancelled."));
     };
-    let result = dispatch(setup, yes, confirm, &trace);
+    let result = if yes && confirm {
+        super::require_native_devices().and_then(|()| dispatch(setup, yes, confirm, &trace))
+    } else {
+        dispatch(setup, yes, confirm, &trace)
+    };
     command(
         &trace,
         match &result {

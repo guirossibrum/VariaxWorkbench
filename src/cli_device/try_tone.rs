@@ -9,6 +9,7 @@ const ACTION: DeviceCheckAuxAction = DeviceCheckAuxAction::TryCurrentTone;
 
 pub(super) fn run(args: &[OsString], trace: &Operation) -> Result<String, CommandError> {
     run_with(args, trace, |unit, trace| {
+        super::require_native_devices().map_err(|error| (Disposition::Blocked, error.detail))?;
         #[cfg(all(
             not(test),
             feature = "usb",

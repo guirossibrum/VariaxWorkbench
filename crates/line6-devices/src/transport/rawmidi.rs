@@ -3,9 +3,12 @@
 
 use super::RawMidiSpec;
 use crate::session::{Link, Path};
-use std::fs::{File, OpenOptions};
+use std::fs::File;
+#[cfg(not(any(test, feature = "test-support")))]
+use std::fs::OpenOptions;
 use std::io::ErrorKind;
 use std::io::{Read, Write};
+#[cfg(not(any(test, feature = "test-support")))]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -31,6 +34,7 @@ pub fn find_card(card_id: &str) -> Result<PathBuf, String> {
     find_device(card_id, |card| format!("/dev/snd/midiC{card}D0").into())
 }
 
+#[cfg(not(any(test, feature = "test-support")))]
 fn find_device(card_id: &str, device_node: impl FnOnce(u32) -> PathBuf) -> Result<PathBuf, String> {
     let cards = std::fs::read_to_string("/proc/asound/cards")
         .map_err(|e| format!("/proc/asound/cards: {e}"))?;
@@ -46,6 +50,11 @@ fn find_device(card_id: &str, device_node: impl FnOnce(u32) -> PathBuf) -> Resul
     } else {
         Err(format!("{} does not exist.", device.display()))
     }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn find_device(_: &str, _: impl FnOnce(u32) -> PathBuf) -> Result<PathBuf, String> {
+    Err(super::TEST_DEVICE_REFUSAL.into())
 }
 
 impl RawMidiLink {
@@ -84,12 +93,21 @@ impl RawMidiLink {
     }
 }
 
+#[cfg(not(any(test, feature = "test-support")))]
 fn open_port(device: &std::path::Path, flags: i32) -> std::io::Result<File> {
     OpenOptions::new()
         .read(true)
         .write(true)
         .custom_flags(libc::O_NONBLOCK | flags)
         .open(device)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn open_port(_: &std::path::Path, _: i32) -> std::io::Result<File> {
+    Err(std::io::Error::new(
+        ErrorKind::Unsupported,
+        super::TEST_DEVICE_REFUSAL,
+    ))
 }
 
 impl Link for RawMidiLink {
@@ -139,6 +157,12 @@ impl Link for RawMidiLink {
 pub struct RawMidiInput(File);
 
 impl RawMidiInput {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn open(_: PathBuf) -> Result<Self, String> {
+        Err(super::TEST_DEVICE_REFUSAL.into())
+    }
+
+    #[cfg(not(any(test, feature = "test-support")))]
     pub fn open(device: PathBuf) -> Result<Self, String> {
         OpenOptions::new()
             .read(true)

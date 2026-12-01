@@ -9,8 +9,10 @@ use super::{
     AlsaCaptureParams, AlsaCapturePcm, AlsaCaptureStream, AlsaStartError, VerifiedAlsaRoute,
 };
 
+#[cfg(not(any(test, feature = "test-support")))]
 #[allow(unsafe_code)]
 mod ffi;
+#[cfg(not(any(test, feature = "test-support")))]
 pub use ffi::Libasound;
 
 /// This release has no issuer. A reviewed owner procedure must supply the

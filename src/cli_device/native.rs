@@ -415,7 +415,7 @@ fn open_failure(error: String, cancelled: bool) -> Failure {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(feature = "test-support")))]
 pub(super) fn mac_inventory() -> Result<Vec<super::Bridge>, String> {
     use line6_devices::transport::usb::{
         macos::passive_readiness_message,

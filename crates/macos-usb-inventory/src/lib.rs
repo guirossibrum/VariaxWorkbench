@@ -15,7 +15,7 @@ pub enum PublishedInterfaces {
     },
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(test, all(target_os = "macos", not(feature = "test-support"))))]
 fn read_interfaces(
     numbers: impl IntoIterator<Item = Option<u8>>,
     complete: impl FnOnce() -> bool,
@@ -51,15 +51,15 @@ pub struct Record {
     pub ports: Vec<u8>,
     pub interfaces: PublishedInterfaces,
 }
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
 use std::ffi::{CStr, c_void};
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
 use std::ptr;
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
 type CfRef = *const c_void;
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
 #[link(name = "IOKit", kind = "framework")]
 unsafe extern "C" {
     fn IOServiceMatching(class: *const std::ffi::c_char) -> CfRef;
@@ -90,7 +90,7 @@ unsafe extern "C" {
     ) -> CfRef;
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     fn CFStringCreateWithCString(
@@ -107,10 +107,10 @@ unsafe extern "C" {
     fn CFRelease(value: CfRef);
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
 struct IoObject(u32);
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
 impl IoObject {
     fn new(raw: u32) -> Option<Self> {
         (raw != 0).then(|| Self(raw))
@@ -234,7 +234,7 @@ impl IoObject {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
 impl CfObject {
     fn number(&self) -> Option<i64> {
         let mut result = 0;
@@ -248,7 +248,7 @@ impl CfObject {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
 impl Drop for IoObject {
     fn drop(&mut self) {
         // IoObject owns a single reference returned by IOKit.
@@ -258,17 +258,17 @@ impl Drop for IoObject {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
 struct CfObject(CfRef);
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
 impl CfObject {
     fn new(raw: CfRef) -> Option<Self> {
         (!raw.is_null()).then(|| Self(raw))
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
 impl Drop for CfObject {
     fn drop(&mut self) {
         // CfObject owns a single reference from a Create function.
@@ -278,17 +278,22 @@ impl Drop for CfObject {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", any(test, feature = "test-support")))]
+pub fn records(_: u16, _: u16) -> Result<Vec<Record>, String> {
+    Err("Test builds disable native device access.".into())
+}
+
+#[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
 pub fn records(vendor: u16, product: u16) -> Result<Vec<Record>, String> {
     retry_registry_query(|| read_records(vendor, product))
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(test, all(target_os = "macos", not(feature = "test-support"))))]
 fn retry_registry_query<T>(mut read: impl FnMut() -> Result<T, String>) -> Result<T, String> {
     read().or_else(|_| read())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
 fn read_records(vendor: u16, product: u16) -> Result<Vec<Record>, String> {
     let mut raw = 0;
     // IOServiceGetMatchingServices consumes the matching dictionary.
@@ -324,7 +329,7 @@ fn read_records(vendor: u16, product: u16) -> Result<Vec<Record>, String> {
     })
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(test, all(target_os = "macos", not(feature = "test-support"))))]
 fn scan_matching_services<Service, Entry>(
     status: i32,
     iterator: Option<impl Iterator<Item = Service>>,

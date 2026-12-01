@@ -130,6 +130,9 @@ fn options() -> Result<Options, String> {
     if practice.is_none() && (text || !cfg!(feature = "gui")) {
         return Err(USAGE.into());
     }
+    if practice == Some(false) && line6_devices::transport::TEST_DEVICE_ACCESS_DISABLED {
+        return Err(line6_devices::transport::TEST_DEVICE_REFUSAL.into());
+    }
     let (out, legacy_reports) = report::locations(out);
     Ok(Options {
         practice,
