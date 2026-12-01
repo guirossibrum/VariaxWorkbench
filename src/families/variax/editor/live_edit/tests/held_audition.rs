@@ -3,7 +3,7 @@ use crate::editor::variax_panel::{
     BODY, LibraryOrigin, WIRING,
     diagnostics::TestCapture,
     procedure_device::EditorDevice,
-    refresh::tests::{verified_rig, verified_tab_for},
+    refresh::tests::{verified_rig, verified_rig_with_registry_id, verified_tab_for},
 };
 use line6_devices::{
     device_lock::DeviceLock,
@@ -19,19 +19,13 @@ use variax_workbench::{
 
 const WAIT: Duration = Duration::from_secs(5);
 
-#[test]
-fn default_live_gestures_borrow_the_companion_with_or_without_follow() {
+fn isolated_runtime(test: &str) -> Option<std::path::PathBuf> {
     const CHILD: &str = "VARIAX_TEST_HELD_AUDITION_RUNTIME";
     let Some(runtime) = std::env::var_os(CHILD) else {
         let runtime = tempfile::tempdir().unwrap();
         let (_, module) = module_path!().split_once("::").unwrap();
         let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                &format!(
-                    "{module}::default_live_gestures_borrow_the_companion_with_or_without_follow"
-                ),
-            ])
+            .args(["--exact", &format!("{module}::{test}")])
             .env(CHILD, runtime.path())
             .env("XDG_RUNTIME_DIR", runtime.path())
             .output()
@@ -42,14 +36,23 @@ fn default_live_gestures_borrow_the_companion_with_or_without_follow() {
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr),
         );
+        return None;
+    };
+    assert_eq!(Some(runtime.clone()), std::env::var_os("XDG_RUNTIME_DIR"));
+    Some(runtime.into())
+}
+
+#[test]
+fn default_live_gestures_borrow_the_companion_with_or_without_follow() {
+    let Some(runtime) =
+        isolated_runtime("default_live_gestures_borrow_the_companion_with_or_without_follow")
+    else {
         return;
     };
     let admitted_profile = matches!(
         variax_workbench::math::PROFILE,
         "pinned-glibc-corpus-v1" | "host-std-v1"
     );
-    assert_eq!(Some(runtime.clone()), std::env::var_os("XDG_RUNTIME_DIR"));
-    let runtime = std::path::PathBuf::from(runtime);
     let preferences = runtime.join("editor-preferences.txt");
     assert!(!settings_path(&preferences).exists());
     assert!(!runtime.join("variax-live-reference").exists());
@@ -318,6 +321,162 @@ fn default_live_gestures_borrow_the_companion_with_or_without_follow() {
             2
         );
     }
+}
+
+#[test]
+fn mac_follow_retries_then_the_tab_edits_and_selects_on_the_held_route() {
+    use line6_devices::session::RouteClass;
+
+    let Some(runtime) =
+        isolated_runtime("mac_follow_retries_then_the_tab_edits_and_selects_on_the_held_route")
+    else {
+        return;
+    };
+    let capture = TestCapture::open();
+    let _trace = capture.activate();
+    let (ctx, mut app) = app();
+    let editor = app.variax_mut();
+    let mut detection = verified_rig_with_registry_id(Some(511));
+    let tab = verified_tab_for(&mut detection);
+    let parent = &tab.device.key.attachment;
+    let companion = detection.variax_companion_for_test(parent);
+    companion.fixture_drop_next_follow_reply();
+    let stop = AtomicBool::new(false);
+    thread::scope(|scope| {
+        let worker = scope.spawn(|| {
+            let rig = DeviceLock::acquire().unwrap();
+            companion
+                .serve(parent, &rig, &|| stop.load(Ordering::Acquire))
+                .unwrap();
+        });
+        let finish = scopeguard(&stop, &companion);
+        let deadline = Instant::now() + WAIT;
+        while !companion.owns(parent) {
+            assert!(
+                Instant::now() < deadline,
+                "fake Mac companion did not start"
+            );
+            thread::yield_now();
+        }
+        // A Mac tab receives the companion only after its checked listener
+        // owns the relay. Publish the verified tab again at that boundary.
+        let tab = verified_tab_for(&mut detection);
+        assert_eq!(&tab.device.key.attachment, parent);
+        assert!(tab.device.variax_companion.is_some());
+        editor.observe_device(Some(&tab));
+        editor.follow.use_held_fixture(true);
+        editor.live_edit.device = Some(Arc::new(EditorDevice::new(Some(
+            &runtime.join("editor-preferences.txt"),
+        ))));
+        let mut bundle = BundleFile::new_default_bundle().unwrap();
+        let mut preset = bundle.banks()[0].presets()[0].clone();
+        preset.set_parameter(WIRING, 0x200005, 0, 1).unwrap();
+        for slot in 0..=1 {
+            bundle.replace(0, slot, &preset).unwrap();
+        }
+        editor
+            .adopt_startup_library(
+                bundle,
+                LibraryOrigin::AttachedDownload(
+                    std::time::SystemTime::UNIX_EPOCH,
+                    tab.device.key.clone(),
+                ),
+            )
+            .unwrap();
+        let attachment = Attachment::verified(&tab).unwrap();
+        assert_eq!(attachment.route_class(), RouteClass::MacVariaxViaPodxtUsb);
+        tone(editor, 0.3);
+        assert_eq!(editor.status, "Guitar edit kept locally.");
+        assert!(companion.fixture_writes().is_empty());
+        editor.advance_follow(&ctx);
+        while !editor
+            .follow
+            .held(&attachment)
+            .is_some_and(|held| held.ready())
+        {
+            editor.observe_follow(&ctx);
+            assert!(
+                Instant::now() < deadline,
+                "Mac Follow did not verify; writes: {:?}",
+                companion.fixture_writes()
+            );
+            thread::yield_now();
+        }
+        assert!(editor.follow.active());
+
+        tone(editor, 0.5);
+        assert!(editor.error.is_none(), "{:?}", editor.error);
+        let initial = editor.document.as_ref().unwrap().selection();
+        assert_eq!(
+            editor.select_library_position(
+                initial,
+                Some((0, 1)),
+                Some(WidgetInput::Pointer),
+                "",
+                true,
+                &diagnostics::begin()
+            ),
+            Disposition::Queued,
+        );
+        assert_eq!(editor.document.as_ref().unwrap().selection(), initial);
+        complete(editor);
+        assert_eq!(editor.status, "Guitar preset selected.");
+        assert_eq!(editor.document.as_ref().unwrap().selection(), Some((0, 1)));
+        assert!(editor.error.is_none(), "{:?}", editor.error);
+
+        let identity = line6_devices::identity::REQUEST.to_vec();
+        let mut relay_on = RELEASE_LIBRARY_BRIDGE;
+        relay_on[6] = 1;
+        assert_eq!(
+            companion.fixture_writes(),
+            [
+                identity.clone(),
+                identity,
+                relay_on.to_vec(),
+                VariaxRequest::SessionOn.bytes(),
+                vec![0xb0, 79, 63],
+                vec![0xc0, Preset::new(0, 1).unwrap().program_number()],
+            ]
+        );
+        assert!(
+            editor
+                .follow
+                .held(&attachment)
+                .is_some_and(|held| held.ready())
+        );
+
+        editor.follow.stop();
+        while editor.follow.busy() {
+            editor.observe_follow(&ctx);
+            assert!(Instant::now() < deadline, "Mac Follow did not stop");
+            thread::yield_now();
+        }
+        assert!(companion.fixture_writes().ends_with(&[
+            VariaxRequest::SessionOff.bytes(),
+            RELEASE_LIBRARY_BRIDGE.to_vec(),
+        ]));
+        drop(finish);
+        worker.join().unwrap();
+    });
+
+    let (_, rows) = capture.finish();
+    let events: Vec<_> = rows
+        .iter()
+        .filter(|row| row["category"] == "connection" && row["route"] == "mac_variax_via_podxt_usb")
+        .collect();
+    let verified = events
+        .iter()
+        .position(|row| row["stage"] == "follow" && row["outcome"] == "verified")
+        .unwrap();
+    let (release, _) = events
+        .iter()
+        .enumerate()
+        .find(|(_, row)| row["stage"] == "release" && row["outcome"] == "started")
+        .unwrap();
+    assert!(
+        verified < release,
+        "Follow released the route before verifying"
+    );
 }
 
 fn assert_selection_transcript(

@@ -137,6 +137,67 @@ fn follows_knobs_presets_and_notices_in_wire_order_with_no_domain_sends() {
 }
 
 #[test]
+fn mac_follow_retries_a_silent_fresh_claim_on_the_same_link() {
+    use crate::session::RouteClass;
+
+    for (route, retry) in [
+        (RouteClass::MacVariaxViaPodxtUsb, true),
+        (RouteClass::LinuxVariaxViaPodxtUsb, false),
+    ] {
+        // Build 809: the first request gets no packet at all, so native input
+        // stays armed. Only a second request can supply a reply on this link.
+        let mut writes = vec![(IDENTITY.into(), vec![])];
+        if retry {
+            writes.extend([
+                (IDENTITY.into(), packets(&identity())),
+                (BRIDGE_ON.into(), vec![]),
+                (SESSION_ON.into(), vec![vec![0xb0, 79, 63]]),
+                (SESSION_OFF.into(), vec![]),
+                (BRIDGE_OFF.into(), vec![]),
+            ]);
+        }
+        let mut link = Fake::from_bytes(Path::VariaxViaPodxt, writes);
+        link.route = route;
+        let mut quiet = Quiet;
+        let mut session = Session::new(link, &READS, &mut quiet);
+        let stopped = Cell::new(false);
+        let miss = Cell::new(None);
+        let result = follow_on_link(
+            &mut session,
+            || stopped.get(),
+            |update| {
+                assert_eq!(update, FollowUpdate::TonePosition(63));
+                stopped.set(true);
+            },
+            || panic!("cleanup failed"),
+            |reason| miss.set(Some(reason)),
+        );
+        if retry {
+            result.unwrap();
+            assert!(stopped.get());
+            assert_eq!(miss.get(), None);
+            assert!(session.link.elapsed() >= Duration::from_secs(5));
+            assert_eq!(
+                session.link.writes,
+                [
+                    &IDENTITY[..],
+                    &IDENTITY[..],
+                    BRIDGE_ON,
+                    SESSION_ON,
+                    SESSION_OFF,
+                    BRIDGE_OFF
+                ]
+            );
+        } else {
+            assert!(result.is_err());
+            assert_eq!(miss.get(), Some(FollowIdentityMiss::Silent));
+            assert_eq!(session.link.writes, [IDENTITY]);
+        }
+        session.link.assert_finished();
+    }
+}
+
+#[test]
 fn follow_labels_all_sixty_programs_and_ignores_unmapped_values() {
     // Programs run backward within each five-position bank.
     for (bank, highest) in [4, 64, 69, 74, 79, 84, 89, 94, 99, 104, 109, 59]

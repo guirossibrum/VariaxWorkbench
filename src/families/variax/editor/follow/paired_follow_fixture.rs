@@ -40,7 +40,10 @@ impl Link for Input<'_> {
 
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
         self.dispatch.fixture_write(bytes);
-        if bytes == line6_devices::identity::REQUEST && !self.dispatch.fixture_follow_silent() {
+        if bytes == line6_devices::identity::REQUEST
+            && !self.dispatch.fixture_follow_silent()
+            && !self.dispatch.fixture_take_dropped_follow_reply()
+        {
             let mut identity = variax_workbench::identity_stage::guitar_reply();
             if self.dispatch.fixture_take_partial_follow() {
                 identity.truncate(8);
