@@ -9,6 +9,8 @@ is remains unverified unless a sentence below says otherwise.
 
 The machine-readable census is
 [research/pod-x3-parameters.json](../research/pod-x3-parameters.json).
+Iteration 2's executed display math is
+[research/pod-x3-display.json](../research/pod-x3-display.json).
 Model ids and printed MIDI Values stay in
 [research/x3-model-crosswalk.json](../research/x3-model-crosswalk.json) and
 [research/x3-models.json](../research/x3-models.json). Those #502 files are
@@ -210,33 +212,122 @@ x87 control word and does not call the OS. Six finite calls matched Apple
 | 3 | -2 | `000000000000e83f` (0.75) |
 | 0 | 5 | `0000000000000000` (0) |
 
-Apple-only, because GearBox has no exported `_pow` and `FUN_00580bfd` keeps
-its arguments on the x87 stack and was not called. **Emulated** Apple.
-Windows pow, log, and floor remain **unverified**.
+GearBox calls pow through `FUN_00580ba0` at `0x580BA0`. Twenty-six `E8`
+sites target that dispatcher. The only `E8` to `FUN_00580bfd` is the
+dispatcher's own call at `0x580BEB`. **Static** in the pinned exe. The
+dispatcher reads `DAT_006ab9c0`. That dword sits in BSS, and the mapped
+image holds 0, so the x87 path runs. The SSE2 stub at `0x588C20` stays
+unentered. **Emulated.** The x87 path stores the base and the exponent as
+stack doubles, puts the exponent's high dword in `EAX`, and calls
+`FUN_00580bfd` (`0x580BFD`). That body compares the x87 control word with
+the immediate `0x027F`. The harness sets `FPCW` to `0x027F` and `MXCSR` to
+`0x1F80` before each call, and the body is entered. **Static** prologue,
+**emulated** calls.
 
-| Call | Result bytes |
-| --- | --- |
-| `_pow(2, 3)` | `0000000000002040` (8) |
-| `_pow(10, -3)` | `fda9f1d24d62503f` (the 88.3.9 value 0.0010000000000000002 already pinned by the coefficient oracle) |
-| `_log(2)` | `ef39fafe422ee63f` |
-| `_floor(1.5)` | `000000000000f03f` (1) |
+Each result is compared byte for byte with Apple libSystem 88.3.9 `_pow`
+and with Rust `libm` 0.2.16 `pow` from the pinned soft-float helper
+(archive SHA-256
+`b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981`).
+Primary Apple rows use control word `0x037F`. The comparison is those two
+libraries. Unicorn's i386 helpers still implement `FYL2X`, `F2XM1`, and
+`FSCALE` with host conversions. **Emulated** under that limit.
 
-Not executed, so the formulas stay **static** decompile and **unverified** as
-run results:
+Five identity pairs plus the 256 display pairs below are 261 rows. Windows
+matches Apple on 176 and Rust on 176. Apple matches Rust on 259. The other
+two are `pow(10, -3)` and `pow(10, -2)`, where all three byte strings
+differ. Windows versus Apple is 0 ULP on 176 rows, 1 on 57, 2 on 13, 3 on
+10, 4 on 3, 7 on 1, and 9 on 1. The 9 ULP row is knob 7 of 127 with
+exponent 2: Windows `3a8bba1729e3683f`, Apple and Rust
+`438bba1729e3683f`. The 85 unequal rows were repeated with Windows `FPCW`
+`0x037F` and with Apple at `0x027F`. All 85 Windows results are the same
+bytes at both control words, the body is entered both times, and neither
+Apple control word matches those Windows bytes.
 
-- `FUN_00456d50` walks 16-byte parameter records, interpolates 9-point tables,
-  and computes `20 * log10` plus a `f2xm1`/`fscale` power. It also allocates.
-  Running it whole is not a bounded math call.
-- `FUN_00474c10` and `FUN_0047b9f0` are the same class of object-relative
-  display code. `FUN_0047b9f0` mentions 10 Hz and 22000 Hz. That span is
-  **static** in the decompile. It was not run.
-- `FUN_005191a0` clamps to -120 dB outside ±0.999 and otherwise adds
-  `20 * log10(1 - abs(x))`. **Static** decompile. Not run, because of the
-  output pointers.
-- Printed endpoints that are not a recovered formula: Gate Threshold CC 23
-  says `0<>31=-96dB, 32=-96dB...127=0dB`. Gate Decay CC 24 says `0=.1msec`
-  and `127=3000msec`. EQ frequency rows say non-linear and print no formula.
-  **Static** manual text. The curves between the endpoints are **unverified**.
+| Call | Windows `FUN_00580bfd` | Apple `_pow` | Rust libm 0.2.16 |
+| --- | --- | --- | --- |
+| `pow(2, 3)` | `0000000000002040` (8) | same | same |
+| `pow(4, 2)` | `0000000000003040` (16) | same | same |
+| `pow(10, -3)` | `f6a9f1d24d62503f` | `fda9f1d24d62503f` | `fca9f1d24d62503f` |
+| `pow(10, -2)` | `7914ae47e17a843f` | `7c14ae47e17a843f` | `7b14ae47e17a843f` |
+| `pow(9, 0.5)` | `0100000000000840` | `0000000000000840` (3) | same as Apple |
+
+Apple `_log(2)` is `ef39fafe422ee63f` and Apple `_floor(1.5)` is
+`000000000000f03f`. **Emulated** Apple, from iteration 1. Windows log and
+floor remain **unverified**.
+
+`FUN_00474c10` (`0x474C10`) is thiscall. `ECX` is the object, the float
+knob is the stack argument, and the callee pops that argument. The harness
+stubs integer endpoints 0 and 127, and the methods at `vtable+0x48` and
+`vtable+0x50` return the doubles 10 and 22000. Those doubles are harness
+constants written into the stubs. Twenty-one format codes from the switch
+each ran for knobs 0 through 127. No format faulted. **Emulated.**
+
+Formats `0x1000002` and `0x1000003` are the ones that call `FUN_00580ba0`.
+The captured stack pair is `knob/127` with exponent 0.5 or 2. The exponents
+are the image doubles at `0x5B0808` and `0x5B0108`. **Static** constants,
+**emulated** calls, 128 times each. Both formats return 10 at knob 0
+(`0000000000002440`) and 22000 at knob 127 (`00000000007cd540`). Knob 1
+and knob 64:
+
+| Format | Knob 1 | Knob 64 |
+| --- | --- | --- |
+| `0x1000002` (exponent 0.5) | `fe83621730a59e40` (about 1961.30) | `ff8362173082ce40` (about 15620.38) |
+| `0x1000003` (exponent 2) | `21c7fe4c0dba2640` (about 11.36) | `0b39f6676adab540` (about 5594.42) |
+
+The other exercised formats also finish all 128 knobs. Format 5 returns
+-120 at knob 0 (`0000000000005ec0`) and 24 at knob 127
+(`0000000000003840`). Formats `0x1000015` through `0x1000018` store 0 for
+every knob. Those cases call `FUN_00473300`, and this stubbed object
+supplies no editor string for that lookup. Format `0x1000019` returns 0.5
+at knob 0 and 1 at knob 127. Which on-screen control uses which format
+remains **unverified**.
+
+`FUN_0047b9f0` (`0x47B9F0`) is the 10 Hz–22 kHz map. It has no direct `E8`
+caller. The image doubles at `0x5C1990` and `0x5C4510` are 10 and 22000.
+**Static.** With rectangle `{0, 0, 127, 100}` and `vtable+0xec` returning
+0, the run stored 128 float32 values and a point count of 128. Index 0 is
+`00002041` (10), index 1 is `effe2941` (about 10.625), index 64 is
+`4cbcf143` (about 483.47), and index 127 is `00e0ab46` (22000).
+**Emulated.** The interior uses `FYL2X`, `F2XM1`, and `FSCALE`, so the
+Unicorn x87 limit above applies. Whether an EQ knob calls this function
+is **unverified**.
+
+`FUN_00456d50` walks parameter records. The object pointer is a cdecl stack
+argument. Four `fs:` accesses are replaced inside emulator RAM so the
+function can run; the file on disk is unchanged. The query, classify,
+allocator, record fill, and tag store are stubs. The rewrite arithmetic is
+the original code. Family `0x3F30` is loaded with `fild` (`0x456FAA`) and
+multiplied by the float32 at `0x5B0830` (`fmul dword` at `0x456FB6`). That
+float is about 0.0078740157. Family `0x3F00` is loaded as a float. Eight
+records ran under two list setups. Both stored eight tags and then stopped.
+**Emulated** for those stores. The empty list (`DAT_006a23cc` is 0, so id
+`0x02020000` is rewritten to `0x02020007`) stops at `0x440C74`. A list node
+whose id word is `0x02020000` stops at `0x583295`.
+
+Empty list, stored tag and float. Aux is 1 on the integer rows and 0 on
+the float rows.
+
+| Input | Tag | Float |
+| --- | --- | --- |
+| `0x3F300020`, integer 0 | `0x3F100001` | 0 |
+| `0x3F300020`, integer 127 | `0x3F100001` | 1 |
+| `0x3F300022`, integer 64 | `0x3F010001` | 0.5039370059967041 |
+| `0x3F303E1E`, integer 10 | `0x3F100000` | 0 |
+| `0x3F303E1E`, integer 20000 | `0x3F100000` | 0.9611499309539795 |
+| `0x3F000000`, float 0.05 | `0x3F100000` | 0.015151516534388065 |
+| `0x3F000003`, float 1 | `0x3F010001` | 1 |
+| `0x3F000004`, float 1 | `0x3F100001` | 1 |
+
+The list that keeps `0x02020000` stores `0x3F000004`, `0x3F000004`,
+`0x3F000003`, `0x3F000000` (0.0019230768084526062 for integer 10), and
+`0x3F000000` (3.846153736114502 for integer 20000) for the five integer
+records. Integer 20000 stays unhalved on that path. The three float-input
+stores match the empty-list rows.
+
+`FUN_005191a0` clamps to -120 dB outside ±0.999 and otherwise adds
+`20 * log10(1 - abs(x))`. **Static** decompile. It stays unrun because of
+the output pointers. Gate, decay, and the EQ endpoint sentences are on the
+control-matrix page, with the curves this pass executed.
 
 CPython, Linux libm, Wine, and the Variax coefficient CRT were not used as
 this comparison.
@@ -267,8 +358,30 @@ No POD X3 tone encoder is in this tree. `src/rig/hd500x_audio.rs` uses
 `InternalEngineBehavior::PodX3` as the name of an offline audio-plan branch.
 It does not read or write an 0x800 tone. The byte-for-byte comparison of
 GearBox-encoded patches with a Rust encoder has no encoder to run.
-**.l6t** factory files are FORM/L6PA, not raw 0x800 tones. Their chunk map
-was not walked. Nothing here implements an encoder.
+**.l6t** factory files are `FORM`/`L6PA` containers. All 558 files under
+the GearBox 3.72 Factory Preset folder have that form. The top level is
+`PINF`, `LIST:PATC`, and `LIST:UNFO` (558 of each). `LIST:PATC` holds
+`LIST:MODL` (7252). Each model holds one 12-byte `MINF` and its `PARM`
+chunks (39599 `PARM`, every one 12 bytes). `LIST:UNFO` children are `IDAT`
+558, `IAMP` 558, `IAPP` 556, `IAPV` 556, `ISTL` 222, `ISST` 124, `IAUT` 471,
+`IPUS` 475, `IPUP` 476, `IINS` 32, `IBND` 52, `IGTR` 48, `ISNG` 32, and
+`ICMT` 41. **Static** counts from a nested IFF walk. One file is 1992 bytes,
+form size 1984, with per-model `PARM` counts 23, 2, 2, 1, 3, 9, 1, 1, 8, 2,
+6, 6, 4.
+
+The first `PARM` dword's big-endian high half is family `0x3F10` on 20572,
+`0x3F20` on 13562, `0x3F00` on 3105, `0x3F01` on 2358, and `0` on 2. The
+second dword is 0 on 15015 and 1 on 24584. The third word, read as a
+big-endian float32, is finite and below 1e20 on 39597 chunks. The other two
+are family 0, second word 1, third-word bytes `77 fb 9d a7`. No chunk is
+`0x800` or `0x1000` bytes. No file contains `X3MM` or `MM3X`.
+
+The `.x3m` save in
+[docs/firmware-x3-dispatch.md](firmware-x3-dispatch.md) writes a 16-byte
+header whose first dword is `0x58334D4D`, then up to `0x80` records of
+`0x1000`, each two `0x800` halves. **Static** there. An `.l6t` file is the
+IFF layout above. No sample `.x3m` is local. Nothing here implements an
+encoder.
 
 ## Recount
 
@@ -277,10 +390,15 @@ From a checkout that can see the main worktree's ignored archives:
 ```sh
 python3 scripts/verify_pod_x3_parameters.py
 python3 scripts/verify_pod_x3_parameters.py --execute-math
+python3 scripts/execute_pod_x3_display.py
+python3 scripts/execute_pod_x3_display.py --write
 ```
 
-The first command exits 0 when the JSON matches a fresh census. The second
-also re-executes the math and exits 0 when those bytes match. Both need the
-pinned archives. The math command also needs Unicorn and the pinned GearBox
-and libSystem bytes. This pass ran both writes against those local files.
-No USB, MIDI, or audio device was opened.
+The first command exits 0 when the census JSON matches a fresh census. The
+second re-executes the iteration-1 math and exits 0 when those bytes match.
+The third re-executes the display harness and exits 0 when
+`research/pod-x3-display.json` matches. The fourth regenerates that file.
+All four need the pinned archives. The math commands also need Unicorn, the
+pinned GearBox and libSystem bytes, and the pinned libm 0.2.16 helper.
+Iteration 2 ran the display write and the display check. No USB, MIDI, or
+audio device was opened.
