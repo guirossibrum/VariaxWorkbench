@@ -18,7 +18,7 @@ pub(super) struct FileFilter {
 
 pub(super) enum PickRequest {
     OpenEditorFile(#[cfg_attr(target_os = "macos", allow(dead_code))] Vec<FileFilter>),
-    #[allow(dead_code)] // Editor-lane migration, see docs/non-blocking-pickers.md.
+    #[allow(dead_code)] // Editor-lane migration, see docs/reference/non-blocking-pickers.md.
     OpenWorkbenchFile(Option<PathBuf>),
     SaveWorkbenchFile {
         name: String,

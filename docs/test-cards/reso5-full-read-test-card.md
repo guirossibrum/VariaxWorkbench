@@ -35,7 +35,7 @@ Pass `--full-read-card` to print this card.
    Line 6 Monkey's large-buffer enable. It then sends guitar session on
    (`2A 01`) and waits 100 ms before the first read. It then sends 35
    `0x3C` requests, one at a time. Each reply must contain `8 + 6 × count`
-   bytes, including `F7`. [Monkey relay trace](../podxt-variax-relay.md).
+   bytes, including `F7`. [Monkey relay trace](../reference/podxt-variax-relay.md).
 
    | Start words | Words per request | Requests | Reply bytes |
    | --- | ---: | ---: | ---: |

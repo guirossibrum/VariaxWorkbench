@@ -2,8 +2,8 @@
 
 Parity of Workbench HD 2.15 against this app, for
 [#476](https://github.com/guirossibrum/VariaxWorkbench/issues/476). The
-action ids are the [inventory](../workbench-hd-inventory.md). The planned
-modules are the [tab design](../workbench-hd-design.md).
+action ids are the [inventory](../reference/workbench-hd-inventory.md). The planned
+modules are the [tab design](../design/workbench-hd-design.md).
 
 **Match** means source or offline evidence supports the scoped behavior.
 **Approved deviation** cites an owner decision in the register below.

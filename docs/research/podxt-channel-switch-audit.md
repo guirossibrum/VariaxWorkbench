@@ -109,7 +109,7 @@ switch is tracked after release 1.0 in
   a separate bounded procedure. A PODxt MIDI echo cannot verify the guitar.
   [Linked CLI contract](../cli-coverage.md#recall),
   [linked workflow](../../src/cli_device/workflow/variax_recall/linked.rs),
-  [owner probe evidence](../podxt-variax-relay.md).
+  [owner probe evidence](../reference/podxt-variax-relay.md).
 
 ## Trace records
 

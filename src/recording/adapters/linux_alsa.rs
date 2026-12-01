@@ -5,7 +5,7 @@
 //! periods supplied by a caller. The inactive stream lifecycle accepts an
 //! injected platform PCM. An optional libasound module can adopt an already
 //! prepared handle. Discovery, open and production start remain unavailable. Native numeric values match the ALSA 1.2.16.1
-//! header contract documented in `docs/audio-capture-session.md`.
+//! header contract documented in `docs/reference/audio-capture-session.md`.
 
 pub mod stream;
 

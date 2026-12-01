@@ -265,7 +265,7 @@ issue, carrying the proof listed for that path.
    capabilities.
 6. CLI coverage, session log events and [status](docs/status.md) entries.
 
-See also [product families and application shell](docs/architecture-families.md)
+See also [product families and application shell](docs/guides/architecture-families.md)
 and the [product vision](docs/product-vision.md).
 
 ## Sound comes first

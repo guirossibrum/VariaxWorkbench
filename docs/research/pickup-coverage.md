@@ -36,7 +36,7 @@ combinations, **not an exhaustive Cartesian product** of floating-point inputs.
 Shared explicit edit domains and original UI body restrictions are implemented;
 all 34 scalar fields have endpoint/invalid-input tests and 84 original-Java reader
 comparisons. These do not complete the coefficient/audio cross-product. See
-[parameter domains](../parameter-domains.md). Broader parameter interactions remain [#7](https://github.com/guirossibrum/VariaxWorkbench/issues/7),
+[parameter domains](../reference/parameter-domains.md). Broader parameter interactions remain [#7](https://github.com/guirossibrum/VariaxWorkbench/issues/7),
 Java/native conversion and orchestration [#4](https://github.com/guirossibrum/VariaxWorkbench/issues/4),
 whole-engine parity [#6](https://github.com/guirossibrum/VariaxWorkbench/issues/6),
 and late synthetic audio testing [#33](https://github.com/guirossibrum/VariaxWorkbench/issues/33).

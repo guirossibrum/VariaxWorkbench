@@ -149,7 +149,7 @@ including FORM lengths, nested IFF bounds and odd-length padding:
 | `L6PA` | 808 | Top-level `PINF`, `LIST/PATC`, `LIST/UNFO`; 806 also contain `MIDM`. All top-level PINFs are 76 bytes. |
 | `L6P2` | 312 | Top-level `HEAD`, `LIST/BANK`, `LIST/UNFO`; no top-level PINF. Contains nested `FORM/L6PA` records. |
 
-Using the PINF word positions already described in [POD presets](../../pod-presets.md),
+Using the PINF word positions already described in [POD presets](../../reference/pod-presets.md),
 806 top-level L6PA PINFs have first words `(3, 0x00130001)`; the other two are
 `(2, 0x00080002)` and `(2, 0x00080003)`. The nested PINFs add 624 instances of
 `(3, 0x00130001)`. None has the existing PODxt Live target `0x0003000A`.

@@ -112,7 +112,7 @@ or audio devices. Their tests use captured data and fake transports.
   preset. It stops at the first failed read, attempts a read-verified switch
   back, closes the session and attempts the PODxt Live release. DSP stays
   on. The `0x6D` query is a G5 read, while `0x6C` bank rename requires G7.
-  See the [backup layout and offline checks](device-check.md#variax-library-backup).
+  See the [backup layout and offline checks](guides/device-check.md#variax-library-backup).
   The PODxt Live backup reads stored tones and setups by memory location
   while the current tone remains selected. Both backups leave device
   storage untouched. The editor fetch and step 4 stay off.

@@ -70,7 +70,7 @@ are a deliberate safe subset, not a claim that the original rejected bad data.
 
 ## Word ownership and scope
 
-The [observed word map](../dsp-word-map.md) indexes every word with overlapping
+The [observed word map](../reference/dsp-word-map.md) indexes every word with overlapping
 writers retained: 748 have CPU instruction-write evidence; 343 stayed zero in
 the 110-case host-generator corpus and remain semantically unknown. They are
 not claimed reserved, reassigned or used for new data. Raw all-block generation

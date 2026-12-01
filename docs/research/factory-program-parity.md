@@ -36,7 +36,7 @@ object is an exact match.
   and 149. The original native word map attributes these to the pickup response
   Tone2 Q and Gain tables. Firmware agrees with the wide value at slot 23 and
   with the standard values at slots 30 and 31. Both profiles use the same
-  volume-curve arithmetic. [Observed native word map](../dsp-word-map.md)
+  volume-curve arithmetic. [Observed native word map](../reference/dsp-word-map.md)
 - All name and settings bytes written by the host overlay agree. Every final
   checksum independently validates the same 1,089-word modular sum. The 59
   changed checksum words follow from earlier word changes. Slot 37 has the same

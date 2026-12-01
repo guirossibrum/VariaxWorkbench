@@ -112,5 +112,5 @@ guitar tracking waits or PODxt channel movement is missed. The
   displays “Guitar: alternate tuning on” and then “…off.” The saved
   tuning, file bytes and undo history stay unchanged.
 
-See the [Variax 300/600 capability audit](../variax-300-600-capabilities.md)
+See the [Variax 300/600 capability audit](../reference/variax-300-600-capabilities.md)
 for the traced legacy tuning path.

@@ -49,7 +49,7 @@ The macOS app uses direct USB without a Line 6 MIDI driver.
   catalogue, coverage, these notes and `SHA256SUMS`. It refuses to replace an existing
   folder and does not publish anything. The folder needs no installation; the
   window uses X11 or Wayland like Variax Workbench (see
-  [linux-package.md](../linux-package.md)); `--text` runs in a terminal.
+  [linux-package.md](../guides/linux-package.md)); `--text` runs in a terminal.
 - **Windows and macOS:** not built yet. They follow #209: unsigned builds
   with guided OS approval (Windows SmartScreen "More info, Run anyway";
   macOS right-click Open, or System Settings > Privacy & Security > Open

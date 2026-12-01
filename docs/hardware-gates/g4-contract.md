@@ -135,7 +135,7 @@ attachment and driver to the acquired handle. An ALSA card number or
 display name alone is insufficient because both can survive or recur
 across attachments. The Variax signal, active Record Send and physical
 left/right order require separate hardware signal evidence. In-app
-acceptance stays with [#128]. [DAW and app capture](../audio-capture-session.md#daw-route-and-in-app-recording)
+acceptance stays with [#128]. [DAW and app capture](../reference/audio-capture-session.md#daw-route-and-in-app-recording)
 has the separate server and project-rate constraints.
 
 [#128]: https://github.com/guirossibrum/VariaxWorkbench/issues/128

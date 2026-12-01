@@ -117,4 +117,4 @@ nonzero 0xa7 word padding. `tests/bank_document.rs::bundle` gives the complete
 construction recipe and independent expected replacement bytes. They contain
 no vendor banks, factory settings or personal captures. Their odd extensions
 are Rust preservation/browser fixtures, not original-Java oracle outputs; the
-original-Java compatibility corpus uses even extensions (see bank-editor.md).
+original-Java compatibility corpus uses even extensions (see the [bank editor guide](../../docs/guides/bank-editor.md)).

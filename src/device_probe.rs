@@ -12,7 +12,7 @@
 //! needs this session's successful step 1 with the expected driver binding.
 //! Step 3 reads the Variax settings and PODxt Live tone. The host backend
 //! leaves step 4 unavailable. The simulated backend uses injected sources
-//! for all four steps. See `docs/device-check.md`.
+//! for all four steps. See `docs/guides/device-check.md`.
 
 use crate::firmware_notice::FirmwareNotice;
 use crate::hardware_gates::{self, Gate};

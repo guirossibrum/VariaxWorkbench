@@ -12,11 +12,11 @@ pub mod linux_alsa;
 pub mod offline_asio;
 
 /// Windows ASIO capture cannot be implemented from the admitted contracts in
-/// this checkout. See `docs/audio-capture-session.md` for the exact blocker.
+/// this checkout. See `docs/reference/audio-capture-session.md` for the exact blocker.
 #[cfg(target_os = "windows")]
 pub const WINDOWS_ADAPTER_BLOCKER: &str = "An offline software-only ASIO-style callback model exists, but the complete versioned native ABI, source-qualified physical input channel/rate contract, interface admission, and concrete Windows capture adapter remain unavailable.";
 
 /// macOS Core Audio capture cannot be implemented from the source contracts in
-/// this checkout. See `docs/audio-capture-session.md` for the exact blocker.
+/// this checkout. See `docs/reference/audio-capture-session.md` for the exact blocker.
 #[cfg(target_os = "macos")]
 pub const MACOS_ADAPTER_BLOCKER: &str = "Core Audio callback/format/lifetime contract and matching installed macOS SDK headers are not present in the admitted inputs.";

@@ -3,7 +3,7 @@
 This partial research milestone follows the newly provisioned original through
 one PODxt Live packed-tone consumer and one scalar conversion edge. It does not
 recover an admissible editor domain or implement value editing. [#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29)
-remains open with incomplete acceptance. The [offline librarian](../../pod-presets.md),
+remains open with incomplete acceptance. The [offline librarian](../../reference/pod-presets.md),
 hardware locks, default math and application dependencies are unchanged.
 
 ## Source identity and extraction
@@ -198,7 +198,7 @@ tones remain ignored and are not test fixtures.
 No applicable tuple of **model/product + parameter ID + representation + accepted
 domain + units/scaling/default/step** was recovered from this POD Farm 1.12
 source candidate. A separate later
-[Line6Edit 3.06 source follow-up](../../podxt-live-control-matrix.md) supplies a
+[Line6Edit 3.06 source follow-up](../../reference/podxt-live-control-matrix.md) supplies a
 positive host-scale contract for six Plexi Lead 100 amp controls. It is a distinct
 source and does not change this candidate's result. The continuation states the
 [remaining POD Farm target-preserving contract](pod-farm-112-target-applicability.md#validation-scope-and-remaining-contract).

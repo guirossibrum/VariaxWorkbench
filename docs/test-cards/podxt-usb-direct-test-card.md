@@ -2,7 +2,7 @@
 
 Use a test build with direct interface-0 access available.
 It covers the PODxt identity and return of `snd-usb-pod`. The [protocol
-note](../podxt-usb-direct.md) describes what the offline work established.
+note](../reference/podxt-usb-direct.md) describes what the offline work established.
 
 ## Prepare
 

@@ -6,7 +6,7 @@ GitHub Actions dispatch requires explicit owner authorization.
 The Linux package includes the `variax-workbench` CLI next to the GUI and
 Rig Check executables. The macOS package includes the universal CLI at
 `Variax Workbench.app/Contents/MacOS/variax-workbench`. See the
-[CLI user guide](cli.md) for invocation.
+[CLI user guide](reference/cli.md) for invocation.
 
 ## Authorized hosted release set
 

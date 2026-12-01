@@ -135,7 +135,7 @@ definitions; their count differs from the number of distinct UI images.
 The replacement application uses Rust. Python/Java scripts remain analysis
 helpers, not the product runtime. The crate has no third-party dependencies yet.
 
-The subsequent [preset-file milestone](../preset-files.md) adds lossless file
+The subsequent [preset-file milestone](../reference/preset-files.md) adds lossless file
 inspection/edits, verification against the original Java parser/writer, and a
 native DSP packing primitive verified against emulated original machine code.
 That report supersedes the initial Rust feature/test counts below.

@@ -50,7 +50,7 @@ After an uncertain store delivery, preserve the evidence and stop.
    the six levels from flash. Compare against the expected saved words.
    The `0x57` reply shows RAM.
 
-[#181's firmware trace](../variax-string-levels.md) places
+[#181's firmware trace](../reference/variax-string-levels.md) places
 `0x56` erase and programming in the PE4-clear window at numeric index 4,
 with no spare. Its relationship to the bit-set preset window remains
 unresolved.

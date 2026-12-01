@@ -88,10 +88,10 @@ container note, applied to these HEAD bytes.
 archive is POD X3 Live. The HEAD words do not spell those names. The file
 names are `tngbean` and `tnglive`. The editor map assigns L6 id
 `0x000C0000` to POD X3, `0x000C0001` to POD X3 Live, and `0x000C0002` to
-POD X3 Pro ([line6-editor-map.md](../line6-editor-map.md)). These HEAD product
+POD X3 Pro ([line6-editor-map.md](../reference/line6-editor-map.md)). These HEAD product
 words are the first two of those ids. Workbench HD's device table maps USB
 `0x414B` to id `0xC0001` under the symbol `kDevName_TNGLive`
-([workbench-hd-inventory.md](../workbench-hd-inventory.md)). The MIDI CC
+([workbench-hd-inventory.md](../reference/workbench-hd-inventory.md)). The MIDI CC
 reference calls the desktop unit the Bean. GearBox 3.72's ASIO driver
 strings, cited below, use "POD X3", "POD X3 Live", and "POD X3 Pro" as
 three names. No local archive here has product `0x000C0002`.

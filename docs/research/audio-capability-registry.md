@@ -104,7 +104,7 @@ rate declarations. Its shared input conversion uses an eight-byte stereo-frame
 buffer stride, but the raw 24-byte format record is not mapped to the matching
 Core Audio ABI. This source narrows the Mac source gap; it does not populate a
 Mac registry record or prove runtime negotiation. See the qualified trace and
-remaining mapping limits in [the common capture session](../audio-capture-session.md).
+remaining mapping limits in [the common capture session](../reference/audio-capture-session.md).
 
 `Registry::plan` accepts only that frozen capture row, correct profile, normal
 runtime state, capture endpoint role, exact Linux source-contract version, no

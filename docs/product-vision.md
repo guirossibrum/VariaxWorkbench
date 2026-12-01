@@ -57,7 +57,7 @@ with a DAW. Opening a real recording/playback stream is live hardware access and
 is not authorized in the present phase. The offline GearBox and Linux-driver
 record is [POD USB audio](reference/pod-usb-audio.md).
 
-The offline test recorder in [recording files](recording.md) provides explicit
+The offline test recorder in [recording files](guides/recording.md) provides explicit
 input and route selection, integer levels, start/feed/stop/cancel,
 non-overwriting saves, file integrity, and bounded buffers for synthetic and
 file-backed streams. It does not open a live stream. Monitoring, processed/clean,

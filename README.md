@@ -38,7 +38,7 @@ Earlier captures from floating windows using test presets with device discovery 
   HD500X descriptors. Diagnostics prints Help links and repository details
   and can copy a saved session log or sanitized Device Check report.
   `variax-workbench gui` opens the desktop app and can save a screenshot in
-  GUI builds. [CLI user guide](docs/cli.md) · [CLI coverage](docs/cli-coverage.md).
+  GUI builds. [CLI user guide](docs/reference/cli.md) · [CLI coverage](docs/cli-coverage.md).
 - **Device CLI.** List observed units and check connected identity and firmware.
   On supported routes, read Variax settings or the PODxt Live current tone,
   back up either library, download editor libraries, and review or confirm
@@ -161,7 +161,7 @@ Earlier captures from floating windows using test presets with device discovery 
   damaged reply and retries it.
 - The native Windows app and its hardware connection remain untested. One
   macOS owner session (Build 778) completed library sync and presence checks;
-  broader macOS acceptance, including editor Write and Sync, is still open. [macOS packaging](docs/macos-package.md) · [Windows packaging](docs/windows-package.md)
+  broader macOS acceptance, including editor Write and Sync, is still open. [macOS packaging](docs/guides/macos-package.md) · [Windows packaging](docs/guides/windows-package.md)
 - Live audio and firmware installation are unavailable.
 
 ## Safety
@@ -190,7 +190,7 @@ cargo run --no-default-features --features gui --bin variax-workbench-gui -- --d
 ```
 
 Use **Open file** for a preset or **New offline tab** for an editor. The
-[Linux packaging guide](docs/linux-package.md) covers dependencies and releases.
+[Linux packaging guide](docs/guides/linux-package.md) covers dependencies and releases.
 For a numbered release build, use the [unified release command](docs/release-build.md).
 
 ## Verify

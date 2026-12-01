@@ -44,7 +44,7 @@ MD5 agreement is not authentication. Saving a guitar copy uses the existing
 non-overwriting file save and does not upload.
 
 PODxt Live tone files are parsed by the separate librarian in
-[POD presets](../pod-presets.md), not by the guitar codec. Open and PINF-name edit
+[POD presets](../reference/pod-presets.md), not by the guitar codec. Open and PINF-name edit
 are offline for that role. Known asset names and 12-byte parameter records
 are reported. At this milestone, the PODxt Live parameter units and ranges were still
 unknown. The current editor edits its implemented controls offline.
@@ -53,7 +53,7 @@ The historical 265-control and 184-row counts are superseded by
 PODxt Live record-route
 selection is the offline planner in [POD USB audio](../reference/pod-usb-audio.md): one
 documented Record Send 1-2 mode and a synthetic buffer, with capture still
-locked. Offline test recording is the recorder in [recording files](../recording.md)
+locked. Offline test recording is the recorder in [recording files](../guides/recording.md)
 and does not open that capture path. Maintenance
 beyond offline inspection stays on #30.
 

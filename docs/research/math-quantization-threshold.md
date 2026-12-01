@@ -8,7 +8,7 @@ editor accepts the values and the original Java reader preserves all 32 bits
 into the native trim field at offset `0xbc`. The four mapped settings differ
 only in that field. None of these trim values occurs in the 2,329-preset
 corpus. The two Mach-O trim `powf` argument pairs are also absent from the
-206,228-input math trace. See the [parameter domains](../parameter-domains.md),
+206,228-input math trace. See the [parameter domains](../reference/parameter-domains.md),
 [preset corpus](host-wide-corpus.md) and [runtime audit](math-runtime-audit.md).
 
 ## Results

@@ -1,6 +1,6 @@
 # CLI coverage
 
-The [CLI user guide](cli.md) covers installation, workflows, exit codes
+The [CLI user guide](reference/cli.md) covers installation, workflows, exit codes
 and the schema for commands offering `--json`. Include schema documentation
 and offline golden fixtures when adding a JSON command.
 
@@ -1133,7 +1133,7 @@ hardware verification. Merge runs through the original notification and direct-g
 in Follow and the `direct` session commands. It copies the working
 models locally and marks the associated librarian slot unsynchronized. The
 backup-bound #222 test and automatic draft replay have separate
-procedures and build switches. [Message trace](podxt-edit-buffer-parity.md).
+procedures and build switches. [Message trace](reference/podxt-edit-buffer-parity.md).
 
 #### PODxt targeted patch transfers and setup saves (#395)
 

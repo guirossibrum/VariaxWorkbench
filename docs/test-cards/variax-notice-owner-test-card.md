@@ -10,7 +10,7 @@ bridge-mode poll always succeeds, and its event handler recognizes 11-byte
 `03 11` and 12-byte `7F 03` frames. Delivery on this rig is unverified.
 The probe uses the requested 1,000 ms settle between those enable
 commands. The one-second delay is documented in Monkey's firmware writer.
-[Workbench and Monkey evidence](../podxt-variax-control-check.md)
+[Workbench and Monkey evidence](../reference/podxt-variax-control-check.md)
 
 ## Procedure
 

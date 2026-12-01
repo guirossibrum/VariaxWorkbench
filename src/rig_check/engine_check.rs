@@ -35,7 +35,7 @@ const PRESET: &[u8] = include_bytes!("../../tests/fixtures/synthetic-host-preset
 const PRESET_PACKED: &[u8] = include_bytes!("../../tests/fixtures/synthetic-host-preset.packed");
 
 /// The sound part a program word belongs to, from the observed native word
-/// map (`docs/dsp-word-map.md`) and the Workbench program layout.
+/// map (`docs/reference/dsp-word-map.md`) and the Workbench program layout.
 pub fn sound_part(word: usize) -> &'static str {
     match word {
         0..=1 => "block switches",

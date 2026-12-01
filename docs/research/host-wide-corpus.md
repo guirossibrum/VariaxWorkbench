@@ -49,7 +49,7 @@ groups cover the following cases.
 | Repeated anchor | 2 | An identical acoustic file opens and closes the ordered run. |
 | **Total** | **2,329** | |
 
-Source ranges and body-specific availability come from [parameter domains](../parameter-domains.md).
+Source ranges and body-specific availability come from [parameter domains](../reference/parameter-domains.md).
 The corpus includes combinations alongside targeted one-field boundaries.
 It samples pairings and random inputs without enumerating the full Cartesian
 product of models and parameter values.

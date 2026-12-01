@@ -1,6 +1,6 @@
 # Variax 300/600 write transactions
 
-The editor and Rig Check integration contract is in [shared Variax procedures](../variax-shared-procedures.md).
+The editor and Rig Check integration contract is in [shared Variax procedures](variax-shared-procedures.md).
 
 Offline design and evidence for [#175](https://github.com/guirossibrum/VariaxWorkbench/issues/175)
 and [#25](https://github.com/guirossibrum/VariaxWorkbench/issues/25). The

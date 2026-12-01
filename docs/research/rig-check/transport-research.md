@@ -11,7 +11,7 @@ are local and stay uncommitted; citations give their path and line. Driver
 evidence comes from the committed studies
 [driver-windows-podxt.md](../driver-windows-podxt.md),
 [driver-macos-podxt.md](../driver-macos-podxt.md) and
-[podxt-variax-relay.md](../../podxt-variax-relay.md). No device, driver or
+[podxt-variax-relay.md](../../reference/podxt-variax-relay.md). No device, driver or
 network was used.
 
 ## 1. How the original editor reaches the rig
@@ -33,7 +33,7 @@ picks the guitar route from the port kind: Line 6 hardware with id 21325
 `OnInit` (`:94-106`) for mode 1 sets the host send chunk to 256 bytes and
 sends the PODxt relay enable `F0 00 01 0C 03 23 01 F7`, then opens the guitar
 session (`EnableVariaxMIDI`, `:120`). The full table is in
-[podxt-variax-relay.md](../../podxt-variax-relay.md#workbench-connection-modes).
+[podxt-variax-relay.md](../../reference/podxt-variax-relay.md#workbench-connection-modes).
 
 **Inference.** On Windows and macOS, Workbench talks to the PODxt Live as
 *Line 6 hardware* through the driver, and the guitar's SysEx travels in the
@@ -60,7 +60,7 @@ used by `IsGuitarConnectedToUSBInterface` is
 
 - **Static fact.** The bytes Rig Check sends are the bytes Workbench builds:
   identity, `2A 01/00`, `0x3C` reads, `0x43` full program (6,566 bytes), `0x61`
-  store, `0x71` wait ([podxt-variax-relay.md](../../podxt-variax-relay.md#host-send-chunk-and-host-receive-buffers)).
+  store, `0x71` wait ([podxt-variax-relay.md](../../reference/podxt-variax-relay.md#host-send-chunk-and-host-receive-buffers)).
 - **Static fact.** In mode 1 Workbench splits every outgoing SysEx into
   256-byte pieces (`MIDIEngineBase::SendSysex`, chunk field set by
   `SetSysexChunkSize(256)`, `L6VariaxDevice.java:99`). The macOS kernel's
@@ -209,7 +209,7 @@ and long-message teardown remain unverified. The association would identify
 the physical PODxt unit. Actual routing to PODxt USB interface 0, the guitar
 relay over the POD stream and the private guitar interface 1 need separate
 evidence. The Windows package remains offline for device actions.
-[Windows package](../../windows-package.md) · [Endpoint-mapping review](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7224144417)
+[Windows package](../../guides/windows-package.md) · [Endpoint-mapping review](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7224144417)
 
 ### Synthetic fixture plan
 

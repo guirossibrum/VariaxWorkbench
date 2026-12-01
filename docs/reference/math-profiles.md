@@ -221,7 +221,7 @@ and final checksum. The pinned run verifies that the SHA-256 of the generated
 preset stream matches the host run. The test reports the number of programs
 with any differing byte and counts differences by zero-based 24-bit packed
 word index and original DSP writer category from the [observed DSP word
-map](../dsp-word-map.md).
+map](dsp-word-map.md).
 
 On Linux x86-64 with glibc 2.44 and Rust 1.99.1 release builds, **0 of 100,000
 programs differed**. The differing word indices and categories were both
