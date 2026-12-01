@@ -14,7 +14,7 @@ pub(super) struct Input {
     miss: bool,
     starting_name_matches: Option<&'static [u8]>,
     expected_return: u8,
-    fail_return: bool,
+    startup: bool,
     programs: Vec<u8>,
     banks: usize,
     reply: Option<Vec<u8>>,
@@ -23,6 +23,8 @@ pub(super) struct Input {
     dsp_commands: Vec<bool>,
     dsp_terminator_pending: bool,
     relay: bool,
+    full_program: Option<Vec<u8>>,
+    full_count: usize,
 }
 
 impl Default for Input {
@@ -34,7 +36,7 @@ impl Default for Input {
             miss: false,
             starting_name_matches: None,
             expected_return: ORIGINAL,
-            fail_return: false,
+            startup: false,
             programs: Vec::new(),
             banks: 0,
             reply: None,
@@ -43,6 +45,8 @@ impl Default for Input {
             dsp_commands: Vec::new(),
             dsp_terminator_pending: false,
             relay: false,
+            full_program: None,
+            full_count: 0,
         }
     }
 }
@@ -56,13 +60,17 @@ impl Input {
         }
     }
 
-    pub(super) fn edited(matches: &'static [u8], expected_return: u8, fail_return: bool) -> Self {
+    pub(super) fn startup(matches: Option<&'static [u8]>) -> Self {
         Self {
-            starting_name_matches: Some(matches),
-            expected_return,
-            fail_return,
+            starting_name_matches: matches,
+            startup: true,
             ..Self::default()
         }
+    }
+
+    pub(super) fn on_connect(mut self) -> Self {
+        self.startup = true;
+        self
     }
 
     pub(super) fn finish(self, stats: impl FnOnce(usize, usize, usize)) -> Option<String> {
@@ -76,15 +84,17 @@ impl Input {
                 assert!(self.programs.is_empty() && self.banks == 0);
                 assert!(self.dsp_commands.is_empty());
             }
+            assert!(self.full_program.is_none());
+            assert!(matches!(self.full_count, 0 | 2));
             stats(self.identities, self.programs.len(), self.banks);
             if self.banks == BANKS.len() {
                 let expected: Vec<_> = Preset::all()
                     .map(Preset::program_number)
-                    .chain([self.expected_return])
+                    .chain((!self.startup).then_some(self.expected_return))
                     .collect();
                 assert_eq!(self.programs, expected);
                 assert_eq!(self.dsp_commands, [true, false]);
-                if !self.fail_return {
+                if !self.startup {
                     assert_eq!(self.preset, self.expected_return);
                 }
                 assert!(self.reply.is_none(), "all read replies must be consumed");
@@ -134,7 +144,25 @@ impl Link for Input {
             self.reply.is_none(),
             "receive the previous reply before writing"
         );
+        if let Some(program) = &mut self.full_program {
+            program.extend(bytes);
+            if bytes.ends_with(&[0xf7]) {
+                assert_eq!(
+                    program.len(),
+                    13 + 2 * line6_devices::family::variax::procedures::PROGRAM_BYTES + 1
+                );
+                self.full_count += 1;
+                self.full_program = None;
+            }
+            return Ok(());
+        }
         match bytes {
+            [0xf0, 0, 1, 0x0c, 7, 0, 0x43, 4, 4, 4, 0, 0, 0, ..] => {
+                assert!(self.startup && self.relay && self.session);
+                assert_eq!(self.banks, BANKS.len());
+                assert_eq!(self.dsp_commands, [true, false]);
+                self.full_program = Some(bytes.to_vec());
+            }
             bytes if bytes == VariaxRequest::Identity.bytes() => {
                 self.identities += 1;
                 let reply = variax_workbench::identity_stage::guitar_reply();
@@ -163,9 +191,6 @@ impl Link for Input {
                 assert_eq!(self.dsp_commands, expected_dsp);
                 assert!(!self.dsp_terminator_pending);
                 self.programs.push(*program);
-                if self.fail_return && self.banks == BANKS.len() {
-                    return Err("Synthetic preset selection failure.".into());
-                }
                 self.preset = *program;
             }
             [0xf0, 0, 1, 0x0c, 7, 0] | [0x6d] => {}

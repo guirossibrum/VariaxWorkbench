@@ -10,7 +10,7 @@ use crate::{
 const USAGE: &str = "variax live-edit ([--unit ID] --yes --confirm | --cancel)";
 const MANUAL_USAGE: &str = "variax send-edit-buffer ([--unit ID] --yes --confirm | --cancel)";
 const AUDITION_USAGE: &str =
-    "variax library audition BANK SLOT ([--unit ID] --yes --confirm | --cancel)";
+    "variax library audition (BANK SLOT | --cancel) [--unit ID] --yes --confirm";
 const CONSENT: &str = "Live editing is declined by default. Supply --yes for device access and --confirm to send the selected draft to the working buffer.";
 
 #[derive(Default)]
@@ -49,13 +49,20 @@ impl Mode {
 
 enum Request<'a> {
     Cancel,
-    Send { unit: Option<&'a str> },
+    Send {
+        unit: Option<&'a str>,
+        restore: bool,
+    },
 }
 
 fn request(options: &[String], mode: Mode) -> Result<Request<'_>, String> {
     if matches!(options, [flag] if flag == "--cancel") {
         return Ok(Request::Cancel);
     }
+    let (restore, options) = match options {
+        [flag, rest @ ..] if flag == "--cancel" && matches!(mode, Mode::Audition) => (true, rest),
+        _ => (false, options),
+    };
     let usage = match mode {
         Mode::Automatic => USAGE,
         Mode::Manual => MANUAL_USAGE,
@@ -85,7 +92,7 @@ fn request(options: &[String], mode: Mode) -> Result<Request<'_>, String> {
     }
     super::require_native_devices().map_err(|error| error.detail)?;
     mode.admission()?;
-    Ok(Request::Send { unit })
+    Ok(Request::Send { unit, restore })
 }
 
 impl VariaxLiveEdit {
@@ -155,7 +162,17 @@ impl VariaxLiveEdit {
                 record(Disposition::Blocked);
                 Err(error)
             }
-            Ok(Request::Send { unit }) => {
+            Ok(Request::Send { unit, restore }) => {
+                if restore {
+                    operation.variax_editor(
+                        EditorAction::Decision {
+                            dialog: crate::session_log::Dialog::UnsavedChanges,
+                            decision: crate::session_log::Decision::Cancel,
+                            input: WidgetInput::Other,
+                        },
+                        Disposition::Cancelled,
+                    );
+                }
                 record(Disposition::Accepted);
                 #[cfg(all(not(test), feature = "usb", target_os = "linux"))]
                 {
@@ -236,4 +253,24 @@ fn manual_send_requires_both_flags_and_reaches_the_platform_boundary() {
             .unwrap()
             .contains("cancelled")
     );
+}
+
+#[cfg(test)]
+#[test]
+fn audition_cancel_restores_only_with_explicit_consent_and_confirmation() {
+    assert!(matches!(
+        request(&["--cancel".into()], Mode::Audition),
+        Ok(Request::Cancel)
+    ));
+    assert!(request(&["--cancel".into(), "--yes".into()], Mode::Audition).is_err());
+    assert!(matches!(
+        request(
+            &["--cancel".into(), "--yes".into(), "--confirm".into()],
+            Mode::Audition
+        ),
+        Ok(Request::Send {
+            unit: None,
+            restore: true
+        })
+    ));
 }

@@ -1080,7 +1080,7 @@ mod editor_library {
     }
 
     #[test]
-    fn connection_refresh_reselects_then_plays_the_working_buffer_twice_when_admitted() {
+    fn connection_refresh_plays_the_working_buffer_twice_without_reselecting() {
         use crate::identity::{REQUEST, tests::VARIAX_600};
 
         let mut identity = VARIAX_600;
@@ -1101,7 +1101,6 @@ mod editor_library {
                 read_bank(&mut script, highest, true);
             }
             dsp(&mut script, false);
-            append(&mut script, &[0xc0, 55]);
             play_buffer(&mut script, &working);
             let post_task = script.len();
             play_buffer(&mut script, &working);
@@ -1134,8 +1133,7 @@ mod editor_library {
             assert!(!cleanup_failed);
             assert_eq!(completed.library.presets.len(), 60);
             assert_eq!(completed.library.bank_names.len(), 12);
-            assert_eq!(completed.position.program_number(), 55);
-            assert!(completed.used_fallback);
+            assert!(completed.name_match.is_none());
             assert_eq!(
                 matches!(
                     completed.playback_failure,
@@ -1168,9 +1166,6 @@ mod editor_library {
                 }
             }
             dsp(&mut script, false);
-            if !cancel && !read_fails {
-                append(&mut script, &[0xc0, 55]);
-            }
             finish(&mut script);
 
             let mut quiet = Quiet;
@@ -1194,7 +1189,7 @@ mod editor_library {
             } else {
                 let completed = result.unwrap().unwrap();
                 assert_eq!(completed.library.presets.len(), 60);
-                assert!(completed.stored_preset_recalled);
+                assert_eq!(completed.name_match, Preset::all().last());
             }
             session.link.assert_finished();
         }

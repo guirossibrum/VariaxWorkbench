@@ -63,9 +63,7 @@ enum CapturePlayback {
     CheckedReturn(Restore),
     EditorRefresh(Option<variax::Preset>),
     ConnectionRefresh {
-        position: variax::Preset,
-        used_fallback: bool,
-        stored_preset_recalled: bool,
+        name_match: Option<variax::Preset>,
         bank_names: usize,
         playback_failure: Option<PlaybackFailure>,
     },
@@ -247,7 +245,7 @@ pub(super) struct Refresh {
     auto_source: Option<ReadLibrary>,
     #[cfg(test)]
     test_trigger: Option<Operation>,
-    confirmation: Option<(ReadLibrary, Operation)>,
+    confirmation: Option<(ReadLibrary, Operation, bool)>,
     worker: Option<Worker>,
     sync_result: Option<Result<(), ReadFailure>>,
     warning: Option<DeviceEvent>,
@@ -275,7 +273,7 @@ impl Refresh {
         if self.attachment != attachment {
             self.cancel();
             self.active = None;
-            if let Some((_, trace)) = self.confirmation.take()
+            if let Some((_, trace, _)) = self.confirmation.take()
                 && let Some(previous) = &self.attachment
             {
                 trace.connection_reason(
@@ -474,10 +472,19 @@ impl VariaxEditor {
     }
 
     pub(super) fn download_button(&mut self, ui: &mut egui::Ui) -> egui::Response {
-        self.draw_download_button(ui, read_library)
+        self.draw_download_button(
+            ui,
+            read_library,
+            TransferAction::Refresh.refusal().is_none(),
+        )
     }
 
-    fn draw_download_button(&mut self, ui: &mut egui::Ui, read: ReadLibrary) -> egui::Response {
+    fn draw_download_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        read: ReadLibrary,
+        playback: bool,
+    ) -> egui::Response {
         let capability = self.download_capability();
         let button = ui.add_enabled(
             capability.is_ok() && self.download_menu_available(),
@@ -509,7 +516,7 @@ impl VariaxEditor {
                     Disposition::Blocked,
                 );
             } else {
-                self.request_refresh(read, trace);
+                self.request_refresh(read, trace, playback);
             }
         }
         button
@@ -546,34 +553,27 @@ impl VariaxEditor {
             && !self.blocking_prompt()
     }
 
-    fn request_refresh(&mut self, read: ReadLibrary, trace: Operation) {
+    fn request_refresh(&mut self, read: ReadLibrary, trace: Operation, playback: bool) {
         if !self.can_request_download() || self.download_capability().is_err() {
             trace.connection(
                 ConnectionRoute::Unspecified,
                 ConnectionStage::Publication,
                 ConnectionOutcome::Unavailable,
             );
-        } else if TransferAction::Refresh.refusal().is_none() {
+        } else if playback {
             if self.has_modified_guitar_rows() {
-                self.refresh.confirmation = Some((read, trace));
+                self.refresh.confirmation = Some((read, trace, playback));
             } else {
                 let replace = self.has_current_guitar_library() || self.untouched_startup_view();
-                self.start_refresh(read, replace, trace);
+                self.start_refresh(read, replace, trace, playback);
             }
         } else if self.has_historical_guitar_library() {
-            self.start_refresh(read, false, trace);
+            self.start_refresh(read, false, trace, playback);
         } else if FamilyTab::dirty(self) {
-            self.refresh.confirmation = Some((read, trace));
+            self.refresh.confirmation = Some((read, trace, playback));
         } else {
-            self.start_refresh(read, self.untouched_startup_view(), trace);
+            self.start_refresh(read, self.untouched_startup_view(), trace, playback);
         }
-    }
-
-    fn prepare_original_refresh(&self) -> Result<Option<Transfer>, String> {
-        if TransferAction::Refresh.refusal().is_some() {
-            return Ok(None);
-        }
-        self.prepare_librarian_transfer(None).map(Some)
     }
 
     fn prepare_librarian_transfer(&self, destination: Option<PathBuf>) -> Result<Transfer, String> {
@@ -689,13 +689,21 @@ impl VariaxEditor {
             })
     }
 
-    fn start_refresh(&mut self, read: ReadLibrary, replace: bool, trace: Operation) {
+    fn start_refresh(
+        &mut self,
+        read: ReadLibrary,
+        replace: bool,
+        trace: Operation,
+        playback: bool,
+    ) {
         let replace = (replace
             && !self.opening_file
             && self.name_draft.is_none()
             && self.author_draft.is_none())
         .then(|| DocumentView::capture(self));
-        let transfer = self.prepare_original_refresh();
+        let transfer = playback
+            .then(|| self.prepare_librarian_transfer(None))
+            .transpose();
         match transfer.and_then(|transfer| {
             self.refresh.start(
                 read,
@@ -715,10 +723,10 @@ impl VariaxEditor {
     }
 
     pub(super) fn refresh_confirmation(&mut self, ctx: &egui::Context) {
-        if !self.refresh.confirming() {
+        let Some((_, _, original)) = self.refresh.confirmation.as_ref() else {
             return;
-        }
-        let original = TransferAction::Refresh.refusal().is_none();
+        };
+        let original = *original;
         let dialog = egui::Modal::new(egui::Id::new("variax-refresh-confirmation")).show(ctx, |ui| {
             ui.heading("Replace unsaved changes?");
             ui.label(if original {
@@ -746,7 +754,7 @@ impl VariaxEditor {
     }
 
     fn confirm_refresh(&mut self, replace: Option<bool>, input: WidgetInput) {
-        if let Some((read, trace)) = self.refresh.confirmation.take() {
+        if let Some((read, trace, playback)) = self.refresh.confirmation.take() {
             let allowed = self.can_request_download() && self.download_capability().is_ok();
             let outcome = match replace {
                 Some(_) if allowed => Disposition::Accepted,
@@ -768,7 +776,7 @@ impl VariaxEditor {
             if let Some(replace) = replace
                 && allowed
             {
-                self.start_refresh(read, replace, trace);
+                self.start_refresh(read, replace, trace, playback);
             }
         }
     }
@@ -805,6 +813,7 @@ impl VariaxEditor {
                 .test_trigger
                 .clone()
                 .unwrap_or_else(diagnostics::begin),
+            false,
         );
     }
 
@@ -846,7 +855,7 @@ impl VariaxEditor {
         // The shared sweep temporarily selects stored presets on all current routes.
         if !consent {
             return SyncAdmission::Consent(
-                "Download the guitar library? The guitar will temporarily switch presets. Workbench selects a preset by the starting model's name when it finishes, or uses program 55 if the name is absent.",
+                "Download the guitar library? The guitar will temporarily switch presets. Workbench restores the starting working settings when playback is available.",
             );
         }
         if !self.can_request_download() {
@@ -1029,15 +1038,11 @@ impl VariaxEditor {
                 }
                 CapturePlayback::EditorRefresh(position) => (position, false),
                 CapturePlayback::ConnectionRefresh {
-                    position, used_fallback, stored_preset_recalled, bank_names, playback_failure
+                    name_match, bank_names, playback_failure
                 } => {
                     bank_name_count = bank_names;
                     if let Some(failure) = playback_failure {
                         let (reason, message) = match failure {
-                            PlaybackFailure::Select(_) => (
-                                ConnectionReason::PresetSelectionFailed,
-                                "Could not select a guitar preset after the download.",
-                            ),
                             PlaybackFailure::Recall(_) => (
                                 ConnectionReason::WorkingBufferRestoreFailed,
                                 "Could not restore the guitar's working settings after the download.",
@@ -1054,15 +1059,8 @@ impl VariaxEditor {
                             reason,
                         );
                         playback_warning = Some(message);
-                    } else if used_fallback {
-                        attempt.trace.connection_reason(
-                            attempt.route,
-                            ConnectionStage::PresetReturn,
-                            ConnectionOutcome::Verified,
-                            ConnectionReason::Program55Fallback,
-                        );
                     }
-                    (Some(position), stored_preset_recalled)
+                    (name_match, false)
                 }
                 CapturePlayback::BackupSaved => return Ok(None),
             };
@@ -1350,7 +1348,7 @@ fn read_on_companion(
                     };
                     match &*kind {
                         ReadKind::Connection { preferences } => read_connection_exchange(
-                            link,
+                            link.on_connect(),
                             &progress,
                             cancelled,
                             preferences.as_deref(),
@@ -1558,9 +1556,7 @@ fn read_connection_exchange<L: line6_devices::session::Link>(
             BundleFile::from_editor_variax(&completed.library, "").map(|bundle| Capture {
                 bundle,
                 playback: CapturePlayback::ConnectionRefresh {
-                    position: completed.position,
-                    used_fallback: completed.used_fallback,
-                    stored_preset_recalled: completed.stored_preset_recalled,
+                    name_match: completed.name_match,
                     bank_names: completed.library.bank_names.len(),
                     playback_failure: completed.playback_failure,
                 },
@@ -1746,13 +1742,13 @@ pub(super) mod tests {
     pub(in crate::editor::variax_panel) fn use_startup_refresh_fixture(editor: &mut VariaxEditor) {
         editor.refresh.auto_source = Some(|_, stop, progress| {
             read_connection_exchange(
-                paired_sweep_fixture::Input::default(),
+                paired_sweep_fixture::Input::startup(None),
                 progress,
                 &|| stop.load(Ordering::Acquire),
                 None,
                 |link| {
                     link.finish(|identities, selects, banks| {
-                        assert_eq!((identities, selects, banks), (1, 61, 12));
+                        assert_eq!((identities, selects, banks), (1, 60, 12));
                     })
                 },
             )
@@ -1762,43 +1758,26 @@ pub(super) mod tests {
 
     #[test]
     fn startup_refresh_publishes_with_zero_one_or_several_name_matches() {
-        verify_startup_refresh(
-            |_, stop, progress| edited_startup_capture(&[], 55, false, stop, progress),
-            Some("program55_fallback"),
-        );
-        verify_startup_refresh(
-            |_, stop, progress| edited_startup_capture(&[85], 85, false, stop, progress),
-            None,
-        );
-        verify_startup_refresh(
-            |_, stop, progress| edited_startup_capture(&[85, 58], 58, false, stop, progress),
-            None,
-        );
-    }
-
-    #[test]
-    fn startup_refresh_keeps_the_library_and_logs_failed_preset_selection() {
-        verify_startup_refresh(
-            |_, stop, progress| edited_startup_capture(&[85], 85, true, stop, progress),
-            Some("preset_selection_failed"),
-        );
+        verify_startup_refresh(|_, stop, progress| edited_startup_capture(&[], stop, progress));
+        verify_startup_refresh(|_, stop, progress| edited_startup_capture(&[85], stop, progress));
+        verify_startup_refresh(|_, stop, progress| {
+            edited_startup_capture(&[85, 58], stop, progress)
+        });
     }
 
     fn edited_startup_capture(
         matches: &'static [u8],
-        program: u8,
-        fail_return: bool,
         stop: &AtomicBool,
         progress: &AtomicUsize,
     ) -> ReadResult {
         let (capture, cleanup_failed) = read_connection_exchange(
-            paired_sweep_fixture::Input::edited(matches, program, fail_return),
+            paired_sweep_fixture::Input::startup(Some(matches)),
             progress,
             &|| stop.load(Ordering::Acquire),
             None,
             |link| {
                 link.finish(|identities, selects, banks| {
-                    assert_eq!((identities, selects, banks), (1, 61, 12));
+                    assert_eq!((identities, selects, banks), (1, 60, 12));
                 })
             },
         );
@@ -1806,7 +1785,7 @@ pub(super) mod tests {
         capture
     }
 
-    fn verify_startup_refresh(read: ReadLibrary, reason: Option<&str>) {
+    fn verify_startup_refresh(read: ReadLibrary) {
         use variax_workbench::session_log::{Endpoint, SessionLog, Severity};
 
         let (ctx, mut app) = app();
@@ -1816,8 +1795,7 @@ pub(super) mod tests {
         let editor = app.variax_mut();
         editor.document = None;
         editor.source_path = None;
-        let mut device = verified_tab();
-        editor.observe_device(Some(&device));
+        editor.observe_device(Some(&verified_tab()));
         editor.refresh.auto_source = Some(read);
         let trace = Operation::with_log(&log, Endpoint::Variax);
         editor.start_connection_sync(&trace).unwrap();
@@ -1839,41 +1817,22 @@ pub(super) mod tests {
             60
         );
         assert!(editor.error.is_none());
-        let fail_return = reason == Some("preset_selection_failed");
         assert!(editor.has_current_guitar_library());
-        assert_eq!(editor.live_edit.has_recalled_baseline(), !fail_return);
-        let verified = device.device.support.clone();
-        device.device.support = crate::editor::detection::DeviceSupport::PresenceUncertain;
-        editor.observe_device(Some(&device));
-        assert_eq!(editor.live_edit.has_recalled_baseline(), !fail_return);
-        device.device.support = verified;
-        editor.observe_device(Some(&device));
-        assert_eq!(editor.live_edit.has_recalled_baseline(), !fail_return);
-        editor.observe_device(None);
         assert!(!editor.live_edit.has_recalled_baseline());
-        assert_eq!(
-            editor.status.contains("Could not select a guitar preset"),
-            fail_return
-        );
-        assert_eq!(
-            matches!(
-                editor.take_refresh_warning(),
-                Some(DeviceEvent::GuitarPlaybackWarning(_))
-            ),
-            fail_return
-        );
+        assert!(matches!(
+            editor.take_refresh_warning(),
+            Some(DeviceEvent::GuitarPlaybackWarning(_))
+        ));
 
         drop(guard);
         let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
-        if let Some(reason) = reason {
-            assert!(
-                text.lines()
-                    .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
-                    .any(|entry| entry["stage"] == "preset_return" && entry["reason"] == reason)
-            );
-        }
+        assert!(
+            text.lines()
+                .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+                .any(|entry| entry["stage"] == "preset_return"
+                    && entry["reason"] == "working_buffer_restore_failed")
+        );
         assert!(!text.contains("Edited model"));
-        assert!(!text.contains("Synthetic preset selection failure"));
     }
 
     fn complete_capture(
@@ -1920,7 +1879,7 @@ pub(super) mod tests {
     }
 
     pub(crate) fn download(editor: &mut VariaxEditor, ctx: &egui::Context) {
-        editor.request_refresh(complete_capture, diagnostics::begin());
+        editor.request_refresh(complete_capture, diagnostics::begin(), false);
         editor.confirm_refresh(Some(true), WidgetInput::Other);
         wait_for_completion(editor, ctx);
         if !editor.has_current_guitar_library() {
@@ -1934,7 +1893,7 @@ pub(super) mod tests {
         ctx: &egui::Context,
     ) {
         // Use the same start path as “Download and keep current document.”
-        editor.start_refresh(complete_capture, false, diagnostics::begin());
+        editor.start_refresh(complete_capture, false, diagnostics::begin(), false);
         wait_for_worker(editor);
         editor.poll(ctx);
         assert!(!editor.refresh.busy());
@@ -1961,7 +1920,7 @@ pub(super) mod tests {
             },
             |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    button = Some(editor.draw_download_button(ui, read));
+                    button = Some(editor.draw_download_button(ui, read, false));
                 });
             },
         );
@@ -2187,7 +2146,7 @@ pub(super) mod tests {
             matches!(editor.download_capability(), Err(reason) if reason.contains("Reconnect the PODxt Live"))
         );
         assert!(!download_frame(editor, &ctx, complete_capture, vec![]).enabled());
-        editor.request_refresh(complete_capture, diagnostics::begin());
+        editor.request_refresh(complete_capture, diagnostics::begin(), false);
         assert!(!editor.refresh.busy());
 
         attach_macos(editor, 984);
@@ -2197,7 +2156,7 @@ pub(super) mod tests {
             matches!(editor.download_capability(), Err(reason) if reason.contains("Open a saved library"))
         );
         assert!(!download_frame(editor, &ctx, complete_capture, vec![]).enabled());
-        editor.request_refresh(complete_capture, diagnostics::begin());
+        editor.request_refresh(complete_capture, diagnostics::begin(), false);
         assert!(!editor.refresh.busy());
     }
 
@@ -2206,13 +2165,13 @@ pub(super) mod tests {
         let (ctx, mut app) = app();
         let editor = app.variax_mut();
         let first = attach_macos(editor, 984);
-        editor.request_refresh(complete_capture, diagnostics::begin());
+        editor.request_refresh(complete_capture, diagnostics::begin(), false);
         wait_for_completion(editor, &ctx);
         let previous = editor.refresh.latest_download.as_ref().unwrap().captured_at;
         editor.change(|preset| preset.rename("Keep this edit"));
         let bytes = editor.document.as_ref().unwrap().as_bytes().to_vec();
 
-        editor.request_refresh(complete_capture, diagnostics::begin());
+        editor.request_refresh(complete_capture, diagnostics::begin(), false);
         assert!(editor.refresh.confirming());
         let second = attach_macos(editor, 985);
         assert_eq!(first.verified_attachment(), second.verified_attachment(),);
@@ -2220,7 +2179,7 @@ pub(super) mod tests {
         editor.confirm_refresh(Some(true), WidgetInput::Other);
         assert!(!editor.refresh.busy());
 
-        editor.request_refresh(complete_capture, diagnostics::begin());
+        editor.request_refresh(complete_capture, diagnostics::begin(), false);
         editor.confirm_refresh(Some(true), WidgetInput::Other);
         wait_for_worker(editor);
         attach_macos(editor, 986);
@@ -2238,7 +2197,7 @@ pub(super) mod tests {
         let (ctx, mut app) = app();
         let editor = app.variax_mut();
         attach_macos(editor, 984);
-        editor.request_refresh(complete_capture, diagnostics::begin());
+        editor.request_refresh(complete_capture, diagnostics::begin(), false);
         wait_for_completion(editor, &ctx);
         let previous = editor.refresh.latest_download.as_ref().unwrap().captured_at;
         editor.change(|preset| preset.rename("Keep this edit"));
@@ -2264,7 +2223,7 @@ pub(super) mod tests {
             (failed_cleanup, true, &cleanup_errors),
             (complete_capture as ReadLibrary, true, &[]),
         ] {
-            editor.request_refresh(read, diagnostics::begin());
+            editor.request_refresh(read, diagnostics::begin(), false);
             editor.confirm_refresh(Some(true), WidgetInput::Other);
             wait_for_worker(editor);
             if cancel {
@@ -2287,7 +2246,7 @@ pub(super) mod tests {
             );
         }
 
-        editor.request_refresh(complete_capture, diagnostics::begin());
+        editor.request_refresh(complete_capture, diagnostics::begin(), false);
         editor.confirm_refresh(Some(false), WidgetInput::Other);
         wait_for_completion(editor, &ctx);
         let document = editor.document.as_ref().unwrap();
@@ -2355,7 +2314,7 @@ pub(super) mod tests {
         let first = verified_tab_for(&mut rig);
         let mut editor = VariaxEditor::new(&defaults);
         editor.observe_device(Some(&first));
-        editor.request_refresh(complete_capture, diagnostics::begin());
+        editor.request_refresh(complete_capture, diagnostics::begin(), false);
         wait_for_completion(&mut editor, &ctx);
         let downloaded = editor.document.as_ref().unwrap().as_bytes().to_vec();
         let connected_label = editor.library_label().unwrap();
@@ -2400,7 +2359,7 @@ pub(super) mod tests {
         assert!(!reopened.has_historical_guitar_library());
         assert!(!reopened.sync_ready(super::super::device_sync::Action::ReadUnmodified));
 
-        editor.request_refresh(complete_capture, diagnostics::begin());
+        editor.request_refresh(complete_capture, diagnostics::begin(), false);
         wait_for_completion(&mut editor, &ctx);
         assert!(!editor.has_current_guitar_library());
         editor.open_download();
@@ -2484,16 +2443,16 @@ pub(super) mod tests {
         editor.preferences_path.clone_from(&defaults.preferences);
         editor.change(|preset| preset.rename("Unsaved edit"));
         let old = editor.document.as_ref().unwrap().as_bytes().to_vec();
-        editor.request_refresh(complete_capture, diagnostics::begin());
+        editor.request_refresh(complete_capture, diagnostics::begin(), false);
         assert!(!editor.refresh.busy() && !editor.refresh.confirming());
 
         attach(editor);
-        editor.request_refresh(complete_capture, diagnostics::begin());
+        editor.request_refresh(complete_capture, diagnostics::begin(), false);
         assert!(editor.blocking_prompt() && !editor.refresh.busy());
         editor.confirm_refresh(None, WidgetInput::Other);
         assert_eq!(editor.document.as_ref().unwrap().as_bytes(), old);
 
-        editor.request_refresh(complete_capture, diagnostics::begin());
+        editor.request_refresh(complete_capture, diagnostics::begin(), false);
         editor.confirm_refresh(Some(true), WidgetInput::Other);
         assert_eq!(editor.document.as_ref().unwrap().as_bytes(), old);
         wait_for_completion(editor, &ctx);
@@ -2537,7 +2496,7 @@ pub(super) mod tests {
         let mut rig = verified_rig();
         let first = verified_tab_for(&mut rig);
         editor.observe_device(Some(&first));
-        editor.request_refresh(complete_capture, diagnostics::begin());
+        editor.request_refresh(complete_capture, diagnostics::begin(), false);
         wait_for_completion(editor, &ctx);
         editor.document.as_mut().unwrap().select(4, 2).unwrap();
         editor.change(|preset| preset.rename("Keep this edit"));
@@ -2553,7 +2512,7 @@ pub(super) mod tests {
         assert!(editor.has_historical_guitar_library());
         assert!(!editor.has_current_guitar_library());
 
-        editor.request_refresh(complete_capture, diagnostics::begin());
+        editor.request_refresh(complete_capture, diagnostics::begin(), false);
         assert!(!editor.refresh.confirming());
         wait_for_completion(editor, &ctx);
 
@@ -2585,7 +2544,7 @@ pub(super) mod tests {
         editor.preferences_path = Some(preferences.clone());
         editor.load(&file);
         attach(editor);
-        editor.request_refresh(complete_capture, diagnostics::begin());
+        editor.request_refresh(complete_capture, diagnostics::begin(), false);
         wait_for_completion(editor, &ctx);
         assert_eq!(editor.source_path(), Some(file.as_path()));
         assert_eq!(
@@ -2669,7 +2628,7 @@ pub(super) mod tests {
         editor.preferences_path = Some(preferences);
         attach(editor);
 
-        editor.request_refresh(complete_capture, diagnostics::begin());
+        editor.request_refresh(complete_capture, diagnostics::begin(), false);
         wait_for_completion(editor, &ctx);
         assert!(editor.status.starts_with("Read 60 guitar presets"));
         assert!(editor.error.is_none());
@@ -2694,7 +2653,7 @@ pub(super) mod tests {
             EditorDocument::from_file_bytes(bytes.clone(), std::path::Path::new("same.vwb"))
                 .unwrap();
 
-        editor.start_refresh(complete_capture, true, diagnostics::begin());
+        editor.start_refresh(complete_capture, true, diagnostics::begin(), false);
         // Simulate delivery of another document while the worker is active.
         editor.adopt_opened_document(reopened, None);
         wait_for_completion(editor, &ctx);
@@ -2710,7 +2669,7 @@ pub(super) mod tests {
         attach(editor);
         for late_edit in [true, false] {
             editor.change(|preset| preset.rename("Confirmed edit"));
-            editor.request_refresh(complete_capture, diagnostics::begin());
+            editor.request_refresh(complete_capture, diagnostics::begin(), false);
             editor.confirm_refresh(Some(true), WidgetInput::Other);
             if late_edit {
                 // Synthetic editor update between authorization and result delivery.
@@ -2748,7 +2707,7 @@ pub(super) mod tests {
         let editor = app.variax_mut();
         editor.preferences_path = Some(preferences);
         attach(editor);
-        editor.start_refresh(complete_capture, true, diagnostics::begin());
+        editor.start_refresh(complete_capture, true, diagnostics::begin(), false);
         wait_for_completion(editor, &ctx);
         let prior = editor.refresh.latest_download.as_ref().unwrap();
         let prior_time = prior.captured_at;
@@ -2764,7 +2723,7 @@ pub(super) mod tests {
             capture.bundle = BundleFile::parse(library.as_bytes().to_vec())?;
             Ok(capture)
         };
-        editor.request_refresh(next_capture, diagnostics::begin());
+        editor.request_refresh(next_capture, diagnostics::begin(), false);
         editor.confirm_refresh(Some(true), WidgetInput::Other);
         wait_for_worker(editor);
         editor.follow.queue_disconnect(&ctx);
@@ -2828,7 +2787,7 @@ pub(super) mod tests {
         let mut rig = verified_rig();
         let old = verified_tab_for(&mut rig);
         editor.observe_device(Some(&old));
-        editor.start_refresh(complete_capture, false, diagnostics::begin());
+        editor.start_refresh(complete_capture, false, diagnostics::begin(), false);
         wait_for_completion(editor, &ctx);
         let previous = editor.refresh.latest_download.as_ref().unwrap().captured_at;
         editor.change(|preset| preset.rename("Keep edited model"));
@@ -2844,7 +2803,7 @@ pub(super) mod tests {
                 Some("USB release failed.".into()),
             ))
         };
-        editor.start_refresh(interrupted, false, diagnostics::begin());
+        editor.start_refresh(interrupted, false, diagnostics::begin(), false);
         // Leave the completed transport result uncollected, then retire this
         // attachment. This exercises cleanup reporting, not rejection before open.
         wait_for_worker(editor);
@@ -2895,12 +2854,12 @@ pub(super) mod tests {
             )
         };
 
-        editor.start_refresh(complete_capture, false, diagnostics::begin());
+        editor.start_refresh(complete_capture, false, diagnostics::begin(), false);
         let old = editor.refresh.worker.as_ref().unwrap().attempt.clone();
         wait_for_completion(editor, &ctx);
         let previous = editor.refresh.latest_download.as_ref().unwrap().captured_at;
 
-        editor.start_refresh(complete_capture, true, diagnostics::begin());
+        editor.start_refresh(complete_capture, true, diagnostics::begin(), false);
         let current = editor.refresh.worker.as_ref().unwrap().attempt.clone();
         let view = DocumentView::capture(editor);
         assert!(
@@ -2936,7 +2895,7 @@ pub(super) mod tests {
         assert_eq!(editor.document.as_ref().unwrap().as_bytes(), bytes);
         assert!(!editor.has_current_guitar_library());
 
-        editor.start_refresh(complete_capture, false, diagnostics::begin());
+        editor.start_refresh(complete_capture, false, diagnostics::begin(), false);
         wait_for_completion(editor, &ctx);
         assert_eq!(
             editor.refresh.latest_download.as_ref().unwrap().attachment,
@@ -2949,7 +2908,7 @@ pub(super) mod tests {
         let (ctx, mut app) = app();
         let editor = app.variax_mut();
         attach(editor);
-        editor.start_refresh(complete_capture, false, diagnostics::begin());
+        editor.start_refresh(complete_capture, false, diagnostics::begin(), false);
         wait_for_completion(editor, &ctx);
         let previous = editor.refresh.latest_download.as_ref().unwrap().captured_at;
         let failures: [ReadLibrary; 3] = [
@@ -2974,7 +2933,7 @@ pub(super) mod tests {
             "Found 2 matches",
             "Failed to release the bridge",
         ]) {
-            editor.start_refresh(read, true, diagnostics::begin());
+            editor.start_refresh(read, true, diagnostics::begin(), false);
             wait_for_completion(editor, &ctx);
             assert!(editor.error.as_deref().unwrap().contains(expected));
             assert_eq!(
@@ -2983,7 +2942,7 @@ pub(super) mod tests {
             );
         }
 
-        editor.start_refresh(complete_capture, true, diagnostics::begin());
+        editor.start_refresh(complete_capture, true, diagnostics::begin(), false);
         wait_for_worker(editor);
         editor.cancel_operation();
         wait_for_completion(editor, &ctx);
@@ -3007,7 +2966,7 @@ pub(super) mod tests {
             progress.store(19, Ordering::Relaxed);
             Err("Missing preset reply after 19 slots.".into())
         };
-        editor.request_refresh(partial, diagnostics::begin());
+        editor.request_refresh(partial, diagnostics::begin(), false);
         editor.confirm_refresh(Some(true), WidgetInput::Other);
         wait_for_completion(editor, &ctx);
         assert_eq!(
@@ -3023,7 +2982,7 @@ pub(super) mod tests {
             complete_capture(attachment, stop, progress)
         };
         for disconnect in [false, true] {
-            editor.request_refresh(finishes_after_stop, diagnostics::begin());
+            editor.request_refresh(finishes_after_stop, diagnostics::begin(), false);
             editor.confirm_refresh(Some(true), WidgetInput::Other);
             if disconnect {
                 editor.observe_device(None);

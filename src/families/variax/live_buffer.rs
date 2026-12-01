@@ -33,9 +33,8 @@ pub fn live_edit_admission() -> Result<(), &'static str> {
 }
 
 // L6Editor.SetCurrentPatch can resend the prior buffer on a cancelled file load.
-pub const LIBRARIAN_AUDITION_LOCKED: bool = true;
-pub const LIBRARIAN_AUDITION_LOCK_REASON: &str =
-    "Librarian audition is disabled until cancelling a file load restores the working buffer.";
+pub const LIBRARIAN_AUDITION_LOCKED: bool = false;
+pub const LIBRARIAN_AUDITION_LOCK_REASON: &str = "Librarian audition is disabled in this build.";
 
 // #460: L6VariaxPatchManager.SendDeviceEditBuffer sends one full program.
 pub const MANUAL_EDIT_BUFFER_SEND_LOCKED: bool = false;

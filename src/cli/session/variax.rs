@@ -56,7 +56,7 @@ pub(super) const HELP: &str = "Variax commands for the active tab (BANK and SLOT
   variax library convert FILE --confirm | --cancel
   variax library unlock --confirm        Convert the current draft, then save-as
   variax library edit|preview BANK SLOT  Load a model from the active library
-  variax library audition BANK SLOT [--unit ID] --yes --confirm | --cancel
+  variax library audition (BANK SLOT | --cancel) [--unit ID] --yes --confirm
   variax library rename BANK[:SLOT] NAME
   variax library delete-rows ROW... --confirm
   variax library drop [--from FILE] move|copy on|before|after ROW SOURCE... --confirm
@@ -655,15 +655,15 @@ impl VariaxDocument {
         args: &[String],
         operation: &Operation,
     ) -> Result<String, String> {
-        if matches!(args, [flag] if flag == "--cancel") {
+        if matches!(args, [flag, ..] if flag == "--cancel") {
             return self.live_edit.audition(&self.document, args, operation);
         }
         let [bank, slot, options @ ..] = args else {
             return Err(
-                "Use library audition BANK SLOT [--unit ID] --yes --confirm or --cancel.".into(),
+                "Use library audition (BANK SLOT | --cancel) [--unit ID] --yes --confirm.".into(),
             );
         };
-        if matches!(options, [flag] if flag == "--cancel") {
+        if matches!(options, [flag, ..] if flag == "--cancel") {
             return self.live_edit.audition(&self.document, options, operation);
         }
         let (bank, slot) = (index(bank)?, index(slot)?);
@@ -977,9 +977,19 @@ mod library_browser_tests {
                 .contains("Neck")
         );
         assert!(
-            command(&["library", "audition", "0", "0", "--yes", "--confirm"])
+            command(&["library", "audition", "0", "0", "--confirm"])
                 .unwrap_err()
-                .contains(line6_devices::transport::TEST_DEVICE_REFUSAL)
+                .contains("declined by default")
+        );
+        assert!(
+            command(&["library", "audition", "--cancel", "--confirm"])
+                .unwrap_err()
+                .contains("declined by default")
+        );
+        assert!(
+            command(&["library", "audition", "--cancel"])
+                .unwrap()
+                .contains("cancelled")
         );
         session.save(Some(&output)).unwrap();
         assert_eq!(std::fs::read(&source).unwrap(), bytes);
