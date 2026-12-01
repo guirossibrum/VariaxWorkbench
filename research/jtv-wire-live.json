@@ -1,0 +1,140 @@
+{
+  "issue": 505,
+  "title": "Short live commands and global dialogs",
+  "label": "static host bytes for the headers and for words produced by the emulated formulas",
+  "sleep_rules": {
+    "SendParam non-0x43": "SendMIDI then Sleep 500",
+    "SendParam opcode 0x43": "queue transfer type 5, 5000 ms ACK wait, no 500 ms sleep",
+    "BODY index 0": "SendEditBuffer, type 0, no 500 ms sleep in SendParam",
+    "SendStringLevels": "SendMIDI only, no sleep in that function or in the preset setter that calls it",
+    "SendAltTunings and SendPitchFX": "opcode 0x43 queued as type 5"
+  },
+  "messages": {
+    "global_string_set_all_zero_db_substituted": {
+      "dir": "out",
+      "length": 44,
+      "sha256": "04a2f172fe90a82a00b49796356d0335657770e5c2512a91778679782bd8975d",
+      "hex": "f000010c0705540f0f0f0f0f070f0f0f0f0f070f0f0f0f0f070f0f0f0f0f070f0f0f0f0f070f0f0f0f0f07f7",
+      "opcode": "54",
+      "note": "0 dB encodes as word 7FFFFF, nibbles 0F 0F 0F 0F 0F 07, on each of the six strings. The setter also writes those nibbles when a computed word is all zeros. None of the sampled finite dB values encoded as zero. No reply wait."
+    },
+    "global_string_set_minus_6_db_six_strings": {
+      "dir": "out",
+      "length": 44,
+      "sha256": "92e6c98668d4a41650e494aa1872e3851a0bc357b8b1f6e87e013881c8f65590",
+      "hex": "f000010c070554060e06020004060e06020004060e06020004060e06020004060e06020004060e06020004f7",
+      "opcode": "54",
+      "word": "4026E6",
+      "note": "same word on all six strings. Word comes from this host's libm, not from Apple libm."
+    },
+    "global_string_get": {
+      "dir": "out",
+      "length": 8,
+      "sha256": "258d409e0bd5fdaee510fd3605bc1d2412a07f131946ed56510817bea280a651",
+      "hex": "f000010c070557f7",
+      "opcode": "57",
+      "reply_wait_ms": 5000,
+      "accepted_length": "0x2C"
+    },
+    "global_string_write": {
+      "dir": "out",
+      "length": 8,
+      "sha256": "a65555b48a2a0b9361d6fa816ef56886484ebcec43fb132b3f8ededaac17b2f4",
+      "hex": "f000010c070556f7",
+      "opcode": "56",
+      "reply_wait_ms": null,
+      "note": "host does not wait. Firmware 2.23 sends 71."
+    },
+    "preset_string_levels_0_db": {
+      "dir": "out",
+      "length": 45,
+      "sha256": "000c2988fe30a80855698a7e67358602b655cee3d7af452a33c9d013b9d55010",
+      "hex": "f000010c07057f050f0f0f0f0f070f0f0f0f0f070f0f0f0f0f070f0f0f0f0f070f0f0f0f0f070f0f0f0f0f07f7",
+      "opcode": "7F",
+      "subtype": "05",
+      "payload_length": "0x25"
+    },
+    "tone_saved_synthetic_word_0x80": {
+      "dir": "out",
+      "length": 14,
+      "sha256": "f7032b227842c171b31134a8d5b92b32615a3553f4ab896684615ffd7ffec377",
+      "hex": "f000010c070537000800000000f7",
+      "opcode": "37",
+      "note": "synthetic word, not a rounded knob position"
+    },
+    "tone_save_disabled": {
+      "dir": "out",
+      "length": 14,
+      "sha256": "d66a92f461258fce6d57ef4ea89ff5ab9f2e1747351d2b05a20e3acfb5dfd444",
+      "hex": "f000010c0705370f0f01000000f7",
+      "opcode": "37",
+      "word": "0001FF"
+    },
+    "one_word_43": {
+      "dir": "out",
+      "length": 26,
+      "sha256": "07256b1487d9ddaf2379dcf8e205e7b4c123798532a92f3bc8526f46c5e8f9e8",
+      "hex": "f000010c070543010000000000030201000000060504030201f7",
+      "opcode": "43",
+      "count": 1,
+      "offset": "000123",
+      "word": "123456"
+    },
+    "pitch_fx_pitch_six_zero_semitone_words": {
+      "dir": "out",
+      "length": 56,
+      "sha256": "712ad13f1988c90457ed3f33dcafcfab322ef161a65b5062985ca98c36dcaec0",
+      "hex": "f000010c070543060000000000080a02000000000000000000000000000000000000000000000000000000000000000000000000000000f7",
+      "opcode": "43",
+      "count": 6,
+      "offset": "0002A8",
+      "transfer_type": 5
+    },
+    "alt_tuning_preset_six_zero_words": {
+      "dir": "out",
+      "length": 56,
+      "sha256": "a5cd4e8418c508ccdfdedd8b256b88bec3779842c7e8bdbfc236c0846f407177",
+      "hex": "f000010c0705430600000000000c0104000000000000000000000000000000000000000000000000000000000000000000000000000000f7",
+      "opcode": "43",
+      "count": 6,
+      "offset": "00041C",
+      "transfer_type": 5
+    },
+    "pitch_fx_mix_twelve_zero_words": {
+      "dir": "out",
+      "length": 92,
+      "sha256": "2a2faf5d79b27988811eed89e07d8d930384f5dced259eae61d63c045ae60040",
+      "hex": "f000010c0705430c0000000000000f02000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f7",
+      "opcode": "43",
+      "count": 12,
+      "offset": "0002F0",
+      "transfer_type": 5
+    },
+    "pitch_fx_preload_header_only": {
+      "opcode": "43",
+      "count_word": "00004E",
+      "offset_word": "0002AE",
+      "header_without_78_words": {
+        "dir": "out",
+        "length": 20,
+        "sha256": "40a3a8356115a92b07e31df894438875169ea3c2d640fec0970aef0199a6bd48",
+        "hex": "f000010c0705430e04000000000e0a02000000f7"
+      },
+      "full_payload_bytes": 480,
+      "full_message_bytes": 488,
+      "below_slice_threshold": true,
+      "note": "The 78 words are copied from the preset. This fixture does not invent them. SendParam sends this message, sleeps 500 ms, then sends the generic parameter 0x43."
+    },
+    "alt_tuning_knob_request_index0": {
+      "dir": "out",
+      "length": 9,
+      "sha256": "39777a8295093bd29891b850c1dca6f2814fcb81312f35096b123a7a36a8a9d2",
+      "hex": "f000010c07051b01f7",
+      "opcode": "1B",
+      "selector": "01",
+      "transfer_type": 4,
+      "accepted_reply_length": "0x51",
+      "copy": "0x48 bytes from offset 8"
+    }
+  }
+}

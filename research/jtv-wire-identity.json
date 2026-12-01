@@ -1,0 +1,99 @@
+{
+  "issue": 505,
+  "title": "Identity and program change",
+  "device_id_byte": "05",
+  "device_id_label": "SetCurrentGuitar stores 0x05 after a MIDI product id 0x70005. The failure path stores 0x7F and sends nothing. Fixtures use 0x05.",
+  "detect_timing_ms": {
+    "before_scan": 1000,
+    "usb_scan_budget": 500,
+    "os_scan_budget": 500,
+    "after_scan": 500,
+    "function": "OnDetectGuitars 0x1000159fa",
+    "label": "static"
+  },
+  "version_gates": {
+    "family_mask": "id & 0x7F0000 == 0x70000 and id == 0x70005, else scan status 3",
+    "minimum": "version >= 0x01990070 else scan status 2",
+    "pod_hd_name": "case-sensitive Find of POD HD and version >= 0x0200006A else scan status 4",
+    "status_code_table_0x1000e83a0": {
+      "status_1_to_4": [
+        "00000000",
+        "80009011",
+        "8000900D",
+        "80009012"
+      ],
+      "outside_that_range": "80009001",
+      "names": "Inventory H01 maps 8000900D to EICG, 80009011 to EICV and 80009012 to EHDU. This pass read the table words. It did not re-read that event switch."
+    },
+    "packing": "major<<24 | minor_tens<<20 | minor_ones<<16 | build<<8 | suffix, from the firmware-page reading of SetVersionNum. 2.23 with no build packs to 0x02230000.",
+    "label": "static compares. Fourcc bytes were read from the Mach-O table."
+  },
+  "transcripts": [
+    {
+      "id": "select-guitar-direct",
+      "route": "neither POD HD nor Helix",
+      "label": "static host bytes. No reply was captured.",
+      "steps": [
+        {
+          "dir": "out",
+          "length": 9,
+          "sha256": "abdc8d7d086965cf28c8a7b918920627025bc769b07a468e01e8652e3521b943",
+          "hex": "f000010c07052a01f7",
+          "opcode": "2A",
+          "send_timeout_ms": 500,
+          "reply_wait_ms": null,
+          "note": "return value ignored; not SendMIDI"
+        },
+        {
+          "dir": "out",
+          "length": 10,
+          "sha256": "2df689a3bc8fd715e82d4fc7de07ff452c291a97cbf2bb71f1f7cd33f1f657a6",
+          "hex": "f000010c0705180000f7",
+          "opcode": "18",
+          "send_timeout_ms": 500,
+          "reply_wait_ms": 5000,
+          "note": "event +0x210. JTVDetectCallback stores param_4 at GuitarComm+0x218."
+        }
+      ]
+    },
+    {
+      "id": "program-change-bank0-slot0",
+      "route": "direct or POD HD",
+      "label": "static",
+      "steps": [
+        {
+          "dir": "out",
+          "length": 3,
+          "sha256": "bd5c3f9c07245cebd6ee24c192f8d5fa50501edac994c4932796466404fe50f0",
+          "hex": "c00000",
+          "status": "C0",
+          "sleep_after_success_ms": 500,
+          "note": "no SysEx"
+        }
+      ]
+    },
+    {
+      "id": "program-change-bank2-slot3-helix",
+      "route": "Helix flag set, including when POD HD is also set",
+      "label": "static",
+      "steps": [
+        {
+          "dir": "out",
+          "length": 3,
+          "sha256": "440e59e2c6cc4e6225b28765a4985f464f130e7f9d31a842153e6932eb616df1",
+          "hex": "cf0d00",
+          "status": "CF",
+          "program": "0D",
+          "sleep_after_success_ms": 500
+        }
+      ]
+    }
+  ],
+  "incoming": {
+    "direct_and_pod_hd": "status nibble B0 or C0, any channel",
+    "helix": "exact BF or CF",
+    "cc_4f": "tone = value/127, BODY index 5, unless ignoreToneKnobFlag is set",
+    "program_during_transfer": "stored at +0x24c and applied after the queue",
+    "label": "static"
+  }
+}
