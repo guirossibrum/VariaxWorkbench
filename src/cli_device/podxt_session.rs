@@ -272,6 +272,7 @@ pub fn run(args: &[OsString]) -> Result<(), super::CommandError> {
     };
     let _guard = session_log::start(session_log::default_data_root());
     let mut execute = |session: &mut Session, send: Send<'_>, trace: &Operation| {
+        super::require_native_devices().map_err(|error| blocked(error.detail))?;
         #[cfg(all(
             not(test),
             feature = "usb",

@@ -16,6 +16,8 @@ Detailed evidence and limitations: [body interpolation](body-definitions.md),
 
 ## Verified and passing
 
+- [x] [#471](https://github.com/guirossibrum/VariaxWorkbench/issues/471) enables `test-support` for Cargo test builds, including the libraries and CLI executables used by integration tests. The guards exercise native entry-point refusals and the registered live CLI commands with consent. Release packaging selects its features explicitly to retain the native routes.
+
 - [x] [#457](https://github.com/guirossibrum/VariaxWorkbench/issues/457) schedules the PODxt Live library before the linked Variax library at startup and on connection. Headless tests simulate the Variax verifying first on macOS and Linux routes, check its waiting card through the PODxt’s last slot, and verify it starts after checked release. Hardware verification is pending.
 
 - [x] [#455](https://github.com/guirossibrum/VariaxWorkbench/issues/455) uses one compact header on Home and every editor tab. Headless layout checks compare exact shared command rectangles and title bounds across Home, PODxt, Variax and HD500X at five widths, with macOS window-control clearance, high DPI and a modal state. Family commands follow Help through the editor actions hook. The CLI source guard covers the relocated controls.

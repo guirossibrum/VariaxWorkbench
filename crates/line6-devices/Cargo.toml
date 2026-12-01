@@ -10,6 +10,8 @@ description = "Per-product-family Line 6 device protocols, decoders and gated tr
 # MIDI link need no native library.
 usb = ["dep:rusb", "dep:macos-usb-inventory"]
 
+test-support = ["macos-usb-inventory?/test-support"]
+
 winmm-candidate = ["dep:windows-sys"]
 
 [dependencies]
@@ -35,4 +37,5 @@ windows-sys = { version = "=0.61.2", optional = true, features = [
 libc = "0.2"
 
 [dev-dependencies]
-macos-usb-inventory = { path = "../macos-usb-inventory" }
+line6-devices = { path = ".", features = ["test-support"] }
+macos-usb-inventory = { path = "../macos-usb-inventory", features = ["test-support"] }

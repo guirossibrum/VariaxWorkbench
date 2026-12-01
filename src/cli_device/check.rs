@@ -193,6 +193,7 @@ pub(super) fn run(args: &[std::ffi::OsString], trace: &Trace) -> Result<(), supe
         return run_session(&mut session, trace, print_report, save_report, || false);
     }
 
+    super::require_native_devices()?;
     use crate::device_probe::{HostRig, LinuxSysfs};
     let rig = HostRig::new(LinuxSysfs::new());
     #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]

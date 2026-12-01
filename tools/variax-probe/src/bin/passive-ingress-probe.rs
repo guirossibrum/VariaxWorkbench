@@ -14,6 +14,10 @@ mod pump;
 
 #[cfg(all(target_os = "linux", not(test)))]
 fn main() -> std::process::ExitCode {
+    if line6_devices::transport::TEST_DEVICE_ACCESS_DISABLED {
+        eprintln!("{}", line6_devices::transport::TEST_DEVICE_REFUSAL);
+        return std::process::ExitCode::from(3);
+    }
     match probe::run(std::env::args().skip(1)) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {

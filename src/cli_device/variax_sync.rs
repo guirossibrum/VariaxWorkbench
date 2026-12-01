@@ -144,6 +144,9 @@ impl Request {
 
 pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), CommandError> {
     let request = parse(command, args).map_err(CommandError::usage)?;
+    if request.yes && request.confirm {
+        super::require_native_devices()?;
+    }
     let data_root = crate::session_log::default_data_root();
     let _guard = crate::session_log::start(data_root.clone());
     let trace = Operation::begin(Endpoint::Variax);

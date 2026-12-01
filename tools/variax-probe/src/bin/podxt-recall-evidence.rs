@@ -208,6 +208,10 @@ fn valid_port_path(path: &str) -> bool {
 
 #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
 fn main() -> std::process::ExitCode {
+    if line6_devices::transport::TEST_DEVICE_ACCESS_DISABLED {
+        eprintln!("{}", line6_devices::transport::TEST_DEVICE_REFUSAL);
+        return std::process::ExitCode::from(3);
+    }
     match native::run(&std::env::args().skip(1).collect::<Vec<_>>()) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {

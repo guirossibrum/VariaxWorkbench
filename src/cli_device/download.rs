@@ -395,6 +395,7 @@ impl Downloads {
                 "Use --output FILE to save the capture, or use device download within session.",
             ));
         }
+        super::require_native_devices()?;
         for path in [&request.output, &request.edited_output]
             .into_iter()
             .flatten()

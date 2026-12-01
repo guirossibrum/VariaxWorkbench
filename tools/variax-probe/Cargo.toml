@@ -12,3 +12,8 @@ line6-devices = { path = "../../crates/line6-devices", features = ["usb"] }
 libc = "0.2"
 # Reuse the app's compile-time gates. The tests also cross-check its decoder.
 variax-workbench = { path = "../..", default-features = false }
+
+[dev-dependencies]
+# These also cover dependencies linked by a non-harness probe test executable.
+line6-devices = { path = "../../crates/line6-devices", features = ["test-support"] }
+variax-workbench = { path = "../..", default-features = false, features = ["test-support"] }

@@ -40,6 +40,11 @@ pub(super) fn print_real_help() -> Result<(), CommandError> {
 
 pub(super) fn real(source: Option<&Path>) -> Result<(), CommandError> {
     let plan = source.map(cli::open_real_report).transpose()?;
+    if line6_devices::transport::TEST_DEVICE_ACCESS_DISABLED {
+        return Err(CommandError::refused(
+            line6_devices::transport::TEST_DEVICE_REFUSAL,
+        ));
+    }
     let (out, legacy) = report::locations(None);
     let _session = variax_workbench::session_log::start(
         variax_workbench::session_log::default_data_root().map(|root| root.join("rig-check")),
