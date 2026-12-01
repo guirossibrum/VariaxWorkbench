@@ -92,6 +92,6 @@ This is a plan, not an available capture command or permission to connect.
    restoration safety. Earlier shipping state stays unknown unless independent
    provenance for that state is recovered.
 
-All physical source locks remain enabled. The saved-file comparator cannot start
+This comparison runs offline. The saved-file comparator cannot start
 this workflow, discover devices or change presets. #16/#22–#25 retain update,
 recovery, backup and write-safety gates.

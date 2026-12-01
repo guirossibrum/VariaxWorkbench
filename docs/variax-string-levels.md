@@ -72,9 +72,8 @@ worker closes the dialog's edit session. It must never retry the request or
 automatically restore RAM in that session. The crate attempts session and
 relay cleanup after a transport error. Report any error and keep the backup.
 
-The read, edit, store and Piezo switches are closed. The app's per-path gate and approval
-must also be in place before it exposes device actions. Piezo listening
-belongs to a separate procedure.
+Read and RAM edit are enabled. Store and Piezo remain disabled. Piezo
+listening belongs to a separate procedure.
 
 ## Hardware verification procedure
 

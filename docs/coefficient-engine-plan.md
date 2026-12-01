@@ -75,7 +75,7 @@ Four original-JNI mapping cases agree with direct generation. See
 validation ledger. Java ApplyHacks/metadata overlay and historical-libm rounding
 remain outside this reference milestone. Rust interpolation/electronics/complete
 assembly remain unported. Both firmware files now unpack with matching embedded
-image MD5; physical access stays locked.
+image MD5. This plan covers offline work.
 
 Issue #1 progress: all body fields are now typed, pickup normalization matches
 748 native comparisons, and routing/nesting matches 600 traced native plans.

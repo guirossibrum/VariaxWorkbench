@@ -38,7 +38,6 @@ The earlier five-card Rig Check mode is superseded.
   separately from the Linux-only Variax backup actions. Rig Check's full
   workflow consumer is #290. Neither consumer owns the transport contract.
 
-The transport checkpoint is for integration with the Workbench PODxt and
-Rig Check consumers. It stays off master until both consumers are reviewed.
+The macOS USB transport is integrated into both Workbench and Rig Check.
 The [private owner build and parity card](podxt-macos-usb-test-card.md)
 records native build checks separately from owner device observations.

@@ -258,7 +258,9 @@ raw MIDI. `software-wide-v1/libm-0.2.16` remains available for offline
 comparison and for the macOS and Windows offline packages.
 [Packaged device routes](release-build.md#packaged-device-routes)
 
-Store, Write to device and Sync remain switch-closed.
+Variax Write to device and Sync are enabled. PODxt tone store, replacement
+store, and Amp Setup flash save are enabled. Bank-name store, string-level
+store, and standalone setup restore remain disabled.
 [Release build](release-build.md#private-owner-usb-build) · [Owner decision](https://github.com/guirossibrum/VariaxWorkbench/issues/424)
 
 ### Offline replay on Linux and Apple silicon

@@ -14,5 +14,6 @@ Fallback for a copy you trust
 In Terminal, use the app's actual name in place of <app>:
   xattr -dr com.apple.quarantine "/Applications/<app>.app"
 
-The Mac connection isn't available in this version yet. Variax Workbench edits
-files offline. Rig Check offers practice mode and computer-only checks.
+The offline disk image supports file editing, Rig Check practice and
+computer-only checks. The owner USB disk image also includes the direct USB
+connection. Broader macOS hardware acceptance is still pending.

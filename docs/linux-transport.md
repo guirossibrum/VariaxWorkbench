@@ -81,10 +81,11 @@ the matched interface number.
 the saved descriptor. This pass does not show `line6_probe` opening those
 audio endpoints. The id-table match for the variax module remains interface 1.
 
-The locked Rust transport in `src/usb.rs` already selects vendor `0x0e41`,
+The historical Rust transport in `src/usb.rs` selected vendor `0x0e41`,
 product `0x4650`, interface 1, altsetting 1, OUT `0x05`, and IN `0x86`.
-`open()` returns before any of that runs while `LIVE_ACCESS_LOCKED` is set.
-This record does not edit that file.
+The current open path uses `run_if_unlocked(Gate::OsDiscovery)`.
+`G1_OS_DISCOVERY_LOCKED` is false. The open #21 references below describe
+earlier milestones.
 
 ## Identity compare
 

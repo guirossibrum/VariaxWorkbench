@@ -6,7 +6,7 @@ Every transport, event and helper call is intercepted by a memory-only adapter;
 unknown code or imports stop the experiment. No vendor code runs natively,
 no DLL entry point or device firmware runs, and no device is contacted. These
 findings do not authorize a live packet, reset, erase, update or recovery entry.
-All hardware source locks remain enabled.
+This recovery research was performed offline.
 
 ## Variax boot-region structure
 

@@ -14,7 +14,8 @@ use, contract version, source declaration, two channels, packed S24_3LE and
 the unreduced `78125/2` clock. An installed firmware version is not accepted
 as proof. The resulting plan is still static source admission; session
 initialization only creates the existing in-memory `Take`. No device or OS
-audio API is opened.
+audio API is opened. `G4_AUDIO_CAPTURE_LOCKED` and `AUDIO_STREAMS_APPROVED`
+are both false, so the session opens no stream.
 
 `ValidatedPlan::software_file` admits an explicit software source at one of
 the recorder's supported integer WAV rates. The callback transport applies the

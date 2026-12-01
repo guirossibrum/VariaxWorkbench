@@ -1,6 +1,6 @@
 # Legacy host pipeline
 
-Issue #4 implements the legacy host pipeline. All work is offline; physical access remains locked.
+Issue #4 implements the legacy host pipeline. The work on this page is offline.
 
 The Rust `host` module maps complete legacy preset documents into Java-shaped
 native settings, applies alternate pickup-combination/load-capacitance rules,

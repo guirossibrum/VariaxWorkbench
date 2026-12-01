@@ -7,8 +7,8 @@ routes, use the [unified release command](release-build.md#packaged-device-route
 The package contains the Rust editor, three companion command-line tools, an
 original SVG icon, desktop/MIME definitions, documentation, dependency notices
 and a digest manifest. It contains no Line 6 installers, images, presets, model
-definitions, captures, firmware, drivers or updater services. Physical access
-remains locked in the compiled source. Installing does not authorize contact
+definitions, captures, firmware, drivers or updater services. This historical recipe predates the current per-path switches.
+Installing does not authorize contact
 with equipment.
 
 ## Build

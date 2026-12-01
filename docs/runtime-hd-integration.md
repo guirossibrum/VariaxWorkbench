@@ -80,8 +80,8 @@ remain unverified. See [HD500X evidence](pod-hd500x.md).
 
 No USB/MIDI/audio device was enumerated, opened or contacted for these checks.
 No driver was installed, loaded or bound. No preset, calibration, firmware, reset
-or bank-switch operation was attempted. `LIVE_ACCESS_LOCKED` remains true and
-`LIVE_BACKEND_INITIALIZER` remains `None`; no override was added.
+or bank-switch operation was attempted. `LIVE_BACKEND_INITIALIZER` remains
+`None`. This HD integration record covers its own offline paths.
 
 The current settings capture is not a complete backup. Physical recovery,
 firmware/DSP/peripheral emulation, actual sound, sustain, bends, tuning and device

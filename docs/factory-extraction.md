@@ -3,7 +3,7 @@
 This is a file-only extraction of the exact Variax 300/600 3.10 archive recorded
 in [the firmware map](firmware-map.md). It is not the owner's current guitar,
 an earlier shipping-state reference, a calibration backup or a restoration
-procedure. No device was contacted. All live-access locks remain enabled.
+procedure. The extraction used local files only.
 
 ## Complete slot boundaries
 

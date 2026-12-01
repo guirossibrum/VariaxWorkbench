@@ -67,7 +67,8 @@ software/model-pack authorizations, rather than coefficient generation or preset
 file parsing; see [Line 6 FAQ](https://kb.line6.com/line-6-license-manager-faq).
 The [retirement notice](https://line6.com/support/announcement/120-pod-studio-owners-line-6-monkey-and-line-6-license-manager-retiring-on-april-10th-2026/)
 announced the transaction-server shutdown for April 10, 2026. Preserving the
-installer does not preserve server functionality. Hardware access stays locked.
+installer does not preserve server functionality. This factory-reference
+record covers local materials.
 
 ## Both firmware containers unpacked
 

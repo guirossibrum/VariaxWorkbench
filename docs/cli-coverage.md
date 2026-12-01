@@ -437,7 +437,7 @@ live send path supports `--unit ID`. Use `--live --cancel` to cancel.
 The shell and family history actions log the operation and outcome.
 
 Session tokenization uses `shlex::split`, pinned to `=2.0.1` and recorded
-in both Cargo lockfiles. It handles quoting, escapes, comments and malformed
+in three Cargo lockfiles. It handles quoting, escapes, comments and malformed
 input consistently on Linux, macOS and Windows. The tokenizer is pure Rust
 with no dependencies or native build tools. Workbench passes its tokens
 directly to the command parser. The upstream changelog records tokenizer
@@ -1453,7 +1453,9 @@ the device's result. After checked release, the stored-slot image uses the
 acknowledged payload with the full in-memory document retained. When the CLI Locker represents a current device
 patch, supply its loaded tone channel as `--current SLOT`. After the commit
 acknowledgement, Sync sends one PC for a synchronized patch or sends its
-unsynchronized edit buffer. Both store approval switches are closed.
+unsynchronized edit buffer. `STORE_OWNER_APPROVED` and
+`PODXT_REPLACEMENT_STORE_OWNER_APPROVED` are enabled.
+`SETUP_STORE_OWNER_APPROVED` remains disabled (#316).
 Ctrl+C before dispatch cancels. During dispatch it commits the slots already
 sent, and the unsent changes remain staged. A silent or uncertain store
 retains the edits and stops further device access in that session.
