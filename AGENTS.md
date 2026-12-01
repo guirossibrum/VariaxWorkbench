@@ -143,6 +143,10 @@ app actually uses:
 - **UI art** (owner decision 2026-11-24, layout work #215–#217, #219, #224):
   Line 6 UI art from POD Farm 2, Variax Workbench and Line 6 Edit, under
   `assets/ui/`, with `assets/ui/SOURCES.md`.
+- **Workbench HD art** (owner decision 2026-12-01, #474): device and
+  guitar art from Workbench HD 2.15 and, for a device it has no image of,
+  the other Line 6 apps, under `assets/ui/workbench-hd/`, with
+  `assets/ui/workbench-hd/SOURCES.md`.
 - **Variax model data** (#278): the body, pickup and special-model
   definitions the host engine needs to render programs, converted into the
   app's own format and built into the app, with a sources file.
