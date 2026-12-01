@@ -1,0 +1,160 @@
+[
+  {
+    "id": "inventory",
+    "verdict": "registry",
+    "claim": "coverage command stdout",
+    "base": "844f7a76d7a9d15213eb419c57bbd9835bff68e7",
+    "coverage_source_tree": "235dfc56766db72c6bad5dfd147446fdc6917b01",
+    "note": "Coverage ran on 235dfc56. src/cli_actions is unchanged through 844f7a76. #512 added DeviceCheckAuxEvent variants, which are not inventory rows. Path findings were re-read at 844f7a76.",
+    "counts": {"rows": 1021, "implemented": 912, "pending": 56, "exempt": 50, "catalogue_only": 3},
+    "command": "cargo run --offline --no-default-features --bin variax-workbench -- coverage"
+  },
+  {
+    "id": "alternate-tuning-live-edit",
+    "verdict": "diverges",
+    "issues": [459],
+    "claim": "static",
+    "gui": {"file": "src/families/variax/editor/live_edit.rs", "function": "VariaxEditor::live_control_changed"},
+    "cli": {"file": "src/cli_device/workflow/variax_live.rs", "function": "run"},
+    "detail": "The GUI returns Admission/NoOp for a tuning-value edit while tuning is disabled. The CLI uploads when model bytes differ. Previous::new sets tuning_transition only when the enable bit changes. The CLI never calls live_control_changed."
+  },
+  {
+    "id": "alternate-tuning-live-history",
+    "verdict": "diverges",
+    "issues": [459, 448],
+    "claim": "static",
+    "gui": {"file": "src/families/variax/editor/live_edit.rs", "function": "VariaxEditor::restore_live_history"},
+    "cli": {"file": "src/cli/session/variax.rs", "function": "VariaxDocument::restore_live_history"},
+    "detail": "The GUI skips the live send when same_except_disabled_tuning_values is true and blocks while the working buffer is busy. The CLI sends whenever the selected preset bytes differ, then replaces the document only if that send returns."
+  },
+  {
+    "id": "library-undo-selection",
+    "verdict": "diverges",
+    "issues": [448],
+    "claim": "static",
+    "gui": {"file": "src/families/variax/editor/mod.rs", "function": "VariaxEditor::apply_history"},
+    "cli": {"file": "src/cli/session/variax.rs", "function": "VariaxDocument::restore_history"},
+    "shared": {"file": "src/families/variax/file/document.rs", "function": "EditorDocument::restore"},
+    "detail": "The GUI passes preserve_selection when library_origin is set. Offline CLI undo always passes false. Inventory rows for Undo, Redo, and RevertToOriginal already map to session."
+  },
+  {
+    "id": "backup-progress",
+    "verdict": "aligned",
+    "issues": [512],
+    "claim": "static",
+    "base": "844f7a76d7a9d15213eb419c57bbd9835bff68e7",
+    "gui": {"file": "src/gui.rs", "function": "show_backup_feedback"},
+    "cli": {"file": "src/cli_device/native.rs", "function": "Native::backup_progress"},
+    "shared": {"file": "src/library_backup.rs", "function": "read_full_variax_on"},
+    "detail": "After #512, workflow/backup.rs read forwards the shared progress lines. Native prints them on stderr, including Reading 60 programs and Full program N of 60, and the command still prints capture.summary(). The GUI shows the same lines in the backup dialog."
+  },
+  {
+    "id": "startup-backup-offer",
+    "verdict": "diverges",
+    "issues": [470, 512],
+    "claim": "static",
+    "gui": {"file": "src/gui.rs", "function": "startup_backup_choices"},
+    "cli": {"file": "src/cli_device.rs", "function": "run_device"},
+    "shared": {"file": "src/app/library_preferences.rs", "function": "remember_startup_backup_offer"},
+    "detail": "The GUI offers every undecided verified family in one dialog, logs StartupOffer and StartupSelection, and records the choice with remember_startup_backup_offer. The CLI records StartupChoice only for device backup --skip or a successful backup, using remember_startup_backup. It does not ask on the first connection. Store and Sync do not consult startup_backup_decided."
+  },
+  {
+    "id": "podxt-channel-slot-sync",
+    "verdict": "diverges",
+    "issues": [452, 453],
+    "claim": "static",
+    "gui": {"file": "src/families/podxt/editor/live_panel/edit.rs", "function": "select_channel"},
+    "cli": [
+      {"file": "src/cli_device/workflow/recall.rs", "function": "recall_on"},
+      {"file": "src/cli_device/workflow/stream.rs", "function": "Stream::on_link"},
+      {"file": "src/cli_device/podxt_session.rs", "function": "Send::WholeTone"}
+    ],
+    "shared": {"file": "src/shared/session_patch.rs", "function": "SlotSync::selection"},
+    "detail": "The GUI sends the edit buffer for an unsynchronized slot and program-changes otherwise. select_physical_draft does the same for Follow. CLI device recall always calls podxt::select_channel. PODxt device follow only reads live tracking. replay-draft exists and logs ReplaySessionDraft, and it is not chosen by slot_sync."
+  },
+  {
+    "id": "audition-cancel",
+    "verdict": "diverges",
+    "issues": [463],
+    "claim": "static",
+    "gui": {"file": "src/families/variax/editor/live_edit.rs", "function": "VariaxEditor::try_librarian_audition"},
+    "cli": {"file": "src/cli_device/variax_live.rs", "function": "VariaxLiveEdit::run"},
+    "detail": "audition --cancel sets restore and logs UnsavedChanges/Cancel. run_native ignores restore. Previous is kept only for Mode::Automatic, so cancel full-sends the open document."
+  },
+  {
+    "id": "variax-follow-replay",
+    "verdict": "partial",
+    "issues": [469, 453],
+    "claim": "static",
+    "gui": {"file": "src/families/variax/editor/live_edit.rs", "function": "follow_physical_selection"},
+    "cli": {"file": "src/cli_device/workflow/stream/replay.rs", "function": "prepare"},
+    "shared": ["slot_sync", "prepare_send", "BufferWrite", "FOLLOW_DRAFT_SETTLE", "PreparedSend::send_connected"],
+    "detail": "Selection policy and the wire send match. CLI replay::send logs Selection with old None. The GUI asks before adopting a dirty parked library. CLI --confirm is required up front. download_baseline drops progress."
+  },
+  {
+    "id": "sync-and-bank-name",
+    "verdict": "aligned",
+    "issues": [461],
+    "claim": "static",
+    "gui": {"file": "src/families/variax/device_sync/procedure.rs", "function": "sync_with_playback"},
+    "cli": {"file": "src/cli_device/workflow/variax_sync.rs", "function": "run"},
+    "detail": "Both call sync_with_playback. Bank-name refusal is bank_name_store_refusal inside the procedure. The CLI writes procedure notices to stderr."
+  },
+  {
+    "id": "string-volume",
+    "verdict": "aligned",
+    "issues": [461],
+    "claim": "static",
+    "gui": {"file": "src/families/variax/editor/string_volume.rs", "function": "edit_attached"},
+    "cli": {"file": "src/cli_device/workflow/string_volume.rs", "function": "run_native"},
+    "shared": ["string_levels::with_editor_dialog", "StringVolumePolicy", "Gate::StoreRestore"],
+    "detail": "The store call matches. The CLI prints the result line. The GUI shows the six-slider dialog."
+  },
+  {
+    "id": "podxt-store",
+    "verdict": "aligned",
+    "issues": [],
+    "claim": "static",
+    "cli": {"file": "src/cli_device/workflow/store.rs", "function": "store_on"},
+    "shared": ["podxt::store_tone_cancellable", "PodxtStorePolicy", "run_podxt_store"],
+    "detail": "The CLI store uses the shared cancellable store and logs StoreOriginalSlot plus PodxtStoreOutcome."
+  },
+  {
+    "id": "tuner",
+    "verdict": "aligned",
+    "issues": [],
+    "claim": "static",
+    "gui": {"file": "src/families/podxt/editor/live_panel/connection.rs", "function": "transaction_on_route"},
+    "cli": {"file": "src/cli_device/workflow/stream.rs", "function": "run"},
+    "shared": ["podxt::read_live_tracking_reply", "ReadCommand::Tuner"],
+    "detail": "Both open and stop the tuner through the same read. The CLI prints pitch events. --analog adds a TunerView log line and does not change the pitch text."
+  },
+  {
+    "id": "live-send-connection",
+    "verdict": "adapter",
+    "issues": [],
+    "claim": "static",
+    "gui": {"file": "src/families/variax/live_buffer.rs", "function": "PreparedSend::send_connected"},
+    "cli": {"file": "src/families/variax/live_buffer.rs", "function": "PreparedSend::send_on"},
+    "shared": ["prepare_send", "shared::audition::audition", "send_edits", "Gate::EditBufferWrite"],
+    "detail": "A one-shot CLI command uses edit_editor, which opens a bridged read session. The desktop editor uses edit_editor_connected on the session it already holds. The edit bytes go through send_edits."
+  },
+  {
+    "id": "header-chrome",
+    "verdict": "no-new-row",
+    "issues": [455],
+    "claim": "static",
+    "gui": {"file": "src/app/shell/editor_chrome.rs", "function": "header layout"},
+    "detail": "The header change is presentation. Buttons stay on existing ShellAction rows. No new CLI command."
+  },
+  {
+    "id": "variax-usb-interface",
+    "verdict": "aligned",
+    "issues": [451],
+    "claim": "static",
+    "constant": {"file": "src/device_probe.rs", "name": "VARIAX_USB_INTERFACE", "value": ["0x0e41", "0x534d"]},
+    "cli": {"file": "src/cli_device.rs", "function": "unit classification"},
+    "gui": {"file": "src/app/detection/mod.rs", "function": "standalone_variax detection"},
+    "detail": "CLI device list and GUI detection classify the same USB id. The standalone route remains hardware untested in docs/cli-coverage.md."
+  }
+]
