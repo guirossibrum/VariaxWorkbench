@@ -1,4 +1,5 @@
 //! Per-step owner approvals for real devices.
+//! Switch reason: Rig Check device and guided steps were released on 2026-11-25 (#267).
 //!
 //! The owner released device and guided steps for the first real run
 //! (2026-11-25, #267). Audio stays closed. Each step also requires open
@@ -9,43 +10,86 @@
 use super::catalogue::{self, StepId};
 use crate::hardware_gates::{self, Gate};
 
+// Switch path: Rig Check 1.1 — See the PODxt Live on USB
 pub const APPROVED_STEP_1_1: bool = true;
+// Switch path: Rig Check 1.2 — Open and give back the guitar interface
 pub const APPROVED_STEP_1_2: bool = true;
+// Switch path: Rig Check 2.1 — PODxt Live identity and firmware
 pub const APPROVED_STEP_2_1: bool = true;
+// Switch path: Rig Check 2.2 — PODxt Live current tone
 pub const APPROVED_STEP_2_2: bool = true;
+// Switch path: Rig Check 2.3 — PODxt Live one stored channel
 pub const APPROVED_STEP_2_3: bool = true;
+// Switch path: Rig Check 2.5 — PODxt Live full library backup
 pub const APPROVED_STEP_2_5: bool = true;
+// Switch path: Rig Check 2.6 — PODxt Live editor Get, packs and globals
 pub const APPROVED_STEP_2_6: bool = true;
+// Switch path: Rig Check 2.7 — PODxt Live compatibility check for other firmware versions
+// Rig Check compares the PODxt Live identity already read in step 2.1 (#277).
 pub const APPROVED_PODXT_EVIDENCE: bool = true;
+// Switch path: Rig Check 3.1 — Variax identity, model and firmware
 pub const APPROVED_STEP_3_1: bool = true;
+// Switch path: Rig Check 3.2 — Variax current settings
 pub const APPROVED_STEP_3_2: bool = true;
+// Switch path: Rig Check 3.3 — Variax full current program (35 reads)
 pub const APPROVED_STEP_3_3: bool = true;
+// Switch path: Rig Check 3.4 — Variax all 60 presets (backup), and back
 pub const APPROVED_STEP_3_4: bool = true;
+// Switch path: Rig Check 3.5 — Editor: Read unmodified from device
 pub const APPROVED_STEP_3_5: bool = true;
+// Switch path: Rig Check 3.7 — Variax compatibility check for other firmware versions
 pub const APPROVED_VARIAX_EVIDENCE: bool = true;
+// Switch path: Rig Check 4.1 — PODxt Live: change one control, read back, undo
 pub const APPROVED_STEP_4_1: bool = true;
+// Switch path: Rig Check 4.2 — Variax: send the current preset's own bytes to the working buffer
 pub const APPROVED_STEP_4_2: bool = true;
+// Switch path: Rig Check 4.3 — Variax: listen to a test model, then return
 pub const APPROVED_STEP_4_3: bool = true;
+// Switch path: Rig Check 4.4 — Variax: change output trim and return
 pub const APPROVED_STEP_4_4: bool = true;
+// Switch path: Rig Check 4.5 — Variax: change alternate tuning and return
 pub const APPROVED_STEP_4_5: bool = true;
+// Switch path: Rig Check 4.6 — PODxt Live: send the playing tone's own bytes
 pub const APPROVED_STEP_4_6: bool = true;
+// Switch path: Rig Check 4.7 — PODxt Live: recall another channel and return
 pub const APPROVED_STEP_4_7: bool = true;
+// Switch path: Rig Check 4.8 — PODxt Live: tuner on, read, then off
 pub const APPROVED_STEP_4_8: bool = true;
+// Switch path: Rig Check 5.1 — Variax: save a preset's own bytes back to its slot
 pub const APPROVED_STEP_5_1: bool = true;
+// Switch path: Rig Check 5.2 — PODxt Live: save a channel's own bytes back to it
 pub const APPROVED_STEP_5_2: bool = true;
+// Switch path: Rig Check 5.3 — Variax: save a temporary output trim and restore it
 pub const APPROVED_STEP_5_3: bool = true;
+// Switch path: Rig Check 5.4 — Variax: Sync two presets' own bytes
 pub const APPROVED_STEP_5_4: bool = true;
+// Switch path: Rig Check 6.1 — VDI cable unplug and replug noticed
 pub const APPROVED_STEP_6_1: bool = true;
+// Switch path: Rig Check 6.2 — Rig back to its starting state and connections released
 pub const APPROVED_STEP_6_2: bool = true;
+// Switch path: Rig Check 7.1 — Turn the Variax selector to a named preset
 pub const APPROVED_STEP_7_1: bool = true;
+// Switch path: Rig Check 7.2 — Sweep the Variax volume and tone knobs
 pub const APPROVED_STEP_7_2: bool = true;
+// Switch path: Rig Check 7.3 — Switch the PODxt Live to a named channel
 pub const APPROVED_STEP_7_3: bool = true;
+// Switch path: Rig Check 7.4 — Move the PODxt Live pedal
 pub const APPROVED_STEP_7_4: bool = true;
+// Switch path: Rig Check 7.5 — Sweep the six PODxt Live tone knobs
 pub const APPROVED_STEP_7_5: bool = true;
+// Switch path: Rig Check 8.2 — Play a test tone
+// Audio stays closed because it is outside this version of Rig Check.
 pub const APPROVED_STEP_8_2: bool = false;
+// Switch path: Rig Check 8.3 — Record 10 seconds while you strum
+// Audio stays closed because it is outside this version of Rig Check.
 pub const APPROVED_STEP_8_3: bool = false;
+// Switch path: Rig Check 8.4 — Measure latency
+// Audio stays closed because it is outside this version of Rig Check.
 pub const APPROVED_STEP_8_4: bool = false;
+// Switch path: Rig Check 8.5 — Record each test model
+// Audio stays closed because it is outside this version of Rig Check.
 pub const APPROVED_STEP_8_5: bool = false;
+// Switch path: Opening any audio stream
 /// Opening any audio stream needs the owner's separate approval (AGENTS.md).
 pub const AUDIO_STREAMS_APPROVED: bool = false;
 

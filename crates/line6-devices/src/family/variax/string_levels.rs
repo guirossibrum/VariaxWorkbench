@@ -20,9 +20,13 @@ use std::{
 mod editor;
 pub use editor::{APPROVED_STRING_LEVEL_PIEZO, EditorDialog, with_editor_dialog};
 
+// Switch path: Variax String Volume Setup read
 // #450 opens reads and temporary RAM edits for String Volume Setup.
 pub const APPROVED_STRING_LEVEL_READ: bool = true;
+// Switch path: Variax String Volume Setup temporary RAM edit
+// #450 opens reads and temporary RAM edits for String Volume Setup.
 pub const APPROVED_STRING_LEVEL_EDIT: bool = true;
+// Switch path: Variax String Volume Setup store saved global levels
 // The preset-library backup excludes these saved global levels.
 pub const APPROVED_STRING_LEVEL_STORE: bool = false;
 

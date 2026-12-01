@@ -32,6 +32,7 @@ use variax_workbench::{
     },
 };
 
+// Switch path: Replay a Variax draft when the physical selector moves
 // PCFilterThread.DoPC reaches L6Editor.SetCurrentPatch and AskSave. The
 // current Follow path skips AskSave and the CLI listener has no draft input.
 const FOLLOW_DRAFT_REPLAY_LOCKED: bool = true;

@@ -31,21 +31,28 @@ pub enum Gate {
     StoreRestore,
 }
 
+// Switch path: G1 OS discovery
 /// Open: owner's direct permission for G1 (g1.md section 5, #125).
 pub const G1_OS_DISCOVERY_LOCKED: bool = false;
+// Switch path: G2 Variax identification through PODxt Live
 /// Open: owner's direct permission on 2026-11-22 for the Variax 600 identity
 /// request through the PODxt Live, for any user, following
 /// `docs/hardware-gates/g2.md`. No later gate opens until this one has worked.
 /// #114 stays open. The user runs the check. Agents do not.
 pub const G2_IDENTITY_REQUEST_LOCKED: bool = false;
+// Switch path: G3 editor fetch and change check
 /// The editor fetch and change check. Released 2026-11-23.
 pub const G3_CURRENT_SETTINGS_READ_LOCKED: bool = false;
+// Switch path: G3 Device Check step 3 current settings read
 /// The approved Device check step 3 procedure has its own compile-time lock.
 pub const G3_DEVICE_CHECK_READ_LOCKED: bool = false;
+// Switch path: G4 audio capture gate
 /// Released 2026-11-23 with every other gate.
 pub const G4_AUDIO_CAPTURE_LOCKED: bool = false;
+// Switch path: G5 full library backup read
 /// Released 2026-11-23 with every other gate.
 pub const G5_FULL_BACKUP_READ_LOCKED: bool = false;
+// Switch path: G5 Device Check Variax and PODxt Live library backups
 /// Open for the Device check backup choices only. The owner asked for the
 /// Variax and PODxt Live library backups from `tools/device-controls` to be
 /// in the app. The Variax backup sends program changes so it can read each
@@ -54,10 +61,13 @@ pub const G5_FULL_BACKUP_READ_LOCKED: bool = false;
 /// and does not change the current tone. Step 4 stays off. Agents do not
 /// run it.
 pub const G5_DEVICE_CHECK_BACKUP_LOCKED: bool = false;
+// Switch path: G6 working-buffer writes
 /// Released 2026-11-23 with every other gate.
 pub const G6_EDIT_BUFFER_WRITE_LOCKED: bool = false;
+// Switch path: Variax editor working-buffer live editing
 /// Working-buffer live editing is open for the first owner run (#410 decision 1).
 pub const VARIAX_LIVE_EDIT_SEND_LOCKED: bool = false;
+// Switch path: Variax single-message stored preset selection
 /// Single-message preset selection is open for the first owner run (#410 decision 1).
 pub const VARIAX_PRESET_SELECT_LOCKED: bool = false;
 pub const VARIAX_PRESET_SELECT_LOCK_REASON: &str =
@@ -82,24 +92,30 @@ impl line6_devices::gate::GatePolicy for VariaxPresetSelectPolicy {
             && !is_locked(Gate::EditBufferWrite)
     }
 }
+// Switch path: Variax checked CLI slot recall
 /// Checked CLI recall still requires native slot evidence and extra reads
 /// outside the original preset selection (#358, #389).
 pub const VARIAX_CHECKED_RECALL_LOCKED: bool = true;
 
+// Switch path: Variax linked-recall probe
 /// The bounded linked-recall probe adds guitar readback and a checked return
 /// beyond the original channel-selection flow (#358, #389).
 pub const VARIAX_LINKED_RECALL_LOCKED: bool = true;
 
+// Switch path: G6 Device Check PODxt Live tone try
 /// Open for the Device check tone try only. The try changes a few PODxt Live
 /// controls, reads them back, and puts the original values back. It does not
 /// store the tone. The stomp is not one of those controls. Agents do not run it.
 pub const G6_DEVICE_CHECK_LIVE_TEST_LOCKED: bool = false;
+// Switch path: G6 keep a verified edit in the active PODxt Live tone
 /// Leaving a verified edit in the active tone. Its own gate. Released 2026-11-23.
 pub const G6_KEEP_LIVE_EDIT_LOCKED: bool = false;
+// Switch path: G6 Device Check saved-tone switch
 /// Open for the Device check saved-tone switch only. It selects a stored tone
 /// the way the footswitch does, and only when the current tone already matches
 /// one saved tone. It does not store anything. Agents do not run it.
 pub const G6_DEVICE_CHECK_CHANNEL_LOCKED: bool = false;
+// Switch path: G7 stored-bank writes and restore
 /// Stored-bank writes and restore. Released 2026-11-23 for the owner-run
 /// bank-write tests; each write path still goes through this gate.
 pub const G7_STORE_RESTORE_LOCKED: bool = false;
@@ -154,11 +170,13 @@ pub fn podxt_recall_allows(operation: line6_devices::gate::Operation) -> bool {
     }
 }
 
+// Switch path: PODxt Live single-tone store
 // #450 opens the #222 single-tone store with its verified backup.
 pub const STORE_OWNER_APPROVED: bool = true;
 pub const PODXT_STORE_APPROVAL_REQUIRED: &str =
     "This PODxt store path is disabled in this build. Backup verification is available offline.";
 
+// Switch path: PODxt Live current-tone store and Tone Locker Sync
 // #450 opens current-tone store and the original Tone Locker write block.
 pub const PODXT_REPLACEMENT_STORE_OWNER_APPROVED: bool = true;
 

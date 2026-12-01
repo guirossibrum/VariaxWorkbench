@@ -12,6 +12,7 @@ use crate::{
     session::{Link, Session, Wait},
 };
 
+// Switch path: PODxt Live standalone firmware compatibility sweep
 /// The separate #271 compatibility sweep remains outside the shipped workflow.
 pub const APPROVED_FIRMWARE_READ: bool = false;
 

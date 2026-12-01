@@ -1,6 +1,7 @@
 //! Direct gestures from Line 6 Edit's editor and MIDI transcoder.
 use super::super::*;
 
+// Switch path: PODxt Live direct editor controls
 // Open for the first owner run of the ordinary editor (#410 decision 1).
 const DIRECT_EDIT_LOCKED: bool = false;
 

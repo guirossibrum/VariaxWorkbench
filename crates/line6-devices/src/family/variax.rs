@@ -39,6 +39,7 @@ const WINDOW: Duration = Duration::from_secs(3);
 const BACKUP_BLOCK_WINDOW: Duration = Duration::from_millis(2500);
 const BANK_REPLY_WINDOW: Duration = Duration::from_secs(1);
 const BANK_NAME_SIZE: usize = 18;
+// Switch path: Variax bank-name store (0x6C)
 // The preset backup and restore procedure lacks full bank-name table coverage.
 const BANK_NAME_STORE_LOCKED: bool = true;
 const BRIDGE_CHUNK: usize = 256;

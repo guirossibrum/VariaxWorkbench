@@ -88,9 +88,9 @@ Source for the table: [Linux inventory][linux-inv] · [Mac inventory][mac-inv] �
   `UsbInterfaceLink::finish` releases the interface and verifies the
   expected driver on the observed route/address with a bounded rebind
   attempt. Rig Check can hold the raw MIDI node while it has the guitar
-  claim. The separately compiled Linux direct-interface-0 branch is closed
-  by `PODXT_DIRECT_USB_APPROVED` and is outside Rig Check's Linux PODxt
-  path. [Real port][port] · [ALSA link][raw] · [USB link][usb] ·
+  claim. The separately compiled Linux direct-interface-0 branch is outside
+  Rig Check's Linux PODxt path. See the [generated switch state](../switch-state.md)
+  for direct USB attachment availability. [Real port][port] · [ALSA link][raw] · [USB link][usb] ·
   [PODxt USB profile][pod-usb] · [Linux driver check][guitar-driver]
 - **Mac real port.** `open_direct_usb` locks the rig, requires one IOKit
   candidate with MIDI services and compares the saved registry generation

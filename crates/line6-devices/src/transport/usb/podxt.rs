@@ -4,6 +4,7 @@ use super::InterfaceSpec;
 use crate::session::Path;
 use std::time::Duration;
 
+// Switch path: PODxt Live direct USB attachment on Linux
 /// #450 opens the locked-attachment direct USB route for Linux (#274).
 pub const PODXT_DIRECT_USB_APPROVED: bool = true;
 pub(super) const SPEC: InterfaceSpec = InterfaceSpec {

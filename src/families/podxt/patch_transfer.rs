@@ -16,8 +16,11 @@ use line6_devices::{
 };
 use std::path::Path;
 
+// Switch path: PODxt Live targeted working-buffer send
 // #450 opens the separate #395 working-buffer and confirmed Amp Setup paths.
 const TARGETED_BUFFER_SEND_APPROVED: bool = true;
+// Switch path: PODxt Live Save Amp Setup
+// #450 opens the separate #395 working-buffer and confirmed Amp Setup paths.
 const AMP_SETUP_FLASH_SEND_APPROVED: bool = true;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

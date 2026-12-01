@@ -2487,6 +2487,7 @@ dependencies = [
  "libm",
  "line6-devices",
  "md-5",
+ "proc-macro2",
  "rfd",
  "rusb",
  "rustix 1.1.6",

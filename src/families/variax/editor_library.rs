@@ -17,9 +17,11 @@ use line6_devices::{
 };
 use std::path::{Path, PathBuf};
 
+// Switch path: Variax Workbench Refresh playback
 // L6PatchManager.RefreshBundle selects a name match only on the bank-boundary
 // stop path. The shared startup path also selects after a successful sweep.
 const REFRESH_PLAYBACK_LOCKED: bool = true;
+// Switch path: Variax Save Backup Bundle
 // #460: BackupDeviceTask.DoTask saves the bundle before post-task playback.
 const BACKUP_BUNDLE_LOCKED: bool = false;
 
