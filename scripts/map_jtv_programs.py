@@ -40,6 +40,32 @@ def bank_directories(archive):
     return directories
 
 
+def tuning_directories(archive):
+    y = memory_images(archive)[2]
+    directories = []
+    for profile, base in enumerate((0x1A9C, 0x1AC6, 0x1AF0)):
+        values = 0x19C4 + 72 * profile
+        tunings = []
+        for index in range(12):
+            name = b"".join(y[base + index * 3 + i].to_bytes(3, "big") for i in range(3))
+            if not all(0x20 <= c <= 0x7E for c in name):
+                raise ValueError(f"unexpected tuning name at index {index}")
+            offsets = []
+            for string in range(6):
+                word = y[values + index * 6 + string]
+                signed = word if word < 0x800000 else word - 0x1000000
+                numerator = signed * 12
+                semitones = round(numerator / 0x800000)
+                if abs(numerator - semitones * 0x800000) >= 12:
+                    raise ValueError(f"nonintegral tuning offset at index {index}")
+                offsets.append(semitones)
+            tunings.append({"selector": index, "name": name.decode("ascii").rstrip(),
+                            "semitones_treble_to_bass": offsets})
+        directories.append({"name_base": f"Y:0x{base:04X}",
+                            "offset_base": f"Y:0x{values:04X}", "tunings": tunings})
+    return directories
+
+
 def inventory(archive):
     _, regions, data = parse(archive)
     _, _, offset, size = next(region for region in regions if region[0] == 1)
@@ -136,6 +162,7 @@ def inventory(archive):
         "identical_program_sector_groups": [group for group in copies.values() if len(group) > 1],
         "named_programs": records,
         "bank_directories": bank_directories(archive),
+        "tuning_directories": tuning_directories(archive),
         "type_2_checksum_blocks_in_first_block": checksummed_blocks,
         "type_2_candidate_table_blocks": tables,
     }

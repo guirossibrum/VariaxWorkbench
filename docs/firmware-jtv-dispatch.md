@@ -158,10 +158,27 @@ selector words at `0x027000 + i * 0x5000` and transfers 386 groups of
 16 words from the selected payload. This matches the archive stride
 and the payload length after the prefix. The destination-side coefficient
 layout and field meanings remain unverified. The tuning path has a
-runtime six-word lookup at `Y:0x07DA + 3 * selector`; its apply routine
+runtime six-word lookup at `Y:0x07DA + 6 * selector`; its apply routine
 at `P:0x54D0` caps the selector at 11 before looking up the values.
-This trace identifies the runtime tuning lookup, while its fully
-initialized table and names remain to be mapped.
+`P:0x27B7` builds this table by copying 72 words (12 tunings × six
+strings) from one of three initialized directories at
+`Y:0x19C4 + 72 * profile`. It copies three name words per entry from
+`Y:0x1A9C`, `Y:0x1AC6` or `Y:0x1AF0` into six-word fields starting
+at `Y:0x06E9`. The first directory is selected for configuration
+values 1, 3 and 5. The third (with USER I–IV) is selected for 6 and 7.
+Other values select the middle directory. The program index records
+all 36 names and their six signed semitone offsets. A signed word
+represents semitones on the scale `12 / 2^23`; the archive values
+agree with integer offsets to within one source LSB. The Drop D entry
+anchors string order from treble to bass.
+
+`0x54` changes the six leading string-level words beginning at
+`Y:0x0699`. Its persistence counterpart `0x56` shares `P:0x27AA`
+with the tuning write. The helper erases sector 4 and passes 152
+words starting at `Y:0x0699` to the settings writer at SPI address
+`0x004000`. The restore path reads back all 152 words and copies 72
+tuning words into the live tuning directory. Thus the persistence
+boundary covers more than the six string levels.
 
 The [program index](../research/jtv-223-programs.json) records the
 sector offsets, names, identical-program groups and table boundaries.
@@ -216,7 +233,7 @@ has no timeout counter of its own.
 | `18` | `323F` | Checks F7. Selector 0 queries `Y:0757`; selector `55` changes it and calls the persistence helpers. The value also selects the bank directory on the `62` path. | One value as the first byte after the header |
 | `19` | `3264` | Reads selector and next byte. Selectors 0–4 and 5–9 use different `Y:10E4–10ED` table paths and queue different operations. | `6E` identity-style reply precedes selection |
 | `1A` | `32A2` | Compares four saved bytes against `X:2841–2844`. | A Boolean value after the header |
-| `1B` | `32C3` | Tests F7. Reads two six-word windows from `Y:07DA + 3s` and `Y:06E9 + 3s`; no selector bound in this branch. | `1B`, echoed selector, 72 nibbles |
+| `1B` | `32C3` | Tests F7. Reads two six-word windows from `Y:07DA + 6s` and `Y:06E9 + 6s`; no selector bound in this branch. | `1B`, echoed selector, 72 nibbles |
 | `1D` | `32FC` | Assembles six three-byte big-endian values into `Y:146A–146F`, then consumes a byte. | — |
 | `1E` | `3319` | Reads the six values at `Y:146A–146F`, three output bytes each. | `1E` plus 18 bytes |
 | `1F` | `3321` | Reads four live version digits at `Y:1101` and four values at `X:2841`. | `1F` plus eight bytes |

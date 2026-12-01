@@ -461,6 +461,458 @@
       ]
     }
   ],
+  "tuning_directories": [
+    {
+      "name_base": "Y:0x1A9C",
+      "offset_base": "Y:0x19C4",
+      "tunings": [
+        {
+          "selector": 0,
+          "name": "MODEL",
+          "semitones_treble_to_bass": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "selector": 1,
+          "name": "STANDARD",
+          "semitones_treble_to_bass": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "selector": 2,
+          "name": "DROP D",
+          "semitones_treble_to_bass": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            -2
+          ]
+        },
+        {
+          "selector": 3,
+          "name": "HALF DOWN",
+          "semitones_treble_to_bass": [
+            -1,
+            -1,
+            -1,
+            -1,
+            -1,
+            -1
+          ]
+        },
+        {
+          "selector": 4,
+          "name": "DROP Db",
+          "semitones_treble_to_bass": [
+            -1,
+            -1,
+            -1,
+            -1,
+            -1,
+            -3
+          ]
+        },
+        {
+          "selector": 5,
+          "name": "ONE DOWN",
+          "semitones_treble_to_bass": [
+            -2,
+            -2,
+            -2,
+            -2,
+            -2,
+            -2
+          ]
+        },
+        {
+          "selector": 6,
+          "name": "DADGAD",
+          "semitones_treble_to_bass": [
+            -2,
+            -2,
+            0,
+            0,
+            0,
+            -2
+          ]
+        },
+        {
+          "selector": 7,
+          "name": "OPEN D",
+          "semitones_treble_to_bass": [
+            -2,
+            -2,
+            -1,
+            0,
+            0,
+            -2
+          ]
+        },
+        {
+          "selector": 8,
+          "name": "BLUES",
+          "semitones_treble_to_bass": [
+            -2,
+            0,
+            0,
+            0,
+            -2,
+            -2
+          ]
+        },
+        {
+          "selector": 9,
+          "name": "RESO",
+          "semitones_treble_to_bass": [
+            -2,
+            0,
+            0,
+            0,
+            2,
+            3
+          ]
+        },
+        {
+          "selector": 10,
+          "name": "OPEN A",
+          "semitones_treble_to_bass": [
+            0,
+            -2,
+            -3,
+            -1,
+            0,
+            0
+          ]
+        },
+        {
+          "selector": 11,
+          "name": "BARITONE",
+          "semitones_treble_to_bass": [
+            -5,
+            -5,
+            -5,
+            -5,
+            -5,
+            -5
+          ]
+        }
+      ]
+    },
+    {
+      "name_base": "Y:0x1AC6",
+      "offset_base": "Y:0x1A0C",
+      "tunings": [
+        {
+          "selector": 0,
+          "name": "MODEL",
+          "semitones_treble_to_bass": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "selector": 1,
+          "name": "STANDARD",
+          "semitones_treble_to_bass": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "selector": 2,
+          "name": "DROP D",
+          "semitones_treble_to_bass": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            -2
+          ]
+        },
+        {
+          "selector": 3,
+          "name": "HALF DOWN",
+          "semitones_treble_to_bass": [
+            -1,
+            -1,
+            -1,
+            -1,
+            -1,
+            -1
+          ]
+        },
+        {
+          "selector": 4,
+          "name": "DROP Db",
+          "semitones_treble_to_bass": [
+            -1,
+            -1,
+            -1,
+            -1,
+            -1,
+            -3
+          ]
+        },
+        {
+          "selector": 5,
+          "name": "ONE DOWN",
+          "semitones_treble_to_bass": [
+            -2,
+            -2,
+            -2,
+            -2,
+            -2,
+            -2
+          ]
+        },
+        {
+          "selector": 6,
+          "name": "DROP C",
+          "semitones_treble_to_bass": [
+            -2,
+            -2,
+            -2,
+            -2,
+            -2,
+            -4
+          ]
+        },
+        {
+          "selector": 7,
+          "name": "m3 DOWN",
+          "semitones_treble_to_bass": [
+            -3,
+            -3,
+            -3,
+            -3,
+            -3,
+            -3
+          ]
+        },
+        {
+          "selector": 8,
+          "name": "DROP B",
+          "semitones_treble_to_bass": [
+            -3,
+            -3,
+            -3,
+            -3,
+            -3,
+            -5
+          ]
+        },
+        {
+          "selector": 9,
+          "name": "M3 DOWN",
+          "semitones_treble_to_bass": [
+            -4,
+            -4,
+            -4,
+            -4,
+            -4,
+            -4
+          ]
+        },
+        {
+          "selector": 10,
+          "name": "DROP Bb",
+          "semitones_treble_to_bass": [
+            -4,
+            -4,
+            -4,
+            -4,
+            -4,
+            -6
+          ]
+        },
+        {
+          "selector": 11,
+          "name": "BARITONE",
+          "semitones_treble_to_bass": [
+            -5,
+            -5,
+            -5,
+            -5,
+            -5,
+            -5
+          ]
+        }
+      ]
+    },
+    {
+      "name_base": "Y:0x1AF0",
+      "offset_base": "Y:0x1A54",
+      "tunings": [
+        {
+          "selector": 0,
+          "name": "MODEL",
+          "semitones_treble_to_bass": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "selector": 1,
+          "name": "STANDARD",
+          "semitones_treble_to_bass": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "selector": 2,
+          "name": "USER I",
+          "semitones_treble_to_bass": [
+            -2,
+            -2,
+            0,
+            0,
+            0,
+            -2
+          ]
+        },
+        {
+          "selector": 3,
+          "name": "USER II",
+          "semitones_treble_to_bass": [
+            0,
+            0,
+            4,
+            2,
+            2,
+            0
+          ]
+        },
+        {
+          "selector": 4,
+          "name": "USER III",
+          "semitones_treble_to_bass": [
+            -7,
+            -2,
+            -10,
+            -5,
+            -12,
+            -12
+          ]
+        },
+        {
+          "selector": 5,
+          "name": "USER IV",
+          "semitones_treble_to_bass": [
+            0,
+            5,
+            -3,
+            2,
+            -5,
+            -5
+          ]
+        },
+        {
+          "selector": 6,
+          "name": "ONE DOWN",
+          "semitones_treble_to_bass": [
+            -2,
+            -2,
+            -2,
+            -2,
+            -2,
+            -2
+          ]
+        },
+        {
+          "selector": 7,
+          "name": "TWO DOWN",
+          "semitones_treble_to_bass": [
+            -4,
+            -4,
+            -4,
+            -4,
+            -4,
+            -4
+          ]
+        },
+        {
+          "selector": 8,
+          "name": "DROP C",
+          "semitones_treble_to_bass": [
+            -2,
+            -2,
+            -2,
+            -2,
+            -2,
+            -4
+          ]
+        },
+        {
+          "selector": 9,
+          "name": "BARITONE",
+          "semitones_treble_to_bass": [
+            -5,
+            -5,
+            -5,
+            -5,
+            -5,
+            -5
+          ]
+        },
+        {
+          "selector": 10,
+          "name": "DROP A",
+          "semitones_treble_to_bass": [
+            -5,
+            -4,
+            -5,
+            -5,
+            -5,
+            -7
+          ]
+        },
+        {
+          "selector": 11,
+          "name": "OCTAVE",
+          "semitones_treble_to_bass": [
+            -12,
+            -12,
+            -12,
+            -12,
+            -12,
+            -12
+          ]
+        }
+      ]
+    }
+  ],
   "type_2_checksum_blocks_in_first_block": [
     {
       "offset_in_type_2": 6144,
