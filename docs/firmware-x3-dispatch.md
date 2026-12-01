@@ -33,7 +33,13 @@ The flash routine that writes external memory bank 2 does not read a
 FIFO and does not reach a parser for the iteration 3 bulk frame. Identity,
 edit-buffer read and send, store, and Dual Tone still have no ARM
 address. The block word-sum instructions did not turn up. Unicorn ran
-the four PLL-feed halfwords and did not run a checksum loop.
+the four PLL-feed halfwords and did not run a checksum loop. Iteration 5
+searches block `0x0d` and the local POD X3 driver files for an FX2 8051
+image, and follows the flash copies into SRAM. Block `0x0d` is an `L6TD`
+container. The 8051 image is not in these archives or those driver files.
+The SRAM handler bodies are not the destination of the copies whose
+arguments resolve. Identity, edit-buffer read and send, store, and Dual
+Tone still have no ARM address. No 8051 code was executed.
 
 ```sh
 python3 scripts/map_x3_container.py --bean /path/to/tngbean.x3f \
@@ -47,6 +53,8 @@ python3 scripts/map_x3_banks.py --bean /path/to/tngbean.x3f \
 python3 scripts/map_x3_crosswalk.py --check research/x3-model-crosswalk.json
 python3 scripts/map_x3_soc.py --bean /path/to/tngbean.x3f \
   --live /path/to/tnglive.x3f --check research/x3-soc.json
+python3 scripts/map_x3_fx2.py --bean /path/to/tngbean.x3f \
+  --live /path/to/tnglive.x3f --check research/x3-fx2.json
 ```
 
 The archive scripts pin the archive SHA-256 values and refuse a different
@@ -672,9 +680,9 @@ the preset banks, the `L6TH` block, and block `0x0d`. The live image
 contains the vector word `0xE59FF018` ten times, five in each copy, and
 the strings `ADSP`, `Blackfin`, `BF53`, `TMS320`, `DSP56`, `SHARC`,
 `56300`, `Cortex`, `ARM9`, and `ARM7` zero times in both file order and
-word-reversed order. **Static.** No second instruction set was identified.
-Calling block `0x0d` a DSP program is **unverified**. It is the remainder
-of the same word-sum container.
+word-reversed order. **Static.** No second instruction set was identified
+in that search. Block `0x0d` is the `L6TD` container in the next section.
+Calling any part of it a DSP program is **unverified**.
 
 ### PODxt 3.01
 
@@ -966,35 +974,139 @@ A failed magic test and a failed product test both jump to `0x51e0d3`
 (`jne` at `0x51dfe9` and `0x51dffc`). **Static.** What that block reads
 was not re-derived in this pass.
 
+## FX2 image and the SRAM bodies
+
+Iteration 5 looks for the CY7C68013A 8051 image, then for the bytes that
+the iteration 4 pointers name in SRAM.
+
+### Block `0x0d` is `L6TD`
+
+Both payloads are 760,240 bytes and begin with the file-order bytes
+`L6TD`. **Static.** `scripts/map_x3_fx2.py` checks that magic, the payload
+SHA-256, and a count of 466 bytes that differ between bean and live. The
+word-reversed payload contains the labels `VARIAX`, `TONE 1`, and
+`MIDI CH`. **Static.** The surrounding bytes mix those labels with
+small counts and offsets. **Inferred** that the payload is one directory
+of labels and tables. A full division of that directory is **unverified**.
+A `MOV DPTR,#0xE600`
+encoding (`90 E6 00`) occurs zero times in the raw payload, the
+word-reversed payload, and the half-swapped payload, in both images.
+Byte pairs for VID `0x0E41` with PID `0x414A`, `0x414B`, or `0x414C`, in
+either byte order, also occur zero times in those views. **Static.**
+Block `0x0d` is not the FX2 8051 image.
+
+The same two encodings occur zero times in the rest of either archive.
+**Static.**
+
+### Driver packages
+
+The local driver trees have no `.hex`, `.bix`, `.ihx`, or `.iic` file.
+The six `L6PODX3*.sys` files and six `l6podx3*.dll` files from
+drivers 4.2.7.7, the matching GearBox 3.72 Windows copies, and the
+GearBox 3.72 macOS `Line6Audio` binary contain zero `CY7C68013`,
+`EZ-USB`, and `CPUCS` text, and zero of the VID/PID byte pairs above.
+**Static** for that search. `l6podx3.inf` names the devices as the text
+`USB\VID_0E41&PID_414A`, `PID_414B`, and `PID_414C`. That is the
+installer's device id, not an 8051 image.
+
+One `90 E6 00` triple in `Line6Audio` is the low three bytes of the
+little-endian word `0x0000E690`, between `0x0000E694` and `0x0000E68C`.
+One triple in the macOS Line 6 Monkey binary is the low three bytes of
+`0x0B00E690` in a run of words whose third byte is `0x00`. **Static.**
+Neither is an 8051 instruction stream. The macOS GearBox 3.72 binary
+and both Line 6 Monkey binaries also contain the label `USB Firmware`
+beside `Flash Memory` and, in GearBox, beside `PODxt USB Firmware`.
+**Static.** Those strings are the update names. They are not a firmware
+image. That GearBox binary has zero `90 E6 00` triples and zero of the
+VID/PID byte pairs.
+
+What loads the 8051 image is **unverified**. The service manuals call
+USB Firmware a separate update from flash. This archive and these driver
+files do not hold that image.
+
+### Copies into SRAM
+
+`0x800526EC` is a byte copy: destination in r0, source in r1, length in
+r2. The same eight halfwords are at bean `0x8004FF94`. **Static.**
+
+The live init call at `0x80049C70` copies `0x3C` bytes from `0x80040014`
+to `0x40000004`. **Static.** That is the vector-window copy from
+iteration 4. It ends before `0x40009B08`.
+
+`0x80040088` walks a 12-byte table. Both images share the loop
+halfwords. Live loads the table at `0x80053C50` and the limit
+`0x80053C74`. Bean loads `0x800514F8` and `0x8005151C`. Each step loads
+`[record]`, `[record+4]`, and `[record+8]`. When the second and third
+words differ it calls the byte copy with r0 = word 1, r1 = word 2, and
+r2 = word 0. When they match it fills word 1 with zero for word 0
+bytes, through `0x80052708` (bean `0x8004FFB0`). **Static** for that
+instruction trace. The three live records are in
+`research/x3-fx2.json`. Read that way, the first byte count is
+`0x40001074` and the first bean count is `0x00000FA5`. **Inferred**
+register assignment. A count of `0x40001074` is not a fill of the 64 KB
+SRAM. The address `0x80040088` and the Thumb form `0x80040089` occur
+zero times as aligned words, and no Thumb `BL` in either high copy
+targets the routine. Whether anything calls it is **unverified**.
+
+The live call at `0x80051F62` copies 15 bytes from `0x8006F8B8` to
+`0x40007746` when the call at `0x80051F50` returns zero. The next call,
+`0x80051F70`, copies 4 bytes from `0x4000776C` to `0x40007758` on that
+same path. **Static.** Neither range contains `0x40009B08`,
+`0x40009B2C`, `0x40009B90`, `0x40009BD8`, `0x4000CC74`, or `0x4000A4AC`.
+
+Those six addresses are still only pointers. In the live image,
+`0x4000A4AC` occurs zero times and the Thumb form `0x4000A4AD` occurs
+twice, once in each ARM copy. `0x40009B90` and `0x40009BD8` occur four
+times: two trampolines in the high copy and the same pair in the other
+ARM copy. `0x40009B08`, `0x40009B2C`, and `0x4000CC74` occur twice, once
+in each ARM copy. **Static.** No Thumb instruction builds `0x40000000` with
+`movs rd, #0x40` and `lsls rd, rd, #24`. **Static.** The other `BL` sites
+of the byte copy leave at least one of r0, r1, and r2 in a register that
+this pass did not reduce to a flash literal. They are not a pinned copy
+of the handler bodies.
+
+The bytes at `0x40009B08`, `0x40009B2C`, `0x40009B90`, `0x40009BD8`,
+`0x4000CC74`, and `0x4000A4AC` are not in the image as the source of a
+copy this pass could tie to those addresses. What writes them is
+**unverified**.
+
+Identity, edit-buffer read and send, store, and Dual Tone still end at
+those pointers. No reply bytes or side effects were recovered. The host
+operations stay in the iteration 3 table and in the #509 catalog.
+
 ## Still open
 
 - ARM addresses, request bytes, reply bytes, and side effects for identity,
   edit-buffer read and send, stored read and store, setups, tuner, Dual
   Tone dispatch, Variax/VDI, and the live-only SysEx phrases. The driver
-  framing is recovered. Iteration 4 stops at the SRAM IRQ pointers
-  `0x40009B08`, `0x40009B2C`, `0x40009B90`, `0x40009BD8`, and
-  `0x4000CC74`, and at the bank 2 command writer. The bytes that would
+  framing is recovered. The search stops at the SRAM pointers
+  `0x40009B08`, `0x40009B2C`, `0x40009B90`, `0x40009BD8`, `0x4000CC74`,
+  and `0x4000A4AC`, and at the bank 2 command writer. The bytes that
   arrive first are still the iteration 3 MTF record. No flash routine
-  followed here parses them.
+  followed here parses them. The FX2 image that would handle that record
+  on the USB side was not in the files searched below.
 - The instruction address of the block word-sum. The sum itself matches
-  every block. The adder did not appear on the init or IRQ path, so
-  Unicorn was not run on it. The Unicorn run in this pass is the four
-  PLL-feed halfwords only.
-- The SRAM bytes copied to those handler addresses, to `0x4000A4AC`, and
-  to the bank writer's table at `0x4000052C`. The `0x3C` copy into
-  `0x40000004` is not that install.
+  every block. The adder did not appear on the init, IRQ, or copy path,
+  so Unicorn was not run on it. The Unicorn run on record is the four
+  PLL-feed halfwords from iteration 4. Iteration 5 executed nothing.
+- The SRAM bytes at those handler addresses and at the bank writer's
+  table `0x4000052C`. The `0x3C` vector copy, the 15-byte copy to
+  `0x40007746`, and the 4-byte copy to `0x40007758` do not supply them.
+  The walker at `0x80040088` has no Thumb caller in either high copy.
 - A register-level tie from external bank 2 to the CY7C68013A. The part
-  is named from the service manuals. The FX2 8051 image, the manual's
-  separate USB Firmware version, is not in this archive. The bean timer
-  install is also open: the live site is past the bean high copy.
-- The bulk endpoint address. Both drivers select a pipe and store its
-  handle. Neither driver puts the endpoint number in an immediate.
-  Bytes 1 and 3 of an MTF record have no store in the builders.
+  is named from the service manuals. The FX2 8051 image is not in either
+  archive, and it is not in the local `L6PODX3*.sys`, `l6podx3*.dll`, or
+  GearBox `Line6Audio` files searched above. The bean timer install is
+  also open: the live site is past the bean high copy.
+- The bulk endpoint address. The 8051 image that would name it was not
+  found. Both drivers select a pipe and store its handle. Neither driver
+  puts the endpoint number in an immediate. Bytes 1 and 3 of an MTF
+  record have no store in the builders.
 - The 64-bit Windows driver, from its `0x90000` compare down to the URB.
 - Folder names for bank ids `0x03`–`0x0b`. The pair counts match the
   Advanced Guide. The names are not linked.
 - Header words at `+0x08`, `+0x18`, and `+0x1c`.
 - The X3 Pro archive. Workbench HD infers product `0x000C0002` for
   `kDevName_TNGPro`. That image was not in the local set.
-- A processor for block `0x0d`, if it is anything other than the data tail
-  of this container.
+- Whether any region inside `L6TD` is executable. The container is not
+  8051 code. A DSP program inside it was not identified.

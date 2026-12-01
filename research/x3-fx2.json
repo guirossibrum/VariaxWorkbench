@@ -1,0 +1,100 @@
+{
+  "audit": "POD X3 FX2 image search and SRAM copies",
+  "issue": 502,
+  "block_0x0d": {
+    "magic": "L6TD",
+    "payload_bytes": 760240,
+    "bean_sha256": "a6fcd6b944892d18b1fd76dd836533d4af323f531fd602cced4197f8dde9c289",
+    "live_sha256": "885bc47dfda5bdd4bdf77a79f96788cc0c759cd1732a386653ad0a4fada5bbbc",
+    "differing_bytes": 466,
+    "cpucs_mov_dptr_all_views": 0,
+    "vid_pid_pairs_all_views": 0
+  },
+  "scatter_walker": {
+    "thumb_va": "0x80040088",
+    "flash_bl_sites": [],
+    "address_literals": {
+      "0x80040088": 0,
+      "0x80040089": 0
+    },
+    "live_table": "0x80053c50",
+    "live_limit": "0x80053c74",
+    "live_records": [
+      {
+        "at": "0x80053c50",
+        "word0": "0x40001074",
+        "word1": "0x40001074",
+        "word2": "0x00001031"
+      },
+      {
+        "at": "0x80053c5c",
+        "word0": "0x40000040",
+        "word1": "0x80053c74",
+        "word2": "0x00000000"
+      },
+      {
+        "at": "0x80053c68",
+        "word0": "0x00000000",
+        "word1": "0x40001284",
+        "word2": "0x40001a84"
+      }
+    ],
+    "bean_table": "0x800514f8",
+    "bean_limit": "0x8005151c",
+    "bean_records": [
+      {
+        "at": "0x800514f8",
+        "word0": "0x40000fe8",
+        "word1": "0x40000fe8",
+        "word2": "0x00000fa5"
+      },
+      {
+        "at": "0x80051504",
+        "word0": "0x40000040",
+        "word1": "0x8005151c",
+        "word2": "0x00000000"
+      },
+      {
+        "at": "0x80051510",
+        "word0": "0x00000000",
+        "word1": "0x400011ac",
+        "word2": "0x400019ac"
+      }
+    ]
+  },
+  "resolved_copies": [
+    {
+      "site": "0x80049c70",
+      "dest": "0x40000004",
+      "source": "0x80040014",
+      "length": 60
+    },
+    {
+      "site": "0x80051f62",
+      "dest": "0x40007746",
+      "source": "0x8006f8b8",
+      "length": 15,
+      "skipped_when_prior_call_returns_nonzero": true
+    },
+    {
+      "site": "0x80051f70",
+      "dest": "0x40007758",
+      "source": "0x4000776c",
+      "length": 4,
+      "skipped_when_prior_call_returns_nonzero": true
+    }
+  ],
+  "live_aligned_handler_words": {
+    "0x40009b08": 2,
+    "0x40009b2c": 2,
+    "0x40009b90": 4,
+    "0x40009bd8": 4,
+    "0x4000cc74": 2,
+    "0x4000a4ac": 0,
+    "0x4000a4ad": 2,
+    "0x40000498": 2,
+    "0x4000052c": 4,
+    "0x4000062c": 4
+  },
+  "thumb_sram_base_constructions": 0
+}
