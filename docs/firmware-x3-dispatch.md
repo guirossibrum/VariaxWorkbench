@@ -16,11 +16,14 @@ not recover.
 Iteration 1 rebuilt the container, the ARM copies, the model-name records,
 and a pinned set of UI phrases. Iteration 2 adds the image-block word-sum,
 the 0x800-byte tone records, the model crosswalk, and the GearBox 3.72
-property buffers. It still does not have an ARM address for identity,
-edit-buffer read or send, stored-preset read or store, setups, tuner,
-Dual Tone, Variax/VDI, or the live-only SysEx phrases. The word-sum was
-recomputed over every block. The firmware instructions that add those words
-were not isolated, and they were not executed.
+property buffers. Iteration 3 follows property class `0x90000` through the
+macOS Line6Audio kext and the 32-bit Windows `L6PODX3LV.sys` to the bulk
+transfer, and reads the GearBox `*.x3m` save. It still does not have an ARM
+address for identity, edit-buffer read or send, stored-preset read or store,
+setups, tuner, Dual Tone, Variax/VDI, or the live-only SysEx phrases. The
+word-sum was recomputed over every block. A search of the live high copy
+did not isolate the instructions that add those words, so those bytes were
+not executed.
 
 ```sh
 python3 scripts/map_x3_container.py --bean /path/to/tngbean.x3f \
@@ -155,6 +158,30 @@ ARM-to-Thumb interwork into `0x800400D5`. The following halfwords, with the
 high halfword of each big-endian word taken first, disassemble as Thumb
 (`LDR` into `R4`–`R7`, then `BX R4`) in `bean-thumb-entry.s`. **Static**
 for that prefix. The linear sweep then enters a literal pool.
+
+The live high-copy pool was read again from the uncompressed image. The
+words at vector+`0x20` through vector+`0x34` are the addresses the `LDR PC`
+slots load. Reset's literal is `0x80040048`. Undef's literal is
+`0x80040074`, and the word at that address is `0xEAFFFFFE` (`B .`). The
+SWI literal is `0x80040078` and the prefetch-abort literal is `0x8004007C`.
+The words at those two addresses are `0x40007EA0` and `0x40007CA0`, the
+stack constants the reset body loads. They are not branch targets. The
+data-abort literal is `0x80040080`, and that word is `0x800400DC`, the
+`BX` target already in the reset table. The instruction stored at
+`0x800400DC` is the first instruction of that target, not a second handler.
+**Static.**
+
+The IRQ slot is `0xE51FFFF0` (`LDR PC, [PC, #-0xFF0]`). At vector+`0x18`
+the executed PC is vector+`0x20`, so the load address on the high base is
+`0x8003F030`. The byte strings `80 03 f0 30` and `ff ff f0 30` occur zero
+times in the live image. `e5 1f ff f0` occurs twice, once in each ARM copy.
+**Static.** The IRQ handler pointer is not an in-image literal.
+**Unverified** whether the running CPU writes that slot outside this image.
+
+The FIQ literal is `0x80040084`. The word there is `0x47702001`. The vector
+enters in ARM state. The halfwords `0x4770` and `0x2001` are a Thumb
+`BX LR` and `MOVS R0, #1` only after a state switch. This pass does not
+treat that word as a handler.
 
 The DSP56300 disassembler was not used. The vector encoding is ARM. A
 second instruction set in the bytes after the two ARM copies was not
@@ -307,9 +334,9 @@ PODxt 3.01 equivalents are the editor bytes in
 [firmware-podxt-dispatch.md](firmware-podxt-dispatch.md). Treating those
 bytes as the SHARC table index is contradicted by owner hardware runs on
 that other image. They are not X3 wire bytes. **Static** as a citation of
-that note. The X3 host buffer is the `0x400a` property block, and its
-on-wire USB framing after the vtable call was not recovered. **Unverified**
-framing.
+that note. The X3 host buffer is the `0x400a` property block. The driver
+framing around that block is in the direct-USB section below. The firmware
+address that consumes it is still **unverified**.
 
 ## Model names and banks
 
@@ -411,10 +438,19 @@ Preset payloads of those banks are byte-identical between bean and live.
 **Static.** The `0x0c` payload matches too. The `0x0d` tail does not
 (bean checksum `0x80B630FA`, live `0x84066191`).
 
-The adding routine's instruction address was not isolated. `qemu-armeb`
-11.1.2 is installed. Unicorn is not installed in this Python, and this
-pass did not pip-install it. The firmware bytes were not executed.
-**Unverified** which instructions compute the sum.
+The adding routine's instruction address was not isolated. Iteration 3
+decoded every backward branch in the live high copy whose straight-line
+body contains a 32-bit load and an add. The decoder accepts a synthetic
+Thumb loop (`ldr`, `adds #4`, `adds` of that register, `subs #1`, `bne`)
+and rejects the same loop when a later `adds` clobbers the length flags.
+The live high copy produced no accepted loop. It also contains no ARM
+`LDR Rd, [Rn], #4` and no Thumb-2 post-indexed `LDR.W Rd, [Rn], #4`.
+The short Thumb windows that do add a loaded register are address
+arithmetic. **Static** as a search of this image. `/usr/bin/qemu-armeb-static`
+reports version 11.1.2, and Unicorn 2.1.4 in `.tools/python` can
+construct an ARM big-endian machine. Neither ran a loop, because the
+firmware instructions were not found. **Unverified** which instructions
+compute the sum.
 
 ### Model crosswalk
 
@@ -511,8 +547,8 @@ argument, length `0x14`. **Static.** Little-endian bytes:
 
 The low 16 bits of `0x400a0004` are the length count for 20 bytes, not an
 opcode. `FUN_004a8f00` forwards `(0x90000, 1, pointer, length)` to a
-vtable and does not add `F0` in the decompiled body. The USB bytes after
-that call were not recovered.
+vtable and does not add `F0` in the decompiled body. The driver then wraps
+that buffer as described in the next section.
 
 None of those host constants was found as an ARM handler, as the search
 in the handler section records. The live-only phrases `SYSEX TONE SEND`,
@@ -520,15 +556,244 @@ in the handler section records. The live-only phrases `SYSEX TONE SEND`,
 remain the firmware-side evidence of a live SysEx tone path. The path's
 request and reply bytes are **unverified**.
 
+## Direct USB framing
+
+GearBox reaches the X3 through driver property class `0x90000`. The
+macOS kext and the 32-bit Windows driver wrap that property buffer and
+submit the wrapper as bulk OUT, 64 bytes at a time. The endpoint address
+is not an immediate in either driver. This is the framing a direct-USB
+client has to send. It was read from the local driver binaries with
+LLVM 23.1.3. No device was opened.
+
+`F0 00 01 0C`, `04 00 0A 40`, and `02 02 0A 40` occur zero times in the
+live firmware image. An aligned `00 00 0A 40` or `40 0A 00 00` occurs
+zero times in the live high copy. **Static.**
+
+One Thumb sequence in the live high copy does load a byte at offset 2
+and branch on the values the driver stores there. At `0x80072f2a` the
+halfwords are `LDRB R0, [R0, #2]`, `CMP R0, #1`, `BEQ 0x80072f68`,
+`CMP R0, #4`, `BEQ 0x80072f68`. Each compare is followed by its branch.
+**Static** encodings. The instructions at `0x80072f68` were not traced
+to a request, a reply, or a side effect. Two nearby `LDRB` halfwords
+are followed by compares with 1 and 4 only after another load has
+replaced that register, or the compare with 4 has no branch. Those are
+not this test. **Unverified** whether `0x80072f2a` is the receive path.
+
+### Record layout
+
+Both builders store the same header around the property buffer.
+
+A buffer of `0xFC` bytes or fewer becomes one record. Byte 0 is the
+length. Byte 2 is `0x01`. The property bytes are copied to offset 4.
+**Static** in macOS `BuildL6MTFFromSPSI` at `0x361f8` (`cmpl $0xfc` at
+`0x36204`, `movb %al, (%esi)` at `0x36211`, `movb $1, 2(%esi)` at
+`0x36213`, `leal 4(%esi)` at `0x36225`) and in Windows `FUN_00076926`
+at `0x76926` (`movb $1, 2(%ecx)` at `0x7693a`, `movb %al, (%ecx)` at
+`0x76946`). The instructions in those two short paths do not store
+byte 1 or byte 3. **Static.** What the device requires in those two
+bytes is **unverified**.
+
+A longer buffer starts with byte 0 = `0xFC`, byte 2 = `0x01`, and `0xFC`
+property bytes at offset 4. Further records sit `0x100` bytes apart.
+Their byte 2 is `0x04`, and their payload starts at offset 4 of that
+record. **Static** in the macOS builder (`movb $4, 0x102(%esi)` at
+`0x362af`, `leal 0x104(%esi)` at `0x362c1`, `leal 0x100(%esi)` at
+`0x36279`) and in the Windows builder (`addl $0x100, %esi` at `0x76982`,
+`movb $4, 2(%esi)` at `0x769ae`). A stored tone is `0x80c` bytes, so its
+property buffer takes this long form. **Static** size from iteration 2,
+applied to the `0xFC` test.
+
+The property buffer itself is the `0x400a` block from the previous
+section. On Windows the class `0x90000` branch pushes `(%esi)`, the
+dispatcher buffer pointer, into this framer. **Static** at `0x24d01`.
+Calling that pointer the GearBox `0x400a` bytes is **inferred**: class
+`0x90000` is the branch that reaches the framer, and iteration 2 is
+where GearBox fills that class.
+
+### macOS Line6Audio
+
+The i386 slice of `Line6Audio` from the GearBox 3.72 package is an
+`MH_OBJECT`. `llvm-objdump -d` prints no instructions because `__text`
+is typed data; `llvm-objdump -D` does. File offset of a symbol is the
+virtual address plus `0x320`. **Static** for the `cmpl $0xfc` bytes.
+
+`OnSendMessage` compares the class with `0x90000` at `0x3ed94` and
+branches to `0x3efae`. That block ends in `calll *0xc183c`. The dword
+at `0xc183c` is `0x479d8`, `L6DrvMsgHandler::RecieveL6SPSIMessage`.
+**Static.** A null feature handler returns `0x80007000`. Otherwise the
+function tails through vtable slot `0x7c` (`jmpl *%ecx` after
+`movl 0x7c(%eax), %ecx` at `0x479eb`).
+
+`L6FeatureHandlerPODX3Mac`'s vtable is the symbol
+`__ZTV24L6FeatureHandlerPODX3Mac` at `0xc0580`. The constructor stores
+that address, so slot `0x7c` is the dword at `0xc05fc`, which is
+`0x36e26`. **Static.** That function is
+`L6FeatureHandlerMTFSPSIGPI::SendL6SPSIMessage`, and its body jumps to
+`BuildOutputFromL6SPSIAndSend` at `0x36da6`. That function calls
+`BuildL6MTFFromSPSI` at `0x361f8` and then `calll *0xcc(%eax)`. Slot
+`0xcc` of the same vtable is `0x37436`,
+`L6FeatureHandlerPODX3Mac::SendDataToHardware`. **Static.**
+
+`SendDataToHardware` loads the `bulkpipecomm` pointer at `this+0x21a8`.
+A null pointer returns `0x80007000`. Otherwise it calls vtable slot
+`0x4b8`. The `bulkpipecomm` vtable symbol is at `0xbff40`, and the
+dword at `0xc03f8` is `0x3492c`, `bulkpipecomm::DoWrite`. **Static.**
+The return value is compared with 1. A return of 1 becomes 0. Any other
+return becomes `0x80007000` (`cmpl $1` at `0x37469`, then `sbbl`,
+`notl`, and `andl $0x80007000`). **Static.**
+
+`DoWrite` sends full chunks of `0x40` bytes (`movl $0x40, -0x38(%ebp)`
+at `0x34adb`). The remainder is `length & 0x3f` (`andl $0x3f` at
+`0x3494b`). **Static.**
+
+`bulkpipecomm::Setup` at `0x34e32` asks `FindNextPipe` twice after
+`SetAltSetting`. The first request bytes are type `2`, direction `1`
+(`movb $2, -0xe(%ebp)` at `0x34ef8`, `movb $1, -0xd(%ebp)` at
+`0x34efc`). The second are type `2`, direction `0` (`movb $2` at
+`0x34f2b`, `movb $0` at `0x34f2f`). **Static.** In the IOUSB constants,
+type 2 is bulk, direction 1 is IN, and direction 0 is OUT. That reading
+of the immediates is **inferred** from those constants. The endpoint
+number is not in `Setup`. The OUT pipe is the one `DoWrite` uses.
+**Inferred** from the second request being direction 0 and from
+`DoWrite` being the slot `SendDataToHardware` calls.
+
+### Windows L6PODX3LV.sys
+
+The 32-bit image is
+`analysis/extracted/drivers/Line 6/Windows/pod-drivers-windows/Tools/Driver Archive/POD X3/L6PODX3LV.sys`.
+`llvm-objdump -d --start-address` uses the same addresses as the Ghidra
+tree `l6podx3lv-sys-pe-7a08e3476565`. **Static** for the instructions
+below.
+
+The dispatcher compares the class with `0x90000` at `0x24ca9` and
+branches to `0x24cf6`. That block pushes the caller's length, pushes
+`(%esi)`, loads the object at `edi+0x324`, and calls vtable slot `0x80`
+(`calll *0x80(%eax)` at `0x24d07`). **Static.**
+
+The vtable stored for that proxy is `0x837a8`. Its slot `0x80` is
+`0x75636`. If `this+4` is 0, that function returns `0x80007000`.
+Otherwise it jumps through slot `0x80` of the object at `this+4`.
+**Static.** Two feature vtables, `0x82fb0` and `0x830c8`, store
+`0x76cf8` at slot `0x80`. `0x76cf8` jumps to `0x76a1e`. That function
+calls `0x76926` (the fragment builder) and then vtable slot `0xd0`.
+**Static.** Slot `0xd0` of `0x82fb0` is `0x6b5f2`, which pushes the
+pointer at `this+0x24ec` and calls `0x6f94e`. Slot `0xd0` of `0x830c8`
+is `0x6bd00`, which pushes the pointer at `this+0x21c4` and calls the
+same function. **Static.** Which of those two objects is installed for
+POD X3 Live, and which code stores the pipe pointer, was not traced
+again in this pass. **Unverified.**
+
+`0x6f94e` shifts the length right by 6 (`shrl $6` at `0x6f9c9`) and
+uses `0x40` for each full chunk (`movl $0x40` at `0x6f9dc`). The last
+piece is `length & 0x3f` (`andl $0x3f` at `0x6f9e8`). A zero remainder
+is skipped. **Static.** Each piece is handed to `0x7935c`, which writes
+a transfer descriptor: the word at offset 0 is `0x48`, the word at
+offset 2 is `9` (`movw` at `0x79393` and `0x7938c`). **Static.** Function
+code 9 is `URB_FUNCTION_BULK_OR_INTERRUPT_TRANSFER` in the Windows
+driver kit. That name for the immediate is **inferred**. The dword at
+offset `0x14` is left 0 when the direction byte at the caller's
+`[ebp+0x10]` is 0, which it is on the `0x6f94e` call (`pushl $0` at
+`0x6fa5d`, and the builder's `je` at `0x7937d` skips the flag update).
+**Static.** The pipe handle stored at offset `0x10` is loaded from the
+object (`movl 0x8(%edx), %edx` at `0x79399`). It is not an endpoint
+constant. **Static.**
+
+The 64-bit driver `L6PODX3LV64.sys` was not followed from its
+`0x90000` compare to this descriptor. **Unverified** for that binary.
+
+## `*.x3m` tone files
+
+GearBox 3.72 names this file `POD X3 Memory Files (*.x3m)`. The string
+is at file `0x214748` in `GearBox.exe`. **Static.** Save is
+`FUN_0051e340` at `0x51e340`. Open is `FUN_0051dda0` at `0x51dda0`.
+No sample `*.x3m` is in the local tree. The layout below is the save
+and open code, not a file that was round-tripped.
+
+Save writes one 16-byte header and then one `0x1000`-byte record per
+index while the index is below `0x80`. **Static** (`push $0x10` at
+`0x51e7fb`, `push $0x1000` at `0x51e85f`, `cmpl $0x80` at `0x51e876`).
+A finished loop is `0x10 + 0x80 * 0x1000 = 0x80010` bytes. **Static**
+arithmetic. The listed write loop stores the header and the records.
+It does not store a checksum word. **Static** for that listing.
+
+The header is four host dwords, each byte-swapped, then written.
+**Static** (the swap is the `shrl $0x10` / `shll $0x10` sequence at
+`0x51e786` through `0x51e7db`).
+
+| Dword | Host value | Usual on-disk bytes |
+| --- | --- | --- |
+| 0 | `0x58334d4d` (`movl` at `0x51e72d`) | `58 33 4D 4D` (`X3MM`) |
+| 1 | product id, or `0x000c0000` when the device pointer is 0 (`movl $0xc0000` at `0x51e749`) | `00 0C 00 00`, `00 0C 00 01`, or `00 0C 00 02` |
+| 2 | 0, or the 4 bytes from property class `0x10007` (`push $0x10007` at `0x51e766`) | those bytes, swapped, or zeros |
+| 3 | 0 | `00 00 00 00` |
+
+Open reads 16 bytes, swaps the four dwords, and requires the first to
+be `0x58334d4d` (`cmpl` at `0x51dfdc`). It then requires bits 16–22 of
+the product dword, masked with `0x7f`, to equal `0x0c` (`shrl`/`andb
+$0x7f`/`cmpb $0xc` at `0x51dff3`). **Static.** `0x000c0000`,
+`0x000c0001`, and `0x000c0002` pass. What the ignored bit is for is
+**unverified**.
+
+Each `0x1000` record is two `0x800` copies (`movl $0x200, %ecx` and
+`rep movsl` at `0x51e82c` and `0x51e84b`). **Static.** The getter
+`FUN_0051b140` returns host slot+4 for tone index 0 and host slot+`0x804`
+for tone index 1 (`shll $0xb` and `leal 4(%edx,%ecx)` at `0x51b15f`).
+It returns null when the slot index is at least `0x80`, the tone index
+is at least 2, or the slot's first byte is 0. **Static.** The 4-byte
+prefix is not in the file. The save loop does not test the getter for
+null before the copy. **Static** in the save listing. Tone index 0 then
+tone index 1 is the same order iteration 2 inferred as Tone 1 then
+Tone 2. The file has no Tone 1 string. **Inferred** name.
+
+The halves are the same size as a firmware tone record, and the name is
+the first 16 bytes of each half. **Static** size and position. Save
+does not byte-swap the tone. **Static.** A host buffer that still holds
+a firmware record keeps that record's name encoding. Whether the host
+buffer still holds those bytes at save time is **unverified**.
+
+Open reads `0x1000` bytes (`movl $0x1000` at `0x51e004`) and looks at
+the dword at offset `0x548` of that buffer. It compares the raw dword
+with `0x30004` (`cmpl` at `0x51e04a`) and compares it again after the
+same byte-swap (`cmpl` at `0x51e075`). **Static.** Every preset tone in
+both firmware images has the bytes `00 03 00 04` at offset `0x548`:
+1,012 tones in banks `0x02`–`0x0b` and `0x0e`, and zero mismatches.
+**Static** count from `scripts/map_x3_banks.py` over the pinned
+archives. A firmware-order half therefore takes the swapped branch.
+**Static** composition of those bytes and the compare.
+
+The swap is `FUN_0051d7b0`, called twice at `0x51e084` and `0x51e091`.
+Ghidra 12.2's pseudocode, which is not
+original source, byte-swaps the dwords at `0x20`, `0x38`, `0x3c`,
+`0x58`, `0x5c`, `0x60`, and `0x64`, calls `FUN_0051c940` on `0x40` and
+`0x48`, then swaps `0x1d` dwords from `0x68`. It then calls
+`FUN_0051c9a0` on 13 bases: `0xe4`, `0x170`, `0x1fc`, `0x288`, `0x314`,
+`0x3a0`, `0x42c`, `0x4b8`, `0x544`, `0x5d0`, `0x65c`, `0x6e8`, and
+`0x774`. `FUN_0051c9a0` swaps the dwords at `+0` and `+4`, skips `+8`,
+and swaps the dwords from `+0xc` through `+0x88`. **Static** in that
+pseudocode. The marker at `0x548` is the second dword of the group at
+`0x544`, so the fixer changes a firmware-order `00 03 00 04` into
+`04 00 03 00` in the host buffer. **Inferred** from the group base and
+the swap. Save writes the host buffer with no swap. A later save of a
+file that was loaded through this path would store the swapped dwords.
+That round trip was not executed. No `*.x3m` exists here to test it.
+
+A failed magic test and a failed product test both jump to `0x51e0d3`
+(`jne` at `0x51dfe9` and `0x51dffc`). **Static.** What that block reads
+was not re-derived in this pass.
+
 ## Still open
 
 - ARM addresses, request bytes, reply bytes, and side effects for identity,
   edit-buffer read and send, stored read and store, setups, tuner, Dual
-  Tone dispatch, Variax/VDI, and the live-only SysEx phrases.
+  Tone dispatch, Variax/VDI, and the live-only SysEx phrases. The driver
+  framing is recovered. The firmware receive path is not.
 - The instruction address of the block word-sum, and an emulator run of
-  those firmware bytes. The sum itself matches every block.
-- USB framing after GearBox's `0x90000` vtable call, and the `*.x3m` file
-  layout beyond the two `0x800` tone blobs.
+  those firmware bytes. The sum itself matches every block. The live high
+  copy has no straight-line word-sum loop of the shape searched above.
+- The bulk endpoint address. Both drivers select a pipe and store its
+  handle. Neither driver puts the endpoint number in an immediate.
+  Bytes 1 and 3 of an MTF record have no store in the builders.
+- The 64-bit Windows driver, from its `0x90000` compare down to the URB.
 - Folder names for bank ids `0x03`–`0x0b`. The pair counts match the
   Advanced Guide. The names are not linked.
 - Header words at `+0x08`, `+0x18`, and `+0x1c`.
