@@ -1,0 +1,389 @@
+{
+  "audit": "POD X3 / POD X3 Live firmware container",
+  "issue": 502,
+  "processor_family": "ARM big-endian instructions (BE32), with a Thumb interwork pair",
+  "dsp56300_disassembler_used": false,
+  "images": [
+    {
+      "archive_bytes": 617164,
+      "archive_sha256": "9b7dcb2c2561a36125a226d5c934ccbfe49c746dd982e0f38cc677427ac1d6c6",
+      "chunks": [
+        {
+          "tag": "HEAD",
+          "offset": 12,
+          "bytes": 52
+        },
+        {
+          "tag": "dinf",
+          "offset": 72,
+          "bytes": 16
+        },
+        {
+          "tag": "data",
+          "offset": 96,
+          "bytes": 617059
+        }
+      ],
+      "format_version": "0x00010000",
+      "version_word": "0x02000000",
+      "product_id": "0x000c0000",
+      "compression_code": 1,
+      "head_image_length": 3245404,
+      "head_md5": "98d4144a8769e307d3fe718e1942377e",
+      "head_md5_matches_image": true,
+      "head_reserved_all_zero": true,
+      "data_bytes": 617059,
+      "image_bytes": 3245404,
+      "image_sha256": "46034d3517ed29388fb94dd09a2ab5be11fee8af7830e6196f0efa628090a8a5",
+      "regions": [
+        {
+          "type_raw": 0,
+          "version_word": "0x02000000",
+          "offset_in_image": 0,
+          "bytes": 3245404,
+          "sha256": "46034d3517ed29388fb94dd09a2ab5be11fee8af7830e6196f0efa628090a8a5"
+        }
+      ],
+      "label": "POD X3",
+      "l6ia": {
+        "magic": "L6IA",
+        "be_words_0x04_through_0x48": [
+          "0x00000002",
+          "0x00000001",
+          "0x00000001",
+          "0x00000040",
+          "0x0000000f",
+          "0x00000000",
+          "0x02000000",
+          "0x00000002",
+          "0x00000004",
+          "0x0000c90f",
+          "0xefa2b276",
+          "0x43815a99",
+          "0x657a6973",
+          "0x00000000",
+          "0xffffffff",
+          "0x30323030",
+          "0x0000c90b",
+          "0x5fb7dc9e"
+        ],
+        "ascii_version": "0200",
+        "word_0x28": "0x0000c90f",
+        "word_0x44": "0x0000c90b",
+        "word_0x28_minus_word_0x44": 4,
+        "word_0x48": "0x5fb7dc9e",
+        "word_0x48_matches_tried_functions_of_slice_0x4c": false,
+        "tried_functions_of_slice_0x4c_for_word_0x44_bytes": {
+          "sum_of_bytes_mod_2_32": "0x0044465f",
+          "zlib_crc32": "0xebe193cf",
+          "md5_first_be_u32": "0xe494b7f9",
+          "sum_of_le_u32_mod_2_32": "0xa301d249",
+          "sum_of_be_u32_mod_2_32": "0xc21ec524"
+        },
+        "unidentified_12_bytes_at_0x2c": "efa2b27643815a99657a6973"
+      },
+      "arm_copies": [
+        {
+          "vector_file_offset": "0x4c",
+          "reset_literal": "0x80040048",
+          "load_base_consistent_with_literal": "0x80040000",
+          "literals_at_vector_plus_0x20": [
+            "0x80040048",
+            "0x80040074",
+            "0x80040078",
+            "0x8004007c",
+            "0x80040080",
+            "0x80040084"
+          ],
+          "stack_literals": [
+            "0x40007ce0",
+            "0x40007ae0"
+          ],
+          "ldr_sp_at_vector_plus_0x48": "0xe59fd028",
+          "bx_r0_at_vector_plus_0x60": "0xe12fff10"
+        },
+        {
+          "vector_file_offset": "0x324ac",
+          "reset_literal": "0x80004048",
+          "load_base_consistent_with_literal": "0x80004000",
+          "literals_at_vector_plus_0x20": [
+            "0x80004048",
+            "0x80004074",
+            "0x80004078",
+            "0x8000407c",
+            "0x80004080",
+            "0x80004084"
+          ],
+          "stack_literals": [
+            "0x40007ce0",
+            "0x40007ae0"
+          ],
+          "ldr_sp_at_vector_plus_0x48": "0xe59fd028",
+          "bx_r0_at_vector_plus_0x60": "0xe12fff10"
+        }
+      ],
+      "arm_copy_start": "0x40",
+      "arm_period": 205920,
+      "bytes_after_both_copies": 2833500,
+      "relocation": {
+        "copy_bytes": 205920,
+        "words_differing_by_load_delta": 262,
+        "load_delta": "0x0003c000",
+        "other_differing_words": [
+          {
+            "offset_in_copy": "0x8",
+            "high_copy_word": "0x5fb7dc9e",
+            "low_copy_word": "0x5be25c9e"
+          },
+          {
+            "offset_in_copy": "0x31fc4",
+            "high_copy_word": "0x2c00e003",
+            "low_copy_word": "0x2c01e003"
+          },
+          {
+            "offset_in_copy": "0x32438",
+            "high_copy_word": "0x00000001",
+            "low_copy_word": "0x0000000e"
+          },
+          {
+            "offset_in_copy": "0x32440",
+            "high_copy_word": "0x00000003",
+            "low_copy_word": "0x00000006"
+          },
+          {
+            "offset_in_copy": "0x32448",
+            "high_copy_word": "0x0000c90f",
+            "low_copy_word": "0x00020000"
+          },
+          {
+            "offset_in_copy": "0x3244c",
+            "high_copy_word": "0xe7f7b276",
+            "low_copy_word": "0x7d9a289c"
+          },
+          {
+            "offset_in_copy": "0x32450",
+            "high_copy_word": "0x9a581a99",
+            "low_copy_word": "0x40520048"
+          },
+          {
+            "offset_in_copy": "0x32454",
+            "high_copy_word": "0x7720226e",
+            "low_copy_word": "0x2e32223d"
+          },
+          {
+            "offset_in_copy": "0x3245c",
+            "high_copy_word": "0xffffffff",
+            "low_copy_word": "0x78656c50"
+          }
+        ]
+      },
+      "reset_window_sha256": "8f3c18db73b39855f85a2111fe00caec553ed924514056e36c8ddc085c9bf4d2",
+      "thumb_interwork_pair_offset_from_vector": "0xcc",
+      "thumb_cmp_r0_imm_0xf0_byte_pairs_in_one_copy": 25,
+      "manufacturer_sysex_prefix_f0_00_01_0c_count": 0
+    },
+    {
+      "archive_bytes": 634006,
+      "archive_sha256": "b884ec51b17adb9fa9eaa17cf54dc586daff788f7a8a6ecfa171607e0f12a2d4",
+      "chunks": [
+        {
+          "tag": "HEAD",
+          "offset": 12,
+          "bytes": 52
+        },
+        {
+          "tag": "dinf",
+          "offset": 72,
+          "bytes": 16
+        },
+        {
+          "tag": "data",
+          "offset": 96,
+          "bytes": 633901
+        }
+      ],
+      "format_version": "0x00010000",
+      "version_word": "0x02010000",
+      "product_id": "0x000c0001",
+      "compression_code": 1,
+      "head_image_length": 3269036,
+      "head_md5": "6a94beccfcd40ad5a0d2108d9c66ee36",
+      "head_md5_matches_image": true,
+      "head_reserved_all_zero": true,
+      "data_bytes": 633901,
+      "image_bytes": 3269036,
+      "image_sha256": "a301c747042116d9d44537639d0e5be73e3486b3de54ada3ce5c952707b86712",
+      "regions": [
+        {
+          "type_raw": 0,
+          "version_word": "0x02010000",
+          "offset_in_image": 0,
+          "bytes": 3269036,
+          "sha256": "a301c747042116d9d44537639d0e5be73e3486b3de54ada3ce5c952707b86712"
+        }
+      ],
+      "label": "POD X3 Live",
+      "l6ia": {
+        "magic": "L6IA",
+        "be_words_0x04_through_0x48": [
+          "0x00000002",
+          "0x00000001",
+          "0x00000001",
+          "0x00000040",
+          "0x0000000f",
+          "0x00000000",
+          "0x02010000",
+          "0x00000002",
+          "0x00000004",
+          "0x0000d499",
+          "0x6802b4eb",
+          "0x18a4c3b3",
+          "0x32223d6e",
+          "0x00000000",
+          "0xffffffff",
+          "0x30323031",
+          "0x0000d495",
+          "0x9be7d813"
+        ],
+        "ascii_version": "0201",
+        "word_0x28": "0x0000d499",
+        "word_0x44": "0x0000d495",
+        "word_0x28_minus_word_0x44": 4,
+        "word_0x48": "0x9be7d813",
+        "word_0x48_matches_tried_functions_of_slice_0x4c": false,
+        "tried_functions_of_slice_0x4c_for_word_0x44_bytes": {
+          "sum_of_bytes_mod_2_32": "0x0047ccc7",
+          "zlib_crc32": "0x56cabcb9",
+          "md5_first_be_u32": "0x24814e5f",
+          "sum_of_le_u32_mod_2_32": "0x00fe522c",
+          "sum_of_be_u32_mod_2_32": "0x4fa7ec79"
+        },
+        "unidentified_12_bytes_at_0x2c": "6802b4eb18a4c3b332223d6e"
+      },
+      "arm_copies": [
+        {
+          "vector_file_offset": "0x4c",
+          "reset_literal": "0x80040048",
+          "load_base_consistent_with_literal": "0x80040000",
+          "literals_at_vector_plus_0x20": [
+            "0x80040048",
+            "0x80040074",
+            "0x80040078",
+            "0x8004007c",
+            "0x80040080",
+            "0x80040084"
+          ],
+          "stack_literals": [
+            "0x40007ea0",
+            "0x40007ca0"
+          ],
+          "ldr_sp_at_vector_plus_0x48": "0xe59fd028",
+          "bx_r0_at_vector_plus_0x60": "0xe12fff10"
+        },
+        {
+          "vector_file_offset": "0x352d4",
+          "reset_literal": "0x80004048",
+          "load_base_consistent_with_literal": "0x80004000",
+          "literals_at_vector_plus_0x20": [
+            "0x80004048",
+            "0x80004074",
+            "0x80004078",
+            "0x8000407c",
+            "0x80004080",
+            "0x80004084"
+          ],
+          "stack_literals": [
+            "0x40007ea0",
+            "0x40007ca0"
+          ],
+          "ldr_sp_at_vector_plus_0x48": "0xe59fd028",
+          "bx_r0_at_vector_plus_0x60": "0xe12fff10"
+        }
+      ],
+      "arm_copy_start": "0x40",
+      "arm_period": 217736,
+      "bytes_after_both_copies": 2833500,
+      "relocation": {
+        "copy_bytes": 217736,
+        "words_differing_by_load_delta": 283,
+        "load_delta": "0x0003c000",
+        "other_differing_words": [
+          {
+            "offset_in_copy": "0x8",
+            "high_copy_word": "0x9be7d813",
+            "low_copy_word": "0x97c39813"
+          },
+          {
+            "offset_in_copy": "0x34dec",
+            "high_copy_word": "0x2c00e003",
+            "low_copy_word": "0x2c01e003"
+          },
+          {
+            "offset_in_copy": "0x35260",
+            "high_copy_word": "0x00000001",
+            "low_copy_word": "0x0000000e"
+          },
+          {
+            "offset_in_copy": "0x35268",
+            "high_copy_word": "0x00000003",
+            "low_copy_word": "0x00000006"
+          },
+          {
+            "offset_in_copy": "0x35270",
+            "high_copy_word": "0x0000d499",
+            "low_copy_word": "0x00020000"
+          },
+          {
+            "offset_in_copy": "0x35274",
+            "high_copy_word": "0x5fba34eb",
+            "low_copy_word": "0x7d9a289c"
+          },
+          {
+            "offset_in_copy": "0x35278",
+            "high_copy_word": "0x6a4f03b3",
+            "low_copy_word": "0x40520048"
+          },
+          {
+            "offset_in_copy": "0x3527c",
+            "high_copy_word": "0x73726576",
+            "low_copy_word": "0x3d6e6169"
+          },
+          {
+            "offset_in_copy": "0x35284",
+            "high_copy_word": "0xffffffff",
+            "low_copy_word": "0x78656c50"
+          }
+        ]
+      },
+      "reset_window_sha256": "b3c66912b0f597fb9ba1a8983dd7ae52d9b799ced13c7b0eeb19aff1df78e2a1",
+      "thumb_interwork_pair_offset_from_vector": "0xcc",
+      "thumb_cmp_r0_imm_0xf0_byte_pairs_in_one_copy": 31,
+      "manufacturer_sysex_prefix_f0_00_01_0c_count": 0
+    }
+  ],
+  "comparison": {
+    "image_byte_delta_live_minus_bean": 23632,
+    "arm_period_delta": 11816,
+    "image_delta_equals_two_period_deltas": true,
+    "shared_reset_literal_pair": [
+      "0x80040048",
+      "0x80004048"
+    ],
+    "bean_stack_literals": [
+      "0x40007ce0",
+      "0x40007ae0"
+    ],
+    "live_stack_literals": [
+      "0x40007ea0",
+      "0x40007ca0"
+    ],
+    "tail": {
+      "tail_bytes": 2833500,
+      "differing_bytes": 530,
+      "differing_aligned_words": 242,
+      "words_that_are_only_the_version_increment": 14,
+      "other_differing_aligned_words": 228,
+      "first_mismatch_offset_in_tail": "0x80000"
+    }
+  }
+}
