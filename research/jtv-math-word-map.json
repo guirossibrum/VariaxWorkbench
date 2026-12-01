@@ -1,0 +1,2067 @@
+{
+  "label": "static",
+  "program_bytes": 3276,
+  "program_words": 1092,
+  "host_procedure": "WB2Preset::UpdatePatchStruct copies one body asset, overlays three pickup assets, then encodes parameters",
+  "macho_sha256": "531bbcf1a187afe4243c9e48af491acb64841f3986383bb099c69fd9a0be1fe8",
+  "asset_sha256": "80286d1101f879affe3ebacc629d229e9690d9f0febd829778ca5a9baab9cfd3",
+  "writer_map_identical_for_all_60_factory_presets": false,
+  "writer_maps_agree_within_each_overlay_class": true,
+  "asset_uint32_values_above_24_bits": 0,
+  "default_12_string_eq_sha256": "e5c99aa2410b6deaf959689d1344fc9a3e9b4a3ebff1c15bd2685f6d7e1c8baa",
+  "twelve_string_eq_overlay_programs": 56,
+  "programs_without_12_string_overlay": [
+    31,
+    33,
+    46,
+    48
+  ],
+  "word_ranges_with_12_string_overlay": [
+    {
+      "word_start": 0,
+      "word_end_inclusive": 0,
+      "words": 1,
+      "y_address": "Y:0x1117",
+      "source": "body-asset"
+    },
+    {
+      "word_start": 1,
+      "word_end_inclusive": 1,
+      "words": 1,
+      "y_address": "Y:0x1118",
+      "source": "param:PIFX:0:pitch-enable"
+    },
+    {
+      "word_start": 2,
+      "word_end_inclusive": 35,
+      "words": 34,
+      "y_address": "Y:0x1119",
+      "source": "body-asset"
+    },
+    {
+      "word_start": 36,
+      "word_end_inclusive": 36,
+      "words": 1,
+      "y_address": "Y:0x113B",
+      "source": "param:BODY:5+6:tone"
+    },
+    {
+      "word_start": 37,
+      "word_end_inclusive": 679,
+      "words": 643,
+      "y_address": "Y:0x113C",
+      "source": "body-asset"
+    },
+    {
+      "word_start": 680,
+      "word_end_inclusive": 680,
+      "words": 1,
+      "y_address": "Y:0x13BF",
+      "source": "param:PIFX:1:pitch"
+    },
+    {
+      "word_start": 681,
+      "word_end_inclusive": 681,
+      "words": 1,
+      "y_address": "Y:0x13C0",
+      "source": "param:PIFX:2:pitch"
+    },
+    {
+      "word_start": 682,
+      "word_end_inclusive": 682,
+      "words": 1,
+      "y_address": "Y:0x13C1",
+      "source": "param:PIFX:3:pitch"
+    },
+    {
+      "word_start": 683,
+      "word_end_inclusive": 683,
+      "words": 1,
+      "y_address": "Y:0x13C2",
+      "source": "param:PIFX:4:pitch"
+    },
+    {
+      "word_start": 684,
+      "word_end_inclusive": 684,
+      "words": 1,
+      "y_address": "Y:0x13C3",
+      "source": "param:PIFX:5:pitch"
+    },
+    {
+      "word_start": 685,
+      "word_end_inclusive": 685,
+      "words": 1,
+      "y_address": "Y:0x13C4",
+      "source": "param:PIFX:6:pitch"
+    },
+    {
+      "word_start": 686,
+      "word_end_inclusive": 751,
+      "words": 66,
+      "y_address": "Y:0x13C5",
+      "source": "body-default-12-eq"
+    },
+    {
+      "word_start": 752,
+      "word_end_inclusive": 752,
+      "words": 1,
+      "y_address": "Y:0x1407",
+      "source": "param:PIFX:7:scalar-complement"
+    },
+    {
+      "word_start": 753,
+      "word_end_inclusive": 753,
+      "words": 1,
+      "y_address": "Y:0x1408",
+      "source": "param:PIFX:8:scalar-complement"
+    },
+    {
+      "word_start": 754,
+      "word_end_inclusive": 754,
+      "words": 1,
+      "y_address": "Y:0x1409",
+      "source": "param:PIFX:9:scalar-complement"
+    },
+    {
+      "word_start": 755,
+      "word_end_inclusive": 755,
+      "words": 1,
+      "y_address": "Y:0x140A",
+      "source": "param:PIFX:10:scalar-complement"
+    },
+    {
+      "word_start": 756,
+      "word_end_inclusive": 756,
+      "words": 1,
+      "y_address": "Y:0x140B",
+      "source": "param:PIFX:11:scalar-complement"
+    },
+    {
+      "word_start": 757,
+      "word_end_inclusive": 757,
+      "words": 1,
+      "y_address": "Y:0x140C",
+      "source": "param:PIFX:12:scalar-complement"
+    },
+    {
+      "word_start": 758,
+      "word_end_inclusive": 758,
+      "words": 1,
+      "y_address": "Y:0x140D",
+      "source": "param:PIFX:7:scalar"
+    },
+    {
+      "word_start": 759,
+      "word_end_inclusive": 759,
+      "words": 1,
+      "y_address": "Y:0x140E",
+      "source": "param:PIFX:8:scalar"
+    },
+    {
+      "word_start": 760,
+      "word_end_inclusive": 760,
+      "words": 1,
+      "y_address": "Y:0x140F",
+      "source": "param:PIFX:9:scalar"
+    },
+    {
+      "word_start": 761,
+      "word_end_inclusive": 761,
+      "words": 1,
+      "y_address": "Y:0x1410",
+      "source": "param:PIFX:10:scalar"
+    },
+    {
+      "word_start": 762,
+      "word_end_inclusive": 762,
+      "words": 1,
+      "y_address": "Y:0x1411",
+      "source": "param:PIFX:11:scalar"
+    },
+    {
+      "word_start": 763,
+      "word_end_inclusive": 763,
+      "words": 1,
+      "y_address": "Y:0x1412",
+      "source": "param:PIFX:12:scalar"
+    },
+    {
+      "word_start": 764,
+      "word_end_inclusive": 770,
+      "words": 7,
+      "y_address": "Y:0x1413",
+      "source": "body-asset"
+    },
+    {
+      "word_start": 771,
+      "word_end_inclusive": 771,
+      "words": 1,
+      "y_address": "Y:0x141A",
+      "source": "param:PUP1:4:pickup-gain"
+    },
+    {
+      "word_start": 772,
+      "word_end_inclusive": 772,
+      "words": 1,
+      "y_address": "Y:0x141B",
+      "source": "param:PUP2:4:pickup-gain"
+    },
+    {
+      "word_start": 773,
+      "word_end_inclusive": 773,
+      "words": 1,
+      "y_address": "Y:0x141C",
+      "source": "param:PUP3:4:pickup-gain"
+    },
+    {
+      "word_start": 774,
+      "word_end_inclusive": 850,
+      "words": 77,
+      "y_address": "Y:0x141D",
+      "source": "body-asset"
+    },
+    {
+      "word_start": 851,
+      "word_end_inclusive": 856,
+      "words": 6,
+      "y_address": "Y:0x146A",
+      "source": "name"
+    },
+    {
+      "word_start": 857,
+      "word_end_inclusive": 874,
+      "words": 18,
+      "y_address": "Y:0x1470",
+      "source": "body-asset"
+    },
+    {
+      "word_start": 875,
+      "word_end_inclusive": 875,
+      "words": 1,
+      "y_address": "Y:0x1482",
+      "source": "param:BODY:9:preset-volume"
+    },
+    {
+      "word_start": 876,
+      "word_end_inclusive": 904,
+      "words": 29,
+      "y_address": "Y:0x1483",
+      "source": "body-asset"
+    },
+    {
+      "word_start": 905,
+      "word_end_inclusive": 905,
+      "words": 1,
+      "y_address": "Y:0x14A0",
+      "source": "pickup-asset:0"
+    },
+    {
+      "word_start": 906,
+      "word_end_inclusive": 906,
+      "words": 1,
+      "y_address": "Y:0x14A1",
+      "source": "pickup-asset:1"
+    },
+    {
+      "word_start": 907,
+      "word_end_inclusive": 907,
+      "words": 1,
+      "y_address": "Y:0x14A2",
+      "source": "pickup-asset:2"
+    },
+    {
+      "word_start": 908,
+      "word_end_inclusive": 910,
+      "words": 3,
+      "y_address": "Y:0x14A3",
+      "source": "body-asset"
+    },
+    {
+      "word_start": 911,
+      "word_end_inclusive": 939,
+      "words": 29,
+      "y_address": "Y:0x14A6",
+      "source": "pickup-asset:0"
+    },
+    {
+      "word_start": 940,
+      "word_end_inclusive": 968,
+      "words": 29,
+      "y_address": "Y:0x14C3",
+      "source": "pickup-asset:1"
+    },
+    {
+      "word_start": 969,
+      "word_end_inclusive": 997,
+      "words": 29,
+      "y_address": "Y:0x14E0",
+      "source": "pickup-asset:2"
+    },
+    {
+      "word_start": 998,
+      "word_end_inclusive": 998,
+      "words": 1,
+      "y_address": "Y:0x14FD",
+      "source": "param:PUP:1:enable"
+    },
+    {
+      "word_start": 999,
+      "word_end_inclusive": 999,
+      "words": 1,
+      "y_address": "Y:0x14FE",
+      "source": "param:BODY:8:int"
+    },
+    {
+      "word_start": 1000,
+      "word_end_inclusive": 1000,
+      "words": 1,
+      "y_address": "Y:0x14FF",
+      "source": "param:BODY:1:int"
+    },
+    {
+      "word_start": 1001,
+      "word_end_inclusive": 1001,
+      "words": 1,
+      "y_address": "Y:0x1500",
+      "source": "param:BODY:2:int"
+    },
+    {
+      "word_start": 1002,
+      "word_end_inclusive": 1002,
+      "words": 1,
+      "y_address": "Y:0x1501",
+      "source": "param:BODY:3:int"
+    },
+    {
+      "word_start": 1003,
+      "word_end_inclusive": 1003,
+      "words": 1,
+      "y_address": "Y:0x1502",
+      "source": "param:BODY:4:int"
+    },
+    {
+      "word_start": 1004,
+      "word_end_inclusive": 1004,
+      "words": 1,
+      "y_address": "Y:0x1503",
+      "source": "body-asset"
+    },
+    {
+      "word_start": 1005,
+      "word_end_inclusive": 1005,
+      "words": 1,
+      "y_address": "Y:0x1504",
+      "source": "param:BODY:7:int"
+    },
+    {
+      "word_start": 1006,
+      "word_end_inclusive": 1010,
+      "words": 5,
+      "y_address": "Y:0x1505",
+      "source": "body-asset"
+    },
+    {
+      "word_start": 1011,
+      "word_end_inclusive": 1012,
+      "words": 2,
+      "y_address": "Y:0x150A",
+      "source": "param:PUP1:2:vxfloat"
+    },
+    {
+      "word_start": 1013,
+      "word_end_inclusive": 1014,
+      "words": 2,
+      "y_address": "Y:0x150C",
+      "source": "param:PUP2:2:vxfloat"
+    },
+    {
+      "word_start": 1015,
+      "word_end_inclusive": 1016,
+      "words": 2,
+      "y_address": "Y:0x150E",
+      "source": "param:PUP3:2:vxfloat"
+    },
+    {
+      "word_start": 1017,
+      "word_end_inclusive": 1018,
+      "words": 2,
+      "y_address": "Y:0x1510",
+      "source": "param:PUP1:3:vxfloat"
+    },
+    {
+      "word_start": 1019,
+      "word_end_inclusive": 1020,
+      "words": 2,
+      "y_address": "Y:0x1512",
+      "source": "param:PUP2:3:vxfloat"
+    },
+    {
+      "word_start": 1021,
+      "word_end_inclusive": 1022,
+      "words": 2,
+      "y_address": "Y:0x1514",
+      "source": "param:PUP3:3:vxfloat"
+    },
+    {
+      "word_start": 1023,
+      "word_end_inclusive": 1051,
+      "words": 29,
+      "y_address": "Y:0x1516",
+      "source": "body-asset"
+    },
+    {
+      "word_start": 1052,
+      "word_end_inclusive": 1052,
+      "words": 1,
+      "y_address": "Y:0x1533",
+      "source": "param:ALTT:1:pitch"
+    },
+    {
+      "word_start": 1053,
+      "word_end_inclusive": 1053,
+      "words": 1,
+      "y_address": "Y:0x1534",
+      "source": "param:ALTT:2:pitch"
+    },
+    {
+      "word_start": 1054,
+      "word_end_inclusive": 1054,
+      "words": 1,
+      "y_address": "Y:0x1535",
+      "source": "param:ALTT:3:pitch"
+    },
+    {
+      "word_start": 1055,
+      "word_end_inclusive": 1055,
+      "words": 1,
+      "y_address": "Y:0x1536",
+      "source": "param:ALTT:4:pitch"
+    },
+    {
+      "word_start": 1056,
+      "word_end_inclusive": 1056,
+      "words": 1,
+      "y_address": "Y:0x1537",
+      "source": "param:ALTT:5:pitch"
+    },
+    {
+      "word_start": 1057,
+      "word_end_inclusive": 1057,
+      "words": 1,
+      "y_address": "Y:0x1538",
+      "source": "param:ALTT:6:pitch"
+    },
+    {
+      "word_start": 1058,
+      "word_end_inclusive": 1058,
+      "words": 1,
+      "y_address": "Y:0x1539",
+      "source": "param:ALTT:0:int"
+    },
+    {
+      "word_start": 1059,
+      "word_end_inclusive": 1059,
+      "words": 1,
+      "y_address": "Y:0x153A",
+      "source": "param:STRG:0:scalar"
+    },
+    {
+      "word_start": 1060,
+      "word_end_inclusive": 1060,
+      "words": 1,
+      "y_address": "Y:0x153B",
+      "source": "param:STRG:1:scalar"
+    },
+    {
+      "word_start": 1061,
+      "word_end_inclusive": 1061,
+      "words": 1,
+      "y_address": "Y:0x153C",
+      "source": "param:STRG:2:scalar"
+    },
+    {
+      "word_start": 1062,
+      "word_end_inclusive": 1062,
+      "words": 1,
+      "y_address": "Y:0x153D",
+      "source": "param:STRG:3:scalar"
+    },
+    {
+      "word_start": 1063,
+      "word_end_inclusive": 1063,
+      "words": 1,
+      "y_address": "Y:0x153E",
+      "source": "param:STRG:4:scalar"
+    },
+    {
+      "word_start": 1064,
+      "word_end_inclusive": 1064,
+      "words": 1,
+      "y_address": "Y:0x153F",
+      "source": "param:STRG:5:scalar"
+    },
+    {
+      "word_start": 1065,
+      "word_end_inclusive": 1065,
+      "words": 1,
+      "y_address": "Y:0x1540",
+      "source": "body-asset"
+    },
+    {
+      "word_start": 1066,
+      "word_end_inclusive": 1066,
+      "words": 1,
+      "y_address": "Y:0x1541",
+      "source": "param:BODY:10:scalar-complement"
+    },
+    {
+      "word_start": 1067,
+      "word_end_inclusive": 1067,
+      "words": 1,
+      "y_address": "Y:0x1542",
+      "source": "param:BODY:10:scalar"
+    },
+    {
+      "word_start": 1068,
+      "word_end_inclusive": 1090,
+      "words": 23,
+      "y_address": "Y:0x1543",
+      "source": "body-asset"
+    },
+    {
+      "word_start": 1091,
+      "word_end_inclusive": 1091,
+      "words": 1,
+      "y_address": "Y:0x155A",
+      "source": "param:SYST:0:int"
+    }
+  ],
+  "word_ranges_without_12_string_overlay": [
+    {
+      "word_start": 0,
+      "word_end_inclusive": 0,
+      "words": 1,
+      "y_address": "Y:0x1117",
+      "source": "body-asset"
+    },
+    {
+      "word_start": 1,
+      "word_end_inclusive": 1,
+      "words": 1,
+      "y_address": "Y:0x1118",
+      "source": "param:PIFX:0:pitch-enable"
+    },
+    {
+      "word_start": 2,
+      "word_end_inclusive": 35,
+      "words": 34,
+      "y_address": "Y:0x1119",
+      "source": "body-asset"
+    },
+    {
+      "word_start": 36,
+      "word_end_inclusive": 36,
+      "words": 1,
+      "y_address": "Y:0x113B",
+      "source": "param:BODY:5+6:tone"
+    },
+    {
+      "word_start": 37,
+      "word_end_inclusive": 679,
+      "words": 643,
+      "y_address": "Y:0x113C",
+      "source": "body-asset"
+    },
+    {
+      "word_start": 680,
+      "word_end_inclusive": 680,
+      "words": 1,
+      "y_address": "Y:0x13BF",
+      "source": "param:PIFX:1:pitch"
+    },
+    {
+      "word_start": 681,
+      "word_end_inclusive": 681,
+      "words": 1,
+      "y_address": "Y:0x13C0",
+      "source": "param:PIFX:2:pitch"
+    },
+    {
+      "word_start": 682,
+      "word_end_inclusive": 682,
+      "words": 1,
+      "y_address": "Y:0x13C1",
+      "source": "param:PIFX:3:pitch"
+    },
+    {
+      "word_start": 683,
+      "word_end_inclusive": 683,
+      "words": 1,
+      "y_address": "Y:0x13C2",
+      "source": "param:PIFX:4:pitch"
+    },
+    {
+      "word_start": 684,
+      "word_end_inclusive": 684,
+      "words": 1,
+      "y_address": "Y:0x13C3",
+      "source": "param:PIFX:5:pitch"
+    },
+    {
+      "word_start": 685,
+      "word_end_inclusive": 685,
+      "words": 1,
+      "y_address": "Y:0x13C4",
+      "source": "param:PIFX:6:pitch"
+    },
+    {
+      "word_start": 686,
+      "word_end_inclusive": 751,
+      "words": 66,
+      "y_address": "Y:0x13C5",
+      "source": "body-asset"
+    },
+    {
+      "word_start": 752,
+      "word_end_inclusive": 752,
+      "words": 1,
+      "y_address": "Y:0x1407",
+      "source": "param:PIFX:7:scalar-complement"
+    },
+    {
+      "word_start": 753,
+      "word_end_inclusive": 753,
+      "words": 1,
+      "y_address": "Y:0x1408",
+      "source": "param:PIFX:8:scalar-complement"
+    },
+    {
+      "word_start": 754,
+      "word_end_inclusive": 754,
+      "words": 1,
+      "y_address": "Y:0x1409",
+      "source": "param:PIFX:9:scalar-complement"
+    },
+    {
+      "word_start": 755,
+      "word_end_inclusive": 755,
+      "words": 1,
+      "y_address": "Y:0x140A",
+      "source": "param:PIFX:10:scalar-complement"
+    },
+    {
+      "word_start": 756,
+      "word_end_inclusive": 756,
+      "words": 1,
+      "y_address": "Y:0x140B",
+      "source": "param:PIFX:11:scalar-complement"
+    },
+    {
+      "word_start": 757,
+      "word_end_inclusive": 757,
+      "words": 1,
+      "y_address": "Y:0x140C",
+      "source": "param:PIFX:12:scalar-complement"
+    },
+    {
+      "word_start": 758,
+      "word_end_inclusive": 758,
+      "words": 1,
+      "y_address": "Y:0x140D",
+      "source": "param:PIFX:7:scalar"
+    },
+    {
+      "word_start": 759,
+      "word_end_inclusive": 759,
+      "words": 1,
+      "y_address": "Y:0x140E",
+      "source": "param:PIFX:8:scalar"
+    },
+    {
+      "word_start": 760,
+      "word_end_inclusive": 760,
+      "words": 1,
+      "y_address": "Y:0x140F",
+      "source": "param:PIFX:9:scalar"
+    },
+    {
+      "word_start": 761,
+      "word_end_inclusive": 761,
+      "words": 1,
+      "y_address": "Y:0x1410",
+      "source": "param:PIFX:10:scalar"
+    },
+    {
+      "word_start": 762,
+      "word_end_inclusive": 762,
+      "words": 1,
+      "y_address": "Y:0x1411",
+      "source": "param:PIFX:11:scalar"
+    },
+    {
+      "word_start": 763,
+      "word_end_inclusive": 763,
+      "words": 1,
+      "y_address": "Y:0x1412",
+      "source": "param:PIFX:12:scalar"
+    },
+    {
+      "word_start": 764,
+      "word_end_inclusive": 770,
+      "words": 7,
+      "y_address": "Y:0x1413",
+      "source": "body-asset"
+    },
+    {
+      "word_start": 771,
+      "word_end_inclusive": 771,
+      "words": 1,
+      "y_address": "Y:0x141A",
+      "source": "param:PUP1:4:pickup-gain"
+    },
+    {
+      "word_start": 772,
+      "word_end_inclusive": 772,
+      "words": 1,
+      "y_address": "Y:0x141B",
+      "source": "param:PUP2:4:pickup-gain"
+    },
+    {
+      "word_start": 773,
+      "word_end_inclusive": 773,
+      "words": 1,
+      "y_address": "Y:0x141C",
+      "source": "param:PUP3:4:pickup-gain"
+    },
+    {
+      "word_start": 774,
+      "word_end_inclusive": 850,
+      "words": 77,
+      "y_address": "Y:0x141D",
+      "source": "body-asset"
+    },
+    {
+      "word_start": 851,
+      "word_end_inclusive": 856,
+      "words": 6,
+      "y_address": "Y:0x146A",
+      "source": "name"
+    },
+    {
+      "word_start": 857,
+      "word_end_inclusive": 874,
+      "words": 18,
+      "y_address": "Y:0x1470",
+      "source": "body-asset"
+    },
+    {
+      "word_start": 875,
+      "word_end_inclusive": 875,
+      "words": 1,
+      "y_address": "Y:0x1482",
+      "source": "param:BODY:9:preset-volume"
+    },
+    {
+      "word_start": 876,
+      "word_end_inclusive": 904,
+      "words": 29,
+      "y_address": "Y:0x1483",
+      "source": "body-asset"
+    },
+    {
+      "word_start": 905,
+      "word_end_inclusive": 905,
+      "words": 1,
+      "y_address": "Y:0x14A0",
+      "source": "pickup-asset:0"
+    },
+    {
+      "word_start": 906,
+      "word_end_inclusive": 906,
+      "words": 1,
+      "y_address": "Y:0x14A1",
+      "source": "pickup-asset:1"
+    },
+    {
+      "word_start": 907,
+      "word_end_inclusive": 907,
+      "words": 1,
+      "y_address": "Y:0x14A2",
+      "source": "pickup-asset:2"
+    },
+    {
+      "word_start": 908,
+      "word_end_inclusive": 910,
+      "words": 3,
+      "y_address": "Y:0x14A3",
+      "source": "body-asset"
+    },
+    {
+      "word_start": 911,
+      "word_end_inclusive": 939,
+      "words": 29,
+      "y_address": "Y:0x14A6",
+      "source": "pickup-asset:0"
+    },
+    {
+      "word_start": 940,
+      "word_end_inclusive": 968,
+      "words": 29,
+      "y_address": "Y:0x14C3",
+      "source": "pickup-asset:1"
+    },
+    {
+      "word_start": 969,
+      "word_end_inclusive": 997,
+      "words": 29,
+      "y_address": "Y:0x14E0",
+      "source": "pickup-asset:2"
+    },
+    {
+      "word_start": 998,
+      "word_end_inclusive": 998,
+      "words": 1,
+      "y_address": "Y:0x14FD",
+      "source": "param:PUP:1:enable"
+    },
+    {
+      "word_start": 999,
+      "word_end_inclusive": 999,
+      "words": 1,
+      "y_address": "Y:0x14FE",
+      "source": "param:BODY:8:int"
+    },
+    {
+      "word_start": 1000,
+      "word_end_inclusive": 1000,
+      "words": 1,
+      "y_address": "Y:0x14FF",
+      "source": "param:BODY:1:int"
+    },
+    {
+      "word_start": 1001,
+      "word_end_inclusive": 1001,
+      "words": 1,
+      "y_address": "Y:0x1500",
+      "source": "param:BODY:2:int"
+    },
+    {
+      "word_start": 1002,
+      "word_end_inclusive": 1002,
+      "words": 1,
+      "y_address": "Y:0x1501",
+      "source": "param:BODY:3:int"
+    },
+    {
+      "word_start": 1003,
+      "word_end_inclusive": 1003,
+      "words": 1,
+      "y_address": "Y:0x1502",
+      "source": "param:BODY:4:int"
+    },
+    {
+      "word_start": 1004,
+      "word_end_inclusive": 1004,
+      "words": 1,
+      "y_address": "Y:0x1503",
+      "source": "body-asset"
+    },
+    {
+      "word_start": 1005,
+      "word_end_inclusive": 1005,
+      "words": 1,
+      "y_address": "Y:0x1504",
+      "source": "param:BODY:7:int"
+    },
+    {
+      "word_start": 1006,
+      "word_end_inclusive": 1010,
+      "words": 5,
+      "y_address": "Y:0x1505",
+      "source": "body-asset"
+    },
+    {
+      "word_start": 1011,
+      "word_end_inclusive": 1012,
+      "words": 2,
+      "y_address": "Y:0x150A",
+      "source": "param:PUP1:2:vxfloat"
+    },
+    {
+      "word_start": 1013,
+      "word_end_inclusive": 1014,
+      "words": 2,
+      "y_address": "Y:0x150C",
+      "source": "param:PUP2:2:vxfloat"
+    },
+    {
+      "word_start": 1015,
+      "word_end_inclusive": 1016,
+      "words": 2,
+      "y_address": "Y:0x150E",
+      "source": "param:PUP3:2:vxfloat"
+    },
+    {
+      "word_start": 1017,
+      "word_end_inclusive": 1018,
+      "words": 2,
+      "y_address": "Y:0x1510",
+      "source": "param:PUP1:3:vxfloat"
+    },
+    {
+      "word_start": 1019,
+      "word_end_inclusive": 1020,
+      "words": 2,
+      "y_address": "Y:0x1512",
+      "source": "param:PUP2:3:vxfloat"
+    },
+    {
+      "word_start": 1021,
+      "word_end_inclusive": 1022,
+      "words": 2,
+      "y_address": "Y:0x1514",
+      "source": "param:PUP3:3:vxfloat"
+    },
+    {
+      "word_start": 1023,
+      "word_end_inclusive": 1051,
+      "words": 29,
+      "y_address": "Y:0x1516",
+      "source": "body-asset"
+    },
+    {
+      "word_start": 1052,
+      "word_end_inclusive": 1052,
+      "words": 1,
+      "y_address": "Y:0x1533",
+      "source": "param:ALTT:1:pitch"
+    },
+    {
+      "word_start": 1053,
+      "word_end_inclusive": 1053,
+      "words": 1,
+      "y_address": "Y:0x1534",
+      "source": "param:ALTT:2:pitch"
+    },
+    {
+      "word_start": 1054,
+      "word_end_inclusive": 1054,
+      "words": 1,
+      "y_address": "Y:0x1535",
+      "source": "param:ALTT:3:pitch"
+    },
+    {
+      "word_start": 1055,
+      "word_end_inclusive": 1055,
+      "words": 1,
+      "y_address": "Y:0x1536",
+      "source": "param:ALTT:4:pitch"
+    },
+    {
+      "word_start": 1056,
+      "word_end_inclusive": 1056,
+      "words": 1,
+      "y_address": "Y:0x1537",
+      "source": "param:ALTT:5:pitch"
+    },
+    {
+      "word_start": 1057,
+      "word_end_inclusive": 1057,
+      "words": 1,
+      "y_address": "Y:0x1538",
+      "source": "param:ALTT:6:pitch"
+    },
+    {
+      "word_start": 1058,
+      "word_end_inclusive": 1058,
+      "words": 1,
+      "y_address": "Y:0x1539",
+      "source": "param:ALTT:0:int"
+    },
+    {
+      "word_start": 1059,
+      "word_end_inclusive": 1059,
+      "words": 1,
+      "y_address": "Y:0x153A",
+      "source": "param:STRG:0:scalar"
+    },
+    {
+      "word_start": 1060,
+      "word_end_inclusive": 1060,
+      "words": 1,
+      "y_address": "Y:0x153B",
+      "source": "param:STRG:1:scalar"
+    },
+    {
+      "word_start": 1061,
+      "word_end_inclusive": 1061,
+      "words": 1,
+      "y_address": "Y:0x153C",
+      "source": "param:STRG:2:scalar"
+    },
+    {
+      "word_start": 1062,
+      "word_end_inclusive": 1062,
+      "words": 1,
+      "y_address": "Y:0x153D",
+      "source": "param:STRG:3:scalar"
+    },
+    {
+      "word_start": 1063,
+      "word_end_inclusive": 1063,
+      "words": 1,
+      "y_address": "Y:0x153E",
+      "source": "param:STRG:4:scalar"
+    },
+    {
+      "word_start": 1064,
+      "word_end_inclusive": 1064,
+      "words": 1,
+      "y_address": "Y:0x153F",
+      "source": "param:STRG:5:scalar"
+    },
+    {
+      "word_start": 1065,
+      "word_end_inclusive": 1065,
+      "words": 1,
+      "y_address": "Y:0x1540",
+      "source": "body-asset"
+    },
+    {
+      "word_start": 1066,
+      "word_end_inclusive": 1066,
+      "words": 1,
+      "y_address": "Y:0x1541",
+      "source": "param:BODY:10:scalar-complement"
+    },
+    {
+      "word_start": 1067,
+      "word_end_inclusive": 1067,
+      "words": 1,
+      "y_address": "Y:0x1542",
+      "source": "param:BODY:10:scalar"
+    },
+    {
+      "word_start": 1068,
+      "word_end_inclusive": 1090,
+      "words": 23,
+      "y_address": "Y:0x1543",
+      "source": "body-asset"
+    },
+    {
+      "word_start": 1091,
+      "word_end_inclusive": 1091,
+      "words": 1,
+      "y_address": "Y:0x155A",
+      "source": "param:SYST:0:int"
+    }
+  ],
+  "parameter_tables": {
+    "BODY": [
+      {
+        "type": 0,
+        "patch_word": null,
+        "conversion_of_previous": null
+      },
+      {
+        "type": 0,
+        "patch_word": 1000,
+        "conversion_of_previous": null
+      },
+      {
+        "type": 0,
+        "patch_word": 1001,
+        "conversion_of_previous": null
+      },
+      {
+        "type": 0,
+        "patch_word": 1002,
+        "conversion_of_previous": null
+      },
+      {
+        "type": 0,
+        "patch_word": 1003,
+        "conversion_of_previous": null
+      },
+      {
+        "type": 1,
+        "patch_word": null,
+        "conversion_of_previous": null
+      },
+      {
+        "type": 0,
+        "patch_word": null,
+        "conversion_of_previous": null
+      },
+      {
+        "type": 0,
+        "patch_word": 1005,
+        "conversion_of_previous": null
+      },
+      {
+        "type": 0,
+        "patch_word": 999,
+        "conversion_of_previous": null
+      },
+      {
+        "type": 1,
+        "patch_word": 875,
+        "conversion_of_previous": null
+      },
+      {
+        "type": 1,
+        "patch_word": 1067,
+        "conversion_of_previous": "preset-volume"
+      },
+      {
+        "type": 2,
+        "patch_word": 0,
+        "conversion_of_previous": "scalar"
+      }
+    ],
+    "PUP1": [
+      {
+        "type": 0,
+        "patch_word": null,
+        "conversion_of_previous": null
+      },
+      {
+        "type": 0,
+        "patch_word": null,
+        "conversion_of_previous": null
+      },
+      {
+        "type": 1,
+        "patch_word": 1011,
+        "conversion_of_previous": null
+      },
+      {
+        "type": 1,
+        "patch_word": 1017,
+        "conversion_of_previous": null
+      },
+      {
+        "type": 1,
+        "patch_word": 771,
+        "conversion_of_previous": null
+      },
+      {
+        "type": 2,
+        "patch_word": 0,
+        "conversion_of_previous": "pickup-gain"
+      }
+    ],
+    "PUP2": [
+      {
+        "type": 0,
+        "patch_word": null,
+        "conversion_of_previous": null
+      },
+      {
+        "type": 0,
+        "patch_word": null,
+        "conversion_of_previous": null
+      },
+      {
+        "type": 1,
+        "patch_word": 1013,
+        "conversion_of_previous": null
+      },
+      {
+        "type": 1,
+        "patch_word": 1019,
+        "conversion_of_previous": null
+      },
+      {
+        "type": 1,
+        "patch_word": 772,
+        "conversion_of_previous": null
+      },
+      {
+        "type": 2,
+        "patch_word": 0,
+        "conversion_of_previous": "pickup-gain"
+      }
+    ],
+    "PUP3": [
+      {
+        "type": 0,
+        "patch_word": null,
+        "conversion_of_previous": null
+      },
+      {
+        "type": 0,
+        "patch_word": null,
+        "conversion_of_previous": null
+      },
+      {
+        "type": 1,
+        "patch_word": 1015,
+        "conversion_of_previous": null
+      },
+      {
+        "type": 1,
+        "patch_word": 1021,
+        "conversion_of_previous": null
+      },
+      {
+        "type": 1,
+        "patch_word": 773,
+        "conversion_of_previous": null
+      },
+      {
+        "type": 2,
+        "patch_word": 0,
+        "conversion_of_previous": "pickup-gain"
+      }
+    ],
+    "STRG": [
+      {
+        "type": 1,
+        "patch_word": 1059,
+        "conversion_of_previous": null
+      },
+      {
+        "type": 1,
+        "patch_word": 1060,
+        "conversion_of_previous": "scalar"
+      },
+      {
+        "type": 1,
+        "patch_word": 1061,
+        "conversion_of_previous": "scalar"
+      },
+      {
+        "type": 1,
+        "patch_word": 1062,
+        "conversion_of_previous": "scalar"
+      },
+      {
+        "type": 1,
+        "patch_word": 1063,
+        "conversion_of_previous": "scalar"
+      },
+      {
+        "type": 1,
+        "patch_word": 1064,
+        "conversion_of_previous": "scalar"
+      },
+      {
+        "type": 2,
+        "patch_word": 0,
+        "conversion_of_previous": "scalar"
+      }
+    ],
+    "ALTT": [
+      {
+        "type": 0,
+        "patch_word": 1058,
+        "conversion_of_previous": null
+      },
+      {
+        "type": 1,
+        "patch_word": 1052,
+        "conversion_of_previous": null
+      },
+      {
+        "type": 1,
+        "patch_word": 1053,
+        "conversion_of_previous": "pitch"
+      },
+      {
+        "type": 1,
+        "patch_word": 1054,
+        "conversion_of_previous": "pitch"
+      },
+      {
+        "type": 1,
+        "patch_word": 1055,
+        "conversion_of_previous": "pitch"
+      },
+      {
+        "type": 1,
+        "patch_word": 1056,
+        "conversion_of_previous": "pitch"
+      },
+      {
+        "type": 1,
+        "patch_word": 1057,
+        "conversion_of_previous": "pitch"
+      },
+      {
+        "type": 2,
+        "patch_word": 0,
+        "conversion_of_previous": "pitch"
+      }
+    ],
+    "PIFX": [
+      {
+        "type": 0,
+        "patch_word": null,
+        "conversion_of_previous": null
+      },
+      {
+        "type": 1,
+        "patch_word": 680,
+        "conversion_of_previous": null
+      },
+      {
+        "type": 1,
+        "patch_word": 681,
+        "conversion_of_previous": "pitch"
+      },
+      {
+        "type": 1,
+        "patch_word": 682,
+        "conversion_of_previous": "pitch"
+      },
+      {
+        "type": 1,
+        "patch_word": 683,
+        "conversion_of_previous": "pitch"
+      },
+      {
+        "type": 1,
+        "patch_word": 684,
+        "conversion_of_previous": "pitch"
+      },
+      {
+        "type": 1,
+        "patch_word": 685,
+        "conversion_of_previous": "pitch"
+      },
+      {
+        "type": 1,
+        "patch_word": 758,
+        "conversion_of_previous": "pitch"
+      },
+      {
+        "type": 1,
+        "patch_word": 759,
+        "conversion_of_previous": "scalar"
+      },
+      {
+        "type": 1,
+        "patch_word": 760,
+        "conversion_of_previous": "scalar"
+      },
+      {
+        "type": 1,
+        "patch_word": 761,
+        "conversion_of_previous": "scalar"
+      },
+      {
+        "type": 1,
+        "patch_word": 762,
+        "conversion_of_previous": "scalar"
+      },
+      {
+        "type": 1,
+        "patch_word": 763,
+        "conversion_of_previous": "scalar"
+      },
+      {
+        "type": 2,
+        "patch_word": 0,
+        "conversion_of_previous": "scalar"
+      }
+    ],
+    "SYST": [
+      {
+        "type": 0,
+        "patch_word": 1091,
+        "conversion_of_previous": null
+      },
+      {
+        "type": 2,
+        "patch_word": 0,
+        "conversion_of_previous": null
+      }
+    ]
+  },
+  "acoustic_marker_word": 613,
+  "acoustic_programs": [
+    {
+      "program": 2,
+      "selector": 5,
+      "marker_source": "body-asset",
+      "selector_source": "body-asset",
+      "matches_firmware": true
+    },
+    {
+      "program": 45,
+      "selector": 5,
+      "marker_source": "body-asset",
+      "selector_source": "body-asset",
+      "matches_firmware": true
+    },
+    {
+      "program": 46,
+      "selector": 4,
+      "marker_source": "body-asset",
+      "selector_source": "body-asset",
+      "matches_firmware": true
+    },
+    {
+      "program": 47,
+      "selector": 3,
+      "marker_source": "body-asset",
+      "selector_source": "body-asset",
+      "matches_firmware": true
+    },
+    {
+      "program": 48,
+      "selector": 2,
+      "marker_source": "body-asset",
+      "selector_source": "body-asset",
+      "matches_firmware": true
+    },
+    {
+      "program": 49,
+      "selector": 1,
+      "marker_source": "body-asset",
+      "selector_source": "body-asset",
+      "matches_firmware": true
+    }
+  ],
+  "models": [
+    {
+      "host_id": "0x03100100",
+      "name": "Neutral Body",
+      "decoded_bytes": 4368,
+      "role": "body",
+      "firmware_code": 3000,
+      "words_above_24_bits": 0,
+      "version_chars": "t199",
+      "twelve_string_flag": false,
+      "payload_sha256": "6b821dcfda4c072d3376e986a7e64632f822dada023425b1d37106a0bda7e031"
+    },
+    {
+      "host_id": "0x03100101",
+      "name": "T-Model Custom",
+      "decoded_bytes": 4368,
+      "role": "body",
+      "firmware_code": 1,
+      "words_above_24_bits": 0,
+      "version_chars": "x199",
+      "twelve_string_flag": false,
+      "payload_sha256": "6d0062a9b19c5e69ae6d62b7bc02455a6633cfa8ebbcca64581a7303a7fcb7c3"
+    },
+    {
+      "host_id": "0x03100102",
+      "name": "Spank",
+      "decoded_bytes": 4368,
+      "role": "body",
+      "firmware_code": 2000,
+      "words_above_24_bits": 0,
+      "version_chars": "x199",
+      "twelve_string_flag": false,
+      "payload_sha256": "e179c3fe899e6ea148e8ddbe2f95e1151345e363e4bf0fcd01f43bf9ec970802"
+    },
+    {
+      "host_id": "0x03100103",
+      "name": "Lester Flametop",
+      "decoded_bytes": 4368,
+      "role": "body",
+      "firmware_code": 501,
+      "words_above_24_bits": 0,
+      "version_chars": "x199",
+      "twelve_string_flag": false,
+      "payload_sha256": "f7336db522006298f97c21a2056555296a74c7faf77bb018767a5a19cd33fd7c"
+    },
+    {
+      "host_id": "0x03100104",
+      "name": "Special Bird",
+      "decoded_bytes": 4368,
+      "role": "body",
+      "firmware_code": 901,
+      "words_above_24_bits": 0,
+      "version_chars": "x199",
+      "twelve_string_flag": false,
+      "payload_sha256": "cc57f57d64ef88e1cd5bfb1ba40044ba737214d83bee3d180cf4656eb405ebbd"
+    },
+    {
+      "host_id": "0x03100105",
+      "name": "Special Special",
+      "decoded_bytes": 4368,
+      "role": "body",
+      "firmware_code": 701,
+      "words_above_24_bits": 0,
+      "version_chars": "x199",
+      "twelve_string_flag": false,
+      "payload_sha256": "b87a91587a45a7c248fe5edfad807a5b7b456956bf99cd93cc85a5d4a41522c8"
+    },
+    {
+      "host_id": "0x03100106",
+      "name": "R-Billy G-Brand",
+      "decoded_bytes": 4368,
+      "role": "body",
+      "firmware_code": 201,
+      "words_above_24_bits": 0,
+      "version_chars": "z199",
+      "twelve_string_flag": false,
+      "payload_sha256": "881b785de315268a5c4afaa3f02ac941bec2741204ca4bbd25eea8080360bf96"
+    },
+    {
+      "host_id": "0x03100107",
+      "name": "R-Billy Jetliner",
+      "decoded_bytes": 4368,
+      "role": "body",
+      "firmware_code": 101,
+      "words_above_24_bits": 0,
+      "version_chars": "z199",
+      "twelve_string_flag": false,
+      "payload_sha256": "33cc841a9e47da92c77d0bc71e1da8581e761e4199e48df80f7042e5a43e9579"
+    },
+    {
+      "host_id": "0x03100108",
+      "name": "Chime FullCircle",
+      "decoded_bytes": 4368,
+      "role": "body",
+      "firmware_code": 1101,
+      "words_above_24_bits": 0,
+      "version_chars": "x199",
+      "twelve_string_flag": false,
+      "payload_sha256": "71fcccac2617db5d70340684e64a39b324eba6996d07a6883103baca600f7658"
+    },
+    {
+      "host_id": "0x03100109",
+      "name": "Chime FullCircle-12",
+      "decoded_bytes": 4368,
+      "role": "body",
+      "firmware_code": 1201,
+      "words_above_24_bits": 0,
+      "version_chars": "z199",
+      "twelve_string_flag": true,
+      "payload_sha256": "55db376a748ae0482557545920a403c76d779b3b11539c9cce272c9a2432bb95"
+    },
+    {
+      "host_id": "0x0310010a",
+      "name": "Semi BluesKing",
+      "decoded_bytes": 4368,
+      "role": "body",
+      "firmware_code": 301,
+      "words_above_24_bits": 0,
+      "version_chars": "x199",
+      "twelve_string_flag": false,
+      "payload_sha256": "868c2d1484a87dd9e7eb5ad0fd592a3311bdbd4e278d39b4793f21d199828ba1"
+    },
+    {
+      "host_id": "0x0310010b",
+      "name": "Semi Pokerface",
+      "decoded_bytes": 4368,
+      "role": "body",
+      "firmware_code": 801,
+      "words_above_24_bits": 0,
+      "version_chars": "x199",
+      "twelve_string_flag": false,
+      "payload_sha256": "faf8e58a3f93f9ffcb65a9c9814e13bf4c7133337ab898397dbe865a19e73112"
+    },
+    {
+      "host_id": "0x0310010c",
+      "name": "Jazz Seventy Five",
+      "decoded_bytes": 4368,
+      "role": "body",
+      "firmware_code": 401,
+      "words_above_24_bits": 0,
+      "version_chars": "x199",
+      "twelve_string_flag": false,
+      "payload_sha256": "f32704ca5fa05b2bf628871707df4892328b80638fa294a5bfa6c2f9f1e204bd"
+    },
+    {
+      "host_id": "0x0310010d",
+      "name": "Jazz Super Four",
+      "decoded_bytes": 4368,
+      "role": "body",
+      "firmware_code": 601,
+      "words_above_24_bits": 0,
+      "version_chars": "x199",
+      "twelve_string_flag": false,
+      "payload_sha256": "68cc39efa850f23e20a2b7dfbc6190a19295150ab1c26339efd944d1a91dc55d"
+    },
+    {
+      "host_id": "0x0310010e",
+      "name": "Acoustic D",
+      "decoded_bytes": 4368,
+      "role": "body",
+      "firmware_code": 10001,
+      "words_above_24_bits": 0,
+      "version_chars": "v199",
+      "twelve_string_flag": false,
+      "payload_sha256": "1f8bb46974214a3941c8d7cac2794b058291a9cdf5538bcf2ec8a2d413c97e1a"
+    },
+    {
+      "host_id": "0x0310010f",
+      "name": "Acoustic D12",
+      "decoded_bytes": 4368,
+      "role": "body",
+      "firmware_code": 10002,
+      "words_above_24_bits": 0,
+      "version_chars": "z199",
+      "twelve_string_flag": true,
+      "payload_sha256": "1d3170b7e45f289760ce154a2562f306e775fd2bfc23da8ebb1e44a12542529c"
+    },
+    {
+      "host_id": "0x03100110",
+      "name": "Acoustic 0",
+      "decoded_bytes": 4368,
+      "role": "body",
+      "firmware_code": 10101,
+      "words_above_24_bits": 0,
+      "version_chars": "v199",
+      "twelve_string_flag": false,
+      "payload_sha256": "774dc6c2487f671020f19243ed347432904b150f9dcd159189f0325cf9fbce3f"
+    },
+    {
+      "host_id": "0x03100111",
+      "name": "Acoustic G12",
+      "decoded_bytes": 4368,
+      "role": "body",
+      "firmware_code": 10201,
+      "words_above_24_bits": 0,
+      "version_chars": "z199",
+      "twelve_string_flag": true,
+      "payload_sha256": "91696f052fc0873d78ec0b5430f10423e97285df2f806bd954e810bf5376237e"
+    },
+    {
+      "host_id": "0x03100112",
+      "name": "Acoustic J",
+      "decoded_bytes": 4368,
+      "role": "body",
+      "firmware_code": 10301,
+      "words_above_24_bits": 0,
+      "version_chars": "y199",
+      "twelve_string_flag": false,
+      "payload_sha256": "4d302089d743cfef3cf9cf91c8d59865d04e126e23789e2bdaa1031615a29317"
+    },
+    {
+      "host_id": "0x03100113",
+      "name": "Masonite Plank",
+      "decoded_bytes": 4368,
+      "role": "body",
+      "firmware_code": 1001,
+      "words_above_24_bits": 0,
+      "version_chars": "x199",
+      "twelve_string_flag": false,
+      "payload_sha256": "09bdc1aab58e0abd793742143f888bfc73c65ce9f739e7fb1d6cffa1ba8e4489"
+    },
+    {
+      "host_id": "0x03100114",
+      "name": "Resonator Biscuit Bridge",
+      "decoded_bytes": 4368,
+      "role": "body",
+      "firmware_code": 10401,
+      "words_above_24_bits": 0,
+      "version_chars": "z199",
+      "twelve_string_flag": false,
+      "payload_sha256": "44d032a87f155524b368591ac47118f4e99504c3f3c0d5622b29e5ad2822ff4e"
+    },
+    {
+      "host_id": "0x03100115",
+      "name": "Electric Sitar",
+      "decoded_bytes": 4368,
+      "role": "body",
+      "firmware_code": 20001,
+      "words_above_24_bits": 0,
+      "version_chars": "z199",
+      "twelve_string_flag": false,
+      "payload_sha256": "2d8546d6d398df3a926c62850b9984be15668d0c4eb31045ffa0bff0ab1e6ef4"
+    },
+    {
+      "host_id": "0x03100116",
+      "name": "Lester's Banjo",
+      "decoded_bytes": 4368,
+      "role": "body",
+      "firmware_code": 10601,
+      "words_above_24_bits": 0,
+      "version_chars": "x199",
+      "twelve_string_flag": false,
+      "payload_sha256": "e98e2114d06c1535da778d933a377a21482f48d98e329ccaf4948b81aed4d9ed"
+    },
+    {
+      "host_id": "0x03100117",
+      "name": "Tricone Resonator",
+      "decoded_bytes": 4368,
+      "role": "body",
+      "firmware_code": 10501,
+      "words_above_24_bits": 0,
+      "version_chars": "x199",
+      "twelve_string_flag": false,
+      "payload_sha256": "51cefc1eca2265995b831ad14981ac70c2935a0009f1da26ec07e2a699a47fd5"
+    },
+    {
+      "host_id": "0x03110100",
+      "name": "T-Model Neck",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 2,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "6e3fa4904f0b6d9fae6646203ddcf1435cb4579af5533e2d9cfe3044b03ffb77"
+    },
+    {
+      "host_id": "0x03110101",
+      "name": "T-Model Bridge",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 1,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "4811b024b9c890c40b2695ab34deaeef0c9b3f18b301b9982dc95f7c850eb031"
+    },
+    {
+      "host_id": "0x03110102",
+      "name": "Spank Single Coil Neck",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 1002,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "3f314b87840447b5d4ead3ff20c5f464320b10d1f6aa85e9dc89941be4577955"
+    },
+    {
+      "host_id": "0x03110103",
+      "name": "Spank Single Coil Middle",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 60001,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "190369921eaaf398ca7fec5294dd8a6cb5c1d48a11a00e7abe243c521f7631fb"
+    },
+    {
+      "host_id": "0x03110104",
+      "name": "Spank Single Coil Bridge",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 1001,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "2a34175855c30a3934b4ad9c1d8c1ef50b09a2c8680a3ad571a2315a7b283805"
+    },
+    {
+      "host_id": "0x03110105",
+      "name": "Special 90 Neck",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 206,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "ebd7ef8209bfdda624fae1e155e3d7d8d274ea720ef95c1357d1bcfbfcde81f1"
+    },
+    {
+      "host_id": "0x03110106",
+      "name": "Special 90 Bridge",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 205,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "ed09b57fa872cb950db9a4529eacf711bc3565884f57c783e2eaa61102c9eaf7"
+    },
+    {
+      "host_id": "0x03110107",
+      "name": "Dogear 90 Neck",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 208,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "68940a5335b270a28accc31b4812ed1dc96bd9ec7ecc29809942fb618b45b4c7"
+    },
+    {
+      "host_id": "0x03110108",
+      "name": "Dogear 90 Bridge",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 207,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "980c3f11b178997f109aea4c25abe84fa44117084dc92ccbd01c09e5afe73f17"
+    },
+    {
+      "host_id": "0x03110109",
+      "name": "Semi 90 Neck",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 202,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "1e4c3ca53f5302e48d6aa71c050d637a813b84001900ff487973423079b38004"
+    },
+    {
+      "host_id": "0x0311010a",
+      "name": "Semi 90 Bridge",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 201,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "3cae582e83e7e18e9b6501ec840a9ed69ac91cc78bc6b36524b94cb22efb2a16"
+    },
+    {
+      "host_id": "0x0311010b",
+      "name": "Jazz 90 Neck",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 204,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "296b38e0787f36f422d19bffc5f7157e77f8d96d7361abc2ce74dd56be4752d2"
+    },
+    {
+      "host_id": "0x0311010c",
+      "name": "Jazz 90 Bridge",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 203,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "189128759bfab9de929265bede5404223df0aa4bf8b72336b75c7d4af8a5ee10"
+    },
+    {
+      "host_id": "0x0311010d",
+      "name": "R-Billy Tron Neck",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 11002,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "c8693c11b4f3e7230bea2df5aac884c6a7a922ba2bca54b41b952b309a2bafbe"
+    },
+    {
+      "host_id": "0x0311010e",
+      "name": "R-Billy Tron Bridge",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 11001,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "db87d679ce46affedd5cce3d715a35d15e4d06f45fa0f95d525372b961a62b53"
+    },
+    {
+      "host_id": "0x0311010f",
+      "name": "R-Billy D'Almond Neck",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 102,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "a6550b3b67bc6ae68b7e201c664e987a6076940c815ec6ffd656d8b8a7601b2f"
+    },
+    {
+      "host_id": "0x03110110",
+      "name": "R-Billy D'Almond Bridge",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 101,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "d6f7974fb590291984c6d8aa0b92d4feb3035401a1b5d6f954d688c3ab18d7e4"
+    },
+    {
+      "host_id": "0x03110111",
+      "name": "Toaster Neck",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 12102,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "ad98379f71a1fbb1f341dd7c6e9e2325e562a3d6813121d1a7269dd5c5816f74"
+    },
+    {
+      "host_id": "0x03110112",
+      "name": "Toaster Bridge",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 12101,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "af4ea7eafe969e92d309bdad77e02cc5344f482c0afb44eb6b26a62aab809540"
+    },
+    {
+      "host_id": "0x03110113",
+      "name": "Lipgloss Neck",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 302,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "612b8b5c118365c490f6b2504f93c6ec57d563dbdee8f226e7438a98a76940a1"
+    },
+    {
+      "host_id": "0x03110114",
+      "name": "Lipgloss Bridge",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 301,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "939adc4205440d791b14ad41aebf18fa69687e04bbfd6b96861d977c98175421"
+    },
+    {
+      "host_id": "0x03110115",
+      "name": "Sitar Neck",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 1052,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "3865ac69ecacb5087d8454673a6d24cb0f3e8f47345ff8714a12be4789c4d79e"
+    },
+    {
+      "host_id": "0x03110116",
+      "name": "Sitar Bridge",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 1051,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "c388e5575727b9ed44d0524f0c54d6d130bc6a1681d5e2edbdb2791247f4cdde"
+    },
+    {
+      "host_id": "0x03110117",
+      "name": "Toaster Middle",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 12501,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "00ac0814c382dbd99651740ac333caef47db31888bca2469b24aaebcfba0461a"
+    },
+    {
+      "host_id": "0x03118100",
+      "name": "Lester Neck",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 10004,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "2e70afbf4590a55eb05e9a7fc2bb8b153e3575a0def92c8af4c70fbcb91e750f"
+    },
+    {
+      "host_id": "0x03118101",
+      "name": "Lester Bridge",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 10003,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "3ba281e240b1e06631f6a5a1125290b365966a4e1f90ee13df7e3443b44989d9"
+    },
+    {
+      "host_id": "0x03118102",
+      "name": "Semi Humbucker Neck",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 10002,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "034e98be4de4ba51a1858e8b778c5566a16c970467b197bcc1cee58bda4cc067"
+    },
+    {
+      "host_id": "0x03118103",
+      "name": "Semi Humbucker Bridge",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 10001,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "0c81aee2727402b7a7926a7ed010144b5b10864d473f95b033e61208e7860507"
+    },
+    {
+      "host_id": "0x03118104",
+      "name": "Mini Humbucker Neck",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 12002,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "5f4ee82600eccb9b805c5b1c043a31b3f8005616be6ad25abc522dcf3b82dee3"
+    },
+    {
+      "host_id": "0x03118105",
+      "name": "Mini Humbucker Bridge",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 12001,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "b53ab0a2eefecda7d1f485a40740120ef04175b27e09a3bfbb31f38a75254784"
+    },
+    {
+      "host_id": "0x03118106",
+      "name": "Wide Range Humbucker Bridge",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 12701,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "a5c05d26937d7e0885b528de09859fc135978273fffe5018aa506725f64f2034"
+    },
+    {
+      "host_id": "0x03118107",
+      "name": "89 Neck",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 11102,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "76e96f5283f696d29e0ec28802f8a02647e4afaf5f308329a2b0c4e569d5dc62"
+    },
+    {
+      "host_id": "0x03118108",
+      "name": "89 Bridge",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 11101,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "9e4317777f74ca1596dda2d8689c278c2cbda4b0f7bea9b6f1754aa8f1b9443d"
+    },
+    {
+      "host_id": "0x03118109",
+      "name": "Wide Range Humbucker Neck",
+      "decoded_bytes": 120,
+      "role": "pickup",
+      "firmware_code": 12702,
+      "words_above_24_bits": 0,
+      "version_chars": "",
+      "twelve_string_flag": false,
+      "payload_sha256": "5675388e60eb390617b6fd310b971303354cc1a568f525e3c8a5276227c69d00"
+    }
+  ]
+}

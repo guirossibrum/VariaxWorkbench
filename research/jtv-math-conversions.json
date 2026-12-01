@@ -1,0 +1,107 @@
+{
+  "label": "emulated",
+  "quantizer": "clamp to [-1, 1] as float32, multiply by 8388607, add +0.5 or -0.5, truncate toward zero, keep 24 bits",
+  "pitch": "divide the float32 by 12, then the quantizer",
+  "pickup_gain": "pow(10, x/20) * 0.0625, round to float32, then the quantizer",
+  "preset_volume": "pow(10, x/20) * 0.5, round to float32, then the quantizer",
+  "vxfloat": "bit repack of the float32; exponent is the IEEE exponent plus one",
+  "libm_on_the_program_path": [
+    "pow in pickup gain",
+    "pow in preset volume"
+  ],
+  "libm_not_on_the_program_path": [
+    "log10 in the three inverse converters",
+    "pow in GlobalStringLevelToFractionalVXWORD, which is outside the 1,092-word program",
+    "sin, cos, sinf and cosf in pickup-widget and carousel UI"
+  ],
+  "macos": {
+    "method": "Unicorn x86-64 of the original Mach-O instructions, MXCSR 0x1F80",
+    "pow": "Factory-float check only. pow is hooked to the Unicorn scalar body of the supplied Apple libsystem_m when --apple-libm is set. log10 is not on the program path and is not called. The UI-domain comparison is ui_domain_pow.",
+    "libm_stub_inventory": {
+      "stub_count": 6,
+      "call_counts": {
+        "cos": 1,
+        "cosf": 4,
+        "log10": 4,
+        "pow": 3,
+        "sin": 1,
+        "sinf": 4
+      }
+    },
+    "factory_float_compared_values": {
+      "scalar": 149,
+      "pitch": 16,
+      "pickup-gain": 1,
+      "preset-volume": 1,
+      "vxfloat": 149
+    },
+    "factory_float_mismatch_count": 0
+  },
+  "windows": {
+    "image_sha256": "be268d1a7e22ce792e9055152a81bb013edd8047fb87c2236dd4bce057f8a3cd",
+    "emulated": true,
+    "method": "Unicorn i386 of the original PE32 instructions; x87 control word 0x027F; MXCSR 0x1F80. Startup stores IsProcessorFeaturePresent(10) at 0x525198 and 0x5252A0. Both flags are set to 1 here, so pow is the SSE body at 0x4C47C0 and the final truncate is cvttsd2si. The fyl2x fallback is the path taken only when the pow flag is zero; the UI sweep compares it.",
+    "entries": {
+      "scalar": "0x00404a70",
+      "pitch": "0x00404b10",
+      "pickup-gain": "0x00404c20",
+      "preset-volume": "0x00404cf0",
+      "vxfloat": "0x004049b0"
+    },
+    "compared_values": {
+      "scalar": 149,
+      "pitch": 16,
+      "pickup-gain": 1,
+      "preset-volume": 1,
+      "vxfloat": 149
+    },
+    "mismatches": []
+  },
+  "ui_domain_pow": {
+    "label": "emulated",
+    "inputs": {
+      "pickup-gain": 241,
+      "preset-volume": 261
+    },
+    "pow_calls": 502,
+    "pickup_widget": {
+      "min": -180,
+      "max": 60,
+      "param_min": -18.0,
+      "param_max": 6.0
+    },
+    "volume_widget": {
+      "min": -200,
+      "max": 60,
+      "param_min": -20.0,
+      "param_max": 6.0
+    },
+    "curve": "XGWidget::LinearCurve forward path at 0x1000bc568, divss of the integer widget span",
+    "apple_text_sha256": "782b42c65919bc3b3de7878ad50ba5ea4a718378ade8efabe93f3b19c2ed2b72",
+    "apple_source": "macOS 27.2.1 build 26B131 Rosetta dyld_shared_cache_x86_64.06 __TEXT of /usr/lib/system/libsystem_m.dylib, unslid 0x7ffe1e566000. This is not a Mac OS X 10.8 libsystem. No 10.8-era x86-64 libsystem was local. The Workbench 1.75 Apple 88.3.9 image is an i386 slice and the wrong ABI.",
+    "apple_resolver": "The resolver tests bit 0x10 of the byte at comm-page 0x7fffffe00023. Clear selects text+0x16350. Set selects the FMA body at text+0x15ea0.",
+    "apple_scalar_method": "Unicorn of the original instructions at text+0x16350",
+    "apple_fma_method": "The original FMA body was executed by mapping those bytes at 0x7ffe1e566000 and calling text+0x15ea0. Unicorn 2.1.4 rejects its vfma and vfmsub instructions, so that body was not emulated in Unicorn.",
+    "windows_sse_method": "Unicorn of the original PE32 instructions. Startup calls IsProcessorFeaturePresent(10) and stores EAX at 0x525198. Nonzero selects SSE pow at 0x4C47C0 when MXCSR masked with 0x7F80 is 0x1F80 and the x87 control word's low 7 bits are 0x7F. The flag was set to 1. The ftol flag at 0x5252A0 was set to 1 by the same feature, selecting cvttsd2si.",
+    "windows_fyl2x_method": "The same converters with the pow flag left zero",
+    "linux_method": "glibc pow, hooked into the Mach-O gain and volume converters",
+    "rust_method": "libm crate 0.2.16 f64 pow with force-soft-floats, audit_rust_math operation 6",
+    "double_mismatches_against_glibc": {
+      "apple_unicorn_scalar": 1,
+      "apple_native_scalar": 1,
+      "apple_native_fma": 1,
+      "rust_libm_0_2_16": 37,
+      "glibc": 0
+    },
+    "mach_o_24bit_mismatches_against_glibc_column": {
+      "glibc": 0,
+      "apple_unicorn_scalar": 0,
+      "apple_native_scalar": 0,
+      "apple_native_fma": 0,
+      "rust_libm_0_2_16": 0
+    },
+    "windows_sse_24bit_mismatches_against_mach_o": 0,
+    "windows_fyl2x_24bit_mismatches_against_sse": 0,
+    "rust_result_that_matches": "libm 0.2.16 f64 pow (force-soft-floats)"
+  }
+}
