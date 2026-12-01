@@ -28,7 +28,7 @@ offsets; add the slice offset above for framework-file offsets. Symbol names com
 from the actual symbol table. Unnamed functions are identified by address only.
 
 Ghidra 12.2/Temurin 25.0.5 provided static cross-references and pseudocode using
-the owned [PodFarmEdge.java](../scripts/PodFarmEdge.java) script. GNU objdump 2.47
+the owned [PodFarmEdge.java](../../../scripts/PodFarmEdge.java) script. GNU objdump 2.47
 independently decoded the relevant instruction ranges as data. Nothing was loaded
 as a host library. Ghidra loaded zero additional imported libraries.
 
@@ -133,7 +133,7 @@ or Rust format acceptance is added from this partial trace.
 
 ## Focused validation and preserved evidence
 
-The owned [lookup oracle](../scripts/verify_pod_farm_lookup.py) pins the complete
+The owned [lookup oracle](../../../scripts/verify_pod_farm_lookup.py) pins the complete
 x86_64 slice SHA-256 before creating an emulator. Only two independently inspected
 leaf ranges are mapped into emulated RX memory: `[0x50430,0x50487)` and
 `[0x50b00,0x50bd1)`. They have no calls, imports or system instructions. An

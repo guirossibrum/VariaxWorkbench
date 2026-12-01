@@ -123,10 +123,10 @@ No additional artifact or live query is inferred necessary.
 
 ## Focused checks and boundaries
 
-The owned offline helper [metadata words](../scripts/pod_farm_metadata_words.py)
+The owned offline helper [metadata words](../../../scripts/pod_farm_metadata_words.py)
 reconstructs only the three classified scalar-copy branches on synthetic input.
 It is separate from the Rust app and does not parse tone files or call a library.
-Six [synthetic tests](../scripts/test_pod_farm_metadata_words.py) pass: signed
+Six [synthetic tests](../../../scripts/test_pod_farm_metadata_words.py) pass: signed
 extension with distinct current/metadata words, unsigned extension, exact float
 bit preservation (including negative zero and a NaN payload), unknown-tag
 rejection, truncation and input-word bounds. This is a reconstruction check,

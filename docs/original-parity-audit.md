@@ -47,7 +47,7 @@ means an active functional or release-delivery item remains. A registered
 difference can coexist with an Open item stated on the same row.
 Connection, transport, drivers and OS integration may differ under #389.
 A build switch or pending native check is identified separately.
-The [original follow-up drafts](original-parity-follow-ups.md) preserve
+The [original follow-up drafts](archive/plans/original-parity-follow-ups.md) preserve
 the baseline findings. Current tracking is below.
 
 Messages are host-side MIDI. PC means Program Change, CC means Control

@@ -354,7 +354,7 @@ slider/quit-guard test exercises the admitted controls. These are synthetic Rust
 behaviors, not a physical compatibility test or vendor runtime oracle.
 Exact-head configured checks are tracked separately.
 
-The [POD Farm 1.12 source-recovery milestone](pod-farm-112-source-recovery.md)
+The [POD Farm 1.12 source-recovery milestone](archive/pod-farm/pod-farm-112-source-recovery.md)
 uses a separate original and remains a historical negative for that package's
 control applicability. It does not negate the independently admitted
 [Line6Edit 3.06 contract](podxt-live-control-matrix.md), and it grants no

@@ -206,9 +206,9 @@ prevent a claim of interchangeable or losslessly preserved plugin state.
 
 ## Focused verification and terminating gaps
 
-The owned [prefix helper](../scripts/pod_farm_state_prefix.py) models only fixed
+The owned [prefix helper](../../../scripts/pod_farm_state_prefix.py) models only fixed
 prefix discrimination/word projection and the VST sign-bit status projection.
-Eight [synthetic checks](../scripts/test_pod_farm_state_prefix.py) pass: little/
+Eight [synthetic checks](../../../scripts/test_pod_farm_state_prefix.py) pass: little/
 swapped-endian scalar handling with unchanged name bytes, short read, signature,
 minimum header length, unvalidated advertised total, raw span/tail handling and
 VST status classification. They deliberately demonstrate how prefix success is
