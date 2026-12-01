@@ -245,3 +245,30 @@ transitivity and indirect destinations are outside that index.
 python3 scripts/map_jtv_handlers.py /path/to/TylerVariax_2.23.vxf \
   --decoder /path/to/dsp56300-disasm --check research/jtv-223-handlers.json
 ```
+
+## Opcode history from Variax 300/600 3.10
+
+The [comparison index](../research/jtv-223-opcode-history.json) intersects
+the 39 active cases here with the 46 non-return cases in the
+[3.10 dispatch index](../research/variax-310-dispatch.json). There are
+24 shared values, 15 active only in the 2.23 family-07 chain, and 22
+active only in 3.10's table. Universal identity and CC/Program Change
+have separate entry paths in this comparison.
+
+| Classification | Evidence |
+| --- | --- |
+| Same core structure | `2A` keeps bit 0 as a session/output flag. `3C` still reads a count/offset window from the working buffer. `43` still writes a count/offset window before its terminator check. `54`, `56`, and `57` retain a six-value set/persist/get sequence. |
+| Changed behavior with the same value | `2A` also sets a relay-related flag on transition to 1. The `61` entry uses the 2.23 slot writer, distinct from 3.10's spare-sector flow, and returns the local ACK even when the slot or terminator check prevents the call. `4C` has a conditional identity-style reply in 2.23. |
+| New active values | `21` is a stored-byte range read, `2D` checks the working checksum, `52` has a tuning-setting branch, and `7F` updates typed parameter groups. The index lists the remaining new values. |
+| Values absent from this chain | The 3.10 difference upload `3B`, stored-slot read `44`, bank-name write `6C`, and reset `7D` have no active case at those values. This comparison does not establish whether another command supplies the corresponding function. |
+| Semantics pending | The rest of the shared values need side-by-side tracing beyond numeric overlap. |
+
+The Workbench HD 2.15 sender inventory is tracked in
+[#472](https://github.com/guirossibrum/VariaxWorkbench/issues/472).
+Sender-to-handler matching, including selectors, response widths, and
+model applicability, remains pending its delivery.
+
+```sh
+python3 scripts/map_jtv_history.py /path/to/TylerVariax_2.23.vxf \
+  --check research/jtv-223-opcode-history.json
+```
