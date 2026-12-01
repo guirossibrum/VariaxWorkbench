@@ -23,7 +23,17 @@ address for identity, edit-buffer read or send, stored-preset read or store,
 setups, tuner, Dual Tone, Variax/VDI, or the live-only SysEx phrases. The
 word-sum was recomputed over every block. A search of the live high copy
 did not isolate the instructions that add those words, so those bytes were
-not executed.
+not executed. Iteration 4 reads the live high copy in execution order.
+The low halfword of each big-endian word is the Thumb instruction at the
+lower address. The literal pools match an NXP LPC2220 system controller,
+external-memory controller, and PL190 VIC, and the on-chip USB addresses
+checked below occur zero times. The service manuals name that part and a
+separate Cypress CY7C68013A. The IRQ path installs SRAM handler pointers.
+The flash routine that writes external memory bank 2 does not read a
+FIFO and does not reach a parser for the iteration 3 bulk frame. Identity,
+edit-buffer read and send, store, and Dual Tone still have no ARM
+address. The block word-sum instructions did not turn up. Unicorn ran
+the four PLL-feed halfwords and did not run a checksum loop.
 
 ```sh
 python3 scripts/map_x3_container.py --bean /path/to/tngbean.x3f \
@@ -35,6 +45,8 @@ python3 scripts/map_x3_text.py --bean /path/to/tngbean.x3f \
 python3 scripts/map_x3_banks.py --bean /path/to/tngbean.x3f \
   --live /path/to/tnglive.x3f --check research/x3-banks.json
 python3 scripts/map_x3_crosswalk.py --check research/x3-model-crosswalk.json
+python3 scripts/map_x3_soc.py --bean /path/to/tngbean.x3f \
+  --live /path/to/tnglive.x3f --check research/x3-soc.json
 ```
 
 The archive scripts pin the archive SHA-256 values and refuse a different
@@ -154,10 +166,20 @@ The first mode write sets mode `0x12`. The second sets mode `0x1F`.
 `0x800400DC` in the bean high copy, and the live high copy uses the same
 literal. **Static.** At vector+`0xCC` both images contain `ADD R12, PC, #1`
 (`0xE28FC001`) and `BX R12` (`0xE12FFF1C`). **Static.** That pair is the
-ARM-to-Thumb interwork into `0x800400D5`. The following halfwords, with the
-high halfword of each big-endian word taken first, disassemble as Thumb
-(`LDR` into `R4`–`R7`, then `BX R4`) in `bean-thumb-entry.s`. **Static**
-for that prefix. The linear sweep then enters a literal pool.
+ARM-to-Thumb interwork into `0x800400D5`. The word at `0x800400D4` is
+`0x4D054C04`. **Static.** In this image the low halfword of each
+big-endian word is the Thumb instruction at the lower address, so
+`0x800400D4` executes `0x4C04` (`LDR R4, [PC, #0x10]`) and `0x800400D6`
+executes `0x4D05` (`LDR R5`). A listing that prints `4d05` at
+`0x800400D4`, including the archived `bean-thumb-entry.s`, takes the
+high halfword first and is not the execution order. The execution-order
+prefix is `LDR R4`, `LDR R5`, `LDR R6`, `LDR R7`, `MOV LR, R5`, `BX R4`.
+**Static** from a `thumbv4t` listing of that window. The four pool words
+are `0x80040095`, `0x800400F1`, `0x80040099`, and `0x80040109`, so the
+first `BX` targets Thumb `0x80040094`. A later dispatcher at
+`0x800400F8` loads `0x4000A4AD` and branches to SRAM `0x4000A4AC`. That
+body is not in this image. **Static** pool words. The linear sweep then
+enters a literal pool.
 
 The live high-copy pool was read again from the uncompressed image. The
 words at vector+`0x20` through vector+`0x34` are the addresses the `LDR PC`
@@ -177,6 +199,12 @@ the executed PC is vector+`0x20`, so the load address on the high base is
 times in the live image. `e5 1f ff f0` occurs twice, once in each ARM copy.
 **Static.** The IRQ handler pointer is not an in-image literal.
 **Unverified** whether the running CPU writes that slot outside this image.
+The load address above is the one used when the instruction executes at
+the high link address. The same encoding at ARM address `0x18` loads
+`0xFFFFF030`. The init routine below writes 2 into the low two bits of
+`MEMMAP`. The LPC21xx/LPC22xx manual UM10114 calls value 2 User RAM mode,
+which fetches the vectors from SRAM. The default handler pointer that
+init stores for that mode is the SRAM address in the next section.
 
 The FIQ literal is `0x80040084`. The word there is `0x47702001`. The vector
 enters in ARM state. The halfwords `0x4770` and `0x2001` are a Thumb
@@ -190,6 +218,163 @@ identified. **Unverified** whether any later span is DSP code.
 UI text and model names are stored with the four bytes of each 32-bit word
 reversed. The markers `L6IA` and `L6TH` are stored in file order.
 **Static.**
+
+## LPC2220 address map
+
+The live high copy's init function is Thumb at `0x80049BA0`. It returns
+through `BX R0` at `0x80049CB0`. **Static.** Its PC-relative loads, and
+the offsets the following stores use, are the LPC21xx/LPC22xx map in
+UM10114. The part name is **inferred**: the image does not contain the
+bytes `LPC2220`, and NXP documents that part as little-endian. The
+instruction words and these constants are stored big-endian, and the
+Thumb packing above is BE-32. **Unverified** whether a board strap or
+the dump's byte lanes produce that view. The address match uses the
+big-endian word values either way.
+
+| Pointer | Offsets written | Inferred UM10114 name |
+| --- | --- | --- |
+| `0xE01FC040` | `+0x40`, `+0x44`, `+0x48`, `+0x4C`, then `+0` | `MEMMAP`, with `PLLCON`, `PLLCFG`, `PLLSTAT`, `PLLFEED` |
+| `0xE01FC0C4` | `+0x3C`, `+0` | `PCONP`, and `VPBDIV` at `0xE01FC100` |
+| `0xFFE00000` | `+0`, `+8`, `+0xC` | `BCFG0`, `BCFG2`, `BCFG3` |
+| `0xE002C000` | `+0`, `+4`, `+0x14` | `PINSEL0`, `PINSEL1`, `PINSEL2` |
+| `0xE01FC1A0` | `+0` | `SCS` |
+| `0x3FFFC000` | `+0`, `+0x20` | fast GPIO, `FIO0DIR` and `FIO1DIR` |
+| `0xE0028028` | `+0`, `+0x10` | slow GPIO words `0xE0028028` and `0xE0028038` |
+| `0xFFFFF00C` | `+0`, `+8`, `+0x10`, `+0x24`, `+0x28` | `VICIntSelect`, `VICIntEnClr`, `VICSoftIntClear`, `VICVectAddr`, `VICDefVectAddr` |
+| `0xE0000000` | `+0`, `+4` | watchdog `WDMOD` and `WDTC` |
+
+`0xFFE00000` is `BCFG0`, the external-memory bank configuration, not an
+Ethernet or USB register. Bank 0 is `0x80000000`–`0x80FFFFFF`, which
+contains the link address `0x80040000`. Bank 2 is `0x82000000`. SRAM is
+`0x40000000`–`0x4000FFFF`, which contains both stack literals.
+**Inferred** from that manual, applied to these constants.
+
+The PLL sequence, with `R5` holding `0xE01FC040`, clears bits `0x60` of
+`PLLCFG`, ORs `0x20`, clears the low five bits, ORs 2, sets `PLLCON` bit
+0, stores `0xAA` then `0x55` at `PLLFEED`, waits until `PLLSTAT` bit 10,
+sets `PLLCON` bit 1, and feeds `0xAA`/`0x55` again. **Static.** The four
+feed halfwords at `0x80049BD0` are `0x20AA`, `0x64E8`, `0x2155`, `0x64E9`
+(`MOVS R0, #0xAA`; `STR [R5, #0x4C]`; `MOVS R1, #0x55`; `STR [R5, #0x4C]`).
+Unicorn 2.1.4, in-process, Thumb, little-endian, executed only those
+eight bytes with `R5 = 0xE01FC040` and a write hook. The writes were
+`0xAA` then `0x55` at `0xE01FC08C`. No device was opened and the image
+was not executed. `scripts/map_x3_soc.py --unicorn` repeats that probe.
+
+`VPBDIV` is set to 1 in its low two bits and `PCONP` is stored as
+`0x800`. `BCFG0` is stored as `0x12001CE0`. `BCFG2` and `BCFG3` are
+stored as `0x12000800`. Those configuration bitfields were not decoded.
+`PINSEL0/1/2` are stored as `0x80025505`, `0x15400403`, and
+`0x0FE149D4`. `SCS` is ORed with 1 and then with 2. The fast GPIO block
+receives `0x01D60600` at offset 0 and `0x03800000` (`0xE0 << 18`) at
+offset `0x20`. The slow GPIO words are cleared. **Static** stores.
+`MEMMAP` is read, its low two bits are cleared, and 2 is written back.
+**Static.** The copy that would place a whole vector table in SRAM was
+not found. One call copies `0x3C` bytes from `0x80040014` to
+`0x40000004` (`BL 0x800526EC` at `0x80049C70`). **Static** arguments.
+That span starts at vector `+0x14`, so it is not a reset-vector install.
+
+The VIC clear stores 0 at `VICVectAddr`, `0xFFFFFFFF` at `VICIntEnClr`
+and `VICSoftIntClear`, and 0 at `VICIntSelect`. The word stored at
+`VICDefVectAddr` is `0x40009B08`. **Static.** That is the default IRQ
+handler pointer. Its body is not in this image. The watchdog constant
+`0x057E3FFF` is stored at offset 4 of `0xE0000000`. **Static.**
+
+Other execution-order Thumb literal loads in the live high copy use the
+same family's blocks. Timer 1 addresses include `0xE0008000`,
+`0xE0008004`, `0xE0008008`, `0xE000800C`, `0xE0008014`, `0xE0008018`,
+`0xE000801C`, `0xE0008020`, `0xE0008024`, `0xE0008028`, `0xE000803C`,
+and `0xE0008070`. Timer 0 uses `0xE0004000`, `0xE0004014`,
+`0xE0004028`, `0xE000403C`, and `0xE0004070`.
+**Static** loads. For the Timer 1 offsets, the UM10114 names are `IR`,
+`TCR`, `TC`, `PR`, `MCR`, `MR0`–`MR3`, `CCR`, `EMR`, and `CTCR`.
+Timer 0's five addresses are `IR`, `MCR`, `CCR`, `EMR`, and `CTCR`.
+**Inferred** names. `0xFFFFF000` in that timer cluster is an AND mask, not a VIC
+base. UART0 `0xE000C000`, UART1 `0xE0010000`, PWM `0xE0014004`,
+`0xE0014018`, and `0xE001404C`, ADC `0xE0034000`, and SPI0 `0xE0020000`
+are further loads. **Static.** The PWM and UART functions were not
+walked instruction by instruction.
+
+The following aligned big-endian words occur zero times in both images:
+`0xFFE0C000`, `0xFFE0C200`, `0xFFE0C210`, `0xFFE0C218`, `0xFFE0C21C`
+(LPC23xx USB), `0xE0090000`, `0xE0090010`, `0xE0090018` (LPC214x USB),
+`0x7FD00000`, `0xFFE0CFF4`, `0xE01FC1C0`, `0xFFE08000`, `0xFFE04000`,
+`0xE0018000` (LPC23xx PWM1), and `0xE001C000` (I2C). **Static.** An
+LPC2220 has no on-chip USB device controller. **Inferred** from the
+part identified above and from that count.
+
+The POD X3 service manual's bean BOM, PCBA `50-02-0079`, lists part
+`15-84-2220`, "IC MCU LPC2220 16/32 Bit ARM w/64K SRAM 10B ADC LQFP144",
+reference U8, and part `15-68-6801`, "IC CONTROLLER USB 2.0 w/8052 MCU
+CY7C68013A-56PVX". The live service manual lists the same two part
+numbers, the LPC2220 at U28 and the CY7C68013A at U1. **Static** as
+those manual rows. Naming them as the processor and the USB device
+controller in this image is **inferred**. The bean tables disagree with
+each other on the CY7C68013A reference designator, so that designator
+is not used. The manuals' update steps tell the owner to check USB
+Firmware and Flash Memory as separate versions. **Static** sentence.
+The FX2's 8051 image is not this archive. **Inferred.** The bean BOM
+also lists part `15-86-1369`, an ADSP-21369. This pass did not read the
+image as SHARC code and did not copy SHARC addresses.
+
+No execution-order Thumb literal load reads a pool word `0x82000000`.
+Eighteen sites build that address with `MOVS Rd, #0x82` and `LSLS Rd, Rd,
+#24`. Within the next eight halfwords each has a `STRH` through that
+register and no `LDRH` through it. **Static**, counted by
+`scripts/map_x3_soc.py`. The one function disassembled through its
+epilogue is `0x8007188C`–`0x80071B0A`. `R5` is `0x82000000`. It stores
+fifteen halfwords through `R5` and loads none. Its only flash `BL` is
+`0x8007187E`, which passes `R1 = 1` and `R0 = 0x40004D00`. The routine
+walks a `0x40`-byte caller buffer, translates bytes through an SRAM
+table at `0x4000052C`, and keeps a struct at `0x4000062C`. **Static**
+for those addresses, the `CMP R6, #0x40`, and the store/load counts.
+The halfwords written to bank 2 are small command values combined with
+the loop index or a table byte. The table is not in this image, so the
+translated bytes are **unverified**. The routine has no halfword load
+from bank 2, and it was not followed into a parser for the MTF record.
+The MTF
+length byte, the record markers `0x01` and `0x04`, and the property
+dwords `04 00 0A 40` and `02 02 0A 40` still occur zero times, as
+iteration 3 recorded.
+
+The vectored-IRQ installer is Thumb at `0x800717F8`. It takes a source
+number in `R0` and a handler pointer in `R1`, builds `1 << source`,
+clears that source in `VICIntEnable` and `VICIntSelect`, and writes the
+handler through the SRAM table at `0x40000498`. A non-zero handler is
+stored with bit `0x20` set in the slot control word, and the source bit
+is then set in `VICIntEnable`. **Static** for that flash body. The
+flash table of `VICVectAddr0`–`15` and `VICVectCntl0`–`15`
+(`0xFFFFF100`/`0xFFFFF200` through `0xFFFFF13C`/`0xFFFFF23C`) sits at
+`0x800540D0` as data. **Static.** The halfword at `0x80053EAC` is the
+low half of the pointer `0x40004AA0`. Read as a Thumb load it calculates
+a pool inside that table. The neighboring words are `0x40004AB0` and
+zeroes, so that halfword is table data. **Static.** The only
+flash calls of the installer are `0x80074582` and `0x800746D8`. The
+first passes source 5 and the pool word `0x4000CC74`. The second passes
+source 5 and a null handler. **Static.** UM10114 numbers Timer 1 as VIC
+source 5. **Inferred.** The handler body at `0x4000CC74` is not in this
+image.
+
+`0x800715CC` configures external interrupt 0–3. `R0` must be below 4.
+The base is `0xE01FC148` (`EXTMODE`); offset 4 is `EXTPOLAR`. It then
+calls `0x80071860`, whose pool word is `0x40009B2C`. **Static.** A scan
+of the live high copy found no flash `BL` to `0x800715CC`. **Static.**
+The two other trampolines next to the installer are `0x80071868` to
+`0x40009B90` and `0x80071870` to `0x40009BD8`. The installer calls both.
+**Static.** Their SRAM bodies were not recovered, so the path from the
+vector table stops at these pointers. There is no endpoint FIFO read
+and no filled buffer to follow into a parser.
+
+The bean high copy has the same four PLL-feed halfwords at `0x80049980`,
+and its pool there contains `0xE01FC040`, `0xFFE00000`, `0x3FFFC000`,
+`0xFFFFF00C`, and `0xE01FC0C4`. Its word in the default-handler slot is
+`0x40009904`, not `0x40009B08`. Its `BCFG` pool has an additional
+`0x12001800`, and its pin and GPIO constants differ (`0x80055505`,
+`0x03CE3C00`). **Static** pool words. The bean function was not
+disassembled, so the matching stores are **inferred** from the live
+function and this pool layout. `0x4000CC74` and `0x40009B08` occur zero
+times in the bean image. The live timer-install site `0x80074582` is
+past the bean high copy, whose file span ends at the second vector run
+`0x324AC`. **Static.**
 
 ## What differs between the two images
 
@@ -786,10 +971,22 @@ was not re-derived in this pass.
 - ARM addresses, request bytes, reply bytes, and side effects for identity,
   edit-buffer read and send, stored read and store, setups, tuner, Dual
   Tone dispatch, Variax/VDI, and the live-only SysEx phrases. The driver
-  framing is recovered. The firmware receive path is not.
-- The instruction address of the block word-sum, and an emulator run of
-  those firmware bytes. The sum itself matches every block. The live high
-  copy has no straight-line word-sum loop of the shape searched above.
+  framing is recovered. Iteration 4 stops at the SRAM IRQ pointers
+  `0x40009B08`, `0x40009B2C`, `0x40009B90`, `0x40009BD8`, and
+  `0x4000CC74`, and at the bank 2 command writer. The bytes that would
+  arrive first are still the iteration 3 MTF record. No flash routine
+  followed here parses them.
+- The instruction address of the block word-sum. The sum itself matches
+  every block. The adder did not appear on the init or IRQ path, so
+  Unicorn was not run on it. The Unicorn run in this pass is the four
+  PLL-feed halfwords only.
+- The SRAM bytes copied to those handler addresses, to `0x4000A4AC`, and
+  to the bank writer's table at `0x4000052C`. The `0x3C` copy into
+  `0x40000004` is not that install.
+- A register-level tie from external bank 2 to the CY7C68013A. The part
+  is named from the service manuals. The FX2 8051 image, the manual's
+  separate USB Firmware version, is not in this archive. The bean timer
+  install is also open: the live site is past the bean high copy.
 - The bulk endpoint address. Both drivers select a pipe and store its
   handle. Neither driver puts the endpoint number in an immediate.
   Bytes 1 and 3 of an MTF record have no store in the builders.
