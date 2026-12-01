@@ -11,6 +11,8 @@ The machine-readable census is
 [research/pod-x3-parameters.json](../research/pod-x3-parameters.json).
 Iteration 2's executed display math is
 [research/pod-x3-display.json](../research/pod-x3-display.json).
+Iteration 3's owned-x87 pow rerun is
+[research/pod-x3-x87.json](../research/pod-x3-x87.json).
 Model ids and printed MIDI Values stay in
 [research/x3-model-crosswalk.json](../research/x3-model-crosswalk.json) and
 [research/x3-models.json](../research/x3-models.json). Those #502 files are
@@ -19,7 +21,8 @@ are [docs/firmware-x3-dispatch.md](firmware-x3-dispatch.md).
 
 Labels used below: **static** is a byte, hash, instruction, or manual sentence.
 **Inferred** is a grouping. **Emulated** is a result from executing original
-instructions in a CPU sandbox. **Unverified** is a runtime, name, or formula
+instructions in a CPU sandbox. **Native** is one real x87 instruction from
+the owned helper on this CPU. **Unverified** is a runtime, name, or formula
 this pass did not settle.
 
 ## Sources
@@ -251,6 +254,77 @@ Apple control word matches those Windows bytes.
 | `pow(10, -2)` | `7914ae47e17a843f` | `7c14ae47e17a843f` | `7b14ae47e17a843f` |
 | `pow(9, 0.5)` | `0100000000000840` | `0000000000000840` (3) | same as Apple |
 
+That Windows column is the iteration-2 Unicorn result. Unicorn's helpers for
+`FYL2X`, `F2XM1`, and `FSCALE` convert through host doubles.
+
+Iteration 3 runs the same body and replaces each of those three instructions,
+plus `FRNDINT`, with one instruction from
+`scripts/x87_instruction_reference.c` through
+`scripts/native_x87_reference.py`. The last narrowing is that helper's
+`FSTPL`. GearBox stays inside Unicorn. The helper saves and restores the host
+x87 state, uses the live control word, and links no libc. **Native** on this
+CPU for those instructions. **Emulated** for the surrounding guest
+instructions. The self-check `FYL2X` of 2 and 3 is tbyte
+`d043ebfd1c0de0ca0040` at both `0x027F` and `0x037F`. The helper library
+SHA-256 is
+`03eb297a481a5f64a5100dafc4c44906e39bdfa6eb76d841bf9fe38f0df366ec`,
+built by gcc 16.2.1. This is one current CPU, not every historical Intel CPU.
+
+All 261 calls enter the x87 body and leave the SSE2 stub unentered. Every
+substituted instruction sees `FPCW` `0x027F`. Two hundred fifty-nine rows
+execute `FYL2X`, `FRNDINT`, `F2XM1`, and `FSCALE` once each. Knob 0 with
+exponent 0.5 executes `FRNDINT` once. Knob 0 with exponent 2 executes
+`FRNDINT` twice. The helper's `FSTPL` matches Unicorn's `FSTP` qword of that
+same 80-bit value on all 261 rows, so the store rounding is not where the
+libraries differ.
+
+Seventy-seven of the 85 Unicorn-versus-Apple gaps close. Eight survive, each
+at 1 ULP. Two display rows whose Unicorn Windows double matched Apple now
+differ by 1 ULP. Native matches Apple on 251 rows and Rust on 253.
+`pow(9, 0.5)` and knob 7 with exponent 2, the old 9 ULP row, now match Apple
+and Rust. `pow(10, -3)` and `pow(10, -2)` now match Rust and sit 1 ULP from
+Apple.
+
+| Row | Native `FSTPL` | Apple | Rust libm 0.2.16 | Old Unicorn double |
+| --- | --- | --- | --- | --- |
+| `pow(10, -3)` | `fca9f1d24d62503f` | `fda9f1d24d62503f` (1 ULP) | same as native | `f6a9f1d24d62503f` |
+| `pow(10, -2)` | `7b14ae47e17a843f` | `7c14ae47e17a843f` (1 ULP) | same as native | `7914ae47e17a843f` |
+| knob 17, exponent 0.5 | `20ecce295b6ad73f` | `1fecce295b6ad73f` | same as Apple | opened; the old bytes matched Apple |
+| knob 49, exponent 0.5 | `9880ef0875e0e33f` | `9780ef0875e0e33f` | same as Apple | opened; the old bytes matched Apple |
+| knob 58, exponent 0.5 | `cc67239313a0e53f` | `cb67239313a0e53f` | same as Apple | same bytes |
+| knob 68, exponent 0.5 | `20ecce295b6ae73f` | `1fecce295b6ae73f` | same as Apple | same bytes |
+| knob 9, exponent 2 | `c153638ef591743f` | `c253638ef591743f` | same as Apple | `bf53638ef591743f` (2 ULP from native) |
+| knob 18, exponent 2 | `c153638ef591943f` | `c253638ef591943f` | same as Apple | `bf53638ef591943f` (2 ULP from native) |
+| knob 36, exponent 2 | `c153638ef591b43f` | `c253638ef591b43f` | same as Apple | same bytes |
+| knob 72, exponent 2 | `c153638ef591d43f` | `c253638ef591d43f` | same as Apple | same bytes |
+
+Those eight display rows are the knob positions whose doubles still differ.
+`FUN_00474c10` keeps bits `0x1000fff` of the format word, so laws `0x1000002`
+and `0x1000003` still call pow and return `pow * (hi - lo) + lo`. **Static.**
+All 35 direct callers narrow that float10 before later use. Fourteen use
+`fstp dword`. Twenty-one use `fld st(0)` and `FUN_0057e318`, the CRT
+real-to-int helper. **Static** next-instruction bytes. The text printer
+`FUN_00473990` masks the same word with `0x103f000` when bit `0x1000000` is
+set, which drops the law bits. Laws 2 and 3 therefore arrive as selector
+`0x1000000`. That arm calls `FUN_00422880`, which formats its float with the
+string `%f` at `0x5A7A7C`. **Static.** `%f` has no precision field. The C
+default for that conversion is 6 digits after the decimal. The printer does
+not call pow and does not call `FUN_00474c10`. Other printer arms use `%.0f`
+(`0x5C1BFC`), `%.1f` (`0x5C1C04`), `%.2f` (`0x5B0110`), and `%.3f`
+(`0x5C1BF4`) through `FUN_00421c10`. **Static** strings. `FUN_00421c10` was
+not executed.
+
+For the 256 display rows, `y = pow * (22000 - 10) + 10` was narrowed in this
+process. The endpoints are the image doubles at `0x5C1990` and `0x5C4510`
+and the iteration-2 harness constants. They are not a measured min and max
+for every control. Float32 of the pow, float32 of `y`, truncation of `y`,
+half-up integer of `y`, and host `%.0f`, `%.1f`, `%.2f`, `%.3f`, and `%.6f`
+of `y` agree for the native Windows body, Apple, and Rust on all 256 knobs.
+The number of knob positions whose displayed text or stored byte differs is
+0. GearBox's own sprintf was not executed. No classified caller writes the
+pow double into the 0x800 tone. The tone stores from `FUN_00456d50` do not
+call pow.
+
 Apple `_log(2)` is `ef39fafe422ee63f` and Apple `_floor(1.5)` is
 `000000000000f03f`. **Emulated** Apple, from iteration 1. Windows log and
 floor remain **unverified**.
@@ -283,14 +357,20 @@ at knob 0 and 1 at knob 127. Which on-screen control uses which format
 remains **unverified**.
 
 `FUN_0047b9f0` (`0x47B9F0`) is the 10 Hz–22 kHz map. It has no direct `E8`
-caller. The image doubles at `0x5C1990` and `0x5C4510` are 10 and 22000.
-**Static.** With rectangle `{0, 0, 127, 100}` and `vtable+0xec` returning
-0, the run stored 128 float32 values and a point count of 128. Index 0 is
-`00002041` (10), index 1 is `effe2941` (about 10.625), index 64 is
-`4cbcf143` (about 483.47), and index 127 is `00e0ab46` (22000).
-**Emulated.** The interior uses `FYL2X`, `F2XM1`, and `FSCALE`, so the
-Unicorn x87 limit above applies. Whether an EQ knob calls this function
-is **unverified**.
+caller. **Static.** It is virtual slot `+0x154` of the table at `0x5C43A0`.
+**Static** dword. The two `call [edx+0x154]` sites are `0x47B99F`, inside
+`FUN_0047b920`, and `0x5078D1`, in a switch of virtual forwards. **Static.**
+`FUN_0047b510` stores that table into the object. Its one `E8` caller is
+`0x476C49`, inside factory `FUN_004765d0`, case `0x2000014`, after
+`operator_new(0x1ec)`. **Static** decompile. Case `0x2000015` constructs a
+different class, `FUN_0047c190`, size `0x220`. The on-screen name of type
+`0x2000014` was not recovered. The image doubles at `0x5C1990` and
+`0x5C4510` are 10 and 22000. **Static.** With rectangle `{0, 0, 127, 100}`
+and `vtable+0xec` returning 0, the iteration-2 run stored 128 float32 values
+and a point count of 128. Index 0 is `00002041` (10), index 1 is `effe2941`
+(about 10.625), index 64 is `4cbcf143` (about 483.47), and index 127 is
+`00e0ab46` (22000). **Emulated** under Unicorn's x87 helpers. Those hertz
+values were not re-run with the owned helper.
 
 `FUN_00456d50` walks parameter records. The object pointer is a cdecl stack
 argument. Four `fs:` accesses are replaced inside emulator RAM so the
@@ -298,11 +378,27 @@ function can run; the file on disk is unchanged. The query, classify,
 allocator, record fill, and tag store are stubs. The rewrite arithmetic is
 the original code. Family `0x3F30` is loaded with `fild` (`0x456FAA`) and
 multiplied by the float32 at `0x5B0830` (`fmul dword` at `0x456FB6`). That
-float is about 0.0078740157. Family `0x3F00` is loaded as a float. Eight
-records ran under two list setups. Both stored eight tags and then stopped.
-**Emulated** for those stores. The empty list (`DAT_006a23cc` is 0, so id
-`0x02020000` is rewritten to `0x02020007`) stops at `0x440C74`. A list node
-whose id word is `0x02020000` stops at `0x583295`.
+float is about 0.0078740157. Family `0x3F00` is loaded as a float. Both list
+setups now return to the caller. **Emulated** control flow. Address 0 stands
+in for the thread block because this Unicorn build ignores `FS_BASE`. The
+parameter map gets an empty sentinel, parent pointer to itself and isnil at
+byte `+0x31`, so the lookup returns not-found and the second half still
+runs. `operator delete` at `0x57EA1D` is a one-byte return in emulator RAM
+so the epilogue can finish. The file on disk is unchanged. The five x87
+sites in that second half, `0x45726F`, `0x457392`, `0x4573A0`, `0x4573A6`,
+and `0x4573AC`, use the same owned helper. **Native** on this CPU for those
+instructions.
+
+The empty list (`DAT_006a23cc` is 0, so id `0x02020000` is rewritten to
+`0x02020007`) returns. It executes `FYL2X` twice, `FRNDINT` once, `F2XM1`
+once, and `FSCALE` once, and stores ten tags. The first eight records match
+the iteration-2 table below. The ninth store is tag `0x3F100001` and twelve
+zero bytes. The tenth is tag `0x3F010001` and record
+`000000000000003f00000000`, whose float32 at offset 4 is 0.5. A list node
+whose id word is `0x02020000` skips that second half: no native x87
+instruction, eight stores, and the same records as iteration 2. The
+interpolation coefficients inside `FUN_004e85a0` were not recovered as named
+formulas beyond these stores.
 
 Empty list, stored tag and float. Aux is 1 on the integer rows and 0 on
 the float rows.
@@ -392,13 +488,17 @@ python3 scripts/verify_pod_x3_parameters.py
 python3 scripts/verify_pod_x3_parameters.py --execute-math
 python3 scripts/execute_pod_x3_display.py
 python3 scripts/execute_pod_x3_display.py --write
+python3 scripts/execute_pod_x3_x87.py
+python3 scripts/execute_pod_x3_x87.py --write
 ```
 
 The first command exits 0 when the census JSON matches a fresh census. The
 second re-executes the iteration-1 math and exits 0 when those bytes match.
 The third re-executes the display harness and exits 0 when
 `research/pod-x3-display.json` matches. The fourth regenerates that file.
-All four need the pinned archives. The math commands also need Unicorn, the
-pinned GearBox and libSystem bytes, and the pinned libm 0.2.16 helper.
-Iteration 2 ran the display write and the display check. No USB, MIDI, or
-audio device was opened.
+The fifth exits 0 when `research/pod-x3-x87.json` matches a fresh owned-x87
+run. The sixth regenerates that file. All six need the pinned archives. The
+math commands also need Unicorn, the pinned GearBox and libSystem bytes, and
+the pinned libm 0.2.16 helper. The x87 commands also need gcc on this
+x86-64 CPU. Iteration 3 ran the x87 write and the x87 check. No USB, MIDI,
+or audio device was opened. Vendor code was not run as a native process.
