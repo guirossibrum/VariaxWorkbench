@@ -3,8 +3,11 @@
 use crate::preset::PresetFile;
 use line6_devices::family::variax::Preset;
 
+// Switch path: Variax Write to Device
 // #450 opens the ACK-only preset stores. #470 makes library backups optional.
 const WRITE_TO_DEVICE_LOCKED: bool = false;
+// Switch path: Variax Sync to Device
+// #450 opens the ACK-only preset stores. #470 makes library backups optional.
 const SYNC_TO_DEVICE_LOCKED: bool = false;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

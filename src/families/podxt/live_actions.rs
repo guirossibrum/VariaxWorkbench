@@ -6,8 +6,10 @@ use std::time::Duration;
 pub mod linked_variax;
 pub mod restore;
 
+// Switch path: PODxt Live diagnostic whole-tone Resend
 // Resend is a diagnostics workflow outside Line 6 Edit.
 const WHOLE_TONE_SEND_APPROVED: bool = false;
+// Switch path: PODxt Live automatic draft replay on channel selection
 // #452 and the #450 owner decision. Dirty-slot selection and hardware PC
 // use the Line 6 Edit 3.06 path, sending one 03 74 through the held session.
 const AUTOMATIC_DRAFT_REPLAY_APPROVED: bool = true;

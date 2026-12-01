@@ -1,6 +1,7 @@
 //! The PODxt Live editor's wrapped Variax controls.
 use super::{Link, Operation, Path, Request, Session};
 
+// Switch path: PODxt Live linked Variax electric controls
 // #450 opens the original wrapped electric controls from #392.
 const EDITOR_SEND_LOCKED: bool = false;
 

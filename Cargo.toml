@@ -104,6 +104,8 @@ sha2 = "0.10"
 variax-workbench = { path = ".", default-features = false, features = ["test-support"] }
 # Parse GUI source in the offline CLI parity guard.
 syn = { version = "=2.0.119", features = ["full", "visit"] }
+# Locate switch declarations and their source comments in the offline docs guard.
+proc-macro2 = { version = "=1.0.107", features = ["span-locations"] }
 # eframe's private screenshot hook (EFRAME_SCREENSHOT_TO) is for test builds only.
 # `x11` only gives winit a Linux backend in core-only test builds (X11 is loaded
 # at run time, so no system library is needed to build); it is a no-op elsewhere.

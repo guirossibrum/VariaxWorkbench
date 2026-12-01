@@ -4,6 +4,7 @@ use podxt::{ConfirmedStore, EditorStoreResult, PreparedStore, StoreControl, Stor
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 use variax_workbench::session_log::PodxtStoreOutcome;
 
+// Switch path: PODxt Live standalone original-slot setup restore
 // Standalone original-slot setup restore is separate from Line 6 Edit
 // Amp Setup save and Locker Sync. Its CLI coverage is tracked in #316.
 const SETUP_STORE_OWNER_APPROVED: bool = false;

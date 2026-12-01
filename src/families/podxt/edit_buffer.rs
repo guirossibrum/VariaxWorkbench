@@ -11,6 +11,7 @@ use line6_devices::{
     session::{Link, Session},
 };
 
+// Switch path: PODxt Live working-buffer Get, Send and Swap audition
 // #450 opens the original #393 working-buffer transfers.
 const EDIT_BUFFER_SEND_APPROVED: bool = true;
 pub const SEND_LOCK_REASON: &str = "PODxt edit-buffer sends are disabled in this build.";

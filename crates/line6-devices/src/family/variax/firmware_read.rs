@@ -14,6 +14,7 @@ use crate::{
 mod replay;
 pub use replay::replay_current_program;
 
+// Switch path: Variax Rig Check firmware compatibility evidence
 /// Released for the first owner-run Rig Check evidence read (2026-11-25, #271).
 pub const APPROVED_FIRMWARE_READ: bool = true;
 
