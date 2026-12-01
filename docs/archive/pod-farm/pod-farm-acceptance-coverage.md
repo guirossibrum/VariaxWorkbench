@@ -156,7 +156,7 @@ connected edges and the decoded raw switch above are accepted evidence.
 ## PODxt Live capability / consequence matrix
 
 This compares actual #40 findings with the independent existing
-[POD tone librarian](pod-presets.md); it does not repeat its Workbench name search.
+[POD tone librarian](../../pod-presets.md); it does not repeat its Workbench name search.
 
 | Requested capability | POD Farm evidence | Unified Rust consequence / unresolved boundary |
 | --- | --- | --- |

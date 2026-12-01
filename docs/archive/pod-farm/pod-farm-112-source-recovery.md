@@ -3,7 +3,7 @@
 This partial research milestone follows the newly provisioned original through
 one PODxt Live packed-tone consumer and one scalar conversion edge. It does not
 recover an admissible editor domain or implement value editing. [#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29)
-remains open with incomplete acceptance. The [offline librarian](pod-presets.md),
+remains open with incomplete acceptance. The [offline librarian](../../pod-presets.md),
 hardware locks, default math and application dependencies are unchanged.
 
 ## Source identity and extraction
@@ -16,8 +16,8 @@ The original is read-only and its bytes match before and after extraction.
 These pins establish identity to the supplied copy, not publisher authenticity,
 signature trust, licensing, installed state or any device identity.
 
-The separate [1.12 reader](../scripts/pod_farm_112_inventory.py) retains the
-[2.58 reader's](../scripts/pod_farm_inventory.py) original pins unchanged. It
+The separate [1.12 reader](../../../scripts/pod_farm_112_inventory.py) retains the
+[2.58 reader's](../../../scripts/pod_farm_inventory.py) original pins unchanged. It
 uses trusted 7-Zip 26.06 `l`/`x -so`, bounded gzip and the existing old-ASCII CPIO
 reader. It requires a fresh destination below ignored `analysis/`, writes files
 atomically without replacement, records links without materializing them and
@@ -198,7 +198,7 @@ tones remain ignored and are not test fixtures.
 No applicable tuple of **model/product + parameter ID + representation + accepted
 domain + units/scaling/default/step** was recovered from this POD Farm 1.12
 source candidate. A separate later
-[Line6Edit 3.06 source follow-up](podxt-live-control-matrix.md) supplies a
+[Line6Edit 3.06 source follow-up](../../podxt-live-control-matrix.md) supplies a
 positive host-scale contract for six Plexi Lead 100 amp controls. It is a distinct
 source and does not change this candidate's result. The continuation states the
 [remaining POD Farm target-preserving contract](pod-farm-112-target-applicability.md#validation-scope-and-remaining-contract).

@@ -2,7 +2,7 @@
 
 Each heading in **New issues** is a proposed title. The text beneath it is the
 issue body. **Existing issues** contains draft additions for the owner to
-use on canonical issues. The [audit](original-parity-audit.md) defines the
+use on canonical issues. The [audit](../../original-parity-audit.md) defines the
 row IDs, source baseline and owner exceptions. These drafts request
 review under #389. Device work requires the project gates, CLI parity,
 and fake-transport tests. Record hardware evidence separately.
@@ -69,7 +69,7 @@ Acceptance
 
 ### Match PODxt edit-buffer Get, Send, Merge and Swap
 
-[#393](https://github.com/guirossibrum/VariaxWorkbench/issues/393) tracks hardware verification. [Behavior comparison](podxt-edit-buffer-parity.md).
+[#393](https://github.com/guirossibrum/VariaxWorkbench/issues/393) tracks hardware verification. [Behavior comparison](../../podxt-edit-buffer-parity.md).
 
 Parity audit P06 and the connected swap portion of S04. Match
 `L6Editor.SendEditBuffer`, `L6PatchManager.RequestEditBuffer` and

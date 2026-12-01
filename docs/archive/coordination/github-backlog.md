@@ -1,5 +1,7 @@
 # GitHub work backlog
 
+This is the 2026-11-20 backlog snapshot. [GitHub issues](https://github.com/guirossibrum/VariaxWorkbench/issues) track current work.
+
 Repository: https://github.com/guirossibrum/VariaxWorkbench. Default branch: `master`.
 
 Project: https://github.com/users/guirossibrum/projects/17. All 34 issues are on
@@ -51,7 +53,7 @@ not on #5, #6 or #33. No gate is authorized. GitHub issues and the project
 remain the source of truth; the list below is the original backlog, kept for
 its history.
 
-All issues remain subject to [AGENTS.md](../AGENTS.md). Live USB/MIDI access
+All issues remain subject to [AGENTS.md](../../../AGENTS.md). Live USB/MIDI access
 is locked; creating an issue does not authorize its hardware steps.
 
 ## Offline implementation and research
@@ -101,7 +103,7 @@ is locked; creating an issue does not authorize its hardware steps.
 - [#31: Research and add Workbench HD / James Tyler Variax JTV-69 backend](https://github.com/guirossibrum/VariaxWorkbench/issues/31)
 - [#32: Research and add POD HD500X backend](https://github.com/guirossibrum/VariaxWorkbench/issues/32)
 
-See [product vision](product-vision.md). These are unimplemented roadmap targets;
+See [product vision](../../product-vision.md). These are unimplemented roadmap targets;
 the current implementation remains sequential with #3 In Progress.
 
 - [#33: Expand late-stage synthetic testing at least 5x, including bends and alternate tunings](https://github.com/guirossibrum/VariaxWorkbench/issues/33)
@@ -115,11 +117,11 @@ the current implementation remains sequential with #3 In Progress.
   Depends on #22, #21 (superseded: G1–G3 now depend on #112 and #110 through #125–#127).
 
 - [ ] [#34: Add a short guided hardware and playing check](https://github.com/guirossibrum/VariaxWorkbench/issues/34)
-  Depends on #24, #28. The [offline rehearsal app](manual-check.md) exists; control recognition and audio measurement remain pending. Target roughly five minutes, with selectors/knobs, a small note sample, bends and optional existing alternate tuning.
+  Depends on #24, #28. The [offline rehearsal app](../../manual-check.md) exists; control recognition and audio measurement remain pending. Target roughly five minutes, with selectors/knobs, a small note sample, bends and optional existing alternate tuning.
 
 Issue bodies contain acceptance criteria, code/document references and the
 hardware boundary. `docs/backlog.json` preserves the topic keys, dependencies
 and GitHub issue mapping. GitHub issue state is the source of truth for progress.
 
-The [emulation plan](emulation-plan.md) describes the proposed virtual POD/guitar
-control path, firmware/DSP feasibility work and pre-hardware test gate for #18.
+The [receiver simulation](../../receiver-simulation.md) documents the implemented
+bounded control path and the remaining firmware and DSP limits for #18.

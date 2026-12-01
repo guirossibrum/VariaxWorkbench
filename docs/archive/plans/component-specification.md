@@ -4,7 +4,7 @@ Bounded follow-up for VariaxWorkbench issue #41 after VariaxWorkbench PR #86
 (`6c63065164f0430f1b65a2d54a4f89f081c61264`). This specifies original designs;
 it implements no GUI, renderer, device operation or POD parameter behavior.
 The [first study](helix-stadium-study.md) remains the baseline and keeps its
-unresolved claims. The [machine-readable contract](component-contract.json)
+unresolved claims. The [machine-readable contract](../../visual/component-contract.json)
 contains proposed tokens, panel rectangles, focus order and state requirements.
 
 ## Additional static evidence versus inference
@@ -41,14 +41,14 @@ loading, focus animation, tooltips and actual high-DPI rendering remain unknown.
 
 ## Annotated comparisons and measurable layout
 
-[Workflow comparison](workflow-comparison.svg) places a resource-hierarchy
+[Workflow comparison](../../visual/workflow-comparison.svg) places a resource-hierarchy
 reconstruction beside original guitar and POD proposals. The reference column
 is an abstract schematic with original geometry, not vendor artwork or a
 screenshot. Numbered rows map global navigation, context, task canvas, inspector,
 library and status. The 400-unit diagram columns are explanatory miniatures,
 not the application's proposed runtime dimensions.
 
-[State and responsive board](responsive-states.svg) refines dirty prompts,
+[State and responsive board](../../visual/responsive-states.svg) refines dirty prompts,
 failed/successful saves, empty library, unsupported controls and compact layout.
 Neither board is interactive or proves a working state machine.
 

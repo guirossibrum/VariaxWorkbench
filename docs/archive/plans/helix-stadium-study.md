@@ -104,11 +104,11 @@ snapshot, scheduler or account workflow becomes a Variax/POD capability.
 
 ## Original review mockups
 
-- [Guitar editor](guitar.svg): selected virtual pickup, local editing, library and
+- [Guitar editor](../../visual/guitar.svg): selected virtual pickup, local editing, library and
   unsaved state, permanently disabled live actions.
-- [POD library](pod-library.svg): local selection, bank/slot metadata, unsupported
+- [POD library](../../visual/pod-library.svg): local selection, bank/slot metadata, unsupported
   parameter editing and successful local copy feedback.
-- [Empty/error/save states](states.svg): empty library, malformed-file error,
+- [Empty/error/save states](../../visual/states.svg): empty library, malformed-file error,
   existing-destination save refusal and keyboard focus state.
 
 All are original SVG geometry and text using system sans-serif. They embed no

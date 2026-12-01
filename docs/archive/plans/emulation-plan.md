@@ -11,7 +11,7 @@ CPU/DSP, peripheral, memory map, bootloader, calibration or physical behavior.
 The existing CPU oracle runs the original **computer-side Workbench library**.
 It does not run the POD firmware or the guitar's DSP firmware. The in-memory Rust model now covers selected metadata sessions and Variax
 receiver stages, with independent updater host-reference hashes. It is not a
-complete POD or guitar simulator. See [implemented scope](receiver-simulation.md). No existing result establishes complete audio equivalence,
+complete POD or guitar simulator. See [implemented scope](../../receiver-simulation.md). No existing result establishes complete audio equivalence,
 bootloader recovery or physical safety.
 
 ## Layers to build and verify
@@ -29,7 +29,7 @@ bootloader recovery or physical safety.
 The POD image expands to 1 MiB in 19 regions; the Variax image to 442,402 bytes
 in four regions. Those region counts and integrity checks are established. Selected
 region meanings, executable formats and boot receive paths are statically mapped
-in [firmware layout](firmware-map.md) and [update research](update-recovery.md).
+in [firmware layout](../../firmware-map.md) and [update research](../../update-recovery.md).
 Complete hardware maps and physical boot/recovery behavior are not established.
 
 ## Proposed offline test environment
@@ -58,10 +58,8 @@ The simulator should cover:
   established; no invented claim that successful packet handling proves sound.
 
 Use original Java/native routines, captured golden packets and independent
-reference decoders to validate the simulator. Reusing the same new Rust codec
-on both sides is not sufficient evidence: the same bug could make sender and
-receiver agree. Mark each modeled behavior as observed, recovered from original
-code, inferred, or not implemented.
+reference decoders to validate the simulator. Mark each modeled behavior as
+observed, recovered from original code, inferred, or not implemented.
 
 ## Test gate before any real connection
 

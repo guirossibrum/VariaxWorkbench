@@ -140,7 +140,7 @@ L6P2/plugin-state preservation remain unresolved.
 
 ## Focused verification and remaining scope
 
-The owned [resource contract helper](../scripts/pod_farm_resource_contract.py)
+The owned [resource contract helper](../../../scripts/pod_farm_resource_contract.py)
 checks the three exact resource hashes and selects the explicit model/identifier
 pair. It confirms one signed 0/1 endpoint record in each source. It never runs
 the native loader or its authorization filters. Its resource parser is stricter

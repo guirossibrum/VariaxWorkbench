@@ -17,10 +17,12 @@ The Rust tests compare independently generated synthetic stream hashes, send
 counts and relevant fragment lengths to that reference. They do not copy vendor
 code, firmware, saved packets or user settings into the test suite.
 
-The sender descriptions and receiver parser have separate traversals. The host
-reference corroborates packing, not all receiver semantics. Receiver intent
-ordering comes from static firmware instructions, not firmware execution or an
-observed physical state. The test-only JSON reader uses the already locked
+The sender descriptions and receiver parser have separate traversals.
+Reusing the same new Rust codec on both sides is not sufficient evidence.
+A shared bug could make sender and receiver agree. The host reference
+corroborates packing, not all receiver semantics. Receiver intent ordering
+comes from static firmware instructions, not firmware execution or an observed
+physical state. The test-only JSON reader uses the already locked
 `serde_json` version; it adds no production core dependency.
 
 ## Implemented model

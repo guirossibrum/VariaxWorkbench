@@ -197,7 +197,7 @@ the provider pass; Windows plugin formats remain unproved.
 
 ## Reproduction, evidence and remaining definitions
 
-The owned [Ghidra selector](../scripts/PodFarmEdge.java) now supports `name:`,
+The owned [Ghidra selector](../../../scripts/PodFarmEdge.java) now supports `name:`,
 `scalar:` (including memory displacements), `--list` and qualified callee
 coordinates. These select static program data; they do not execute the input.
 For an already imported pinned program, use headless `-process`, `-noanalysis`,
