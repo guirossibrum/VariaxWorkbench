@@ -25,9 +25,9 @@ reproducibility.
 
 The three regions cover the chunk exactly. Every `dinf` declares version
 2.23. The archive contains one declared product and has no per-model image
-directory in the container. Whether the code or data selects a variant
-internally, and the host's exact applicability checks for the three guitars,
-remain unverified.
+directory in the container. The internal bank-directory selector described below demonstrates
+variant-specific data in that image. The host's exact applicability
+checks for each guitar remain unverified.
 
 Type 0 has 144 records with the same three little-endian 24-bit header
 fields as the 3.10 main loader. There are 119 records with tag 0, eight with
@@ -110,8 +110,19 @@ The nine groups of five at sectors 10–54 have a common name stem within
 each group and descend from suffix 5 to 1. The group at sectors 5–9 also
 has that pattern, making ten named groups. Sectors 0–4 duplicate
 individual programs elsewhere, and sectors 55–59 include three differently
-named programs and two duplicates. These are archive groups; displayed
-banks, bank names and model-specific assignments need the host mapping.
+named programs and two duplicates. These are archive groups.
+
+The type-0 Y load contains two 22-entry bank directories, at
+`Y:0x1B1A` and `Y:0x1BC1`. Each entry is an 18-byte field terminated
+by NUL and padded. The first has Custom banks and F-/U- pairs for the
+ten classic names. The second includes User I–IV and Shuriken, Jazz,
+World and Twang banks. At `P:0x3AB0`, values 6 and 7 of `Y:0x0757`
+select the Shuriken-style directory. The branch copies 132 words to
+`Y:0x0D23` and calls `P:0x2810` to persist that directory. Other
+values select the classic directory. `P:0x2822` reads 132 words back
+from the same SPI address, `0x008000`, into the reply's RAM table.
+This establishes the firmware branch and table sizes. The host mapping
+from product variants to this setting remains pending.
 
 The firmware's read check at `P:0x288D` sums `0x443` packed words,
 then `P:0x28A2` compares against the word at slot base plus `0xCC9`.
@@ -202,7 +213,7 @@ has no timeout counter of its own.
 | Op | Entry | Static action | Reply |
 | --- | --- | --- | --- |
 | `14` | `3232` | Decodes two words into `Y:1541–1542`, then passes through `5637` to `X:21D3–21D4`. | — |
-| `18` | `323F` | Checks F7. Selector 0 queries `Y:0757`; selector `55` changes it and calls the persistence helpers. Meaning of the setting unverified. | One value as the first byte after the header |
+| `18` | `323F` | Checks F7. Selector 0 queries `Y:0757`; selector `55` changes it and calls the persistence helpers. The value also selects the bank directory on the `62` path. | One value as the first byte after the header |
 | `19` | `3264` | Reads selector and next byte. Selectors 0–4 and 5–9 use different `Y:10E4–10ED` table paths and queue different operations. | `6E` identity-style reply precedes selection |
 | `1A` | `32A2` | Compares four saved bytes against `X:2841–2844`. | A Boolean value after the header |
 | `1B` | `32C3` | Tests F7. Reads two six-word windows from `Y:07DA + 3s` and `Y:06E9 + 3s`; no selector bound in this branch. | `1B`, echoed selector, 72 nibbles |
@@ -232,12 +243,12 @@ has no timeout counter of its own.
 | `5D` | `35A1` | Calls `3A61`; validated staged data can reach `28B5`, which checks a checksum before erase/program. | `71` or `73` at handler level |
 | `60` | `35A8` | Calls `37D4`; receives words into staging RAM and compares a received field before calling the same flash helper. | `71` or `73` at handler level |
 | `61` | `35AF` | Reads slot and terminator. For F7 and slot below 60, recalculates the working checksum and calls `282A` to program a slot sector. The helper calls `2793` with sector `0x40+slot`, then writes `0x444` words to the slot base. | `71` even on the local invalid-slot or bad-terminator branch |
-| `62` | `35D4` | Calls `3AB0`. Selects one of two 132-word templates, stages and calls the settings write path before processing the remaining input. | Result-dependent `71` or `73` |
+| `62` | `35D4` | Calls `3AB0`. Selects one of two 22-name bank directories, stages and calls the directory write path before processing the remaining input. | Result-dependent `71` or `73` |
 | `67` | `35DB` | Calls `3AE9` and the shared parser at `3B14`; reaches the post-reply helper `3A3F`. | Result-dependent `71` or `73`; parser side effects incomplete |
 | `69` | `35E2` | Selector 1 reads six words, four live version digits, and fixed/table fields. | Structured `69` reply |
 | `6A` | `35F1` | Selector 1 reads two words beginning at `Y:1110`. | Structured `6A` reply, two three-byte values |
 | `6B` | `3600` | Selector 1 reads no memory values in the reply helper. | `6B 02 78 79` |
-| `6D` | `360F` | Tests F7, gets a slot index, then sends three bytes per word from a six-word flash read. | `6D` plus 18 bytes; bank-name interpretation inferred from width and 3.10 counterpart |
+| `6D` | `360F` | Tests F7, maps the saved program index through `54A1`, divides by five and returns a six-word name from `Y:0D23`. | `6D` plus 18 bytes |
 | `6F` | `361D` | Selector 1 reads eight consecutive flash bytes starting at address 0. | `6F 02`, 16 nibble bytes and two nibble bytes of the sum |
 | `75` | `362A` | Reads a selector and dispatches 0–7 to the field-read table. Out-of-range values get the echoed selector only. | `75`, echoed selector, and two value bytes for selectors 0–7 |
 | `7B` | `36BB` | Writes 30 decoded words to `X:16FF` before checking F7. | `66` on bad terminator |

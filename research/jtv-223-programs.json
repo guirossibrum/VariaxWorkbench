@@ -405,6 +405,62 @@
       "program_sha256": "2f1c1bbaf024da723188a857efefab4182cc7e23de4b7ea6fe3cc8e4bc082325"
     }
   ],
+  "bank_directories": [
+    {
+      "base": "Y:0x1B1A",
+      "names": [
+        "CUSTOM 1",
+        "F-T-MODEL",
+        "F-SPANK",
+        "F-LESTER",
+        "F-SPECIAL",
+        "F-R-BILLY",
+        "F-CHIME",
+        "F-SEMI",
+        "F-JAZZBOX",
+        "F-ACOUSTIC",
+        "F-RESO",
+        "CUSTOM 2",
+        "U-T-MODEL",
+        "U-SPANK",
+        "U-LESTER",
+        "U-SPECIAL",
+        "U-R-BILLY",
+        "U-CHIME",
+        "U-SEMI",
+        "U-JAZZBOX",
+        "U-ACOUSTIC",
+        "U-RESO"
+      ]
+    },
+    {
+      "base": "Y:0x1BC1",
+      "names": [
+        "USER I",
+        "USER II",
+        "USER III",
+        "USER IV",
+        "F-SHURIKEN",
+        "F-T-MODEL",
+        "F-SPANK",
+        "F-LESTER",
+        "F-ACOUSTIC",
+        "F-JAZZ",
+        "F-WORLD",
+        "F-TWANG",
+        "CUSTOM 1",
+        "CUSTOM 2",
+        "U-SHURIKEN",
+        "U-T-MODEL",
+        "U-SPANK",
+        "U-LESTER",
+        "U-ACOUSTIC",
+        "U-JAZZ",
+        "U-WORLD",
+        "U-TWANG"
+      ]
+    }
+  ],
   "type_2_checksum_blocks_in_first_block": [
     {
       "offset_in_type_2": 6144,

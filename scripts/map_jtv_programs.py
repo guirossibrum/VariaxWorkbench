@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from map_jtv_container import ARCHIVE_SHA256, parse
+from map_jtv_dispatch import memory_images
 
 SECTOR_BYTES = 0x1000
 PROGRAM_BYTES = 0xCCC
@@ -20,6 +21,23 @@ def name_of(program):
     if not all(0x20 <= character <= 0x7E for character in text):
         raise ValueError("program name is not printable ASCII")
     return text.decode("ascii").rstrip()
+
+
+def bank_directories(archive):
+    y = memory_images(archive)[2]
+    directories = []
+    for base in (0x1B1A, 0x1BC1):
+        names = []
+        for bank in range(22):
+            address = base + bank * 6
+            packed_name = b"".join(y[address + i].to_bytes(3, "big") for i in range(6))
+            name, terminator, remainder = packed_name.partition(b"\0")
+            if (not name or not terminator or any(c not in (0, 0x20) for c in remainder)
+                    or not all(0x20 <= c <= 0x7E for c in name)):
+                raise ValueError(f"unexpected bank name field at Y:{address:#x}")
+            names.append(name.decode("ascii"))
+        directories.append({"base": f"Y:0x{base:04X}", "names": names})
+    return directories
 
 
 def inventory(archive):
@@ -117,6 +135,7 @@ def inventory(archive):
         "name_bytes": NAME_BYTES,
         "identical_program_sector_groups": [group for group in copies.values() if len(group) > 1],
         "named_programs": records,
+        "bank_directories": bank_directories(archive),
         "type_2_checksum_blocks_in_first_block": checksummed_blocks,
         "type_2_candidate_table_blocks": tables,
     }
@@ -135,7 +154,7 @@ def main():
             raise ValueError(f"inventory differs from {args.check}")
         else:
             print(f"PASS: {result['checked_programs']} program checksums and five type-2 blocks")
-    except (OSError, ValueError) as error:
+    except (KeyError, OSError, ValueError) as error:
         parser.exit(1, f"{parser.prog}: {error}\n")
 
 
