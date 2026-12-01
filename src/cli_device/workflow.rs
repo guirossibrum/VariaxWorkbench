@@ -384,7 +384,7 @@ pub(super) fn run<B: Backend>(
             return variax_select::run(request, *preset, trace, inventory, backend);
         }
         Action::Store(slot, backup) => {
-            return store::run(request, *slot, backup, trace, inventory, backend);
+            return store::run(request, *slot, backup.as_deref(), trace, inventory, backend);
         }
         _ => {}
     }

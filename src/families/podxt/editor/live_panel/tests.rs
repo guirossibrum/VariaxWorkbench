@@ -790,7 +790,6 @@ fn setup_transfer_hooks_read_staged_candidates_and_publish_only_the_acknowledged
     let stored = live.stored_tone(first).unwrap().clone();
     live.snapshot.library.insert(second.address(), stored);
     assert_eq!(live.locker_cached_patch(first).unwrap().name(), "Saved 5B");
-    assert!(live.locker_backup_directory().is_none());
 
     let setup = Location::new(BankKind::FxSetups, 0).unwrap();
     live.snapshot

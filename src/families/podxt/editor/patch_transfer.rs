@@ -364,12 +364,8 @@ impl PodxtEditor {
                     .stage_locker_patch_marked(dialog.slot, &candidate)?;
                 if write {
                     transfer::flash_admission()?;
-                    let backup = self
-                        .live
-                        .locker_backup_directory()
-                        .ok_or("Choose the verified PODxt library backup in Tone Locker.")?;
                     let payload = variax_workbench::podxt_edit_buffer::encode(&candidate)?;
-                    let confirmed = transfer::prepare_flash(backup, dialog.slot, payload)?;
+                    let confirmed = transfer::prepare_flash(dialog.slot, payload)?;
                     let attachment = self
                         .live
                         .patch_attachment()

@@ -85,6 +85,8 @@ impl Workbench {
             device_check_open: false,
             device_check_notice: String::new(),
             backup_choice: None,
+            startup_backup: None,
+            startup_backup_enabled: false,
             backup_rx: None,
             backup_cancel: None,
             tone_choice: None,
@@ -160,6 +162,7 @@ impl Workbench {
         }
         // Screenshot runs target the requested editor view.
         app.startup_connection = options.screenshot.is_none();
+        app.startup_backup_enabled = app.startup_connection;
         app.screenshot = options.screenshot;
         // Apply the startup view only while opening the startup file or example.
         app.defaults.startup_panel = None;
@@ -1226,6 +1229,7 @@ impl Workbench {
         self.device_check_window(ctx);
         self.detect_dialog(ctx);
         self.connection_window(ctx);
+        self.startup_backup_dialog(ctx);
         // Window closes discard their actions before any late picker result runs.
         self.poll_picker(ctx);
     }

@@ -79,26 +79,33 @@ impl Prepared {
             }
         };
         stopping()?;
-        let backup = CompletedVariaxBackup::import(&request.destination)
-            .map_err(|error| format!("{} {error}", sync::BACKUP_REQUIRED))?;
-        let restore_images =
-            sync::read_restore_images(&backup, request.slots.iter().copied(), stopping)?;
-        let baselines = request
-            .slots
-            .iter()
-            .zip(&restore_images)
-            .map(|(&preset, image)| {
-                let (bank, slot) = position(preset);
-                Ok((bank, slot, sync::decode_model(image)?))
-            })
-            .collect::<Result<Vec<_>, String>>()?;
-        prepared.document.accept_guitar_models(&baselines, false)?;
+        // An explicitly supplied legacy baseline can still filter unchanged Sync rows.
+        if !request.destination.as_os_str().is_empty() {
+            let backup = CompletedVariaxBackup::import(&request.destination)?;
+            let restore_images =
+                sync::read_restore_images(&backup, request.slots.iter().copied(), stopping)?;
+            let baselines = request
+                .slots
+                .iter()
+                .zip(&restore_images)
+                .map(|(&preset, image)| {
+                    let (bank, slot) = position(preset);
+                    Ok((bank, slot, sync::decode_model(image)?))
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            prepared.document.accept_guitar_models(&baselines, false)?;
 
-        prepared.targets.retain(|target| {
-            let (bank, slot) = position(target.position);
-            request.action != sync::Action::Sync || prepared.document.slot_is_unsent(bank, slot)
-        });
+            prepared.targets.retain(|target| {
+                let (bank, slot) = position(target.position);
+                request.action != sync::Action::Sync || prepared.document.slot_is_unsent(bank, slot)
+            });
+        }
         if !prepared.targets.is_empty() || !prepared.banks.is_empty() {
+            if prepared.targets.is_empty() {
+                prepared.stores = Some(Vec::new());
+                prepared.prepare_playback(request, data_root)?;
+                return Ok(prepared);
+            }
             let preferences = data_root
                 .ok_or("Variax stores require a local app data directory.")?
                 .join("editor-preferences.txt");

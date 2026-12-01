@@ -309,13 +309,7 @@ impl VariaxEditor {
             .remember_backup(&import.receipt)
             .and_then(|()| self.adopt_startup_library(import.bundle, origin));
         let outcome = match result {
-            Ok(()) => {
-                #[cfg(feature = "usb")]
-                {
-                    self.device_sync.imported_backup = Some(import.receipt.folder().to_owned());
-                }
-                Disposition::Applied
-            }
+            Ok(()) => Disposition::Applied,
             Err(error) => {
                 self.error = Some(format!(
                     "Could not remember the Variax library backup: {error}"

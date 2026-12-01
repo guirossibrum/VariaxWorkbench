@@ -18,38 +18,37 @@ const ACK: &[u8] = &[0xf0, 0, 1, 0x0c, 7, 4, 0x71, 0xf7];
 const NAME: &str = "Original";
 
 #[test]
-fn editor_store_preflight_requires_backup_for_models_and_bank_names() {
-    use variax_workbench::{
-        bundle::BundleFile,
-        variax_device_sync::{Action, BACKUP_REQUIRED, prepare_stores},
-    };
+fn editor_store_prepares_models_and_bank_only_writes_without_a_backup() {
+    use variax_workbench::variax_device_sync::{Action, prepare_stores};
 
     let root = tempfile::tempdir().unwrap();
     let preferences = root.path().join("editor-preferences.txt");
     let target = Target {
         position: Preset::new(0, 0).unwrap(),
-        model: BundleFile::new_default_bundle().unwrap().banks()[0].presets()[0].clone(),
+        model: PresetFile::default_legacy_model().unwrap(),
     };
     let models = std::slice::from_ref(&target);
     for action in [Action::WriteSelected, Action::Sync] {
-        // A bank-only write supplies no model targets.
-        for targets in [models, &[]] {
-            let result = prepare_stores(action, Some(&preferences), None, targets, || {
-                panic!("backup must be resolved before preparing writes");
-            });
-            assert_eq!(result.unwrap_err(), BACKUP_REQUIRED);
+        assert!(
+            prepare_stores(action, None, &[], || Ok(()))
+                .unwrap()
+                .unwrap()
+                .is_empty()
+        );
+        if variax_workbench::variax_live_buffer::editor_math_profile_allowed() {
+            assert_eq!(
+                prepare_stores(action, Some(&preferences), models, || Ok(()))
+                    .unwrap()
+                    .unwrap()
+                    .len(),
+                1
+            );
         }
     }
     assert!(
-        prepare_stores(
-            Action::ReadUnmodified,
-            Some(&preferences),
-            None,
-            models,
-            || {
-                panic!("read-only tasks do not prepare writes");
-            }
-        )
+        prepare_stores(Action::ReadUnmodified, None, models, || {
+            panic!("read-only tasks do not prepare writes");
+        })
         .unwrap()
         .is_none()
     );
@@ -786,7 +785,7 @@ fn mac_library_route_reads_saved_metadata_and_refuses_stores_without_backup() {
             let report = execute(
                 action,
                 &attachment,
-                (None, None),
+                None,
                 Batch {
                     models: &models,
                     banks: if action == Action::ReadUnmodified {

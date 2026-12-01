@@ -198,24 +198,11 @@ fn close_dismiss_and_cancel_skip_discovery_and_interrupted_read_releases() {
 }
 
 fn admitted_store(fake: &Fake, slot: &str) -> Report {
-    let temp = tempfile::tempdir().unwrap();
-    let backup = store::backup(temp.path());
-    let request = parse(
+    invoke(
         W::DeviceStoreCurrent,
-        &[
-            "podxt".into(),
-            slot.into(),
-            backup.into(),
-            "--yes".into(),
-            "--confirm".into(),
-        ],
-    )
-    .unwrap();
-    super::super::run(
-        &request,
-        &Trace::begin(Endpoint::Podxt),
-        || Ok(fixture()),
+        &["podxt", slot, "--yes", "--confirm"],
         fake,
+        fixture,
     )
 }
 
@@ -244,7 +231,7 @@ fn admitted_store_binds_the_destination_and_rechecks_the_playing_bytes() {
             .detail
             .as_deref()
             .unwrap()
-            .contains("changed during backup verification")
+            .contains("channel or tone changed")
     );
     assert_eq!(fake_stale.closed.get(), 1);
 
@@ -255,7 +242,6 @@ fn admitted_store_binds_the_destination_and_rechecks_the_playing_bytes() {
     write.extend_from_slice(&candidate[7..]);
     script.extend([
         identity(),
-        step(PodxtRequest::Stored(slot), store::tone()),
         (write, None),
         (
             vec![0xf0, 0, 1, 0x0c, 3, 0x72, 0xf7],

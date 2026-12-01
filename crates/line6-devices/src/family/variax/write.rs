@@ -865,7 +865,7 @@ pub fn read_editor_bank_name<L: Link>(
     Ok(read_current_bank_name(session)?.name)
 }
 
-/// Send the original bank-name transaction inside an open patch block.
+/// Workbench 1.75 L6VariaxPatchManager.SendBankName inside an open patch block.
 pub fn store_editor_bank_name<L: Link>(
     session: &mut Session<L>,
     bank: u8,
@@ -891,19 +891,19 @@ fn send_bank_name<L: Link>(
     Ok(())
 }
 
-/// Update the selected bank's name and read it back. Selecting a bank sends
-/// Workbench's program change to switch position zero and changes the preset.
-pub fn rename_bank<L: Link>(
-    session: &mut Session<L>,
-    bank: u8,
-    name: &str,
-) -> Result<String, String> {
+/// Store the selected bank name using the Workbench 1.75 send sequence.
+pub fn rename_bank<L: Link>(session: &mut Session<L>, bank: u8, name: &str) -> Result<(), String> {
     if let Some(reason) = bank_name_store_refusal() {
         return Err(reason.into());
     }
-    rename_bank_with_readback(session, bank, name)
+    let location = Preset::new(bank, 0).ok_or("Invalid Variax bank.")?;
+    let bytes = name_field(name, 0)?;
+    transaction(session, G7, true, |session| {
+        send_bank_name(session, location, &bytes)
+    })
 }
 
+#[cfg(test)]
 fn rename_bank_with_readback<L: Link>(
     session: &mut Session<L>,
     bank: u8,

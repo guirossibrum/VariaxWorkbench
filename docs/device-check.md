@@ -48,6 +48,13 @@ through `bank-names/11.syx` hold their raw replies and are covered by
 Older backups load with no bank names. `variax-probe compare` compares the
 preset replies across both formats.
 
+The separate **full Variax backup** reads each name twice at the same
+selection and compares all 18 name bytes before saving the first reply.
+A mismatch stops the sweep, preserves completed captures and attempts the
+usual switch-back. The manifest and file layout are unchanged. The
+firmware returns bank names from its working table, and saved string
+levels still need verified persistence evidence. [#461](https://github.com/guirossibrum/VariaxWorkbench/issues/461)
+
 The offline Java recorder exercised Workbench's `RequestBundle` with 120
 synthetic metadata replies and 12 synthetic name replies. Its MIDI transcript
 matched the Rust fake transport for the 192 sweep messages, session-on

@@ -836,6 +836,7 @@ guided Device Check and the full-byte Variax library backup.
 variax-workbench device check
 variax-workbench device check --report --save-report device-check.txt
 variax-workbench device backup variax --full --output BACKUP_ROOT --json --yes
+variax-workbench device backup variax --skip
 ```
 
 - Device Check prompts for the USB list, one bounded Variax identity request,
@@ -850,7 +851,8 @@ variax-workbench device backup variax --full --output BACKUP_ROOT --json --yes
   Ctrl+C stops the ladder. An in-flight settings read finishes its checked
   release before the command returns.
 - The Linux Device Check extension `backup variax --full` verifies the attached rig, then reads all
-  60 stored programs, bank names and metadata. It changes presets and
+  60 stored programs and their metadata. It reads each of the 12 bank names
+  twice and checks the exact name bytes before accepting it ([#461](https://github.com/guirossibrum/VariaxWorkbench/issues/461)). It changes presets and
   attempts to reselect the original. Verified program files contain 3,276
   bytes each, including the firmware checksum. A stopped sweep preserves
   completed files in an `-INCOMPLETE` folder and reports how many full
@@ -945,9 +947,8 @@ guided live check offers steps 1â€“3. Its sanitized report still covers steps 1â
 String Volume Setup uses the editor's Linux USB route. Read and temporary
 edit are enabled. Give slider fractions in low-E to high-E order or pass
 `--current` to use the initial slider positions. Enter, EOF or Ctrl+C
-restores the starting levels when previewing. `store` and `test store` refuse until
-verified backup and recovery cover the saved levels. `test preview` retains
-the exact RAM backup and read-back procedure.
+restores the starting levels when previewing. `store` sends one confirmed
+request. The `test` modes retain their RAM evidence and read-back procedure.
 [Test card](../src/families/variax/editor/string-volume-test-card.md)
 
 | Capability | Variax 600 | PODxt Live |
@@ -1153,7 +1154,7 @@ models and targets the working buffer. Targeted Send stages the Tone
 destination for Sync. Amp Setup uses the current amp's fixed slot and
 retains its name. With `--stage`, it records the edit locally. The
 separate `--write --yes` decision requests a G7 store and needs the
-configured verified backup. FX Setup stages for Sync and uses the existing
+confirmed destination. FX Setup stages for Sync and uses the existing
 slot name when the name argument is omitted. A single `--cancel` after
 any action leaves the library and current patch as they were.
 
@@ -1380,7 +1381,7 @@ the current-tone store and both backup verification actions.
 variax-workbench device review-current-store podxt --yes --confirm
 variax-workbench device verify-current-store-backup podxt BACKUP_DIR --yes --confirm
 variax-workbench device verify-whole-tone-backup podxt BACKUP_DIR --yes --confirm
-variax-workbench device store-current podxt 17B BACKUP_DIR --yes --confirm
+variax-workbench device store-current podxt 17B --yes --confirm
 variax-workbench device review-current-store --cancel
 ```
 
@@ -1393,9 +1394,9 @@ permission for a later invocation. Use `--unit ID` when more than one
 PODxt Live is listed. `--json` is available for each device operation.
 
 Store requires the explicitly named channel to match the playing channel.
-The shared replacement-store switch is enabled. The admitted procedure rechecks the playing
-tone after backup verification, compares the addressed saved slot with its
-backup entry, and verifies exact read-back after the receipt. Ctrl+C requests
+The shared replacement-store switch is enabled. The admitted procedure rechecks
+the playing tone and verifies exact read-back after the receipt. An optional
+explicit backup adds comparison with its addressed slot entry. Ctrl+C requests
 a stop before dispatch. The receipt and read-back finish after dispatch.
 Use `--cancel` by itself on `review-current-store` or `store-current` to close
 the review before discovery. Native verification is pending.
@@ -1413,7 +1414,6 @@ open podxt Rehearsal.l6t
 podxt device-locker stage-editor 1A
 podxt device-locker rename 1B "Second tone"
 podxt device-locker queue sync
-podxt device-locker backup ./podxt-backup
 podxt device-locker prepare batch
 podxt device-locker store batch --yes --confirm
 ```
@@ -1430,8 +1430,8 @@ stage changes against the addressed slot, preserving unassigned device bytes.
 `queue selected` queues the selected slot. `queue slots SLOT... --confirm`
 queues a specified subset, matching the Sync checklist. `queue sync` queues
 all modified slots. Use the slot name in `prepare` and `store` for a single
-queued slot or `batch` for the whole queue. Prepare verifies the complete
-#222 backup and each staged baseline locally. Store takes one confirmation,
+queued slot or `batch` for the whole queue. Prepare uses the loaded slot
+baseline for each staged edit. Store takes one confirmation,
 sends every selected slot in bank order, then sends one commit and waits for
 the device's result. After checked release, the stored-slot image uses the
 acknowledged payload with the full in-memory document retained. When the CLI Locker represents a current device
@@ -1457,8 +1457,9 @@ Variax Write to device, Read unmodified, Revert, and Sync on the supported
 Linux USB route through a PODxt Live.
 
 ```sh
-variax-workbench device write-to-device variax DRAFT.vwb BACKUP_DIR --slot 2 0 --yes --confirm
-variax-workbench device sync variax DRAFT.vwb BACKUP_DIR --slot 2 0 --slot 2 1 --yes --confirm --json
+variax-workbench device write-to-device variax DRAFT.vwb --slot 2 0 --yes --confirm
+variax-workbench device sync variax DRAFT.vwb --slot 2 0 --slot 2 1 --yes --confirm --json
+variax-workbench device sync variax DRAFT.vwb --bank 2 --yes --confirm
 variax-workbench device read-unmodified variax DRAFT.vwb NEW.vwb --slot 2 0 --yes --confirm
 variax-workbench device revert variax DRAFT.vwb NEW.vwb --slot 2 0 --slot 2 1 --yes --confirm
 ```
@@ -1471,13 +1472,13 @@ those positions from the guitar and save a new copy after checked release.
 The input file is preserved. The last position read or verified is left
 playing.
 
-Write and Sync use separate enabled switches. They require a verified firmware 3.10 backup with byte-level
-restore images. Sync considers only modified models among the named slots.
-The shared procedure verifies the restore image locally and marks the
-slot complete on the editor acknowledgement. If the outcome is uncertain, the command stops the batch
-and reports the warning and any remaining pending slots. Ctrl+C requests
-a stop and checked release. Each command also accepts `--cancel` by itself.
-Bank-name storage remains unavailable pending separate backup and recovery coverage under [#205](https://github.com/guirossibrum/VariaxWorkbench/issues/205).
+Write and Sync use separate enabled switches. Select model positions with
+`--slot` and bank names with `--bank`. Supply an optional verified library
+baseline to have Sync filter unchanged selected models. Preset stores mark
+a slot complete on the editor acknowledgment. Bank-name writes use the
+Workbench 1.75 send sequence. If the outcome is uncertain, the command stops
+and reports remaining pending rows. Ctrl+C requests a stop and checked
+release. Each command also accepts `--cancel` by itself.
 
 ### Variax playback and backup
 
@@ -1487,7 +1488,7 @@ Bank-name storage remains unavailable pending separate backup and recovery cover
 | Get Edit Buffer playback | `device download variax --adopt-edit-buffer --yes --output FILE` | Enabled on the supported Linux USB route. Reads settings, uploads the model to the working buffer and saves a new file. Use `--edit-buffer` for a read-only capture. |
 | Save Backup Bundle | `device download variax --backup-bundle --playing-model FILE --yes --output NEW.vwb` | Enabled on supported routes. Reads with DSP active, saves the new bundle, then plays the supplied working model. Supply `--playing-slot BANK SLOT` to return to a synchronized slot. |
 | Refresh playback | `device download variax --refresh --playing-model FILE --yes --output NEW.vwb` | Enabled. Refresh restores the supplied working model before post-task playback. Startup uses Program Change by name only on a bank-boundary stop. The checked `--library` download remains available. |
-| Write and Sync playback | Add `--playing-slot BANK SLOT` or `--playing-model FILE` to Write, Sync, Read Unmodified or Revert | Playback flags are enabled. A clean stop during Write or Sync finishes the active patch, then reselects the positioned current model and skips post-task playback. Consent and backup requirements still apply. |
+| Write and Sync playback | Add `--playing-slot BANK SLOT` or `--playing-model FILE` to Write, Sync, Read Unmodified or Revert | Playback flags are enabled. A clean stop during Write or Sync finishes the active patch, then reselects the positioned current model and skips post-task playback. Consent and confirmation still apply. |
 | Librarian audition | In `session`, `variax library audition BANK SLOT [--unit ID] --yes --confirm` | Enabled on the supported Linux USB route. To restore the retained model on Cancel, use `variax library audition --cancel [--unit ID] --yes --confirm`. Plain `--cancel` records a decline without device access. |
 | Follow draft replay | `device follow variax --yes` | Reports physical changes. Replay remains closed under [#463](https://github.com/guirossibrum/VariaxWorkbench/issues/463) pending the editor save decision and held-session CLI draft replay. |
 

@@ -16,17 +16,15 @@ fn fixture(name: &str, link: u8) -> EditBuffer {
 }
 
 #[test]
-fn sync_prepares_the_latest_session_copy_against_the_saved_backup() {
-    use super::super::tests::{complete_backup, valid_dump};
+fn sync_prepares_the_latest_session_copy_without_a_backup() {
+    use super::super::tests::valid_dump;
 
-    let folder = tempfile::tempdir().unwrap();
-    let backup = complete_backup(folder.path(), "Playing", "Saved");
     let slot = Location::tone_from_label("1B").unwrap();
     let stored = valid_dump("Saved");
     let draft = TonePayload::from_dump(&valid_dump("Edited")).unwrap();
     let library = BTreeMap::from([(slot.address(), stored.clone())]);
     let prepared = LockerDrafts::default()
-        .prepare_selected(&backup, &library, &[slot], |target| {
+        .prepare_selected(&library, &[slot], |target| {
             (target == slot).then_some(&draft)
         })
         .unwrap();

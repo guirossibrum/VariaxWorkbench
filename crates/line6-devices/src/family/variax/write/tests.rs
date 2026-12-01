@@ -433,15 +433,21 @@ fn invalid_names_and_closed_or_incorrect_gates_send_nothing() {
 }
 
 #[test]
-fn bank_name_store_switch_blocks_both_entry_points_without_traffic() {
-    let mut log = Quiet;
-    let mut session = Session::new(Recording::default(), &AllowAll, &mut log);
-    for result in [
-        store_editor_bank_name(&mut session, 1, "New bank"),
-        rename_bank(&mut session, 1, "New bank").map(drop),
-    ] {
-        assert_eq!(result.unwrap_err(), bank_name_store_refusal().unwrap());
+fn bank_name_store_requires_g7_before_selection() {
+    struct ReadOnly;
+    impl GatePolicy for ReadOnly {
+        fn allows(&self, operation: Operation) -> bool {
+            matches!(
+                operation,
+                Operation::VariaxBankNameRead | Operation::VariaxPresetSwitch
+            )
+        }
     }
+
+    let mut log = Quiet;
+    let mut session = Session::new(Recording::default(), &ReadOnly, &mut log);
+    assert!(store_editor_bank_name(&mut session, 1, "New bank").is_err());
+    assert!(rename_bank(&mut session, 1, "New bank").is_err());
     assert!(session.link.transcript.is_empty());
 }
 
@@ -449,8 +455,7 @@ fn bank_name_store_switch_blocks_both_entry_points_without_traffic() {
 fn original_bank_name_send_has_zero_padding_and_no_ack_or_readback() {
     let mut log = Quiet;
     let mut session = Session::new(Recording::default(), &AllowAll, &mut log);
-    let bank = Preset::new(1, 0).unwrap();
-    send_bank_name(&mut session, bank, &name_field("New bank", 0).unwrap()).unwrap();
+    store_editor_bank_name(&mut session, 1, "New bank").unwrap();
     let wire = &session.link;
     assert_eq!(
         wire.transcript,

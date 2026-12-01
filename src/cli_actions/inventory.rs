@@ -268,7 +268,6 @@ gui_inventory! {
         QueueSync,
         ToggleSyncSlot,
         QueueSelectedSlot,
-        ChooseSyncBackup,
         PrepareSyncSlot,
         CancelSync,
         SelectStoreBank,
@@ -497,6 +496,7 @@ gui_inventory! {
       workbench(W::DeviceStore) => [
         SelectStoreSlot,
         VerifyOriginalStoreBackup,
+        PrepareOriginalStore,
         StoreOriginalSlot,
         CancelStore,
       ];
@@ -509,6 +509,7 @@ gui_inventory! {
       ];
       workbench(W::DeviceStoreCurrent) => [
         StoreCurrentTone,
+        PrepareCurrentStore,
       ];
       workbench(W::DeviceVerifyWholeToneBackup) => [
         VerifyWholeToneBackup,

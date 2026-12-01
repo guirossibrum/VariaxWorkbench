@@ -39,8 +39,8 @@ const WINDOW: Duration = Duration::from_secs(3);
 const BACKUP_BLOCK_WINDOW: Duration = Duration::from_millis(2500);
 const BANK_REPLY_WINDOW: Duration = Duration::from_secs(1);
 const BANK_NAME_SIZE: usize = 18;
-// The preset backup and restore procedure lacks full bank-name table coverage.
-const BANK_NAME_STORE_LOCKED: bool = true;
+// #461: Workbench 1.75 bank-name store. #470 makes library backups optional.
+const BANK_NAME_STORE_LOCKED: bool = false;
 const BRIDGE_CHUNK: usize = 256;
 /// Workbench waits 100 ms after session on.
 const SESSION_SETTLE: Duration = Duration::from_millis(100);
@@ -48,7 +48,7 @@ pub const LISTEN_MAX: Duration = Duration::from_secs(30);
 
 /// Admission for both bank-name write procedures.
 pub fn bank_name_store_refusal() -> Option<&'static str> {
-    BANK_NAME_STORE_LOCKED.then_some("Variax bank-name storage requires verified backup and recovery coverage for the name table.")
+    BANK_NAME_STORE_LOCKED.then_some("Variax bank-name storage is disabled in this build.")
 }
 
 pub fn member_name(member: u16) -> &'static str {
@@ -818,6 +818,25 @@ fn read_current_bank_name<L: Link>(session: &mut Session<L>) -> Result<BankName,
     }
 }
 
+fn verify_current_bank_name<L: Link>(
+    session: &mut Session<L>,
+    preset: Preset,
+    first: &BankName,
+) -> Result<(), String> {
+    let second = read_current_bank_name(session)?;
+    let field = 7..7 + BANK_NAME_SIZE;
+    let result = if first.reply[field.clone()] == second.reply[field] {
+        Ok(())
+    } else {
+        Err("The two Variax bank-name replies differ.".into())
+    };
+    Trace::BankRead
+        .event()
+        .preset(preset)
+        .reply(Reply::BankName)
+        .result(session, result, Reason::ReadbackMismatch)
+}
+
 /// Read the selected bank name without a program change.
 pub fn read_bank_name<L: Link>(session: &mut Session<L>) -> Result<String, String> {
     if !session.allows(Operation::VariaxBankNameRead) {
@@ -1194,7 +1213,25 @@ fn sweep_identified_library<L: Link>(
                                 break;
                             }
                             match read_current_bank_name(session) {
-                                Ok(name) => bank_names.push((preset.bank(), name)),
+                                Ok(name) => {
+                                    if programs.is_some() {
+                                        if cancelled() {
+                                            stop_reason.set(Reason::Cancelled);
+                                            stopped = Some(CANCELLED.into());
+                                            break;
+                                        }
+                                        if let Err(error) =
+                                            verify_current_bank_name(session, preset, &name)
+                                        {
+                                            stopped = Some(format!(
+                                                "{} bank-name verification: {error}",
+                                                preset.bank_name()
+                                            ));
+                                            break;
+                                        }
+                                    }
+                                    bank_names.push((preset.bank(), name));
+                                }
                                 Err(error) => {
                                     stopped =
                                         Some(format!("{} bank name: {error}", preset.bank_name()));

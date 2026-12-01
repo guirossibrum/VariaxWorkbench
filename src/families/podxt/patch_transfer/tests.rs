@@ -1,6 +1,5 @@
 use super::*;
 use line6_devices::{
-    backup::BackupFolder,
     family::podxt::PodxtRequest,
     session::{Path as MidiPath, Quiet, Request},
 };
@@ -242,21 +241,6 @@ fn amp_flash_sends_one_addressed_tone_and_commit_and_obeys_ack() {
     let slot = amp_slot(&current).unwrap();
     let amp = setup(&current, "Fixed amp", ContainerKind::L6as);
     let payload = edit_buffer::encode(&amp).unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let mut backup = BackupFolder::create(dir.path(), "backup").unwrap();
-    backup.record("PODxt Live library backup at 2024-01-01 00:00:00 UTC.".into());
-    backup
-        .file("identity.syx", &crate::identity_stage::bridge_reply())
-        .unwrap();
-    for entry in Location::all(&BankKind::ALL) {
-        backup
-            .file(
-                &podxt::backup::podxt_entry_name(entry),
-                &payload.edit_dump().raw,
-            )
-            .unwrap();
-    }
-    let backup = backup.finish(true).unwrap();
     let address = slot.address();
     let mut addressed = vec![
         0xf0,
@@ -280,7 +264,7 @@ fn amp_flash_sends_one_addressed_tone_and_commit_and_obeys_ack() {
             &hardware_gates::PodxtStorePolicy,
             &mut quiet,
         );
-        let prepared = prepare_flash(&backup, slot, payload.clone()).unwrap();
+        let prepared = prepare_flash(slot, payload.clone()).unwrap();
         let result = send_flash(&mut session, prepared, &StoreControl::default());
         if response == Some(0x50) {
             assert_eq!(result.unwrap().raw, payload.edit_dump().raw);
@@ -295,7 +279,7 @@ fn amp_flash_sends_one_addressed_tone_and_commit_and_obeys_ack() {
         &hardware_gates::PodxtStorePolicy,
         &mut quiet,
     );
-    let prepared = prepare_flash(&backup, slot, payload).unwrap();
+    let prepared = prepare_flash(slot, payload).unwrap();
     let control = StoreControl::default();
     control.cancel();
     assert!(send_flash(&mut blocked, prepared, &control).is_err());

@@ -248,7 +248,7 @@ mod linux {
     pub(in crate::editor::variax_panel) fn sync(
         action: Action,
         attachment: &Attachment,
-        paths: (Option<&Path>, Option<&Path>),
+        preferences: Option<&Path>,
         batch: Batch<'_>,
         playback: Option<&TaskPlayback>,
         cancel: &AtomicBool,
@@ -256,7 +256,8 @@ mod linux {
     ) -> Report {
         let mut report = Report::default();
         let result = (|| {
-            let images = prepare_editor_stores(action, paths, &batch, || check_cancel(cancel))?;
+            let images =
+                prepare_editor_stores(action, preferences, &batch, || check_cancel(cancel))?;
             session(attachment, cancel, action, |session| {
                 report = sync_with_playback(
                     session,

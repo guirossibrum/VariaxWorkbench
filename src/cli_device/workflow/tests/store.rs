@@ -112,7 +112,14 @@ fn admitted(
     // Exercise the admitted workflow with scripted links. The production entry
     // point is tested separately and keeps the real approval switch closed.
     crate::hardware_gates::run_podxt_store(|| {
-        super::super::store::run_admitted(request, *slot, path, trace, || Ok(inventory()), fake)
+        super::super::store::run_admitted(
+            request,
+            *slot,
+            path.as_deref(),
+            trace,
+            || Ok(inventory()),
+            fake,
+        )
     })
     .unwrap_or_else(Report::failed)
 }
@@ -351,4 +358,20 @@ fn log_keeps_the_correlated_uncertainty_without_private_payloads() {
         .unwrap();
     assert_eq!(released["success"], true);
     assert_eq!(released["operation_id"], outcome["operation_id"]);
+}
+
+#[test]
+fn confirmed_saved_slot_store_needs_no_backup() {
+    let fake = Fake {
+        store: Some(Scenario::Verified),
+        ..Fake::default()
+    };
+    let result = invoke(
+        W::DeviceStore,
+        &["podxt", "17B", "--yes", "--confirm"],
+        &fake,
+        fixture,
+    );
+    assert!(result.error.is_none(), "{result:?}");
+    assert_eq!(fake.closed.get(), 1);
 }

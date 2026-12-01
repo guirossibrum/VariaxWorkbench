@@ -293,10 +293,11 @@ fn script(coverage: SnapshotCoverage, fault: Fault) -> Script {
             break;
         }
         if preset.slot() == 4 {
-            bank(
-                &mut script,
-                packets(&bank_reply(format!("Bank {}", preset.bank()).as_bytes())),
-            );
+            let reply = packets(&bank_reply(format!("Bank {}", preset.bank()).as_bytes()));
+            if coverage == SnapshotCoverage::FullPrograms {
+                bank(&mut script, reply.clone());
+            }
+            bank(&mut script, reply);
         }
     }
     let returned = if fault == Fault::UnverifiedReturn {

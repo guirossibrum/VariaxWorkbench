@@ -1,10 +1,8 @@
-use super::{
-    Action, BACKUP_REQUIRED, Batch, Report, Target, bank_name_store_refusal, model_from_metadata,
-};
+use super::{Action, Batch, Report, Target, bank_name_store_refusal, model_from_metadata};
 use crate::{
     hardware_gates::{Gate, is_locked, run_if_unlocked},
     preset::PresetFile,
-    variax_library::{CompletedVariaxBackup, LibraryPreferences},
+    variax_library::CompletedVariaxBackup,
     variax_live_buffer::{
         PreparedSend, Rendering, editor_math_profile_allowed, prepare_send, render,
     },
@@ -325,7 +323,7 @@ fn sync_batch<L: Link>(
 
 pub fn prepare_editor_stores(
     action: Action,
-    (preferences, imported_backup): (Option<&Path>, Option<&Path>),
+    preferences: Option<&Path>,
     batch: &Batch<'_>,
     check_cancel: impl Fn() -> Result<(), String>,
 ) -> Result<Option<Vec<Image>>, String> {
@@ -338,37 +336,22 @@ pub fn prepare_editor_stores(
     if let Some(reason) = action.refusal() {
         return Err(reason.into());
     }
-    prepare_stores(
-        action,
-        preferences,
-        imported_backup,
-        batch.models,
-        check_cancel,
-    )
+    prepare_stores(action, preferences, batch.models, check_cancel)
 }
 
 pub fn prepare_stores(
     action: Action,
     preferences: Option<&Path>,
-    imported_backup: Option<&Path>,
     targets: &[Target],
     check_cancel: impl Fn() -> Result<(), String>,
 ) -> Result<Option<Vec<Image>>, String> {
     if !action.writes() {
         return Ok(None);
     }
+    if targets.is_empty() {
+        return Ok(Some(Vec::new()));
+    }
     let preferences = preferences.ok_or("Variax stores require a local app data directory.")?;
-    let backup = match imported_backup {
-        Some(path) => CompletedVariaxBackup::import(path)?,
-        None => LibraryPreferences::new(preferences)
-            .latest_variax_library()
-            .ok_or(BACKUP_REQUIRED)?,
-    };
-    read_restore_images(
-        &backup,
-        targets.iter().map(|target| target.position),
-        &check_cancel,
-    )?;
     prepare_candidates(preferences, targets.iter(), check_cancel).map(Some)
 }
 
@@ -399,7 +382,8 @@ pub fn read_restore_images(
 ) -> Result<Vec<Image>, String> {
     if backup.identity.product_id != 0x0007_0004 || backup.identity.firmware != "3.10" {
         return Err(
-            "Variax stores require a verified 3.10 backup for the supported guitar.".into(),
+            "The supplied Sync baseline must identify the supported Variax on firmware 3.10."
+                .into(),
         );
     }
     let entries = line6_devices::backup::verified_manifest_entries(backup.folder())?;

@@ -362,62 +362,58 @@ fn bank_name_revert_reads_before_same_bank_models_and_saves_a_new_copy() {
 }
 
 #[test]
-fn mixed_and_bank_only_cli_writes_refuse_before_inventory() {
+fn bank_store_cli_accepts_no_backup_and_sends_the_original_sequence() {
+    use crate::session_log::{SessionLog, Severity};
+
     let tmp = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(tmp.path().join("logs")), Severity::Trace);
+    let trace = Trace::with_log(&log, Endpoint::Variax);
     for command in [W::DeviceVariaxSync, W::DeviceVariaxWrite] {
-        for args in [
-            &["--bank", "2", "--yes", "--confirm"][..],
-            &["--slot", "2", "1", "--bank", "2", "--yes", "--confirm"][..],
-        ] {
-            let request = request(command, tmp.path(), args);
-            let report = run(
-                &request,
-                &trace(),
-                || panic!("bank-name store refusal must precede discovery"),
-                &Fake::default(),
-                None,
-            );
-            assert_eq!(
-                report.error.unwrap().detail,
-                crate::variax_device_sync::bank_name_store_refusal().unwrap()
-            );
-            let error = Prepared::new(&request, Some(tmp.path()), || false)
-                .err()
-                .unwrap();
-            assert!(error.starts_with(crate::variax_device_sync::BACKUP_REQUIRED));
-        }
+        let template = request(command, tmp.path(), &["--bank", "2", "--yes", "--confirm"]);
+        let mut args = vec![template.draft.into_os_string()];
+        args.extend(["--bank", "2", "--yes", "--confirm"].map(OsString::from));
+        let request = parse(command, &args).unwrap();
+        assert!(request.destination.as_os_str().is_empty());
+        let draft = EditorDocument::open(&request.draft).unwrap();
+        let name = draft.banks().unwrap()[2].name.as_bytes();
+        let mut script = Vec::new();
+        enter_block(&mut script);
+        script.push((
+            vec![0xc0, Preset::new(2, 0).unwrap().program_number()],
+            None,
+        ));
+        let mut frame = [0; 19];
+        frame[0] = 0x6c;
+        frame[1..1 + name.len()].copy_from_slice(name);
+        wrapped(&mut script, &frame);
+        leave_block(&mut script);
+        let fake = Fake {
+            guitar_script: RefCell::new(Some(script)),
+            ..Default::default()
+        };
+        let report = run(&request, &trace, || Ok(fixture()), &fake, None);
+        assert!(report.error.is_none(), "{report:?}");
+        assert_eq!(
+            report.units[0].variax_sync.as_ref().unwrap().sent_banks,
+            [2]
+        );
+        assert!(
+            fake.pauses
+                .borrow()
+                .windows(2)
+                .any(|pair| pair == [Duration::from_millis(200), Duration::from_millis(700)])
+        );
     }
+    drop(guard);
+    let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    assert!(text.contains(r#""operation":"BankRename""#));
 }
 
 #[test]
-fn consent_and_missing_backup_refuse_before_discovery() {
+fn consent_refuses_before_discovery() {
     let tmp = tempfile::tempdir().unwrap();
     let fake = Fake::default();
-    for command in [W::DeviceVariaxWrite, W::DeviceVariaxSync] {
-        let request = request(
-            command,
-            tmp.path(),
-            &["--slot", "2", "0", "--yes", "--confirm"],
-        );
-        let report = run(
-            &request,
-            &trace(),
-            || panic!("missing backup refused before inventory"),
-            &fake,
-            None,
-        );
-        assert!(
-            report
-                .error
-                .unwrap()
-                .contains("require a verified library backup")
-        );
-
-        let error = Prepared::new(&request, Some(tmp.path()), || false)
-            .err()
-            .unwrap();
-        assert!(error.contains("require a verified library backup"));
-    }
     for flag in ["--yes", "--confirm"] {
         let request = request(
             W::DeviceVariaxReadUnmodified,
