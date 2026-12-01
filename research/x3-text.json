@@ -1,0 +1,263 @@
+{
+  "audit": "POD X3 UI phrase locations",
+  "issue": 502,
+  "encoding": "search the image after reversing the four bytes of each 32-bit word",
+  "phrases": [
+    {
+      "phrase": "of Tone 1 and Tone 2?",
+      "scope": "both",
+      "bean_file_offsets": [
+        "0x125c0",
+        "0x44a20"
+      ],
+      "live_file_offsets": [
+        "0x14e14",
+        "0x4a09c"
+      ]
+    },
+    {
+      "phrase": "Reset ALL User Presets,",
+      "scope": "both",
+      "bean_file_offsets": [
+        "0x125d8",
+        "0x44a38"
+      ],
+      "live_file_offsets": [
+        "0x14e2c",
+        "0x4a0b4"
+      ]
+    },
+    {
+      "phrase": "SWAP TONE 1/TONE 2",
+      "scope": "both",
+      "bean_file_offsets": [
+        "0x12638",
+        "0x44a98"
+      ],
+      "live_file_offsets": [
+        "0x14ec0",
+        "0x4a148"
+      ]
+    },
+    {
+      "phrase": "RESET USER PRESETS",
+      "scope": "both",
+      "bean_file_offsets": [
+        "0x1264c",
+        "0x44aac"
+      ],
+      "live_file_offsets": [
+        "0x14ed4",
+        "0x4a15c"
+      ]
+    },
+    {
+      "phrase": "Using Line 6 Monkey",
+      "scope": "both",
+      "bean_file_offsets": [
+        "0x128b4",
+        "0x44d14"
+      ],
+      "live_file_offsets": [
+        "0x15164",
+        "0x4a3ec"
+      ]
+    },
+    {
+      "phrase": "Please Update Variax",
+      "scope": "both",
+      "bean_file_offsets": [
+        "0x128c8",
+        "0x44d28"
+      ],
+      "live_file_offsets": [
+        "0x15178",
+        "0x4a400"
+      ]
+    },
+    {
+      "phrase": "No User Bank Loaded",
+      "scope": "both",
+      "bean_file_offsets": [
+        "0x140c8",
+        "0x46528"
+      ],
+      "live_file_offsets": [
+        "0x16978",
+        "0x4bc00"
+      ]
+    },
+    {
+      "phrase": "No Models Loaded",
+      "scope": "both",
+      "bean_file_offsets": [
+        "0x140dc",
+        "0x4653c"
+      ],
+      "live_file_offsets": [
+        "0x1698c",
+        "0x4bc14"
+      ]
+    },
+    {
+      "phrase": "LOAD SETTINGS TO TONE 1 ONLY",
+      "scope": "both",
+      "bean_file_offsets": [
+        "0x2cbb0",
+        "0x5f010"
+      ],
+      "live_file_offsets": [
+        "0x2f79c",
+        "0x64a24"
+      ]
+    },
+    {
+      "phrase": "LOAD SETTINGS TO TONE 2 ONLY",
+      "scope": "both",
+      "bean_file_offsets": [
+        "0x2cbd0",
+        "0x5f030"
+      ],
+      "live_file_offsets": [
+        "0x2f7bc",
+        "0x64a44"
+      ]
+    },
+    {
+      "phrase": "Dual Tone Blends",
+      "scope": "both",
+      "bean_file_offsets": [
+        "0x2cc64",
+        "0x5f0c4"
+      ],
+      "live_file_offsets": [
+        "0x2f850",
+        "0x64ad8"
+      ]
+    },
+    {
+      "phrase": "Dual Tone Pairs",
+      "scope": "both",
+      "bean_file_offsets": [
+        "0x2cc78",
+        "0x5f0d8"
+      ],
+      "live_file_offsets": [
+        "0x2f864",
+        "0x64aec"
+      ]
+    },
+    {
+      "phrase": "VARIAX 500/700",
+      "scope": "both",
+      "bean_file_offsets": [
+        "0x2cd08",
+        "0x5f168"
+      ],
+      "live_file_offsets": [
+        "0x2f8f4",
+        "0x64b7c"
+      ]
+    },
+    {
+      "phrase": "VARIAX ACOUSTIC",
+      "scope": "both",
+      "bean_file_offsets": [
+        "0x2cd18",
+        "0x5f178"
+      ],
+      "live_file_offsets": [
+        "0x2f904",
+        "0x64b8c"
+      ]
+    },
+    {
+      "phrase": "This Is Tone 2",
+      "scope": "both",
+      "bean_file_offsets": [
+        "0xe40fc",
+        "0x164120"
+      ],
+      "live_file_offsets": [
+        "0xe9d4c",
+        "0x169d70"
+      ]
+    },
+    {
+      "phrase": "FX Loop - One Tone Only",
+      "scope": "both",
+      "bean_file_offsets": [
+        "0x31654c"
+      ],
+      "live_file_offsets": [
+        "0x31c19c"
+      ]
+    },
+    {
+      "phrase": "Save To:",
+      "scope": "both",
+      "bean_file_offsets": [
+        "0x3181ac"
+      ],
+      "live_file_offsets": [
+        "0x31ddfc"
+      ]
+    },
+    {
+      "phrase": "MIDI CH",
+      "scope": "both",
+      "bean_file_offsets": [
+        "0x25ee7c"
+      ],
+      "live_file_offsets": [
+        "0x264acc"
+      ]
+    },
+    {
+      "phrase": "TUNER",
+      "scope": "both",
+      "bean_file_offsets": [
+        "0x31838c"
+      ],
+      "live_file_offsets": [
+        "0x31dfdc"
+      ]
+    },
+    {
+      "phrase": "SYSEX TONE SEND",
+      "scope": "live",
+      "bean_file_offsets": [],
+      "live_file_offsets": [
+        "0x14ee8",
+        "0x4a170"
+      ]
+    },
+    {
+      "phrase": "SYSEX TONE RECEIVE",
+      "scope": "live",
+      "bean_file_offsets": [],
+      "live_file_offsets": [
+        "0x14efc",
+        "0x4a184"
+      ]
+    },
+    {
+      "phrase": "Bad SysEx Format",
+      "scope": "live",
+      "bean_file_offsets": [],
+      "live_file_offsets": [
+        "0x2f344",
+        "0x645cc"
+      ]
+    },
+    {
+      "phrase": "Receiving SysEx Patch",
+      "scope": "live",
+      "bean_file_offsets": [],
+      "live_file_offsets": [
+        "0x2f358",
+        "0x645e0"
+      ]
+    }
+  ]
+}

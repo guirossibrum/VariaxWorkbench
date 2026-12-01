@@ -1,0 +1,2028 @@
+{
+  "audit": "POD X3 model-name records",
+  "issue": 502,
+  "name_encoding": "each 32-bit word has its four bytes reversed",
+  "record_count": 218,
+  "live_offset_minus_bean_offset": 23632,
+  "id_high_halfword_counts": {
+    "Amp": {
+      "0x0002": 79,
+      "0x0003": 28
+    },
+    "Preamp": {
+      "0x0004": 6
+    },
+    "Dynamics": {
+      "0x0200": 8
+    },
+    "Delay": {
+      "0x0202": 15
+    },
+    "Mod": {
+      "0x0203": 32
+    },
+    "Reverb": {
+      "0x0204": 14
+    },
+    "Distortion": {
+      "0x0205": 10
+    },
+    "Wah": {
+      "0x0206": 8
+    },
+    "Filter": {
+      "0x020a": 18
+    }
+  },
+  "l6th": {
+    "name": "TNG Standard Model Set",
+    "bean_file_offset": "0x25ea88",
+    "live_file_offset": "0x2646d8",
+    "bean_be_words": [
+      "0x4c365448",
+      "0x02000001",
+      "0x7d000005",
+      "0x00000002",
+      "0x00003fbe",
+      "0x00000000",
+      "0x20474e54",
+      "0x6e617453"
+    ],
+    "live_be_words": [
+      "0x4c365448",
+      "0x02000001",
+      "0x7d000005",
+      "0x00000002",
+      "0x00003fbe",
+      "0x00000000",
+      "0x20474e54",
+      "0x6e617453"
+    ],
+    "bean_unidentified_16_bytes_before_marker": "75e1e603cb5c7ff10d3e223000000000",
+    "live_unidentified_16_bytes_before_marker": "75e1e603cb5c7ff120200a0d00000000"
+  },
+  "records": [
+    {
+      "kind": "Amp",
+      "id_be": "0x0002003d",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Agro",
+      "bean_file_offset": "0x25f97c",
+      "live_file_offset": "0x2655cc"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020004",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Bayou",
+      "bean_file_offset": "0x260fac",
+      "live_file_offset": "0x266bfc"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0002003a",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Big Bottom",
+      "bean_file_offset": "0x261e6c",
+      "live_file_offset": "0x267abc"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0002004c",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Boutique #1",
+      "bean_file_offset": "0x26302c",
+      "live_file_offset": "0x268c7c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0002000a",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Chemical X",
+      "bean_file_offset": "0x26389c",
+      "live_file_offset": "0x2694ec"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020039",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Chunk Chunk",
+      "bean_file_offset": "0x264bac",
+      "live_file_offset": "0x26a7fc"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020006",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Class A",
+      "bean_file_offset": "0x265e0c",
+      "live_file_offset": "0x26ba5c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020001",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Clean",
+      "bean_file_offset": "0x26666c",
+      "live_file_offset": "0x26c2bc"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020036",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Crunch",
+      "bean_file_offset": "0x2679dc",
+      "live_file_offset": "0x26d62c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020038",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Fuzz",
+      "bean_file_offset": "0x26909c",
+      "live_file_offset": "0x26ecec"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0002000c",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Insane",
+      "bean_file_offset": "0x269f1c",
+      "live_file_offset": "0x26fb6c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020005",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 JTS-45",
+      "bean_file_offset": "0x26a82c",
+      "live_file_offset": "0x27047c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0002003c",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Lunatic",
+      "bean_file_offset": "0x26ba8c",
+      "live_file_offset": "0x2716dc"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0002004b",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Modern Hi Gain",
+      "bean_file_offset": "0x26ce3c",
+      "live_file_offset": "0x272a8c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020007",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Mood",
+      "bean_file_offset": "0x26d62c",
+      "live_file_offset": "0x27327c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0002000d",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Octone",
+      "bean_file_offset": "0x26ea1c",
+      "live_file_offset": "0x27466c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0002000f",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Piezacoustic 2",
+      "bean_file_offset": "0x26f29c",
+      "live_file_offset": "0x274eec"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0002000b",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Purge",
+      "bean_file_offset": "0x26faac",
+      "live_file_offset": "0x2756fc"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020037",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Smash",
+      "bean_file_offset": "0x2701cc",
+      "live_file_offset": "0x275e1c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020002",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Sparkle",
+      "bean_file_offset": "0x2711fc",
+      "live_file_offset": "0x276e4c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020035",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Sparkle Clean",
+      "bean_file_offset": "0x271ffc",
+      "live_file_offset": "0x277c4c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020008",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Spinal Puppet",
+      "bean_file_offset": "0x2727fc",
+      "live_file_offset": "0x27844c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020033",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Super Clean",
+      "bean_file_offset": "0x2735dc",
+      "live_file_offset": "0x27922c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020034",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Super Sparkle",
+      "bean_file_offset": "0x273eec",
+      "live_file_offset": "0x279b3c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020009",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Throttle",
+      "bean_file_offset": "0x274f9c",
+      "live_file_offset": "0x27abec"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0002003b",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Treadplate",
+      "bean_file_offset": "0x27638c",
+      "live_file_offset": "0x27bfdc"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0002002e",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Tube Preamp",
+      "bean_file_offset": "0x2774ac",
+      "live_file_offset": "0x27d0fc"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020003",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Twang",
+      "bean_file_offset": "0x277c1c",
+      "live_file_offset": "0x27d86c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020032",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Variax Acoustic",
+      "bean_file_offset": "0x27895c",
+      "live_file_offset": "0x27e5ac"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020031",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "2002 Angel P-Ball",
+      "bean_file_offset": "0x27914c",
+      "live_file_offset": "0x27ed9c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020014",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1964 Blackface 'Lux",
+      "bean_file_offset": "0x27a64c",
+      "live_file_offset": "0x28029c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020042",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1963 Blackface Vibro",
+      "bean_file_offset": "0x27b55c",
+      "live_file_offset": "0x2811ac"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0002002f",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "2002 Bomber Uber",
+      "bean_file_offset": "0x27c38c",
+      "live_file_offset": "0x281fdc"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020030",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "2002 Bomber X-TC",
+      "bean_file_offset": "0x27d98c",
+      "live_file_offset": "0x2835dc"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0002001c",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1968 Brit Plexi Bass 100",
+      "bean_file_offset": "0x27ee0c",
+      "live_file_offset": "0x284a5c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0002004e",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Brit Gain 18",
+      "bean_file_offset": "0x2801ac",
+      "live_file_offset": "0x285dfc"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020048",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "2003 Brit Gain J-2000",
+      "bean_file_offset": "0x280f3c",
+      "live_file_offset": "0x286b8c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0002004f",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Brit J-2000 #2",
+      "bean_file_offset": "0x2821bc",
+      "live_file_offset": "0x287e0c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020020",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1990 Brit J-800",
+      "bean_file_offset": "0x282ffc",
+      "live_file_offset": "0x288c4c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020046",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1992 Brit J900 Cln",
+      "bean_file_offset": "0x283efc",
+      "live_file_offset": "0x289b4c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020047",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1992 Brit J900 Dist",
+      "bean_file_offset": "0x284f3c",
+      "live_file_offset": "0x28ab8c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020021",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1996 Brit JM Pre",
+      "bean_file_offset": "0x285e4c",
+      "live_file_offset": "0x28ba9c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0002001f",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1969 Brit Plexi Lead 200",
+      "bean_file_offset": "0x28704c",
+      "live_file_offset": "0x28cc9c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020045",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1987 Brit Gain Slvr J",
+      "bean_file_offset": "0x2888fc",
+      "live_file_offset": "0x28e54c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020026",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1985 Cali Crunch",
+      "bean_file_offset": "0x289cec",
+      "live_file_offset": "0x28f93c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0002004a",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Citrus D-30",
+      "bean_file_offset": "0x28b22c",
+      "live_file_offset": "0x290e7c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0002002c",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1960 Class A-15",
+      "bean_file_offset": "0x28c32c",
+      "live_file_offset": "0x291f7c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0002004d",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Class A-30 Fawn",
+      "bean_file_offset": "0x28cfbc",
+      "live_file_offset": "0x292c0c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0002002d",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1967 Class A30 Top Boost",
+      "bean_file_offset": "0x28d88c",
+      "live_file_offset": "0x2934dc"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0002003e",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "2003 Connor 50",
+      "bean_file_offset": "0x28e7dc",
+      "live_file_offset": "0x29442c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020049",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "2002 Criminal",
+      "bean_file_offset": "0x28f8bc",
+      "live_file_offset": "0x29550c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0002003f",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "2003 Deity Crunch",
+      "bean_file_offset": "0x29102c",
+      "live_file_offset": "0x296c7c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020040",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "2003 Deity Lead",
+      "bean_file_offset": "0x2923cc",
+      "live_file_offset": "0x29801c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020041",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "2003 Deity's Son",
+      "bean_file_offset": "0x2935cc",
+      "live_file_offset": "0x29921c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020025",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "2001 Diamond Plate",
+      "bean_file_offset": "0x29432c",
+      "live_file_offset": "0x299f7c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020043",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1967 Double Show",
+      "bean_file_offset": "0x29550c",
+      "live_file_offset": "0x29b15c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020015",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1965 Double Verb",
+      "bean_file_offset": "0x2964ec",
+      "live_file_offset": "0x29c13c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020017",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1960 Gibtone Expo",
+      "bean_file_offset": "0x2970bc",
+      "live_file_offset": "0x29cd0c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020019",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1973 Hiway 100",
+      "bean_file_offset": "0x297a7c",
+      "live_file_offset": "0x29d6cc"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020027",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1987 Jazz Clean",
+      "bean_file_offset": "0x298dbc",
+      "live_file_offset": "0x29ea0c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020022",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1996 Match Chief",
+      "bean_file_offset": "0x29a0bc",
+      "live_file_offset": "0x29fd0c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020023",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1993 Match D-30",
+      "bean_file_offset": "0x29b45c",
+      "live_file_offset": "0x2a10ac"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020016",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1996 Mini Double",
+      "bean_file_offset": "0x29c15c",
+      "live_file_offset": "0x2a1dac"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0002001a",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1965 Plexi 45",
+      "bean_file_offset": "0x29ca9c",
+      "live_file_offset": "0x2a26ec"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0002001d",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1968 Plexi Jump Lead",
+      "bean_file_offset": "0x29ddfc",
+      "live_file_offset": "0x2a3a4c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0002001b",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1968 Plexi Lead 100",
+      "bean_file_offset": "0x29f57c",
+      "live_file_offset": "0x2a51cc"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0002001e",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1968 Plexi Variac'd",
+      "bean_file_offset": "0x2a095c",
+      "live_file_offset": "0x2a65ac"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020028",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1967 Silver Twelve",
+      "bean_file_offset": "0x2a1cfc",
+      "live_file_offset": "0x2a794c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020044",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1972 Silverface Bass",
+      "bean_file_offset": "0x2a27ac",
+      "live_file_offset": "0x2a83fc"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020011",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1953 Small Tweed",
+      "bean_file_offset": "0x2a324c",
+      "live_file_offset": "0x2a8e9c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020029",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1993 Solo 100 Head",
+      "bean_file_offset": "0x2a3e2c",
+      "live_file_offset": "0x2a9a7c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0002002a",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1960s Super O",
+      "bean_file_offset": "0x2a52cc",
+      "live_file_offset": "0x2aaf1c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0002002b",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1962 Super O Thunder",
+      "bean_file_offset": "0x2a5cdc",
+      "live_file_offset": "0x2ab92c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020013",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1960 Tiny Tweed",
+      "bean_file_offset": "0x2a67cc",
+      "live_file_offset": "0x2ac41c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020024",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "2001 Treadplate Dual",
+      "bean_file_offset": "0x2a6f3c",
+      "live_file_offset": "0x2acb8c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020012",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1958 Tweed B-Man",
+      "bean_file_offset": "0x2a801c",
+      "live_file_offset": "0x2adc6c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020018",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1960 Two-Tone",
+      "bean_file_offset": "0x2a90ac",
+      "live_file_offset": "0x2aecfc"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020010",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "2001 Zen Master",
+      "bean_file_offset": "0x2a9a1c",
+      "live_file_offset": "0x2af66c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00020000",
+      "header_word_1": 1,
+      "header_word_2": 4,
+      "name": "No Amp",
+      "bean_file_offset": "0x2aa47c",
+      "live_file_offset": "0x2b00cc"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00030003",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Brit Invader",
+      "bean_file_offset": "0x2aa78c",
+      "live_file_offset": "0x2b03dc"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00030002",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Classic Jazz",
+      "bean_file_offset": "0x2ab72c",
+      "live_file_offset": "0x2b137c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00030007",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Doppleganger",
+      "bean_file_offset": "0x2aca2c",
+      "live_file_offset": "0x2b267c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00030006",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Ebony Lux",
+      "bean_file_offset": "0x2ad5dc",
+      "live_file_offset": "0x2b322c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00030005",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Frankenstein",
+      "bean_file_offset": "0x2ae8dc",
+      "live_file_offset": "0x2b452c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00030008",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Sub Dub",
+      "bean_file_offset": "0x2afb3c",
+      "live_file_offset": "0x2b578c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00030004",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Super Thor",
+      "bean_file_offset": "0x2b117c",
+      "live_file_offset": "0x2b6dcc"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00030001",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Line 6 Tube Preamp",
+      "bean_file_offset": "0x2b1c6c",
+      "live_file_offset": "0x2b78bc"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0003000e",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1998 Adam and Eve",
+      "bean_file_offset": "0x2b23dc",
+      "live_file_offset": "0x2b802c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0003000b",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1975 Alchemist",
+      "bean_file_offset": "0x2b345c",
+      "live_file_offset": "0x2b90ac"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00030009",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1972 Amp 360",
+      "bean_file_offset": "0x2b433c",
+      "live_file_offset": "0x2b9f8c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00030016",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1968 Brit Bass",
+      "bean_file_offset": "0x2b502c",
+      "live_file_offset": "0x2bac7c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0003001c",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1965 Brit Class A 100",
+      "bean_file_offset": "0x2b63cc",
+      "live_file_offset": "0x2bc01c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00030015",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1969 British Major",
+      "bean_file_offset": "0x2b6cbc",
+      "live_file_offset": "0x2bc90c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00030017",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "2003 California",
+      "bean_file_offset": "0x2b856c",
+      "live_file_offset": "0x2be1bc"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00030011",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1964 Double Show",
+      "bean_file_offset": "0x2b953c",
+      "live_file_offset": "0x2bf18c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00030012",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1989 Eighties",
+      "bean_file_offset": "0x2ba51c",
+      "live_file_offset": "0x2c016c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0003000d",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1968 Flip Top",
+      "bean_file_offset": "0x2bab2c",
+      "live_file_offset": "0x2c077c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00030013",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1973 Hiway 100",
+      "bean_file_offset": "0x2bb46c",
+      "live_file_offset": "0x2c10bc"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00030014",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1971 Hiway 200",
+      "bean_file_offset": "0x2bc7ac",
+      "live_file_offset": "0x2c23fc"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0003000a",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "2003 Jaguar",
+      "bean_file_offset": "0x2bdb8c",
+      "live_file_offset": "0x2c37dc"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00030018",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1998 Jazz Tone",
+      "bean_file_offset": "0x2be84c",
+      "live_file_offset": "0x2c449c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0003001b",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1967 Motor City",
+      "bean_file_offset": "0x2bf1ec",
+      "live_file_offset": "0x2c4e3c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0003000c",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1974 Rock Classic",
+      "bean_file_offset": "0x2bfedc",
+      "live_file_offset": "0x2c5b2c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00030010",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1967 Silverface Bass",
+      "bean_file_offset": "0x2c0a4c",
+      "live_file_offset": "0x2c669c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x00030019",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1978 Stadium",
+      "bean_file_offset": "0x2c14ec",
+      "live_file_offset": "0x2c713c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0003001a",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "2002 Studio Tone",
+      "bean_file_offset": "0x2c1ddc",
+      "live_file_offset": "0x2c7a2c"
+    },
+    {
+      "kind": "Amp",
+      "id_be": "0x0003000f",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "1958 Tweed B-Man",
+      "bean_file_offset": "0x2c287c",
+      "live_file_offset": "0x2c84cc"
+    },
+    {
+      "kind": "Preamp",
+      "id_be": "0x00040001",
+      "header_word_1": 2,
+      "header_word_2": 14,
+      "name": "American Classic",
+      "bean_file_offset": "0x2c396c",
+      "live_file_offset": "0x2c95bc"
+    },
+    {
+      "kind": "Preamp",
+      "id_be": "0x00040006",
+      "header_word_1": 2,
+      "header_word_2": 14,
+      "name": "Console",
+      "bean_file_offset": "0x2c49ac",
+      "live_file_offset": "0x2ca5fc"
+    },
+    {
+      "kind": "Preamp",
+      "id_be": "0x00040003",
+      "header_word_1": 2,
+      "header_word_2": 10,
+      "name": "Lo-Fi",
+      "bean_file_offset": "0x2c517c",
+      "live_file_offset": "0x2cadcc"
+    },
+    {
+      "kind": "Preamp",
+      "id_be": "0x00040005",
+      "header_word_1": 2,
+      "header_word_2": 14,
+      "name": "Modern",
+      "bean_file_offset": "0x2c615c",
+      "live_file_offset": "0x2cbdac"
+    },
+    {
+      "kind": "Preamp",
+      "id_be": "0x00040004",
+      "header_word_1": 2,
+      "header_word_2": 14,
+      "name": "Vintage",
+      "bean_file_offset": "0x2c6d3c",
+      "live_file_offset": "0x2cc98c"
+    },
+    {
+      "kind": "Preamp",
+      "id_be": "0x00040002",
+      "header_word_1": 2,
+      "header_word_2": 10,
+      "name": "Vintage UK",
+      "bean_file_offset": "0x2c7cec",
+      "live_file_offset": "0x2cd93c"
+    },
+    {
+      "kind": "Dynamics",
+      "id_be": "0x02000004",
+      "header_word_1": 1,
+      "header_word_2": 2,
+      "name": "Red Comp",
+      "bean_file_offset": "0x2f4a5c",
+      "live_file_offset": "0x2fa6ac"
+    },
+    {
+      "kind": "Dynamics",
+      "id_be": "0x02000002",
+      "header_word_1": 1,
+      "header_word_2": 2,
+      "name": "Blue Comp",
+      "bean_file_offset": "0x2f4cbc",
+      "live_file_offset": "0x2fa90c"
+    },
+    {
+      "kind": "Dynamics",
+      "id_be": "0x02000003",
+      "header_word_1": 1,
+      "header_word_2": 2,
+      "name": "Blue Comp Treb",
+      "bean_file_offset": "0x2f4f1c",
+      "live_file_offset": "0x2fab6c"
+    },
+    {
+      "kind": "Dynamics",
+      "id_be": "0x02000005",
+      "header_word_1": 1,
+      "header_word_2": 2,
+      "name": "Vetta Comp",
+      "bean_file_offset": "0x2f530c",
+      "live_file_offset": "0x2faf5c"
+    },
+    {
+      "kind": "Dynamics",
+      "id_be": "0x02000006",
+      "header_word_1": 1,
+      "header_word_2": 2,
+      "name": "Vetta Juice",
+      "bean_file_offset": "0x2f556c",
+      "live_file_offset": "0x2fb1bc"
+    },
+    {
+      "kind": "Dynamics",
+      "id_be": "0x02000007",
+      "header_word_1": 1,
+      "header_word_2": 2,
+      "name": "Auto Swell",
+      "bean_file_offset": "0x2f577c",
+      "live_file_offset": "0x2fb3cc"
+    },
+    {
+      "kind": "Dynamics",
+      "id_be": "0x02000009",
+      "header_word_1": 1,
+      "header_word_2": 2,
+      "name": "Female De-Esser",
+      "bean_file_offset": "0x2f58ec",
+      "live_file_offset": "0x2fb53c"
+    },
+    {
+      "kind": "Dynamics",
+      "id_be": "0x0200000a",
+      "header_word_1": 1,
+      "header_word_2": 2,
+      "name": "Male De-Esser",
+      "bean_file_offset": "0x2f5e1c",
+      "live_file_offset": "0x2fba6c"
+    },
+    {
+      "kind": "Delay",
+      "id_be": "0x02020002",
+      "header_word_1": 1,
+      "header_word_2": 8,
+      "name": "Analog Delay",
+      "bean_file_offset": "0x2f62fc",
+      "live_file_offset": "0x2fbf4c"
+    },
+    {
+      "kind": "Delay",
+      "id_be": "0x02020003",
+      "header_word_1": 1,
+      "header_word_2": 8,
+      "name": "Analog with Modulation",
+      "bean_file_offset": "0x2f69ac",
+      "live_file_offset": "0x2fc5fc"
+    },
+    {
+      "kind": "Delay",
+      "id_be": "0x02020004",
+      "header_word_1": 1,
+      "header_word_2": 8,
+      "name": "Tube Echo",
+      "bean_file_offset": "0x2f708c",
+      "live_file_offset": "0x2fccdc"
+    },
+    {
+      "kind": "Delay",
+      "id_be": "0x02020005",
+      "header_word_1": 1,
+      "header_word_2": 8,
+      "name": "Multi-Head Delay",
+      "bean_file_offset": "0x2f7a5c",
+      "live_file_offset": "0x2fd6ac"
+    },
+    {
+      "kind": "Delay",
+      "id_be": "0x02020006",
+      "header_word_1": 1,
+      "header_word_2": 8,
+      "name": "Sweep Echo",
+      "bean_file_offset": "0x2f82bc",
+      "live_file_offset": "0x2fdf0c"
+    },
+    {
+      "kind": "Delay",
+      "id_be": "0x02020007",
+      "header_word_1": 1,
+      "header_word_2": 8,
+      "name": "Digital Delay",
+      "bean_file_offset": "0x2f89bc",
+      "live_file_offset": "0x2fe60c"
+    },
+    {
+      "kind": "Delay",
+      "id_be": "0x02020008",
+      "header_word_1": 1,
+      "header_word_2": 8,
+      "name": "Stereo Delay",
+      "bean_file_offset": "0x2f902c",
+      "live_file_offset": "0x2fec7c"
+    },
+    {
+      "kind": "Delay",
+      "id_be": "0x02020009",
+      "header_word_1": 1,
+      "header_word_2": 8,
+      "name": "Ping Pong Delay",
+      "bean_file_offset": "0x2f940c",
+      "live_file_offset": "0x2ff05c"
+    },
+    {
+      "kind": "Delay",
+      "id_be": "0x0202000a",
+      "header_word_1": 1,
+      "header_word_2": 6,
+      "name": "Reverse Delay",
+      "bean_file_offset": "0x2f985c",
+      "live_file_offset": "0x2ff4ac"
+    },
+    {
+      "kind": "Delay",
+      "id_be": "0x0202000c",
+      "header_word_1": 1,
+      "header_word_2": 8,
+      "name": "Echo Platter",
+      "bean_file_offset": "0x2f9adc",
+      "live_file_offset": "0x2ff72c"
+    },
+    {
+      "kind": "Delay",
+      "id_be": "0x0202000b",
+      "header_word_1": 1,
+      "header_word_2": 8,
+      "name": "Tape Echo",
+      "bean_file_offset": "0x2fa33c",
+      "live_file_offset": "0x2fff8c"
+    },
+    {
+      "kind": "Delay",
+      "id_be": "0x0202000d",
+      "header_word_1": 1,
+      "header_word_2": 8,
+      "name": "Low Rez Delay",
+      "bean_file_offset": "0x2fa9dc",
+      "live_file_offset": "0x30062c"
+    },
+    {
+      "kind": "Delay",
+      "id_be": "0x0202000e",
+      "header_word_1": 1,
+      "header_word_2": 8,
+      "name": "Phaze Eko",
+      "bean_file_offset": "0x2faffc",
+      "live_file_offset": "0x300c4c"
+    },
+    {
+      "kind": "Delay",
+      "id_be": "0x0202000f",
+      "header_word_1": 1,
+      "header_word_2": 8,
+      "name": "Bubble Echo",
+      "bean_file_offset": "0x2fb74c",
+      "live_file_offset": "0x30139c"
+    },
+    {
+      "kind": "Delay",
+      "id_be": "0x02020029",
+      "header_word_1": 1,
+      "header_word_2": 8,
+      "name": "Dynamic Dly",
+      "bean_file_offset": "0x2fbe9c",
+      "live_file_offset": "0x301aec"
+    },
+    {
+      "kind": "Mod",
+      "id_be": "0x02030004",
+      "header_word_1": 1,
+      "header_word_2": 8,
+      "name": "Sine Chorus",
+      "bean_file_offset": "0x2fc59c",
+      "live_file_offset": "0x3021ec"
+    },
+    {
+      "kind": "Mod",
+      "id_be": "0x02030005",
+      "header_word_1": 1,
+      "header_word_2": 8,
+      "name": "Analog Chorus",
+      "bean_file_offset": "0x2fcaac",
+      "live_file_offset": "0x3026fc"
+    },
+    {
+      "kind": "Mod",
+      "id_be": "0x02030006",
+      "header_word_1": 1,
+      "header_word_2": 6,
+      "name": "Line 6 Flanger",
+      "bean_file_offset": "0x2fd17c",
+      "live_file_offset": "0x302dcc"
+    },
+    {
+      "kind": "Mod",
+      "id_be": "0x02030007",
+      "header_word_1": 1,
+      "header_word_2": 8,
+      "name": "Jet Flanger",
+      "bean_file_offset": "0x2fd5ec",
+      "live_file_offset": "0x30323c"
+    },
+    {
+      "kind": "Mod",
+      "id_be": "0x02030008",
+      "header_word_1": 1,
+      "header_word_2": 6,
+      "name": "Phaser",
+      "bean_file_offset": "0x2fdcbc",
+      "live_file_offset": "0x30390c"
+    },
+    {
+      "kind": "Mod",
+      "id_be": "0x02030009",
+      "header_word_1": 1,
+      "header_word_2": 6,
+      "name": "U-Vibe",
+      "bean_file_offset": "0x2fdf8c",
+      "live_file_offset": "0x303bdc"
+    },
+    {
+      "kind": "Mod",
+      "id_be": "0x0203000a",
+      "header_word_1": 1,
+      "header_word_2": 6,
+      "name": "Opto Tremolo",
+      "bean_file_offset": "0x2fe38c",
+      "live_file_offset": "0x303fdc"
+    },
+    {
+      "kind": "Mod",
+      "id_be": "0x0203000b",
+      "header_word_1": 1,
+      "header_word_2": 6,
+      "name": "Bias Tremolo",
+      "bean_file_offset": "0x2fe68c",
+      "live_file_offset": "0x3042dc"
+    },
+    {
+      "kind": "Mod",
+      "id_be": "0x0203000c",
+      "header_word_1": 1,
+      "header_word_2": 4,
+      "name": "Rotary Drum + Horn",
+      "bean_file_offset": "0x2fe99c",
+      "live_file_offset": "0x3045ec"
+    },
+    {
+      "kind": "Mod",
+      "id_be": "0x0203000d",
+      "header_word_1": 1,
+      "header_word_2": 5,
+      "name": "Rotary Drum",
+      "bean_file_offset": "0x2fee7c",
+      "live_file_offset": "0x304acc"
+    },
+    {
+      "kind": "Mod",
+      "id_be": "0x0203000e",
+      "header_word_1": 1,
+      "header_word_2": 6,
+      "name": "Auto Pan",
+      "bean_file_offset": "0x2ff42c",
+      "live_file_offset": "0x30507c"
+    },
+    {
+      "kind": "Mod",
+      "id_be": "0x02030015",
+      "header_word_1": 1,
+      "header_word_2": 8,
+      "name": "Analog Square Chorus",
+      "bean_file_offset": "0x2ff69c",
+      "live_file_offset": "0x3052ec"
+    },
+    {
+      "kind": "Mod",
+      "id_be": "0x02030012",
+      "header_word_1": 1,
+      "header_word_2": 8,
+      "name": "Stereo Square Chorus",
+      "bean_file_offset": "0x2ffdcc",
+      "live_file_offset": "0x305a1c"
+    },
+    {
+      "kind": "Mod",
+      "id_be": "0x0203001e",
+      "header_word_1": 1,
+      "header_word_2": 8,
+      "name": "Stereo Expo Chorus",
+      "bean_file_offset": "0x30033c",
+      "live_file_offset": "0x305f8c"
+    },
+    {
+      "kind": "Mod",
+      "id_be": "0x02030014",
+      "header_word_1": 1,
+      "header_word_2": 8,
+      "name": "Random Chorus",
+      "bean_file_offset": "0x3008ac",
+      "live_file_offset": "0x3064fc"
+    },
+    {
+      "kind": "Mod",
+      "id_be": "0x0203001f",
+      "header_word_1": 1,
+      "header_word_2": 8,
+      "name": "Stereo Square Flange",
+      "bean_file_offset": "0x30105c",
+      "live_file_offset": "0x306cac"
+    },
+    {
+      "kind": "Mod",
+      "id_be": "0x02030013",
+      "header_word_1": 1,
+      "header_word_2": 8,
+      "name": "Expo Flange",
+      "bean_file_offset": "0x3015cc",
+      "live_file_offset": "0x30721c"
+    },
+    {
+      "kind": "Mod",
+      "id_be": "0x02030011",
+      "header_word_1": 1,
+      "header_word_2": 8,
+      "name": "Lumpy Phase",
+      "bean_file_offset": "0x301c9c",
+      "live_file_offset": "0x3078ec"
+    },
+    {
+      "kind": "Mod",
+      "id_be": "0x0203001a",
+      "header_word_1": 1,
+      "header_word_2": 7,
+      "name": "Hi Talk",
+      "bean_file_offset": "0x3023cc",
+      "live_file_offset": "0x30801c"
+    },
+    {
+      "kind": "Mod",
+      "id_be": "0x0203001b",
+      "header_word_1": 1,
+      "header_word_2": 8,
+      "name": "Sweeper",
+      "bean_file_offset": "0x302a6c",
+      "live_file_offset": "0x3086bc"
+    },
+    {
+      "kind": "Mod",
+      "id_be": "0x02030017",
+      "header_word_1": 1,
+      "header_word_2": 7,
+      "name": "POD Purple X",
+      "bean_file_offset": "0x30327c",
+      "live_file_offset": "0x308ecc"
+    },
+    {
+      "kind": "Mod",
+      "id_be": "0x02030018",
+      "header_word_1": 1,
+      "header_word_2": 7,
+      "name": "Random S and H",
+      "bean_file_offset": "0x303a9c",
+      "live_file_offset": "0x3096ec"
+    },
+    {
+      "kind": "Mod",
+      "id_be": "0x02030019",
+      "header_word_1": 1,
+      "header_word_2": 8,
+      "name": "Tape Eater",
+      "bean_file_offset": "0x30414c",
+      "live_file_offset": "0x309d9c"
+    },
+    {
+      "kind": "Mod",
+      "id_be": "0x0203001c",
+      "header_word_1": 1,
+      "header_word_2": 7,
+      "name": "Warble-Matic",
+      "bean_file_offset": "0x30494c",
+      "live_file_offset": "0x30a59c"
+    },
+    {
+      "kind": "Mod",
+      "id_be": "0x0203004f",
+      "header_word_1": 1,
+      "header_word_2": 7,
+      "name": "Barberpole Phaser",
+      "bean_file_offset": "0x304ffc",
+      "live_file_offset": "0x30ac4c"
+    },
+    {
+      "kind": "Mod",
+      "id_be": "0x02030051",
+      "header_word_1": 1,
+      "header_word_2": 9,
+      "name": "Pattern Tremolo",
+      "bean_file_offset": "0x30546c",
+      "live_file_offset": "0x30b0bc"
+    },
+    {
+      "kind": "Mod",
+      "id_be": "0x02030054",
+      "header_word_1": 1,
+      "header_word_2": 8,
+      "name": "Octisynth",
+      "bean_file_offset": "0x30585c",
+      "live_file_offset": "0x30b4ac"
+    },
+    {
+      "kind": "Mod",
+      "id_be": "0x0203004e",
+      "header_word_1": 1,
+      "header_word_2": 7,
+      "name": "Pitch Vibrato",
+      "bean_file_offset": "0x305d1c",
+      "live_file_offset": "0x30b96c"
+    },
+    {
+      "kind": "Mod",
+      "id_be": "0x02030050",
+      "header_word_1": 1,
+      "header_word_2": 6,
+      "name": "Dimension",
+      "bean_file_offset": "0x30617c",
+      "live_file_offset": "0x30bdcc"
+    },
+    {
+      "kind": "Mod",
+      "id_be": "0x02030052",
+      "header_word_1": 1,
+      "header_word_2": 5,
+      "name": "Script Phase",
+      "bean_file_offset": "0x306adc",
+      "live_file_offset": "0x30c72c"
+    },
+    {
+      "kind": "Mod",
+      "id_be": "0x02030053",
+      "header_word_1": 1,
+      "header_word_2": 8,
+      "name": "Voice Box",
+      "bean_file_offset": "0x306f0c",
+      "live_file_offset": "0x30cb5c"
+    },
+    {
+      "kind": "Mod",
+      "id_be": "0x02030055",
+      "header_word_1": 1,
+      "header_word_2": 5,
+      "name": "Vocoder",
+      "bean_file_offset": "0x30776c",
+      "live_file_offset": "0x30d3bc"
+    },
+    {
+      "kind": "Reverb",
+      "id_be": "0x02040003",
+      "header_word_1": 1,
+      "header_word_2": 4,
+      "name": "Standard Spring",
+      "bean_file_offset": "0x307d6c",
+      "live_file_offset": "0x30d9bc"
+    },
+    {
+      "kind": "Reverb",
+      "id_be": "0x02040004",
+      "header_word_1": 1,
+      "header_word_2": 4,
+      "name": "King Spring",
+      "bean_file_offset": "0x3080dc",
+      "live_file_offset": "0x30dd2c"
+    },
+    {
+      "kind": "Reverb",
+      "id_be": "0x02040005",
+      "header_word_1": 1,
+      "header_word_2": 5,
+      "name": "Small Room",
+      "bean_file_offset": "0x3083ac",
+      "live_file_offset": "0x30dffc"
+    },
+    {
+      "kind": "Reverb",
+      "id_be": "0x02040006",
+      "header_word_1": 1,
+      "header_word_2": 5,
+      "name": "Tiled Room",
+      "bean_file_offset": "0x3086dc",
+      "live_file_offset": "0x30e32c"
+    },
+    {
+      "kind": "Reverb",
+      "id_be": "0x02040007",
+      "header_word_1": 1,
+      "header_word_2": 5,
+      "name": "Brite Room",
+      "bean_file_offset": "0x308a5c",
+      "live_file_offset": "0x30e6ac"
+    },
+    {
+      "kind": "Reverb",
+      "id_be": "0x02040008",
+      "header_word_1": 1,
+      "header_word_2": 5,
+      "name": "Dark Hall",
+      "bean_file_offset": "0x308ddc",
+      "live_file_offset": "0x30ea2c"
+    },
+    {
+      "kind": "Reverb",
+      "id_be": "0x02040009",
+      "header_word_1": 1,
+      "header_word_2": 5,
+      "name": "Medium Hall",
+      "bean_file_offset": "0x30910c",
+      "live_file_offset": "0x30ed5c"
+    },
+    {
+      "kind": "Reverb",
+      "id_be": "0x0204000a",
+      "header_word_1": 1,
+      "header_word_2": 5,
+      "name": "Large Hall",
+      "bean_file_offset": "0x30948c",
+      "live_file_offset": "0x30f0dc"
+    },
+    {
+      "kind": "Reverb",
+      "id_be": "0x0204000b",
+      "header_word_1": 1,
+      "header_word_2": 5,
+      "name": "Rich Chamber",
+      "bean_file_offset": "0x30985c",
+      "live_file_offset": "0x30f4ac"
+    },
+    {
+      "kind": "Reverb",
+      "id_be": "0x0204000c",
+      "header_word_1": 1,
+      "header_word_2": 5,
+      "name": "Chamber",
+      "bean_file_offset": "0x309bdc",
+      "live_file_offset": "0x30f82c"
+    },
+    {
+      "kind": "Reverb",
+      "id_be": "0x0204000d",
+      "header_word_1": 1,
+      "header_word_2": 5,
+      "name": "Cavernous",
+      "bean_file_offset": "0x309f5c",
+      "live_file_offset": "0x30fbac"
+    },
+    {
+      "kind": "Reverb",
+      "id_be": "0x0204000e",
+      "header_word_1": 1,
+      "header_word_2": 5,
+      "name": "Slap Plate",
+      "bean_file_offset": "0x30a28c",
+      "live_file_offset": "0x30fedc"
+    },
+    {
+      "kind": "Reverb",
+      "id_be": "0x0204000f",
+      "header_word_1": 1,
+      "header_word_2": 5,
+      "name": "Vintage Plate",
+      "bean_file_offset": "0x30a60c",
+      "live_file_offset": "0x31025c"
+    },
+    {
+      "kind": "Reverb",
+      "id_be": "0x02040010",
+      "header_word_1": 1,
+      "header_word_2": 5,
+      "name": "Large Plate",
+      "bean_file_offset": "0x30aa7c",
+      "live_file_offset": "0x3106cc"
+    },
+    {
+      "kind": "Distortion",
+      "id_be": "0x02050000",
+      "header_word_1": 1,
+      "header_word_2": 3,
+      "name": "Facial Fuzz",
+      "bean_file_offset": "0x30aeec",
+      "live_file_offset": "0x310b3c"
+    },
+    {
+      "kind": "Distortion",
+      "id_be": "0x02050002",
+      "header_word_1": 1,
+      "header_word_2": 3,
+      "name": "Fuzz PI",
+      "bean_file_offset": "0x30b3ec",
+      "live_file_offset": "0x31103c"
+    },
+    {
+      "kind": "Distortion",
+      "id_be": "0x02050003",
+      "header_word_1": 1,
+      "header_word_2": 3,
+      "name": "Screamer",
+      "bean_file_offset": "0x30ba7c",
+      "live_file_offset": "0x3116cc"
+    },
+    {
+      "kind": "Distortion",
+      "id_be": "0x02050005",
+      "header_word_1": 1,
+      "header_word_2": 3,
+      "name": "Classic Distortion",
+      "bean_file_offset": "0x30c1fc",
+      "live_file_offset": "0x311e4c"
+    },
+    {
+      "kind": "Distortion",
+      "id_be": "0x02050004",
+      "header_word_1": 1,
+      "header_word_2": 3,
+      "name": "Octave Fuzz",
+      "bean_file_offset": "0x30c7ec",
+      "live_file_offset": "0x31243c"
+    },
+    {
+      "kind": "Distortion",
+      "id_be": "0x02050006",
+      "header_word_1": 1,
+      "header_word_2": 5,
+      "name": "Killer Z",
+      "bean_file_offset": "0x30cecc",
+      "live_file_offset": "0x312b1c"
+    },
+    {
+      "kind": "Distortion",
+      "id_be": "0x02050001",
+      "header_word_1": 1,
+      "header_word_2": 4,
+      "name": "Tube Drive",
+      "bean_file_offset": "0x30d39c",
+      "live_file_offset": "0x312fec"
+    },
+    {
+      "kind": "Distortion",
+      "id_be": "0x02050007",
+      "header_word_1": 1,
+      "header_word_2": 5,
+      "name": "Boost + EQ",
+      "bean_file_offset": "0x30dd7c",
+      "live_file_offset": "0x3139cc"
+    },
+    {
+      "kind": "Distortion",
+      "id_be": "0x02050008",
+      "header_word_1": 1,
+      "header_word_2": 4,
+      "name": "Bass Overdrive",
+      "bean_file_offset": "0x30e29c",
+      "live_file_offset": "0x313eec"
+    },
+    {
+      "kind": "Distortion",
+      "id_be": "0x02050009",
+      "header_word_1": 1,
+      "header_word_2": 3,
+      "name": "Bronze Master",
+      "bean_file_offset": "0x30e9ac",
+      "live_file_offset": "0x3145fc"
+    },
+    {
+      "kind": "Wah",
+      "id_be": "0x02060000",
+      "header_word_1": 1,
+      "header_word_2": 1,
+      "name": "Vetta Wah",
+      "bean_file_offset": "0x30f16c",
+      "live_file_offset": "0x314dbc"
+    },
+    {
+      "kind": "Wah",
+      "id_be": "0x02060003",
+      "header_word_1": 1,
+      "header_word_2": 1,
+      "name": "Fassel",
+      "bean_file_offset": "0x30f30c",
+      "live_file_offset": "0x314f5c"
+    },
+    {
+      "kind": "Wah",
+      "id_be": "0x02060004",
+      "header_word_1": 1,
+      "header_word_2": 1,
+      "name": "Weeper",
+      "bean_file_offset": "0x30f4ac",
+      "live_file_offset": "0x3150fc"
+    },
+    {
+      "kind": "Wah",
+      "id_be": "0x02060005",
+      "header_word_1": 1,
+      "header_word_2": 1,
+      "name": "Chrome",
+      "bean_file_offset": "0x30f64c",
+      "live_file_offset": "0x31529c"
+    },
+    {
+      "kind": "Wah",
+      "id_be": "0x02060006",
+      "header_word_1": 1,
+      "header_word_2": 1,
+      "name": "Chrome Custom",
+      "bean_file_offset": "0x30f7ec",
+      "live_file_offset": "0x31543c"
+    },
+    {
+      "kind": "Wah",
+      "id_be": "0x02060007",
+      "header_word_1": 1,
+      "header_word_2": 1,
+      "name": "Throaty",
+      "bean_file_offset": "0x30f98c",
+      "live_file_offset": "0x3155dc"
+    },
+    {
+      "kind": "Wah",
+      "id_be": "0x02060008",
+      "header_word_1": 1,
+      "header_word_2": 1,
+      "name": "Conductor",
+      "bean_file_offset": "0x30fb2c",
+      "live_file_offset": "0x31577c"
+    },
+    {
+      "kind": "Wah",
+      "id_be": "0x02060009",
+      "header_word_1": 1,
+      "header_word_2": 1,
+      "name": "Colorful",
+      "bean_file_offset": "0x30fccc",
+      "live_file_offset": "0x31591c"
+    },
+    {
+      "kind": "Filter",
+      "id_be": "0x020a0000",
+      "header_word_1": 1,
+      "header_word_2": 2,
+      "name": "Auto Wah",
+      "bean_file_offset": "0x31007c",
+      "live_file_offset": "0x315ccc"
+    },
+    {
+      "kind": "Filter",
+      "id_be": "0x020a000a",
+      "header_word_1": 1,
+      "header_word_2": 2,
+      "name": "Dingo Tron",
+      "bean_file_offset": "0x3102cc",
+      "live_file_offset": "0x315f1c"
+    },
+    {
+      "kind": "Filter",
+      "id_be": "0x020a000b",
+      "header_word_1": 1,
+      "header_word_2": 3,
+      "name": "Clean Sweep",
+      "bean_file_offset": "0x31051c",
+      "live_file_offset": "0x31616c"
+    },
+    {
+      "kind": "Filter",
+      "id_be": "0x020a000c",
+      "header_word_1": 1,
+      "header_word_2": 2,
+      "name": "Seismik Synth",
+      "bean_file_offset": "0x3107ec",
+      "live_file_offset": "0x31643c"
+    },
+    {
+      "kind": "Filter",
+      "id_be": "0x020a0008",
+      "header_word_1": 1,
+      "header_word_2": 3,
+      "name": "Double Bass",
+      "bean_file_offset": "0x310fbc",
+      "live_file_offset": "0x316c0c"
+    },
+    {
+      "kind": "Filter",
+      "id_be": "0x020a0005",
+      "header_word_1": 1,
+      "header_word_2": 4,
+      "name": "Buzz Wave",
+      "bean_file_offset": "0x3113cc",
+      "live_file_offset": "0x31701c"
+    },
+    {
+      "kind": "Filter",
+      "id_be": "0x020a0006",
+      "header_word_1": 1,
+      "header_word_2": 4,
+      "name": "Rez Synth",
+      "bean_file_offset": "0x311a9c",
+      "live_file_offset": "0x3176ec"
+    },
+    {
+      "kind": "Filter",
+      "id_be": "0x020a0007",
+      "header_word_1": 1,
+      "header_word_2": 2,
+      "name": "Saturn 5 Ring Mod",
+      "bean_file_offset": "0x3121ec",
+      "live_file_offset": "0x317e3c"
+    },
+    {
+      "kind": "Filter",
+      "id_be": "0x020a0003",
+      "header_word_1": 1,
+      "header_word_2": 4,
+      "name": "Synth Analog",
+      "bean_file_offset": "0x31266c",
+      "live_file_offset": "0x3182bc"
+    },
+    {
+      "kind": "Filter",
+      "id_be": "0x020a0004",
+      "header_word_1": 1,
+      "header_word_2": 4,
+      "name": "Synth FX",
+      "bean_file_offset": "0x312e3c",
+      "live_file_offset": "0x318a8c"
+    },
+    {
+      "kind": "Filter",
+      "id_be": "0x020a0009",
+      "header_word_1": 1,
+      "header_word_2": 4,
+      "name": "Synth Harmony",
+      "bean_file_offset": "0x3136fc",
+      "live_file_offset": "0x31934c"
+    },
+    {
+      "kind": "Filter",
+      "id_be": "0x020a0001",
+      "header_word_1": 1,
+      "header_word_2": 4,
+      "name": "Synth Lead",
+      "bean_file_offset": "0x313bbc",
+      "live_file_offset": "0x31980c"
+    },
+    {
+      "kind": "Filter",
+      "id_be": "0x020a0002",
+      "header_word_1": 1,
+      "header_word_2": 4,
+      "name": "Synth String",
+      "bean_file_offset": "0x3142cc",
+      "live_file_offset": "0x319f1c"
+    },
+    {
+      "kind": "Filter",
+      "id_be": "0x020a000d",
+      "header_word_1": 1,
+      "header_word_2": 3,
+      "name": "Sub Octaves",
+      "bean_file_offset": "0x3149cc",
+      "live_file_offset": "0x31a61c"
+    },
+    {
+      "kind": "Filter",
+      "id_be": "0x020a000e",
+      "header_word_1": 1,
+      "header_word_2": 4,
+      "name": "Bender",
+      "bean_file_offset": "0x314dec",
+      "live_file_offset": "0x31aa3c"
+    },
+    {
+      "kind": "Filter",
+      "id_be": "0x020a0024",
+      "header_word_1": 1,
+      "header_word_2": 5,
+      "name": "Q Filter",
+      "bean_file_offset": "0x31511c",
+      "live_file_offset": "0x31ad6c"
+    },
+    {
+      "kind": "Filter",
+      "id_be": "0x020a0023",
+      "header_word_1": 1,
+      "header_word_2": 3,
+      "name": "Frequency Shifter",
+      "bean_file_offset": "0x3155bc",
+      "live_file_offset": "0x31b20c"
+    },
+    {
+      "kind": "Filter",
+      "id_be": "0x020a0025",
+      "header_word_1": 1,
+      "header_word_2": 5,
+      "name": "V Tron",
+      "bean_file_offset": "0x31584c",
+      "live_file_offset": "0x31b49c"
+    }
+  ]
+}
