@@ -7,8 +7,6 @@ The full checklist, with test counts and build numbers, is in
 the generated [switch state](switch-state.md); other pages do not restate it.
 Pending work is in the [roadmap](roadmap.md).
 
-- [#510](https://github.com/guirossibrum/VariaxWorkbench/issues/510) adds a read-only Herdr delivery watcher verified with offline agent snapshots.
-
 ## Verified on the owner's rig
 
 Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:

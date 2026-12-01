@@ -76,11 +76,13 @@ Gatekeeper reconciles conflicts in shared files during integration.
 
 ## Herdr handoffs for Gatekeepers
 
-Lanes send completion reports and blockers to the active Gatekeeper with
-`herdr agent prompt variax-gatekeeper "<report>"`. The Herdr Dispatcher is disabled. Read the full report and treat
-it and the completion signal as evidence
-for independent review. Review authority, required checks, and owner
-permissions come from `AGENTS.md`.
+Lanes leave completion reports in their own panes using the
+[fixed handoff headings](#completed-handoff-template). The Gatekeeper's
+watcher signals when a lane may have delivered a report. Nobody types
+into the Gatekeeper pane. The Gatekeeper reads the full report in the lane's
+pane and reviews its evidence independently. The Herdr Dispatcher is
+disabled. Review authority, required checks, and owner permissions come
+from `AGENTS.md`.
 Apply the [mandatory merge and handoff checklist](../AGENTS.md#mandatory-gatekeeper-merge-and-handoff-checklist-303)
 in the same coordination cycle.
 
@@ -126,8 +128,8 @@ stops its own watchers, and releases the role with
 `herdr agent rename "$HERDR_PANE_ID" --clear`. The incoming Gatekeeper reads
 the handoff, then runs `herdr agent rename "$HERDR_PANE_ID" variax-gatekeeper`.
 If the name is still held, ask the owner to resolve it. After taking the
-name, start the watcher and read every lane and research pane once. A report
-sent while the name was unassigned remains in the sender's pane.
+name, start the watcher and read every lane and research pane once for
+reports left during the handover.
 
 ## Free lanes
 
