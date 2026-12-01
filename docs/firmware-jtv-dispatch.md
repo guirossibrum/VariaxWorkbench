@@ -35,8 +35,12 @@ tag 1, and 17 with tag 2. The terminator declares entry `0x15B8`, covered by
 a tag-0 load. The sum of the little-endian 24-bit words up to and including
 the terminator, reduced modulo `2^24`, matches the trailer word
 `0x11E452` at byte `0x13E7B`. The next 370 bytes are all FF. This verifies
-the type-0 checksum. Type-1 programs and five type-2 sub-blocks also have verified checksums, described below. The loader shape supports the DSP56300-compatible
-interpretation, with the exact fitted part still unverified.
+the type-0 checksum. The loader shape and coherent decoding support
+the DSP56300-compatible interpretation. The exact fitted part remains
+unverified. The firmware flash-write helper at `P:0x28D0` supplies base
+`0x00C000` and writes its own expected checksum and word count near
+`0x01FFFF`. The archive's type-0 checksum trailer and that flash writer's
+metadata are distinct structures.
 
 The [container index](../research/jtv-223-container.json) lists each
 record's file offset, destination word address and payload fingerprint.
@@ -123,12 +127,26 @@ DSP56300 instructions. A candidate base of `P:0x0300` makes the first
 two absolute loop endpoints land on their loop bodies and calls
 `0x07A5` and `0x07AE` land on local setup routines. The same front
 sequence in the type-0 image is explicitly loaded at `P:0x0300`, with
-different absolute calls. That supports a second code segment for the
-same ISA. How it is selected and loaded remains unverified. Blocks 1–5 start
-with their block number in the high byte of a little-endian word, then
-contain 6,176 more words and FF padding. The five equal-length payloads
-are table candidates. Their body/pickup assignments and mapping to
-processor address spaces remain unverified. The tuning path has a
+different absolute calls. The archive sector stores a little-endian
+count of `0x4CB` words at `0xFFE` and the checksum `0xA2B28F` at
+`0xFFB`. This equals the sum modulo `2^24` of exactly 3,681 bytes of
+little-endian program words. The validation routine at `P:0x2842` reads
+the count and checksum from the corresponding SPI addresses
+`0x022FFE` and `0x022FFB`. The stage path at `P:0x3030` copies the
+code from `0x022000` to X-memory staging with `0x0300` as the
+destination header, then uses the port handshake at `P:0x3067`.
+This supports a second DSP56300-compatible execution context. The
+physical processor count and model remain inferred.
+
+Blocks 1–5 start with their selector as a big-endian 24-bit word,
+then contain 6,176 more words and FF padding. The six archived acoustic
+programs (including a duplicated slot) set the acoustic marker at
+`Y:0x137C` and use selectors 1–5 at `Y:0x137D`. The apply path at
+`P:0x533D` checks that marker and calls `P:0x51EA`, which scans five
+selector words at `0x027000 + i * 0x5000` and transfers 386 groups of
+16 words from the selected payload. This matches the archive stride
+and the payload length after the prefix. The destination-side coefficient
+layout and field meanings remain unverified. The tuning path has a
 runtime six-word lookup at `Y:0x07DA + 3 * selector`; its apply routine
 at `P:0x54D0` caps the selector at 11 before looking up the values.
 This trace identifies the runtime tuning lookup, while its fully
@@ -147,8 +165,10 @@ and repeat every `0x700` bytes. All five have an independent checksum.
 Sum big-endian 24-bit words across the first `0x6FC` bytes including
 padding, reduce modulo `2^24`, and compare against the three-byte
 big-endian word there. A zero byte follows. The first `0x549` bytes
-contain the non-padding extent in each record. This is distinct from
-the little-endian type-0 and type-1 checksums.
+contain the non-padding extent in each record. Type-2 record words
+1–13 match words 37–49 of the corresponding acoustic program in
+sectors 45–49 after endian conversion. The agreement identifies the
+five profile relationships. The rest of each record needs a field map.
 
 ## Private disassembly reproduction
 

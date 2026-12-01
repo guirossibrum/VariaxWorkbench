@@ -57,6 +57,24 @@ def parse(archive):
     return chunks, regions, data
 
 
+def type_2_code(data, regions):
+    _, _, offset, size = next(region for region in regions if region[0] == 2)
+    if size < 0x1000:
+        raise ValueError("type-2 code sector is truncated")
+    sector = data[offset:offset + 0x1000]
+    count = int.from_bytes(sector[0xFFE:0x1000], "little")
+    checksum = int.from_bytes(sector[0xFFB:0xFFE], "little")
+    end = count * 3
+    if not 0 < end <= 0xFFB:
+        raise ValueError("type-2 code count overlaps the trailer")
+    code = sector[:end]
+    computed = sum(int.from_bytes(code[i:i + 3], "little")
+                   for i in range(0, end, 3)) & 0xFFFFFF
+    if computed != checksum:
+        raise ValueError("type-2 code checksum mismatch")
+    return code, checksum
+
+
 def inventory(archive):
     chunks, regions, data = parse(archive)
     boot = data[:regions[0][3]]
@@ -72,6 +90,7 @@ def inventory(archive):
     padding = boot[end + 3:]
     if padding != b"\xff" * len(padding) or not loads["entry_covered_by_tag_zero"]:
         raise ValueError("unexpected loader padding or entry")
+    stage, stage_checksum = type_2_code(data, regions)
     counts = Counter(r["memory_tag_raw"] for r in loads["records"])
     return {
         "source": "Tyler Variax 2.23",
@@ -92,6 +111,14 @@ def inventory(archive):
              "sha256": hashlib.sha256(data[offset:offset + size]).hexdigest()}
             for tag, _, offset, size in regions
         ],
+        "type_2_code": {
+            "candidate_program_base": "P:0x0300",
+            "word_count_offset": 0xFFE,
+            "checksum_offset": 0xFFB,
+            "program_bytes": len(stage),
+            "checksum_u24": stage_checksum,
+            "checksum_matches": True,
+        },
         "type_0_loader": {
             "record_counts_by_tag": {str(tag): count for tag, count in sorted(counts.items())},
             "checksum_offset": end,

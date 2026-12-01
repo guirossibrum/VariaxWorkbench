@@ -58,6 +58,14 @@
       "sha256": "852728b5793bcbe2f998d7428c8ac8e2f442c7631f8d68a7a11e73265a907b28"
     }
   ],
+  "type_2_code": {
+    "candidate_program_base": "P:0x0300",
+    "word_count_offset": 4094,
+    "checksum_offset": 4091,
+    "program_bytes": 3681,
+    "checksum_u24": 10662543,
+    "checksum_matches": true
+  },
   "type_0_loader": {
     "record_counts_by_tag": {
       "0": 119,

@@ -28,6 +28,7 @@ def inventory(archive):
     if size != 64 * SECTOR_BYTES:
         raise ValueError("unexpected type-1 region size")
     records = []
+    acoustic_sectors = defaultdict(list)
     copies = defaultdict(list)
     for index in range(61):
         start = offset + index * SECTOR_BYTES
@@ -42,6 +43,10 @@ def inventory(archive):
             raise ValueError(f"program checksum mismatch in sector {index}")
         if index < 60 and sector[PROGRAM_BYTES:] != b"\xff" * (SECTOR_BYTES - PROGRAM_BYTES):
             raise ValueError(f"unexpected padding in sector {index}")
+        acoustic_marker = int.from_bytes(payload[0x72F:0x732], "little")
+        acoustic_selector = int.from_bytes(payload[0x732:0x735], "little")
+        if acoustic_marker == 0x100001:
+            acoustic_sectors[acoustic_selector].append(index)
         digest = hashlib.sha256(sector[:PROGRAM_BYTES]).hexdigest()
         copies[digest].append(index)
         records.append({
@@ -59,12 +64,13 @@ def inventory(archive):
         start = model_offset + index * 0x5000
         block = data[start:start + 0x5000]
         used = len(block.rstrip(b"\xff"))
-        identifier = int.from_bytes(block[:3], "little")
-        if (used, identifier) != (0x4863, index << 16):
+        identifier = int.from_bytes(block[:3], "big")
+        if (used, identifier) != (0x4863, index):
             raise ValueError(f"unexpected type-2 block boundary or prefix at {index}")
         tables.append({
             "offset_in_type_2": index * 0x5000,
-            "prefix_high_byte": index,
+            "selector": index,
+            "matching_acoustic_program_sectors": acoustic_sectors[index],
             "used_bytes": used,
             "words_after_prefix": (used - 3) // 3,
             "sha256": hashlib.sha256(block[:used]).hexdigest(),
@@ -83,12 +89,21 @@ def inventory(archive):
             raise ValueError(f"type-2 sub-block checksum mismatch at {offset_in_type_2:#x}")
         if block[-1] != 0 or len(block[:checksum_offset].rstrip(b"\xff")) != 0x549:
             raise ValueError(f"unexpected type-2 sub-block extent at {offset_in_type_2:#x}")
+        related_sector = index + 45
+        start_in_type_1 = offset + related_sector * SECTOR_BYTES + 37 * 3
+        span = 13 * 3
+        reference = data[start_in_type_1:start_in_type_1 + span]
+        expected = b"".join(reference[i:i + 3][::-1] for i in range(0, span, 3))
+        if block[3:3 + span] != expected:
+            raise ValueError(f"type-2 sub-block prefix mismatch against sector {related_sector}")
         checksummed_blocks.append({
             "offset_in_type_2": offset_in_type_2,
             "bytes": 0x700,
             "used_bytes_before_checksum": 0x549,
             "checksum_offset": checksum_offset,
             "checksum_matches": True,
+            "matching_acoustic_program_sector": related_sector,
+            "matching_words_at_program_word_37": 13,
             "sha256": hashlib.sha256(block).hexdigest(),
         })
     return {

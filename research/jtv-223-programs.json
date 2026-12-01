@@ -412,6 +412,8 @@
       "used_bytes_before_checksum": 1353,
       "checksum_offset": 1788,
       "checksum_matches": true,
+      "matching_acoustic_program_sector": 45,
+      "matching_words_at_program_word_37": 13,
       "sha256": "d0cb05c0d6a47a96836483283535760e7fbd6297aeb651d91aa227cf1e6e1ee7"
     },
     {
@@ -420,6 +422,8 @@
       "used_bytes_before_checksum": 1353,
       "checksum_offset": 1788,
       "checksum_matches": true,
+      "matching_acoustic_program_sector": 46,
+      "matching_words_at_program_word_37": 13,
       "sha256": "d1e2b1c58773f4a56c741512db7f4ae928c244693f71eebf190952b6c8b434bf"
     },
     {
@@ -428,6 +432,8 @@
       "used_bytes_before_checksum": 1353,
       "checksum_offset": 1788,
       "checksum_matches": true,
+      "matching_acoustic_program_sector": 47,
+      "matching_words_at_program_word_37": 13,
       "sha256": "f1c62525838d3132be60a964723d18821a62b41ab379e6bfa7add81bcb09d39c"
     },
     {
@@ -436,6 +442,8 @@
       "used_bytes_before_checksum": 1353,
       "checksum_offset": 1788,
       "checksum_matches": true,
+      "matching_acoustic_program_sector": 48,
+      "matching_words_at_program_word_37": 13,
       "sha256": "20a1e93dd89759cfdb1ff3f080854570f713367858a8540518c8155c2df1299b"
     },
     {
@@ -444,41 +452,59 @@
       "used_bytes_before_checksum": 1353,
       "checksum_offset": 1788,
       "checksum_matches": true,
+      "matching_acoustic_program_sector": 49,
+      "matching_words_at_program_word_37": 13,
       "sha256": "d1cddd5e2e40a08801338923733f25d5e09375a4dfe2f3f9764e9fe8d785a997"
     }
   ],
   "type_2_candidate_table_blocks": [
     {
       "offset_in_type_2": 20480,
-      "prefix_high_byte": 1,
+      "selector": 1,
+      "matching_acoustic_program_sectors": [
+        49
+      ],
       "used_bytes": 18531,
       "words_after_prefix": 6176,
       "sha256": "a6d3794cbf13bc0dcba28b490feaf6157d1e2e68225f0670a0033a335a1c48dd"
     },
     {
       "offset_in_type_2": 40960,
-      "prefix_high_byte": 2,
+      "selector": 2,
+      "matching_acoustic_program_sectors": [
+        48
+      ],
       "used_bytes": 18531,
       "words_after_prefix": 6176,
       "sha256": "75daccc1ba0ecd1937d64b55a2b893c687e3cc4da82766a1558126a1ddb3662e"
     },
     {
       "offset_in_type_2": 61440,
-      "prefix_high_byte": 3,
+      "selector": 3,
+      "matching_acoustic_program_sectors": [
+        47
+      ],
       "used_bytes": 18531,
       "words_after_prefix": 6176,
       "sha256": "82d1d0c4d913b708b97d5838218f7d9a5ba6bd1ba7ffa5506ed63ff0d7b16b42"
     },
     {
       "offset_in_type_2": 81920,
-      "prefix_high_byte": 4,
+      "selector": 4,
+      "matching_acoustic_program_sectors": [
+        46
+      ],
       "used_bytes": 18531,
       "words_after_prefix": 6176,
       "sha256": "c5af8aaa9513ff2840c7b02516576c56406fa2bfb503bed25ecef2f55465da02"
     },
     {
       "offset_in_type_2": 102400,
-      "prefix_high_byte": 5,
+      "selector": 5,
+      "matching_acoustic_program_sectors": [
+        2,
+        45
+      ],
       "used_bytes": 18531,
       "words_after_prefix": 6176,
       "sha256": "79faad66ada308da460447ad27105a44aacf7450afb70ecc4ea74374ec868d1b"

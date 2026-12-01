@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 import subprocess
 
-from map_jtv_container import parse
+from map_jtv_container import parse, type_2_code
 from map_jtv_dispatch import memory_images
 
 
@@ -34,10 +34,9 @@ def main():
         archive = args.archive.read_bytes()
         _, regions, data = parse(archive)
         program = memory_images(archive)[0]
-        _, _, offset, _ = next(region for region in regions if region[0] == 2)
         # The candidate base makes the initial absolute DO endpoints and
         # calls land on the corresponding local instructions.
-        boot_overlay = data[offset:offset + 0xE61]
+        boot_overlay, _ = type_2_code(data, regions)
         decoded = {
             "type-0-loaded-program.dis.txt": "".join(
                 f"\nSEGMENT P:{start:X}..{start + len(blob) // 3:X}\n"
