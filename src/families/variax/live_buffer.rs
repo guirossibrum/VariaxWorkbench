@@ -32,12 +32,15 @@ pub fn live_edit_admission() -> Result<(), &'static str> {
     }
 }
 
+// Switch path: Variax Librarian file audition
 // L6Editor.SetCurrentPatch can resend the prior buffer on a cancelled file load.
 pub const LIBRARIAN_AUDITION_LOCKED: bool = false;
 pub const LIBRARIAN_AUDITION_LOCK_REASON: &str = "Librarian audition is disabled in this build.";
 
+// Switch path: Variax Send Edit Buffer
 // #460: L6VariaxPatchManager.SendDeviceEditBuffer sends one full program.
 pub const MANUAL_EDIT_BUFFER_SEND_LOCKED: bool = false;
+// Switch path: Variax Get Edit Buffer playback
 // #460: L6Editor.SetCurrentPatch sends the adopted or retained model after AskSave.
 pub const GET_EDIT_BUFFER_PLAYBACK_LOCKED: bool = false;
 pub const GET_PLAYBACK_LOCK_REASON: &str = "Get Edit Buffer playback is disabled in this build.";

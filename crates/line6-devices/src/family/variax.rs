@@ -39,6 +39,7 @@ const WINDOW: Duration = Duration::from_secs(3);
 const BACKUP_BLOCK_WINDOW: Duration = Duration::from_millis(2500);
 const BANK_REPLY_WINDOW: Duration = Duration::from_secs(1);
 const BANK_NAME_SIZE: usize = 18;
+// Switch path: Variax bank-name store (0x6C)
 // #461: Workbench 1.75 bank-name store. #470 makes library backups optional.
 const BANK_NAME_STORE_LOCKED: bool = false;
 const BRIDGE_CHUNK: usize = 256;

@@ -49,8 +49,9 @@ A send failure leaves the previous tone visible and reports the failure.
 The switch uses no automatic resend or confirmation prompt. Physical
 channel changes continue through Follow. The switch leaves unsaved hardware
 tweaks behind. App edits remain in their channel's local draft, with the
-saved device image and Draft marker shown on selection while
-`AUTOMATIC_DRAFT_REPLAY_APPROVED` is closed. Hardware replay verification is
+saved device image and Draft marker shown on selection when automatic draft
+replay is unavailable. See the [generated switch state](switch-state.md) for
+current availability. Hardware replay verification is
 tracked in [#268](https://github.com/guirossibrum/VariaxWorkbench/issues/268).
 
 The proposal to retain unsaved hardware tweaks while keeping the fast

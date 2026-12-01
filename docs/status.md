@@ -10,6 +10,8 @@ Detailed evidence and limitations: [body interpolation](body-definitions.md),
 
 ## Compile-time path switches
 
+See the [generated switch state](switch-state.md) for current build availability.
+
 - [x] [#450](https://github.com/guirossibrum/VariaxWorkbench/issues/450) enables the #222 PODxt original-tone and replacement stores and Locker Sync, #395 targeted buffer sends and immediate Amp Setup save, #393 Get/Send/Swap audition, #392 electric linked controls, #205 Variax preset Write/Sync, #206 String Volume read and temporary edit, and #274 Linux direct USB attachment admission. Existing gate, backup and confirmation requirements apply. Offline checks use scripted transports. These switch changes carry no new hardware results. The [roadmap](roadmap.md) records pending verification and closed paths.
 
 - [x] [#463](https://github.com/guirossibrum/VariaxWorkbench/issues/463) enables Variax Refresh and Sync playback and librarian audition. Offline fixtures cover normal startup without a return PC, the bank-boundary Refresh stop, positioned reselection after a stopped Sync, and one retained-model upload on Cancel. First hardware verification and the remaining Follow draft replay work are pending. [Parity evidence](original-parity-audit.md#variax-librarian-task-evidence-399) · [CLI coverage](cli-coverage.md#variax-playback-and-backup)

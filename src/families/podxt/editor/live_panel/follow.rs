@@ -373,6 +373,7 @@ fn platform_follow(
     Ok(Outcome::Stopped)
 }
 
+// Switch path: PODxt Live notification reads including post-save re-read
 // Owner decision 2026-11-29 (#438): enable Line 6 Edit notification reads on
 // the checked receiver, including the post-save re-read.
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]

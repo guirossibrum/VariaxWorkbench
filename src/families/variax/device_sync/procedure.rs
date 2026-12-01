@@ -59,6 +59,7 @@ pub fn decode_model(image: &Image) -> Result<PresetFile, String> {
     PresetFile::from_metadata(&metadata, 0x0007_0004, 0x0310_0000)
 }
 
+// Switch path: Variax post-task playback after Write or Sync
 // SyncDeviceTask.DoTask reselects a positioned patch after a stopped write.
 // OnPostDeviceTask runs only after a completed task.
 const SYNC_PLAYBACK_LOCKED: bool = false;

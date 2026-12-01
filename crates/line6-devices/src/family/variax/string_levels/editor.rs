@@ -3,6 +3,7 @@
 
 use super::*;
 
+// Switch path: Variax String Volume Setup Piezo checkbox
 // Both shipped Workbench layouts omit the Piezo checkbox (V08).
 pub const APPROVED_STRING_LEVEL_PIEZO: bool = false;
 

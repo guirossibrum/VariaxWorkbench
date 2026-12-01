@@ -3,6 +3,7 @@ use variax_workbench::ui::tuner_popup::{
     TunerAction, TunerNote, TunerPopup, TunerReading as DisplayReading, TunerState,
 };
 
+// Switch path: Open the PODxt Live tuner from a pedal-started notice
 // The auto-open worker would take over a pedal-started tuner session.
 // #314 keeps pedal-started sessions independent of the toolbar session.
 const DEVICE_TUNER_AUTO_OPEN_LOCKED: bool = true;
