@@ -203,7 +203,7 @@ cargo test --offline --all-features
 ```
 
 The offline checks use test data and fake transports. Original-library
-comparisons require separately supplied files. [Reference checks](docs/reproducing-references.md)
+comparisons require separately supplied files. [Reference checks](docs/research/reproducing-references.md)
 
 ## Project links
 

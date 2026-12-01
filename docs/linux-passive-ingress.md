@@ -131,8 +131,8 @@ sources under one lock and checks Variax release. It uses the read/write ALSA
 link and its test card records the combined native run as pending. Those
 paths establish useful precedent for polling and separate endpoint
 ownership. The exact editor pair and checked two-input handoff still need
-evidence. [Linux driver split](linux-transport.md#usb-matching) ·
-[Rig Check transport audit](rig-check/linux-macos-audit.md#selection-transfer-retry-and-release) ·
+evidence. [Linux driver split](reference/linux-transport.md#usb-matching) ·
+[Rig Check transport audit](research/rig-check/linux-macos-audit.md#selection-transfer-retry-and-release) ·
 [Probe ownership and pump](../tools/variax-probe/src/notice_probe.rs#L135) ·
 [#201 test card](test-cards/variax-notice-owner-test-card.md)
 

@@ -56,6 +56,6 @@ The macOS app uses direct USB without a Line 6 MIDI driver.
   Anyway), one portable folder per platform with the same launcher rules
   (reports beside the program). The device connection on these systems goes
   through the Line 6 driver's MIDI ports; see
-  [transport-research.md](transport-research.md) (#262) for the adapter that
+  [transport-research.md](../research/rig-check/transport-research.md) (#262) for the adapter that
   must exist first. `cargo check --target x86_64-pc-windows-gnu
   --no-default-features --bin rig-check` passes today.

@@ -10,7 +10,7 @@ requires the separate test procedure in
 
 The reference is Linux stable `v7.2.15`, commit `497791a`, under
 `sound/usb/line6`. The local `pod.c`, `pcm.c`, `driver.c` and headers match
-the digests in [PODxt Live USB audio](../pod-usb-audio.md). The linked
+the digests in [PODxt Live USB audio](../reference/pod-usb-audio.md). The linked
 [probe source record](g1.md) covers plug-in and startup. The GearBox guide
 identifies stereo Record Send 1–2 as the product's recording pair. It gives
 the processed and clean instrument-send choices.

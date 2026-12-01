@@ -4,9 +4,9 @@ Design for [#476](https://github.com/guirossibrum/VariaxWorkbench/issues/476).
 No family code is added here. The reference is Workbench HD 2.15 and Tyler
 Variax firmware 2.23. This page uses the
 [inventory](workbench-hd-inventory.md),
-[program math](jtv-program-math.md) (#504),
+[program math](research/jtv-program-math.md) (#504),
 [wire transactions](jtv-wire-transactions.md) (#505),
-[handler emulation](jtv-handler-emulation.md) (#506), and the
+[handler emulation](research/jtv-handler-emulation.md) (#506), and the
 [capability matrix](jtv-capabilities.md) (#507).
 
 ## Decisions

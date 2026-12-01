@@ -66,7 +66,7 @@ protocol chains. Editor types and method names refer to
 [`src/families`](../../src/families/) and [the shared shell](../../src/app/shell/).
 [The PODxt parameter table](../podxt-live-parameter-table.md),
 [control matrix](../podxt-live-control-matrix.md), and
-[Variax transaction record](../variax-write-transactions.md) give the per-control
+[Variax transaction record](variax-write-transactions.md) give the per-control
 wire inventory behind the grouped editor rows.
 
 ## Channel and preset selection
@@ -112,7 +112,7 @@ display follows the send. Sound first, screen second is the reference behavior.
 5. **Match.** The release 1.0 click matches the one-shot send and local-copy
    order. Native verification remains on [#386](https://github.com/guirossibrum/VariaxWorkbench/issues/386).
    [Owner decision](https://github.com/guirossibrum/VariaxWorkbench/issues/386#issuecomment-7259032028) ·
-   [Channel switch audit](../podxt-channel-switch-audit.md) ·
+   [Channel switch audit](../research/podxt-channel-switch-audit.md) ·
    [Post-1.0 outgoing-tweak protection](https://github.com/guirossibrum/VariaxWorkbench/issues/409).
 
 ### V01. Variax editor preset buttons and physical knob selection

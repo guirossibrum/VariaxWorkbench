@@ -228,7 +228,7 @@ pub const LOCAL_ARTIFACTS: &[LocalArtifact] = &[
         evidence: &[
             "analysis/reports/user-downloads-20261115.json",
             "analysis/reports/factory-central-release-list-458756.json",
-            "docs/factory-reference.md",
+            "docs/reference/factory-reference.md",
         ],
         signature: SignatureStatus::NotChecked,
         execution: Execution::NotRun,
@@ -246,7 +246,7 @@ pub const LOCAL_ARTIFACTS: &[LocalArtifact] = &[
         catalog: CatalogClaim::PublicListing { release_id: 1224 },
         evidence: &[
             "analysis/reports/pod-user-downloads.json",
-            "docs/factory-reference.md",
+            "docs/reference/factory-reference.md",
         ],
         signature: SignatureStatus::NotChecked,
         execution: Execution::NotRun,
@@ -262,12 +262,12 @@ pub const LOCAL_ARTIFACTS: &[LocalArtifact] = &[
         sha256: "6d7a4ba9efb2a6f9f45dd996cd2a7fe34eb7355ec77c8d4a6795b6c64bc9aee6",
         acquisition: Acquisition::RecordedUrl {
             url: CENTRAL_URL,
-            independent_record: "docs/factory-reference.md records that the Microsoft winget manifest for Line 6 Central 1.00 has this SHA-256. That manifest was not downloaded again for this record.",
+            independent_record: "docs/reference/factory-reference.md records that the Microsoft winget manifest for Line 6 Central 1.00 has this SHA-256. That manifest was not downloaded again for this record.",
         },
         catalog: CatalogClaim::NotApplicable,
         evidence: &[
             "analysis/reports/factory-central-offline-summary.json",
-            "docs/factory-reference.md",
+            "docs/reference/factory-reference.md",
         ],
         signature: SignatureStatus::NotChecked,
         execution: Execution::NotRun,
@@ -283,13 +283,13 @@ pub const LOCAL_ARTIFACTS: &[LocalArtifact] = &[
         sha256: "96dbb7f11635a736a84def227a76dd99aa8028cff4d01f047774e2d1f3b3b3a0",
         acquisition: Acquisition::DocumentedUrlNotInInventory {
             url: MONKEY_HISTORICAL_URL,
-            document: "docs/native-analysis.md says Mac Monkey 1.78 was downloaded from this URL. The later user-download inventory for the same SHA-256 says the URL was not recorded. This record does not contact the endpoint again.",
+            document: "docs/research/native-analysis.md says Mac Monkey 1.78 was downloaded from this URL. The later user-download inventory for the same SHA-256 says the URL was not recorded. This record does not contact the endpoint again.",
         },
         catalog: CatalogClaim::NotApplicable,
         evidence: &[
             "analysis/reports/inventory.json",
             "analysis/reports/user-downloads-20261115.json",
-            "docs/native-analysis.md",
+            "docs/research/native-analysis.md",
         ],
         signature: SignatureStatus::NotChecked,
         execution: Execution::NotRun,
@@ -367,7 +367,7 @@ pub const LOCAL_ARTIFACTS: &[LocalArtifact] = &[
         catalog: CatalogClaim::NotApplicable,
         evidence: &[
             "analysis/reports/pod-user-downloads.json",
-            "docs/pod-hd500x.md",
+            "docs/research/pod-hd500x.md",
         ],
         signature: SignatureStatus::NotChecked,
         execution: Execution::NotRun,
@@ -385,7 +385,7 @@ pub const LOCAL_ARTIFACTS: &[LocalArtifact] = &[
         catalog: CatalogClaim::NotApplicable,
         evidence: &[
             "analysis/reports/pod-user-downloads.json",
-            "docs/pod-hd500x.md",
+            "docs/research/pod-hd500x.md",
         ],
         signature: SignatureStatus::NotChecked,
         execution: Execution::NotRun,
@@ -577,7 +577,7 @@ pub const MONKEY: MonkeyEvidence = MonkeyEvidence {
     mac_artifact_id: "monkey-macos-1.78",
     windows_artifact_id: "monkey-windows-1.77",
     historical_download_url: MONKEY_HISTORICAL_URL,
-    historical_download_source: "docs/native-analysis.md",
+    historical_download_source: "docs/research/native-analysis.md",
     historical_url_recontacted: false,
     update_symbols: &["L6CamelSystem::UpdateFirmware", "MNKYUpdateFirmware"],
     symbols_reconstruct_an_updater: false,

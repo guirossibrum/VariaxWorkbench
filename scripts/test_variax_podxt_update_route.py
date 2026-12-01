@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DOC = ROOT / "docs/firmware-variax-opcode-history.md"
+DOC = ROOT / "docs/research/firmware-variax-opcode-history.md"
 PLACEHOLDER = "## PODxt Live"
 SECTION = "## Variax update through a PODxt Live"
 NEXT = "## Out of scope"

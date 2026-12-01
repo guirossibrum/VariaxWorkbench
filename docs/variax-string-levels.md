@@ -10,8 +10,8 @@ affect every preset. This implementation has been tested with fake links.
 | `0x54` | 44-byte set with all six words. | #181 traces a RAM write. The test reads the six words back with `0x57` after editing or restoration. |
 | `0x56` | 8-byte store request. | #181 traces erase and programming from RAM through the PE4-clear window at numeric index 4, with no spare. The API reports transport delivery only. |
 
-See [#181's String levels trace](firmware-variax-dispatch.md#string-levels-0x54-0x56-and-0x57)
-and [Workbench's slider representation](factory-extraction.md#known-global-string-level-structure-unit-calibration-remains-separate).
+See [#181's String levels trace](research/firmware-variax-dispatch.md#string-levels-0x54-0x56-and-0x57)
+and [Workbench's slider representation](research/factory-extraction.md#known-global-string-level-structure-unit-calibration-remains-separate).
 These are static findings. The relationship between the PE4-clear window and
 the bit-set preset window remains unresolved. A preset-library backup does not
 include the global levels.

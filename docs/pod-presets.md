@@ -385,7 +385,7 @@ hardware access.
   `L6ParamFormat`, `L6SimpleFormat`, `L6FormatPercent`, `L6TwoStateFormat`,
   and `L6AssociationFormat` are generic formatters. No PODxt id is passed
   to them. `L6PatchTemplate` returns `L6TE` and contains no PODxt domain.
-- The firmware resource directory in [firmware map](firmware-map.md) has
+- The firmware resource directory in [firmware map](research/firmware-map.md) has
   486 name pairs. The first record is "No Amp"/"Bypass". Those are resource
   names, not PARM units or ranges. This milestone did not re-decode firmware
   and does not edit region 17.
@@ -416,7 +416,7 @@ hardware access.
   the signed Java value. Ordinal, reserved bytes and MINF tail stay unchanged.
 - `L6BA` / `L6CO` libraries, `L6TE` templates, and `L6GP` patches.
 - Firmware region 17 and the 486-name resource directory in
-  [firmware map](firmware-map.md). Those are image structures, not this tone
+  [firmware map](research/firmware-map.md). Those are image structures, not this tone
   file. They are not edited.
 - Live transmission, preset switching, and device backup.
 
@@ -456,7 +456,7 @@ bytes; it never resets parameters or contacts hardware. A changed model
 invalidates only staged Mod NOTE/SPEED edits. Invalid and same-ID operations
 preserve those staged edits. The complete independent synthetic vector and
 source/application boundary are recorded in the
-[model-selection contract](pod-model-selection-contract.md).
+[model-selection contract](reference/pod-model-selection-contract.md).
 
 The System id gate is a deliberately conservative application scope based on
 the recovered source default, not a claim that the original getter rejects

@@ -60,7 +60,7 @@ names. They supply no verified mapping from a Line 6 USB record to its host
 controller or to WinMM endpoints, so both report fields remain unavailable.
 The collector uses no MIDI endpoint query. Native validation of the command
 output and the Windows desktop report remains pending. See the
-[Windows transport findings](driver-windows-podxt.md).
+[Windows transport findings](research/driver-windows-podxt.md).
 
 ## Build natively or download a hosted artifact
 

@@ -8,7 +8,7 @@ Mechanical details are specific to the instrument described.
 - **VH** means the [Variax 300 Pilot's Handbook, Rev A](https://line6.com/data/6/0a060b316ac34f05943d62560/application/pdf/Variax%20300%20User%20Manual%20-%20English%20.pdf) (40-00-0064).
 - **PH** means the [PODxt Live Pilot's Handbook, Rev C](https://l6c-acdn2.line6.net/data/6/0a060b316ac34f0593d2ca219/application/pdf/PODxt%20Live%20Manual%20-%20Version%203%20%28%20Rev%20C%20%29.pdf). Pages below use the printed numbering. Page 3•2 refers forward to 4•10, and the actual model instructions are on 4•11–12.
 - **WB** uses the existing Workbench 1.75 b121 static comparison behind #188–#206. **L6E** uses the Line 6 Edit 3.06 [parameter inventory](../research/podxt-live-parameters.json).
-- **FW** means the fingerprinted Variax 3.10 firmware. Sources include the [dispatcher map](../research/variax-310-dispatch.json), [merged traces](firmware-variax-dispatch.md) and the #181 local research commits through `4e86e4b`. See [factory extraction](factory-extraction.md) for archive layout and original Java agreement.
+- **FW** means the fingerprinted Variax 3.10 firmware. Sources include the [dispatcher map](../research/variax-310-dispatch.json), [merged traces](research/firmware-variax-dispatch.md) and the #181 local research commits through `4e86e4b`. See [factory extraction](research/factory-extraction.md) for archive layout and original Java agreement.
 - **Device evidence** labels prior owner checks and captures explicitly. Static or offline results carry no device verification. All checks for this audit used files.
 - Status measures the listed app workflow at the baseline. **Done** includes completed offline workflows. **Partial** means a subset or a backend/probe exists. **Missing** includes intentionally excluded firmware functions. **Does not match** denotes a demonstrated discrepancy in the listed workflow. Physical-only rows are outside the software tally. Scope exclusions and unattributed opcodes call for no new implementation issue.
 
@@ -43,7 +43,7 @@ the missing count is larger than the product backlog.
 | Digital jack via supported PODxt Live | VH p. 3, PH p. 3•2 | PODxt / computer | **Done** for Linux identity and current metadata over the supported bridge, `src/app/registry.rs:19`, `crates/line6-devices/src/family/variax.rs:247` | Owner-run Variax 600 3.10 / PODxt Live 3.01 | #114 |
 | Automatic identification, explicit Refresh guitar and detach status | WB `L6VariaxDevice.CheckConnectionStatus` | Computer | **Partial**. #213 verifies the route and creates the tab. Unsolicited Workbench-style reconnect/follow remains open, `src/app/detection/mod.rs:302`, `src/app/shell/detect.rs:53` | Explicit Device check owner-verified. Automatic path has fake-transport coverage | #201, #224 |
 | PODxt global Variax control ON/OFF | PH p. 3•2 | PODxt / computer | **Partial**. Generic POD global read exists. The GUI has no equivalent global control, `crates/line6-devices/src/family/podxt/mod.rs:1118` | Owner saw ON on the POD; USB connection affected display/control ownership | #220 for read, proposed gap D for verified control |
-| Analog guitar and Variax inputs can coexist | PH p. 3•2 | PODxt | Physical only. Separate app audio route validation, `docs/pod-usb-audio.md` | Handbook, simultaneous input unverified | #99, #100 |
+| Analog guitar and Variax inputs can coexist | PH p. 3•2 | PODxt | Physical only. Separate app audio route validation, `docs/reference/pod-usb-audio.md` | Handbook, simultaneous input unverified | #99, #100 |
 | Save/recall linked F- model in PODxt channel | PH pp. 4•11–12, L6E family model field | PODxt / computer | **Partial**. Channel switching is implemented, linked editor selector pending, `crates/line6-devices/src/family/podxt/mod.rs:41`, `src/families/podxt/file/controls.rs:937` | Owner verified F-Chime 1 then F-T-Model 1 with USB disconnected during selection. USB-triggered linked recall unverified | #218, #222, proposed gap D |
 | Linked U- and Custom model recall | PH pp. 4•11–12 | PODxt / computer | **Missing** as an app workflow, `crates/line6-devices/src/family/podxt/mod.rs:41` | Handbook. Owner verified F- recall only | #218, #222, proposed gap D |
 | Linked setting to keep the guitar's current model on recall | PH p. 4•11 | PODxt / computer | **Missing** as an app workflow, `crates/line6-devices/src/family/podxt/mod.rs:41` | Handbook; unverified on rig | #218, #222, proposed gap D |
@@ -206,7 +206,7 @@ capture. The supported legacy tuning path is per-preset.
    presets. Keep shipping assignments, firmware archive defaults, built-in
    examples and captured user slots as distinct data sources. The handbook
    specifies source-slot identities and provides no per-slot calibrated DSP
-   or tone-knob value. [Archive layout](factory-extraction.md) · [Handbook assignments](../research/variax-300-handbook-custom.tsv)
+   or tone-knob value. [Archive layout](research/factory-extraction.md) · [Handbook assignments](../research/variax-300-handbook-custom.tsv)
 5. **The 30/50 result measures complete captured metadata.** All three
    complete owner backup manifests verified. The audit paired the two
    32-word replies per position, decoded low-first nibbles to canonical
@@ -219,7 +219,7 @@ capture. The supported legacy tuning path is per-preset.
    difference confined to position bytes. The save flag agrees in all 50
    model-bank comparisons. All three 60-position backups contain both flag
    values. None of these comparisons measures the full stored DSP program
-   or audible differences. [Current decoder](../crates/line6-devices/src/family/variax.rs) · [Archive extraction](factory-extraction.md)
+   or audible differences. [Current decoder](../crates/line6-devices/src/family/variax.rs) · [Archive extraction](research/factory-extraction.md)
 6. **PODxt standalone recall and computer control have different evidence.**
    Standalone F- recall worked with USB disconnected during channel
    selection. The first USB linked-recall test stopped at baseline before
@@ -236,7 +236,7 @@ capture. The supported legacy tuning path is per-preset.
    The newer firmware trace shows that `0x3C` addresses the active buffer
    more broadly and `0x44` has a full-slot path. A successful 60-slot
    metadata sweep alone establishes neither names nor full DSP readback.
-   [Dispatch notes](firmware-variax-dispatch.md) · [Backup implementation](../crates/line6-devices/src/family/variax.rs)
+   [Dispatch notes](research/firmware-variax-dispatch.md) · [Backup implementation](../crates/line6-devices/src/family/variax.rs)
 
 ## Reviewer handoff for GitHub
 

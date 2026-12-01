@@ -392,7 +392,7 @@ Searched, with no PODxt 2.x container and no `CY7C`, `EZ-USB`, `8051`,
 - Monkey 1.78 `default.cfg` has one non-empty `<filename>` in the whole file,
   `GearBox v1.00 Installer.exe`. The USB Firmware row and the Flash Memory
   row that list PODxt Live (`0x0003000a`) are version `0.00` with an empty
-  filename, as already recorded in [the USB-firmware note](pod-usb-firmware.md).
+  filename, as already recorded in [the USB-firmware note](research/pod-usb-firmware.md).
 - The PODxt driver directories under `pod-drivers-windows` and
   `drivers-4.2.7.7-win` (`l6podxt.dll`, the Live and Pro siblings, the `.sys`
   files, and `l6podxt.inf`). `l6podxt.dll` is 151,040 bytes, SHA-256
@@ -408,7 +408,7 @@ Searched, with no PODxt 2.x container and no `CY7C`, `EZ-USB`, `8051`,
   no `00 01 0C 03` bytes.
 
 The 3.01 main-flash image still has no copy of the host header, as recorded
-in the [#211 host path](firmware-podxt-dispatch.md). Sheets 1–4 of drawing
+in the [#211 host path](research/firmware-podxt-dispatch.md). Sheets 1–4 of drawing
 35-00-0134, and the controller IC, remain unknown. The POD HD500X image in
 the extracted-firmware directory is a different product and was not used here.
 

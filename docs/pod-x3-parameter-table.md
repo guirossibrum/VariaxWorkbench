@@ -17,7 +17,7 @@ Model ids and printed MIDI Values stay in
 [research/x3-model-crosswalk.json](../research/x3-model-crosswalk.json) and
 [research/x3-models.json](../research/x3-models.json). Those #502 files are
 cited and not rewritten here. Firmware container, banks, and GearBox transport
-are [docs/firmware-x3-dispatch.md](firmware-x3-dispatch.md).
+are [docs/research/firmware-x3-dispatch.md](research/firmware-x3-dispatch.md).
 
 Labels used below: **static** is a byte, hash, instruction, or manual sentence.
 **Inferred** is a grouping. **Emulated** is a result from executing original
@@ -59,7 +59,7 @@ Both tones are full records. The name `This Is Tone 2` occurs once. **Static.**
 default blob.
 
 GearBox stores one 0x800 blob at host index 0 and one at host index 1
-(`docs/firmware-x3-dispatch.md`, GearBox 3.72). **Static** in that decompile.
+(`docs/research/firmware-x3-dispatch.md`, GearBox 3.72). **Static** in that decompile.
 USB bytes after the `0x90000` vtable call remain **unverified** there.
 
 MIDI is a second wire, not the tone layout. POD X3 Live and POD X3 Pro share
@@ -187,7 +187,7 @@ multiply is inside `FUN_004bae30`.
 
 Unicorn's i386 helpers implement `FYL2X` with host double conversions. Guest
 control flow does not authenticate a physical historical x87 unit. The same
-limit is stated in `docs/apple-tiger-math.md`. These results are **emulated**
+limit is stated in `docs/research/apple-tiger-math.md`. These results are **emulated**
 under that limit.
 
 | Input float32 | Windows `FUN_004bae30` | Apple `_log10` times 20 | Bytes |
@@ -473,7 +473,7 @@ are family 0, second word 1, third-word bytes `77 fb 9d a7`. No chunk is
 `0x800` or `0x1000` bytes. No file contains `X3MM` or `MM3X`.
 
 The `.x3m` save in
-[docs/firmware-x3-dispatch.md](firmware-x3-dispatch.md) writes a 16-byte
+[docs/research/firmware-x3-dispatch.md](research/firmware-x3-dispatch.md) writes a 16-byte
 header whose first dword is `0x58334D4D`, then up to `0x80` records of
 `0x1000`, each two `0x800` halves. **Static** there. An `.l6t` file is the
 IFF layout above. No sample `.x3m` is local. Nothing here implements an

@@ -12,7 +12,7 @@ on:
       - "requirements.txt"
       - "requirements-tools.json"
       - "research/**"
-      - "docs/reproducing-references.md"
+      - "docs/research/reproducing-references.md"
       - "scripts/verify_dependency_manifest.py"
       - "scripts/test_dependency_manifest.py"
       - "scripts/dependency_tools.py"

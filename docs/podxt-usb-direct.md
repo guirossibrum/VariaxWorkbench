@@ -13,8 +13,8 @@ question. This pass used existing files and public source only.
 The table records endpoint addresses from the host's perspective. Both
 interrupt pairs have `wMaxPacketSize = 16` and `bInterval = 5`. The
 `bcdDevice` field is the USB release field. The MIDI identity reports the
-PODxt firmware separately. [Linux transport study](linux-transport.md)
-[macOS driver study](driver-macos-podxt.md)
+PODxt firmware separately. [Linux transport study](reference/linux-transport.md)
+[macOS driver study](research/driver-macos-podxt.md)
 
 | Interface and alternate | OUT | IN | Type and use |
 | --- | --- | --- | --- |
@@ -38,8 +38,8 @@ interface 1 for the same USB product and selects alt 1 with `05`/`86`.
 for its MIDI service, then finds interrupt pipes by direction. The Windows
 driver's Live profile registers both pairs and the separate isochronous
 pair. These static traces agree with the descriptor map. They describe
-different host ownership and setup paths. [macOS driver study](driver-macos-podxt.md)
-[Windows driver study](driver-windows-podxt.md)
+different host ownership and setup paths. [macOS driver study](research/driver-macos-podxt.md)
+[Windows driver study](research/driver-windows-podxt.md)
 
 ## MIDI framing
 
@@ -90,7 +90,7 @@ observable orphan-tail condition.
 | --- | --- |
 | Linux selects the interface alternate, initializes the MIDI buffers and queues interrupt IN before scheduling the first POD identity request. That request is the six-byte universal MIDI identity request, scheduled one second after the driver's POD initialization schedules startup. | **Static fact.** The delay is the driver's scheduling choice. [Control initialization](https://codebrowser.dev/linux/linux/sound/usb/line6/driver.c.html#686) [Version request bytes](https://codebrowser.dev/linux/linux/sound/usb/line6/driver.c.html#34) [POD initialization](https://codebrowser.dev/linux/linux/sound/usb/line6/pod.c.html#397) [Delay constant](https://codebrowser.dev/linux/linux/sound/usb/line6/pod.c.html#32) |
 | Handling the first identity reply schedules a device serial read and then ALSA card registration. The serial read uses a vendor control OUT/IN handshake on endpoint 0, request `67`. | **Static fact.** The identity arrives before that handshake in the source path. For the four-byte serial read, the driver submits value `0421` and index `80D0`, polls length with value `0012`, then fetches the data with value `0013`. [POD identity handler](https://codebrowser.dev/linux/linux/sound/usb/line6/pod.c.html#177) [POD startup stages](https://codebrowser.dev/linux/linux/sound/usb/line6/pod.c.html#274) [Linux control exchange](https://codebrowser.dev/linux/linux/sound/usb/line6/driver.c.html#340) |
-| Intel Line 6 MIDI setup has an interrupt-IN halt clear and a vendor control OUT `40/67`, value `0101`, index 0, zero length. Windows has that same first-reader request and a separate attach request, value `0201`, index 2. | **Static fact.** These values come from host-driver disassembly. [macOS MIDI setup](driver-macos-podxt.md#coremidi-plug-in-and-kernel-midi-transport) [Windows startup](driver-windows-podxt.md#attach-and-start-traffic) |
+| Intel Line 6 MIDI setup has an interrupt-IN halt clear and a vendor control OUT `40/67`, value `0101`, index 0, zero length. Windows has that same first-reader request and a separate attach request, value `0201`, index 2. | **Static fact.** These values come from host-driver disassembly. [macOS MIDI setup](research/driver-macos-podxt.md#coremidi-plug-in-and-kernel-midi-transport) [Windows startup](research/driver-windows-podxt.md#attach-and-start-traffic) |
 | For the first direct identity test, select alt 1 on interface 0, receive on `84` and send only the identity message on `03`. Omit serial queries, audio transfers, vendor enable writes and resets. | **Inference.** Linux gets its MIDI identity without a preceding vendor enable in the inspected path. The first direct run follows that evidence. |
 | Minimum settling time, the need for vendor enable or a halt clear from a cold macOS attachment, and any effect of prior Linux binding before a claim. | **Unknown.** Linux driver source and ALSA-side captures cannot establish cold user-space startup behavior. |
 

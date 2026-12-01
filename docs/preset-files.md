@@ -6,7 +6,7 @@
 electric and acoustic default `.vwm` presets extracted from Workbench 1.75.
 A separate `src/families/variax/file/bundle.rs` reader supports big-endian `L6BA` banks and `L6CO`
 collections, preset extraction, and lossless embedded-preset replacement.
-Little-endian variants and other FORM types remain unsupported. These file operations do not contact the guitar. Separate offline coefficient rendering is documented in [host pipeline](host-pipeline.md).
+Little-endian variants and other FORM types remain unsupported. These file operations do not contact the guitar. Separate offline coefficient rendering is documented in [host pipeline](research/host-pipeline.md).
 
 The reader validates file/container lengths and the required information chunks,
 then exposes the preset name, device ID/version, model slots/IDs, enabled flags,

@@ -123,5 +123,5 @@ Issue bodies contain acceptance criteria, code/document references and the
 hardware boundary. `docs/backlog.json` preserves the topic keys, dependencies
 and GitHub issue mapping. GitHub issue state is the source of truth for progress.
 
-The [receiver simulation](../../receiver-simulation.md) documents the implemented
+The [receiver simulation](../../research/receiver-simulation.md) documents the implemented
 bounded control path and the remaining firmware and DSP limits for #18.

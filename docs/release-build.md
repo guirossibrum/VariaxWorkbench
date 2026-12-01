@@ -118,7 +118,7 @@ math profile in `verification.txt`. The owner delivery manifest records
 the same profile for both packages. The Windows offline package uses
 `gui,portable-math` and the manifest records
 `software-wide-v1/libm-0.2.16` from the verified Windows feature set.
-[Coefficient math profiles and evidence](math-profiles.md#owner-package-and-editor-profile-policy)
+[Coefficient math profiles and evidence](reference/math-profiles.md#owner-package-and-editor-profile-policy)
 
 The private pair command checks each package's revision and hashes, puts the Linux executables and
 local DMG under `backups/packages`, and copies the verified DMG to the Mac's

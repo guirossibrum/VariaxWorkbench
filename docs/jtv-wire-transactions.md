@@ -10,7 +10,7 @@ executable, SHA-256
 2,801,152 bytes. Its decompile is stripped, so this page cites `FUN_`
 addresses. Where a decompile dropped an argument, the claim cites the
 PE bytes at the virtual address given. Device-side effects are cited
-from [the Tyler 2.23 dispatch](firmware-jtv-dispatch.md). This page is
+from [the Tyler 2.23 dispatch](research/firmware-jtv-dispatch.md). This page is
 the message order, the waits, and the framing on each route. It is not
 a device capture.
 

@@ -489,7 +489,7 @@ program is tied to a 12-string body by its body code and its name, for
 example the Chime and Acoustic 12-string positions. There is no
 model-byte test that widens the tuning vector. **Static** for the
 vector width. Per-program body codes are the asset join in
-[the firmware dispatch note](firmware-jtv-dispatch.md), not a per-byte
+[the firmware dispatch note](research/firmware-jtv-dispatch.md), not a per-byte
 gate.
 
 Custom 1 is the first knob bank and Custom 2 is the last. Each stores

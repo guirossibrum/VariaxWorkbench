@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 HISTORY = ROOT / "research/variax-opcode-history.json"
 DISPATCH = ROOT / "research/variax-310-dispatch.json"
-DOC = ROOT / "docs/firmware-variax-opcode-history.md"
+DOC = ROOT / "docs/research/firmware-variax-opcode-history.md"
 
 HEADER = (0x00, 0x01, 0x0C, 0x07)
 LABELS = {"confirmed", "likely", "unknown"}

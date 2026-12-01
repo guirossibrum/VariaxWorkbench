@@ -61,7 +61,7 @@ unknown imported model for coefficient generation or hardware use.
 
 Virtual R/C/pole/coil model-definition resources are not additional preset UI
 fields. No independent pickup-height setting was found; the guitar uses piezo
-sensing. See [pickup coverage](pickup-coverage.md).
+sensing. See [pickup coverage](research/pickup-coverage.md).
 
 The GUI uses edit-only clamping and leaves imported out-of-range values intact
 when rendered. Nonfinite slider values are displayed as stored data with an

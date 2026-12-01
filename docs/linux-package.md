@@ -22,7 +22,7 @@ python scripts/package_linux.py --output .tools/packages/workbench-host.tar.gz
 ```
 
 The default preserves host math. Select the experimental software profile with
-`--math-profile software`; see [math profiles](math-profiles.md). The compiled
+`--math-profile software`; see [math profiles](reference/math-profiles.md). The compiled
 profile, Git revision, compiler, target triple and file hashes are recorded.
 Output must be a new archive path. Hardware locks are checked before compilation;
 the builder runs no hardware command.
@@ -107,7 +107,7 @@ another location; `--artwork` overrides image lookup regardless of option order.
 Launch does not create the directory. Windows/macOS fallbacks are defined;
 their desktop packages and native GUI behavior are not validated here.
 
-Extract images privately with the [reference recipe](reproducing-references.md).
+Extract images privately with the [reference recipe](research/reproducing-references.md).
 Do not add them to a redistributed package. Coefficient rendering with original
 model resources still requires those separately supplied files; the package
 does not fabricate factory defaults or an audio engine.

@@ -60,7 +60,7 @@ uses the two known metadata reads for words 851–914.
 
 ## Local program reference
 
-Use the private model manifest described in [the host renderer](../host-pipeline.md#local-use).
+Use the private model manifest described in [the host renderer](../research/host-pipeline.md#local-use).
 If you need to create one, the offline replay can write the manifest and special
 pickup snapshots to a new ignored directory. Set `artifact_root` to the local
 checkout with the archived firmware, extracted Workbench classes, model

@@ -36,8 +36,8 @@ and `vendor/` trees. They are not part of this commit.
 | --- | --- |
 | macOS `Workbench HD` executable | SHA-256 `531bbcf1a187afe4243c9e48af491acb64841f3986383bb099c69fd9a0be1fe8`, image base `0x100000000`. Ghidra 12.2 index: 7,513 functions, 6,388 with a body, 1,125 external. |
 | Windows `Workbench HD.exe` | SHA-256 `be268d1a7e22ce792e9055152a81bb013edd8047fb87c2236dd4bce057f8a3cd`. Ghidra 12.2 index: 6,056 entries, 5,589 with a body, 466 external, 1 failed. |
-| Bundle facts and file types | Cited from [Line 6 cross-product evidence](line6-cross-product-evidence.md): bundle `com.line6.workbenchhd`, version 2.15, macOS 10.8 minimum. Preset `.whd` / `6WHD`, bundle `.bun` / `6WHB`, bank `.bnk` / `6WHK`. |
-| Compatibility gate and `ALTT` | Cited from [Workbench HD static loader evidence](workbench-hd-static-loader-evidence.md). |
+| Bundle facts and file types | Cited from [Line 6 cross-product evidence](research/line6-cross-product-evidence.md): bundle `com.line6.workbenchhd`, version 2.15, macOS 10.8 minimum. Preset `.whd` / `6WHD`, bundle `.bun` / `6WHB`, bank `.bnk` / `6WHK`. |
+| Compatibility gate and `ALTT` | Cited from [Workbench HD static loader evidence](research/workbench-hd-static-loader-evidence.md). |
 | Workbench 1.75 comparison | Variax rows V02–V12 and the shared file rows in [original parity history](reference/original-parity-history.md). The living summary stays in the [original parity audit](original-parity-audit.md). The comparison column is inferred from those documented sequences. |
 
 The Mac decompiler headers are the call-chain source. A dump filename can

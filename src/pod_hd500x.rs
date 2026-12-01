@@ -658,7 +658,7 @@ mod tests {
                 "{id}"
             );
         }
-        let evidence = include_str!("../docs/pod-hd500x.md");
+        let evidence = include_str!("../docs/research/pod-hd500x.md");
         assert!(evidence.contains(record.windows_inf.sha256));
         assert!(evidence.contains(record.mac_plist.sha256));
         assert!(evidence.contains("HTTP 403"));

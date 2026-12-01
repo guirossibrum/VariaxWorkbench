@@ -10,7 +10,7 @@ The first three editor families are Variax 300/600, PODxt Live and POD HD500X.
 The HD500X editor handles files and can show a USB presence match. Its tab says
 “Live connection not supported yet.” Variax 300/600 is the file/editor family.
 Automatic guitar identity is scoped to the approved Variax 600 through PODxt
-Live. See the [product vision](product-vision.md), [initial rig model](unified-app.md)
+Live. See the [product vision](product-vision.md), [initial rig model](research/unified-app.md)
 and [hardware gates](hardware-gates.md).
 
 ## Target module tree

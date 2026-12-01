@@ -7,9 +7,9 @@
     "tool_workflows": [
       "scripts/research_setup.py",
       "scripts/build_rust_math_reference.py",
-      "docs/reproducing-references.md",
-      "docs/native-analysis.md",
-      "docs/math-runtime-audit.md"
+      "docs/research/reproducing-references.md",
+      "docs/research/native-analysis.md",
+      "docs/research/math-runtime-audit.md"
     ]
   },
   "profiles": {

@@ -6,7 +6,7 @@ from pathlib import Path
 from map_variax_read_limits import QUEUE_MASK, reply_bytes
 
 ROOT = Path(__file__).resolve().parents[1]
-DOC = ROOT / "docs/firmware-variax-dispatch.md"
+DOC = ROOT / "docs/research/firmware-variax-dispatch.md"
 VARIAX_RS = ROOT / "crates/line6-devices/src/family/variax.rs"
 HEADER = [0xF0, 0x00, 0x01, 0x0C, 0x07, 0x00]
 COUNTS = (64, 128, 256, 512, 1092)

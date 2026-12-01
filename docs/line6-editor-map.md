@@ -126,7 +126,7 @@ None of these original editors has a Linux installer in the places searched.
 | --- | --- | --- | --- |
 | Variax Workbench | 1.75, from the installer filenames in `vendor/installers/` (`Variax Workbench 1.75.dmg`, `Variax Workbench v1.75 Installer.exe`). A plist was not opened this pass. | macOS and Windows installers. Extracted tree `analysis/decompiled/applications/Variax Workbench 1.75`. | The project reference for Variax 300 and Variax 600. **Inferred** from that standing assignment. This pass did not reopen the 1.75 device table. |
 | Workbench HD | 2.15. Mac plist `com.line6.workbenchhd`, minimum system 10.8, documents `.whd` / `.bun` / `.bnk`. | macOS and Windows installers in `vendor/installers/`. | One guitar editor for the James Tyler family. POD HD and Helix are hosts, not edited products. See the inventory. |
-| Line 6 Edit | 3.06.0. Mac plist `CFBundleVersion` and `CFBundleGetInfoString`, identifier `line6editapp.L6Line6EditApp`, documents `.l6e` / `.l6b` / `.l6c`. | macOS and Windows installers in `~/Downloads/line6-podxt-live/`. Not in `vendor/installers/`. | Yes. The 13 models audited in [line6-edit-model-coverage.md](line6-edit-model-coverage.md) share this one editor. Several share a class: the three guitar PODxt models, the three Bass PODxt models, the two Vetta II models, and POD 2.0 / POD Pro / Flextone II. |
+| Line 6 Edit | 3.06.0. Mac plist `CFBundleVersion` and `CFBundleGetInfoString`, identifier `line6editapp.L6Line6EditApp`, documents `.l6e` / `.l6b` / `.l6c`. | macOS and Windows installers in `~/Downloads/line6-podxt-live/`. Not in `vendor/installers/`. | Yes. The 13 models audited in [line6-edit-model-coverage.md](research/line6-edit-model-coverage.md) share this one editor. Several share a class: the three guitar PODxt models, the three Bass PODxt models, the two Vetta II models, and POD 2.0 / POD Pro / Flextone II. |
 | GearBox | 3.72. Mac plist above. Guide title says 3.7. | macOS and Windows installers in `~/Downloads/line6-podxt-live/`. Extracted Mac and Windows trees. Not in `vendor/installers/`. | Yes, for the on-board list in the decision section. The computer-side half is deferred. |
 | POD HD500X Edit | 2.27. Plist and both installer filenames. | macOS and Windows installers in `~/Downloads/line6-pod-hd500x/`. Extracted Mac and Windows trees. Not in `vendor/installers/`. | The local build names POD HD500X only. See the section above. |
 | Spider V Remote | 2.01, from the decompiled directory name and the installer filenames in `~/Downloads` (`Spider V Remote 2.01.dmg` and the matching `.exe`). Its device table was not opened. | Those two installers. | **Unverified** which Spider V rows it edits. |
@@ -200,7 +200,7 @@ load POD X3 tones. **Static.**
 ### PODxt family, and the rest of Line 6 Edit 3.06
 
 Line 6 Edit 3.06 is the audited editor for these 13 models. Class sharing is
-**static** in [line6-edit-model-coverage.md](line6-edit-model-coverage.md).
+**static** in [line6-edit-model-coverage.md](research/line6-edit-model-coverage.md).
 GearBox 3.72 also names PODxt, PODxt Live, and PODxt Pro, and the owner named
 GearBox as an editor for those PODxt devices. GearBox's printed list does not
 include Bass PODxt, Bass PODxt Live, Bass PODxt Pro, Flextone II, Flextone
@@ -233,7 +233,7 @@ No Flextone, HD147, Vetta, POD 2.0, or Bass PODxt firmware image was found.
 
 | Device | USB PID | L6 id | Editor found locally |
 | --- | --- | --- | --- |
-| POD HD500X | `0x4159` | `0x00140005` | POD HD500X Edit 2.27. `partial`. Flash image held: `~/Downloads/line6-pod-hd500x/P25-2.62.00.phf`. The saved software note in [pod-hd500x.md](pod-hd500x.md) calls Flash Memory v2.62 release 6260. This pass did not re-check that page online. |
+| POD HD500X | `0x4159` | `0x00140005` | POD HD500X Edit 2.27. `partial`. Flash image held: `~/Downloads/line6-pod-hd500x/P25-2.62.00.phf`. The saved software note in [pod-hd500x.md](research/pod-hd500x.md) calls Flash Memory v2.62 release 6260. This pass did not re-check that page online. |
 | POD HD500 | `0x414D` | `0x00140002` | No editor app. Driver only. |
 | POD HD Pro | `0x4157` | `0x00140004` | No editor app. Driver only. |
 | POD HD Pro X | `0x415A` | `0x00140006` | No editor app. Driver only. |

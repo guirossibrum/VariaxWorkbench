@@ -112,7 +112,7 @@ Passing these tests does not authorize a later connection.
 - Latency, host routing, and actual DAW import were not tested.
 - The four route names are GearBox guide text.
 - The native frame and period window are the Linux `v7.2.15` declarations
-  already recorded in [POD USB audio](pod-usb-audio.md).
+  already recorded in [POD USB audio](reference/pod-usb-audio.md).
 
 
 ## Unsaved takes and quitting

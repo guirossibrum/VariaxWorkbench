@@ -52,7 +52,7 @@ buffer image. For the Workbench alternate-tuning transition use
 `HostOptions { muted: true, ..Default::default() }` and the final program
 rendered with mute off. It sends the difference first
 and the final `0x43` after the difference acknowledgement. See the
-[wire contract](variax-write-transactions.md).
+[wire contract](reference/variax-write-transactions.md).
 
 Call `send_buffer_verified` for the upload and full read-back. Its
 after-send callback supplies the observer for raw replies. Keep

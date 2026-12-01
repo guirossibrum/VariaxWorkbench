@@ -99,4 +99,4 @@ If the guitar does not respond, report before powering off. Keep the store log.
 Live route cannot read spare 62. The firmware flash polls have no timeout and
 there is no spare-sector recovery at startup. Power loss between slot erase
 and confirmed programming can leave slot 50 unusable until a later successful
-store. [Flash trace](../firmware-variax-dispatch.md#preset-store-0x61)
+store. [Flash trace](../research/firmware-variax-dispatch.md#preset-store-0x61)

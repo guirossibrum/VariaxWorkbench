@@ -251,7 +251,7 @@ mod tests {
                 operation: Operation::OpenPodPreset,
             })
         );
-        let evidence = include_str!("../docs/pod-hd500x.md");
+        let evidence = include_str!("../docs/research/pod-hd500x.md");
         assert!(evidence.contains(SOURCE_COMMIT));
         assert!(evidence.contains(SOURCE_FILE_SHA256));
         for file in PUBLISHED_FILES {

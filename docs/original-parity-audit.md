@@ -37,7 +37,7 @@ audio remain tracked. [CLI coverage](cli-coverage.md) ·
 [#424](https://github.com/guirossibrum/VariaxWorkbench/issues/424) retired the
 [#422](https://github.com/guirossibrum/VariaxWorkbench/issues/422) macOS
 software-wide rounding deviation for owner USB packages. Both owner USB
-packages use the [pinned profile](math-profiles.md#owner-package-and-editor-profile-policy).
+packages use the [pinned profile](reference/math-profiles.md#owner-package-and-editor-profile-policy).
 Build switches control stored writes.
 
 | Date | Issue | Original behaviour | Workbench behaviour | Reason | When to revisit |

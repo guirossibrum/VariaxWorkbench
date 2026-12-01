@@ -25,7 +25,7 @@ Ordinary preset, DSP, and file tests use these fixtures and do not need vendor
 files or hardware. The Variax prefix test additionally uses the Linux reference
 bytes named above. Full original-library reference tests require separately obtained local
 vendor artifacts and the ignored analysis/tool directories. See the
-[fresh-workspace recipe and validation limits](../../docs/reproducing-references.md)
+[fresh-workspace recipe and validation limits](../../docs/research/reproducing-references.md)
 for hash-checked extraction and reference regeneration. The runner rejects any
 fixture digest change; generated expectations are never promoted automatically.
 
@@ -43,7 +43,7 @@ fixture digest change; generated expectations are never promoted automatically.
 All use synthetic circuit/control data and original instructions with the
 initialized v2 private-runtime/host-libm adapters. No bundled definitions, user
 presets, or hardware captures are included. See `scripts/verify_pickup_*.py` and
-`docs/pickup-response.md` for scope and limits.
+`docs/research/pickup-response.md` for scope and limits.
 
 Pickup geometry fixtures: `native-body-pole-offsets.txt` (nine synthetic body
 outputs), `native-pickup-projection.txt` (120 synthetic inputs and 61 traced setter
@@ -72,7 +72,7 @@ needed. Assertions include all 1,091 words, not only changed fields.
 `native-dsp-biquad.txt` contains 600 original generic-helper outputs.
 `native-dsp-filter-blocks.txt` contains 864 complete low-cut/pick-filter/compressor/
 reverb cases, with synthetic parameters and all native word mutations. Reference
-helper: `verify_dsp_filters.py`; scope/remaining limits are in `docs/dsp-implementation.md`.
+helper: `verify_dsp_filters.py`; scope/remaining limits are in `docs/research/dsp-implementation.md`.
 
 
 `native-dsp-equalizer.txt` contains 2,304 mixed-precision band coefficient cases.

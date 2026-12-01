@@ -108,7 +108,7 @@ fn adjacent_acoustic_trim_edits_cross_one_packed_q23_count() {
     preset.select_model(0x0201_0003, 0x0310_0012).unwrap();
 
     // Exact binary32 input neighbors and original-instruction word 555 values.
-    // See docs/math-quantization-threshold.md for the reference and widths.
+    // See docs/research/math-quantization-threshold.md for the reference and widths.
     let outputs = [
         (0xc040_0099, [0x8b, 0xda, 0x34]),
         (0xc040_009a, [0x8b, 0xda, 0x34]),

@@ -7,7 +7,7 @@ bulk OUT. This page is the host catalog: the bytes GearBox builds, the
 driver frame, and the macOS comparison. Firmware receive-path emulation
 waits for the handlers on [#502](https://github.com/guirossibrum/VariaxWorkbench/issues/502).
 The framing already recorded there is
-[firmware-x3-dispatch.md](firmware-x3-dispatch.md). This page does not
+[firmware-x3-dispatch.md](research/firmware-x3-dispatch.md). This page does not
 edit that file.
 
 No device, USB, MIDI, or audio interface was opened. Vendor code was not
@@ -175,7 +175,7 @@ exception, command dword `0x20000300`.
 maps USB PID `0x414A` / `0x414B` / `0x414C` to product `0x000C0000` /
 `0x000C0001` / `0x000C0002`. The INF names the same three PIDs under VID
 `0x0E41`. The macOS product map is the one already cited in
-[firmware-x3-dispatch.md](firmware-x3-dispatch.md) (`FUN_0002a286`).
+[firmware-x3-dispatch.md](research/firmware-x3-dispatch.md) (`FUN_0002a286`).
 
 ### Connect and disconnect
 
@@ -393,7 +393,7 @@ Class `0x10007`, not `0x90000`. Four bytes, no `0x400a` header.
 same sequence through `FUN_0018f4d8`. The four bytes are stored at
 session+`0x200`, which is the dword the send gate compares with
 `0x2000000`. The `*.x3m` header also takes these four bytes. That layout
-is already in [firmware-x3-dispatch.md](firmware-x3-dispatch.md). This
+is already in [firmware-x3-dispatch.md](research/firmware-x3-dispatch.md). This
 class is not shown to be VDI.
 
 ### Dual Tone, folders, setups, tuner, Variax

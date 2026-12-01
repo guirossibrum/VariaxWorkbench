@@ -54,7 +54,7 @@ exact original-reference digest. Use the bundled models for the standard test.
 Use the same Mac coefficient oracle and original Java mapping as
 `scripts/verify_factory_programs.py`. The artifact root holds the pinned
 Workbench inputs, JDK and Unicorn environment described in
-[Reproducing references](../reproducing-references.md).
+[Reproducing references](../research/reproducing-references.md).
 Use a fresh output directory named `variax-live-reference` beside the
 editor preferences. Keep the files local.
 
